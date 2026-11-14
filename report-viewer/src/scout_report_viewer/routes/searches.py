@@ -612,6 +612,8 @@ async def invoke_search_action(
                 )
         dropped = len(visible - {r["primary_report_identifier"] for r in reports})
 
+    filters = body.filters if body is not None and body.filters else []
+
     headers = {}
     if invoke_token:
         headers["X-Report-Viewer-Action-Token"] = invoke_token
@@ -625,6 +627,7 @@ async def invoke_search_action(
                     "username": user.sub,
                     "reports": reports,
                     "cohort_truncated": cohort_truncated,
+                    "filters": filters,
                 },
                 headers=headers,
             )

@@ -34,6 +34,7 @@ export function ActionsToolbar({
   actions,
   clientHandlers,
   visibleReportIds,
+  filters,
   disabled,
   availableWidth,
   gapPx,
@@ -45,6 +46,8 @@ export function ActionsToolbar({
   // values - forwarded to backend-call actions so a filtered view and the
   // action agree on scope (see api/client.ts's invokeSearchAction).
   visibleReportIds: string[];
+  // Readable text of the filters behind visibleReportIds.
+  filters: string[];
   // True while rows are still loading.
   disabled?: boolean;
   // Width budgeted for this component within the parent row - computed
@@ -135,6 +138,7 @@ export function ActionsToolbar({
         action.id,
         progressId.current,
         visibleReportIds,
+        filters,
       );
       setDroppedCount(result.dropped_report_count);
       await open(result.url);
