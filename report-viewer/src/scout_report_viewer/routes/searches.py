@@ -68,6 +68,8 @@ from ..csv_upload import (
 from ..ids import new_search_id
 from ..logging_setup import scrub_for_log
 from ..models import (
+    MAX_FILTER_CHARS,
+    MAX_FILTERS,
     REPORT_BODY_COLUMNS,
     SEARCH_REQUIRED_COLUMNS,
     ActionInvokeRequest,
@@ -612,7 +614,12 @@ async def invoke_search_action(
                 )
         dropped = len(visible - {r["primary_report_identifier"] for r in reports})
 
-    filters = body.filters if body is not None and body.filters else []
+    filters = [
+        f[:MAX_FILTER_CHARS]
+        for f in (body.filters if body is not None and body.filters else [])[
+            :MAX_FILTERS
+        ]
+    ]
 
     headers = {}
     if invoke_token:
