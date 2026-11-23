@@ -18,10 +18,13 @@ spec:
     kind: OCIRepository
     name: scout-config
   postBuild:
-    # sq quotes the notice settings (see base/launchpad). Inline, so a site cannot
-    # redefine it.
     substitute:
+      # sq quotes the notice settings (see base/launchpad). Inline, so a site cannot
+      # redefine it.
       sq: "'"
+      # dq quotes the free-text values (see base/launchpad). Inline, so a site cannot
+      # redefine it.
+      dq: '"'
     substituteFrom:
       - kind: ConfigMap
         name: cluster-vars
