@@ -57,6 +57,9 @@ spec:
           repository: quay.io/kiwigrid/k8s-sidecar
           # renovate: datasource=docker depName=quay.io/kiwigrid/k8s-sidecar
           tag: '2.11.2'
+      imaging:
+        title: '${launchpad_imaging_group_title:=}'
+        description: '${launchpad_imaging_group_description:=}'
     # In-app notices (ADR 0043), off unless the site sets enable_notifications.
     notifications:
       enabled: '${enable_notifications:=false}'
