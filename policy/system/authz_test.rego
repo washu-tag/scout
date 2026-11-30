@@ -15,6 +15,11 @@ test_cache_fingerprint_allowed if {
 	allowed("POST", ["v1", "data", "scout", "cache_fingerprint"])
 }
 
+test_decision_context_allowed if {
+	allowed("POST", ["v1", "data", "trino", "decision_context"])
+	not allowed("GET", ["v1", "data", "trino", "decision_context"])
+}
+
 test_health_allowed if {
 	allowed("GET", ["health"])
 }

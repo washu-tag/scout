@@ -1,7 +1,7 @@
 # OPA's own API authorization (--authorization=basic). The API has no
 # authentication, so this allow-list is what stops a pod that can reach OPA
-# from reading user data or rewriting policy. Must cover every opa.policy.*
-# URI Trino is configured with.
+# from reading the user bundle or rewriting policy. Must cover every
+# opa.policy.* URI Trino is configured with.
 package system.authz
 
 default allow := false
@@ -22,6 +22,15 @@ allow if {
 	input.method == "POST"
 	no_params
 	input.path == ["v1", "data", "scout", "cache_fingerprint"]
+}
+
+# Operators' check of what OPA computes for a user (docs/source/operate/
+# data_authorization.md). It returns the user's attributes, which only callers
+# the NetworkPolicy admits can reach, and which they can already infer.
+allow if {
+	input.method == "POST"
+	no_params
+	input.path == ["v1", "data", "trino", "decision_context"]
 }
 
 allow if {
