@@ -158,8 +158,7 @@ open_webui_csp_enabled: true
 #
 # RAG_TEMPLATE is intentionally NOT pushed: Scout Explorer models run with
 # function_calling: native, which bypasses OWUI's RAG auto-injection path.
-# The schema and query rules that RAG would otherwise carry are in the system
-# prompt and skills built from scout_knowledge_dir (ADR 0044) instead.
+# Schema and query rules come from scout_knowledge_dir instead.
 #
 # Genuinely seed-only (we set once at first launch and don't expect to change):
 #   - ENABLE_EVALUATION_ARENA_MODELS, ENABLE_SIGNUP, ENABLE_LOGIN_FORM,
@@ -377,8 +376,6 @@ open_webui_scout_default_capabilities:
 # tools given Scout's setup: knowledge (no knowledge collections attached —
 # schema docs are in the system prompt), code_interpreter (already
 # capability-blocked; defensive redundant gate), tools (create_tool).
-# skills stays on for Scout's skills (ADR 0044); only admins and users with
-# the workspace.skills permission, off by default, also get create_skill.
 # Leave the rest at default — `time` and `tasks` are useful; `chats` and
 # `memory` are gated further by env/permission and have local-only effect;
 # `notes`/`channels`/`automations`/`calendar` are gated by ENABLE_X envs
@@ -389,4 +386,4 @@ open_webui_scout_default_builtin_tools:
   code_interpreter: false # arbitrary code execution; already blocked via capabilities, kept here for defense in depth
   knowledge: false # no knowledge collections attached; would inject empty discovery tools
   tools: false # OWUI 0.13+: create_tool writes Python tools that run in the OWUI server
-  skills: true
+  skills: true # create_skill still needs admin or the workspace.skills permission

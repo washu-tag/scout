@@ -107,9 +107,8 @@ scoutDefaults:
   keepAliveCold: '5m'
   hideBaseModels: true
 
-# Scout knowledge ConfigMap (ADR 0044), mounted at /app/knowledge. The system prompt
-# file is read from it, and its skills__ and owui-skills__ keys are pushed as Open
-# WebUI skills. Set checksum to a hash of its data so an edit reruns the Job.
+# ConfigMap with the system prompt file and skills, mounted at /app/knowledge.
+# checksum, a hash of its data, reruns the Job when it changes.
 knowledge:
   configMap: ''
   checksum: ''

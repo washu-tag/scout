@@ -1,21 +1,6 @@
 ---
-# Publish the scout-knowledge ConfigMap (ADR 0044) from scout_knowledge_dir.
-#
-# Include with:
-#
-#   - name: Publish Scout knowledge
-#     ansible.builtin.include_role:
-#       name: scout_common
-#       tasks_from: scout_knowledge
-#     vars:
-#       scout_knowledge_namespace: '{{ my_namespace }}'
-#
-# Keys: owui-system-prompt.md (owui/owui.md + core.md), AGENTS.md
-# (notebook/notebook.md + core.md), and one key per skill file:
-# skills__<skill>__<path> for skills/, owui-skills__ for owui/skills/, and
-# notebook-skills__ for notebook/skills/, with / written as __.
-# Sets scout_knowledge_checksum and scout_knowledge_notebook_skill_files
-# ({key, path} for the notebook mounts).
+# Publish scout_knowledge_dir as the scout-knowledge ConfigMap in
+# scout_knowledge_namespace. Skill files become <folder>__<skill>__<path> keys.
 - name: Discover Scout knowledge skill files
   delegate_to: localhost
   ansible.builtin.find:
@@ -43,6 +28,7 @@
 - name: Set Scout knowledge facts
   ansible.builtin.set_fact:
     scout_knowledge_checksum: '{{ _scout_knowledge_data | to_json | hash("sha256") }}'
+    scout_knowledge_notebook_instructions: "{{ _scout_knowledge_data['AGENTS.md'] }}"
     scout_knowledge_notebook_skill_files: >-
       {%- set files = [] -%}
       {%- for key in _scout_knowledge_data.keys() | sort if key is match('^(skills|notebook-skills)__') -%}

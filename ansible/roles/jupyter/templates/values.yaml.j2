@@ -273,13 +273,6 @@ singleuser:
               printf '\n%s\n' "$codex_key_hook" >> /home/$NB_USER/.bashrc
             fi
 
-            # Codex has no admin AGENTS.md, so link Scout's unless the user has one.
-            codex_agents=/home/$NB_USER/.codex/AGENTS.md
-            if [ ! -e "$codex_agents" ] && [ ! -L "$codex_agents" ]; then
-              mkdir -p /home/$NB_USER/.codex
-              ln -s /etc/claude-code/CLAUDE.md "$codex_agents"
-            fi
-
             # #496: surface branding into ~/.jupyter/custom via symlink instead
             # of mounting there. A subPath mount under ~/.jupyter makes kubelet
             # create the dir as root on first spawn, blocking ~/.jupyter/lab and
@@ -426,13 +419,11 @@ singleuser:
             - key: {{ f.key }}
               path: {{ f.path }}
 {% endfor %}
-{% if jupyter_codex_requirements %}
       codex-requirements:
         name: codex-requirements
         configMap:
           name: scout-codex-requirements
           defaultMode: 0644
-{% endif %}
       user-starter:
         name: user-starter
         configMap:
@@ -510,13 +501,11 @@ singleuser:
         name: codex-skills
         mountPath: /etc/codex/skills
         readOnly: true
-{% if jupyter_codex_requirements %}
       codex-requirements:
         name: codex-requirements
         mountPath: /etc/codex/requirements.toml
         subPath: requirements.toml
         readOnly: true
-{% endif %}
       user-starter:
         name: user-starter
         mountPath: /opt/scout/user-starter

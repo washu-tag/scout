@@ -56,7 +56,7 @@ Inputs (from /app/config/, mounted from a ConfigMap the chart renders):
   openai_connections.json — list of connections; secrets are named by env var
                            (headersFromEnv, apiKeyEnv, oauth2.client*Env).
 
-Inputs (from /app/knowledge/, the optional Scout knowledge ConfigMap, ADR 0044):
+Inputs (from /app/knowledge/, the optional Scout knowledge ConfigMap):
   owui-system-prompt.md  — a params.system_file not found in /app/config/
   skills__<skill>__<path> — one key per shared skill file, / written as __;
   owui-skills__…          Open WebUI-only skills, same shape (notebook-skills__
@@ -449,9 +449,8 @@ def skill_frontmatter(text):
 
 
 def push_skills(token):
-    """Upsert each skill with all its files, public-read and active. An update
-    with unchanged files adds no version. Then delete skills the bootstrap user
-    owns that are gone from the ConfigMap; skills other users own are left alone."""
+    """Upsert each skill, public-read and active, then prune removed skills the
+    bootstrap user owns."""
     public_read = [
         {"principal_type": "user", "principal_id": "*", "permission": "read"}
     ]
