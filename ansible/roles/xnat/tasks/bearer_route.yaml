@@ -1,0 +1,42 @@
+---
+# Desktop tools sign in through the xnat-workstation client and call XNAT's API
+# with a bearer token, which oauth2-proxy doesn't accept. Those requests go
+# straight to XNAT, whose openid plugin checks the token's audience and the
+# xnat-access role. Browser requests carry no bearer token and keep the edge gate.
+- name: Apply the same-origin security headers in XNAT's namespace
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: traefik.io/v1alpha1
+      kind: Middleware
+      metadata:
+        name: security-headers-sameorigin
+        namespace: '{{ xnat_namespace }}'
+      spec:
+        headers: '{{ traefik_sameorigin_headers }}'
+
+- name: Route bearer-token API requests to XNAT past oauth2-proxy
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: traefik.io/v1alpha1
+      kind: IngressRoute
+      metadata:
+        name: xnat-bearer
+        namespace: '{{ xnat_namespace }}'
+      spec:
+        entryPoints:
+          - websecure
+        routes:
+          - kind: Rule
+            match: >-
+              Host(`xnat.{{ server_hostname }}`)
+              && (PathPrefix(`/data/`) || PathPrefix(`/REST/`) || PathPrefix(`/xapi/`))
+              && HeaderRegexp(`Authorization`, `(?i)^bearer\s`)
+            priority: 1000
+            middlewares:
+              - name: security-headers-sameorigin
+            services:
+              - name: '{{ xnat_helm_release_name }}'
+                port: 80
+        tls: {}

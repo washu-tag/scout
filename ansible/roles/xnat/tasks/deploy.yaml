@@ -208,6 +208,9 @@
           traefik.ingress.kubernetes.io/service.sticky.cookie: 'true'
           traefik.ingress.kubernetes.io/service.sticky.cookie.name: xnat_lb
 
+- name: Route bearer-token API requests
+  ansible.builtin.include_tasks: bearer_route.yaml
+
 # Point container-service at the Kubernetes backend (not the local Docker
 # socket). Post-deploy + idempotent; no-op unless CS is enabled.
 - name: Configure the container-service Kubernetes backend

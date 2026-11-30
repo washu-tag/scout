@@ -80,6 +80,34 @@ scout_monitoring_namespace: scout-monitoring
 traefik_namespace: kube-system
 harbor_namespace: harbor
 
+# Who may frame services behind security-headers-sameorigin (XNAT): itself and the launchpad,
+# plus any app a site adds that shows XNAT pages in a frame.
+traefik_sameorigin_frame_ancestors: "'self' https://{{ server_hostname }}"
+# The security-headers-sameorigin policy. The traefik role applies it in its own
+# namespace and the xnat role in XNAT's, since Traefik routes can't reference a
+# Middleware in another namespace.
+traefik_sameorigin_headers:
+  stsSeconds: 31536000
+  stsIncludeSubdomains: true
+  frameDeny: false
+  customFrameOptionsValue: SAMEORIGIN
+  contentTypeNosniff: true
+  referrerPolicy: strict-origin-when-cross-origin
+  contentSecurityPolicy: >-
+    default-src 'self';
+    script-src 'self' 'unsafe-inline' 'unsafe-eval';
+    style-src 'self' 'unsafe-inline';
+    img-src 'self' data: blob:;
+    font-src 'self' data:;
+    connect-src 'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }};
+    form-action 'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }};
+    frame-ancestors {{ traefik_sameorigin_frame_ancestors }}
+  customResponseHeaders:
+    Permissions-Policy: 'camera=(), microphone=(), geolocation=(), payment=()'
+    Cross-Origin-Opener-Policy: 'same-origin'
+    X-Powered-By: ''
+    Server: ''
+
 # TLS provisioning mode: file | cert_manager
 tls_mode: file
 

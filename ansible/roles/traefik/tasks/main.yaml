@@ -210,27 +210,7 @@
         name: security-headers-sameorigin
         namespace: '{{ traefik_namespace }}'
       spec:
-        headers:
-          stsSeconds: 31536000
-          stsIncludeSubdomains: true
-          frameDeny: false
-          customFrameOptionsValue: SAMEORIGIN
-          contentTypeNosniff: true
-          referrerPolicy: strict-origin-when-cross-origin
-          contentSecurityPolicy: >-
-            default-src 'self';
-            script-src 'self' 'unsafe-inline' 'unsafe-eval';
-            style-src 'self' 'unsafe-inline';
-            img-src 'self' data: blob:;
-            font-src 'self' data:;
-            connect-src 'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }};
-            form-action 'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }};
-            frame-ancestors {{ traefik_sameorigin_frame_ancestors }}
-          customResponseHeaders:
-            Permissions-Policy: 'camera=(), microphone=(), geolocation=(), payment=()'
-            Cross-Origin-Opener-Policy: 'same-origin'
-            X-Powered-By: ''
-            Server: ''
+        headers: '{{ traefik_sameorigin_headers }}'
 
 # Same-origin framing with COOP 'unsafe-none', for examples/xnat-explore-poc's
 # landing page, which #739's "Explore in XNAT" action opens in a new tab. A
