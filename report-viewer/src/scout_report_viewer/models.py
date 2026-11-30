@@ -28,10 +28,18 @@ FILE_UPLOAD_ID_COLUMNS: tuple[str, ...] = (
     "patient_mpi",
 )
 
-# Header aliases for CSV column inference. Substring match on lowercased
-# headers, first hit wins.
+# Header aliases for CSV column inference, matched as substrings of headers
+# normalized to lowercase snake_case ("Medical Record Number" ->
+# "medical_record_number").
 FILE_UPLOAD_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
-    "epic_mrn": ("epic_mrn", "epicmrn", "mrn", "patient_mrn", "patient_id"),
+    "epic_mrn": (
+        "epic_mrn",
+        "epicmrn",
+        "mrn",
+        "patient_mrn",
+        "patient_id",
+        "medical_record",
+    ),
     "accession_number": ("accession_number", "accession", "acc_num"),
     "patient_mpi": ("patient_mpi", "mpi", "empi"),
 }
@@ -89,12 +97,17 @@ class CreateSearchRequest(BaseModel):
 class CreateFromFileResponse(BaseModel):
     id: str
     id_column: str
+    id_header: str | None = None
     column_inferred: bool
+    notes: list[str] = []
     count: int | None
     columns: list[str]
     sample: list[dict[str, Any]]
     unmatched: list[str]
     unmatched_count: int
+    id_count: int | None = None
+    # None when custom SQL skips the per-ID check.
+    matched_id_count: int | None = None
     view_url: str
 
 
@@ -116,7 +129,9 @@ class QueryFromFileResponse(BaseModel):
     columns: list[str]
     rows: list[dict[str, Any]]
     id_column: str
+    id_header: str | None = None
     column_inferred: bool
+    notes: list[str] = []
 
 
 MAX_READ_REPORTS_IDS = 100
@@ -226,6 +241,11 @@ class PlotResponse(BaseModel):
     id: str
     view_url: str
     columns: list[str]
+    # Set only for a chart of an uploaded CSV cohort.
+    id_column: str | None = None
+    id_header: str | None = None
+    column_inferred: bool = False
+    notes: list[str] = []
 
 
 class PlotMeta(BaseModel):

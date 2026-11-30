@@ -218,6 +218,8 @@ def test_from_file_reports_unmatched_ids(client, auth_headers, fake_trino):
     assert body["id_column"] == "accession_number"
     assert body["unmatched_count"] == 2
     assert set(body["unmatched"]) == {"ACC2", "ACC3"}
+    assert body["id_count"] == 3
+    assert body["matched_id_count"] == 1
 
 
 def test_from_file_multiple_candidates_prefers_accession(
@@ -261,6 +263,8 @@ def test_from_file_custom_sql_substitutes_cohort(client, auth_headers, fake_trin
     assert r.status_code == 201, r.text
     body = r.json()
     assert body["count"] == 12
+    assert body["id_count"] == 1
+    assert body["matched_id_count"] is None
 
     meta = client.get(f"/api/searches/{body['id']}", headers=auth_headers).json()
     assert "{{cohort}}" not in meta["sql"]

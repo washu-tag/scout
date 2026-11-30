@@ -701,3 +701,114 @@ async def test_parallel_tool_calls_do_not_emit_out_of_order(monkeypatch):
         "https://rv/spa/plots/pl_1",
         "https://rv/spa/searches/ds_1",
     ]
+
+
+def test_cohort_source_for_an_inferred_column_says_not_to_repeat_it():
+    text = Tools._cohort_source(
+        {
+            "id_column": "epic_mrn",
+            "id_header": "Medical Record Number",
+            "column_inferred": True,
+            "notes": ["Read epic_mrn from the column 'X' and ignored ['Y']."],
+        }
+    )
+    assert '"Medical Record Number"' in text
+    assert "tell the user" in text
+    assert "ignored ['Y']" in text
+    assert "Leave id_column and id_header unset" in text
+    assert 'id_column="' not in text
+
+
+def test_cohort_source_for_a_chosen_column_says_what_to_pass_next():
+    text = Tools._cohort_source(
+        {
+            "id_column": "epic_mrn",
+            "id_header": "Patient Key",
+            "column_inferred": False,
+        }
+    )
+    assert "tell the user" not in text
+    assert 'Pass id_column="epic_mrn" and id_header="Patient Key"' in text
+
+
+def test_cohort_source_for_a_file_without_a_header_row():
+    text = Tools._cohort_source({"id_column": "accession_number", "id_header": None})
+    assert "no header row" in text
+    assert "id_header" not in text
+
+
+def test_cohort_source_is_empty_outside_file_mode():
+    assert Tools._cohort_source({"columns": ["n"], "rows": []}) == ""
+
+
+def test_from_file_summary_states_matched_of_total_ids():
+    text = Tools._render_from_file_summary(
+        {
+            "id": "ds_1",
+            "count": 15,
+            "unmatched": ["ZZ1", "ZZ2"],
+            "unmatched_count": 10,
+            "id_count": 25,
+            "matched_id_count": 15,
+        },
+        "cohort.csv",
+    )
+    assert "Imported 15 reports" in text
+    assert "15 of the file's 25 unique IDs matched a report; 10 matched none." in text
+    assert "10 IDs weren't found (showing 2): ZZ1, ZZ2." in text
+
+
+def test_from_file_summary_with_custom_sql_gives_only_the_id_total():
+    text = Tools._render_from_file_summary(
+        {"id": "ds_1", "count": 12, "unmatched_count": 0, "id_count": 4},
+        "cohort.csv",
+    )
+    assert "The file holds 4 unique IDs" in text
+    assert "matched a report" not in text
+
+
+def test_from_file_summary_without_id_counts_keeps_the_old_wording():
+    text = Tools._render_from_file_summary(
+        {"id": "ds_1", "count": 15, "unmatched": ["ZZ1"], "unmatched_count": 1},
+        "cohort.csv",
+    )
+    assert "unique IDs" not in text
+    assert "1 ID wasn't found: ZZ1." in text
+
+
+@pytest.mark.asyncio
+async def test_file_mode_query_forwards_the_column_choice(monkeypatch):
+    seen = {}
+
+    def handler(request):
+        seen["body"] = request.content.decode()
+        return httpx.Response(
+            200,
+            json={
+                "columns": ["n"],
+                "rows": [{"n": 3}],
+                "id_column": "epic_mrn",
+                "id_header": "Patient ID",
+            },
+        )
+
+    tool = _tool_with_transport(handler, monkeypatch)
+
+    async def fake_fetch(file_id):
+        return b"Patient ID\nP1\n", "cohort.csv"
+
+    monkeypatch.setattr(tool, "_fetch_owui_file", fake_fetch)
+    out = await tool.scout_query_sql(
+        sql="SELECT count(*) n FROM reports_latest WHERE {{cohort}}",
+        file_id="f1",
+        id_column="epic_mrn",
+        id_header="Patient ID",
+        __oauth_token__="tok",
+        __metadata__={"chat_id": "chat-9"},
+    )
+    assert 'name="id_header"' in seen["body"]
+    assert "Patient ID" in seen["body"]
+    assert 'name="owui_chat_id"' in seen["body"]
+    assert "chat-9" in seen["body"]
+    assert 'the CSV column "Patient ID"' in out
+    assert "| 3 |" in out

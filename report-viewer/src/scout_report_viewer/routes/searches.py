@@ -42,7 +42,12 @@ from ..actions import (
     list_actions,
 )
 from ..evidence import EV_COLUMNS, with_evidence
-from ..store import SearchStore, get_store
+from ..store import (
+    SearchStore,
+    UploadChoiceStore,
+    get_store,
+    get_upload_choice_store,
+)
 from ..auth import User, get_current_user
 from ..config import settings
 from ..csv_upload import (
@@ -51,8 +56,8 @@ from ..csv_upload import (
     assert_cohort_placeholder,
     dedup_ids,
     guard_upload_size,
-    parse_csv_ids,
     quote_ident,
+    resolve_upload,
     substitute_cohort,
 )
 from ..ids import new_search_id
@@ -290,16 +295,19 @@ _DEFAULT_FROM_FILE_SQL = (
 async def create_search_from_file(
     file: UploadFile = File(...),
     id_column: str | None = Form(default=None),
+    id_header: str | None = Form(default=None),
     sql: str | None = Form(default=None),
     sql_explanation: str | None = Form(default=None),
     owui_chat_id: str | None = Form(default=None),
     user: User = Depends(get_current_user),
     store: SearchStore = Depends(get_store),
+    choices: UploadChoiceStore = Depends(get_upload_choice_store),
 ) -> CreateFromFileResponse:
     """Materialize a search from a researcher-supplied CSV of IDs.
 
-    The uploaded CSV must have a header row. `id_column` is either sent
-    explicitly (one of FILE_UPLOAD_ID_COLUMNS) or inferred from the
+    `id_column` (one of FILE_UPLOAD_ID_COLUMNS) and `id_header` (the CSV
+    column holding the IDs) are sent explicitly, reused from an earlier
+    explicit choice for the same file in the same chat, or inferred from the
     header via FILE_UPLOAD_HEADER_ALIASES.
 
     If `sql` is provided it must include `{{cohort}}` exactly once; the
@@ -316,8 +324,16 @@ async def create_search_from_file(
     guard_upload_size(raw)
     if sql:
         assert_cohort_placeholder(sql)
-    ids, resolved_id_column, column_inferred = parse_csv_ids(raw, id_column)
-    cleaned = dedup_ids(ids, resolved_id_column)
+    parsed, save_choice = await resolve_upload(
+        raw,
+        id_column,
+        id_header,
+        owner_sub=user.sub,
+        chat_id=owui_chat_id,
+        choices=choices,
+    )
+    resolved_id_column = parsed.id_column
+    cleaned = dedup_ids(parsed.ids, resolved_id_column)
 
     col_q = quote_ident(resolved_id_column)
 
@@ -353,10 +369,13 @@ async def create_search_from_file(
                     matched.add(str(v))
         unmatched = [i for i in cleaned if i not in matched]
         if len(unmatched) == len(cleaned):
+            source = (
+                f"the column {parsed.id_header!r}" if parsed.id_header else "the file"
+            )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    f"none of the {len(cleaned)} submitted IDs matched "
+                    f"none of the {len(cleaned)} IDs read from {source} matched "
                     f"{resolved_id_column} in {DEFAULT_FROM_FILE_TABLE}"
                 ),
             )
@@ -416,7 +435,7 @@ async def create_search_from_file(
         extra={
             "search_id": stored["id"],
             "id_column": scrub_for_log(resolved_id_column),
-            "column_inferred": column_inferred,
+            "column_inferred": parsed.column_inferred,
             "unique_ids": len(cleaned),
             # custom SQL targets an unknown table, so nothing is validated
             "matched_ids": (len(cleaned) - len(unmatched)) if not sql else None,
@@ -426,15 +445,20 @@ async def create_search_from_file(
         },
     )
 
+    await save_choice()
     return CreateFromFileResponse(
         id=stored["id"],
         id_column=resolved_id_column,
-        column_inferred=column_inferred,
+        id_header=parsed.id_header,
+        column_inferred=parsed.column_inferred,
+        notes=parsed.notes,
         count=row_count,
         columns=columns,
         sample=sample_rows,
         unmatched=unmatched[:UNMATCHED_SAMPLE_CAP],
         unmatched_count=len(unmatched),
+        id_count=len(cleaned),
+        matched_id_count=None if sql else len(cleaned) - len(unmatched),
         view_url=_view_url(search_id),
     )
 

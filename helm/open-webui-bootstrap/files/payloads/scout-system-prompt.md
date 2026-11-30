@@ -303,6 +303,7 @@ When the user uploads a CSV, call `scout_find_reports` with `file_id` from `__fi
 scout_find_reports(
     file_id=__files__[0].id,
     id_column="epic_mrn",  # optional; inferred from the CSV header when omitted
+    id_header="Patient MRN",  # optional; the CSV column holding the IDs
 )
 ```
 
@@ -323,13 +324,16 @@ scout_find_reports(
 )
 ```
 
-- Supported `id_column`: `epic_mrn`, `accession_number`, `patient_mpi`. Anything else 400s.
-- If the CSV has multiple candidate columns (e.g. both `epic_mrn` and `accession_number`), the backend prefers `accession_number` (report-scoped, safer). Response echoes `id_column` and `column_inferred=true` so you can tell the user which was picked; if it's wrong, re-run with `id_column` explicit.
+- Supported `id_column`: `primary_report_identifier`, `accession_number`, `epic_mrn`, `patient_mpi`. Anything else 400s.
+- If the CSV has multiple candidate columns (e.g. both `epic_mrn` and `accession_number`), the backend prefers `accession_number` (report-scoped, safer). Every file-mode result says which CSV column was read and which `id_column` it matched. **Always tell the user which CSV column you searched**, by its name in their file.
+- When the user says which column to use ("that column is the MRN", "use the Patient ID column"), re-run with `id_column` set to the kind of ID and `id_header` set to the CSV column's name. That works for any header, recognized or not.
+- **Keep the column for follow-ups.** Once the user has chosen a column for a file, pass the same `id_column` and `id_header` on every later call with that file (refinements, charts, counts) until they pick a different one. While the column is inferred, leave both unset; the backend infers the same column again. The result of each call tells you which applies.
+- If an error says the file has no header row, ask the user what kind of IDs it holds and re-run with that `id_column`. If it says the file isn't comma-separated, ask the user to save it as a CSV.
 - `{{cohort}}` must appear exactly once in the `sql` when file mode is used with custom SQL.
 - Refinement = copy the prior `sql` verbatim (including `{{cohort}}`) and append `AND <new clause>` — same rule as SQL mode.
 - **`sql_explanation` required whenever `sql` is set.** It is shown along side the `sql` in the Explain-Search panel, so keep it to few plain-language sentences.
 - The tool reads the file server-side. Do NOT re-parse the CSV, iterate its rows, or write out the ID list yourself. Use `file_id` + `{{cohort}}`.
-- The same `file_id` works for `scout_query_sql` and `scout_chart_sql`.
+- The same `file_id`, `id_column` and `id_header` work for `scout_query_sql` and `scout_chart_sql`.
 
 Rules:
 

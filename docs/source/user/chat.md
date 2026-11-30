@@ -168,6 +168,27 @@ indicator and **Cancel** button while it loads.
   isolate a series, and drag or scroll to pan and zoom. 
 - The "..." menu in the corner of the chart lets you export it as an image.
 
+### Searching a List of Patients or Studies
+
+Attach a CSV of MRNs, MPIs, or accession numbers to your message and ask about them, for
+example "Find the reports for the patients in this file." Scout reads the IDs itself; the
+AI never sees the list. Follow-up questions, refinements, and charts in the same chat use
+the same file.
+
+- **Which column is read.** Scout recognizes common headers such as `MRN`,
+  `Medical Record Number`, `Patient ID`, `Accession #`, `MPI`, and `EMPI`. When the file
+  holds several kinds of ID, it uses the accession number. The AI tells you which column it
+  searched. To use a different one, say so, for example "Use the Patient MRN column." That
+  choice sticks for later questions about the same file in the same chat; a new chat starts
+  from the default again.
+- **Columns for a related study**, such as `prior_accession`, are skipped when the file has
+  the study's own column too. If two columns could both be the one you mean, Scout asks.
+- **The file** can be comma-, semicolon-, or tab-separated. Blank rows, duplicate IDs, and
+  extra columns are fine. A file with no header row works once you say what kind of IDs it
+  holds. Excel workbooks (`.xlsx`) aren't read; save the sheet as CSV first.
+- **Limits.** A file can hold up to 10,000 different IDs, and up to 32 MB. IDs that match no
+  report are listed in the reply.
+
 ## Tips for Effective Queries
 
 ### Be Specific

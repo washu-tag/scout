@@ -15,13 +15,18 @@ from .. import metrics, trino_client
 from ..auth import User, get_current_user
 from ..config import settings
 from ..evidence import highlight_hits_expression
-from ..store import SearchStore, get_store
+from ..store import (
+    SearchStore,
+    UploadChoiceStore,
+    get_store,
+    get_upload_choice_store,
+)
 from ..csv_upload import (
     assert_cohort_placeholder,
     dedup_ids,
     guard_upload_size,
-    parse_csv_ids,
     quote_ident,
+    resolve_upload,
     substitute_cohort,
 )
 from ..models import (
@@ -75,7 +80,10 @@ async def query_from_file(
     file: UploadFile = File(...),
     sql: str = Form(...),
     id_column: str | None = Form(default=None),
+    id_header: str | None = Form(default=None),
+    owui_chat_id: str | None = Form(default=None),
     user: User = Depends(get_current_user),
+    choices: UploadChoiceStore = Depends(get_upload_choice_store),
 ) -> QueryFromFileResponse:
     """One-shot Trino query scoped to a CSV cohort. `sql` must include
     `{{cohort}}` exactly once; backend substitutes the appropriate
@@ -87,10 +95,17 @@ async def query_from_file(
         await file.close()
     guard_upload_size(raw)
     assert_cohort_placeholder(sql)
-    ids, resolved_id_column, column_inferred = parse_csv_ids(raw, id_column)
-    cleaned = dedup_ids(ids, resolved_id_column)
+    parsed, save_choice = await resolve_upload(
+        raw,
+        id_column,
+        id_header,
+        owner_sub=user.sub,
+        chat_id=owui_chat_id,
+        choices=choices,
+    )
+    cleaned = dedup_ids(parsed.ids, parsed.id_column)
 
-    col_q = quote_ident(resolved_id_column)
+    col_q = quote_ident(parsed.id_column)
 
     # All IDs are bound; the custom SQL's own predicate decides what matches.
     predicate = f"contains(?, {col_q})"
@@ -111,11 +126,14 @@ async def query_from_file(
         )
 
     metrics.RESULT_ROWS.labels(op="query_from_file").observe(len(rows))
+    await save_choice()
     return QueryFromFileResponse(
         columns=columns,
         rows=rows,
-        id_column=resolved_id_column,
-        column_inferred=column_inferred,
+        id_column=parsed.id_column,
+        id_header=parsed.id_header,
+        column_inferred=parsed.column_inferred,
+        notes=parsed.notes,
     )
 
 

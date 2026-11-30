@@ -37,13 +37,18 @@ from ..csv_upload import (
     assert_cohort_placeholder,
     dedup_ids,
     guard_upload_size,
-    parse_csv_ids,
     quote_ident,
+    resolve_upload,
     substitute_cohort,
 )
 from ..ids import new_plot_id
 from ..models import PlotDetail, PlotMeta, PlotRequest, PlotResponse
-from ..store import PlotStore, get_plot_store
+from ..store import (
+    PlotStore,
+    UploadChoiceStore,
+    get_plot_store,
+    get_upload_choice_store,
+)
 
 log = logging.getLogger(__name__)
 
@@ -471,9 +476,11 @@ async def create_plot_from_file(
     vega_lite_spec: str = Form(...),
     sql_explanation: str | None = Form(default=None),
     id_column: str | None = Form(default=None),
+    id_header: str | None = Form(default=None),
     owui_chat_id: str | None = Form(default=None),
     user: User = Depends(get_current_user),
     store: PlotStore = Depends(get_plot_store),
+    choices: UploadChoiceStore = Depends(get_upload_choice_store),
 ) -> PlotResponse:
     """Chart a cohort uploaded as a CSV of identifiers. Backs `scout_chart_sql`
     in file mode.
@@ -492,10 +499,17 @@ async def create_plot_from_file(
     guard_upload_size(raw)
     sql = _wrap_sql(sql)
     assert_cohort_placeholder(sql)
-    ids, resolved_id_column, _column_inferred = parse_csv_ids(raw, id_column)
-    cleaned = dedup_ids(ids, resolved_id_column)
+    parsed, save_choice = await resolve_upload(
+        raw,
+        id_column,
+        id_header,
+        owner_sub=user.sub,
+        chat_id=owui_chat_id,
+        choices=choices,
+    )
+    cleaned = dedup_ids(parsed.ids, parsed.id_column)
 
-    predicate = f"contains(?, {quote_ident(resolved_id_column)})"
+    predicate = f"contains(?, {quote_ident(parsed.id_column)})"
     chart_sql = substitute_cohort(sql, predicate)
     columns = await _run_chart_query(
         chart_sql,
@@ -505,7 +519,7 @@ async def create_plot_from_file(
         hint=f". Your SQL (before {{{{cohort}}}} substitution): {sql}",
     )
     _reject_unknown_fields(spec, columns)
-    return await _save_chart(
+    saved = await _save_chart(
         store,
         sql=chart_sql,
         raw_spec=spec,
@@ -514,6 +528,15 @@ async def create_plot_from_file(
         sql_explanation=sql_explanation,
         owui_chat_id=owui_chat_id,
         uploaded_ids=cleaned,
+    )
+    await save_choice()
+    return saved.model_copy(
+        update={
+            "id_column": parsed.id_column,
+            "id_header": parsed.id_header,
+            "column_inferred": parsed.column_inferred,
+            "notes": parsed.notes,
+        }
     )
 
 
