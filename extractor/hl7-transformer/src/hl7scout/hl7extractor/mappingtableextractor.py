@@ -110,6 +110,8 @@ class MappingTableExtractor:
             df = self.process_stage_3(df)
             self.process_stage_4(df)
             self.process_stage_5()
+            # Each batch's merges add files, and every _epic_view lookup scans this table.
+            self.spark.sql(f"OPTIMIZE {self.table_name}")
             activity.logger.info("Mapping table derivation complete")
         finally:
             self.postprocess()
