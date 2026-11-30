@@ -1,5 +1,8 @@
-# Upstream third-party images pulled by Scout's charts, pinned into the
-# build-lane haul (ADR 0033). These live in registries we don't control, so they
+# Explicit build-lane supplement: Scout wrapper charts' third-party images,
+# plus Valkey's server and exporter for disconnected pulls (ADR 0033).
+# Other upstream charts' images are not discovered here; this is not a full
+# site preload inventory. See docs/source/operate/air-gapped.md.
+# These live in registries we don't control, so they
 # are hauled by @digest and synced WITHOUT our cosign --key (trust = immutable
 # digest + upstream provenance), separate from the --key-verified Scout components.
 #

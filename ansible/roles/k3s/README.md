@@ -46,6 +46,9 @@ k3s_registry_mirror_prefixes:
 ```
 
 Prefixes are relative to Harbor; the projects and images must already exist.
+Get the full site preload manifest from the team assembling the site's disconnected
+installation media, as described in [Disconnected site preload inventory](../../../docs/source/operate/air-gapped.md#disconnected-site-preload-inventory).
+The build-lane `upstream-images.txt` is only a curated supplement, not that full list.
 Run `make install-k3s` to apply routing changes through the existing node restart.
 The configured Harbor CA, pull robot and fallback setting also apply to these paths.
 
