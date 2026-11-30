@@ -990,7 +990,7 @@ test_random_user_cannot_impersonate if {
 
 test_service_principal_cannot_impersonate_a_service_principal if {
 	not trino.allow with input as impersonate_input("superset_svc", "report_viewer_svc")
-	not trino.allow with input as impersonate_input("voila_svc", "superset_svc")
+	not trino.allow with input as impersonate_input("report_viewer_svc", "superset_svc")
 }
 
 test_service_principal_cannot_impersonate_a_view_owner if {
