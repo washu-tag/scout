@@ -74,7 +74,7 @@
           "for": "15m",
           "annotations": {
             "summary": "The cache Valkey is evicting entries constantly",
-            "description": "The cache Valkey has evicted {{ printf \"%.1f\" $values.A.Value }} keys/s for 15 minutes, so cached query results are pushed out before they are reused. Raise valkey_cache_maxmemory and valkey_cache_resources, or lower report_viewer_cache_ttl_seconds.",
+            "description": "The cache Valkey has evicted {{ printf \"%.1f\" $values.A.Value }} keys/s for 15 minutes, so cached query results are pushed out before they are reused. Raise valkey_cache_memory_mib, or lower report_viewer_cache_ttl_seconds.",
             "URL": "[% server_hostname %]"
           },
           "labels": {},

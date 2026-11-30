@@ -827,19 +827,18 @@ valkey_cache_report_viewer_password: $(openssl rand -hex 32 | ansible-vault encr
 valkey_cache_superset_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
 ```
 
-Size the cache instance with `valkey_cache_resources` (container limit, default
-2Gi) and `valkey_cache_maxmemory` (default `1536mb`; keep it below the limit):
+Size the cache instance with `valkey_cache_memory_mib` (default 2048). It sets the
+pod's memory request and limit, so the node reserves what the cache can grow to,
+and Valkey's `maxmemory` is three quarters of it:
 
 ```yaml
-valkey_cache_maxmemory: 3gb
-valkey_cache_resources:
-  limits:
-    memory: 4Gi
+valkey_cache_memory_mib: 4096
 ```
 
-Two Grafana alerts watch them: the shared instance above 75% of its memory
-limit (`valkey-high-memory-usage-alert.json.j2`), and the cache instance evicting
-constantly, a sign it is too small (`valkey-cache-evictions-alert.json.j2`).
+Three Grafana alerts watch them:
+- the shared instance above 75% of its memory limit (`valkey-high-memory-usage-alert.json.j2`);
+- the cache instance evicting constantly, a sign it is too small (`valkey-cache-evictions-alert.json.j2`);
+- the cache pod above 90% of its memory limit (`valkey-cache-memory-alert.json.j2`).
 
 #### Grafana Alerting
 

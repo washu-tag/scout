@@ -41,14 +41,18 @@ valkey_acl_passwords: {}
 # query caches), never sessions or queues. No persistence, so nothing reaches disk.
 # valkey_cache_password, valkey_cache_report_viewer_password and
 # valkey_cache_superset_password: defined in inventory.yaml (use vault encryption)
-valkey_cache_maxmemory: 1536mb
+# Size of the cache instance: its memory request and limit are both this, so
+# the scheduler reserves what it can grow to, and maxmemory is three quarters
+# of it, leaving room for Valkey's own overhead.
+valkey_cache_memory_mib: 2048
+valkey_cache_maxmemory: '{{ valkey_cache_memory_mib | int * 3 // 4 }}mb'
 valkey_cache_resources_default:
   requests:
     cpu: 100m
-    memory: 256Mi
+    memory: '{{ valkey_cache_memory_mib }}Mi'
   limits:
     cpu: 1
-    memory: 2Gi
+    memory: '{{ valkey_cache_memory_mib }}Mi'
 valkey_cache_config: |
   appendonly no
   save ""

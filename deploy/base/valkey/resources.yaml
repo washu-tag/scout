@@ -134,10 +134,12 @@ spec:
       port: 6379
     dataStorage:
       enabled: false
+    # Mirrors valkey_cache_memory_mib: request = limit, so the node reserves what
+    # the cache can grow to; maxmemory is three quarters of it.
     resources:
       requests:
         cpu: 100m
-        memory: 256Mi
+        memory: 2Gi
       limits:
         cpu: 1
         memory: 2Gi
