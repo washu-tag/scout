@@ -238,6 +238,34 @@ test_select_from_hidden_table_denied if {
 		with data.hidden_tables as fixture_hidden_tables
 }
 
+hidden_metadata_allowed(user, attrs, table) if {
+	trino.allow with input as select_input(user, [], "delta", "default", table)
+		with trino.user_attrs as attrs
+}
+
+test_hidden_tables_metadata_tables_are_hidden if {
+	attrs := {"enabled": true, "groups": ["scout-user"]}
+	not hidden_metadata_allowed("alice", attrs, "reports_report_patient_mapping$history")
+	not hidden_metadata_allowed("alice", attrs, "reports_report_patient_mapping$files")
+	not hidden_metadata_allowed("alice", attrs, "reports_report_patient_mapping$partitions")
+}
+
+test_hidden_tables_metadata_tables_allowed_with_bypass if {
+	attrs := {"enabled": true, "groups": ["scout-user"], "bypass_hidden_tables": ["true"]}
+	hidden_metadata_allowed("alice", attrs, "reports_report_patient_mapping$history")
+}
+
+test_report_viewer_reads_only_a_hidden_tables_history if {
+	hidden_metadata_allowed("report_viewer_svc", {}, "reports_report_patient_mapping$history")
+	not hidden_metadata_allowed("report_viewer_svc", {}, "reports_report_patient_mapping$files")
+	not hidden_metadata_allowed("report_viewer_svc", {}, "reports_report_patient_mapping")
+}
+
+test_unhidden_tables_metadata_tables_unaffected if {
+	attrs := {"enabled": true, "groups": ["scout-user"]}
+	hidden_metadata_allowed("alice", attrs, "reports_latest$history")
+}
+
 test_filter_tables_hides_hidden_table if {
 	# FilterTables is what populates SHOW TABLES. Denying it for a
 	# view-only table drops the table from the listing.
