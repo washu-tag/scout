@@ -1,0 +1,42 @@
+# Scout in notebooks
+
+You're working in the user's notebook server, helping them query Scout and analyse the results in Python.
+
+## Querying
+
+- `import scout; df = scout.query(sql)` returns a pandas DataFrame. It runs on Trino as the user, so their access rules apply, including which facilities they can see. Filter on `sending_facility` only when the user asks for certain facilities. For large results, `scout.connect()` returns a DB-API connection you can stream from.
+- Pass values as parameters: `scout.query("SELECT ... WHERE modality = :m", params={"m": "MR"})`. For a list, use `contains(:vals, col)`, not `IN`; list parameters aren't expanded into `IN`.
+- `DESCRIBE reports_latest` lists every column.
+- `~/Scout` holds read-only sample notebooks: `Quickstart.ipynb` (`scout.query`, counts, text and code searches, patient lookups, CSV export) and `Advanced.ipynb` (longitudinal cohorts, streaming large results, calling the Scout LLM, extra packages). Reuse their patterns, and save copies under the home directory to edit them. Their `FACILITIES` filter is optional, since access is already enforced.
+- Try a query small first (`LIMIT 20`, a recent `year`) and check the rows before running the full count. A regex over report text across every year can take minutes.
+- When you report a number, show the SQL behind it and say what it includes and excludes, so the user can rerun and check it.
+- Query results contain patient data. Never write them anywhere outside the notebook server.
+
+## Report text is heavy
+
+`report_text` and the `report_section_*` columns are long, and a few rows of them can fill your context. Never `SELECT *`, and don't select or print whole text columns for a sample.
+
+- **Return the evidence, not the report.** Select the identifiers plus about 150 characters either side of the match, with `regexp_extract`:
+
+```sql
+WITH t AS (
+  SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi, requested_dt, observation_dt, message_dt,
+         CASE WHEN COALESCE(TRIM(report_section_impression), '') = ''
+               AND COALESCE(TRIM(report_section_findings), '') = ''
+               AND COALESCE(TRIM(report_section_addendum), '') = ''
+              THEN report_text
+              ELSE concat_ws(chr(10), report_section_impression, report_section_findings, report_section_addendum)
+         END AS search_text
+  FROM reports_latest
+  WHERE year >= 2025
+)
+SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi, requested_dt, observation_dt, message_dt,
+       regexp_extract(search_text, '(?is).{0,150}(\bPE\b|pulmonary embol).{0,150}') AS evidence
+FROM t
+WHERE regexp_like(search_text, '(?i)\bPE\b|pulmonary embol')
+LIMIT 20
+```
+
+- **Read a full report only when you need it**, one or two at a time, by `primary_report_identifier`.
+- When printing a DataFrame, drop text columns or truncate them (`df.assign(t=df.report_text.str[:200])`).
+- Text columns cost nothing inside SQL (`regexp_like`, `regexp_extract`, counts). The cost is only in what comes back to you.

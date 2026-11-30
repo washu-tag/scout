@@ -12,11 +12,11 @@ description: How to find liver LI-RADS cohorts in radiology reports. Use for que
    - Surveillance categories: `US-1` negative, `US-2` subthreshold, `US-3` positive. A "concerning", "suspicious", or "positive" surveillance US means `US-3`. Ask whether `US-2` should count.
    - Don't filter on modality unless the user asks. LI-RADS categories show up on CT, MR, US, PET and NM reports, so break counts down by `modality` and let the user narrow it.
 
-3. **Search the impression, fall back to full text.** Use `COALESCE(report_section_impression, report_text)`. Older reports have no parsed sections. Searching full text when the impression exists also matches reference legends (see `references/boilerplate.md`).
+3. **Search the sections, as the core text-search rule says:** impression, findings and addendum, and `report_text` only when all three are blank. Searching `report_text` when sections exist also matches reference legends (see `references/boilerplate.md`) and categories from earlier exams.
 
 4. **Match the category with a variety of spellings,** `LR-5`, `LI-RADS 5`, `LR5`. Never use loose patterns like `LR.{0,20}5`, which match unrelated text. Patterns are in `references/patterns.md`.
 
-5. **Drop mentions that are not this exam's category.** Match per sentence and drop sentences about treated observations ("pretreatment category LR-5", "previously categorized LR-5", `LR-TR`) and negations ("No LR-4 or LR-5 observation"). See `references/patterns.md`.
+5. **Drop mentions that are not this exam's category.** Match per sentence and drop sentences about treated observations ("pretreatment category LR-5", "status post TACE of a segment VI LR-5 observation", `LR-TR`) and negations ("No LR-4 or LR-5 observation"). See `references/patterns.md`.
 
 6. **Sample once, then count.** Run one small query (`LIMIT 10`) that returns the matched sentence. If the matches look right, count and answer. Only fix the pattern and sample again if a match is clearly wrong; two samples is the most you need.
 
