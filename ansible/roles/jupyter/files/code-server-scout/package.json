@@ -12,6 +12,31 @@
     "onStartupFinished"
   ],
   "contributes": {
+    "configurationDefaults": {
+      "files.exclude": {
+        "**/..*": true,
+        "**/.ipynb_checkpoints": true,
+        ".bash_history": true,
+        ".bash_logout": true,
+        ".bashrc": true,
+        ".cache": true,
+        ".claude.json": true,
+        ".conda": true,
+        ".config": true,
+        ".copilot": true,
+        ".ipython": true,
+        ".jupyter": true,
+        ".lesshst": true,
+        ".local": true,
+        ".npm": true,
+        ".profile": true,
+        ".python_history": true,
+        ".viminfo": true,
+        ".vscode-oss-shared": true,
+        ".wget-hsts": true,
+        ".yarn": true
+      }
+    },
     "commands": [
       {
         "command": "scout.setGatewayKey",
