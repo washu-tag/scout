@@ -71,6 +71,11 @@ _resolving: dict[str, asyncio.Task] = {}
 # table was last looked up, successfully or not.
 _versions: dict[_Table, str] = {}
 _checked: dict[_Table, float] = {}
+# When each version was last read successfully. A timer re-reads them all every
+# refresh interval, busy or idle; one older than a few intervals means those
+# reads are failing, and isn't trusted, since its table may have moved since.
+_read_at: dict[_Table, float] = {}
+_refresher: asyncio.Task | None = None
 _refreshing: set[_Table] = set()
 
 # Startup read of every table's version, so a search is cacheable from its first
@@ -89,6 +94,7 @@ class Lookup:
     # or a dependency unavailable).
     digest: str | None = None
     fingerprint: str | None = None
+    published_ms: int | None = None
     # The table versions known at lookup when the key couldn't be built yet: read
     # before the query started, so safe to key a write on once its tables are known.
     known: dict[_Table, str] | None = None
@@ -135,7 +141,11 @@ def _opa_client() -> httpx.AsyncClient:
 
 async def aclose() -> None:
     """Drop pending work (a lost write only costs a later miss) and close."""
-    global _valkey, _opa
+    global _valkey, _opa, _refresher
+    if _refresher is not None:
+        _refresher.cancel()
+        await asyncio.wait([_refresher])
+        _refresher = None
     for task in list(_pending):
         task.cancel()
     await wait_pending()
@@ -208,16 +218,28 @@ def _data_version(user: str, sql: str) -> str | None:
         if retry and sql not in _resolving:
             _resolving[sql] = _spawn(_resolve_tables(user, sql))
         return None
-    stale = [
+    # The timer keeps versions already read fresh; only never-read ones (or ones
+    # whose first read failed) are fetched here.
+    unread = [
         t
         for t in tables
-        if t not in _refreshing
+        if t not in _read_at
+        and t not in _refreshing
         and now - _checked.get(t, -math.inf) > settings.cache_version_refresh_seconds
     ]
-    if stale:
-        _refreshing.update(stale)
-        _spawn(_refresh_versions(stale))
-    return _version_of(tables, _versions)
+    if unread:
+        _refreshing.update(unread)
+        _spawn(_refresh_versions(unread))
+    return _version_of(tables, _trusted_versions(now))
+
+
+def _trusted_versions(now: float) -> dict[_Table, str]:
+    max_age = 3 * settings.cache_version_refresh_seconds
+    return {
+        t: v
+        for t, v in _versions.items()
+        if now - _read_at.get(t, -math.inf) <= max_age
+    }
 
 
 def _version_of(tables: tuple[_Table, ...], versions: dict[_Table, str]) -> str | None:
@@ -276,7 +298,7 @@ def _quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-async def _refresh_versions(tables: list[_Table], quiet: bool = False) -> None:
+async def _refresh_versions(tables: list[_Table], quiet: bool = False) -> bool:
     def history(i: int, table: _Table) -> str:
         catalog, schema, name = table
         return (
@@ -290,24 +312,54 @@ async def _refresh_versions(tables: list[_Table], quiet: bool = False) -> None:
         )
         # Every Delta table has a commit, so no history means the read was
         # filtered, and a version recorded from it would never change.
+        now = time.monotonic()
         for row in rows:
             if row["version"] is not None:
                 _versions[tables[row["i"]]] = f"{row['version']}:{row['ts']}"
+                _read_at[tables[row["i"]]] = now
     except Exception:
         if not quiet:
             log.warning("cache: input-table version refresh failed", exc_info=True)
+        return False
     finally:
         now = time.monotonic()
         for t in tables:
             _checked[t] = now
         _refreshing.difference_update(tables)
+    return True
 
 
 def start_warm_up() -> None:
-    global _warm_up, _warm_up_started
+    global _warm_up, _warm_up_started, _refresher
     if enabled():
         _warm_up_started = time.monotonic()
         _warm_up = _spawn(_read_all_versions())
+        _refresher = asyncio.create_task(_refresh_loop())
+
+
+async def _refresh_loop() -> None:
+    while True:
+        await asyncio.sleep(settings.cache_version_refresh_seconds)
+        await _refresh_read_versions()
+
+
+async def _refresh_read_versions() -> None:
+    """Re-read every version read before, in one query; if that fails (a table
+    gone, say), one query per table, so one bad table can't stall the rest."""
+    tables = [t for t in _read_at if t not in _refreshing]
+    if not tables:
+        return
+    _refreshing.update(tables)
+    if await _refresh_versions(tables, quiet=True):
+        return
+    limit = asyncio.Semaphore(8)
+
+    async def one(table: _Table) -> None:
+        async with limit:
+            _refreshing.add(table)
+            await _refresh_versions([table])
+
+    await asyncio.gather(*(one(t) for t in tables))
 
 
 def warmed_up() -> bool:
@@ -402,13 +454,13 @@ async def lookup(
         if fingerprint is None:
             metrics.CACHE_LOOKUPS.labels(op=op, result="unavailable").inc()
             return found
-        found.fingerprint, published_ms = fingerprint
-        found.settled = published_ms is not None and (
-            time.time() * 1000 - published_ms
+        found.fingerprint, found.published_ms = fingerprint
+        found.settled = found.published_ms is not None and (
+            time.time() * 1000 - found.published_ms
             >= settings.cache_bundle_age_seconds * 1000
         )
         if version is None:
-            found.known = dict(_versions)
+            found.known = _trusted_versions(time.monotonic())
             metrics.CACHE_LOOKUPS.labels(op=op, result="cold").inc()
         else:
             found.digest = _digest(user, found.fingerprint, version, sql, *parts)
@@ -460,7 +512,8 @@ async def _get(op: str, key: str) -> Any | None:
 
 def remember(found: Lookup, value: Any) -> None:
     """Store `value` under the lookup's key, unless the user bundle was too new
-    when the query started for every OPA replica to have had it."""
+    when the query started for every OPA replica to have had it, or the user's
+    fingerprint has changed by the time the result is written."""
     if found.digest is None and found.known is None:
         return
     if not found.settled:
@@ -473,6 +526,11 @@ async def _put_late(found: Lookup, value: Any) -> None:
     digest = await _digest_late(found)
     if digest is None:
         metrics.CACHE_WRITES.labels(op=found.op, result="unversioned").inc()
+        return
+    # A bundle published while the query ran may have reached the replica Trino
+    # asked, so the rows could reflect permissions other than the key's.
+    if await _fingerprint(found.user) != (found.fingerprint, found.published_ms):
+        metrics.CACHE_WRITES.labels(op=found.op, result="unsettled").inc()
         return
     await _put(found.op, _key(found.op, digest), value, settings.cache_ttl_seconds)
 

@@ -139,6 +139,28 @@ def test_still_read_while_the_bundle_is_new(env):
     assert found.key == stored.key and found.value == [1]
 
 
+def test_not_stored_when_the_fingerprint_changes_while_the_query_runs(env):
+    async def go():
+        found = await cache.lookup("rows", "alice", "SELECT 1")
+        env.published_ms = int(time.time() * 1000)
+        cache.remember(found, [1])
+        await cache.wait_pending()
+
+    asyncio.run(go())
+    assert env.valkey.data == {}
+
+
+def test_not_stored_when_the_hash_changes_while_the_query_runs(env):
+    async def go():
+        found = await cache.lookup("rows", "alice", "SELECT 1")
+        env.fingerprints["alice"] = "fp-a2"
+        cache.remember(found, [1])
+        await cache.wait_pending()
+
+    asyncio.run(go())
+    assert env.valkey.data == {}
+
+
 def test_not_stored_when_the_publish_time_is_unknown(env):
     env.published_ms = None
     asyncio.run(_store("rows", "alice", [1], "SELECT 1"))
@@ -215,7 +237,9 @@ def delta(monkeypatch) -> _FakeDelta:
     monkeypatch.setattr(cache, "_resolving", {})
     monkeypatch.setattr(cache, "_versions", {})
     monkeypatch.setattr(cache, "_checked", {})
+    monkeypatch.setattr(cache, "_read_at", {})
     monkeypatch.setattr(cache, "_refreshing", set())
+    monkeypatch.setattr(cache, "_refresher", None)
     return d
 
 
@@ -254,9 +278,47 @@ def test_data_version_covers_every_input_table(delta):
     assert delta.users[delta.calls.index(histories[0])] is None, "as Report Viewer"
 
     delta.versions["reports_report_patient_mapping"] = 5
-    assert _version(_VIEW_SQL) == first, "re-read only once the refresh is due"
-    cache._checked.clear()
-    assert _version(_VIEW_SQL) != first
+    assert _version(_VIEW_SQL) == first, "lookups don't re-read known versions"
+    asyncio.run(cache._refresh_read_versions())
+    assert _version(_VIEW_SQL) != first, "the timer's round does"
+
+
+def test_timer_rereads_every_known_version_in_one_query(delta):
+    delta.inputs[_VIEW_SQL] = _VIEW_INPUTS
+    delta.versions = {"reports_latest": 2, "reports_report_patient_mapping": 4}
+    _version(_VIEW_SQL)
+    calls = len(delta.calls)
+    asyncio.run(cache._refresh_read_versions())
+    (query,) = delta.calls[calls:]
+    assert "reports_latest$history" in query and "mapping$history" in query
+
+
+def test_warm_up_starts_the_timer_and_shutdown_stops_it(live, delta, monkeypatch):
+    monkeypatch.setattr(settings, "cache_version_refresh_seconds", 0.02)
+    delta.listed = ["reports_latest"]
+    delta.versions = {"reports_latest": 2}
+
+    async def go():
+        cache.start_warm_up()
+        await asyncio.sleep(0.1)
+        rounds = sum(1 for c in delta.calls if "$history" in c)
+        await cache.aclose()
+        return rounds, cache._refresher
+
+    rounds, refresher = asyncio.run(go())
+    assert rounds > 2, "the warm-up read, then the timer's rounds"
+    assert refresher is None
+
+
+def test_timer_falls_back_to_one_query_per_table(delta):
+    delta.inputs[_VIEW_SQL] = _VIEW_INPUTS
+    delta.versions = {"reports_latest": 2, "reports_report_patient_mapping": 4}
+    _version(_VIEW_SQL)
+    del delta.versions["reports_report_patient_mapping"]
+    delta.versions["reports_latest"] = 3
+    asyncio.run(cache._refresh_read_versions())
+    latest = ("delta", "default", "reports_latest")
+    assert cache._versions[latest] == "3:2026-11-01", "one bad table can't stall it"
 
 
 def test_data_version_none_when_an_input_is_outside_delta(delta):
@@ -265,15 +327,16 @@ def test_data_version_none_when_an_input_is_outside_delta(delta):
     assert not any("$history" in c for c in delta.calls)
 
 
-def test_failed_version_refresh_keeps_the_last_value_and_waits(delta):
+def test_failed_version_refresh_keeps_the_last_value_until_untrusted(delta):
     delta.inputs[_VIEW_SQL] = _VIEW_INPUTS
     delta.versions = {"reports_latest": 2, "reports_report_patient_mapping": 4}
     first = _version(_VIEW_SQL)
-    cache._checked.clear()
     delta.fail = True
-    calls = len(delta.calls)
-    assert _version(_VIEW_SQL) == first
-    assert len(delta.calls) == calls + 1, "one retry per refresh interval"
+    asyncio.run(cache._refresh_read_versions())
+    assert _version(_VIEW_SQL) == first, "a failed round keeps what was read"
+    for t in cache._read_at:
+        cache._read_at[t] -= 3 * settings.cache_version_refresh_seconds + 1
+    assert _version(_VIEW_SQL) is None, "until it's too old to trust"
 
 
 def test_failed_table_lookup_waits_before_retrying(delta):
@@ -561,6 +624,7 @@ def _known(delta: _FakeDelta, **versions: int) -> None:
         delta.versions[name] = v
         cache._versions[("delta", "default", name)] = f"{v}:2026-11-01"
         cache._checked[("delta", "default", name)] = now
+        cache._read_at[("delta", "default", name)] = now
 
 
 def test_first_run_is_cached_when_its_tables_versions_are_known(live, delta):
@@ -602,6 +666,25 @@ def test_filtered_history_is_never_recorded_as_a_version(delta):
     delta.filtered = {"reports_report_patient_mapping"}
     assert _version(_VIEW_SQL) is None
     assert ("delta", "default", "reports_report_patient_mapping") not in cache._versions
+
+
+def test_versions_not_read_recently_are_not_trusted(live, delta, monkeypatch):
+    delta.inputs[_VIEW_SQL] = _VIEW_INPUTS
+    _known(delta, reports_latest=2, reports_report_patient_mapping=4)
+    long_ago = time.monotonic() - 3 * settings.cache_version_refresh_seconds - 1
+    for t in list(cache._read_at):
+        cache._read_at[t] = long_ago
+        cache._checked[t] = long_ago
+    cache._tables[_VIEW_SQL] = (tuple(sorted(_VIEW_INPUTS)), time.monotonic())
+
+    async def go():
+        stale = await cache.lookup("rows", "alice", _VIEW_SQL)
+        await cache._refresh_read_versions()
+        return stale, await cache.lookup("rows", "alice", _VIEW_SQL)
+
+    stale, fresh = asyncio.run(go())
+    assert stale.digest is None and stale.known == {}, "versions too old to trust"
+    assert fresh.digest is not None, "trusted again after the timer's round"
 
 
 def test_table_memory_drops_the_least_recently_used_search(live, delta, monkeypatch):
