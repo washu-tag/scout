@@ -46,6 +46,7 @@ from sqlglot.tokens import TokenType
 from . import metrics, trino_client
 from .config import settings
 from .evidence import DIALECT
+from .logging_setup import scrub_for_log
 
 log = logging.getLogger(__name__)
 
@@ -415,7 +416,12 @@ async def lookup(
             if found.value is not None:
                 # No SQL or uploaded IDs: either can carry patient identifiers.
                 log.info(
-                    "cache: hit", extra={"user": user, "op": op, "item_id": item_id}
+                    "cache: hit",
+                    extra={
+                        "user": scrub_for_log(user),
+                        "op": op,
+                        "item_id": scrub_for_log(item_id),
+                    },
                 )
     return found
 
