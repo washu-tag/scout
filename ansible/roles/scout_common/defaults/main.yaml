@@ -60,6 +60,10 @@ local_kubeconfig_yaml: "{{ (local_kubeconfig_dir + '/config') if ansible_control
 # Default assumes running Ansible from within the cloned scout repo
 scout_repo_dir: '{{ (playbook_dir ~ "/../..") | realpath }}'
 
+# Markdown knowledge for chat and notebook agents (ADR 0044). A site points this at its
+# own copy of the whole directory.
+scout_knowledge_dir: '{{ scout_repo_dir }}/scout-knowledge'
+
 # Clone/update scout repo to scout_repo_dir before deployment
 # Default: false (assumes running from within cloned repo)
 # Set to true to clone or update the repo to a different location

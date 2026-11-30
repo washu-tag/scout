@@ -142,7 +142,7 @@ kubectl logs -n scout-analytics -l app.kubernetes.io/name=open-webui-bootstrap -
 
 ### What gets configured automatically
 
-**Scout Explorer models** — per `scout_models` entry with a `ui:` block: display name, description, system prompt (`helm/open-webui-bootstrap/files/payloads/scout-system-prompt.md`), Scout report-viewer tool reference (`scout_report_viewer_tool`), suggestion prompts, profile image, capability flags (`web_search` / `code_interpreter` / `terminal` / `image_generation` / `citations` disabled), and advanced params (`function_calling: native`, `reasoning_effort: high`, `keep_alive` derived from `preload`). The raw Ollama tag (e.g. `gemma4:31b`) is hidden from the picker.
+**Scout Explorer models** — per `scout_models` entry with a `ui:` block: display name, description, system prompt (from `scout-knowledge/`, ADR 0044), Scout report-viewer tool reference (`scout_report_viewer_tool`), suggestion prompts, profile image, capability flags (`web_search` / `code_interpreter` / `terminal` / `image_generation` / `citations` disabled), and advanced params (`function_calling: native`, `reasoning_effort: high`, `keep_alive` derived from `preload`). The raw Ollama tag (e.g. `gemma4:31b`) is hidden from the picker.
 
 **Filter Functions** — installed, configured with valves, and toggled global on every deploy:
 - **Link Sanitizer** ([ADR 0010](../../../docs/internal/adr/0010-open-webui-link-exfiltration-filter.md))
@@ -179,9 +179,9 @@ scout_models:
 open_webui_admin_setup_enabled: false
 ```
 
-### Editing the system prompt
+### Editing the system prompt and skills
 
-Query instructions, schema reference, and charting-output rules all live in `helm/open-webui-bootstrap/files/payloads/scout-system-prompt.md`. Edit, re-run `make install-chat`; the bootstrap Job updates each Scout Explorer model on the next deploy. `docs/source/dataschema.md` remains the canonical schema reference for humans and notebooks; the prompt is a query-focused subset.
+The system prompt and skills come from `scout_knowledge_dir` (default `scout-knowledge/` in the repo, ADR 0044). The system prompt is `owui/owui.md` followed by `core.md`, and each folder under `skills/` and `owui/skills/` becomes an Open WebUI skill that Scout models load when a question matches its description. Edit, re-run `make install-chat`; the bootstrap Job updates the models and skills. A site with its own data points `scout_knowledge_dir` at its own copy of the whole directory. `docs/source/dataschema.md` remains the canonical schema reference; `core.md` is a query-focused subset.
 
 ### PersistentConfig — note for the curious
 
@@ -242,7 +242,7 @@ kubectl exec -n scout-analytics deploy/ollama -- ollama list
 
 - **Main Scout Docs**: https://washu-scout.readthedocs.io/
 - **Open WebUI Docs**: https://docs.openwebui.com/
-- **Scout Query Prompt**: `helm/open-webui-bootstrap/files/payloads/scout-system-prompt.md`
+- **Scout knowledge (system prompt and skills)**: `scout-knowledge/`
 - **Link Sanitizer Filter**: `helm/open-webui-bootstrap/files/payloads/link_sanitizer_filter.py`
 - **Scout UI Defaults (Event function)**: `helm/open-webui-bootstrap/files/payloads/scout_ui_defaults_event.py`
 - **ADRs**:

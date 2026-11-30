@@ -10,6 +10,7 @@ metadata:
     # the ConfigMap's rendered content hashes here, so any inventory edit
     # produces a different annotation and Helm replaces the Job.
     checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    checksum/knowledge: {{ .Values.knowledge.checksum | quote }}
     "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-weight": "5"
     # before-hook-creation: clears any leftover Job from a previous failed run
@@ -68,9 +69,19 @@ spec:
             - name: config
               mountPath: /app/config
               readOnly: true
+            {{- if .Values.knowledge.configMap }}
+            - name: knowledge
+              mountPath: /app/knowledge
+              readOnly: true
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
         - name: config
           configMap:
             name: {{ include "open-webui-bootstrap.fullname" . }}-config
+        {{- if .Values.knowledge.configMap }}
+        - name: knowledge
+          configMap:
+            name: {{ .Values.knowledge.configMap }}
+        {{- end }}

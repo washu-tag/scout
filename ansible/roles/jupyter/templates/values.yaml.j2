@@ -273,6 +273,13 @@ singleuser:
               printf '\n%s\n' "$codex_key_hook" >> /home/$NB_USER/.bashrc
             fi
 
+            # Codex has no admin AGENTS.md, so link Scout's unless the user has one.
+            codex_agents=/home/$NB_USER/.codex/AGENTS.md
+            if [ ! -e "$codex_agents" ] && [ ! -L "$codex_agents" ]; then
+              mkdir -p /home/$NB_USER/.codex
+              ln -s /etc/claude-code/CLAUDE.md "$codex_agents"
+            fi
+
             # #496: surface branding into ~/.jupyter/custom via symlink instead
             # of mounting there. A subPath mount under ~/.jupyter makes kubelet
             # create the dir as root on first spawn, blocking ~/.jupyter/lab and
@@ -395,9 +402,30 @@ singleuser:
           defaultMode: 0644
       claude-code-managed:
         name: claude-code-managed
-        configMap:
-          name: claude-code-managed
+        projected:
           defaultMode: 0644
+          sources:
+            - configMap:
+                name: claude-code-managed
+            - configMap:
+                name: scout-knowledge
+                items:
+                  - key: AGENTS.md
+                    path: CLAUDE.md
+{% for f in scout_knowledge_notebook_skill_files %}
+                  - key: {{ f.key }}
+                    path: .claude/skills/{{ f.path }}
+{% endfor %}
+      codex-skills:
+        name: codex-skills
+        configMap:
+          name: scout-knowledge
+          defaultMode: 0644
+          items:
+{% for f in scout_knowledge_notebook_skill_files %}
+            - key: {{ f.key }}
+              path: {{ f.path }}
+{% endfor %}
 {% if jupyter_codex_requirements %}
       codex-requirements:
         name: codex-requirements
@@ -477,6 +505,10 @@ singleuser:
       claude-code-managed:
         name: claude-code-managed
         mountPath: /etc/claude-code
+        readOnly: true
+      codex-skills:
+        name: codex-skills
+        mountPath: /etc/codex/skills
         readOnly: true
 {% if jupyter_codex_requirements %}
       codex-requirements:

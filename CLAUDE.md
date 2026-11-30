@@ -267,10 +267,8 @@ code, trim or streamline the existing comments in the area you touch.
 ## Common Modification Patterns
 
 - **Add an HL7 field** — parser in `extractor/hl7-transformer/`, then
-  `docs/source/dataschema.md`, then the "Tables & Columns Reference" in
-  `helm/open-webui-bootstrap/files/payloads/scout-system-prompt.md` (schema docs are
-  inlined into that prompt because native function-calling bypasses OWUI's RAG
-  injection, so a new field is invisible to chat until it is added there).
+  `docs/source/dataschema.md`, then the columns table in `scout-knowledge/core.md`
+  (chat and notebook agents only know the columns listed there, ADR 0044).
 - **Change the ingest workflow** — Java in `extractor/hl7log-extractor/`, then
   `make install-extractor`.
 - **Adjust resources (heap, CPU, memory, storage)** — override in `inventory.yaml`.

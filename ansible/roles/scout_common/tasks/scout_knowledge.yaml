@@ -1,0 +1,64 @@
+---
+# Publish the scout-knowledge ConfigMap (ADR 0044) from scout_knowledge_dir.
+#
+# Include with:
+#
+#   - name: Publish Scout knowledge
+#     ansible.builtin.include_role:
+#       name: scout_common
+#       tasks_from: scout_knowledge
+#     vars:
+#       scout_knowledge_namespace: '{{ my_namespace }}'
+#
+# Keys: owui-system-prompt.md (owui/owui.md + core.md), AGENTS.md
+# (notebook/notebook.md + core.md), and one key per skill file:
+# skills__<skill>__<path> for skills/, owui-skills__ for owui/skills/, and
+# notebook-skills__ for notebook/skills/, with / written as __.
+# Sets scout_knowledge_checksum and scout_knowledge_notebook_skill_files
+# ({key, path} for the notebook mounts).
+- name: Discover Scout knowledge skill files
+  delegate_to: localhost
+  ansible.builtin.find:
+    paths: '{{ scout_knowledge_dir }}/{{ item }}'
+    recurse: true
+    file_type: file
+  loop: [skills, owui/skills, notebook/skills]
+  register: _scout_knowledge_skill_files
+
+- name: Build Scout knowledge ConfigMap data
+  ansible.builtin.set_fact:
+    _scout_knowledge_data: >-
+      {%- set core = lookup('file', scout_knowledge_dir ~ '/core.md') -%}
+      {%- set data = {
+            'owui-system-prompt.md': lookup('file', scout_knowledge_dir ~ '/owui/owui.md') ~ '\n\n' ~ core ~ '\n',
+            'AGENTS.md': lookup('file', scout_knowledge_dir ~ '/notebook/notebook.md') ~ '\n\n' ~ core ~ '\n'} -%}
+      {%- for result in _scout_knowledge_skill_files.results -%}
+      {%- set prefix = result.item | replace('/', '-') ~ '__' -%}
+      {%- for f in result.files | map(attribute='path') | sort -%}
+      {%- set _ = data.update({prefix ~ (f | relpath(scout_knowledge_dir ~ '/' ~ result.item) | replace('/', '__')): lookup('file', f) ~ '\n'}) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ data }}
+
+- name: Set Scout knowledge facts
+  ansible.builtin.set_fact:
+    scout_knowledge_checksum: '{{ _scout_knowledge_data | to_json | hash("sha256") }}'
+    scout_knowledge_notebook_skill_files: >-
+      {%- set files = [] -%}
+      {%- for key in _scout_knowledge_data.keys() | sort if key is match('^(skills|notebook-skills)__') -%}
+      {%- set _ = files.append({'key': key, 'path': key.split('__', 1)[1] | replace('__', '/')}) -%}
+      {%- endfor -%}
+      {{ files }}
+
+- name: Publish scout-knowledge ConfigMap in {{ scout_knowledge_namespace }}
+  delegate_to: localhost
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: scout-knowledge
+        namespace: '{{ scout_knowledge_namespace }}'
+      data: '{{ _scout_knowledge_data }}'
+    kubeconfig: '{{ local_kubeconfig_yaml }}'

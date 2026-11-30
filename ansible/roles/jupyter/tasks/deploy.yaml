@@ -242,6 +242,13 @@
          | rejectattr('key', 'in', ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'])
          | items2dict }}
 
+- name: Publish Scout knowledge
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: scout_knowledge
+  vars:
+    scout_knowledge_namespace: '{{ jupyter_namespace }}'
+
 - name: Build starter files for user home directories
   ansible.builtin.set_fact:
     _jupyter_starter_data: >-

@@ -665,6 +665,11 @@ each user's `chatLanguageModels.json` whenever VS Code starts, so model and URL 
 reach existing users. Keep per-user values, such as key placeholders, in
 `jupyter_user_starter_files`.
 
+Claude Code and Codex also get Scout's knowledge from `scout_knowledge_dir` (ADR 0044):
+`notebook/notebook.md` and `core.md` as Claude Code's managed `CLAUDE.md`, linked to
+`~/.codex/AGENTS.md` unless the user has their own, and the skills in `skills/` and
+`notebook/skills/` under `/etc/claude-code/.claude/skills` and `/etc/codex/skills`.
+
 On air-gapped clusters, add the gateway domain to `squid_extra_allowed_domains` and
 make sure `jupyter_egress_allow_cidr` covers the staging node. Notebook pods reach it
 through Squid.

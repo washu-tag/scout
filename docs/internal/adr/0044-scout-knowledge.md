@@ -20,47 +20,43 @@ All of these clients (OWUI, Claude Code, and Codex) now read the same skill form
 
 ```
 scout-knowledge/
-  core.md          rules for every query, table reference, SQL patterns, examples
-  owui-tools.md    how to use the Open WebUI tools (find_reports, query_sql, charts)
-  notebook.md      how to query from a notebook (scout.query(), DESCRIBE)
-  skills/
+  core.md                tables, columns and query rules, the same in every client
+  skills/                skills for every client
     scout-liver-lirads/SKILL.md, references/
     scout-longitudinal-queries/SKILL.md, references/
-    ...
+  owui/
+    owui.md              Open WebUI: who the assistant is, its tools, how it replies
+    skills/              Open WebUI only, e.g. scout-charting
+  notebook/
+    notebook.md          notebooks: the scout SDK, keeping report text out of context
+    skills/              notebooks only
 ```
 
-`core.md` is always loaded into OWUI, CC and Codex. Topic knowledge goes in a skill, one skill per topic, named `scout-<topic>`. The model loads a skill when the question matches its description.
+`core.md` is always loaded into Open WebUI, Claude Code and Codex, after the client's own file, so it holds nothing client-specific. Topic knowledge goes in a skill, one skill per topic, named `scout-<topic>`. A skill that only makes sense in one client, such as charting with an Open WebUI tool, goes in that client's `skills/`. The model loads a skill when the question matches its description.
 
 The directory sits at the top of the repo, `scout-knowledge/`, not inside any chart, as it is now shared by multiple services.
 
-### One ConfigMap feeds in-cluster clients
-
-Ansible builds a ConfigMap, `scout-knowledge`, from the directory. Open WebUI and JupyterHub both run in `scout-analytics` by default, so one ConfigMap serves both. If a site puts them in different namespaces, ansible creates the same ConfigMap in each.
-
-- The Open WebUI bootstrap Job mounts it and pushes the system prompt and skills through the Open WebUI API.
-- Notebook pods mount it read-only at the paths Claude Code and Codex read.
-
 ### Each client gets the same files
 
-| Client | Always loaded | Skills | How it gets there |
-|---|---|---|---|
-| Open WebUI (chat) | System prompt: `core.md` + `owui-tools.md` | Open WebUI skills | The bootstrap Job reads the ConfigMap and pushes them on every run |
-| Claude Code (notebooks) | `/etc/claude-code/CLAUDE.md`: `core.md` + `notebook.md` | `/etc/claude-code/.claude/skills/` | Mounted from the ConfigMap |
-| Codex (notebooks) | See below | `/etc/codex/skills/` | Mounted from the ConfigMap |
+Ansible publishes the directory as one ConfigMap, joining each client's file with `core.md`. Open WebUI's bootstrap Job pushes the system prompt and skills through the Open WebUI API on every deploy. Notebook pods mount the files read-only where Claude Code and Codex look for admin-managed instructions and skills, so updates reach every user on their next pod start.
 
-Codex reads skills from `/etc/codex/skills`, but it has no admin location for `AGENTS.md`; it reads only `$CODEX_HOME/AGENTS.md`. The candidates are `developer_instructions` in `/etc/codex/config.toml` (a default users can override) or a link from `~/.codex/AGENTS.md` made at pod start. Starter files are not an option, since they are copied once and never updated. This is settled when the notebook side is built.
+| Client | Always loaded | Skills |
+|---|---|---|
+| Open WebUI (chat) | `owui.md` + `core.md` as the system prompt | shared + `owui/skills/` |
+| Claude Code (notebooks) | `notebook.md` + `core.md` as the managed `CLAUDE.md` | shared + `notebook/skills/` |
+| Codex (notebooks) | the same file, linked as `~/.codex/AGENTS.md` | shared + `notebook/skills/` |
 
-Everything under `/etc` is a read-only mount, so updates reach every user on their next pod start. Users can still add their own skills and `CLAUDE.md` in their home directory.
+Codex has no admin location for `AGENTS.md`, so the pod links the user's to the managed file unless they already have their own. Users can still add their own skills and instructions in their home directory.
 
 Agents outside the cluster, such as a Claude desktop app, can load the same skills. How they authenticate to Scout's APIs (Trino, report-viewer, XNAT) is a separate decision.
 
 ### Open WebUI turns skills on for Scout models
 
-Scout models get `builtinTools.skills: true`, which gives the model `view_skill` and `read_skill_file`. Bootstrap owns the Scout skills, keeps them active with public read access, and re-pushes them on every run, the same way it handles tools and models. Open WebUI lists every skill a user can read for every model, so there is no per-model skill list.
+Scout models have Open WebUI's skill tools turned on. Bootstrap keeps Scout's skills active and readable by every user. Open WebUI offers every skill a user can read to every model, so there is no per-model skill list.
 
 ### A site replaces the whole directory
 
-A site points one inventory setting, `scout_knowledge_dir`, at its own copy, and ansible builds the ConfigMap from that. There are no layers and no merging of shared and site content. A site with different tables needs a different `core.md` anyway, and writing shared content generic enough for every site would make it worse for all of them.
+A site points one inventory setting, `scout_knowledge_dir`, at its own copy. There are no layers and no merging of shared and site content. A site with different tables needs a different `core.md` anyway, and writing shared content generic enough for every site would make it worse for all of them.
 
 ## Consequences
 
@@ -76,7 +72,3 @@ A site points one inventory setting, `scout_knowledge_dir`, at its own copy, and
 **Open WebUI knowledge collections.** Native function calling bypasses the RAG injection that would load them.
 
 **An MCP server for knowledge.** Not needed, since every client here reads skills and accesses Scout data in-cluster. It would add a service to run and a call per lookup. MCP may still have a place in how agents outside the cluster reach Scout's data, which is a separate decision.
-
-## Open questions
-
-- Where `core.md` gets joined with `owui-tools.md` or `notebook.md`: ansible writing the joined files into the ConfigMap, or each client joining them (bootstrap for Open WebUI, pod start for notebooks).
