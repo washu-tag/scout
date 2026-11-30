@@ -20,13 +20,16 @@ processing it here any further. Otherwise, we will first consolidate some patien
 The justification equating 2.3 mpi to 2.7 empi_mr is based on explicit guidance within the clinical environment. Equating `ee` IDs to `mpi`
 and `mbmc_mr` to `epic_mrn` is based on empirical evidence that they seem to match (with reasonable rates of DOB and name matches) within
 the dataset. After this process, a 2.3 or 2.4 report should have a consolidated `mpi` and a 2.7 report should have a consolidated `epic_mrn`
-and possibly a consolidated `mpi` as well.
+and possibly a consolidated `mpi` as well. The exception is a report that carries none of these IDs (e.g. a 2.4 report without a BJH, BJWC or
+SLCH `ee` ID), which ends up with neither.
 
 The guiding principle in this algorithm is that performing these operations on a single report at a time is an expensive operation,
 so we can have better performance by handling as many reports in bulk operations as possible, even at the expensive of algorithmic
 complexity. When creating a new value for `scout_patient_id`, we always do so as a new random UUID.
 
-Stage 1: In stage 1 we do a preprocessing step to split up the incoming reports. The main idea is that if we're handling a report and already
+Stage 1: In stage 1 we do a preprocessing step to split up the incoming reports. It first takes out every report with neither a consolidated
+`mpi` nor `epic_mrn`. Nothing can link such a report to another, so stage 2 gives each one its own new consistent row along with the fully disjoint
+reports, and it is never deferred or passed to the later stages. The main idea for the rest is that if we're handling a report and already
 have a mapping with the exact IDs, we can copy that row with only the `primary_report_identifier` changed to that of the incoming report. In
 this scenario, we have not gained any new information, so we don't need to worry about more complex transitive ID match issues. However, if we
 had already determined that the exact match had consistency issues, we will retain that for the new report. This should also be the most common
@@ -36,10 +39,6 @@ complex processing often. The way this works is we take all reports that we can 
 2. Any incoming report with duplicated IDs among the rest of the incoming reports _except_ the first report.
 We split these reports into a `deferred_reports_df` to process simply at the end after we have resolved the rest of the reports. The steps below
 operate on the remaining reports in the incoming batch.
-
-Stage 1 first takes out every report with neither a consolidated `mpi` nor `epic_mrn` (e.g. a 2.4 report without a BJH, BJWC or SLCH `ee` ID).
-Nothing can link such a report to another, so each one gets its own new consistent row, as a fully disjoint report does in stage 2, and is never
-deferred or passed to the later stages.
 
 Stage 2: now in stage 2, we are left with a subset of the incoming batch such that:
 

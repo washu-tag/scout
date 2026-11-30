@@ -93,6 +93,7 @@ class MappingTableExtractor:
         self.table_name = table_name
         self.existing_mapping_df: Optional[DataFrame] = None
         self.deferred_reports_df: Optional[DataFrame] = None
+        self.no_id_reports_df: Optional[DataFrame] = None
         self.dataframes_to_unpersist: List[DataFrame] = []
         self.pinned_dataframes: List[DataFrame] = []
 
@@ -219,29 +220,17 @@ class MappingTableExtractor:
     def process_stage_1(self, df: DataFrame) -> DataFrame:
         """
         Current DataFrame status: all incoming reports, other than reports we have already seen in a previous run.
-        Goal: Create a "consistent" row for each report with neither `mpi` nor `epic_mrn`, since nothing can link it to another report.
-        Of the rest, find reports we can defer until the end to update in a bulk action defined by:
+        Goal: Set aside each report with neither `mpi` nor `epic_mrn` for stage 2 to insert with the fully disjoint reports, since nothing
+        can link it to another report. Of the rest, find reports we can defer until the end to update in a bulk action defined by:
             1. Any incoming report with an exact match (both `mpi` and `epic_mrn`) in the mapping table already, OR
             2. Any incoming report with duplicated IDs among the rest of the incoming reports _except_ the first report.
         :param df: DataFrame of data to be processed
         """
 
         no_id_condition = F.col("mpi").isNull() & F.col("epic_mrn").isNull()
-        no_id_reports_df = df.filter(no_id_condition)
-        no_id_count = no_id_reports_df.count()
-        if no_id_count > 0:
-            activity.logger.info(
-                "Inserting mapping for %d reports without patient IDs", no_id_count
-            )
-            self.merge_to_dt(
-                no_id_reports_df.select(
-                    F.expr("uuid()").alias("scout_patient_id"),
-                    "primary_report_identifier",
-                    "mpi",
-                    "epic_mrn",
-                    F.lit(True).alias("consistent"),
-                )
-            )
+        self.no_id_reports_df = df.filter(no_id_condition).select(
+            "primary_report_identifier", "mpi", "epic_mrn"
+        )
         df = df.filter(~no_id_condition)
 
         exact_match_condition = create_exact_match_condition(
@@ -371,22 +360,28 @@ class MappingTableExtractor:
             incoming_reports_with_links_df.count(),
         )
 
-        if fully_disjoint_count > 0:
+        no_id_count = self.no_id_reports_df.count()
+        if fully_disjoint_count > 0 or no_id_count > 0:
             activity.logger.info(
-                "Inserting mapping for %d fully disjoint reports",
+                "Inserting mapping for %d fully disjoint reports and %d reports without patient IDs",
                 fully_disjoint_count,
+                no_id_count,
             )
-            fully_disjoint_reports_transformed_df = fully_disjoint_reports_df.select(
-                F.expr("uuid()").alias("scout_patient_id"),
-                "primary_report_identifier",
-                "mpi",
-                "epic_mrn",
-                F.lit(True).alias("consistent"),
+            fully_disjoint_reports_transformed_df = (
+                fully_disjoint_reports_df.unionByName(self.no_id_reports_df).select(
+                    F.expr("uuid()").alias("scout_patient_id"),
+                    "primary_report_identifier",
+                    "mpi",
+                    "epic_mrn",
+                    F.lit(True).alias("consistent"),
+                )
             )
 
             self.merge_to_dt(fully_disjoint_reports_transformed_df)
             activity.logger.info("Fully disjoint reports inserted")
-            self.recache_existing_mapping()
+            # Later stages can't link anything to a row without IDs
+            if fully_disjoint_count > 0:
+                self.recache_existing_mapping()
 
         activity.logger.info(
             "Creating df as union of %d incoming links and %d partial existing matches",
