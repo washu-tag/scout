@@ -346,7 +346,7 @@ def _create(client, auth_headers, fake_trino, sql: str) -> str:
 
 
 def test_rows_and_accessions_repeat_without_trino(
-    client, auth_headers, fake_trino, env
+    client, auth_headers, fake_trino, env, caplog
 ):
     sid = _create(
         client, auth_headers, fake_trino, "SELECT * FROM reports_latest WHERE 1=1"
@@ -358,9 +358,13 @@ def test_rows_and_accessions_repeat_without_trino(
     client.portal.call(cache.wait_pending)
     calls = len(fake_trino.calls)
 
+    caplog.clear()
     second = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
     assert second.status_code == 200, second.text
     assert len(fake_trino.calls) == calls
+    (hit,) = [r for r in caplog.records if r.getMessage() == "cache: hit"]
+    assert (hit.op, hit.item_id) == ("rows", sid) and hit.user
+    assert "reports_latest" not in str(hit.__dict__), "no SQL in the audit line"
     assert second.json() == first.json()
     assert "report_text" not in second.json()["columns"]
 

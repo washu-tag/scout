@@ -559,7 +559,7 @@ async def get_plot(
     cap = settings.max_cohort_rows
     # Fetch cap+1 so we can flag truncation without a separate COUNT.
     all_sql = f"SELECT s.* FROM ({plot['sql']}) s LIMIT {cap + 1}"
-    found = await cache.lookup("plot", user.sub, all_sql, uploaded_ids)
+    found = await cache.lookup("plot", user.sub, all_sql, uploaded_ids, item_id=plot_id)
     if found.value is not None:
         cached = found.value
         return PlotDetail(

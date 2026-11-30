@@ -678,7 +678,9 @@ async def _cohort(
     source_sql = ds["sql"]
     uploaded_ids = ds.get("uploaded_ids")
     cap = settings.max_cohort_rows
-    found = await cache.lookup("rows", user.sub, source_sql, uploaded_ids, cap)
+    found = await cache.lookup(
+        "rows", user.sub, source_sql, uploaded_ids, cap, item_id=search_id
+    )
     if found.value is not None:
         cached = found.value
         rows = cache.unpack_rows(cached["columns"], cached["rows"])
@@ -801,7 +803,9 @@ async def get_search_accessions(
         )
     sql = ds["sql"]
     uploaded_ids = ds.get("uploaded_ids")
-    found = await cache.lookup("accessions", user.sub, sql, uploaded_ids)
+    found = await cache.lookup(
+        "accessions", user.sub, sql, uploaded_ids, item_id=search_id
+    )
     if found.value is not None:
         return {"search_id": search_id, "accessions": found.value}
     sql = (

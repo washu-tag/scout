@@ -387,10 +387,13 @@ def _decode(blob: bytes) -> Any:
     return json.loads(zlib.decompress(blob))
 
 
-async def lookup(op: str, user: str, sql: str, *parts: Any) -> Lookup:
+async def lookup(
+    op: str, user: str, sql: str, *parts: Any, item_id: str = ""
+) -> Lookup:
     """Find a cached result for this user's `sql`; `parts` covers anything else
     the result depends on. Call just before running the query: whether a result
-    may be stored depends on the user bundle's age at this point."""
+    may be stored depends on the user bundle's age at this point. A hit is
+    logged with `item_id`, since it never reaches Trino or OPA's decision log."""
     found = Lookup(op=op, user=user, sql=sql, parts=parts)
     if enabled():
         fingerprint = await _fingerprint(user)
@@ -409,6 +412,11 @@ async def lookup(op: str, user: str, sql: str, *parts: Any) -> Lookup:
         else:
             found.digest = _digest(user, found.fingerprint, version, sql, *parts)
             found.value = await _get(op, found.key)
+            if found.value is not None:
+                # No SQL or uploaded IDs: either can carry patient identifiers.
+                log.info(
+                    "cache: hit", extra={"user": user, "op": op, "item_id": item_id}
+                )
     return found
 
 
