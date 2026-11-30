@@ -575,8 +575,10 @@ def test_action_click_reads_the_pages_cohort(
     client.portal.call(cache.wait_pending)
     calls = len(fake_trino.calls)
 
+    fake_trino(["primary_report_identifier", "accession_number"], [])
     body, sent = _invoke(client, headers, sid, ["s3://x/2", "s3://x/9"])
-    assert len(fake_trino.calls) == calls
+    (recheck,) = [sql for sql, _ in fake_trino.calls[calls:]]
+    assert "reports_curated" in recheck, "the cohort itself came from the cache"
     assert sent["reports"] == [_COHORT[1]]
     assert body["dropped_report_count"] == 1
 

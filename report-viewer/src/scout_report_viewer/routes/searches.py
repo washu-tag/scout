@@ -592,13 +592,24 @@ async def invoke_search_action(
 
     dropped = 0
     if body is not None and body.visible_report_ids is not None:
-        # Intersect against the resolved, Trino-authorized cohort - never
-        # trust the submitted ids on their own. An id outside it (the
-        # search's results changed since the page loaded, a truncated
-        # cohort resolved differently, a tampered request) isn't forwarded,
-        # and the caller is told how many weren't.
+        # Never trust the submitted ids on their own. Those in the resolved,
+        # Trino-authorized cohort are forwarded; the rest (the data changed
+        # since the page loaded, a non-repeatable search re-ran) are looked
+        # up directly as the user, so OPA decides. Only ids the user can't
+        # read, or that no longer exist, are dropped, and the caller is told
+        # how many.
         visible = set(body.visible_report_ids)
         reports = [r for r in reports if r["primary_report_identifier"] in visible]
+        missing = sorted(visible - {r["primary_report_identifier"] for r in reports})
+        if missing:
+            try:
+                reports += await _readable_reports(user.sub, missing)
+            except Exception:
+                log.warning(
+                    "action %s: checking reports outside the cohort failed",
+                    scrub_for_log(action_id),
+                    exc_info=True,
+                )
         dropped = len(visible - {r["primary_report_identifier"] for r in reports})
 
     headers = {}
@@ -651,6 +662,37 @@ async def delete_search(
             detail="search not found",
         )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# Every report version, so any id a search showed maps to a row.
+_RECHECK_TABLE = "reports_curated"
+# Bound ids end up in the query text, which Trino caps at 1,000,000 characters;
+# report ids are about 60 characters, so this stays near a third of that.
+_RECHECK_BATCH = 5000
+
+
+async def _readable_reports(user_sub: str, ids: list[str]) -> list[dict[str, Any]]:
+    """The reports among `ids` that this user can read, looked up as them."""
+    table = f"{settings.trino_catalog}.{settings.trino_schema}.{_RECHECK_TABLE}"
+    found: list[dict[str, Any]] = []
+    for i in range(0, len(ids), _RECHECK_BATCH):
+        with metrics.time_trino("invoke_recheck_ids"):
+            # safe: the ids bind via ?; the table name is a constant
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+            _cols, rows = await trino_client.execute(
+                f"SELECT DISTINCT primary_report_identifier, accession_number "
+                f"FROM {table} WHERE contains(?, primary_report_identifier)",
+                user=user_sub,
+                params=[ids[i : i + _RECHECK_BATCH]],
+            )
+        found += [
+            {
+                "primary_report_identifier": r["primary_report_identifier"],
+                "accession_number": r.get("accession_number"),
+            }
+            for r in rows
+        ]
+    return found
 
 
 def _progress_key(search_id: str, user_sub: str, token: str) -> str:

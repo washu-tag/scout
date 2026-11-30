@@ -408,29 +408,116 @@ def test_invoke_backend_call_action_filters_to_visible_report_ids(
     ]
 
 
+_ID_COLUMNS = ["primary_report_identifier", "accession_number"]
+
+
+def _invoke(client, headers, search_id, visible):
+    return client.post(
+        f"/api/searches/{search_id}/actions/explore-xnat-demo/invoke",
+        headers=headers,
+        json={"visible_report_ids": visible},
+    )
+
+
+def _rechecks(fake_trino) -> list:
+    return [
+        (sql, params) for sql, params in fake_trino.calls if "reports_curated" in sql
+    ]
+
+
 def test_invoke_backend_call_action_ignores_unauthorized_visible_ids(
     client, keypair, fake_trino, catalog_with_backend_call_action
 ):
-    """A submitted id that isn't in the Trino-resolved cohort (tampered
-    request, stale client state) is never forwarded - the submitted ids
-    are never trusted on their own - and the caller is told how many."""
+    """A submitted id outside the Trino-resolved cohort is never trusted on
+    its own: it's looked up as the user, and dropped if they can't read it
+    (or it doesn't exist), with the caller told how many."""
     priv, _ = keypair
     bearer_headers = _bearer_headers(priv)
     search_id = _create_search(client, bearer_headers, fake_trino)
 
     fake_trino(
-        ["primary_report_identifier", "accession_number"],
+        _ID_COLUMNS,
         [{"primary_report_identifier": "s3://x/1", "accession_number": "ACC1"}],
     )
-    r = client.post(
-        f"/api/searches/{search_id}/actions/explore-xnat-demo/invoke",
-        headers=bearer_headers,
-        json={"visible_report_ids": ["s3://not-in-cohort"]},
-    )
+    fake_trino(_ID_COLUMNS, [])
+    r = _invoke(client, bearer_headers, search_id, ["s3://not-in-cohort"])
     assert r.status_code == 200, r.text
     assert r.json()["dropped_report_count"] == 1
     call = _FakeAsyncClient.last_call
     assert call["json"]["reports"] == []
+
+
+def test_invoke_forwards_visible_reports_the_user_can_still_read(
+    client, keypair, fake_trino, catalog_with_backend_call_action
+):
+    """The cohort re-ran without a report the page showed (a non-repeatable
+    search, say): it's checked directly as the user and still sent."""
+    headers = _bearer_headers(keypair[0])
+    search_id = _create_search(client, headers, fake_trino)
+    fake_trino(
+        _ID_COLUMNS,
+        [{"primary_report_identifier": "s3://x/1", "accession_number": "ACC1"}],
+    )
+    fake_trino(
+        _ID_COLUMNS,
+        [{"primary_report_identifier": "s3://x/2", "accession_number": "ACC2"}],
+    )
+    r = _invoke(client, headers, search_id, ["s3://x/1", "s3://x/2", "s3://x/9"])
+    assert r.json()["dropped_report_count"] == 1
+    assert _FakeAsyncClient.last_call["json"]["reports"] == [
+        {"primary_report_identifier": "s3://x/1", "accession_number": "ACC1"},
+        {"primary_report_identifier": "s3://x/2", "accession_number": "ACC2"},
+    ]
+    ((sql, params),) = _rechecks(fake_trino)
+    assert "contains(?, primary_report_identifier)" in sql
+    assert params == [["s3://x/2", "s3://x/9"]]
+
+
+def test_invoke_binds_rechecked_ids_and_never_writes_them_into_sql(
+    client, keypair, fake_trino, catalog_with_backend_call_action
+):
+    headers = _bearer_headers(keypair[0])
+    search_id = _create_search(client, headers, fake_trino)
+    hostile = "x') OR 1=1 --"
+    fake_trino(_ID_COLUMNS, [])
+    fake_trino(_ID_COLUMNS, [])
+    _invoke(client, headers, search_id, [hostile])
+    ((sql, params),) = _rechecks(fake_trino)
+    assert hostile not in sql
+    assert params == [[hostile]]
+
+
+def test_invoke_rechecks_in_batches(
+    client, keypair, fake_trino, catalog_with_backend_call_action, monkeypatch
+):
+    from scout_report_viewer.routes import searches
+
+    monkeypatch.setattr(searches, "_RECHECK_BATCH", 2)
+    headers = _bearer_headers(keypair[0])
+    search_id = _create_search(client, headers, fake_trino)
+    fake_trino(_ID_COLUMNS, [])
+    for _ in range(3):
+        fake_trino(_ID_COLUMNS, [])
+    _invoke(client, headers, search_id, [f"s3://x/{i}" for i in range(5)])
+    assert [len(params[0]) for _sql, params in _rechecks(fake_trino)] == [2, 2, 1]
+
+
+def test_invoke_still_sends_the_cohort_when_the_recheck_fails(
+    client, keypair, fake_trino, catalog_with_backend_call_action
+):
+    headers = _bearer_headers(keypair[0])
+    search_id = _create_search(client, headers, fake_trino)
+    fake_trino(
+        _ID_COLUMNS,
+        [{"primary_report_identifier": "s3://x/1", "accession_number": "ACC1"}],
+    )
+    fake_trino.error("EXCEEDED_TIME_LIMIT", "INSUFFICIENT_RESOURCES")
+    r = _invoke(client, headers, search_id, ["s3://x/1", "s3://x/2"])
+    assert r.status_code == 200, r.text
+    assert r.json()["dropped_report_count"] == 1
+    assert _FakeAsyncClient.last_call["json"]["reports"] == [
+        {"primary_report_identifier": "s3://x/1", "accession_number": "ACC1"}
+    ]
 
 
 def test_invoke_unknown_action_404s(

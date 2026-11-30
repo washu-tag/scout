@@ -137,9 +137,12 @@ report-viewer never inspects what your service actually does with the cohort.
 `reports` reflects whatever the SPA is currently showing, not necessarily the whole
 saved search: if the user has active client-side filters on the results grid, the SPA
 sends only the currently-visible rows' ids, and report-viewer intersects that against
-the real (Trino-resolved) cohort before forwarding — an id the SPA submits that isn't
-actually part of the search is never forwarded or trusted on its own, and the user is
-warned how many weren't sent. Clicking a backend-call button always means "these
+the real (Trino-resolved) cohort before forwarding. A submitted id is never trusted on
+its own: one missing from the cohort (the data changed since the page loaded, or a
+search that isn't repeatable re-ran differently) is looked up directly as the user, so
+OPA decides, and sent only if the user can read it. Ids the user can't read, or that no
+longer exist, aren't sent, and the user is warned how many. Clicking a backend-call
+button always means "these
 studies" — whatever's currently filtered — the same scope Download CSV already exports,
 not "the entire search" regardless of what's on screen. The cohort comes from the same
 cached result the page loaded, when it's still cached, so a click acts on the rows the
@@ -279,9 +282,11 @@ NetworkPolicy together constrain *who* can reach your endpoint at all — they s
 about the specific content of a given request beyond "this came from something that
 could reach this endpoint with the right token," which in a correctly-isolated
 deployment means report-viewer itself. Report-viewer resolves the `reports` list from
-Trino server-side before sending it (`invoke_search_action`'s `visible_report_ids`
-handling only ever narrows that resolved cohort, never adds to it) — this contract
-doesn't add any further verification on top of trusting that resolution. If your target
+Trino server-side, as the user, before sending it: the search's cohort, narrowed to the
+visible ids, plus any visible ids outside it that the user can read. So every report
+sent is one the user can read, but not necessarily one the search's `sql` returns now;
+don't treat `reports` as proof of what that `sql` matched. This contract doesn't add any
+further verification on top of trusting that resolution. If your target
 needs a guarantee stronger than "report-viewer's own resolution and role check are
 correct and its invoke endpoint is genuinely network-isolated," query Trino directly
 instead of trusting this payload.

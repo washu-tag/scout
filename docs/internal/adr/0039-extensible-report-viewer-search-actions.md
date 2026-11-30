@@ -85,7 +85,10 @@ Three `action_type` values, matched to what the SPA can do with a click:
   reports or be absent), optionally intersected against a caller-supplied
   `visible_report_ids` (the SPA's currently client-side-filtered rows, the same set
   Download CSV already exports — a submitted id outside the resolved cohort is silently
-  dropped, never trusted on its own), and forwards those alongside the raw `sql` to
+  dropped, never trusted on its own; amended 2026-11 in #1030: one outside the cohort is
+  instead looked up directly as the user and sent if they can read it, so a search that
+  re-runs differently doesn't silently lose reports the user saw, and the user is told
+  how many weren't sent), and forwards those alongside the raw `sql` to
   `endpoint_url` (a
   genuinely separate, independently-deployed service — the "Apps" tier from #595) —
   `sql` stays in the payload for a target that genuinely needs the query itself, not
