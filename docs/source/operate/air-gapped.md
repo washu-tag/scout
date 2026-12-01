@@ -252,6 +252,38 @@ make all
   - Container images are pulled by production nodes through Harbor
   - Harbor automatically caches images from upstream registries on first pull
 
+## Disconnected site preload inventory
+
+The deployment above assumes the staging node can fetch from upstream registries.
+For a fully disconnected site, the **team assembling the site's installation media**
+must supply a site-specific preload manifest with the kit, for example
+`site-images.yaml` in Hauler `kind: Images` format with digest-pinned references.
+Request this manifest from that team before selecting preloaded Harbor projects.
+It is a site deliverable, not a file currently generated or published by Scout.
+
+Build the full list from the selected chart versions and rendered site values,
+including regular, init and helper containers, operator-managed operands such as
+CNPG's Postgres image, and images embedded in configuration such as JupyterHub's
+single-user profiles. Include staging, cluster bootstrap and enabled optional
+components. The installation-media team must resolve these images to digests and
+verify that their complete image graphs are present in the supplied media.
+
+The release's OCI manifest artifact contains `haul.yaml` and `haul-upstream.yaml`,
+which list what that build carries. The latter comes from the explicit supplement
+in [`upstream-images.txt`](https://github.com/washu-tag/scout/blob/main/tooling/manifest/upstream-images.txt); its tag
+references can be listed from the repository root with:
+
+```bash
+python3 tooling/manifest/resolve_upstream.py \
+  tooling/manifest/upstream-images.txt ansible/group_vars/all/versions.yaml
+```
+
+That supplement covers Scout wrapper-chart dependencies and Valkey. It does not
+enumerate all upstream-chart images, such as CNPG Postgres and the Temporal server,
+so the release inventory alone is not the full site preload manifest. Scout does
+not currently provide an automatic complete-site inventory generator; the rendered
+BOM design is described in [ADR 0031](https://github.com/washu-tag/scout/blob/main/docs/internal/adr/0031-gitops-deployment-base.md).
+
 ## How It Works
 
 ### Harbor Pull-Through Proxy
