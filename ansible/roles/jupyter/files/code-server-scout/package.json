@@ -13,6 +13,12 @@
   ],
   "contributes": {
     "configurationDefaults": {
+      "chat.agentSkillsLocations": {
+        "/opt/scout/vscode/skills": true
+      },
+      "chat.instructionsFilesLocations": {
+        "/opt/scout/vscode/instructions": true
+      },
       "files.exclude": {
         "**/..*": true,
         "**/.ipynb_checkpoints": true,

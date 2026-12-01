@@ -1,6 +1,7 @@
 ---
 # Publish scout_knowledge_dir as the scout-knowledge ConfigMap in
-# scout_knowledge_namespace. Skill files become <folder>__<skill>__<path> keys.
+# scout_knowledge_namespace. Skill files become <folder>__<skill>__<path> keys, and
+# scout.instructions.md is AGENTS.md as a VS Code chat instructions file.
 - name: Discover Scout knowledge skill files
   delegate_to: localhost
   ansible.builtin.find:
@@ -17,6 +18,7 @@
       {%- set data = {
             'owui-system-prompt.md': lookup('file', scout_knowledge_dir ~ '/owui/owui.md') ~ '\n\n' ~ core ~ '\n',
             'AGENTS.md': lookup('file', scout_knowledge_dir ~ '/notebook/notebook.md') ~ '\n\n' ~ core ~ '\n'} -%}
+      {%- set _ = data.update({'scout.instructions.md': '---\ndescription: Scout tables, query rules and notebook guidance\napplyTo: \'**\'\n---\n\n' ~ data['AGENTS.md']}) -%}
       {%- for result in _scout_knowledge_skill_files.results -%}
       {%- set prefix = result.item | replace('/', '-') ~ '__' -%}
       {%- for f in result.files | map(attribute='path') | sort -%}

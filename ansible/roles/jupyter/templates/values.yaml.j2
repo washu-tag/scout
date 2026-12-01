@@ -424,6 +424,18 @@ singleuser:
         configMap:
           name: scout-codex-requirements
           defaultMode: 0644
+      vscode-knowledge:
+        name: vscode-knowledge
+        configMap:
+          name: scout-knowledge
+          defaultMode: 0644
+          items:
+            - key: scout.instructions.md
+              path: instructions/scout.instructions.md
+{% for f in scout_knowledge_notebook_skill_files %}
+            - key: {{ f.key }}
+              path: skills/{{ f.path }}
+{% endfor %}
       user-starter:
         name: user-starter
         configMap:
@@ -505,6 +517,10 @@ singleuser:
         name: codex-requirements
         mountPath: /etc/codex/requirements.toml
         subPath: requirements.toml
+        readOnly: true
+      vscode-knowledge:
+        name: vscode-knowledge
+        mountPath: /opt/scout/vscode
         readOnly: true
       user-starter:
         name: user-starter

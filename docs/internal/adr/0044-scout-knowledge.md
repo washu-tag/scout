@@ -45,6 +45,7 @@ Ansible publishes the directory as one ConfigMap, joining each client's file wit
 | Open WebUI (chat) | `owui.md` + `core.md` as the system prompt | shared + `owui/skills/` |
 | Claude Code (notebooks) | `notebook.md` + `core.md` as the managed `CLAUDE.md` | shared + `notebook/skills/` |
 | Codex (notebooks) | the same text as Codex's managed developer instructions | shared + `notebook/skills/` |
+| VS Code chat (notebooks) | the same text as an instructions file | shared + `notebook/skills/` |
 
 Codex has no admin `AGENTS.md`, so the text goes in its admin `requirements.toml` as `additional_developer_instructions`, which users can't override and which loads alongside their own `AGENTS.md`. In both agents, users can still add their own skills and instructions in their home directory.
 
