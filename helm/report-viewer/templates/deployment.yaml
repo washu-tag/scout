@@ -72,16 +72,12 @@ spec:
               value: {{ .ttlSeconds | quote }}
             {{- end }}
             {{- end }}
-            {{- if .Values.trinoCaCert }}
-            - name: REPORT_VIEWER_TRINO_CA_CERT
-              value: /etc/trino-ca/ca.crt
-            {{- end }}
-            {{- if .Values.trustedCaSecret.name }}
+            {{- if .Values.trustedCaConfigMap.name }}
             # Trust the extra CA bundle for outbound HTTPS (Trino, Keycloak).
             - name: REQUESTS_CA_BUNDLE
-              value: /etc/pki/trust/{{ .Values.trustedCaSecret.key }}
+              value: /etc/pki/trust/{{ .Values.trustedCaConfigMap.key }}
             - name: SSL_CERT_FILE
-              value: /etc/pki/trust/{{ .Values.trustedCaSecret.key }}
+              value: /etc/pki/trust/{{ .Values.trustedCaConfigMap.key }}
             {{- end }}
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}
@@ -127,12 +123,7 @@ spec:
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
             {{- end }}
-            {{- if .Values.trinoCaCert }}
-            - name: trino-ca
-              mountPath: /etc/trino-ca
-              readOnly: true
-            {{- end }}
-            {{- if .Values.trustedCaSecret.name }}
+            {{- if .Values.trustedCaConfigMap.name }}
             - name: trusted-ca
               mountPath: /etc/pki/trust
               readOnly: true
@@ -164,21 +155,13 @@ spec:
                       fieldRef:
                         fieldPath: metadata.namespace
         {{- end }}
-        {{- if .Values.trinoCaCert }}
-        - name: trino-ca
-          secret:
-            secretName: {{ include "report-viewer.fullname" . }}
-            items:
-              - key: ca.crt
-                path: ca.crt
-        {{- end }}
-        {{- if .Values.trustedCaSecret.name }}
+        {{- if .Values.trustedCaConfigMap.name }}
         - name: trusted-ca
-          secret:
-            secretName: {{ .Values.trustedCaSecret.name }}
+          configMap:
+            name: {{ .Values.trustedCaConfigMap.name }}
             items:
-              - key: {{ .Values.trustedCaSecret.key | quote }}
-                path: {{ .Values.trustedCaSecret.key | quote }}
+              - key: {{ .Values.trustedCaConfigMap.key | quote }}
+                path: {{ .Values.trustedCaConfigMap.key | quote }}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

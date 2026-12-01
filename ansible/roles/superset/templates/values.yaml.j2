@@ -246,12 +246,11 @@ extraVolumes:
   - name: statsd-mapping
     configMap:
       name: superset-statsd-mapping
-  # CA cert from the same Secret cert-manager populates for Trino's TLS
-  # listener. DB_CONNECTION_MUTATOR passes /etc/trino-ca/ca.crt as the
-  # http_session.verify so Trino's self-signed cert is trusted.
+  # Scout's internal CA (ADR 0046). DB_CONNECTION_MUTATOR verifies Trino
+  # against /etc/trino-ca/ca.crt.
   - name: trino-ca
-    secret:
-      secretName: trino-tls
+    configMap:
+      name: scout-internal-ca
       items:
         - key: ca.crt
           path: ca.crt

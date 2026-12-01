@@ -29,8 +29,8 @@
 - name: Install Lake
   import_playbook: lake.yaml
 
-# Ahead of its consumers: report-viewer mounts the trino-tls Secret this
-# playbook's Certificate creates, and superset and jupyter read the same one.
+# Ahead of its consumers: this playbook sets up the internal CA that
+# report-viewer, superset and jupyter trust Trino with.
 - name: Install Trino
   import_playbook: trino.yaml
 

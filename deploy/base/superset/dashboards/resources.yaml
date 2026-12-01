@@ -5,7 +5,7 @@
 # The Job reuses the superset-server layer's fixed-name artifacts (hence dependsOn
 # superset-server): envFrom `superset-env`, mounts `superset-config` (rendered
 # superset_config.py with DB_CONNECTION_MUTATOR), reads REDIS_PASSWORD from
-# `superset-valkey-auth`, mounts `trino-tls` to verify Trino's self-signed cert
+# `superset-valkey-auth`, mounts the `scout-internal-ca` ConfigMap to verify Trino
 # during dataset validation. Namespace ${scout_analytics_namespace} + scout-charts
 # HelmRepository owned by scout-analytics-foundation (dependsOn), not redeclared.
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -41,11 +41,9 @@ spec:
       namespace: '${scout_analytics_namespace}'
       port: '${trino_https_port}'
       scheme: https
+      caConfigMap: scout-internal-ca
     supersetRelease:
       envSecret: superset-env
       valkeyAuthSecret: superset-valkey-auth
-      # Trino TLS bundle; Job mounts its ca.crt so DB_CONNECTION_MUTATOR verifies
-      # Trino's self-signed cert during validation. Fixed name (CI/site), never in git.
-      trinoCaSecret: trino-tls
     # bundles.enabled left to chart default (core); a site overlay tunes
     # it (a list, not a scalar cluster-var).

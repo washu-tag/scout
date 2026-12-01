@@ -3,8 +3,6 @@
 # service DNS. Triggered from CI's smoke-test workflow after the seed
 # Job populates test_reports.
 #
-# Lives in scout-analytics so the cert-manager-issued trino-tls cert
-# is in-namespace (mounted for TLS verification of the Trino client).
 # Keycloak (scout-core) and MinIO (scout-data) are reached over their
 # Service FQDNs.
 #
@@ -65,19 +63,16 @@ spec:
                   key: REPORT_VIEWER_SVC_CLIENT_SECRET
             - name: TRINO_URL
               value: https://trino.scout-analytics:8443
-            # Mount the cert-manager-issued CA cert so curl validates
-            # Trino's TLS instead of falling back to -k. The trino-tls
-            # Secret carries the cert + key under standard names.
             - name: TRINO_CA_BUNDLE
-              value: /trino-tls/ca.crt
+              value: /trino-ca/ca.crt
             - name: TEST_USER
               value: authz-ci-user
           volumeMounts:
             - name: tests
               mountPath: /tests
               readOnly: true
-            - name: trino-tls
-              mountPath: /trino-tls
+            - name: trino-ca
+              mountPath: /trino-ca
               readOnly: true
           resources:
             requests:
@@ -91,7 +86,6 @@ spec:
           configMap:
             name: data-authz-test-script
             defaultMode: 0o755
-        - name: trino-tls
-          secret:
-            secretName: trino-tls
-            optional: true
+        - name: trino-ca
+          configMap:
+            name: scout-internal-ca
