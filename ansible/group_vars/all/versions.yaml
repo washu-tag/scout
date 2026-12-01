@@ -21,6 +21,8 @@ elasticsearch_version: 9.5.4
 # v1.21.3+ is built with go1.26.10 and a clean CA bundle (the ACME issuer calls out with credentials).
 # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager
 cert_manager_version: v1.21.3
+# renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=trust-manager
+trust_manager_version: v0.26.0
 # renovate: datasource=helm registryUrl=https://helm.k8ssandra.io/stable depName=cass-operator
 cass_operator_version: 0.67.2
 # Managed by cass-operator (pulls k8ssandra/cass-management-api).
