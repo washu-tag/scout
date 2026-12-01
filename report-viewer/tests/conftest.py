@@ -59,6 +59,7 @@ async def reset_schema():
             async with conn.cursor() as cur:
                 await cur.execute("DROP TABLE IF EXISTS searches CASCADE")
                 await cur.execute("DROP TABLE IF EXISTS plots CASCADE")
+                await cur.execute("DROP TABLE IF EXISTS upload_choices CASCADE")
                 await cur.execute("DROP TABLE IF EXISTS _yoyo_migration CASCADE")
                 await cur.execute("DROP TABLE IF EXISTS _yoyo_log CASCADE")
                 await cur.execute("DROP TABLE IF EXISTS _yoyo_version CASCADE")
@@ -79,9 +80,24 @@ def fake_trino(monkeypatch) -> Callable[[list[str], list[dict[str, Any]]], None]
 
     Every (sql, params) round-trip is recorded on `enqueue.calls` so tests
     can assert on the SQL/params the service generated.
+
+    `when=` ties a response to the first query whose SQL contains that text,
+    for queries the service runs concurrently in no fixed order.
     """
-    queue: list[Any] = []
+    queue: list[tuple[str | None, Any]] = []
     calls: list[tuple[str, list | tuple | None]] = []
+
+    def take(sql: str) -> Any:
+        tied = [i for i, (when, _) in enumerate(queue) if when and when in sql]
+        free = [i for i, (when, _) in enumerate(queue) if not when]
+        if not (tied or free):
+            raise AssertionError(
+                f"fake_trino had no queued response for SQL: {sql[:120]}..."
+            )
+        item = queue.pop((tied or free)[0])[1]
+        if isinstance(item, Exception):
+            raise item
+        return item
 
     async def fake_execute(
         sql: str,
@@ -91,14 +107,7 @@ def fake_trino(monkeypatch) -> Callable[[list[str], list[dict[str, Any]]], None]
         handle: object | None = None,
     ):
         calls.append((sql, params))
-        if not queue:
-            raise AssertionError(
-                f"fake_trino had no queued response for SQL: {sql[:120]}..."
-            )
-        item = queue.pop(0)
-        if isinstance(item, Exception):
-            raise item
-        return item
+        return take(sql)
 
     async def fake_stream(
         sql: str,
@@ -107,14 +116,7 @@ def fake_trino(monkeypatch) -> Callable[[list[str], list[dict[str, Any]]], None]
         chunk_size: int = 1000,
     ):
         calls.append((sql, params))
-        if not queue:
-            raise AssertionError(
-                f"fake_trino had no queued response for SQL: {sql[:120]}..."
-            )
-        item = queue.pop(0)
-        if isinstance(item, Exception):
-            raise item
-        columns, rows = item
+        columns, rows = take(sql)
         yield columns, []
         for i in range(0, len(rows), chunk_size):
             yield columns, rows[i : i + chunk_size]
@@ -122,11 +124,13 @@ def fake_trino(monkeypatch) -> Callable[[list[str], list[dict[str, Any]]], None]
     monkeypatch.setattr(trino_client, "execute", fake_execute)
     monkeypatch.setattr(trino_client, "stream", fake_stream)
 
-    def enqueue(columns: list[str], rows: list[dict[str, Any]]) -> None:
-        queue.append((columns, rows))
+    def enqueue(
+        columns: list[str], rows: list[dict[str, Any]], when: str | None = None
+    ) -> None:
+        queue.append((when, (columns, rows)))
 
-    def enqueue_error(error_name: str | None = None) -> None:
-        queue.append(_FakeTrinoError(error_name))
+    def enqueue_error(error_name: str | None = None, when: str | None = None) -> None:
+        queue.append((when, _FakeTrinoError(error_name)))
 
     enqueue.error = enqueue_error  # type: ignore[attr-defined]
     enqueue.calls = calls  # type: ignore[attr-defined]

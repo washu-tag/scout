@@ -16,6 +16,7 @@ Single-report reads go through POST /api/reports/read (see routes/reports.py).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -23,6 +24,7 @@ from typing import Any
 import httpx
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -42,17 +44,25 @@ from ..actions import (
     list_actions,
 )
 from ..evidence import EV_COLUMNS, with_evidence
-from ..store import SearchStore, get_store
+from ..store import (
+    SearchStore,
+    UploadChoiceStore,
+    get_store,
+    get_upload_choice_store,
+)
 from ..auth import User, get_current_user
 from ..config import settings
 from ..csv_upload import (
     DEFAULT_FROM_FILE_TABLE,
+    ID_CHECK_TABLE,
+    MATCH_CHECK_TIMEOUT_S,
     UNMATCHED_SAMPLE_CAP,
     assert_cohort_placeholder,
     dedup_ids,
     guard_upload_size,
-    parse_csv_ids,
     quote_ident,
+    resolve_upload,
+    run_in_chunks,
     substitute_cohort,
 )
 from ..ids import new_search_id
@@ -282,24 +292,43 @@ _DEFAULT_FROM_FILE_SQL = (
 )
 
 
+async def _ids_in_scout(
+    ids: list[str], col_q: str, user_sub: str, table: str, timeout_s: float | None
+) -> set[str]:
+    view = f"{settings.trino_catalog}.{settings.trino_schema}.{table}"
+    validate_sql = (
+        f"SELECT DISTINCT {col_q} AS id FROM {view} WHERE contains(?, {col_q})"
+    )
+    found: set[str] = set()
+    async for rows in run_in_chunks(
+        validate_sql, ids, user_sub, "from_file_validate", timeout_s
+    ):
+        found.update(str(r["id"]) for r in rows if r.get("id") is not None)
+    return found
+
+
 @router.post(
     "/from-file",
     response_model=CreateFromFileResponse,
     status_code=status.HTTP_201_CREATED,
 )
 async def create_search_from_file(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     id_column: str | None = Form(default=None),
+    id_header: str | None = Form(default=None),
     sql: str | None = Form(default=None),
     sql_explanation: str | None = Form(default=None),
     owui_chat_id: str | None = Form(default=None),
     user: User = Depends(get_current_user),
     store: SearchStore = Depends(get_store),
+    choices: UploadChoiceStore = Depends(get_upload_choice_store),
 ) -> CreateFromFileResponse:
     """Materialize a search from a researcher-supplied CSV of IDs.
 
-    The uploaded CSV must have a header row. `id_column` is either sent
-    explicitly (one of FILE_UPLOAD_ID_COLUMNS) or inferred from the
+    `id_column` (one of FILE_UPLOAD_ID_COLUMNS) and `id_header` (the CSV
+    column holding the IDs) are sent explicitly, reused from an earlier
+    explicit choice for the same file in the same chat, or inferred from the
     header via FILE_UPLOAD_HEADER_ALIASES.
 
     If `sql` is provided it must include `{{cohort}}` exactly once; the
@@ -316,87 +345,102 @@ async def create_search_from_file(
     guard_upload_size(raw)
     if sql:
         assert_cohort_placeholder(sql)
-    ids, resolved_id_column, column_inferred = parse_csv_ids(raw, id_column)
-    cleaned = dedup_ids(ids, resolved_id_column)
+    parsed, save_choice = await resolve_upload(
+        raw,
+        id_column,
+        id_header,
+        owner_sub=user.sub,
+        chat_id=owui_chat_id,
+        choices=choices,
+    )
+    resolved_id_column = parsed.id_column
+    cleaned = dedup_ids(parsed.ids, resolved_id_column)
 
     col_q = quote_ident(resolved_id_column)
 
-    # All IDs are bound at read time; validate only on the default path, where
-    # the table is known, to report unmatched. Custom SQL targets an unknown
-    # table, so skip validation rather than check the wrong one.
-    unmatched: list[str] = []
-    if not sql:
-        view = f"{settings.trino_catalog}.{settings.trino_schema}.{DEFAULT_FROM_FILE_TABLE}"
-        matched: set[str] = set()
-        CHUNK = 5000
-        validate_sql = (
-            f"SELECT DISTINCT {col_q} AS id FROM {view} WHERE contains(?, {col_q})"
+    # Custom SQL runs the ID check alongside its own queries, and goes without
+    # the counts if the check fails or is slow.
+    check = asyncio.ensure_future(
+        _ids_in_scout(
+            cleaned,
+            col_q,
+            user.sub,
+            ID_CHECK_TABLE if sql else DEFAULT_FROM_FILE_TABLE,
+            MATCH_CHECK_TIMEOUT_S if sql else None,
         )
-        for start in range(0, len(cleaned), CHUNK):
-            chunk = cleaned[start : start + CHUNK]
+    )
+    check.add_done_callback(lambda t: t.cancelled() or t.exception())
+    matched: set[str] | None = None
+    try:
+        if not sql:
             try:
-                with metrics.time_trino("from_file_validate"):
-                    # safe: identifier from quote_ident allowlist, IDs bind via ?
-                    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-                    _cols, rows = await trino_client.execute(
-                        validate_sql, user=user.sub, params=[chunk]
-                    )
+                matched = await check
             except Exception as exc:
                 log.exception("trino id-list validation failed")
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
                     detail=f"trino validation failed: {exc}",
                 )
-            for r in rows:
-                v = r.get("id")
-                if v is not None:
-                    matched.add(str(v))
-        unmatched = [i for i in cleaned if i not in matched]
-        if len(unmatched) == len(cleaned):
+            if not matched:
+                source = (
+                    f"the column {parsed.id_header!r}"
+                    if parsed.id_header
+                    else "the file"
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"none of the {len(cleaned)} IDs read from {source} matched "
+                        f"{resolved_id_column} in {DEFAULT_FROM_FILE_TABLE}"
+                    ),
+                )
+
+        predicate = f"contains(?, {col_q})"
+        template = _wrap_sql(sql) if sql else _DEFAULT_FROM_FILE_SQL
+        saved_sql = substitute_cohort(template, predicate)
+
+        sample_sql = f"SELECT s.* FROM ({saved_sql}) s LIMIT {_LLM_SAMPLE_ROWS}"
+        try:
+            with metrics.time_trino("from_file_sample"):
+                # safe: saved_sql uses contains(?, col); IDs bind at execute
+                # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+                columns, sample_rows = await trino_client.execute(
+                    sample_sql, user=user.sub, params=[cleaned]
+                )
+        except Exception as exc:
+            log.exception("trino from-file sample failed")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    f"none of the {len(cleaned)} submitted IDs matched "
-                    f"{resolved_id_column} in {DEFAULT_FROM_FILE_TABLE}"
+                    f"trino query failed: {exc}. Your SQL (before "
+                    f"{{{{cohort}}}} substitution): {sql or '<default template>'}"
                 ),
             )
+        if sql:
+            _assert_required_projections(columns)
 
-    predicate = f"contains(?, {col_q})"
-    template = _wrap_sql(sql) if sql else _DEFAULT_FROM_FILE_SQL
-    saved_sql = substitute_cohort(template, predicate)
+        count_sql = f"SELECT COUNT(*) AS n FROM ({saved_sql}) s"
+        try:
+            with metrics.time_trino("from_file_count"):
+                # safe: saved_sql uses contains(?, col); IDs bind at execute
+                # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+                _cols, count_rows = await trino_client.execute(
+                    count_sql, user=user.sub, params=[cleaned]
+                )
+            row_count = int(count_rows[0]["n"]) if count_rows else 0
+        except Exception:
+            log.exception("trino from-file count failed")
+            row_count = None
 
-    sample_sql = f"SELECT s.* FROM ({saved_sql}) s LIMIT {_LLM_SAMPLE_ROWS}"
-    try:
-        with metrics.time_trino("from_file_sample"):
-            # safe: saved_sql uses contains(?, col); IDs bind at execute
-            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-            columns, sample_rows = await trino_client.execute(
-                sample_sql, user=user.sub, params=[cleaned]
-            )
-    except Exception as exc:
-        log.exception("trino from-file sample failed")
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"trino query failed: {exc}. Your SQL (before "
-                f"{{{{cohort}}}} substitution): {sql or '<default template>'}"
-            ),
-        )
-    if sql:
-        _assert_required_projections(columns)
-
-    count_sql = f"SELECT COUNT(*) AS n FROM ({saved_sql}) s"
-    try:
-        with metrics.time_trino("from_file_count"):
-            # safe: saved_sql uses contains(?, col); IDs bind at execute
-            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-            _cols, count_rows = await trino_client.execute(
-                count_sql, user=user.sub, params=[cleaned]
-            )
-        row_count = int(count_rows[0]["n"]) if count_rows else 0
-    except Exception:
-        log.exception("trino from-file count failed")
-        row_count = None
+        if sql:
+            try:
+                matched = await check
+            except Exception:
+                log.exception("trino id-list validation failed")
+    finally:
+        check.cancel()
+    unmatched = [i for i in cleaned if i not in matched] if matched is not None else []
+    matched_count = len(cleaned) - len(unmatched) if matched is not None else None
 
     search_id = new_search_id()
     stored = await store.insert_search(
@@ -416,25 +460,33 @@ async def create_search_from_file(
         extra={
             "search_id": stored["id"],
             "id_column": scrub_for_log(resolved_id_column),
-            "column_inferred": column_inferred,
+            "column_inferred": parsed.column_inferred,
             "unique_ids": len(cleaned),
-            # custom SQL targets an unknown table, so nothing is validated
-            "matched_ids": (len(cleaned) - len(unmatched)) if not sql else None,
-            "unmatched_ids": len(unmatched) if not sql else None,
+            "matched_ids": matched_count,
+            "unmatched_ids": len(unmatched) if matched is not None else None,
             "report_count": row_count,
             "custom_sql": bool(sql),
         },
     )
 
+    background_tasks.add_task(
+        save_choice,
+        cleaned,
+        matched=None if matched_count is None else matched_count > 0,
+    )
     return CreateFromFileResponse(
         id=stored["id"],
         id_column=resolved_id_column,
-        column_inferred=column_inferred,
+        id_header=parsed.id_header,
+        column_inferred=parsed.column_inferred,
+        notes=parsed.notes,
         count=row_count,
         columns=columns,
         sample=sample_rows,
         unmatched=unmatched[:UNMATCHED_SAMPLE_CAP],
         unmatched_count=len(unmatched),
+        id_count=len(cleaned),
+        matched_id_count=matched_count,
         view_url=_view_url(search_id),
     )
 

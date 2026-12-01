@@ -218,6 +218,8 @@ def test_from_file_reports_unmatched_ids(client, auth_headers, fake_trino):
     assert body["id_column"] == "accession_number"
     assert body["unmatched_count"] == 2
     assert set(body["unmatched"]) == {"ACC2", "ACC3"}
+    assert body["id_count"] == 3
+    assert body["matched_id_count"] == 1
 
 
 def test_from_file_multiple_candidates_prefers_accession(
@@ -240,7 +242,7 @@ def test_from_file_multiple_candidates_prefers_accession(
 
 
 def test_from_file_custom_sql_substitutes_cohort(client, auth_headers, fake_trino):
-    # Custom SQL skips id validation, so the first call is the sample query.
+    fake_trino(["id"], [{"id": "EPIC1"}], when="SELECT DISTINCT")
     fake_trino(
         ["primary_report_identifier", "accession_number"],
         [{"primary_report_identifier": "r1", "accession_number": "A1"}],
@@ -261,6 +263,10 @@ def test_from_file_custom_sql_substitutes_cohort(client, auth_headers, fake_trin
     assert r.status_code == 201, r.text
     body = r.json()
     assert body["count"] == 12
+    assert body["id_count"] == 1
+    assert body["matched_id_count"] == 1
+    check = [sql for sql, _ in fake_trino.calls if "SELECT DISTINCT" in sql]
+    assert len(check) == 1 and "reports_curated" in check[0]
 
     meta = client.get(f"/api/searches/{body['id']}", headers=auth_headers).json()
     assert "{{cohort}}" not in meta["sql"]
@@ -269,6 +275,58 @@ def test_from_file_custom_sql_substitutes_cohort(client, auth_headers, fake_trin
     assert 'contains(?, "epic_mrn")' in meta["sql"]
     assert "resolved_epic_mrn" not in meta["sql"]
     assert "modality = 'CT'" in meta["sql"]
+
+
+def test_from_file_custom_sql_with_no_matching_ids_is_201_and_says_so(
+    client, auth_headers, fake_trino
+):
+    fake_trino(["id"], [], when="SELECT DISTINCT")
+    fake_trino(["primary_report_identifier", "accession_number"], [])
+    fake_trino(["n"], [{"n": 0}])
+    csv = b"epic_mrn\nEPIC1\nEPIC2\n"
+    sql = (
+        "SELECT primary_report_identifier, accession_number FROM reports_latest "
+        "WHERE {{cohort}} AND year <= 1990"
+    )
+    r = client.post(
+        "/api/searches/from-file",
+        files={"file": ("cohort.csv", csv, "text/csv")},
+        data={"id_column": "epic_mrn", "sql": sql},
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["count"] == 0
+    assert body["id_count"] == 2
+    assert body["matched_id_count"] == 0
+    assert body["unmatched_count"] == 2
+
+
+def test_from_file_custom_sql_survives_a_failed_id_check(
+    client, auth_headers, fake_trino
+):
+    fake_trino.error(when="SELECT DISTINCT")
+    fake_trino(
+        ["primary_report_identifier", "accession_number"],
+        [{"primary_report_identifier": "r1", "accession_number": "A1"}],
+    )
+    fake_trino(["n"], [{"n": 1}])
+    csv = b"epic_mrn\nEPIC1\n"
+    sql = (
+        "SELECT primary_report_identifier, accession_number FROM reports_latest "
+        "WHERE {{cohort}}"
+    )
+    r = client.post(
+        "/api/searches/from-file",
+        files={"file": ("cohort.csv", csv, "text/csv")},
+        data={"id_column": "epic_mrn", "sql": sql},
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["count"] == 1
+    assert body["matched_id_count"] is None
+    assert body["unmatched_count"] == 0
 
 
 def test_from_file_missing_cohort_placeholder_is_400(client, auth_headers, fake_trino):
