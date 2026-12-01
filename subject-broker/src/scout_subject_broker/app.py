@@ -3,7 +3,6 @@ import enum
 import hmac
 import logging
 from contextlib import asynccontextmanager
-from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -33,8 +32,6 @@ from .trino_client import TrinoClient
 
 logging_setup.configure()
 log = logging.getLogger("scout_subject_broker")
-
-_VERSION = version("scout_subject_broker")
 
 
 class SubjectLabelRequest(BaseModel):
@@ -99,6 +96,10 @@ _ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
         "model": ErrorBody,
         "description": "`ambiguous_patient`: the PatientID matches more than one patient. "
         "Fail the study.",
+    },
+    413: {
+        "model": ErrorBody,
+        "description": "`invalid_request`: the body is over 4 KiB. Fail the study.",
     },
     503: {
         "model": ErrorBody,
@@ -206,7 +207,7 @@ def create_app(resolver: Resolver | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Subject-label provider",
-        version=_VERSION,
+        version="1",
         description="Assigns XNAT subject labels so that a patient's PatientIDs share one "
         "subject.",
         lifespan=lifespan,

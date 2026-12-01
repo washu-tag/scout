@@ -1,5 +1,6 @@
+import json
 import re
-import time
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -69,8 +70,17 @@ class TestWithoutDatabase:
     def test_openapi_lists_contract_statuses(self, client_without_db):
         spec = client_without_db.get("/openapi.json").json()
         responses = spec["paths"][URL]["post"]["responses"]
-        assert set(responses) == {"200", "400", "401", "409", "503"}
+        assert set(responses) == {"200", "400", "401", "409", "413", "503"}
         assert "HTTPValidationError" not in spec["components"]["schemas"]
+
+    def test_committed_openapi_matches_the_service(self, client_without_db):
+        committed = json.loads((Path(__file__).parents[1] / "openapi.json").read_text())
+        assert client_without_db.get("/openapi.json").json() == committed, (
+            "Regenerate openapi.json: SUBJECT_BROKER_API_TOKEN=x "
+            "SUBJECT_BROKER_DATABASE_URL=x python -c "
+            "'import json; from scout_subject_broker.app import app; "
+            "print(json.dumps(app.openapi(), indent=2))' > openapi.json"
+        )
 
     def test_healthz(self, client_without_db):
         assert client_without_db.get("/healthz").json() == {"status": "ok"}

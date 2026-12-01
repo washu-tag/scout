@@ -4,7 +4,8 @@ Assigns XNAT subject labels so that a patient's PatientIDs share one subject. An
 plugin calls `POST /v1/subject-label` with a PatientID; the broker returns the label
 already stored for it, the label of a PatientID the lake links it to, or a new label.
 
-The API is described at `/openapi.json`.
+The API is described at `/openapi.json`. `openapi.json` in this directory is a copy, which a
+test keeps in step with the service.
 
 ## Configuration
 

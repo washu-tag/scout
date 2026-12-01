@@ -1,0 +1,142 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Subject-label provider",
+    "description": "Assigns XNAT subject labels so that a patient's PatientIDs share one subject.",
+    "version": "1"
+  },
+  "paths": {
+    "/v1/subject-label": {
+      "post": {
+        "summary": "Get the subject label for a PatientID",
+        "operationId": "subject_label_v1_subject_label_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubjectLabelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectLabelResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: patientId missing, blank, longer than 64 characters or holding control characters, or a malformed body. Fail the study.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: missing or wrong token. A configuration error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`ambiguous_patient`: the PatientID matches more than one patient. Fail the study.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`invalid_request`: the body is over 4 KiB. Fail the study.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`: the provider can't reach the data it needs. Retry after `Retry-After` seconds, with backoff.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ErrorBody": {
+        "properties": {
+          "error": {
+            "type": "string",
+            "title": "Error"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": ["error", "message"],
+        "title": "ErrorBody"
+      },
+      "SubjectLabelRequest": {
+        "properties": {
+          "patientId": {
+            "type": "string",
+            "title": "Patientid",
+            "description": "The study's DICOM PatientID (0010,0020). Leading and trailing whitespace is ignored; the rest must be 1 to 64 characters with no control characters."
+          }
+        },
+        "type": "object",
+        "required": ["patientId"],
+        "title": "SubjectLabelRequest"
+      },
+      "SubjectLabelResponse": {
+        "properties": {
+          "subjectLabel": {
+            "type": "string",
+            "title": "Subjectlabel",
+            "description": "Store as is; the same PatientID always gets it."
+          }
+        },
+        "type": "object",
+        "required": ["subjectLabel"],
+        "title": "SubjectLabelResponse"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}
