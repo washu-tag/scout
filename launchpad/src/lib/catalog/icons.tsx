@@ -42,6 +42,7 @@ import {
 } from 'react-icons/hi';
 import {
   SiDocker,
+  SiForgejo,
   SiGit,
   SiGithub,
   SiGrafana,
@@ -100,6 +101,7 @@ export const ICONS: Record<string, IconType> = {
   'user-group': HiUserGroup,
   // Brand marks (Simple Icons)
   docker: SiDocker,
+  forgejo: SiForgejo,
   git: SiGit,
   github: SiGithub,
   grafana: SiGrafana,

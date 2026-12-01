@@ -1,4 +1,4 @@
-# ADR 0043: Forgejo for Code and Image Builds
+# ADR 0044: Forgejo for Code and Image Builds
 
 **Date:** 2026-11
 **Status:** Proposed. Work in progress: this records the decisions made so far in a
@@ -95,8 +95,7 @@ Requirements:
 
 ### Launchpad
 
-Forgejo opens framed beside the rail with deep links (ADR 0042), from a chip with
-the official Git icon.
+Forgejo opens framed beside the rail with deep links (ADR 0042).
 
 ## Consequences
 
