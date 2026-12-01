@@ -7,7 +7,7 @@ A question is longitudinal when its answer depends on two or more reports for th
 3. **One flag per event.** For each event (A, B, ...), add a boolean column. Find each event in its own report: with the matching clinical domain reference's patterns and drop rules when the event is in report text, or with exam or diagnosis code columns when it isn't.
 4. **Pair the exams.** Self-join on `scout_patient_id` with the order and window: `b.exam_dt > a.exam_dt AND b.exam_dt <= a.exam_dt + INTERVAL '6' MONTH`. State whether the window is inclusive.
 5. **Return both exams.** For a list, return the A and B reports together, `ORDER BY scout_patient_id`, then exam date, not only the later one. End on the epic view itself, not a CTE: pick the reports with `primary_report_identifier IN (...)` and repeat the event patterns on the section columns, so the chat's report viewer can show each row's match. For a count, `COUNT(DISTINCT scout_patient_id)` over the pairs.
-6. **Keep it fast.** Epic view queries over many years are slow. Filter on `year` (the window can cross a year boundary, so include the year before), and keep only candidate reports in the first CTE with a cheap `regexp_like` before any sentence removal.
+6. **Keep it fast.** Epic view queries over many years are slow. Filter on `year` (the window can cross a year boundary, so include the year before), and keep only candidate reports in the first CTE with a cheap `regexp_like` before any sentence removal. If the user gave no time window, ask (with `ask_user` in chat) or say you're starting with recent years before scanning every year: epic-view comparisons across all years take minutes per query.
 
 ## Example
 
