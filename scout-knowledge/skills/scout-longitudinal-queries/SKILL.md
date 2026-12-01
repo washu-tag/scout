@@ -11,7 +11,7 @@ A question is longitudinal when its answer depends on two or more reports for th
 2. **One row per exam.** In one CTE, compute the exam date (`COALESCE(requested_dt, observation_dt, message_dt)`) and the text to search (the core text-search rule), keeping the identifiers and dates every report list returns.
 3. **One flag per event.** For each event (A, B, ...), add a boolean column. Find each event in its own report, with the topic's patterns and drop rules (load the topic skill, e.g. `scout-liver-lirads`).
 4. **Pair the exams.** Self-join on `scout_patient_id` with the order and window: `b.exam_dt > a.exam_dt AND b.exam_dt <= a.exam_dt + INTERVAL '6' MONTH`. State whether the window is inclusive.
-5. **Return both exams.** For a list, return the A and B reports together, `ORDER BY scout_patient_id, exam_dt`, not only the later one. For a count, `COUNT(DISTINCT scout_patient_id)` over the pairs.
+5. **Return both exams.** For a list, return the A and B reports together, `ORDER BY scout_patient_id`, then exam date, not only the later one. End on the epic view itself, not a CTE: pick the reports with `primary_report_identifier IN (...)` and repeat the event patterns on the section columns, so the chat's report viewer can show each row's match. For a count, `COUNT(DISTINCT scout_patient_id)` over the pairs.
 6. **Keep it fast.** Epic view queries over many years are slow. Filter on `year` (the window can cross a year boundary, so include the year before), and keep only candidate reports in the first CTE with a cheap `regexp_like` before any sentence removal.
 
 ## Example
@@ -55,8 +55,16 @@ WITH exams AS (
 SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi,
        resolved_epic_mrn, resolved_mpi, scout_patient_id,
        requested_dt, observation_dt, message_dt, modality, service_name
-FROM states
-WHERE primary_report_identifier IN (SELECT a_id FROM pairs UNION SELECT b_id FROM pairs)
+FROM reports_latest_epic_view
+WHERE year >= 2024
+  AND primary_report_identifier IN (SELECT a_id FROM pairs UNION SELECT b_id FROM pairs)
+  AND (REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?i)\bLR[-\s]{0,2}[345]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[345]\b(?!\.\d)')
+       OR REGEXP_LIKE(COALESCE(report_section_findings, ''), '(?i)\bLR[-\s]{0,2}[345]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[345]\b(?!\.\d)')
+       OR REGEXP_LIKE(COALESCE(report_section_addendum, ''), '(?i)\bLR[-\s]{0,2}[345]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[345]\b(?!\.\d)')
+       OR (COALESCE(TRIM(report_section_impression), '') = ''
+           AND COALESCE(TRIM(report_section_findings), '') = ''
+           AND COALESCE(TRIM(report_section_addendum), '') = ''
+           AND REGEXP_LIKE(report_text, '(?i)\bLR[-\s]{0,2}[345]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[345]\b(?!\.\d)')))
 ORDER BY scout_patient_id, COALESCE(requested_dt, observation_dt, message_dt)
 ```
 

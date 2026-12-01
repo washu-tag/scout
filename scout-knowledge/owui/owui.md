@@ -28,7 +28,7 @@ scout_find_reports(
 )
 ```
 
-The viewer shows each row's match evidence, derived from your `REGEXP_LIKE` and `diagnosis_code` predicates. Write the SQL well and the evidence follows.
+The viewer shows each row's match evidence, derived from the `REGEXP_LIKE` and `diagnosis_code` predicates in the outer query's `WHERE` that test the report columns themselves. Use a CTE whenever the logic needs one. A match on a CTE's computed column shows no evidence, though, so end on the table: pick rows with `primary_report_identifier IN (...)` and repeat the text patterns on the section columns.
 
 ## sql_explanation
 
