@@ -266,7 +266,7 @@ def test_from_file_custom_sql_substitutes_cohort(client, auth_headers, fake_trin
     assert body["id_count"] == 1
     assert body["matched_id_count"] == 1
     check = [sql for sql, _ in fake_trino.calls if "SELECT DISTINCT" in sql]
-    assert len(check) == 1 and "reports_latest" in check[0]
+    assert len(check) == 1 and "reports_curated" in check[0]
 
     meta = client.get(f"/api/searches/{body['id']}", headers=auth_headers).json()
     assert "{{cohort}}" not in meta["sql"]
