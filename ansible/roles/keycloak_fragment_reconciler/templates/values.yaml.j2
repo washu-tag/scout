@@ -20,4 +20,7 @@ watchedNamespaces:
 
 offeredClientScopes: {{ keycloak_fragment_reconciler_offered_client_scopes | to_json }}
 
+principals:
+  tokenLifespanSeconds: {{ keycloak_fragment_reconciler_principal_token_lifespan | int }}
+
 resources: {{ keycloak_fragment_reconciler_resources_default | combine(keycloak_fragment_reconciler_resources | default({}), recursive=true) | to_json }}

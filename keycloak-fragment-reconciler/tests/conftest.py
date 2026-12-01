@@ -53,6 +53,22 @@ def fragment_text(client_id: str = "hello") -> str:
     return FRAGMENT.format(client_id=client_id)
 
 
+PRINCIPAL = """
+apiVersion: keycloak.scout.xnat.org/v1alpha1
+kind: KeycloakFragment
+principals:
+  - name: {name}
+    description: reads the lake as itself
+    secretRef:
+      name: {name}-keycloak-principal
+    queryTrino: true
+"""
+
+
+def principal_text(name: str = "broker") -> str:
+    return PRINCIPAL.format(name=name)
+
+
 def with_fields(*lines: str) -> str:
     """The fixture fragment plus extra client-level fields."""
     extra = "".join(f"{line}\n" for line in lines)
@@ -471,6 +487,7 @@ __all__ = [
     "TransportError",
     "fragment_text",
     "fragment_text_without_roles",
+    "principal_text",
     "translate",
     "with_fields",
 ]

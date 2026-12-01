@@ -10,14 +10,17 @@ import time
 from collections.abc import Collection
 
 import pytest
-from conftest import HOSTNAME, TIERS, fragment_text, with_fields
+from conftest import HOSTNAME, TIERS, fragment_text, principal_text, with_fields
 
 from scout_keycloak_fragment_reconciler.fragment import (
     API_VERSION,
+    NAME_PATTERN,
+    PRINCIPAL_SEPARATOR,
     RESERVED_CLAIMS,
     FragmentError,
     check_site_rules,
     parse,
+    principal_client_id,
 )
 from scout_keycloak_fragment_reconciler.yamlio import MAX_DEPTH
 
@@ -165,7 +168,7 @@ class TestUnknownFieldsAreRejected:
 
 
 class TestSendNotifications:
-    """The one way a fragment gets a service account, and only as Scout reads it."""
+    """How a client gets a service account, and only as Scout reads it."""
 
     def test_it_parses(self):
         assert parsed(with_fields("    sendNotifications: true")).send_notifications
@@ -543,3 +546,81 @@ class TestNestingDepth:
         with pytest.raises(FragmentError):
             parse(nested_clients(500_000))
         assert time.monotonic() - started < 5
+
+
+class TestPrincipals:
+    """A principal is the app acting as itself. It has no login, no roles, and
+    no say in its own clientId."""
+
+    def test_a_principal_parses(self):
+        document = parse(principal_text())
+        assert document.clients == []
+        [principal] = document.principals
+        assert principal.name == "broker"
+        assert principal.query_trino is True
+        assert principal.secret_ref.name == "broker-keycloak-principal"
+
+    def test_a_fragment_may_declare_both(self):
+        text = fragment_text() + principal_text().split("kind: KeycloakFragment")[1]
+        document = parse(text)
+        assert len(document.clients) == 1
+        assert len(document.principals) == 1
+
+    def test_a_fragment_must_declare_something(self):
+        with pytest.raises(FragmentError, match="at least one client or principal"):
+            parse(f"apiVersion: {API_VERSION}\nkind: KeycloakFragment\nprincipals: []")
+
+    def test_the_client_id_joins_namespace_and_name(self):
+        assert (
+            principal_client_id("subject-broker", "broker") == "broker@subject-broker"
+        )
+
+    def test_no_client_can_name_a_principals_client_id(self):
+        """The separator is outside the clientId pattern, so a browser client
+        in any namespace cannot squat a principal's clientId."""
+        assert PRINCIPAL_SEPARATOR not in NAME_PATTERN
+        with pytest.raises(FragmentError, match="clientId"):
+            parse(fragment_text("broker@demo"))
+
+    @pytest.mark.parametrize(
+        "name",
+        ["Broker", "broker@demo", "broker@demo", "a/b", "-broker", "", "x" * 64],
+    )
+    def test_a_name_outside_the_pattern_is_rejected(self, name):
+        """Lowercase, because Keycloak lowercases the service-account username
+        that Trino reads, and no separator, so the clientId splits one way."""
+        with pytest.raises(FragmentError, match="name"):
+            parse(principal_text().replace("name: broker\n", f"name: {name!r}\n"))
+
+    def test_without_a_capability_it_is_rejected(self):
+        with pytest.raises(FragmentError, match="capability"):
+            parse(principal_text().replace("queryTrino: true", "queryTrino: false"))
+
+    @pytest.mark.parametrize("value", ['"true"', "1", "[]"])
+    def test_query_trino_must_be_a_yaml_boolean(self, value):
+        with pytest.raises(FragmentError, match="queryTrino"):
+            parse(principal_text().replace("queryTrino: true", f"queryTrino: {value}"))
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            "clientId: other",
+            "roles: [broker-admin]",
+            "grants: {scout-user: []}",
+            "clientScopes: [xnat-audience]",
+            "sendNotifications: true",
+            "redirectUris: [https://broker.scout.example.edu/cb]",
+            "serviceAccountsEnabled: true",
+        ],
+    )
+    def test_client_fields_are_not_principal_fields(self, field):
+        text = principal_text().replace(
+            "    queryTrino:", f"    {field}\n    queryTrino:"
+        )
+        with pytest.raises(FragmentError, match="Extra inputs"):
+            parse(text)
+
+    def test_two_principals_in_one_document_cannot_share_a_name(self):
+        text = principal_text() + principal_text().split("principals:")[1]
+        with pytest.raises(FragmentError, match="share a name"):
+            parse(text)

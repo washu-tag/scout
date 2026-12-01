@@ -5,12 +5,15 @@ Everything Scout decides rather than the app is here: the flow set,
 and the ownership stamp. The scope sets match the base realm's own clients, so a
 fragment-produced client and a hand-written one differ only in provenance and in
 PKCE, which a fragment's client always enforces and most base-realm clients
-predate.
+predate. A principal matches the base realm's Trino service principals the same
+way.
 """
 
 from __future__ import annotations
 
-from .fragment import ClientSpec
+from .fragment import ClientSpec, PrincipalSpec
+
+Spec = ClientSpec | PrincipalSpec
 
 # A client without this attribute is not ours and is never touched.
 STAMP_ATTRIBUTE = "scout.fragment.reconciler"
@@ -33,6 +36,12 @@ ROLE_MAPPER_NAME = "client-roles"
 # and audience (ADR 0043). Linked as optional, so only a token that asks for it
 # can send: the app's client-credentials token, not its users' login tokens.
 NOTIFICATIONS_SCOPE = "launchpad-notifications"
+
+# The base realm's scope that addresses a token to Trino (ADR 0022), linked as
+# optional to a principal that asks to query Trino.
+TRINO_SCOPE = "trino-audience"
+
+TOKEN_LIFESPAN_ATTRIBUTE = "access.token.lifespan"
 
 
 def stamp(source: str) -> dict[str, str]:
@@ -94,7 +103,73 @@ def client_representation(spec: ClientSpec, *, secret: str, source: str) -> dict
     }
 
 
-def role_representations(spec: ClientSpec) -> list[dict]:
+def principal_representation(
+    spec: PrincipalSpec,
+    *,
+    client_id: str,
+    secret: str,
+    source: str,
+    token_lifespan: int,
+) -> dict:
+    """A client-credentials client: a service account and no flow besides.
+
+    `token_lifespan` matches the base realm's Trino service principals, whose
+    clients hold one token across a long query (ADR 0022).
+    """
+    attributes = dict(stamp(source))
+    attributes[TOKEN_EXCHANGE_ATTRIBUTE] = "false"
+    attributes[TOKEN_LIFESPAN_ATTRIBUTE] = str(token_lifespan)
+
+    return {
+        "clientId": client_id,
+        "name": spec.name,
+        "description": spec.description,
+        "enabled": True,
+        "protocol": PROTOCOL,
+        "publicClient": False,
+        "bearerOnly": False,
+        "clientAuthenticatorType": "client-secret",
+        "secret": secret,
+        "consentRequired": False,
+        "fullScopeAllowed": False,
+        "standardFlowEnabled": False,
+        "implicitFlowEnabled": False,
+        "directAccessGrantsEnabled": False,
+        "serviceAccountsEnabled": True,
+        "redirectUris": [],
+        "webOrigins": [],
+        "attributes": attributes,
+        "defaultClientScopes": list(DEFAULT_CLIENT_SCOPES),
+        "optionalClientScopes": list(OPTIONAL_CLIENT_SCOPES),
+    }
+
+
+def representation(
+    spec: Spec, *, client_id: str, secret: str, source: str, token_lifespan: int
+) -> dict:
+    if isinstance(spec, PrincipalSpec):
+        return principal_representation(
+            spec,
+            client_id=client_id,
+            secret=secret,
+            source=source,
+            token_lifespan=token_lifespan,
+        )
+    return client_representation(spec, secret=secret, source=source)
+
+
+def capability_scopes(spec: Spec) -> list[tuple[str, str, bool]]:
+    """(capability, scope, wanted) for each scope a capability links.
+
+    Each kind manages only its own capabilities' scopes. `trino-audience` is
+    also a scope a site may offer to clients, where `clientScopes` manages it.
+    """
+    if isinstance(spec, PrincipalSpec):
+        return [("queryTrino", TRINO_SCOPE, spec.query_trino)]
+    return [("sendNotifications", NOTIFICATIONS_SCOPE, spec.send_notifications)]
+
+
+def role_representations(spec: Spec) -> list[dict]:
     return [{"name": name} for name in spec.roles]
 
 
@@ -123,12 +198,15 @@ def role_mapper(spec: ClientSpec) -> dict:
     }
 
 
-def protocol_mappers(spec: ClientSpec) -> list[dict]:
-    """Every mapper Scout puts on a fragment's client. One, so far."""
+def protocol_mappers(spec: Spec) -> list[dict]:
+    """Every mapper Scout puts on a fragment's client. A principal has no roles,
+    so it has none."""
+    if isinstance(spec, PrincipalSpec):
+        return []
     return [role_mapper(spec)]
 
 
-def tier_edges(spec: ClientSpec) -> dict[str, list[str]]:
+def tier_edges(spec: Spec) -> dict[str, list[str]]:
     """Which of this client's roles compose into which tier role.
 
     No self scope-mapping is needed alongside these: a client's own roles reach
@@ -168,21 +246,13 @@ MANAGED_FIELDS = (
 # mapper rather than describing it, and `id` is Keycloak's.
 MANAGED_MAPPER_FIELDS = ("protocol", "protocolMapper", "consentRequired", "config")
 
-# Attributes we set. A live client may carry others, which are left alone.
-MANAGED_ATTRIBUTES = (
-    STAMP_ATTRIBUTE,
-    SOURCE_ATTRIBUTE,
-    "post.logout.redirect.uris",
-    "pkce.code.challenge.method",
-    TOKEN_EXCHANGE_ATTRIBUTE,
-)
-
 
 def client_drift(live: dict, desired: dict) -> list[str]:
     """Which managed fields differ. Empty means no write.
 
     Order-insensitive on lists: Keycloak does not promise to return
-    `redirectUris` in the order it was given.
+    `redirectUris` in the order it was given. The attributes compared are the
+    ones `desired` sets; a live client may carry others, which are left alone.
     """
     out = []
     for field in MANAGED_FIELDS:
@@ -194,7 +264,7 @@ def client_drift(live: dict, desired: dict) -> list[str]:
             out.append(field)
     live_attrs = live.get("attributes") or {}
     want_attrs = desired.get("attributes") or {}
-    for key in MANAGED_ATTRIBUTES:
+    for key in want_attrs:
         if want_attrs.get(key) != live_attrs.get(key):
             out.append(f"attributes.{key}")
     return out

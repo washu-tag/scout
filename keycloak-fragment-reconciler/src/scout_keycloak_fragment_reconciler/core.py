@@ -23,7 +23,14 @@ from functools import partial
 from typing import TypeVar
 
 from . import shutdown, translate
-from .fragment import ClientSpec, Fragment, FragmentError, check_site_rules, parse
+from .fragment import (
+    Fragment,
+    FragmentError,
+    PrincipalSpec,
+    check_site_rules,
+    parse,
+    principal_client_id,
+)
 from .k8s import ApiError, Client, value_of
 from .keycloak import Admin, KeycloakError
 from .settings import Settings
@@ -62,7 +69,7 @@ class Claim:
 
     namespace: str
     configmap: str
-    spec: ClientSpec
+    spec: translate.Spec
     # The ConfigMap `data` key it came from, so two documents in one ConfigMap
     # are distinguishable in an outcome and in a metric label set.
     document: str = ""
@@ -70,6 +77,12 @@ class Claim:
     @property
     def source(self) -> str:
         return f"{self.namespace}/{self.configmap}"
+
+    @property
+    def client_id(self) -> str:
+        if isinstance(self.spec, PrincipalSpec):
+            return principal_client_id(self.namespace, self.spec.name)
+        return self.spec.client_id
 
 
 @dataclass
@@ -228,7 +241,7 @@ class Reconciler:
                 }
             }
             for claim in self._read(item, snapshot):
-                contenders.setdefault(claim.spec.client_id, []).append(claim)
+                contenders.setdefault(claim.client_id, []).append(claim)
 
         self._arbitrate(contenders, snapshot)
         return snapshot
@@ -286,6 +299,10 @@ class Reconciler:
                         spec.app_url,
                     )
                 claims.append(Claim(namespace, name, spec, document=key))
+            for principal in document.principals:
+                claim = Claim(namespace, name, principal, document=key)
+                snapshot.seen_client_ids.add(claim.client_id)
+                claims.append(claim)
         return claims
 
     def _arbitrate(
@@ -444,29 +461,33 @@ class Reconciler:
 
         `listed` is this client as the same pass already read it, if it did.
         """
-        spec = claim.spec
+        client_id = claim.client_id
         secret, problem = self._read_secret(claim)
         if secret is None:
-            return Outcome(claim.source, spec.client_id, FAILED, problem)
-        desired = translate.client_representation(
-            spec, secret=secret, source=claim.source
+            return Outcome(claim.source, client_id, FAILED, problem)
+        desired = translate.representation(
+            claim.spec,
+            client_id=client_id,
+            secret=secret,
+            source=claim.source,
+            token_lifespan=self.settings.principal_token_lifespan_seconds,
         )
         try:
             client, stop = self._ensure_client(claim, desired, secret, listed=listed)
             if stop is not None:
                 return stop
             uuid = client["id"]
-            roles, new_roles = self._reconcile_roles(uuid, spec)
-            self._reconcile_mappers(uuid, spec)
-            self._reconcile_tier_edges(uuid, spec, roles=roles, new_roles=new_roles)
+            roles, new_roles = self._reconcile_roles(uuid, claim)
+            self._reconcile_mappers(uuid, claim)
+            self._reconcile_tier_edges(uuid, claim, roles=roles, new_roles=new_roles)
             linked = client.get("optionalClientScopes") or []
-            self._reconcile_client_scopes(uuid, spec, linked=linked)
-            self._reconcile_notifications(uuid, spec, linked=linked)
+            self._reconcile_client_scopes(uuid, claim, linked=linked)
+            self._reconcile_capabilities(uuid, claim, linked=linked)
         except KeycloakError as exc:
             level = log.warning if exc.retryable else log.error
-            level("applying %s failed: %s", spec.client_id, exc)
-            return Outcome(claim.source, spec.client_id, FAILED, str(exc))
-        return Outcome(claim.source, spec.client_id, APPLIED)
+            level("applying %s failed: %s", client_id, exc)
+            return Outcome(claim.source, client_id, FAILED, str(exc))
+        return Outcome(claim.source, client_id, APPLIED)
 
     def _ensure_client(
         self, claim: Claim, desired: dict, secret: str, *, listed: dict | None
@@ -478,22 +499,22 @@ class Reconciler:
         realm without this reconciler's stamp is not ours to modify: adopting
         one needs a design of its own.
         """
-        spec = claim.spec
-        live = listed or self.admin.find_client(spec.client_id)
+        client_id = claim.client_id
+        live = listed or self.admin.find_client(client_id)
         if live is None:
             uuid = self._write(
-                f"create client {spec.client_id}",
+                f"create client {client_id}",
                 partial(self.admin.create_client, desired),
             )
             if uuid is None:
                 return {}, Outcome(
-                    claim.source, spec.client_id, APPLIED, "dry-run: would create"
+                    claim.source, client_id, APPLIED, "dry-run: would create"
                 )
             return {**desired, "id": uuid}, None
         if not translate.is_ours(live):
             return {}, Outcome(
                 claim.source,
-                spec.client_id,
+                client_id,
                 REJECTED,
                 "a client with this clientId already exists in the realm and "
                 "does not carry this reconciler's stamp; refusing to modify it",
@@ -561,7 +582,7 @@ class Reconciler:
             return False
 
     def _reconcile_roles(
-        self, uuid: str, spec: ClientSpec
+        self, uuid: str, claim: Claim
     ) -> tuple[dict[str, dict], set[str]]:
         """Returns the client's roles by name, and the ones this pass created.
 
@@ -573,18 +594,19 @@ class Reconciler:
         that did not exist a moment ago cannot have had an edge to it reaped, so
         its first grant is routine rather than drift.
         """
+        client_id = claim.client_id
         live = {role["name"]: role for role in self.admin.client_roles(uuid)}
-        desired = {role["name"] for role in translate.role_representations(spec)}
+        desired = {role["name"] for role in translate.role_representations(claim.spec)}
         created = desired - set(live)
         for name in sorted(created):
             self._write(
-                f"create role {name} on {spec.client_id}",
+                f"create role {name} on {client_id}",
                 partial(self.admin.create_client_role, uuid, {"name": name}),
             )
         for name in sorted(set(live) - desired):
             # Safe: the client exists only because of this fragment.
             self._write(
-                f"remove role {name} from {spec.client_id}",
+                f"remove role {name} from {client_id}",
                 partial(self.admin.delete_client_role, uuid, name),
             )
         if created:
@@ -592,13 +614,15 @@ class Reconciler:
             return live, created
         return {name: role for name, role in live.items() if name in desired}, created
 
-    def _reconcile_mappers(self, uuid: str, spec: ClientSpec) -> None:
+    def _reconcile_mappers(self, uuid: str, claim: Claim) -> None:
         live = self.admin.protocol_mappers(uuid)
-        write, delete = translate.mapper_drift(live, translate.protocol_mappers(spec))
+        write, delete = translate.mapper_drift(
+            live, translate.protocol_mappers(claim.spec)
+        )
         by_name = {m.get("name"): m for m in live}
         for mapper in write:
             self._write(
-                f"write mapper {mapper['name']} on {spec.client_id}",
+                f"write mapper {mapper['name']} on {claim.client_id}",
                 (
                     partial(
                         self.admin.update_protocol_mapper, uuid, mapper["id"], mapper
@@ -609,14 +633,14 @@ class Reconciler:
             )
         for name in delete:
             self._write(
-                f"remove mapper {name} from {spec.client_id}",
+                f"remove mapper {name} from {claim.client_id}",
                 partial(self.admin.delete_protocol_mapper, uuid, by_name[name]["id"]),
             )
 
     def _reconcile_tier_edges(
         self,
         uuid: str,
-        spec: ClientSpec,
+        claim: Claim,
         *,
         roles: dict[str, dict],
         new_roles: set[str],
@@ -644,7 +668,7 @@ class Reconciler:
         """
         if not roles:
             return
-        wanted = translate.tier_edges(spec)
+        wanted = translate.tier_edges(claim.spec)
         for tier in self.settings.tier_roles:
             want = set(wanted.get(tier, []))
             have = {
@@ -665,7 +689,7 @@ class Reconciler:
                         "the base realm's %s role gained a `composites` key",
                         ", ".join(reaped),
                         tier,
-                        spec.client_id,
+                        claim.client_id,
                         tier,
                     )
                 self._write(
@@ -683,16 +707,20 @@ class Reconciler:
                 )
 
     def _reconcile_client_scopes(
-        self, uuid: str, spec: ClientSpec, *, linked: list[str]
+        self, uuid: str, claim: Claim, *, linked: list[str]
     ) -> None:
         """After the tier edges, because a linked scope is itself a grant.
 
         `linked` is the client's optional scopes as listed or created this pass,
         so a converged client costs no read. Scopes the site does not offer are
-        never touched. Removals go first, so a scope missing from the realm can
+        never touched, and neither are the ones a capability of this kind of
+        client links. Removals go first, so a scope missing from the realm can
         never hold back a revocation.
         """
-        offered = set(self.settings.offered_client_scopes)
+        spec, client_id = claim.spec, claim.client_id
+        offered = set(self.settings.offered_client_scopes) - {
+            scope for _, scope, _ in translate.capability_scopes(spec)
+        }
         want = set(spec.client_scopes)
         have = set(linked) & offered
         if want == have:
@@ -700,7 +728,7 @@ class Reconciler:
         ids = {s.get("name"): s.get("id") for s in self.admin.client_scopes()}
         for name in sorted(have - want):
             self._write(
-                f"remove scope {name} from {spec.client_id}",
+                f"remove scope {name} from {client_id}",
                 partial(self.admin.remove_optional_client_scope, uuid, ids[name]),
             )
         absent = sorted(name for name in want - have if not ids.get(name))
@@ -712,46 +740,49 @@ class Reconciler:
             )
         for name in sorted(want - have):
             self._write(
-                f"add scope {name} to {spec.client_id}",
+                f"add scope {name} to {client_id}",
                 partial(self.admin.add_optional_client_scope, uuid, ids[name]),
             )
 
-    def _reconcile_notifications(
-        self, uuid: str, spec: ClientSpec, *, linked: list[str]
+    def _reconcile_capabilities(
+        self, uuid: str, claim: Claim, *, linked: list[str]
     ) -> None:
-        """Last, because the scope is what lets the app send (ADR 0043).
+        """Last, because a capability's scope is what lets the app use it.
 
         The service account is already on or off by here, from the client
-        representation; without this scope its token carries nothing the
-        launchpad accepts. The scope belongs to the base realm, so it is only
-        ever linked or unlinked, the way an offered scope is. Its absence is a
-        precondition we do not own, like a missing tier role: on a deploy that
-        brings the scope, the realm import may still be running, and its
+        representation; without the scope its token carries nothing the other
+        service accepts -- the launchpad's send role (ADR 0043), or Trino's
+        audience (ADR 0022). Each scope belongs to the base realm, so it is
+        only ever linked or unlinked, the way an offered scope is. Its absence
+        is a precondition we do not own, like a missing tier role: on a deploy
+        that brings the scope, the realm import may still be running, and its
         arrival wakes no watch. So it is retried on `TIER_RETRY_SECONDS`.
         """
-        name = translate.NOTIFICATIONS_SCOPE
-        want, have = spec.send_notifications, name in linked
-        if want == have:
-            return
-        ids = {s.get("name"): s.get("id") for s in self.admin.client_scopes()}
-        scope_id = ids.get(name)
-        if not want:
+        client_id = claim.client_id
+        ids: dict[str, str] | None = None
+        for capability, name, want in translate.capability_scopes(claim.spec):
+            if want == (name in linked):
+                continue
+            if ids is None:
+                ids = {s.get("name"): s.get("id") for s in self.admin.client_scopes()}
+            scope_id = ids.get(name)
+            if not want:
+                self._write(
+                    f"remove scope {name} from {client_id}",
+                    partial(self.admin.remove_optional_client_scope, uuid, scope_id),
+                )
+                continue
+            if not scope_id:
+                self._schedule_recheck(client_id, TIER_RETRY_SECONDS)
+                raise KeycloakError(
+                    404,
+                    f"{capability} needs the realm's {name} client scope, which "
+                    "the realm does not have; apply the base realm",
+                )
             self._write(
-                f"remove scope {name} from {spec.client_id}",
-                partial(self.admin.remove_optional_client_scope, uuid, scope_id),
+                f"add scope {name} to {client_id}",
+                partial(self.admin.add_optional_client_scope, uuid, scope_id),
             )
-            return
-        if not scope_id:
-            self._schedule_recheck(spec.client_id, TIER_RETRY_SECONDS)
-            raise KeycloakError(
-                404,
-                f"sendNotifications needs the realm's {name} client scope, which "
-                "the realm does not have; apply the base realm",
-            )
-        self._write(
-            f"add scope {name} to {spec.client_id}",
-            partial(self.admin.add_optional_client_scope, uuid, scope_id),
-        )
 
     # --- garbage collection ---------------------------------------------
 
@@ -909,9 +940,9 @@ class Reconciler:
         """Book a one-shot pass, keeping the soonest if one is already booked.
 
         Keyed by source for a witnessed deletion, and by clientId for an orphan
-        mid-grace or a sender waiting on the notifications scope. A source
-        cannot collide with a clientId, because a clientId may not contain the
-        slash a source always has, and a client is never both an orphan and a
+        mid-grace or a client waiting on a capability's scope. A source cannot
+        collide with a clientId, because a clientId may not contain the slash a
+        source always has, and a client is never both an orphan and a
         fragment's.
         """
         deadline = time.monotonic() + seconds
@@ -945,7 +976,7 @@ class Reconciler:
         # cycle rather than against its own stale state.
         self.collect(snapshot, now=time.time())
         for claim in snapshot.claims.values():
-            listed = snapshot.live_clients.get(claim.spec.client_id)
+            listed = snapshot.live_clients.get(claim.client_id)
             snapshot.outcomes.append(self.apply(claim, listed=listed))
         # Publishing an incomplete snapshot would report "no fragments" rather
         # than "we could not ask": every series zeroed, and the report state
@@ -1069,9 +1100,9 @@ def next_wait(reconciler: Reconciler) -> float | None:
       rather than at the resync interval -- but never in a tight loop, because
       the failure is usually somebody else's deploy still running. This retry
       survives `resync_seconds: -1`: it is startup, not a resync, and a pass
-      that fails `check_tiers` reads nothing and concludes nothing. A sender
-      whose notifications scope is not in the realm yet books a re-check on
-      the same interval.
+      that fails `check_tiers` reads nothing and concludes nothing. A client
+      whose capability scope is not in the realm yet books a re-check on the
+      same interval.
     - A grace period that has to expire. `witness_deletion` books a deadline
       past the grace period so a witnessed absence is re-confirmed from a fresh
       authoritative read rather than taken on the watch's word, and `collect`

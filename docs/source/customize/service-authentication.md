@@ -154,6 +154,41 @@ subjects:
 - The RoleBinding's `subjects` section is _not_ adjustable. The `ServiceAccount` name should be `scout-keycloak-fragment-reconciler` and the `namespace` should be whatever namespace your site installed Keycloak into, which is `scout-core` by default.
 - The role can be named whatever you want, so long as it does not conflict with an existing role, and you match up the Role's `metadata.name` with the RoleBinding's `roleRef.name`.
 
+### A principal: your app acting as itself
+
+A client is something your users log in to. If your app's backend needs to query Trino as itself, with no user involved, declare a principal. A Fragment may hold `clients`, `principals`, or both.
+
+```yaml
+data:
+  fragment.yaml: |
+    apiVersion: keycloak.scout.xnat.org/v1alpha1
+    kind: KeycloakFragment
+    principals:
+      - name: my-service
+        description: One line about what it does
+        secretRef:
+          name: my-service-keycloak-principal
+        queryTrino: true
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Lowercase letters, digits, `.`, `_` and `-`, starting with a letter or digit. Unique among the principals in your namespace. |
+| `description` | Optional, free text. Shown in the Keycloak admin console. |
+| `secretRef` | As for a client. The [RBAC grant](#the-rbac-grant-for-the-secret) must name this Secret too. |
+| `queryTrino` | `true` to query Trino as this principal. A principal must ask for a capability, and this is the only one. |
+
+Scout names the principal's Keycloak client `<name>@<namespace>`, from your `name` and the namespace of the ConfigMap, for example `my-service@my-service`. Only a Fragment in your namespace can declare it, so a site can grant it data access by name. Your app authenticates with that client id and the Secret's value, and asks for the `trino-audience` scope:
+
+```console
+$ curl -s -u "my-service@my-service:$CLIENT_SECRET" \
+    https://keycloak.<scout-host>/realms/scout/protocol/openid-connect/token \
+    -d grant_type=client_credentials \
+    -d scope=trino-audience
+```
+
+Trino knows the principal as `service-account-my-service@my-service`. It accepts the token, but the principal reads only what the site's Trino policy grants it, which is nothing until the site grants it something. The token lasts as long as Scout's own Trino service tokens, four hours by default, so reuse it until shortly before its `expires_in` runs out.
+
 ## 3. Configure your app's OIDC client
 
 This part is somewhat beyond the scope of this document. You'll need to know how your app manages and configures OIDC. This is something of a loose guide to how you should integrate what we've already discussed:
@@ -194,7 +229,8 @@ The Fragment syntax is deliberately a subset of what Keycloak's clients can conf
 | Authorization code flow only | No implicit flow |
 | PKCE `S256` required | Send a code challenge — most libraries do by default ([RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636)) |
 | No direct access grants | You cannot get a token with a username and password; see [testing](#5-test-and-troubleshoot) |
-| No service accounts, except for `sendNotifications` | No `client_credentials` grant for machine-to-machine calls, other than [sending launchpad notices](#sending-launchpad-notices) |
+| A client's service account only sends notices | A client's `client_credentials` token can only [send launchpad notices](#sending-launchpad-notices); to query Trino as your app, declare a [principal](#a-principal-your-app-acting-as-itself) |
+| A principal's client id is `<name>@<namespace>` | Authenticate with that client id; a principal has no login and no roles |
 | Sees only its own roles | Your login tokens name your roles and no other service's; a token for another service comes from [token exchange](#calling-another-scout-service-as-the-user) |
 
 ## 4. Read the token and act on roles
@@ -327,6 +363,9 @@ The error statuses will be re-published every time the Reconciler resyncs and ch
 | `unauthorized_client` from the `client_credentials` grant | `sendNotifications` is not `true` in your fragment, or the fragment has not been applied yet |
 | Launchpad answers `403 missing_role` | Your token request did not ask for `scope=launchpad-notifications` |
 | `FragmentFailed` naming `launchpad-notifications` | The site's base realm predates notices; the operator re-applies the realm |
+| `FragmentInvalid` naming a principal's `name` | An uppercase letter, or a character other than letters, digits, `.`, `_` and `-` |
+| `invalid_client` for a principal | The client id is not `<name>@<namespace>`, or the Secret's value differs from the one your app sends |
+| Trino answers `Access Denied` to a principal | The site has not granted the principal any data |
 
 ### Removal
 

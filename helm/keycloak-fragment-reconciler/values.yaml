@@ -41,6 +41,11 @@ serverHostname: ''
 # only for a service this site runs. Empty offers none.
 offeredClientScopes: []
 
+principals:
+  # Access-token lifespan of a fragment's principals. Matches the base realm's
+  # Trino service principals (keycloak-config-cli's lifespans.trinoServiceToken).
+  tokenLifespanSeconds: 14400
+
 # Namespaces to read fragments from, or the lone value `ALL` for every
 # namespace. Empty is the default and means none: no ClusterRole is created, so
 # the chart alone installs a reconciler that can read nothing and leaves the

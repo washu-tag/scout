@@ -46,9 +46,13 @@ is the failure the service is designed against and its orphan grace clock assume
 process.
 
 It writes only clients carrying its own ownership attribute, their roles, their protocol
-mappers, composite edges naming those roles, and the offered client scopes linked to those
-clients. `keycloak_fragment_reconciler_offered_client_scopes` is the offer: `xnat-audience`
-when `enable_xnat` is true, empty otherwise. It holds no standing Secret permission:
+mappers, composite edges naming those roles, and the client scopes linked to those clients:
+the offered scopes, and the base realm's scopes that a capability brings
+(`launchpad-notifications`, `trino-audience`). `keycloak_fragment_reconciler_offered_client_scopes`
+is the offer: `xnat-audience` when `enable_xnat` is true, empty otherwise. A fragment's
+principals (ADR 0045) get the access-token lifespan in
+`keycloak_fragment_reconciler_principal_token_lifespan`, which follows
+`keycloak_trino_svc_token_lifespan`. It holds no standing Secret permission:
 each app's chart grants it a `resourceNames`-scoped `get` on that app's own credential.
 **The ServiceAccount name is public contract** — apps name it in a `RoleBinding`, so
 renaming it breaks every installed fragment, and it is deliberately not derived from the

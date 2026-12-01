@@ -1,0 +1,33 @@
+{
+  "capabilityScopes": [["queryTrino", "trino-audience", true]],
+  "client": {
+    "attributes": {
+      "access.token.lifespan": "14400",
+      "scout.fragment.reconciler": "true",
+      "scout.fragment.source": "demo/broker-keycloak",
+      "standard.token.exchange.enabled": "false"
+    },
+    "bearerOnly": false,
+    "clientAuthenticatorType": "client-secret",
+    "clientId": "broker@demo",
+    "consentRequired": false,
+    "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "basic", "email"],
+    "description": "reads the lake as itself",
+    "directAccessGrantsEnabled": false,
+    "enabled": true,
+    "fullScopeAllowed": false,
+    "implicitFlowEnabled": false,
+    "name": "broker",
+    "optionalClientScopes": ["address", "phone", "organization", "offline_access"],
+    "protocol": "openid-connect",
+    "publicClient": false,
+    "redirectUris": [],
+    "secret": "REDACTED",
+    "serviceAccountsEnabled": true,
+    "standardFlowEnabled": false,
+    "webOrigins": []
+  },
+  "protocolMappers": [],
+  "roles": [],
+  "tierEdges": {}
+}

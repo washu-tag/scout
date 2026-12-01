@@ -38,6 +38,7 @@ CHART_ENV = {
     "TIER_ROLES": "scout-user,scout-admin",
     "WATCHED_NAMESPACES": "",
     "OFFERED_CLIENT_SCOPES": "",
+    "PRINCIPAL_TOKEN_LIFESPAN_SECONDS": "14400",
     "RESYNC_SECONDS": "300",
     "ORPHAN_GRACE_SECONDS": "300",
     "DEBOUNCE_SECONDS": "2",
@@ -152,6 +153,19 @@ class TestOfferedClientScopes:
             SystemExit, match="comes with a fragment's sendNotifications"
         ):
             RequiredSettings()
+
+
+class TestPrincipalTokenLifespan:
+    def test_the_chart_default_parses(self, env):
+        env()
+        assert RequiredSettings().principal_token_lifespan_seconds == 14400
+
+    @pytest.mark.parametrize("value", ["0", "-1", "four hours"])
+    def test_a_lifespan_that_is_not_a_positive_integer_is_refused(self, env, value):
+        env(PRINCIPAL_TOKEN_LIFESPAN_SECONDS=value)
+        with pytest.raises(SystemExit) as exit_info:
+            RequiredSettings()
+        assert f"{ENV_PREFIX}PRINCIPAL_TOKEN_LIFESPAN_SECONDS" in str(exit_info.value)
 
 
 class TestEveryFieldIsReachable:

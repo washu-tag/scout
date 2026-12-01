@@ -4,12 +4,13 @@ Apps write against this file. It is the whole vocabulary available for
 describing a Keycloak client: a fragment says what the app is and what its users
 need, and Scout decides which Keycloak objects that becomes. There is no syntax
 for protocol mappers, `fullScopeAllowed`, service accounts, PKCE, or the login
-flow -- those live in `translate`. `clientScopes` is the one scope list, and it
-may only name scopes the site offers. `sendNotifications` names a capability
-rather than a service account, and Scout decides what it becomes. A field a
-fragment cannot vary is a field it does not have; the browser code flow with
-PKCE `S256` is the only shape Scout issues, so there is nothing to say about
-either.
+flow -- those live in `translate`. A fragment declares two kinds of client: a
+`client`, which users log in to with the browser code flow and PKCE `S256`, and
+a `principal`, which is the app acting as itself and never has a login.
+`clientScopes` is the one scope list, and it may only name scopes the site
+offers. `sendNotifications` and `queryTrino` name capabilities rather than
+service accounts or scopes, and Scout decides what they become. A field a
+fragment cannot vary is a field it does not have.
 
 Unknown fields are rejected rather than ignored, unlike launchpad chips (ADR
 0034): a chip that drops a key renders a slightly wrong tile, but a fragment
@@ -21,7 +22,8 @@ from __future__ import annotations
 
 import urllib.parse
 from collections.abc import Collection
-from typing import Annotated
+from types import MappingProxyType
+from typing import Annotated, ClassVar
 
 from pydantic import (
     BaseModel,
@@ -41,6 +43,18 @@ KIND = "KeycloakFragment"
 NAME_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$"
 
 Name = Annotated[str, Field(pattern=NAME_PATTERN)]
+
+# Lowercase, because Keycloak lowercases the service-account username Trino
+# reads, and the principal must be the same string everywhere it is named.
+PRINCIPAL_NAME_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,62}$"
+
+PrincipalName = Annotated[str, Field(pattern=PRINCIPAL_NAME_PATTERN)]
+
+# Joins a principal's name and namespace into its clientId. Outside both
+# patterns and a namespace's, so no client a fragment names, and no principal
+# from another namespace, can produce the same clientId. Not `:`, which HTTP
+# Basic client authentication splits on.
+PRINCIPAL_SEPARATOR = "@"
 
 # Claim names a fragment may not write into: either the token's own structure
 # or something Scout's authorization reads. `groups` is the default.
@@ -109,6 +123,9 @@ class ClientSpec(BaseModel):
     # The app sends launchpad notices as its own client (ADR 0043).
     send_notifications: StrictBool = Field(False, alias="sendNotifications")
 
+    # A principal's capability. A client reaches Trino only as its users.
+    query_trino: ClassVar[bool] = False
+
     @property
     def app_origin(self) -> str:
         """`appUrl` reduced to a web origin: scheme://host[:port].
@@ -169,18 +186,64 @@ class ClientSpec(BaseModel):
         return self
 
 
+class PrincipalSpec(BaseModel):
+    """The app acting as itself: a client-credentials principal with no login.
+
+    Its clientId is Scout's, not the author's: `principal_client_id` builds it
+    from `name` and the fragment's namespace, so only a writer in that
+    namespace can hold it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: PrincipalName
+    description: str = Field("", max_length=512)
+    secret_ref: SecretRef = Field(alias="secretRef")
+    # Query Trino as this principal. What it may read is OPA's to decide.
+    query_trino: StrictBool = Field(False, alias="queryTrino")
+
+    # What a principal never has, fixed so both kinds reconcile alike.
+    roles: ClassVar[tuple[str, ...]] = ()
+    grants: ClassVar[MappingProxyType] = MappingProxyType({})
+    client_scopes: ClassVar[tuple[str, ...]] = ()
+    send_notifications: ClassVar[bool] = False
+
+    @model_validator(mode="after")
+    def _check_capability(self) -> PrincipalSpec:
+        if not self.query_trino:
+            raise ValueError(
+                "a principal must ask for a capability; queryTrino is the only "
+                "one, so set queryTrino: true"
+            )
+        return self
+
+
+def principal_client_id(namespace: str, name: str) -> str:
+    return f"{name}{PRINCIPAL_SEPARATOR}{namespace}"
+
+
 class Fragment(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     api_version: str = Field(alias="apiVersion")
     kind: str
-    clients: list[ClientSpec] = Field(min_length=1)
+    clients: list[ClientSpec] = Field(default_factory=list)
+    principals: list[PrincipalSpec] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_not_empty(self) -> Fragment:
+        if not self.clients and not self.principals:
+            raise ValueError("a fragment must declare at least one client or principal")
+        return self
 
     @model_validator(mode="after")
     def _check_client_ids_unique(self) -> Fragment:
         ids = [client.client_id for client in self.clients]
         if len(set(ids)) != len(ids):
             raise ValueError("two clients in this fragment share a clientId")
+        names = [principal.name for principal in self.principals]
+        if len(set(names)) != len(names):
+            raise ValueError("two principals in this fragment share a name")
         return self
 
 

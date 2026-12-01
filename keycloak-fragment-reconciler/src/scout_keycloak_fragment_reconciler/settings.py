@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     # not any realm scope: a scope can carry another service's audience and
     # roles, and the base realm may gain new ones at any time.
     offered_client_scopes: CommaList = []
+    # A principal's access-token lifespan, matching the base realm's Trino
+    # service principals.
+    principal_token_lifespan_seconds: int = Field(default=14400, ge=1)
 
     # --- Discovery ------------------------------------------------------
     fragment_label: str = FRAGMENT_LABEL

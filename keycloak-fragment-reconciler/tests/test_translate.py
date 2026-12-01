@@ -15,10 +15,10 @@ import os
 from pathlib import Path
 
 import pytest
-from conftest import HOSTNAME, fragment_text, with_fields
+from conftest import HOSTNAME, fragment_text, principal_text, with_fields
 
 from scout_keycloak_fragment_reconciler import translate
-from scout_keycloak_fragment_reconciler.fragment import parse
+from scout_keycloak_fragment_reconciler.fragment import parse, principal_client_id
 
 GOLDEN = Path(__file__).parent / "golden"
 
@@ -52,6 +52,23 @@ def rendered(text: str, *, source: str = "demo/hello-keycloak") -> dict:
     }
 
 
+def rendered_principal(text: str | None = None, *, namespace: str = "demo") -> dict:
+    spec = parse(text or principal_text()).principals[0]
+    return {
+        "client": translate.representation(
+            spec,
+            client_id=principal_client_id(namespace, spec.name),
+            secret="REDACTED",
+            source=f"{namespace}/broker-keycloak",
+            token_lifespan=14400,
+        ),
+        "roles": translate.role_representations(spec),
+        "protocolMappers": translate.protocol_mappers(spec),
+        "tierEdges": translate.tier_edges(spec),
+        "capabilityScopes": translate.capability_scopes(spec),
+    }
+
+
 def assert_golden(name: str, actual: dict) -> None:
     path = GOLDEN / f"{name}.json"
     serialized = json.dumps(actual, indent=2, sort_keys=True) + "\n"
@@ -69,6 +86,57 @@ class TestGolden:
 
     def test_minimal(self):
         assert_golden("minimal", rendered(MINIMAL))
+
+    def test_principal(self):
+        assert_golden("principal", rendered_principal())
+
+
+class TestPrincipal:
+    """A principal is the shape of the base realm's Trino service principals:
+    a service account and nothing a browser or a user can reach."""
+
+    def test_only_the_client_credentials_grant(self):
+        client = rendered_principal()["client"]
+        assert client["serviceAccountsEnabled"] is True
+        assert client["standardFlowEnabled"] is False
+        assert client["implicitFlowEnabled"] is False
+        assert client["directAccessGrantsEnabled"] is False
+        assert client["publicClient"] is False
+        assert client["fullScopeAllowed"] is False
+        assert client["redirectUris"] == []
+        assert client["webOrigins"] == []
+        assert client["attributes"][translate.TOKEN_EXCHANGE_ATTRIBUTE] == "false"
+
+    def test_the_client_id_is_built_from_the_namespace(self):
+        client = rendered_principal(namespace="subject-broker")["client"]
+        assert client["clientId"] == "broker@subject-broker"
+
+    def test_the_token_lifespan_is_the_trino_service_principals(self):
+        client = rendered_principal()["client"]
+        assert client["attributes"][translate.TOKEN_LIFESPAN_ATTRIBUTE] == "14400"
+
+    def test_no_roles_no_mappers_no_grants(self):
+        out = rendered_principal()
+        assert out["roles"] == []
+        assert out["protocolMappers"] == []
+        assert out["tierEdges"] == {}
+
+    def test_trino_comes_as_an_optional_scope(self):
+        out = rendered_principal()
+        assert out["capabilityScopes"] == [("queryTrino", translate.TRINO_SCOPE, True)]
+        assert translate.TRINO_SCOPE not in out["client"]["defaultClientScopes"]
+
+    def test_the_scope_sets_match_the_base_realm(self):
+        client = rendered_principal()["client"]
+        assert client["defaultClientScopes"] == REALM_DEFAULT_SCOPES
+        assert client["optionalClientScopes"] == REALM_OPTIONAL_SCOPES
+
+    def test_a_client_has_no_trino_capability(self):
+        """A client reaches Trino as its users, through an offered scope."""
+        spec = parse(fragment_text()).clients[0]
+        assert translate.capability_scopes(spec) == [
+            ("sendNotifications", translate.NOTIFICATIONS_SCOPE, False)
+        ]
 
 
 class TestScoutDecidesNotTheApp:
@@ -202,6 +270,32 @@ class TestDrift:
         merged = translate.merged_attributes(live, desired)
         assert merged["some.operator.note"] == "keep me"
         assert merged[translate.STAMP_ATTRIBUTE] == "true"
+
+    def test_an_attribute_the_representation_does_not_set_is_not_drift(self):
+        """An operator's lifespan on a client is theirs: comparing it would
+        rewrite the client every pass and never converge."""
+        desired = rendered(fragment_text())["client"]
+        live = {
+            **desired,
+            "attributes": {
+                **desired["attributes"],
+                translate.TOKEN_LIFESPAN_ATTRIBUTE: "60",
+            },
+        }
+        assert translate.client_drift(live, desired) == []
+
+    def test_a_principals_lifespan_is_drift(self):
+        desired = rendered_principal()["client"]
+        live = {
+            **desired,
+            "attributes": {
+                **desired["attributes"],
+                translate.TOKEN_LIFESPAN_ATTRIBUTE: "60",
+            },
+        }
+        assert translate.client_drift(live, desired) == [
+            f"attributes.{translate.TOKEN_LIFESPAN_ATTRIBUTE}"
+        ]
 
     @pytest.mark.parametrize("field", ["defaultClientScopes", "optionalClientScopes"])
     def test_client_scopes_are_not_drift(self, field):

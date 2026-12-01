@@ -17,6 +17,7 @@ from conftest import (
     TransportError,
     fragment_text,
     fragment_text_without_roles,
+    principal_text,
     translate,
     with_fields,
 )
@@ -930,6 +931,154 @@ class TestSendNotifications:
         assert sender.write_attempts == attempts + 1
         assert kc.writes == writes
         assert translate.NOTIFICATIONS_SCOPE not in linked
+
+
+TRINO = translate.TRINO_SCOPE
+
+
+class TestPrincipals:
+    """A principal becomes a client-credentials client under a clientId built
+    from its namespace, with the base realm's Trino scope linked last and
+    nothing a user can be granted."""
+
+    @pytest.fixture
+    def k8s_with_principal(self, k8s):
+        k8s.remove_fragment()
+        k8s.add_fragment(principal_text(), name="broker-keycloak")
+        k8s.add_secret("broker-secret", name="broker-keycloak-principal")
+        return k8s
+
+    @pytest.fixture
+    def missing_scope(self, settings, k8s_with_principal, kc) -> Reconciler:
+        return Reconciler(settings, k8s_with_principal, kc)
+
+    @pytest.fixture
+    def principal(self, missing_scope, kc) -> Reconciler:
+        kc.add_scope(TRINO)
+        return missing_scope
+
+    @staticmethod
+    def client(kc, client_id: str = "broker@demo") -> dict:
+        return kc.find_client(client_id)
+
+    def test_the_first_pass_creates_the_client_and_links_the_scope(self, principal, kc):
+        principal.reconcile_once()
+        assert kc.writes == ["create_client:broker@demo", f"add_scope:{TRINO}"]
+        client = self.client(kc)
+        assert client["serviceAccountsEnabled"] is True
+        assert client["standardFlowEnabled"] is False
+        assert TRINO in client["optionalClientScopes"]
+        assert kc.secrets[client["id"]] == "broker-secret"
+        assert kc.edges("scout-user") == set() and kc.edges("scout-admin") == set()
+
+    def test_a_steady_pass_writes_nothing_and_reads_no_scopes(self, principal, kc):
+        principal.reconcile_once()
+        after_first, lookups = list(kc.writes), kc.calls["client_scopes"]
+        principal.reconcile_once()
+        assert kc.writes == after_first
+        assert kc.calls["client_scopes"] == lookups
+
+    def test_a_scope_removed_by_hand_is_put_back(self, principal, kc):
+        principal.reconcile_once()
+        kc.optional_scopes[self.client(kc)["id"]].remove(TRINO)
+        principal.reconcile_once()
+        assert kc.writes[-1:] == [f"add_scope:{TRINO}"]
+
+    def test_a_site_that_offers_the_scope_to_clients_leaves_it_linked(
+        self, settings, k8s_with_principal, kc
+    ):
+        """The offer is for clients' token exchange. A principal holds the
+        scope by its capability, so the offered-scope pass must not unlink it."""
+        settings.offered_client_scopes = [TRINO]
+        kc.add_scope(TRINO)
+        reconciler = Reconciler(settings, k8s_with_principal, kc)
+        reconciler.reconcile_once()
+        reconciler.reconcile_once()
+        assert not [w for w in kc.writes if w.startswith("remove_scope")]
+        assert TRINO in self.client(kc)["optionalClientScopes"]
+
+    def test_a_client_never_gets_the_scope_by_a_capability(self, settings, k8s, kc):
+        """Clients reach Trino as their users, and only through the offer."""
+        kc.add_scope(TRINO)
+        k8s.add_fragment(with_fields("    sendNotifications: true"))
+        kc.add_scope(translate.NOTIFICATIONS_SCOPE)
+        reconciler = Reconciler(settings, k8s, kc)
+        reconciler.reconcile_once()
+        assert TRINO not in kc.find_client("hello")["optionalClientScopes"]
+
+    def test_a_realm_without_the_scope_fails_and_is_retried_soon(
+        self, settings, k8s_with_principal, kc
+    ):
+        settings.resync_seconds = -1
+        reconciler = Reconciler(settings, k8s_with_principal, kc)
+        reconciler.reconcile_once()
+        outcome = next(o for o in reconciler.snapshot.outcomes)
+        assert outcome.status == FAILED
+        assert "queryTrino" in outcome.detail and TRINO in outcome.detail
+        wait = core.next_wait(reconciler)
+        assert wait is not None and wait <= core.TIER_RETRY_SECONDS
+
+        kc.add_scope(TRINO)
+        reconciler.reconcile_once()
+        assert kc.writes[-1] == f"add_scope:{TRINO}"
+
+    def test_the_same_name_in_two_namespaces_is_two_principals(
+        self, principal, kc, k8s_with_principal
+    ):
+        k8s_with_principal.add_fragment(
+            principal_text(), namespace="other", name="broker-keycloak"
+        )
+        k8s_with_principal.add_secret(
+            "other-secret", namespace="other", name="broker-keycloak-principal"
+        )
+        principal.reconcile_once()
+        assert {o.status for o in principal.snapshot.outcomes} == {APPLIED}
+        assert self.client(kc) is not None
+        assert self.client(kc, "broker@other") is not None
+
+    def test_the_same_name_twice_in_one_namespace_is_contested(
+        self, principal, kc, k8s_with_principal
+    ):
+        k8s_with_principal.add_fragment(principal_text(), name="second-keycloak")
+        principal.reconcile_once()
+        assert kc.writes == []
+        assert {o.status for o in principal.snapshot.outcomes} == {REJECTED}
+
+    def test_a_rotated_secret_is_written(self, principal, kc, k8s_with_principal):
+        principal.reconcile_once()
+        k8s_with_principal.add_secret("rotated", name="broker-keycloak-principal")
+        principal.reconcile_once()
+        assert kc.writes[-1] == "update_client:broker@demo"
+        assert kc.secrets[self.client(kc)["id"]] == "rotated"
+
+    def test_a_lifespan_changed_by_hand_is_put_back(self, principal, kc):
+        principal.reconcile_once()
+        uuid = self.client(kc)["id"]
+        kc.clients[uuid]["attributes"][translate.TOKEN_LIFESPAN_ATTRIBUTE] = "60"
+        principal.reconcile_once()
+        assert kc.writes[-1] == "update_client:broker@demo"
+        lifespan = kc.clients[uuid]["attributes"][translate.TOKEN_LIFESPAN_ATTRIBUTE]
+        assert lifespan == "14400"
+
+    def test_removed_it_is_collected_after_grace(
+        self, principal, kc, k8s_with_principal
+    ):
+        principal.reconcile_once()
+        k8s_with_principal.remove_fragment(name="broker-keycloak")
+        snapshot = principal.take_snapshot()
+        principal.collect(snapshot, now=1000.0)
+        assert self.client(kc) is not None
+        principal.collect(snapshot, now=1000.0 + 301)
+        assert self.client(kc) is None
+
+    def test_a_principal_whose_secret_is_unreadable_is_not_collected(
+        self, principal, kc, k8s_with_principal
+    ):
+        principal.reconcile_once()
+        k8s_with_principal.secrets.clear()
+        principal.reconcile_once()
+        principal.collect(principal.take_snapshot(), now=1000.0 + 10_000)
+        assert self.client(kc) is not None
 
 
 class TestOneWaySecretFlow:
