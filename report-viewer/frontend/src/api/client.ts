@@ -247,7 +247,8 @@ export const EV_CATEGORY_LABEL: Record<EvCategory, string> = {
   unknown: 'unexplained',
 };
 
-/** Dialog filters as readable text, one clause per filter. */
+/** Dialog filters as readable text, one clause per filter. Typed values are
+ *  JSON-quoted, so a quote inside one is escaped rather than ending it. */
 export function filterClauses(filters: FilterState): string[] {
   const clauses: string[] = [];
   if (filters.patient_age) {
@@ -276,12 +277,13 @@ export function filterClauses(filters: FilterState): string[] {
     'sending_facility',
   ] as const) {
     const value = filters[field]?.trim();
-    if (value) clauses.push(`${field} contains "${value}"`);
+    if (value) clauses.push(`${field} contains ${JSON.stringify(value)}`);
   }
   return clauses;
 }
 
-/** Evidence chip filters as readable text, one clause per filter. */
+/** Evidence chip filters as readable text, one clause per filter, phrases
+ *  JSON-quoted. */
 export function evidenceFilterClauses(f: FilterState): string[] {
   const clauses: string[] = [];
   if (f.ev_source && f.ev_source.length > 0) {
@@ -290,8 +292,8 @@ export function evidenceFilterClauses(f: FilterState): string[] {
   if (f.ev_has_negative !== undefined) {
     clauses.push(f.ev_has_negative ? 'has a negated phrase' : 'has no negated phrase');
   }
-  if (f.ev_positive_span) clauses.push(`matched phrase is "${f.ev_positive_span}"`);
-  if (f.ev_negative_span) clauses.push(`negated phrase is "${f.ev_negative_span}"`);
+  if (f.ev_positive_span) clauses.push(`matched phrase is ${JSON.stringify(f.ev_positive_span)}`);
+  if (f.ev_negative_span) clauses.push(`negated phrase is ${JSON.stringify(f.ev_negative_span)}`);
   return clauses;
 }
 
