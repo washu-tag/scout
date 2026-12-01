@@ -175,6 +175,17 @@
       ]
     },
     {
+      "matchDepNames": [
+        "valkey",
+        "valkey/valkey",
+        "ghcr.io/oliver006/redis_exporter"
+      ],
+      "groupName": "Valkey chart + images",
+      "prBodyNotes": [
+        "**Version-coupling reminder:** `valkey_image_tag` must equal the Valkey chart's appVersion, and `redis_exporter_image_tag` its `metrics.exporter.image.tag` default. When the chart bumps, set both from the new chart's values."
+      ]
+    },
+    {
       "matchDepNames": ["open-webui", "ghcr.io/open-webui/open-webui"],
       "groupName": "Open WebUI chart + image",
       "prBodyNotes": [

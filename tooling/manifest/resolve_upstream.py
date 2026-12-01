@@ -1,6 +1,7 @@
 """Resolve upstream image refs (repo:tag) from Ansible's version source of truth.
 
-The build-lane haul carries the wrapper charts' third-party images (ADR 0033).
+The build-lane haul carries the explicit upstream supplement (ADR 0033): wrapper
+chart dependencies and Valkey. This is not a complete site image inventory.
 Their tags live in ``ansible/group_vars/all/versions.yaml`` (Renovate-tracked, the
 deploy-time source of truth), NOT in this repo's chart values, so hardcoding them
 here would drift from what Scout deploys. This reads the ``<repo> <version-var>``
