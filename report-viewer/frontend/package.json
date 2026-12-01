@@ -15,7 +15,7 @@
     "lowlight": "^3.3.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "react-router-dom": "^7.18.4",
+    "react-router-dom": "^7.18.7",
     "vega-embed": "^7.3.0",
     "vega-interpreter": "^2.3.1"
   },
