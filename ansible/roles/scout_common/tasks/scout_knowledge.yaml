@@ -42,6 +42,8 @@
   delegate_to: localhost
   kubernetes.core.k8s:
     state: present
+    # Replace, not merge, so keys for removed files go away.
+    force: true
     definition:
       apiVersion: v1
       kind: ConfigMap
