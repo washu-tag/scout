@@ -731,9 +731,20 @@ def test_cohort_source_for_a_chosen_column_says_what_to_pass_next():
     assert 'Pass id_column="epic_mrn" and id_header="Patient Key"' in text
 
 
-def test_cohort_source_for_a_file_without_a_header_row():
+def test_cohort_source_escapes_quotes_in_the_header():
+    text = Tools._cohort_source(
+        {
+            "id_column": "epic_mrn",
+            "id_header": 'Patient "Key"',
+            "column_inferred": False,
+        }
+    )
+    assert 'id_header="Patient \\"Key\\""' in text
+
+
+def test_cohort_source_without_a_header_name_says_the_only_column():
     text = Tools._cohort_source({"id_column": "accession_number", "id_header": None})
-    assert "no header row" in text
+    assert "the file's only column" in text
     assert "id_header" not in text
 
 
@@ -755,25 +766,77 @@ def test_from_file_summary_states_matched_of_total_ids():
     )
     assert "Imported 15 reports" in text
     assert "15 of the file's 25 unique IDs matched a report; 10 matched none." in text
-    assert "10 IDs weren't found (showing 2): ZZ1, ZZ2." in text
+    assert "ZZ1" not in text
+    assert "weren't found" not in text
 
 
-def test_from_file_summary_with_custom_sql_gives_only_the_id_total():
+def test_from_file_summary_with_custom_sql_says_how_many_ids_are_in_scout():
+    text = Tools._render_from_file_summary(
+        {
+            "id": "ds_1",
+            "count": 12,
+            "unmatched_count": 1,
+            "unmatched": ["ZZ1"],
+            "id_count": 4,
+            "matched_id_count": 3,
+        },
+        "cohort.csv",
+        custom_sql=True,
+    )
+    assert "3 of the file's 4 unique IDs are in Scout; 1 aren't." in text
+    assert "matched a report" not in text
+    assert "ZZ1" not in text
+
+
+def test_from_file_summary_with_custom_sql_on_an_older_backend_gives_the_id_total():
     text = Tools._render_from_file_summary(
         {"id": "ds_1", "count": 12, "unmatched_count": 0, "id_count": 4},
         "cohort.csv",
+        custom_sql=True,
     )
     assert "The file holds 4 unique IDs" in text
     assert "matched a report" not in text
 
 
-def test_from_file_summary_without_id_counts_keeps_the_old_wording():
+def test_no_reports_with_ids_in_scout_points_at_the_table_or_conditions():
+    text = Tools._render_no_reports(
+        {
+            "count": 0,
+            "id_count": 20,
+            "matched_id_count": 20,
+            "id_column": "epic_mrn",
+            "id_header": "Identifier",
+            "column_inferred": False,
+        }
+    )
+    assert "20 of the file's 20 unique IDs are in Scout's reports as epic_mrn" in text
+    assert "the column is likely right" in text
+    assert "epic view" in text
+    assert "different ID column" not in text
+    assert "id_column=" in text
+
+
+def test_no_reports_with_no_ids_in_scout_suggests_another_column():
+    text = Tools._render_no_reports(
+        {"count": 0, "id_count": 20, "matched_id_count": 0, "id_column": "epic_mrn"}
+    )
+    assert "none of the file's 20 unique IDs are in Scout as epic_mrn" in text
+    assert "Try a different ID column." in text
+
+
+def test_no_reports_on_an_older_backend_keeps_the_old_wording():
+    text = Tools._render_no_reports({"count": 0})
+    assert text == "None of the IDs in your list matched. Try a different ID column."
+
+
+def test_from_file_summary_without_id_counts_gives_only_the_unmatched_count():
     text = Tools._render_from_file_summary(
         {"id": "ds_1", "count": 15, "unmatched": ["ZZ1"], "unmatched_count": 1},
         "cohort.csv",
     )
     assert "unique IDs" not in text
-    assert "1 ID wasn't found: ZZ1." in text
+    assert "1 ID wasn't found." in text
+    assert "ZZ1" not in text
 
 
 @pytest.mark.asyncio

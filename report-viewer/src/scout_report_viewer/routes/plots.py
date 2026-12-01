@@ -20,6 +20,7 @@ from typing import Any
 import vl_convert
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -471,6 +472,7 @@ async def create_plot(
 
 @router.post("/from-file", response_model=PlotResponse, status_code=status.HTTP_200_OK)
 async def create_plot_from_file(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     sql: str = Form(...),
     vega_lite_spec: str = Form(...),
@@ -529,7 +531,7 @@ async def create_plot_from_file(
         owui_chat_id=owui_chat_id,
         uploaded_ids=cleaned,
     )
-    await save_choice()
+    background_tasks.add_task(save_choice, cleaned)
     return saved.model_copy(
         update={
             "id_column": parsed.id_column,

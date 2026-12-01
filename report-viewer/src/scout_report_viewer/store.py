@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -228,13 +229,33 @@ _CHOICE_TIMEOUT_S = 2.0
 
 class UploadChoiceStore:
     """The ID column each user chose for an uploaded file in a chat, keyed by
-    the file's SHA-256. Best-effort: a short timeout keeps a database outage
-    from stalling an upload."""
+    the file's SHA-256. Best-effort: each call, connection and query together,
+    gives up after a short timeout so a database outage can't stall an upload."""
 
     def __init__(self, pool: AsyncConnectionPool) -> None:
         self._pool = pool
 
     async def get(
+        self, owner_sub: str, chat_id: str, digest: str
+    ) -> tuple[str, str | None] | None:
+        return await asyncio.wait_for(
+            self._get(owner_sub, chat_id, digest), _CHOICE_TIMEOUT_S
+        )
+
+    async def remember(
+        self,
+        owner_sub: str,
+        chat_id: str,
+        digest: str,
+        id_column: str,
+        id_header: str | None,
+    ) -> None:
+        await asyncio.wait_for(
+            self._remember(owner_sub, chat_id, digest, id_column, id_header),
+            _CHOICE_TIMEOUT_S,
+        )
+
+    async def _get(
         self, owner_sub: str, chat_id: str, digest: str
     ) -> tuple[str, str | None] | None:
         with metrics.time_postgres("get_upload_choice"):
@@ -251,7 +272,7 @@ class UploadChoiceStore:
                     row = await cur.fetchone()
         return (row[0], row[1]) if row else None
 
-    async def remember(
+    async def _remember(
         self,
         owner_sub: str,
         chat_id: str,

@@ -9,7 +9,16 @@ import json
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+    status,
+)
 
 from .. import metrics, trino_client
 from ..auth import User, get_current_user
@@ -77,6 +86,7 @@ async def query_reports(
     status_code=status.HTTP_200_OK,
 )
 async def query_from_file(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     sql: str = Form(...),
     id_column: str | None = Form(default=None),
@@ -126,7 +136,7 @@ async def query_from_file(
         )
 
     metrics.RESULT_ROWS.labels(op="query_from_file").observe(len(rows))
-    await save_choice()
+    background_tasks.add_task(save_choice, cleaned)
     return QueryFromFileResponse(
         columns=columns,
         rows=rows,

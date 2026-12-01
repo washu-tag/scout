@@ -18,9 +18,10 @@ INPUT_ID_COLUMNS: tuple[str, ...] = (
     "scout_patient_id",
 )
 
-# The columns an uploaded CSV can key on. Order is preference: inference picks
-# the first whose header matches, so report-scoped (primary_report_identifier,
-# accession) wins over patient-scoped (mrn/patient_mpi).
+# The columns an uploaded CSV can key on. Inference takes the header that
+# matches best; between equally good matches this order decides, so
+# report-scoped (primary_report_identifier, accession) wins over patient-scoped
+# (mrn/patient_mpi).
 FILE_UPLOAD_ID_COLUMNS: tuple[str, ...] = (
     "primary_report_identifier",
     "accession_number",
@@ -37,11 +38,37 @@ FILE_UPLOAD_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
         "epicmrn",
         "mrn",
         "patient_mrn",
+        "patientmrn",
+        "mrn_number",
+        "mrn_no",
         "patient_id",
+        "patientid",
         "medical_record",
+        "medical_record_number",
+        "medical_record_no",
+        "medicalrecordnumber",
     ),
-    "accession_number": ("accession_number", "accession", "acc_num"),
-    "patient_mpi": ("patient_mpi", "mpi", "empi"),
+    "accession_number": (
+        "accession_number",
+        "accession",
+        "accessionnumber",
+        "accession_no",
+        "accession_num",
+        "accession_nbr",
+        "acc_num",
+        "acc_number",
+        "acc_nbr",
+        "acc_no",
+        "accno",
+    ),
+    "patient_mpi": (
+        "patient_mpi",
+        "patientmpi",
+        "mpi",
+        "mpi_number",
+        "empi",
+        "empi_number",
+    ),
 }
 
 # Every saved /searches SQL must project these in its outer SELECT.
@@ -106,7 +133,7 @@ class CreateFromFileResponse(BaseModel):
     unmatched: list[str]
     unmatched_count: int
     id_count: int | None = None
-    # None when custom SQL skips the per-ID check.
+    # IDs found in reports_latest, whatever custom SQL's filters then keep.
     matched_id_count: int | None = None
     view_url: str
 

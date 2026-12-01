@@ -325,10 +325,10 @@ scout_find_reports(
 ```
 
 - Supported `id_column`: `primary_report_identifier`, `accession_number`, `epic_mrn`, `patient_mpi`. Anything else 400s.
-- If the CSV has multiple candidate columns (e.g. both `epic_mrn` and `accession_number`), the backend prefers `accession_number` (report-scoped, safer). Every file-mode result says which CSV column was read and which `id_column` it matched. **Always tell the user which CSV column you searched**, by its name in their file.
+- If the CSV has multiple candidate columns, the backend uses the header that names an ID most exactly; between equally good ones (e.g. `MRN` and `Accession Number`) it prefers `accession_number` (report-scoped, safer). Every file-mode result says which CSV column was read and which `id_column` it matched. **Always tell the user which CSV column you searched**, by its name in their file.
 - When the user says which column to use ("that column is the MRN", "use the Patient ID column"), re-run with `id_column` set to the kind of ID and `id_header` set to the CSV column's name. That works for any header, recognized or not.
 - **Keep the column for follow-ups.** Once the user has chosen a column for a file, pass the same `id_column` and `id_header` on every later call with that file (refinements, charts, counts) until they pick a different one. While the column is inferred, leave both unset; the backend infers the same column again. The result of each call tells you which applies.
-- If an error says the file has no header row, ask the user what kind of IDs it holds and re-run with that `id_column`. If it says the file isn't comma-separated, ask the user to save it as a CSV.
+- If an error says the file has no header row, ask the user what kind of IDs it holds and re-run with that `id_column`. If it suggests adding a header row or keeping only the ID column, pass that on to the user; a file with several columns needs a header row. If it says the file isn't comma-separated, ask the user to save it as a CSV.
 - `{{cohort}}` must appear exactly once in the `sql` when file mode is used with custom SQL.
 - Refinement = copy the prior `sql` verbatim (including `{{cohort}}`) and append `AND <new clause>` — same rule as SQL mode.
 - **`sql_explanation` required whenever `sql` is set.** It is shown along side the `sql` in the Explain-Search panel, so keep it to few plain-language sentences.

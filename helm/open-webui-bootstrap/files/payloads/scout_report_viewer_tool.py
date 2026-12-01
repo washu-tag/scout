@@ -612,7 +612,7 @@ class Tools:
         count = created.get("count")
         if count == 0:
             await self._emit(__event_emitter__, "No matching reports", done=True)
-            return "None of the IDs in your list matched. Try a different ID column."
+            return self._render_no_reports(created)
 
         matched = (
             f"Matched {count:,} reports from your list"
@@ -627,7 +627,7 @@ class Tools:
             message_id=__message_id__,
             metadata=__metadata__,
         )
-        return self._render_from_file_summary(created, filename)
+        return self._render_from_file_summary(created, filename, custom_sql=bool(sql))
 
     async def _query_from_file(
         self,
@@ -817,11 +817,38 @@ class Tools:
         return "\n".join(parts)
 
     @staticmethod
-    def _render_from_file_summary(created: dict, filename: str) -> str:
+    def _render_no_reports(created: dict) -> str:
+        """An empty file-mode search, saying whether the file's IDs are in
+        Scout at all."""
+        id_count = created.get("id_count")
+        matched = created.get("matched_id_count")
+        column = created.get("id_column") or "the chosen column"
+        if isinstance(id_count, int) and isinstance(matched, int) and matched:
+            text = (
+                f"No reports matched. {matched:,} of the file's {id_count:,} "
+                f"unique IDs are in Scout's reports as {column}, so the column "
+                "is likely right. If the SQL reads another table, such as an "
+                "epic view (which leaves some reports out), check that table; "
+                "otherwise the query's other conditions matched nothing, so "
+                "loosen them."
+            )
+        elif isinstance(id_count, int) and isinstance(matched, int):
+            text = (
+                f"No reports matched: none of the file's {id_count:,} unique IDs "
+                f"are in Scout as {column}. Try a different ID column."
+            )
+        else:
+            text = "None of the IDs in your list matched. Try a different ID column."
+        source = Tools._cohort_source(created)
+        return f"{text}\n\n{source}" if source else text
+
+    @staticmethod
+    def _render_from_file_summary(
+        created: dict, filename: str, custom_sql: bool = False
+    ) -> str:
         count = created.get("count")
         columns: list[str] = created.get("columns") or []
         sample: list[dict] = created.get("sample") or []
-        unmatched = list(created.get("unmatched") or [])
         unmatched_count = int(created.get("unmatched_count") or 0)
         sid = created.get("id") or ""
 
@@ -833,29 +860,28 @@ class Tools:
             parts.append(source)
         id_count = created.get("id_count")
         matched = created.get("matched_id_count")
-        if isinstance(id_count, int) and isinstance(matched, int):
+        if isinstance(id_count, int) and isinstance(matched, int) and custom_sql:
+            parts.append(
+                f"{matched:,} of the file's {id_count:,} unique IDs are in Scout; "
+                f"{unmatched_count:,} aren't."
+            )
+        elif isinstance(id_count, int) and isinstance(matched, int):
             parts.append(
                 f"{matched:,} of the file's {id_count:,} unique IDs matched a "
                 f"report; {unmatched_count:,} matched none."
             )
         elif isinstance(id_count, int):
             parts.append(
-                f"The file holds {id_count:,} unique IDs; with custom SQL they "
-                "aren't checked one by one."
+                f"The file holds {id_count:,} unique IDs; they weren't checked "
+                "against Scout one by one."
             )
-        if unmatched_count:
-            unmatched_sample = ", ".join(unmatched)
-            not_found = (
-                "1 ID wasn't found"
+        # Older backends only (no matched_id_count). Counts, never the IDs.
+        if unmatched_count and not isinstance(matched, int):
+            parts.append(
+                "1 ID wasn't found."
                 if unmatched_count == 1
-                else f"{unmatched_count:,} IDs weren't found"
+                else f"{unmatched_count:,} IDs weren't found."
             )
-            if unmatched_count > len(unmatched):
-                parts.append(
-                    f"{not_found} (showing {len(unmatched)}): {unmatched_sample}."
-                )
-            else:
-                parts.append(f"{not_found}: {unmatched_sample}.")
         if sample and columns:
             parts.append("")
             parts.extend(_md_table(columns, sample))
@@ -873,11 +899,8 @@ class Tools:
         if not column:
             return ""
         header = resp.get("id_header")
-        where = (
-            f'the CSV column "{header}"'
-            if header
-            else "every row (the file has no header row)"
-        )
+        quoted = json.dumps(header, ensure_ascii=False) if header else ""
+        where = f"the CSV column {quoted}" if header else "the file's only column"
         parts = [f"Cohort IDs were read from {where} and matched on {column}."]
         if resp.get("column_inferred"):
             parts.append("The column was inferred; tell the user which one was used.")
@@ -890,7 +913,7 @@ class Tools:
         else:
             repeat = f'id_column="{column}"'
             if header:
-                repeat += f' and id_header="{header}"'
+                repeat += f" and id_header={quoted}"
             parts.append(
                 f"Pass {repeat} on later calls with this file unless the user "
                 "picks a different column."
