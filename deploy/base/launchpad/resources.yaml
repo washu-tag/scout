@@ -57,6 +57,10 @@ spec:
           repository: quay.io/kiwigrid/k8s-sidecar
           # renovate: datasource=docker depName=quay.io/kiwigrid/k8s-sidecar
           tag: '2.11.2'
+      # Flux drops template quotes before substituting, so ${dq} quotes free text.
+      imaging:
+        title: ${dq}${launchpad_imaging_group_title:=}${dq}
+        description: ${dq}${launchpad_imaging_group_description:=}${dq}
     # In-app notices (ADR 0043), off unless the site sets enable_notifications.
     notifications:
       enabled: '${enable_notifications:=false}'
@@ -67,7 +71,7 @@ spec:
       disabledSenders: ${sq}${launchpad_notification_disabled_senders:=}${sq}
       rateLimit: ${sq}${launchpad_notification_rate_limit:=}${sq}
     scoutEnv: '${scout_env}'
-    deployerName: '${deployer_name}'
+    deployerName: ${dq}${deployer_name}${dq}
     docsUrl: '${scout_docs_url}'
     auth:
       keycloak:
