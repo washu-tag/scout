@@ -941,6 +941,10 @@ class TestPrincipals:
     from its namespace, with the base realm's Trino scope linked last and
     nothing a user can be granted."""
 
+    @pytest.fixture(autouse=True)
+    def offered(self, settings):
+        settings.offered_capabilities = ["queryTrino"]
+
     @pytest.fixture
     def k8s_with_principal(self, k8s):
         k8s.remove_fragment()
@@ -1079,6 +1083,114 @@ class TestPrincipals:
         principal.reconcile_once()
         principal.collect(principal.take_snapshot(), now=1000.0 + 10_000)
         assert self.client(kc) is not None
+
+
+class TestOfferedCapabilities:
+    """A principal's capability is the site's to offer to every app at once.
+    Unoffered, a fragment declaring it is invalid, and a withdrawn offer takes
+    the capability's scope back from the principals that hold it."""
+
+    @pytest.fixture
+    def k8s_with_principal(self, k8s):
+        k8s.add_fragment(principal_text(), name="broker-keycloak")
+        k8s.add_secret("broker-secret", name="broker-keycloak-principal")
+        return k8s
+
+    @pytest.fixture
+    def offering(self, settings, k8s_with_principal, kc) -> Reconciler:
+        settings.offered_capabilities = ["queryTrino"]
+        kc.add_scope(TRINO)
+        return Reconciler(settings, k8s_with_principal, kc)
+
+    @staticmethod
+    def principal(kc) -> dict | None:
+        return kc.find_client("broker@demo")
+
+    @staticmethod
+    def outcome(reconciler):
+        return next(
+            o for o in reconciler.snapshot.outcomes if o.client_id == "broker@demo"
+        )
+
+    def test_unoffered_it_is_invalid_and_creates_nothing(
+        self, settings, k8s_with_principal, kc
+    ):
+        kc.add_scope(TRINO)
+        reconciler = Reconciler(settings, k8s_with_principal, kc)
+        reconciler.reconcile_once()
+        assert self.principal(kc) is None
+        outcome = self.outcome(reconciler)
+        assert outcome.status == INVALID
+        assert outcome.detail == (
+            "queryTrino is a capability this site does not offer (offered: none)"
+        )
+        assert kc.find_client("hello") is not None, "the other fragment still applies"
+
+    def test_offering_trino_audience_to_clients_is_not_offering_it(
+        self, settings, k8s_with_principal, kc
+    ):
+        """Token exchange as a user is a different capability."""
+        settings.offered_client_scopes = [TRINO]
+        kc.add_scope(TRINO)
+        reconciler = Reconciler(settings, k8s_with_principal, kc)
+        reconciler.reconcile_once()
+        assert self.principal(kc) is None
+        assert self.outcome(reconciler).status == INVALID
+
+    def test_withdrawn_its_scope_comes_off_and_the_client_stays(
+        self, offering, kc, k8s_with_principal
+    ):
+        offering.reconcile_once()
+        uuid = self.principal(kc)["id"]
+        assert TRINO in kc.optional_scopes[uuid]
+
+        offering.settings.offered_capabilities = []
+        offering.reconcile_once()
+        assert kc.writes[-1] == f"remove_scope:{TRINO}"
+        assert TRINO not in kc.optional_scopes[uuid]
+        assert self.outcome(offering).status == INVALID
+        assert uuid in kc.clients
+
+        offering.collect(offering.take_snapshot(), now=10_000_000.0)
+        assert uuid in kc.clients, "an invalid fragment's client is not collected"
+
+    def test_offered_again_the_scope_is_relinked(self, offering, kc):
+        offering.reconcile_once()
+        offering.settings.offered_capabilities = []
+        offering.reconcile_once()
+        offering.settings.offered_capabilities = ["queryTrino"]
+        offering.reconcile_once()
+        assert kc.writes[-1] == f"add_scope:{TRINO}"
+        assert self.outcome(offering).status == APPLIED
+
+    def test_withdrawal_leaves_a_client_holding_the_scope_by_an_offer(
+        self, settings, k8s, kc
+    ):
+        """A client's trino-audience is user-delegated, through clientScopes."""
+        settings.offered_client_scopes = [TRINO]
+        kc.add_scope(TRINO)
+        k8s.add_fragment(with_fields(f"    clientScopes: [{TRINO}]"))
+        reconciler = Reconciler(settings, k8s, kc)
+        reconciler.reconcile_once()
+        reconciler.reconcile_once()
+        assert TRINO in kc.find_client("hello")["optionalClientScopes"]
+        assert not [w for w in kc.writes if w.startswith("remove_scope")]
+
+    def test_a_steady_pass_with_nothing_to_withdraw_reads_no_scopes(
+        self, settings, k8s, kc
+    ):
+        reconciler = Reconciler(settings, k8s, kc)
+        reconciler.reconcile_once()
+        reconciler.reconcile_once()
+        assert kc.calls["client_scopes"] == 0
+
+    def test_a_withdrawal_under_dry_run_writes_nothing(self, offering, kc):
+        offering.reconcile_once()
+        uuid = self.principal(kc)["id"]
+        offering.settings.offered_capabilities = []
+        offering.settings.dry_run = True
+        offering.reconcile_once()
+        assert TRINO in kc.optional_scopes[uuid]
 
 
 class TestOneWaySecretFlow:

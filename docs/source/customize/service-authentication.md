@@ -178,6 +178,8 @@ data:
 | `secretRef` | As for a client. The [RBAC grant](#the-rbac-grant-for-the-secret) must name this Secret too. |
 | `queryTrino` | `true` to query Trino as this principal. A principal must ask for a capability, and this is the only one. |
 
+Each capability is one your site offers to every app. A site that doesn't offer `queryTrino` rejects the Fragment as a whole, with an event naming the capabilities it does offer. If the site withdraws the offer, your principal loses the capability until the site offers it again.
+
 Scout names the principal's Keycloak client `<name>@<namespace>`, from your `name` and the namespace of the ConfigMap, for example `my-service@my-service`. Only a Fragment in your namespace can declare it, so a site can grant it data access by name. Your app authenticates with that client id and the Secret's value, and asks for the `trino-audience` scope:
 
 ```console
@@ -187,7 +189,7 @@ $ curl -s -u "my-service@my-service:$CLIENT_SECRET" \
     -d scope=trino-audience
 ```
 
-Trino knows the principal as `service-account-my-service@my-service`. It accepts the token, but the principal reads only what the site's Trino policy grants it, which is nothing until the site grants it something. The token lasts as long as Scout's own Trino service tokens, four hours by default, so reuse it until shortly before its `expires_in` runs out.
+Trino knows the principal as `service-account-my-service@my-service`. It accepts the token, but the principal reads only what Trino's policy grants it, which by default is nothing. The token lasts as long as Scout's own Trino service tokens, four hours by default, so reuse it until shortly before its `expires_in` runs out.
 
 ## 3. Configure your app's OIDC client
 
@@ -363,6 +365,7 @@ The error statuses will be re-published every time the Reconciler resyncs and ch
 | `unauthorized_client` from the `client_credentials` grant | `sendNotifications` is not `true` in your fragment, or the fragment has not been applied yet |
 | Launchpad answers `403 missing_role` | Your token request did not ask for `scope=launchpad-notifications` |
 | `FragmentFailed` naming `launchpad-notifications` | The site's base realm predates notices; the operator re-applies the realm |
+| `FragmentInvalid` naming `queryTrino` | Your site does not offer the capability |
 | `FragmentInvalid` naming a principal's `name` | An uppercase letter, or a character other than letters, digits, `.`, `_` and `-` |
 | `invalid_client` for a principal | The client id is not `<name>@<namespace>`, or the Secret's value differs from the one your app sends |
 | Trino answers `Access Denied` to a principal | The site has not granted the principal any data |

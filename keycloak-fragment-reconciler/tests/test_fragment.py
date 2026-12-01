@@ -18,6 +18,7 @@ from scout_keycloak_fragment_reconciler.fragment import (
     PRINCIPAL_SEPARATOR,
     RESERVED_CLAIMS,
     FragmentError,
+    check_principal_site_rules,
     check_site_rules,
     parse,
     principal_client_id,
@@ -624,3 +625,14 @@ class TestPrincipals:
         text = principal_text() + principal_text().split("principals:")[1]
         with pytest.raises(FragmentError, match="share a name"):
             parse(text)
+
+
+class TestPrincipalSiteRules:
+    def test_an_offered_capability_passes(self):
+        principal = parse(principal_text()).principals[0]
+        check_principal_site_rules(principal, offered_capabilities=["queryTrino"])
+
+    def test_an_unoffered_capability_names_the_offer(self):
+        principal = parse(principal_text()).principals[0]
+        with pytest.raises(FragmentError, match=r"queryTrino .*\(offered: none\)"):
+            check_principal_site_rules(principal, offered_capabilities=[])

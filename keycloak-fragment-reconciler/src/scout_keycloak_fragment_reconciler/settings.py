@@ -5,6 +5,7 @@ from typing import Annotated
 from pydantic import Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from .fragment import OFFERABLE_CAPABILITIES
 from .translate import (
     DEFAULT_CLIENT_SCOPES,
     NOTIFICATIONS_SCOPE,
@@ -48,6 +49,10 @@ class Settings(BaseSettings):
     # not any realm scope: a scope can carry another service's audience and
     # roles, and the base realm may gain new ones at any time.
     offered_client_scopes: CommaList = []
+    # Principal capabilities a fragment may declare. An allowlist, like the
+    # scopes: installing an app is the site's approval, and this is what the
+    # site offers every app.
+    offered_capabilities: CommaList = []
     # A principal's access-token lifespan, matching the base realm's Trino
     # service principals.
     principal_token_lifespan_seconds: int = Field(default=14400, ge=1)
@@ -74,7 +79,11 @@ class Settings(BaseSettings):
     dry_run: bool = False
 
     @field_validator(
-        "tier_roles", "watched_namespaces", "offered_client_scopes", mode="before"
+        "tier_roles",
+        "watched_namespaces",
+        "offered_client_scopes",
+        "offered_capabilities",
+        mode="before",
     )
     @classmethod
     def _split_list(cls, value: object) -> object:
@@ -121,6 +130,17 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"{NOTIFICATIONS_SCOPE} comes with a fragment's sendNotifications, "
                 "so it cannot be offered"
+            )
+        return value
+
+    @field_validator("offered_capabilities")
+    @classmethod
+    def _offers_known_capabilities(cls, value: list[str]) -> list[str]:
+        unknown = sorted(set(value) - set(OFFERABLE_CAPABILITIES))
+        if unknown:
+            raise ValueError(
+                f"{', '.join(unknown)} is not a capability a site can offer "
+                f"(offerable: {', '.join(OFFERABLE_CAPABILITIES)})"
             )
         return value
 

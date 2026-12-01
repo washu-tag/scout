@@ -40,10 +40,29 @@ that client as an optional scope, the way `sendNotifications` links
 `launchpad-notifications`. Principals share the reconciler's ownership stamp, credential
 rotation, drift repair and garbage collection with clients.
 
-`queryTrino` is separate from `offeredClientScopes`. A site that offers `trino-audience`
-lets clients exchange a user's token for one addressed to Trino; that says nothing about
-apps querying as themselves, and the reconciler's offered-scope pass leaves a principal's
-capability scope alone.
+### The site offers each capability to every app
+
+Installing an app is the site's approval of what its fragment declares, so the site
+decides which capabilities apps may have, not which app has one. The reconciler's
+`offeredCapabilities`, beside `offeredClientScopes`, lists the principal capabilities the
+site offers, and is empty by default. A fragment that declares a capability the site does
+not offer is invalid, and its reported reason names what the site does offer. Under the
+GitOps lane the offer is a `cluster-vars` value, which only the site writes; an optional
+ConfigMap would be one an app's chart could create.
+
+`queryTrino` is a separate offer from `trino-audience` in `offeredClientScopes`. Offering
+the scope lets an app exchange a signed-in user's token for one addressed to Trino and act
+as that user; offering `queryTrino` lets an app query as itself. The reconciler's
+offered-scope pass leaves a principal's capability scope alone.
+
+Withdrawing an offer takes the capability back from every app. A fragment that declares
+it becomes invalid, and an invalid fragment's client is left as it is (ADR 0037), so that a
+mistake in a fragment does not break a working app. The capability's scope is the
+exception: while a capability is unoffered, the reconciler unlinks its scope from every
+principal that holds it, and offering it again relinks it. A withdrawal is a deliberate
+revocation, not an author's mistake, so the reconciler carries it out instead of leaving
+it to an operator, as ADR 0037 does for a withdrawn client scope. Tokens already issued
+stay valid until they expire.
 
 ### A principal's clientId is `<name>@<namespace>`
 
@@ -93,6 +112,8 @@ CI.
   they agree.
 - An existing account that holds a reserved username keeps it until an administrator
   renames it.
+- A withdrawn capability and a withdrawn client scope end differently: the reconciler
+  unlinks the first from every principal, while an operator unlinks the second.
 
 ## Alternatives Considered
 
@@ -110,6 +131,11 @@ username mapper writes the same claim, and which one wins depends on mapper orde
 **Map service accounts into a separate Trino namespace with a user-mapping file**, such as
 `app:<clientId>`. It isolates service accounts as keeping the prefix does, at the cost
 of a second mapping file in both lanes.
+
+**Offer a capability per app in site configuration.** App charts install with
+cluster-admin rights, so reviewing the install is the site's real control, and a second
+approval per app adds none. A site offers each capability to every app, as it offers
+client scopes.
 
 ## Related
 

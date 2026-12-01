@@ -29,6 +29,10 @@ keycloak_fragment_reconciler_watched_namespaces:
 # has xnat-audience when XNAT is enabled.
 keycloak_fragment_reconciler_offered_client_scopes: "{{ ['xnat-audience'] if enable_xnat | default(false) | bool else [] }}"
 
+# Capabilities a fragment's principals may declare, offered to every app (ADR
+# 0045). `queryTrino` is the only one. Empty offers none.
+keycloak_fragment_reconciler_offered_capabilities: []
+
 # A fragment principal's access-token lifespan, the same as the base realm's
 # Trino service principals.
 keycloak_fragment_reconciler_principal_token_lifespan: '{{ keycloak_trino_svc_token_lifespan | default(14400) }}'

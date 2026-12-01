@@ -49,8 +49,10 @@ It writes only clients carrying its own ownership attribute, their roles, their 
 mappers, composite edges naming those roles, and the client scopes linked to those clients:
 the offered scopes, and the base realm's scopes that a capability brings
 (`launchpad-notifications`, `trino-audience`). `keycloak_fragment_reconciler_offered_client_scopes`
-is the offer: `xnat-audience` when `enable_xnat` is true, empty otherwise. A fragment's
-principals (ADR 0045) get the access-token lifespan in
+is the offer: `xnat-audience` when `enable_xnat` is true, empty otherwise.
+`keycloak_fragment_reconciler_offered_capabilities` is the offer of principal capabilities
+to every app (ADR 0045), empty by default; withdrawing one unlinks its scope from every
+principal that holds it. A fragment's principals get the access-token lifespan in
 `keycloak_fragment_reconciler_principal_token_lifespan`, which follows
 `keycloak_trino_svc_token_lifespan`. It holds no standing Secret permission:
 each app's chart grants it a `resourceNames`-scoped `get` on that app's own credential.

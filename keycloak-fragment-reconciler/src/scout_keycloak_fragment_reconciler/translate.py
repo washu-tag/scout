@@ -41,6 +41,9 @@ NOTIFICATIONS_SCOPE = "launchpad-notifications"
 # optional to a principal that asks to query Trino.
 TRINO_SCOPE = "trino-audience"
 
+# The scope each offerable principal capability links.
+PRINCIPAL_CAPABILITY_SCOPES = {"queryTrino": TRINO_SCOPE}
+
 TOKEN_LIFESPAN_ATTRIBUTE = "access.token.lifespan"
 
 
@@ -165,7 +168,10 @@ def capability_scopes(spec: Spec) -> list[tuple[str, str, bool]]:
     also a scope a site may offer to clients, where `clientScopes` manages it.
     """
     if isinstance(spec, PrincipalSpec):
-        return [("queryTrino", TRINO_SCOPE, spec.query_trino)]
+        return [
+            (capability, scope, capability in spec.capabilities)
+            for capability, scope in PRINCIPAL_CAPABILITY_SCOPES.items()
+        ]
     return [("sendNotifications", NOTIFICATIONS_SCOPE, spec.send_notifications)]
 
 

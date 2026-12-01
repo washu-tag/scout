@@ -27,7 +27,9 @@ from .fragment import (
     Fragment,
     FragmentError,
     PrincipalSpec,
+    check_principal_site_rules,
     check_site_rules,
+    is_principal_client_id,
     parse,
     principal_client_id,
 )
@@ -302,6 +304,18 @@ class Reconciler:
             for principal in document.principals:
                 claim = Claim(namespace, name, principal, document=key)
                 snapshot.seen_client_ids.add(claim.client_id)
+                try:
+                    check_principal_site_rules(
+                        principal,
+                        offered_capabilities=self.settings.offered_capabilities,
+                    )
+                except FragmentError as exc:
+                    snapshot.outcomes.append(
+                        Outcome(
+                            source, claim.client_id, INVALID, str(exc), document=key
+                        )
+                    )
+                    continue
                 claims.append(claim)
         return claims
 
@@ -784,6 +798,48 @@ class Reconciler:
                 partial(self.admin.add_optional_client_scope, uuid, scope_id),
             )
 
+    def withdraw_unoffered(self, snapshot: Snapshot) -> None:
+        """Unlink a capability's scope from every principal once it is unoffered.
+
+        A fragment that declares an unoffered capability is invalid, and an
+        invalid fragment's client is otherwise left as it is (ADR 0037). The
+        capability's scope is the exception: a withdrawn offer is the site
+        taking the capability back from every app, so the scope comes off
+        whether or not a fragment still declares it. The rest of the client
+        stays, and offering the capability again relinks the scope.
+
+        Reads the clients GC listed, so it acts only on a complete pass, and
+        reads the realm's scopes only when there is something to unlink.
+        """
+        withdrawn = {
+            scope
+            for capability, scope in translate.PRINCIPAL_CAPABILITY_SCOPES.items()
+            if capability not in self.settings.offered_capabilities
+        }
+        holders = [
+            (client, sorted(withdrawn & set(client.get("optionalClientScopes") or [])))
+            for client_id, client in snapshot.live_clients.items()
+            if is_principal_client_id(client_id) and translate.is_ours(client)
+        ]
+        holders = [(client, names) for client, names in holders if names]
+        if not holders:
+            return
+        try:
+            ids = {s.get("name"): s.get("id") for s in self.admin.client_scopes()}
+            for client, names in holders:
+                for name in names:
+                    self._write(
+                        f"remove scope {name} from {client['clientId']}, "
+                        "whose capability the site no longer offers",
+                        partial(
+                            self.admin.remove_optional_client_scope,
+                            client["id"],
+                            ids[name],
+                        ),
+                    )
+        except KeycloakError as exc:
+            log.warning("withdrawing an unoffered capability failed: %s", exc)
+
     # --- garbage collection ---------------------------------------------
 
     def _is_orphan(self, client_id: str, client: dict, snapshot: Snapshot) -> bool:
@@ -975,6 +1031,7 @@ class Reconciler:
         # GC before apply, so a fragment that changed clientId resolves in one
         # cycle rather than against its own stale state.
         self.collect(snapshot, now=time.time())
+        self.withdraw_unoffered(snapshot)
         for claim in snapshot.claims.values():
             listed = snapshot.live_clients.get(claim.client_id)
             snapshot.outcomes.append(self.apply(claim, listed=listed))

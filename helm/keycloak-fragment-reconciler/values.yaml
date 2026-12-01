@@ -41,6 +41,11 @@ serverHostname: ''
 # only for a service this site runs. Empty offers none.
 offeredClientScopes: []
 
+# Capabilities a fragment's principals may declare, offered to every app: the
+# site's approval is installing the app. `queryTrino` is the only one. Empty
+# offers none, and withdrawing one unlinks its scope from every principal.
+offeredCapabilities: []
+
 principals:
   # Access-token lifespan of a fragment's principals. Matches the base realm's
   # Trino service principals (keycloak-config-cli's lifespans.trinoServiceToken).

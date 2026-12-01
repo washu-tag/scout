@@ -50,6 +50,10 @@ PRINCIPAL_NAME_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,62}$"
 
 PrincipalName = Annotated[str, Field(pattern=PRINCIPAL_NAME_PATTERN)]
 
+# Capabilities a principal may declare, each usable only where the site offers
+# it, the way a client's `clientScopes` are bounded by the site's offer.
+OFFERABLE_CAPABILITIES = ("queryTrino",)
+
 # Joins a principal's name and namespace into its clientId. Outside both
 # patterns and a namespace's, so no client a fragment names, and no principal
 # from another namespace, can produce the same clientId. Not `:`, which HTTP
@@ -208,9 +212,13 @@ class PrincipalSpec(BaseModel):
     client_scopes: ClassVar[tuple[str, ...]] = ()
     send_notifications: ClassVar[bool] = False
 
+    @property
+    def capabilities(self) -> list[str]:
+        return ["queryTrino"] if self.query_trino else []
+
     @model_validator(mode="after")
     def _check_capability(self) -> PrincipalSpec:
-        if not self.query_trino:
+        if not self.capabilities:
             raise ValueError(
                 "a principal must ask for a capability; queryTrino is the only "
                 "one, so set queryTrino: true"
@@ -220,6 +228,23 @@ class PrincipalSpec(BaseModel):
 
 def principal_client_id(namespace: str, name: str) -> str:
     return f"{name}{PRINCIPAL_SEPARATOR}{namespace}"
+
+
+def is_principal_client_id(client_id: str) -> bool:
+    """No client's clientId can contain the separator, so this is exact."""
+    return PRINCIPAL_SEPARATOR in client_id
+
+
+def check_principal_site_rules(
+    principal: PrincipalSpec, *, offered_capabilities: Collection[str] = ()
+) -> None:
+    for capability in principal.capabilities:
+        if capability not in offered_capabilities:
+            offered = ", ".join(sorted(offered_capabilities)) or "none"
+            raise FragmentError(
+                f"{capability} is a capability this site does not offer "
+                f"(offered: {offered})"
+            )
 
 
 class Fragment(BaseModel):

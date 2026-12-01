@@ -38,6 +38,7 @@ CHART_ENV = {
     "TIER_ROLES": "scout-user,scout-admin",
     "WATCHED_NAMESPACES": "",
     "OFFERED_CLIENT_SCOPES": "",
+    "OFFERED_CAPABILITIES": "",
     "PRINCIPAL_TOKEN_LIFESPAN_SECONDS": "14400",
     "RESYNC_SECONDS": "300",
     "ORPHAN_GRACE_SECONDS": "300",
@@ -152,6 +153,23 @@ class TestOfferedClientScopes:
         with pytest.raises(
             SystemExit, match="comes with a fragment's sendNotifications"
         ):
+            RequiredSettings()
+
+
+class TestOfferedCapabilities:
+    def test_the_chart_default_offers_none(self, env):
+        env()
+        assert RequiredSettings().offered_capabilities == []
+
+    def test_query_trino_can_be_offered(self, env):
+        env(OFFERED_CAPABILITIES="queryTrino")
+        assert RequiredSettings().offered_capabilities == ["queryTrino"]
+
+    @pytest.mark.parametrize("value", ["sendNotifications", "querytrino", "everything"])
+    def test_only_an_offerable_capability_is_accepted(self, env, value):
+        """sendNotifications is every app's, so offering it would mean nothing."""
+        env(OFFERED_CAPABILITIES=value)
+        with pytest.raises(SystemExit, match="not a capability a site can offer"):
             RequiredSettings()
 
 

@@ -37,6 +37,9 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   `deployer_name` and `launchpad_imaging_group_*` are substituted inside double
   quotes, so they may not contain `"`, `\` or a control character;
   `gen_cluster_vars.py` rejects such values.
+  `keycloak_fragment_reconciler_offered_capabilities` is the comma-separated list of
+  capabilities every Pluggable App's principals may use (ADR 0045); unset, it offers
+  none. It is a cluster-var so that only the site, never an app's chart, sets it.
 - **Chart/image refs** are stamped from the build-lane haul at config-artifact
   publish (placeholder in git, concrete only in the published artifact). Upstream
   chart versions are pinned in `versions.yaml` + Renovate-tracked.

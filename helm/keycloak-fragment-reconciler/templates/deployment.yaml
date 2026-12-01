@@ -66,6 +66,8 @@ spec:
               value: {{ join "," .Values.watchedNamespaces | quote }}
             - name: KEYCLOAK_FRAGMENT_RECONCILER_OFFERED_CLIENT_SCOPES
               value: {{ join "," .Values.offeredClientScopes | quote }}
+            - name: KEYCLOAK_FRAGMENT_RECONCILER_OFFERED_CAPABILITIES
+              value: {{ join "," .Values.offeredCapabilities | quote }}
             - name: KEYCLOAK_FRAGMENT_RECONCILER_PRINCIPAL_TOKEN_LIFESPAN_SECONDS
               value: {{ .Values.principals.tokenLifespanSeconds | quote }}
             - name: KEYCLOAK_FRAGMENT_RECONCILER_RESYNC_SECONDS
