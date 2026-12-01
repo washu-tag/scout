@@ -1,0 +1,6 @@
+apiVersion: v2
+name: subject-broker
+description: Scout subject broker - assigns XNAT subject labels that follow the lake's patient links
+type: application
+version: 0.0.0-dev
+appVersion: "latest"

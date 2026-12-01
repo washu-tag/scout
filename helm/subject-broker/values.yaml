@@ -1,0 +1,79 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/washu-tag/subject-broker
+  # Empty uses .Chart.AppVersion, which helm package stamps at publish time.
+  tag: ''
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ''
+fullnameOverride: ''
+
+# Letters and digits put before each new label's 8 digits.
+labelPrefix: M
+
+# A Secret in the release's namespace holding the API token callers present and
+# the database URL, under these keys.
+secret:
+  name: subject-broker
+  keys:
+    apiToken: api-token
+    databaseUrl: database-url
+
+# The broker's app principal (ADR 0048). The Secret holds only its client secret,
+# because the fragment reconciler reads it.
+principal:
+  clientId: subject-broker
+  secret:
+    name: subject-broker-keycloak
+    key: client-secret
+  # The fragment reconciler's namespace: the site's Keycloak namespace.
+  reconcilerNamespace: scout-core
+
+trino:
+  host: trino.scout-analytics.svc
+  port: 8443
+  authTokenUrl: ''
+  # Scout's internal CA, published in every namespace.
+  caConfigMap: scout-internal-ca
+
+# Further SUBJECT_BROKER_* settings, by variable name.
+env: {}
+
+service:
+  type: ClusterIP
+  port: 8080
+
+# Namespaces whose pods may reach the broker: its callers and Prometheus. Required.
+networkPolicy:
+  allowedNamespaces: []
+
+podAnnotations: {}
+podLabels: {}
+
+# UID/GID match the subject-broker user in subject-broker/Dockerfile.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1001
+  runAsGroup: 1001
+  fsGroup: 1001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

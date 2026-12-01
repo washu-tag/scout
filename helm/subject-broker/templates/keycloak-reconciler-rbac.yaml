@@ -1,0 +1,27 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "subject-broker.fullname" . }}-keycloak-secret-reader
+  labels:
+    {{- include "subject-broker.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ['']
+    resources: ['secrets']
+    verbs: ['get']
+    resourceNames:
+      - {{ .Values.principal.secret.name }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "subject-broker.fullname" . }}-keycloak-secret-reader
+  labels:
+    {{- include "subject-broker.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "subject-broker.fullname" . }}-keycloak-secret-reader
+subjects:
+  - kind: ServiceAccount
+    name: scout-keycloak-fragment-reconciler
+    namespace: {{ required "principal.reconcilerNamespace is required" .Values.principal.reconcilerNamespace }}

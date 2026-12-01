@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "subject-broker.fullname" . }}-keycloak
+  labels:
+    {{- include "subject-broker.labels" . | nindent 4 }}
+    keycloak.scout.xnat.org/fragment: 'true'
+data:
+  principal.yaml: |
+    apiVersion: keycloak.scout.xnat.org/v1alpha1
+    kind: AppPrincipal
+    clientId: {{ .Values.principal.clientId }}
+    description: Reads the lake's patient links to assign XNAT subject labels
+    secretRef:
+      name: {{ .Values.principal.secret.name }}
+      key: {{ .Values.principal.secret.key }}
+    appViews: [patient_id_links]

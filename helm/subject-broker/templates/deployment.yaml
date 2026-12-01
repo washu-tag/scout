@@ -1,0 +1,123 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "subject-broker.fullname" . }}
+  labels:
+    {{- include "subject-broker.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "subject-broker.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: {{ .Values.service.port | quote }}
+        prometheus.io/path: '/metrics'
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "subject-broker.labels" . | nindent 8 }}
+        trino.scout.xnat.org/client: 'true'
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: {{ .Chart.Name }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          env:
+            - name: SUBJECT_BROKER_PORT
+              value: {{ .Values.service.port | quote }}
+            - name: SUBJECT_BROKER_LABEL_PREFIX
+              value: {{ .Values.labelPrefix | quote }}
+            {{- with .Values.trino }}
+            - name: SUBJECT_BROKER_TRINO_HOST
+              value: {{ .host | quote }}
+            - name: SUBJECT_BROKER_TRINO_PORT
+              value: {{ .port | quote }}
+            {{- if .authTokenUrl }}
+            - name: SUBJECT_BROKER_TRINO_AUTH_TOKEN_URL
+              value: {{ .authTokenUrl | quote }}
+            {{- end }}
+            - name: SUBJECT_BROKER_TRINO_CA_CERT
+              value: /etc/scout-ca/ca.crt
+            {{- end }}
+            - name: SUBJECT_BROKER_TRINO_AUTH_CLIENT_ID
+              value: {{ .Values.principal.clientId | quote }}
+            - name: SUBJECT_BROKER_TRINO_AUTH_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.principal.secret.name | quote }}
+                  key: {{ .Values.principal.secret.key | quote }}
+            {{- with .Values.secret }}
+            - name: SUBJECT_BROKER_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .name | quote }}
+                  key: {{ .keys.apiToken | quote }}
+            - name: SUBJECT_BROKER_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .name | quote }}
+                  key: {{ .keys.databaseUrl | quote }}
+            {{- end }}
+            {{- range $name, $value := .Values.env }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: scout-ca
+              mountPath: /etc/scout-ca
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: scout-ca
+          configMap:
+            name: {{ .Values.trino.caConfigMap | quote }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
