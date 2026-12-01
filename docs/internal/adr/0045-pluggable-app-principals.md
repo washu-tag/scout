@@ -72,19 +72,25 @@ to Trino and read nothing. How a site grants a principal access is decided separ
 ### No person holds a reserved username
 
 The realm's username attribute has a pattern validator that refuses a username starting
-with `service-account-`, or one in the keycloak-config-cli chart's `reservedUsernames`:
-`trino`, `superset_svc` and `report_viewer_svc`. Keycloak creates service-account users
-without this validation, so it constrains only people.
+with `service-account-`, or one of the principal names OPA trusts: the view owners and
+the impersonators, `trino`, `superset_svc` and `report_viewer_svc` by default. Keycloak
+creates service-account users without this validation, so it constrains only people.
+
+### One list of trusted principal names
+
+The view owners and the impersonators are each listed once, in Ansible's `scout_common`
+defaults. Ansible builds the OPA data document, the Trino user mapping and the realm's
+reserved usernames from them. The copies that cannot be built from them, OPA's own
+`trino_service_principals` and the GitOps lane's literals, are checked against them in
+CI.
 
 ## Consequences
 
 - An app's Trino identity is long, and it changes if the app moves namespace or renames
   its principal. A site's grants follow the new name.
-- A new impersonating principal takes the same name in three places: OPA's
-  `trino_service_principals`, the Trino user mapping in both deploy lanes, and
-  `reservedUsernames`. Missing the user mapping fails closed: the principal cannot
-  impersonate.
-- A site that adds a view owner adds it to `reservedUsernames` too.
+- A new impersonating principal is named in the Ansible list, in OPA's
+  `trino_service_principals`, and in the GitOps lane's literals, and CI fails until
+  they agree.
 - An existing account that holds a reserved username keeps it until an administrator
   renames it.
 
