@@ -1,6 +1,6 @@
 # Liver: LI-RADS, HCC and liver surveillance
 
-1. **Decide what you are counting.** Reports, patients, and observations (lesions) are different numbers. SQL can count reports or patients, not lesions, since one report can describe several observations. If the user says "lesions", count reports or patients and say which or ask the user.
+1. **Decide what you are counting.** Reports, patients, and observations (lesions) are different numbers. SQL can count reports or patients, not lesions, since one report can describe several observations, and it can't follow one observation across exams. If the user says "lesions", count reports or patients and say which or ask the user.
 
 2. **Pick the system.**
    - Diagnostic categories: `LR-1` to `LR-5`, `LR-M`, `LR-TIV`, `LR-NC`, and treatment response `LR-TR`.
@@ -69,3 +69,58 @@ WHERE year >= 2025
 ```
 
 For evidence when sampling, add `regexp_extract(search_text, '(?is).{0,150}(<category pattern>).{0,150}')` to a `SELECT` over `s`.
+
+## Example: LR-3 to LR-4 or LR-5 within 6 months
+
+The steps are in `references/longitudinal.md`; here they are with this reference's patterns and drop cues. This finds patients with an LR-3 exam followed by an LR-4 or LR-5 exam. It can't tell whether it's the same observation, since a patient may have several, so call the results candidate progressions, not confirmed ones.
+
+```sql
+WITH exams AS (
+  SELECT primary_report_identifier, scout_patient_id,
+         COALESCE(requested_dt, observation_dt, message_dt) AS exam_dt,
+         regexp_replace(
+           regexp_replace(
+             CASE WHEN COALESCE(TRIM(report_section_impression), '') = ''
+                   AND COALESCE(TRIM(report_section_findings), '') = ''
+                   AND COALESCE(TRIM(report_section_addendum), '') = ''
+                  THEN report_text
+                  ELSE concat_ws(chr(10), report_section_impression, report_section_findings, report_section_addendum)
+             END,
+             '(?is)\b(?:US\s+)?LI-?RADS\s+(?:v?20\d\d\s+)?REFERENCE\b.*', ''),
+           '(?i)[^.]*(\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(viable|nonviable|equivocal)|\bno\b[^.]{0,20}LR)[^.]*',
+           '') AS text_current
+  FROM reports_latest_epic_view
+  WHERE year >= 2024
+    AND regexp_like(report_text, '(?i)\bLR[-\s]{0,2}[345]\b|\bLI-?RADS')
+), lr3 AS (
+  SELECT primary_report_identifier, scout_patient_id, exam_dt
+  FROM exams
+  WHERE regexp_like(text_current, '(?i)\bLR[-\s]{0,2}3\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?3\b(?!\.\d)')
+), lr45 AS (
+  SELECT primary_report_identifier, scout_patient_id, exam_dt
+  FROM exams
+  WHERE regexp_like(text_current, '(?i)\bLR[-\s]{0,2}[45]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[45]\b(?!\.\d)')
+), pairs AS (
+  SELECT a.primary_report_identifier AS a_id, b.primary_report_identifier AS b_id
+  FROM lr3 a
+  JOIN lr45 b ON a.scout_patient_id = b.scout_patient_id
+  WHERE b.exam_dt > a.exam_dt
+    AND b.exam_dt <= a.exam_dt + INTERVAL '6' MONTH
+)
+SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi,
+       resolved_epic_mrn, resolved_mpi, scout_patient_id,
+       requested_dt, observation_dt, message_dt, modality, service_name
+FROM reports_latest_epic_view
+WHERE year >= 2024
+  AND primary_report_identifier IN (SELECT a_id FROM pairs UNION SELECT b_id FROM pairs)
+  AND (REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?i)\bLR[-\s]{0,2}[345]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[345]\b(?!\.\d)')
+       OR REGEXP_LIKE(COALESCE(report_section_findings, ''), '(?i)\bLR[-\s]{0,2}[345]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[345]\b(?!\.\d)')
+       OR REGEXP_LIKE(COALESCE(report_section_addendum, ''), '(?i)\bLR[-\s]{0,2}[345]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[345]\b(?!\.\d)')
+       OR (COALESCE(TRIM(report_section_impression), '') = ''
+           AND COALESCE(TRIM(report_section_findings), '') = ''
+           AND COALESCE(TRIM(report_section_addendum), '') = ''
+           AND REGEXP_LIKE(report_text, '(?i)\bLR[-\s]{0,2}[345]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[345]\b(?!\.\d)')))
+ORDER BY scout_patient_id, COALESCE(requested_dt, observation_dt, message_dt)
+```
+
+For "how many patients", add `a.scout_patient_id` to `pairs` and end with `SELECT COUNT(DISTINCT scout_patient_id) FROM pairs`.
