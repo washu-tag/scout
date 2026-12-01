@@ -200,11 +200,12 @@ allow if {
 # ImpersonateUser: only the configured Trino service principals may set
 # X-Trino-User to override the effective query identity. End users connecting
 # directly via JWT (Jupyter) cannot impersonate; only the impersonation-pattern
-# clients (Superset, report-viewer) can. The Trino JWT user-mapping
-# strips the Keycloak `service-account-` prefix, so identity.user matches the
-# bare client_id here. Deliberately does NOT check user_enabled — service
-# principals aren't in data.users. The target may not be a service principal or
-# view owner, whose identities carry exemptions an end user must not inherit.
+# clients (Superset, report-viewer) can. Trino's JWT user mapping strips the
+# Keycloak `service-account-` prefix from these two alone (ADR 0045), so
+# identity.user matches the bare client_id here. Deliberately does NOT check
+# user_enabled — service principals aren't in data.users. The target may not be
+# a service principal or view owner, whose identities carry exemptions an end
+# user must not inherit.
 allow if {
 	input.action.operation == "ImpersonateUser"
 	input.context.identity.user in trino_service_principals

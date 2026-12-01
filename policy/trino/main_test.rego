@@ -1026,6 +1026,21 @@ test_service_principal_cannot_impersonate_a_view_owner if {
 		with data.view_owner_principals as fixture_view_owner_principals
 }
 
+# Trino keeps `service-account-` on every service account but the two
+# impersonators (ADR 0045), so one named after a trusted principal is a stranger.
+test_a_prefixed_service_account_is_not_the_principal_it_names if {
+	not trino.allow with input as impersonate_input("service-account-superset_svc", "alice@example.org")
+	not trino.allow with input as select_input("service-account-trino", [], "delta", "default", "reports")
+		with data.view_owner_principals as fixture_view_owner_principals
+	not trino.allow with input as execute_query_input("service-account-trino", [])
+		with data.view_owner_principals as fixture_view_owner_principals
+}
+
+test_a_fragment_principal_is_inert_without_a_grant if {
+	not trino.allow with input as execute_query_input("service-account-broker@subject-broker", [])
+	not trino.allow with input as select_input("service-account-broker@subject-broker", [], "delta", "default", "reports")
+}
+
 test_admin_cannot_impersonate if {
 	# Even scout-admin members can't impersonate from a regular user identity —
 	# only the dedicated service principals are on the allowlist.

@@ -17,12 +17,14 @@ server:
         path: /etc/trino/tls/keystore.p12
   # Coordinator-only config. JWT settings + keystore password aren't
   # recognized by workers (they don't serve auth or HTTPS), so the chart
-  # writes them only to the coordinator's config.properties.
+  # writes them only to the coordinator's config.properties. The user mapping
+  # strips `service-account-` only from the impersonating principals OPA
+  # trusts by name (ADR 0045).
   coordinatorExtraConfig: |
     http-server.authentication.jwt.key-file={{ trino_keycloak_jwks_url }}
     http-server.authentication.jwt.required-audience={{ trino_keycloak_required_audience }}
     http-server.authentication.jwt.principal-field=preferred_username
-    http-server.authentication.jwt.user-mapping.pattern=(?:service-account-)?(.+)
+    http-server.authentication.jwt.user-mapping.pattern=(?:service-account-(?=(?:superset_svc|report_viewer_svc)$))?(.+)
     http-server.https.keystore.key=${ENV:KEYSTORE_PASSWORD}
 
 # Service exposes both ports per the chart's design:
