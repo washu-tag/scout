@@ -7,6 +7,10 @@
 #   - opa-trino     (scout-analytics): the AuthZ decision engine, restricted
 #                   to the trino-analytics coordinator and Report Viewer on
 #                   port 8181.
+#   - trino         (scout-analytics): user-facing Trino, HTTPS (8443) from its
+#                   own namespace and, when the site offers Trino to apps, from
+#                   pods labelled as Trino clients in any namespace; HTTP (8080)
+#                   from no one outside Trino.
 #
 # Spins up short-lived pods in different namespaces / with different labels
 # and confirms each can or can't reach its target. Runs all test pods in
@@ -42,6 +46,9 @@ OPA_PATH=/health
 REPORT_VIEWER_HOST=report-viewer.scout-analytics
 REPORT_VIEWER_PORT=8000
 REPORT_VIEWER_PATH=/healthz
+TRINO_HOST=trino.scout-analytics
+TRINO_PATH=/v1/info
+TRINO_CLIENT_LABEL='trino.scout.xnat.org/client=true'
 
 # Test groups can be filtered via --include for split CI runs where not
 # every target service is deployed. Empty = run all groups.
@@ -50,6 +57,9 @@ REPORT_VIEWER_PATH=/healthz
 #   opa-trino         — needs OPA + trino-analytics. Both smoke-test sides
 #                       (trino role deploys both).
 #   report-viewer-ingress — needs the report-viewer Service. Analytics side.
+#   trino-https       — needs trino-analytics. Both smoke-test sides.
+#   trino-apps-offered / trino-apps-not-offered — needs trino-analytics. Run
+#                       only when named: pick the one matching trino_offered_to_apps.
 INCLUDE_GROUPS=""
 
 while [[ $# -gt 0 ]]; do
@@ -63,7 +73,8 @@ while [[ $# -gt 0 ]]; do
 Usage: $(basename "$0") [--include <groups>]
 
   --include <groups>   Comma-separated test groups to run (default: all).
-                       Available: trino-rw, opa-trino, report-viewer-ingress.
+                       Available: trino-rw, opa-trino, report-viewer-ingress,
+                       trino-https, trino-apps-offered, trino-apps-not-offered.
 
 Examples:
   $(basename "$0")
@@ -88,14 +99,20 @@ include_group() {
   return 1
 }
 
+# A group that runs only when --include names it.
+named_group() {
+  [[ -n "$INCLUDE_GROUPS" ]] && include_group "$1"
+}
+
 # Retry curl up to 20 times so kube-router has time to update its ipset
 # for new pods. Allowed pods exit fast; denied pods exhaust retries.
 # curl writes "000" via -w on connection failure and exits non-zero, so
 # we suppress the exit with || true and let curl produce the code.
-# __HOST__/__PORT__/__PATH__ are substituted per-test at launch time.
+# __SCHEME__/__HOST__/__PORT__/__PATH__ are substituted per-test at launch time.
+# -k because reachability, not the certificate, is under test.
 RETRY_LOOP_TMPL='for i in $(seq 1 20); do
-  code=$(curl -sS -o /dev/null --max-time 2 -w "%{http_code}" \
-    "http://__HOST__:__PORT____PATH__" 2>/dev/null) || true
+  code=$(curl -ksS -o /dev/null --max-time 2 -w "%{http_code}" \
+    "__SCHEME__://__HOST__:__PORT____PATH__" 2>/dev/null) || true
   if [ "$code" = "200" ]; then
     echo "RESULT=200"
     exit 0
@@ -106,8 +123,8 @@ echo "RESULT=$code"
 exit 1'
 
 # ── Test queue ────────────────────────────────────────────────────────────────
-# Parallel arrays. queue_test args: name namespace expected [labels] [host] [port] [path]
-# host/port/path default to the trino-rw target when omitted.
+# Parallel arrays. queue_test args: name namespace expected [labels] [host] [port] [path] [scheme]
+# host/port/path default to the trino-rw target, and scheme to http, when omitted.
 NAMES=()
 NAMESPACES=()
 EXPECTED=()
@@ -115,6 +132,7 @@ LABELS=()
 HOSTS=()
 PORTS=()
 PATHS=()
+SCHEMES=()
 
 queue_test() {
   NAMES+=("$1")
@@ -124,6 +142,7 @@ queue_test() {
   HOSTS+=("${5:-$TRINO_RW_HOST}")
   PORTS+=("${6:-$TRINO_RW_PORT}")
   PATHS+=("${7:-$TRINO_RW_PATH}")
+  SCHEMES+=("${8:-http}")
 }
 
 # trino-rw: only hl7-transformer may reach it on port 8080
@@ -158,6 +177,25 @@ if include_group "report-viewer-ingress"; then
   queue_test rv-owui-allowed        scout-analytics 200 'app.kubernetes.io/name=open-webui' "$REPORT_VIEWER_HOST" "$REPORT_VIEWER_PORT" "$REPORT_VIEWER_PATH"
 fi
 
+# trino: HTTPS from its own namespace whatever the offer; plain HTTP from no
+# other namespace, labelled or not.
+if include_group "trino-https"; then
+  queue_test trino-https-analytics  scout-analytics 200 ''                    "$TRINO_HOST" 8443 "$TRINO_PATH" https
+  queue_test trino-http-client      scout-extractor 000 "$TRINO_CLIENT_LABEL" "$TRINO_HOST" 8080 "$TRINO_PATH"
+fi
+
+# With the offer on, a labelled pod in another namespace reaches HTTPS and an
+# unlabelled one doesn't.
+if named_group "trino-apps-offered"; then
+  queue_test trino-offered-labelled   scout-extractor 200 "$TRINO_CLIENT_LABEL" "$TRINO_HOST" 8443 "$TRINO_PATH" https
+  queue_test trino-offered-unlabelled scout-extractor 000 ''                    "$TRINO_HOST" 8443 "$TRINO_PATH" https
+fi
+
+# With the offer off, the label opens nothing.
+if named_group "trino-apps-not-offered"; then
+  queue_test trino-not-offered-labelled scout-extractor 000 "$TRINO_CLIENT_LABEL" "$TRINO_HOST" 8443 "$TRINO_PATH" https
+fi
+
 if [ "${#NAMES[@]}" -eq 0 ]; then
   echo "No tests selected (--include=$INCLUDE_GROUPS); nothing to run." >&2
   exit 2
@@ -186,18 +224,19 @@ for i in "${!NAMES[@]}"; do
   namespace=${NAMESPACES[$i]}
   labels=${LABELS[$i]}
 
-  echo "  launching $name (namespace=$namespace labels=${labels:-<none>} target=${HOSTS[$i]}:${PORTS[$i]}${PATHS[$i]})"
+  echo "  launching $name (namespace=$namespace labels=${labels:-<none>} target=${SCHEMES[$i]}://${HOSTS[$i]}:${PORTS[$i]}${PATHS[$i]})"
 
   label_arg=()
   [ -n "$labels" ] && label_arg=(--labels="$labels")
 
-  loop=${RETRY_LOOP_TMPL//__HOST__/${HOSTS[$i]}}
+  loop=${RETRY_LOOP_TMPL//__SCHEME__/${SCHEMES[$i]}}
+  loop=${loop//__HOST__/${HOSTS[$i]}}
   loop=${loop//__PORT__/${PORTS[$i]}}
   loop=${loop//__PATH__/${PATHS[$i]}}
 
   (
     $KUBECTL run "$name" -n "$namespace" --restart=Never --rm --attach=true \
-      "${label_arg[@]}" --image=curlimages/curl --command -- \
+      ${label_arg[@]+"${label_arg[@]}"} --image=curlimages/curl --command -- \
       sh -c "$loop" >"$RESULTS_DIR/$name.out" 2>&1 || true
   ) &
 done

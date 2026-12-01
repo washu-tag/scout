@@ -1176,14 +1176,15 @@ jobs:
             # '+' runs playbooks concurrently (.github/scripts/run-playbooks.sh).
             # lake follows auth here: with SSO on, MinIO's IAM waits for Keycloak.
             playbooks: k3s traefik postgres valkey auth lake trino superset+chatbot+report-viewer+launchpad
-            netpol_include: '--include trino-rw,opa-trino,report-viewer-ingress'
+            netpol_include: '--include trino-rw,opa-trino,report-viewer-ingress,trino-https,trino-apps-offered'
             minio_sso: true
+            trino_offered_to_apps: true
           - side: notebooks
             # testuser.jupyter is the per-user singleuser pod ingress
             subdomains: jupyter,grafana,keycloak,auth,testuser.jupyter
             san_extra: ',DNS:*.jupyter.scout.test'
             playbooks: k3s traefik postgres valkey auth+lake trino jupyter+monitor+launchpad
-            netpol_include: '--include trino-rw,opa-trino'
+            netpol_include: '--include trino-rw,opa-trino,trino-https,trino-apps-not-offered'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 'Generate TLS certificates and configure /etc/hosts'
@@ -1213,6 +1214,7 @@ jobs:
         shell: bash
         env:
           MINIO_SSO: ${{ matrix.minio_sso }}
+          TRINO_OFFERED_TO_APPS: ${{ matrix.trino_offered_to_apps }}
         run: |
           NODE_IP=$(hostname -I | awk '{print $1}')
           echo "Node IP for CoreDNS: $NODE_IP"
@@ -1223,6 +1225,9 @@ jobs:
           if [ "$MINIO_SSO" = true ]; then
             yq -i '.k3s_cluster.vars.minio_oidc_enabled = true
               | .k3s_cluster.vars.minio_trust_traefik_ca = true' ansible/inventory.yaml
+          fi
+          if [ "$TRINO_OFFERED_TO_APPS" = true ]; then
+            yq -i '.k3s_cluster.vars.trino_offered_to_apps = true' ansible/inventory.yaml
           fi
       - name: 'ansible-galaxy dependencies'
         shell: bash
