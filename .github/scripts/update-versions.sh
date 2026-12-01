@@ -137,6 +137,11 @@ update_file "examples/xnat-explore-poc/pyproject.toml" \
     "\\1$PYTHON_VERSION\\2" \
     "pyproject.toml version"
 
+update_file "subject-broker/pyproject.toml" \
+    '^(version = ")[^"]+(")'  \
+    "\\1$PYTHON_VERSION\\2" \
+    "pyproject.toml version"
+
 echo "$DOCKER_TAG" > "extractor/hl7-transformer/VERSION"
 echo "  - VERSION file: extractor/hl7-transformer/VERSION"
 
@@ -148,6 +153,9 @@ echo "  - VERSION file: keycloak-fragment-reconciler/VERSION"
 
 echo "$DOCKER_TAG" > "examples/xnat-explore-poc/VERSION"
 echo "  - VERSION file: examples/xnat-explore-poc/VERSION"
+
+echo "$DOCKER_TAG" > "subject-broker/VERSION"
+echo "  - VERSION file: subject-broker/VERSION"
 
 echo ""
 echo "Gradle build files..."
