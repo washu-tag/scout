@@ -16,6 +16,7 @@ Single-report reads go through POST /api/reports/read (see routes/reports.py).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -23,6 +24,7 @@ from typing import Any
 import httpx
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -34,7 +36,7 @@ from fastapi import (
     status,
 )
 
-from .. import kube, metrics, progress, trino_client
+from .. import cache, kube, metrics, progress, trino_client
 from ..actions import (
     ActionDescriptor,
     current_catalog,
@@ -42,22 +44,31 @@ from ..actions import (
     list_actions,
 )
 from ..evidence import EV_COLUMNS, with_evidence
-from ..store import SearchStore, get_store
+from ..store import (
+    SearchStore,
+    UploadChoiceStore,
+    get_store,
+    get_upload_choice_store,
+)
 from ..auth import User, get_current_user
 from ..config import settings
 from ..csv_upload import (
     DEFAULT_FROM_FILE_TABLE,
+    ID_CHECK_TABLE,
+    MATCH_CHECK_TIMEOUT_S,
     UNMATCHED_SAMPLE_CAP,
     assert_cohort_placeholder,
     dedup_ids,
     guard_upload_size,
-    parse_csv_ids,
     quote_ident,
+    resolve_upload,
+    run_in_chunks,
     substitute_cohort,
 )
 from ..ids import new_search_id
 from ..logging_setup import scrub_for_log
 from ..models import (
+    REPORT_BODY_COLUMNS,
     SEARCH_REQUIRED_COLUMNS,
     ActionInvokeRequest,
     ActionInvokeResponse,
@@ -80,15 +91,16 @@ async def _run_with_fallback(
     run: Callable[[str], Awaitable[tuple[list[str], list[dict[str, Any]]]]],
     scored: str,
     original: str,
-) -> tuple[list[str], list[dict[str, Any]], bool]:
-    """Run `scored`, falling back to the sql the model wrote.
+) -> tuple[list[str], list[dict[str, Any]], bool, Exception | None]:
+    """Run `scored`, falling back to the sql the model wrote. Returns the rows,
+    whether they carry evidence, and the rewrite's error when it fell back.
 
     Trino cannot say whether the splice or the model's sql failed, so most
     errors retry; `trino_client.is_retryable` lists the ones that do not.
     """
     try:
         columns, rows = await run(scored)
-        return columns, rows, scored != original
+        return columns, rows, scored != original, None
     except trino_client.ClientDisconnected:
         raise
     except Exception as exc:
@@ -105,21 +117,10 @@ async def _run_with_fallback(
             log.warning("the model's own sql failed too; the rewrite was not at fault")
             raise
         log.warning("the evidence rewrite was at fault; cohort loaded without it")
-        return columns, rows, False
+        return columns, rows, False, exc
 
 
-# Report-body columns never sent to the grid: too large for 50k-row payloads,
-# and the SPA fetches them per-row via /reports/read on expand. Shared by the
-# create-sample response and the full-cohort fetch.
-_HEAVY_COLS: frozenset[str] = frozenset(
-    {
-        "report_text",
-        "report_section_findings",
-        "report_section_impression",
-        "report_section_addendum",
-        "report_section_technician_note",
-    }
-)
+_HEAVY_COLS = REPORT_BODY_COLUMNS
 
 
 def _assert_required_projections(columns: list[str]) -> None:
@@ -206,7 +207,7 @@ async def create_search(
                 # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                 return await trino_client.execute(query, user=user.sub)
 
-        columns, sample_rows, _ = await _run_with_fallback(
+        columns, sample_rows, _, _ = await _run_with_fallback(
             run_sample,
             f"SELECT s.* FROM ({scored_sql}){limit}",
             f"SELECT s.* FROM ({sql}){limit}",
@@ -282,24 +283,43 @@ _DEFAULT_FROM_FILE_SQL = (
 )
 
 
+async def _ids_in_scout(
+    ids: list[str], col_q: str, user_sub: str, table: str, timeout_s: float | None
+) -> set[str]:
+    view = f"{settings.trino_catalog}.{settings.trino_schema}.{table}"
+    validate_sql = (
+        f"SELECT DISTINCT {col_q} AS id FROM {view} WHERE contains(?, {col_q})"
+    )
+    found: set[str] = set()
+    async for rows in run_in_chunks(
+        validate_sql, ids, user_sub, "from_file_validate", timeout_s
+    ):
+        found.update(str(r["id"]) for r in rows if r.get("id") is not None)
+    return found
+
+
 @router.post(
     "/from-file",
     response_model=CreateFromFileResponse,
     status_code=status.HTTP_201_CREATED,
 )
 async def create_search_from_file(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     id_column: str | None = Form(default=None),
+    id_header: str | None = Form(default=None),
     sql: str | None = Form(default=None),
     sql_explanation: str | None = Form(default=None),
     owui_chat_id: str | None = Form(default=None),
     user: User = Depends(get_current_user),
     store: SearchStore = Depends(get_store),
+    choices: UploadChoiceStore = Depends(get_upload_choice_store),
 ) -> CreateFromFileResponse:
     """Materialize a search from a researcher-supplied CSV of IDs.
 
-    The uploaded CSV must have a header row. `id_column` is either sent
-    explicitly (one of FILE_UPLOAD_ID_COLUMNS) or inferred from the
+    `id_column` (one of FILE_UPLOAD_ID_COLUMNS) and `id_header` (the CSV
+    column holding the IDs) are sent explicitly, reused from an earlier
+    explicit choice for the same file in the same chat, or inferred from the
     header via FILE_UPLOAD_HEADER_ALIASES.
 
     If `sql` is provided it must include `{{cohort}}` exactly once; the
@@ -316,87 +336,102 @@ async def create_search_from_file(
     guard_upload_size(raw)
     if sql:
         assert_cohort_placeholder(sql)
-    ids, resolved_id_column, column_inferred = parse_csv_ids(raw, id_column)
-    cleaned = dedup_ids(ids, resolved_id_column)
+    parsed, save_choice = await resolve_upload(
+        raw,
+        id_column,
+        id_header,
+        owner_sub=user.sub,
+        chat_id=owui_chat_id,
+        choices=choices,
+    )
+    resolved_id_column = parsed.id_column
+    cleaned = dedup_ids(parsed.ids, resolved_id_column)
 
     col_q = quote_ident(resolved_id_column)
 
-    # All IDs are bound at read time; validate only on the default path, where
-    # the table is known, to report unmatched. Custom SQL targets an unknown
-    # table, so skip validation rather than check the wrong one.
-    unmatched: list[str] = []
-    if not sql:
-        view = f"{settings.trino_catalog}.{settings.trino_schema}.{DEFAULT_FROM_FILE_TABLE}"
-        matched: set[str] = set()
-        CHUNK = 5000
-        validate_sql = (
-            f"SELECT DISTINCT {col_q} AS id FROM {view} WHERE contains(?, {col_q})"
+    # Custom SQL runs the ID check alongside its own queries, and goes without
+    # the counts if the check fails or is slow.
+    check = asyncio.ensure_future(
+        _ids_in_scout(
+            cleaned,
+            col_q,
+            user.sub,
+            ID_CHECK_TABLE if sql else DEFAULT_FROM_FILE_TABLE,
+            MATCH_CHECK_TIMEOUT_S if sql else None,
         )
-        for start in range(0, len(cleaned), CHUNK):
-            chunk = cleaned[start : start + CHUNK]
+    )
+    check.add_done_callback(lambda t: t.cancelled() or t.exception())
+    matched: set[str] | None = None
+    try:
+        if not sql:
             try:
-                with metrics.time_trino("from_file_validate"):
-                    # safe: identifier from quote_ident allowlist, IDs bind via ?
-                    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-                    _cols, rows = await trino_client.execute(
-                        validate_sql, user=user.sub, params=[chunk]
-                    )
+                matched = await check
             except Exception as exc:
                 log.exception("trino id-list validation failed")
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
                     detail=f"trino validation failed: {exc}",
                 )
-            for r in rows:
-                v = r.get("id")
-                if v is not None:
-                    matched.add(str(v))
-        unmatched = [i for i in cleaned if i not in matched]
-        if len(unmatched) == len(cleaned):
+            if not matched:
+                source = (
+                    f"the column {parsed.id_header!r}"
+                    if parsed.id_header
+                    else "the file"
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"none of the {len(cleaned)} IDs read from {source} matched "
+                        f"{resolved_id_column} in {DEFAULT_FROM_FILE_TABLE}"
+                    ),
+                )
+
+        predicate = f"contains(?, {col_q})"
+        template = _wrap_sql(sql) if sql else _DEFAULT_FROM_FILE_SQL
+        saved_sql = substitute_cohort(template, predicate)
+
+        sample_sql = f"SELECT s.* FROM ({saved_sql}) s LIMIT {_LLM_SAMPLE_ROWS}"
+        try:
+            with metrics.time_trino("from_file_sample"):
+                # safe: saved_sql uses contains(?, col); IDs bind at execute
+                # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+                columns, sample_rows = await trino_client.execute(
+                    sample_sql, user=user.sub, params=[cleaned]
+                )
+        except Exception as exc:
+            log.exception("trino from-file sample failed")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    f"none of the {len(cleaned)} submitted IDs matched "
-                    f"{resolved_id_column} in {DEFAULT_FROM_FILE_TABLE}"
+                    f"trino query failed: {exc}. Your SQL (before "
+                    f"{{{{cohort}}}} substitution): {sql or '<default template>'}"
                 ),
             )
+        if sql:
+            _assert_required_projections(columns)
 
-    predicate = f"contains(?, {col_q})"
-    template = _wrap_sql(sql) if sql else _DEFAULT_FROM_FILE_SQL
-    saved_sql = substitute_cohort(template, predicate)
+        count_sql = f"SELECT COUNT(*) AS n FROM ({saved_sql}) s"
+        try:
+            with metrics.time_trino("from_file_count"):
+                # safe: saved_sql uses contains(?, col); IDs bind at execute
+                # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+                _cols, count_rows = await trino_client.execute(
+                    count_sql, user=user.sub, params=[cleaned]
+                )
+            row_count = int(count_rows[0]["n"]) if count_rows else 0
+        except Exception:
+            log.exception("trino from-file count failed")
+            row_count = None
 
-    sample_sql = f"SELECT s.* FROM ({saved_sql}) s LIMIT {_LLM_SAMPLE_ROWS}"
-    try:
-        with metrics.time_trino("from_file_sample"):
-            # safe: saved_sql uses contains(?, col); IDs bind at execute
-            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-            columns, sample_rows = await trino_client.execute(
-                sample_sql, user=user.sub, params=[cleaned]
-            )
-    except Exception as exc:
-        log.exception("trino from-file sample failed")
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"trino query failed: {exc}. Your SQL (before "
-                f"{{{{cohort}}}} substitution): {sql or '<default template>'}"
-            ),
-        )
-    if sql:
-        _assert_required_projections(columns)
-
-    count_sql = f"SELECT COUNT(*) AS n FROM ({saved_sql}) s"
-    try:
-        with metrics.time_trino("from_file_count"):
-            # safe: saved_sql uses contains(?, col); IDs bind at execute
-            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-            _cols, count_rows = await trino_client.execute(
-                count_sql, user=user.sub, params=[cleaned]
-            )
-        row_count = int(count_rows[0]["n"]) if count_rows else 0
-    except Exception:
-        log.exception("trino from-file count failed")
-        row_count = None
+        if sql:
+            try:
+                matched = await check
+            except Exception:
+                log.exception("trino id-list validation failed")
+    finally:
+        check.cancel()
+    unmatched = [i for i in cleaned if i not in matched] if matched is not None else []
+    matched_count = len(cleaned) - len(unmatched) if matched is not None else None
 
     search_id = new_search_id()
     stored = await store.insert_search(
@@ -416,25 +451,33 @@ async def create_search_from_file(
         extra={
             "search_id": stored["id"],
             "id_column": scrub_for_log(resolved_id_column),
-            "column_inferred": column_inferred,
+            "column_inferred": parsed.column_inferred,
             "unique_ids": len(cleaned),
-            # custom SQL targets an unknown table, so nothing is validated
-            "matched_ids": (len(cleaned) - len(unmatched)) if not sql else None,
-            "unmatched_ids": len(unmatched) if not sql else None,
+            "matched_ids": matched_count,
+            "unmatched_ids": len(unmatched) if matched is not None else None,
             "report_count": row_count,
             "custom_sql": bool(sql),
         },
     )
 
+    background_tasks.add_task(
+        save_choice,
+        cleaned,
+        matched=None if matched_count is None else matched_count > 0,
+    )
     return CreateFromFileResponse(
         id=stored["id"],
         id_column=resolved_id_column,
-        column_inferred=column_inferred,
+        id_header=parsed.id_header,
+        column_inferred=parsed.column_inferred,
+        notes=parsed.notes,
         count=row_count,
         columns=columns,
         sample=sample_rows,
         unmatched=unmatched[:UNMATCHED_SAMPLE_CAP],
         unmatched_count=len(unmatched),
+        id_count=len(cleaned),
+        matched_id_count=matched_count,
         view_url=_view_url(search_id),
     )
 
@@ -480,7 +523,9 @@ async def get_search_actions(
 async def invoke_search_action(
     search_id: str,
     action_id: str,
+    request: Request,
     body: ActionInvokeRequest | None = None,
+    progress_id: str | None = Query(default=None),
     user: User = Depends(get_current_user),
     store: SearchStore = Depends(get_store),
 ) -> ActionInvokeResponse:
@@ -532,47 +577,40 @@ async def invoke_search_action(
     # required on every saved search); accession_number rides along as a
     # secondary, nullable, non-unique correlation field - it can repeat
     # across reports (a study read in parts) or be absent, so it can't
-    # stand in as the identifier. Same cap as GET /rows, for the same
-    # reason: a bound already agreed on for "the whole cohort in one
-    # response," not a new one invented for this endpoint.
-    source_sql = ds["sql"]
-    uploaded_ids = ds.get("uploaded_ids")
-    cap = settings.max_cohort_rows
-    ids_sql = (
-        f"SELECT s.primary_report_identifier, s.accession_number "
-        f"FROM ({source_sql}) s LIMIT {cap + 1}"
+    # stand in as the identifier. The same cohort GET /rows serves, so the
+    # click acts on the rows the page showed.
+    _cols, rows, cohort_truncated = await _cohort(
+        request, search_id, ds, user, progress_id
     )
-    try:
-        with metrics.time_trino("invoke_cohort_ids"):
-            # safe: source_sql is persisted validated SQL; ids bind via ?
-            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-            _cols, id_rows = await trino_client.execute(
-                ids_sql,
-                user=user.sub,
-                params=[uploaded_ids] if uploaded_ids else None,
-            )
-    except Exception as exc:
-        raise _rows_query_error(exc, "invoke cohort ids") from exc
-
-    cohort_truncated = len(id_rows) > cap
-    if cohort_truncated:
-        id_rows = id_rows[:cap]
     reports = [
         {
             "primary_report_identifier": r["primary_report_identifier"],
             "accession_number": r.get("accession_number"),
         }
-        for r in id_rows
+        for r in rows
     ]
 
+    dropped = 0
     if body is not None and body.visible_report_ids is not None:
-        # Intersect against the just-resolved, Trino-authorized cohort -
-        # never trust the submitted ids on their own. An id the caller
-        # sends that isn't in `reports` (tampered request, stale client
-        # state) is silently dropped rather than forwarded unverified;
-        # it was never going to be in the caller's own search either way.
+        # Never trust the submitted ids on their own. Those in the resolved,
+        # Trino-authorized cohort are forwarded; the rest (the data changed
+        # since the page loaded, a non-repeatable search re-ran) are looked
+        # up directly as the user, so OPA decides. Only ids the user can't
+        # read, or that no longer exist, are dropped, and the caller is told
+        # how many.
         visible = set(body.visible_report_ids)
         reports = [r for r in reports if r["primary_report_identifier"] in visible]
+        missing = sorted(visible - {r["primary_report_identifier"] for r in reports})
+        if missing:
+            try:
+                reports += await _readable_reports(user.sub, missing)
+            except Exception:
+                log.warning(
+                    "action %s: checking reports outside the cohort failed",
+                    scrub_for_log(action_id),
+                    exc_info=True,
+                )
+        dropped = len(visible - {r["primary_report_identifier"] for r in reports})
 
     headers = {}
     if invoke_token:
@@ -605,7 +643,7 @@ async def invoke_search_action(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="action returned an unsafe url",
         )
-    return ActionInvokeResponse(url=url)
+    return ActionInvokeResponse(url=url, dropped_report_count=dropped)
 
 
 @router.delete("/{search_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -626,6 +664,28 @@ async def delete_search(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+# Every report version, so any id a search showed maps to a row.
+async def _readable_reports(user_sub: str, ids: list[str]) -> list[dict[str, Any]]:
+    """The reports among `ids` that this user can read, looked up as them."""
+    table = f"{settings.trino_catalog}.{settings.trino_schema}.{ID_CHECK_TABLE}"
+    found: list[dict[str, Any]] = []
+    async for rows in run_in_chunks(
+        f"SELECT DISTINCT primary_report_identifier, accession_number "
+        f"FROM {table} WHERE contains(?, primary_report_identifier)",
+        ids,
+        user_sub,
+        "invoke_recheck_ids",
+    ):
+        found += [
+            {
+                "primary_report_identifier": r["primary_report_identifier"],
+                "accession_number": r.get("accession_number"),
+            }
+            for r in rows
+        ]
+    return found
+
+
 def _progress_key(search_id: str, user_sub: str, token: str) -> str:
     return f"search:{search_id}:{user_sub}:{token}"
 
@@ -638,32 +698,26 @@ def _rows_query_error(exc: Exception, stage: str) -> HTTPException:
     )
 
 
-@router.get("/{search_id}/rows", response_model=RowsResponse)
-async def get_search_rows(
-    search_id: str,
+async def _cohort(
     request: Request,
-    progress_id: str | None = Query(default=None),
-    user: User = Depends(get_current_user),
-    store: SearchStore = Depends(get_store),
-) -> RowsResponse:
-    """The full cohort in one response, for client-side browsing.
-
-    Runs the saved sql once and returns every matched row (up to
-    settings.max_cohort_rows), with report-body columns stripped - the SPA
-    holds the set in memory and does sort/filter/paginate client-side, and
-    fetches report text per-row via /reports/read on expand. A cohort larger
-    than the cap is truncated with `truncated=true`. One Trino scan; no
-    sort/filter/pagination params."""
-    ds = await store.get_search(search_id, owner_sub=user.sub)
-    if ds is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="search not found",
-        )
-
+    search_id: str,
+    ds: dict[str, Any],
+    user: User,
+    progress_id: str | None,
+) -> tuple[list[str], list[dict[str, Any]], bool]:
+    """The search's cohort as `GET /rows` serves it: columns, rows without report
+    bodies, and whether it was truncated at the cap. An action's click reads the
+    same cache entry, so it acts on the rows the page showed."""
     source_sql = ds["sql"]
     uploaded_ids = ds.get("uploaded_ids")
     cap = settings.max_cohort_rows
+    found = await cache.lookup(
+        "rows", user.sub, source_sql, uploaded_ids, cap, item_id=search_id
+    )
+    if found.value is not None:
+        cached = found.value
+        rows = cache.unpack_rows(cached["columns"], cached["rows"])
+        return cached["columns"], rows, cached["truncated"]
     # Derived per read, not stored, so the saved search stays a verbatim record
     # of what the model wrote. Falls back to the original sql for any shape it
     # cannot rewrite.
@@ -692,7 +746,7 @@ async def get_search_rows(
             )
 
     try:
-        columns, rows, _ = await _run_with_fallback(
+        columns, rows, _, rewrite_error = await _run_with_fallback(
             run,
             f"SELECT s.* FROM ({scored_sql}){limit}",
             f"SELECT s.* FROM ({source_sql}){limit}",
@@ -707,11 +761,48 @@ async def get_search_rows(
     metrics.RESULT_ROWS.labels(op="rows_query").observe(len(rows))
     lean_columns = [c for c in columns if c not in _HEAVY_COLS]
     lean_rows = [{k: v for k, v in r.items() if k not in _HEAVY_COLS} for r in rows]
+    # A transient failure of the rewrite must not hide the evidence for the whole
+    # TTL; only a rewrite Trino rejects as invalid is worth remembering.
+    if rewrite_error is None or trino_client.is_user_error(rewrite_error):
+        cache.remember(
+            found,
+            {
+                "columns": lean_columns,
+                "rows": cache.pack_rows(lean_columns, lean_rows),
+                "truncated": truncated,
+            },
+        )
+    return lean_columns, lean_rows, truncated
+
+
+@router.get("/{search_id}/rows", response_model=RowsResponse)
+async def get_search_rows(
+    search_id: str,
+    request: Request,
+    progress_id: str | None = Query(default=None),
+    user: User = Depends(get_current_user),
+    store: SearchStore = Depends(get_store),
+) -> RowsResponse:
+    """The full cohort in one response, for client-side browsing.
+
+    Runs the saved sql once and returns every matched row (up to
+    settings.max_cohort_rows), with report-body columns stripped - the SPA
+    holds the set in memory and does sort/filter/paginate client-side, and
+    fetches report text per-row via /reports/read on expand. A cohort larger
+    than the cap is truncated with `truncated=true`. One Trino scan; no
+    sort/filter/pagination params."""
+    ds = await store.get_search(search_id, owner_sub=user.sub)
+    if ds is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="search not found",
+        )
+    columns, rows, truncated = await _cohort(request, search_id, ds, user, progress_id)
     return RowsResponse(
         id=search_id,
-        columns=lean_columns,
-        rows=lean_rows,
-        total=len(lean_rows),
+        columns=columns,
+        rows=rows,
+        total=len(rows),
         truncated=truncated,
     )
 
@@ -745,6 +836,11 @@ async def get_search_accessions(
         )
     sql = ds["sql"]
     uploaded_ids = ds.get("uploaded_ids")
+    found = await cache.lookup(
+        "accessions", user.sub, sql, uploaded_ids, item_id=search_id
+    )
+    if found.value is not None:
+        return {"search_id": search_id, "accessions": found.value}
     sql = (
         f"SELECT DISTINCT s.accession_number "
         f"FROM ({sql}) s "
@@ -762,9 +858,6 @@ async def get_search_accessions(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"trino accessions query failed: {exc}",
         )
-    return {
-        "search_id": search_id,
-        "accessions": [
-            r["accession_number"] for r in rows if r.get("accession_number")
-        ],
-    }
+    accessions = [r["accession_number"] for r in rows if r.get("accession_number")]
+    cache.remember(found, accessions)
+    return {"search_id": search_id, "accessions": accessions}

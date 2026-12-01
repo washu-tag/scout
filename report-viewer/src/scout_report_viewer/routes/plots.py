@@ -20,6 +20,7 @@ from typing import Any
 import vl_convert
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -30,20 +31,31 @@ from fastapi import (
     status,
 )
 
-from .. import metrics, progress, trino_client
+from .. import cache, metrics, progress, trino_client
 from ..auth import User, get_current_user
 from ..config import settings
 from ..csv_upload import (
     assert_cohort_placeholder,
     dedup_ids,
     guard_upload_size,
-    parse_csv_ids,
     quote_ident,
+    resolve_upload,
     substitute_cohort,
 )
 from ..ids import new_plot_id
-from ..models import PlotDetail, PlotMeta, PlotRequest, PlotResponse
-from ..store import PlotStore, get_plot_store
+from ..models import (
+    REPORT_BODY_COLUMNS,
+    PlotDetail,
+    PlotMeta,
+    PlotRequest,
+    PlotResponse,
+)
+from ..store import (
+    PlotStore,
+    UploadChoiceStore,
+    get_plot_store,
+    get_upload_choice_store,
+)
 
 log = logging.getLogger(__name__)
 
@@ -52,15 +64,7 @@ router = APIRouter(prefix="/api/plots", tags=["plots"])
 # Must match the Vega-Lite version the frontend and vl-convert-python compile against.
 VEGA_LITE_SCHEMA = "https://vega.github.io/schema/vega-lite/v6.json"
 
-# Never plottable, and the browser has no use for them here.
-_HEAVY_COLS: frozenset[str] = frozenset(
-    {
-        "report_text",
-        "report_section_findings",
-        "report_section_impression",
-        "report_section_addendum",
-    }
-)
+_HEAVY_COLS = REPORT_BODY_COLUMNS
 
 
 # Viewer-owned keys; `usermeta` too since vega-embed lets a spec override
@@ -466,14 +470,17 @@ async def create_plot(
 
 @router.post("/from-file", response_model=PlotResponse, status_code=status.HTTP_200_OK)
 async def create_plot_from_file(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     sql: str = Form(...),
     vega_lite_spec: str = Form(...),
     sql_explanation: str | None = Form(default=None),
     id_column: str | None = Form(default=None),
+    id_header: str | None = Form(default=None),
     owui_chat_id: str | None = Form(default=None),
     user: User = Depends(get_current_user),
     store: PlotStore = Depends(get_plot_store),
+    choices: UploadChoiceStore = Depends(get_upload_choice_store),
 ) -> PlotResponse:
     """Chart a cohort uploaded as a CSV of identifiers. Backs `scout_chart_sql`
     in file mode.
@@ -492,10 +499,17 @@ async def create_plot_from_file(
     guard_upload_size(raw)
     sql = _wrap_sql(sql)
     assert_cohort_placeholder(sql)
-    ids, resolved_id_column, _column_inferred = parse_csv_ids(raw, id_column)
-    cleaned = dedup_ids(ids, resolved_id_column)
+    parsed, save_choice = await resolve_upload(
+        raw,
+        id_column,
+        id_header,
+        owner_sub=user.sub,
+        chat_id=owui_chat_id,
+        choices=choices,
+    )
+    cleaned = dedup_ids(parsed.ids, parsed.id_column)
 
-    predicate = f"contains(?, {quote_ident(resolved_id_column)})"
+    predicate = f"contains(?, {quote_ident(parsed.id_column)})"
     chart_sql = substitute_cohort(sql, predicate)
     columns = await _run_chart_query(
         chart_sql,
@@ -505,7 +519,7 @@ async def create_plot_from_file(
         hint=f". Your SQL (before {{{{cohort}}}} substitution): {sql}",
     )
     _reject_unknown_fields(spec, columns)
-    return await _save_chart(
+    saved = await _save_chart(
         store,
         sql=chart_sql,
         raw_spec=spec,
@@ -514,6 +528,15 @@ async def create_plot_from_file(
         sql_explanation=sql_explanation,
         owui_chat_id=owui_chat_id,
         uploaded_ids=cleaned,
+    )
+    background_tasks.add_task(save_choice, cleaned)
+    return saved.model_copy(
+        update={
+            "id_column": parsed.id_column,
+            "id_header": parsed.id_header,
+            "column_inferred": parsed.column_inferred,
+            "notes": parsed.notes,
+        }
     )
 
 
@@ -536,13 +559,24 @@ async def get_plot(
     cap = settings.max_cohort_rows
     # Fetch cap+1 so we can flag truncation without a separate COUNT.
     all_sql = f"SELECT s.* FROM ({plot['sql']}) s LIMIT {cap + 1}"
+    found = await cache.lookup("plot", user.sub, all_sql, uploaded_ids, item_id=plot_id)
+    if found.value is not None:
+        cached = found.value
+        return PlotDetail(
+            id=plot["id"],
+            spec=plot["spec"],
+            truncated=cached["truncated"],
+            rows=cache.unpack_rows(cached["columns"], cached["rows"]),
+            sql=plot["sql"],
+            sql_explanation=plot["sql_explanation"],
+        )
     token = progress.valid_token(progress_id)
     progress_key = _progress_key(plot_id, user.sub, token) if token else None
     handle = trino_client.QueryHandle()
     try:
         with metrics.time_trino("plot_rows"):
             # safe: plot["sql"] is persisted validated SQL; ids bind via ?
-            _cols, rows = await trino_client.cancel_on_disconnect(
+            cols, rows = await trino_client.cancel_on_disconnect(
                 request.receive,
                 # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                 trino_client.execute(
@@ -567,6 +601,15 @@ async def get_plot(
         {k: v for k, v in r.items() if k not in _HEAVY_COLS} for r in rows[:cap]
     ]
     metrics.RESULT_ROWS.labels(op="plot_rows").observe(len(lean_rows))
+    lean_columns = [c for c in cols if c not in _HEAVY_COLS]
+    cache.remember(
+        found,
+        {
+            "columns": lean_columns,
+            "rows": cache.pack_rows(lean_columns, lean_rows),
+            "truncated": truncated,
+        },
+    )
     return PlotDetail(
         id=plot["id"],
         spec=plot["spec"],

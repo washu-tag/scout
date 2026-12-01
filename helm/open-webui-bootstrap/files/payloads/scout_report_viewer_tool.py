@@ -107,6 +107,7 @@ class Tools:
         sql_explanation: Optional[str] = None,
         file_id: Optional[str] = None,
         id_column: Optional[str] = None,
+        id_header: Optional[str] = None,
         __event_emitter__: Optional[Callable[[Any], Awaitable[None]]] = None,
         __oauth_token__: Any = None,
         __event_call__: Optional[Callable[[Any], Awaitable[Any]]] = None,
@@ -134,8 +135,10 @@ class Tools:
               WHERE modality = 'CT'
         * File mode: pass `file_id` (uploaded CSV) and optionally
           `id_column` (one of `primary_report_identifier`,
-          `accession_number`, `epic_mrn`, `patient_mpi`).
-          When omitted, the backend infers the column from the header.
+          `accession_number`, `epic_mrn`, `patient_mpi`) and `id_header`
+          (the CSV column holding the IDs). When omitted, the backend
+          reuses the user's earlier choice for the file in this chat or
+          infers the column from the header.
           Passing `sql` in file mode is optional: when set, it must
           include `{{cohort}}` exactly once and the backend substitutes
           the ID predicate. When omitted, a default projection is used.
@@ -149,6 +152,8 @@ class Tools:
             "About this search" panel for the user.
         :param file_id: OWUI file id (file mode only).
         :param id_column: File mode only. See allowed values above.
+        :param id_header: File mode only. The CSV column name holding the
+            IDs, exactly as the user or an earlier result gave it.
         :return: Markdown sample + evidence tables for your reasoning,
             plus the full-result viewer rendered for the user.
         """
@@ -160,6 +165,7 @@ class Tools:
             return await self._import_from_file(
                 file_id=file_id,
                 id_column=id_column,
+                id_header=id_header,
                 sql=sql,
                 sql_explanation=sql_explanation,
                 __event_emitter__=__event_emitter__,
@@ -214,6 +220,7 @@ class Tools:
         sql_explanation: Optional[str] = None,
         file_id: Optional[str] = None,
         id_column: Optional[str] = None,
+        id_header: Optional[str] = None,
         __event_emitter__: Optional[Callable[[Any], Awaitable[None]]] = None,
         __oauth_token__: Any = None,
         __event_call__: Optional[Callable[[Any], Awaitable[Any]]] = None,
@@ -239,8 +246,11 @@ class Tools:
         :param file_id: Optional. OWUI file id of an uploaded ID CSV
             (`__files__[0].id`).
         :param id_column: Optional, file mode only: `primary_report_identifier`,
-            `accession_number`, `epic_mrn` or `patient_mpi`. Inferred from the
-            CSV header when omitted.
+            `accession_number`, `epic_mrn` or `patient_mpi`. When omitted, the
+            earlier choice for the file is reused, or it's inferred from the
+            CSV header.
+        :param id_header: Optional, file mode only. The CSV column holding the
+            IDs.
         :return: A one-line confirmation plus the chart's internal handle
             (keep it in mind for a later `scout_get_chart_data` call). The
             chart is rendered for the user above your message, next to
@@ -285,6 +295,7 @@ class Tools:
                     vega_lite_spec=spec,
                     sql_explanation=sql_explanation,
                     id_column=id_column,
+                    id_header=id_header,
                     auth=auth,
                     metadata=__metadata__,
                 )
@@ -339,7 +350,8 @@ class Tools:
             "Describe what you plotted and anything about the query that may "
             "be relevant for a user to understand the chart. "
             "Do not add a data table or write a vega code fence.\n\n"
-            f"Internal chart handle: {plot['id']}."
+            + (f"{source}\n\n" if (source := self._cohort_source(plot)) else "")
+            + f"Internal chart handle: {plot['id']}."
         )
 
     async def _chart_from_file(
@@ -350,6 +362,7 @@ class Tools:
         vega_lite_spec: dict,
         sql_explanation: Optional[str],
         id_column: Optional[str],
+        id_header: Optional[str],
         auth: Optional[_Auth],
         metadata: Optional[dict],
     ) -> dict:
@@ -364,6 +377,8 @@ class Tools:
             form["sql_explanation"] = sql_explanation
         if id_column:
             form["id_column"] = id_column
+        if id_header:
+            form["id_header"] = id_header
         chat_id = _chat_id(metadata)
         if chat_id:
             form["owui_chat_id"] = chat_id
@@ -413,11 +428,13 @@ class Tools:
         sql: str,
         file_id: Optional[str] = None,
         id_column: Optional[str] = None,
+        id_header: Optional[str] = None,
         __event_emitter__: Optional[Callable[[Any], Awaitable[None]]] = None,
         __oauth_token__: Any = None,
         __event_call__: Optional[Callable[[Any], Awaitable[Any]]] = None,
         __request__: Any = None,
         __user__: Optional[dict] = None,
+        __metadata__: Optional[dict] = None,
     ) -> Any:
         """Run an ad-hoc SQL query and return rows inline.
 
@@ -430,6 +447,8 @@ class Tools:
             substitutes the CSV cohort predicate.
         :param file_id: Optional. OWUI file id for a cohort CSV.
         :param id_column: Optional (file mode only).
+        :param id_header: Optional (file mode only). The CSV column name
+            holding the IDs.
         :return: Markdown table of rows for direct inclusion in your
             prose reply.
         """
@@ -439,8 +458,10 @@ class Tools:
                 file_id=file_id,
                 sql=sql,
                 id_column=id_column,
+                id_header=id_header,
                 __event_emitter__=__event_emitter__,
                 auth=auth,
+                metadata=__metadata__,
             )
         await self._emit(__event_emitter__, "Running query…", done=False)
         try:
@@ -508,6 +529,7 @@ class Tools:
         self,
         file_id: str,
         id_column: Optional[str] = None,
+        id_header: Optional[str] = None,
         sql: Optional[str] = None,
         sql_explanation: Optional[str] = None,
         __event_emitter__: Optional[Callable[[Any], Awaitable[None]]] = None,
@@ -538,6 +560,8 @@ class Tools:
         form: dict[str, str] = {}
         if id_column:
             form["id_column"] = id_column
+        if id_header:
+            form["id_header"] = id_header
         if sql:
             form["sql"] = sql
         if sql_explanation:
@@ -561,7 +585,7 @@ class Tools:
         count = created.get("count")
         if count == 0:
             await self._emit(__event_emitter__, "No matching reports", done=True)
-            return "None of the IDs in your list matched. Try a different ID column."
+            return self._render_no_reports(created)
 
         matched = (
             f"Matched {count:,} reports from your list"
@@ -576,15 +600,17 @@ class Tools:
             message_id=__message_id__,
             metadata=__metadata__,
         )
-        return self._render_from_file_summary(created, filename)
+        return self._render_from_file_summary(created, filename, custom_sql=bool(sql))
 
     async def _query_from_file(
         self,
         file_id: str,
         sql: str,
         id_column: Optional[str] = None,
+        id_header: Optional[str] = None,
         __event_emitter__: Optional[Callable[[Any], Awaitable[None]]] = None,
         auth: Optional[_Auth] = None,
+        metadata: Optional[dict] = None,
     ) -> Any:
         """One-shot cohort-scoped query. `sql` must include `{{cohort}}`
         exactly once."""
@@ -597,6 +623,11 @@ class Tools:
         form: dict[str, str] = {"sql": sql}
         if id_column:
             form["id_column"] = id_column
+        if id_header:
+            form["id_header"] = id_header
+        chat_id = _chat_id(metadata)
+        if chat_id:
+            form["owui_chat_id"] = chat_id
         try:
             agg = await self._request(
                 "POST",
@@ -611,7 +642,7 @@ class Tools:
             )
             return self._error_text(exc, "Error running query")
         await self._emit(__event_emitter__, "Query complete", done=True)
-        return self._format_aggregate(agg)
+        return f"{self._cohort_source(agg)}\n\n{self._format_aggregate(agg)}".lstrip()
 
     async def scout_get_reports(
         self,
@@ -759,32 +790,71 @@ class Tools:
         return "\n".join(parts)
 
     @staticmethod
-    def _render_from_file_summary(created: dict, filename: str) -> str:
+    def _render_no_reports(created: dict) -> str:
+        """An empty file-mode search, saying whether the file's IDs are in
+        Scout at all."""
+        id_count = created.get("id_count")
+        matched = created.get("matched_id_count")
+        column = created.get("id_column") or "the chosen column"
+        if isinstance(id_count, int) and isinstance(matched, int) and matched:
+            text = (
+                f"No reports matched. {matched:,} of the file's {id_count:,} "
+                f"unique IDs are in Scout's reports as {column}, so the column "
+                "is likely right. If the SQL reads another table, such as an "
+                "epic view (which leaves some reports out), check that table; "
+                "otherwise the query's other conditions matched nothing, so "
+                "loosen them."
+            )
+        elif isinstance(id_count, int) and isinstance(matched, int):
+            text = (
+                f"No reports matched: none of the file's {id_count:,} unique IDs "
+                f"are in Scout as {column}. Try a different ID column."
+            )
+        else:
+            text = "None of the IDs in your list matched. Try a different ID column."
+        source = Tools._cohort_source(created)
+        return f"{text}\n\n{source}" if source else text
+
+    @staticmethod
+    def _render_from_file_summary(
+        created: dict, filename: str, custom_sql: bool = False
+    ) -> str:
         count = created.get("count")
         columns: list[str] = created.get("columns") or []
         sample: list[dict] = created.get("sample") or []
-        id_column = created.get("id_column") or "id"
-        column_inferred = bool(created.get("column_inferred"))
-        unmatched = list(created.get("unmatched") or [])
         unmatched_count = int(created.get("unmatched_count") or 0)
         sid = created.get("id") or ""
 
         cnt = f"{count:,}" if isinstance(count, int) else "an unknown number of"
         rows_word = "report" if count == 1 else "reports"
-        parts = [f"Imported {cnt} {rows_word} from {filename} (keyed on {id_column})."]
-        if column_inferred:
-            parts.append(f"Inferred column: {id_column}.")
-        if unmatched_count:
-            unmatched_sample = ", ".join(unmatched)
-            if unmatched_count > len(unmatched):
-                parts.append(
-                    f"{unmatched_count:,} IDs weren't found "
-                    f"(showing {len(unmatched)}): {unmatched_sample}."
-                )
-            else:
-                parts.append(
-                    f"{unmatched_count:,} IDs weren't found: {unmatched_sample}."
-                )
+        parts = [f"Imported {cnt} {rows_word} from {filename}."]
+        source = Tools._cohort_source(created)
+        if source:
+            parts.append(source)
+        id_count = created.get("id_count")
+        matched = created.get("matched_id_count")
+        if isinstance(id_count, int) and isinstance(matched, int) and custom_sql:
+            parts.append(
+                f"{matched:,} of the file's {id_count:,} unique IDs are in Scout; "
+                f"{unmatched_count:,} aren't."
+            )
+        elif isinstance(id_count, int) and isinstance(matched, int):
+            parts.append(
+                f"{matched:,} of the file's {id_count:,} unique IDs matched a "
+                f"report; {unmatched_count:,} matched none."
+            )
+        elif isinstance(id_count, int):
+            parts.append(
+                f"The file holds {id_count:,} unique IDs; they weren't checked "
+                "against Scout one by one."
+            )
+        # Older backends only (no matched_id_count). Counts, never the IDs.
+        if unmatched_count and not isinstance(matched, int):
+            parts.append(
+                "1 ID wasn't found."
+                if unmatched_count == 1
+                else f"{unmatched_count:,} IDs weren't found."
+            )
         if sample and columns:
             parts.append("")
             parts.extend(_md_table(columns, sample))
@@ -793,6 +863,35 @@ class Tools:
         parts.append("")
         parts.append(f"Internal search handle: {sid}.")
         return "\n".join(parts)
+
+    @staticmethod
+    def _cohort_source(resp: dict) -> str:
+        """Which CSV column a file-mode call read, and what to pass on later
+        calls with the same file. Only a column the user chose is repeated."""
+        column = resp.get("id_column")
+        if not column:
+            return ""
+        header = resp.get("id_header")
+        quoted = json.dumps(header, ensure_ascii=False) if header else ""
+        where = f"the CSV column {quoted}" if header else "the file's only column"
+        parts = [f"Cohort IDs were read from {where} and matched on {column}."]
+        if resp.get("column_inferred"):
+            parts.append("The column was inferred; tell the user which one was used.")
+        parts.extend(resp.get("notes") or [])
+        if resp.get("column_inferred"):
+            parts.append(
+                "Leave id_column and id_header unset on later calls with this "
+                "file unless the user picks a different column."
+            )
+        else:
+            repeat = f'id_column="{column}"'
+            if header:
+                repeat += f" and id_header={quoted}"
+            parts.append(
+                f"Pass {repeat} on later calls with this file unless the user "
+                "picks a different column."
+            )
+        return " ".join(parts)
 
     @staticmethod
     def _format_aggregate(agg: dict) -> str:

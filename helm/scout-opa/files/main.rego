@@ -203,10 +203,13 @@ allow if {
 # clients (Superset, report-viewer) can. The Trino JWT user-mapping
 # strips the Keycloak `service-account-` prefix, so identity.user matches the
 # bare client_id here. Deliberately does NOT check user_enabled — service
-# principals aren't in data.users.
+# principals aren't in data.users. The target may not be a service principal or
+# view owner, whose identities carry exemptions an end user must not inherit.
 allow if {
 	input.action.operation == "ImpersonateUser"
 	input.context.identity.user in trino_service_principals
+	not input.action.resource.user.user in trino_service_principals
+	not input.action.resource.user.user in view_owner_principals_set
 }
 
 # === Row filters ==============================================================
@@ -242,6 +245,14 @@ input_table := {
 	"schema": input.action.resource.table.schemaName,
 	"table": input.action.resource.table.tableName,
 }
+
+# The table a `$` metadata table belongs to (Trino names them `t$history`,
+# `t$files`, `t$partitions`, ...). They expose that table's data under another
+# name, so the hidden check matches the table they belong to.
+input_base_table := object.union(
+	input_table,
+	{"table": split(input.action.resource.table.tableName, "$")[0]},
+)
 
 # Match a table-list entry against the current decision's input_table.
 # Two shapes are accepted; an entry can use either field but not both.
@@ -288,20 +299,21 @@ default baseline_hidden_tables := [
 
 baseline_hidden_tables := data.baseline_hidden_tables if count(data.baseline_hidden_tables) > 0
 
-# True if the input table matches any baseline or inventory-added
-# hidden-table entry (either shape — exact or prefix). Used both by
+# True if the input table, or the table a `$` metadata table belongs to,
+# matches any baseline or inventory-added hidden-table entry (either shape —
+# exact or prefix). Used both by
 # hidden_table_blocked (the /allow gate) and by attribute_scopes_table
 # (to exclude these tables from row-filter scoping; see the comment there).
 # Two rules — `is_hidden_table` is the OR — so the baseline still applies
 # even if data.hidden_tables is undefined or empty in a given environment.
 is_hidden_table if {
 	some t in baseline_hidden_tables
-	table_entry_matches(t, input_table)
+	table_entry_matches(t, input_base_table)
 }
 
 is_hidden_table if {
 	some t in data.hidden_tables
-	table_entry_matches(t, input_table)
+	table_entry_matches(t, input_base_table)
 }
 
 # Per-user escape hatch: setting Keycloak attribute
@@ -323,6 +335,7 @@ hidden_table_bypass if {
 hidden_table_blocked if {
 	is_hidden_table
 	not hidden_table_bypass
+	not report_viewer_history_read
 }
 
 # View-owner service principals (e.g. the `trino` admin used by
@@ -368,6 +381,18 @@ attribute_scopes_table(config) if {
 	# harmless today but a latent bug if the access-path interceptors
 	# ever change.
 	not is_hidden_table
+	not report_viewer_history_read
+}
+
+# Report Viewer keys its query cache on each table's latest Delta commit, read
+# as its own identity, which has no attributes and so would be clamped to zero
+# rows. A $history table holds commit metadata, not report rows, so this read
+# skips row filters and, for the hidden tables behind the epic views, the hidden
+# check. Exactly $history: $files and $partitions carry column statistics.
+# Report Viewer must never return history rows to a user.
+report_viewer_history_read if {
+	input.context.identity.user == "report_viewer_svc"
+	endswith(input.action.resource.table.tableName, "$history")
 }
 
 # Emit `column IN ('v1','v2',...)` for each configured attribute the user

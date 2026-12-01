@@ -18,9 +18,10 @@ INPUT_ID_COLUMNS: tuple[str, ...] = (
     "scout_patient_id",
 )
 
-# The columns an uploaded CSV can key on. Order is preference: inference picks
-# the first whose header matches, so report-scoped (primary_report_identifier,
-# accession) wins over patient-scoped (mrn/patient_mpi).
+# The columns an uploaded CSV can key on. Inference takes the header that
+# matches best; between equally good matches this order decides, so
+# report-scoped (primary_report_identifier, accession) wins over patient-scoped
+# (mrn/patient_mpi).
 FILE_UPLOAD_ID_COLUMNS: tuple[str, ...] = (
     "primary_report_identifier",
     "accession_number",
@@ -28,18 +29,65 @@ FILE_UPLOAD_ID_COLUMNS: tuple[str, ...] = (
     "patient_mpi",
 )
 
-# Header aliases for CSV column inference. Substring match on lowercased
-# headers, first hit wins.
+# Header aliases for CSV column inference, matched as substrings of headers
+# normalized to lowercase snake_case ("Medical Record Number" ->
+# "medical_record_number").
 FILE_UPLOAD_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
-    "epic_mrn": ("epic_mrn", "epicmrn", "mrn", "patient_mrn", "patient_id"),
-    "accession_number": ("accession_number", "accession", "acc_num"),
-    "patient_mpi": ("patient_mpi", "mpi", "empi"),
+    "epic_mrn": (
+        "epic_mrn",
+        "epicmrn",
+        "mrn",
+        "patient_mrn",
+        "patientmrn",
+        "mrn_number",
+        "mrn_no",
+        "patient_id",
+        "patientid",
+        "medical_record",
+        "medical_record_number",
+        "medical_record_no",
+        "medicalrecordnumber",
+    ),
+    "accession_number": (
+        "accession_number",
+        "accession",
+        "accessionnumber",
+        "accession_no",
+        "accession_num",
+        "accession_nbr",
+        "acc_num",
+        "acc_number",
+        "acc_nbr",
+        "acc_no",
+        "accno",
+    ),
+    "patient_mpi": (
+        "patient_mpi",
+        "patientmpi",
+        "mpi",
+        "mpi_number",
+        "empi",
+        "empi_number",
+    ),
 }
 
 # Every saved /searches SQL must project these in its outer SELECT.
 SEARCH_REQUIRED_COLUMNS: tuple[str, ...] = (
     "primary_report_identifier",
     "accession_number",
+)
+
+# Report-body columns: the largest, and neither the grid nor charts use them, so
+# they're stripped from /rows and chart rows (and so from cached entries); the SPA
+# fetches report text per row via /reports/read.
+REPORT_BODY_COLUMNS: frozenset[str] = frozenset(
+    {
+        "report_text",
+        "report_section_findings",
+        "report_section_impression",
+        "report_section_addendum",
+        "report_section_technician_note",
+    }
 )
 
 # Tables /reports/read may target; renders default to reports_curated, epic
@@ -89,12 +137,17 @@ class CreateSearchRequest(BaseModel):
 class CreateFromFileResponse(BaseModel):
     id: str
     id_column: str
+    id_header: str | None = None
     column_inferred: bool
+    notes: list[str] = []
     count: int | None
     columns: list[str]
     sample: list[dict[str, Any]]
     unmatched: list[str]
     unmatched_count: int
+    id_count: int | None = None
+    # IDs found in reports_latest, whatever custom SQL's filters then keep.
+    matched_id_count: int | None = None
     view_url: str
 
 
@@ -116,7 +169,9 @@ class QueryFromFileResponse(BaseModel):
     columns: list[str]
     rows: list[dict[str, Any]]
     id_column: str
+    id_header: str | None = None
     column_inferred: bool
+    notes: list[str] = []
 
 
 MAX_READ_REPORTS_IDS = 100
@@ -226,6 +281,11 @@ class PlotResponse(BaseModel):
     id: str
     view_url: str
     columns: list[str]
+    # Set only for a chart of an uploaded CSV cohort.
+    id_column: str | None = None
+    id_header: str | None = None
+    column_inferred: bool = False
+    notes: list[str] = []
 
 
 class PlotMeta(BaseModel):
@@ -255,9 +315,11 @@ class ActionInvokeRequest(BaseModel):
 class ActionInvokeResponse(BaseModel):
     """The result URL a backend-call action's own endpoint_url returned,
     ready for the same open/copy-fallback handling as an open-url
-    action."""
+    action, and how many of the submitted visible_report_ids weren't in the
+    resolved cohort and so weren't forwarded."""
 
     url: str
+    dropped_report_count: int = 0
 
 
 class PlotDetail(BaseModel):
