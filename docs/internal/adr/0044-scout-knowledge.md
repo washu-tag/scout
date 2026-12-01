@@ -22,8 +22,7 @@ All of these clients (OWUI, Claude Code, and Codex) now read the same skill form
 scout-knowledge/
   core.md                tables, columns and query rules, the same in every client
   skills/                skills for every client
-    scout-liver-lirads/SKILL.md
-    scout-longitudinal-queries/SKILL.md
+    scout-report-search/SKILL.md, references/liver.md, references/longitudinal.md
   owui/
     owui.md              Open WebUI: who the assistant is, its tools, how it replies
     skills/              Open WebUI only, e.g. scout-charting
@@ -32,7 +31,7 @@ scout-knowledge/
     skills/              notebooks only
 ```
 
-`core.md` is always loaded into Open WebUI, Claude Code and Codex, after the client's own file, so it holds nothing client-specific. Topic knowledge goes in a skill, one skill per topic, named `scout-<topic>`. A skill that only makes sense in one client, such as charting with an Open WebUI tool, goes in that client's `skills/`. The model loads a skill when the question matches its description.
+`core.md` is always loaded into Open WebUI, Claude Code and Codex, after the client's own file, so it holds nothing client-specific. Skills are methods, such as searching reports or charting. Knowledge about a clinical domain goes in one of a skill's references (`references/liver.md`), which the model reads only when a question needs it, so the list of skills stays short while domains grow. A skill that only makes sense in one client, such as charting with an Open WebUI tool, goes in that client's `skills/`. The model loads a skill when the question matches its description.
 
 The directory sits at the top of the repo, `scout-knowledge/`, not inside any chart, as it is now shared by multiple services.
 
@@ -68,7 +67,7 @@ A site points one inventory setting, `scout_knowledge_dir`, at its own copy. The
 
 ## Alternatives considered
 
-**One `scout` skill with every topic as a reference file.** Tested on the same question. The answers were comparable, but it took an extra read per question and about 25% more input tokens.
+**One skill per clinical topic.** Each topic loads in one step, but the list of skills grows with every domain a site adds, and a site has to name and describe each one well enough to be found. Methods as skills with domains as references keeps the list short; a domain question costs one extra read.
 
 **Open WebUI knowledge collections.** Native function calling bypasses the RAG injection that would load them.
 

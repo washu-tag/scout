@@ -1,15 +1,10 @@
----
-name: scout-longitudinal-queries
-description: How to answer questions that compare a patient's exams over time, such as A then B, B within N days or months of A, progression from one category to another, or follow-up imaging after a finding. Use when the answer depends on two or more reports for the same patient.
----
-
 # Longitudinal queries
 
 A question is longitudinal when its answer depends on two or more reports for the same patient, related by time. If you could answer it one report at a time, it isn't.
 
 1. **Link reports by patient.** Use an epic view and join on `scout_patient_id`. Say that epic views leave out reports with conflicting patient identifiers.
 2. **One row per exam.** In one CTE, compute the exam date (`COALESCE(requested_dt, observation_dt, message_dt)`) and the text to search (the core text-search rule), keeping the identifiers and dates every report list returns.
-3. **One flag per event.** For each event (A, B, ...), add a boolean column. Find each event in its own report, with the topic's patterns and drop rules (load the topic skill, e.g. `scout-liver-lirads`).
+3. **One flag per event.** For each event (A, B, ...), add a boolean column. Find each event in its own report: with the matching clinical domain reference's patterns and drop rules when the event is in report text, or with exam or diagnosis code columns when it isn't.
 4. **Pair the exams.** Self-join on `scout_patient_id` with the order and window: `b.exam_dt > a.exam_dt AND b.exam_dt <= a.exam_dt + INTERVAL '6' MONTH`. State whether the window is inclusive.
 5. **Return both exams.** For a list, return the A and B reports together, `ORDER BY scout_patient_id`, then exam date, not only the later one. End on the epic view itself, not a CTE: pick the reports with `primary_report_identifier IN (...)` and repeat the event patterns on the section columns, so the chat's report viewer can show each row's match. For a count, `COUNT(DISTINCT scout_patient_id)` over the pairs.
 6. **Keep it fast.** Epic view queries over many years are slow. Filter on `year` (the window can cross a year boundary, so include the year before), and keep only candidate reports in the first CTE with a cheap `regexp_like` before any sentence removal.

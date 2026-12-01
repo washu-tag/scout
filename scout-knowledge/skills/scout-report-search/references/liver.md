@@ -1,9 +1,4 @@
----
-name: scout-liver-lirads
-description: How to find liver LI-RADS cohorts in radiology reports. Use for questions about LI-RADS, LR-1 to LR-5, LR-M, LR-TIV, LR-TR, US-1/US-2/US-3, HCC or hepatocellular carcinoma, liver cancer surveillance, or liver observations in imaging reports.
----
-
-# Finding LI-RADS cohorts
+# Liver: LI-RADS, HCC and liver surveillance
 
 1. **Decide what you are counting.** Reports, patients, and observations (lesions) are different numbers. SQL can count reports or patients, not lesions, since one report can describe several observations. If the user says "lesions", count reports or patients and say which or ask the user.
 
@@ -22,7 +17,8 @@ description: How to find liver LI-RADS cohorts in radiology reports. Use for que
 5. **Match the category with every spelling.** Never use loose patterns like `LR.{0,20}5`, which match unrelated text. In SQL string literals, write one backslash.
    - LR-5: `(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?5\b(?!\.\d)`. That covers `LR-5`, `LR 5`, `LR5`, `LR- 5`, `LI-RADS 5`, `LIRADS-5`, `LI-RADS: 5` and `LI-RADS category: LR-5`. The `(?!\.\d)` skips measurements labelled LR (left-right), like `LR 5.2 cm`.
    - LR-4 or LR-5: the same with `[45]` in place of `5`.
-   - LR-M: `(?i)\bLR[-\s]{0,2}M\b`. LR-TIV: `(?i)\bLR[-\s]{0,2}TIV\b`. US-3: `(?i)\bUS-?3\b`.
+   - LR-M: `(?i)\bLR[-\s]{0,2}M\b`. LR-TIV: `(?i)\bLR[-\s]{0,2}TIV\b`.
+   - US categories: `(?i)\bUS-?[123]\b(?!\s+(?:Negative|Subthreshold|Positive):)` (`3` in place of `[123]` for US-3 only). The lookahead skips the legend's own lines (`US-1 Negative:`, `US-2 Subthreshold:`, `US-3 Positive:`). Keep it even after cutting the legend: the report viewer highlights by rerunning your pattern on the full report.
    - Treatment response, also written `LR TR`, `LRTR`, `LI-RADS-TR`, `LR-Viable`, `LR-Nonviable`, `LR-Equivocal`: `(?i)\bLR[-\s]{0,2}TR\b|\bLI-?RADS[-\s]TR\b|\bLR[-\s]{0,2}(viable|nonviable|equivocal)`.
 
 6. **Drop mentions that are not this exam's category.** Remove whole sentences about treated observations and negations, then match what's left. Sentences end at periods only, since report text has hard line breaks mid-sentence. The cues: treatment (`treated`, `TACE`, `TARE`, ablation, radioembolization, `status post`, `s/p`), `pretreatment`, `previously`, treatment response, and `no ... LR` ("No LR-4 or LR-5 observation"). Only add a cue if your sample shows a wrong match.
@@ -31,7 +27,7 @@ description: How to find liver LI-RADS cohorts in radiology reports. Use for que
 
 8. **Don't use diagnosis codes as a stand-in.** C22.0 is liver cancer, including treated and known HCC. It is not LR-5. Only use diagnosis codes when the user asks for HCC diagnoses.
 
-For "then", "within N days", or other questions that compare exams over time, also load `scout-longitudinal-queries`.
+For "then", "within N days", or other questions that compare exams over time, also read `references/longitudinal.md`.
 
 ## Example: current-exam LR-5 since 2025
 

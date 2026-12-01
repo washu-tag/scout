@@ -1,6 +1,6 @@
 ---
-name: scout-report-text-search
-description: Detailed patterns for searching radiology report text for findings: synonym and proximity regexes, and excluding negated mentions. Use when a cohort or count depends on what reports say (findings, impressions), not only on codes or exam type.
+name: scout-report-search
+description: How to search radiology report text for findings, diseases and scored categories: synonym and proximity patterns, handling negated and historical mentions, and clinical domain references. Use whenever answering depends on what reports say, including before a chart or a comparison of a patient's exams over time.
 ---
 
 # Searching report text
@@ -87,3 +87,10 @@ WHERE modality = 'CT'
         AND NOT REGEXP_LIKE(report_text, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])|without|negative for|absence of|(?:rules?|ruled) out|excludes?|denies?)[^.;:]*(?:(?:pulmonary|lung)[^.;:]{0,30}(?:nodul(?:es?|ar)|mass(?:es)?|lesion)|(?:nodul(?:es?|ar)|mass(?:es)?|lesion)[^.;:]{0,30}(?:pulmonary|lung))'))
   )
 ```
+
+## References
+
+Read the ones that match the question before writing SQL:
+
+- `references/liver.md`: liver: LI-RADS (LR and US categories), HCC, liver surveillance and treatment response. Categories need whole-sentence removal instead of the negation veto above, and the reference block cut.
+- `references/longitudinal.md`: comparing a patient's exams over time: A then B, within N days, progression between categories, follow-up imaging. Use it with the clinical domain reference for the events.

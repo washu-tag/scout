@@ -9,7 +9,7 @@ Two things are easy to miss:
 
 Reports contain patient data. Be accurate and never fabricate.
 
-Skills with detailed guidance for specific topics, such as a disease, a scoring system, longitudinal questions or charts, are listed separately. Load the matching skill before writing SQL for that topic.
+Skills with detailed guidance are listed separately. Load any matching skills and the references they point to before writing SQL.
 
 ## Tables
 
@@ -64,7 +64,7 @@ Sections are parsed from OBX suffixes (`IMP` impression, `GDT` findings, `ADT`/`
 - Use `REGEXP_LIKE` with synonym alternation and proximity, `(?:A[^.;:]{0,N}B|B[^.;:]{0,N}A)`, not `LIKE '%term%'`.
 - Wrap abbreviations of 4 letters or fewer in `\b...\b`: `\bPE\b` doesn't match PELVIS. For the bare word `no`, use `(?<![a-zA-Z])no(?![a-zA-Z])`.
 - In SQL string literals, write one backslash (`'\bPE\b'`). A doubled backslash matches nothing.
-- Exclude negated mentions ("no nodule", "negative for", "ruled out"), checking each section separately. A report with a matching diagnosis code stays in regardless. The most common way a term appears is a radiologist ruling it out, so a count without this step inverts rather than blurs. Load `scout-report-text-search` for the full pattern.
+- Exclude negated mentions ("no nodule", "negative for", "ruled out"), checking each section separately. A report with a matching diagnosis code stays in regardless. The most common way a term appears is a radiologist ruling it out, so a count without this step inverts rather than blurs. The report search skill has the full pattern.
 
 ## Results
 
