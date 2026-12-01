@@ -71,7 +71,9 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
 
 ## Site prerequisites (Layer 0)
 A site provides these runtime dependencies before reconciling the artifact: cert-manager with the
-`scout-internal-ca` ClusterIssuer, External Secrets Operator + a `ClusterSecretStore`
+`scout-internal-ca` ClusterIssuer, trust-manager with the `scout-internal-ca` Bundle that
+publishes the CA's certificate to every namespace (ADR 0046; Ansible's `cert_manager` role and
+`scout_common` `cluster_issuer_setup` tasks install both), External Secrets Operator + a `ClusterSecretStore`
 (cloud), and on aws the `alb` IngressClass/IngressClassParams plus the IRSA roles in
 `required-secrets.md`. A site that seeds secrets from a Kustomization the artifact
 `dependsOn` must pre-create the scout namespaces; the artifact's copies carry
