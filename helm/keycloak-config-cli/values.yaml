@@ -85,6 +85,11 @@ albOidcHosts: ''
 # Subdomain oauth2-proxy is served on; the realm registers its callback and
 # sign-out URIs against it.
 oauth2ProxySubdomain: auth
+# Comma-separated usernames no person may take: the principal names Trino's
+# policy trusts (trino_view_owner_principals and the impersonating service
+# principals). A site that adds a view owner adds it here too.
+reservedUsernames: 'trino,superset_svc,report_viewer_svc'
+
 # Realm SMTP (dev default is mailhog; a real site overrides host + from).
 smtp:
   host: mailhog-service.mailhog

@@ -28,7 +28,7 @@
 #   exit:   0 if all pass, non-zero if any scenario fails (all scenarios run;
 #           failures are aggregated, not fail-fast)
 #
-# Test scenarios (12):
+# Test scenarios (14):
 #   1. enabled=true, allowed_facilities=["ABCHOSP1"], allowed_modalities=["*"]
 #      -> COUNT(*) FROM test_reports = 3   (only ABCHOSP1 rows)
 #   2. allowed_facilities=["*"]
@@ -57,6 +57,10 @@
 #      -> COUNT(*) FROM test_reports = 3   (same shape as scenario 1
 #         but proves the report_viewer_svc client has the right
 #         Keycloak scopes and OPA impersonation grant)
+#   11. a service account whose client is named `trino`
+#      -> denied: Trino sees `service-account-trino`, not the view owner
+#   12. a person registering a reserved username
+#      -> Keycloak refuses `service-account-*` and `trino`
 
 set -euo pipefail
 
@@ -343,15 +347,18 @@ trino_query_via_report_viewer_svc() {
 
 # Variant that expects an access denial. Returns 0 only if Trino refused the
 # query with one; success or any other failure (no token, a transient error)
-# returns 1 and leaves what it saw in GOT.
+# returns 1 and leaves what it saw in GOT. An empty user sends no
+# X-Trino-User, and a third argument replaces superset_svc's token.
 trino_query_expect_deny() {
-    local sql=$1 user=$2
-    local token raw http_code response next
-    token=$(get_svc_token)
+    local sql=$1 user=$2 token=${3:-}
+    local raw http_code response next
+    local as_user=()
+    [[ -n "$token" ]] || token=$(get_svc_token)
+    [[ -z "$user" ]] || as_user=(-H "X-Trino-User: $user")
 
     raw=$(curl -sS "${CURL_CA_OPTS[@]}" -X POST "$TRINO_URL/v1/statement" \
         -H "Authorization: Bearer $token" \
-        -H "X-Trino-User: $user" \
+        "${as_user[@]}" \
         -H "X-Trino-Catalog: delta" \
         -H "X-Trino-Schema: default" \
         --data-binary "$sql" -w "\n%{http_code}")
@@ -374,7 +381,7 @@ trino_query_expect_deny() {
         fi
         raw=$(curl -sS "${CURL_CA_OPTS[@]}" "$next" \
             -H "Authorization: Bearer $token" \
-            -H "X-Trino-User: $user" -w "\n%{http_code}")
+            "${as_user[@]}" -w "\n%{http_code}")
     done
 }
 
@@ -565,6 +572,54 @@ if eventually count_is 3 trino_query_via_report_viewer_svc; then
 else
     fail "report_viewer_svc+impersonation expected 3 rows, got $GOT"
 fi
+
+# --- Scenario 11: a service account named after a trusted principal ---------
+# Trino strips `service-account-` only from the impersonating principals (ADR
+# 0045), so a client named `trino` queries as `service-account-trino` and gets
+# none of the view owner's exemptions. No X-Trino-User: the token's own
+# identity is what is under test.
+log "scenario 11: a client named trino is not the view owner"
+SQUAT_SECRET=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
+status=$(curl -sS -o /dev/null -w "%{http_code}" -X POST \
+    "$KC_URL/admin/realms/$KC_REALM/clients" \
+    -H "Authorization: Bearer $(get_admin_token)" \
+    -H "Content-Type: application/json" \
+    -d "{\"clientId\":\"trino\",\"enabled\":true,\"publicClient\":false,\"standardFlowEnabled\":false,\"serviceAccountsEnabled\":true,\"fullScopeAllowed\":false,\"secret\":\"$SQUAT_SECRET\",\"defaultClientScopes\":[\"profile\",\"basic\",\"trino-audience\"]}")
+if [[ "$status" != "201" ]]; then
+    fail "could not create the squatting client (HTTP $status)"
+else
+    squat_token=$(_get_svc_token trino "$SQUAT_SECRET")
+    if trino_query_expect_deny "SELECT 1" "" "$squat_token"; then
+        ok "a service account named trino is denied"
+    else
+        fail "a service account named trino was not denied, got: $GOT"
+    fi
+    squat_id=$(curl -fsS "$KC_URL/admin/realms/$KC_REALM/clients?clientId=trino" \
+        -H "Authorization: Bearer $(get_admin_token)" | jq -r '.[0].id')
+    curl -fsS -o /dev/null -X DELETE "$KC_URL/admin/realms/$KC_REALM/clients/$squat_id" \
+        -H "Authorization: Bearer $(get_admin_token)" || true
+fi
+
+# --- Scenario 12: reserved usernames ----------------------------------------
+log "scenario 12: a person cannot take a service account's or trino's username"
+for reserved in service-account-authz-ci trino; do
+    status=$(curl -sS -o /dev/null -w "%{http_code}" -X POST \
+        "$KC_URL/admin/realms/$KC_REALM/users" \
+        -H "Authorization: Bearer $(get_admin_token)" \
+        -H "Content-Type: application/json" \
+        -d "{\"username\":\"$reserved\",\"enabled\":true}")
+    if [[ "$status" == "400" ]]; then
+        ok "username $reserved refused"
+    else
+        fail "username $reserved: expected 400, got $status"
+        if [[ "$status" == "201" ]]; then
+            stray=$(curl -fsS "$KC_URL/admin/realms/$KC_REALM/users?username=$reserved&exact=true" \
+                -H "Authorization: Bearer $(get_admin_token)" | jq -r '.[0].id')
+            curl -fsS -o /dev/null -X DELETE "$KC_URL/admin/realms/$KC_REALM/users/$stray" \
+                -H "Authorization: Bearer $(get_admin_token)" || true
+        fi
+    fi
+done
 
 # ---------------------------------------------------------------------------
 # Cleanup

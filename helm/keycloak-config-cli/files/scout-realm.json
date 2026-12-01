@@ -1065,6 +1065,14 @@
         them admin-visible regardless of the realm's unmanagedAttributePolicy.
         ScoutTermsRequiredAction writes to them via UserModel.setSingleAttribute,
         which bypasses user-profile permissions and goes direct to JpaUserProvider. */}}
+    {{- /* A person may not take a service account's name, or a principal name
+        Trino trusts (ADR 0045): Trino's identity is the username, so a
+        collision is an impersonation. Keycloak creates service-account users
+        without this validation. */}}
+    {{- $reserved := list }}
+    {{- range splitList "," (.Values.reservedUsernames | default "") }}{{- if trim . }}{{- $reserved = append $reserved (trim . | regexQuoteMeta) }}{{- end }}{{- end }}
+    {{- $usernamePattern := "(?i)^(?!service-account-)" }}
+    {{- if $reserved }}{{- $usernamePattern = printf "%s(?!(?:%s)$)" $usernamePattern (join "|" $reserved) }}{{- end }}
     "userProfile": {
       "attributes": [
         {
@@ -1073,7 +1081,11 @@
           "validations": {
             "length": {"min": 3, "max": 255},
             "username-prohibited-characters": {},
-            "up-username-not-idn-homograph": {}
+            "up-username-not-idn-homograph": {},
+            "pattern": {
+              "pattern": {{ printf "%s.*$" $usernamePattern | toJson }},
+              "error-message": "This username is reserved for Scout's services."
+            }
           },
           "permissions": {
             "view": ["admin", "user"],
