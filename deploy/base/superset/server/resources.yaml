@@ -13,8 +13,9 @@
 # Other fixed-name refs (seeded by CI/site, never in git): superuser-secret (CNPG
 # basic-auth, used by DB Job); superset-valkey-auth (REDIS_PASSWORD,
 # VALKEY_CACHE_PASSWORD; dashboards Job);
-# trino-tls (cert-manager CA for user-facing Trino TLS, verified by DB_CONNECTION_MUTATOR);
 # scout-logo ConfigMap (binary logo/favicon branding).
+# The scout-internal-ca ConfigMap (Layer 0, ADR 0046) holds the CA that
+# DB_CONNECTION_MUTATOR verifies Trino with.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository
 metadata:
@@ -382,11 +383,11 @@ spec:
       - name: head-extra
         configMap:
           name: superset-head-extra
-      # CA from the trino-tls Secret; DB_CONNECTION_MUTATOR passes /etc/trino-ca/ca.crt
-      # as http_session.verify to trust Trino's self-signed cert.
+      # Scout's internal CA (ADR 0046). DB_CONNECTION_MUTATOR verifies Trino
+      # against /etc/trino-ca/ca.crt.
       - name: trino-ca
-        secret:
-          secretName: trino-tls
+        configMap:
+          name: scout-internal-ca
           items:
             - key: ca.crt
               path: ca.crt

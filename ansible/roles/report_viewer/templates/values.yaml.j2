@@ -52,17 +52,9 @@ databaseUrl: "postgresql://{{ report_viewer_db_user }}:{{ report_viewer_db_passw
 
 trinoAuthClientSecret: "{{ report_viewer_trino_auth_client_secret }}"
 
-{% if report_viewer_trino_ca_cert | length > 0 %}
-trinoCaCert: |
-{{ report_viewer_trino_ca_cert | indent(2, true) }}
-{% endif %}
-
-# Trino is HTTPS-only (ADR 0022); mount the cert-manager-managed
-# trino-tls Secret directly. Same pattern as superset and jupyter.
-# Same namespace as Trino (scout-analytics), so kubelet picks up CA
-# rotations on the next pod start without any Ansible loop.
-trustedCaSecret:
-  name: trino-tls
+# Scout's internal CA, which signs Trino's certificate (ADR 0046).
+trustedCaConfigMap:
+  name: scout-internal-ca
   key: ca.crt
 
 networkPolicy:

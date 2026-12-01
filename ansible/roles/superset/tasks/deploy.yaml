@@ -207,9 +207,6 @@
         namespace: '{{ trino_namespace }}'
         port: '{{ trino_https_port }}'
         scheme: https
+        caConfigMap: scout-internal-ca
       bundles:
         enabled: '{{ scout_dashboard_bundles }}'
-      supersetRelease:
-        # cert-manager-issued Trino TLS bundle. The import Job mounts this
-        # to verify Trino's self-signed cert during dataset validation.
-        trinoCaSecret: trino-tls

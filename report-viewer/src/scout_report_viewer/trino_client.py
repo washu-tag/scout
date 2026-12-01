@@ -149,7 +149,6 @@ class _SvcTokenCache:
                 "client_secret": settings.trino_auth_client_secret,
             },
             timeout=15.0,
-            verify=settings.trino_ca_cert or True,
         )
         resp.raise_for_status()
         payload = resp.json()
@@ -197,7 +196,6 @@ def _new_conn(user: str | None) -> Any:
         user=user or settings.trino_auth_client_id,
         catalog=settings.trino_catalog,
         schema=settings.trino_schema,
-        verify=settings.trino_ca_cert or True,
         auth=JWTAuthentication(token),
     )
 
