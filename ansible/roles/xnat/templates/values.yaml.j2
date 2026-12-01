@@ -29,8 +29,6 @@ podSecurityContext:
   fsGroupChangePolicy: OnRootMismatch
 
 # Single-node dev posture; revisit before HA.
-redis:
-  enabled: false
 activemq:
   broker:
     enabled: false
@@ -39,22 +37,16 @@ activemq:
 mail:
   enabled: false
 
-# CNPG-managed Postgres, matching the rest of Scout.
+{# The database is the role's own cluster (tasks/postgres.yaml). With no
+   cnpg.external host set, the chart connects to <release>-postgres-rw, that
+   cluster's read-write Service. #}
 cnpg:
   cluster:
-    enabled: true
-    instances: 1
-    storage:
-      size: {{ xnat_postgres_storage_size }}
-{% if xnat_storage_class %}
-      storageClass: {{ xnat_storage_class }}
-{% endif %}
+    enabled: false
     credentials:
-      database: {{ xnat_postgres_db }}
-      username: {{ xnat_postgres_user }}
-      # to_json keeps an operator-chosen password a string (YAML 1.1 would
-      # coerce e.g. 'no'/'0x1A') and escapes any syntax characters.
-      password: {{ xnat_postgres_password | to_json }}
+      database: {{ xnat_postgres_db | to_json }}
+      username: {{ xnat_postgres_user | to_json }}
+      externalSecret: xnat-postgres-credentials
 
 ingress:
   enabled: true
@@ -75,6 +67,19 @@ ingress:
       paths:
         - path: /
           pathType: Prefix
+
+{# Chart 4.1.0 adds a Service port per receiver, named "<ae_title>-dicom", so
+   receivers sharing a port collide. Until the chart dedupes them itself, pass one
+   entry per port, named by its number. "recievers" is the chart's spelling. #}
+{% set _scp_ports = {} %}
+{% for r in xnat_dicom_scp_receivers if r.enabled | default(true) | bool %}
+{%   set p = _scp_ports.setdefault(r.port | int, {'ae_title': r.port | string, 'port': r.port | int}) %}
+{%   for k in ['nodePort', 'loadBalancerIP'] if r[k] is defined %}{% set _ = p.setdefault(k, r[k]) %}{% endfor %}
+{% endfor %}
+dicom_scp:
+  serviceType: {{ xnat_dicom_scp_service_type }}
+  annotations: {{ xnat_dicom_scp_annotations | to_json }}
+  recievers: {{ _scp_ports.values() | list | to_json }}
 
 volumes:
 {% for vol, size in xnat_volume_sizes.items() %}

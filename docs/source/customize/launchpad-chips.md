@@ -72,6 +72,7 @@ which needs `apiVersion: launchpad.scout.xnat.org/v1alpha2`.
 | `badge`          | no       | —         | `{text, tone}`: a short status beside the title, such as "Draft". `text` max 24 characters; `tone` as above, default `slate`.                   |
 | `newTab`         | no       | `true`    | Open a `url` destination in a new tab. Other destinations open inside the launchpad — see [links](#links).                                       |
 | `sandbox`        | no       | `false`   | Open the framed app in a sandbox that can't open popups or navigate the launchpad window. For apps that render untrusted content, such as chat. |
+| `crossOriginClipboard` | no | `false` | Let the framed app use the clipboard and fullscreen on any Scout subdomain its frame moves to, not only its own. For apps that redirect to per-user subdomains, such as JupyterHub. |
 | `group`          | no       | `more`    | Which section the chip renders in.                                                                                                               |
 | `weight`         | no       | `100`     | Lower renders first; ties break by title, then id.                                                                                               |
 | `audience`       | no       | `user`    | `user` (any authenticated user) or `admin`. This is display filtering only — your service must still enforce its own access.                     |
@@ -142,20 +143,22 @@ launchpad to frame it. On-prem, the `security-headers` middleware from
 launchpad page and renders with the rail. A `url` destination opens on its own,
 following `newTab`.
 
-A page-style service (forms, lists, reports, as opposed to a full-screen tool) lines up
-with the launchpad's own pages if it uses the same page gutter, measured on its own
-width: 16px, 24px from 768px wide, and 32px from 1024px, around content at most 80rem
-wide, 88rem from 1536px, with 2rem above the page's first line. Inside the launchpad
+Start every page of your service with the [app bar](launchpad-app-bar.md), laid out by
+the page's own width rather than the window's. Inside the launchpad
 the frame is the window less the rail, and the launchpad's pages switch at the same
-frame widths. A service doesn't need to know whether it is framed to get this right.
+frame widths. Below 640px the rail folds into a menu button above the frame, which
+then takes the window's full width. A service doesn't need to know whether it is
+framed to get this right.
 
 Links into your service that arrive from outside Scout, such as a bookmark or a link
 someone shared, open inside the launchpad at the same page, and so does a new tab or
 window that another Scout service opens. The edge sends top-level `GET` page loads
 from anywhere but your own host to
 `https://<launchpad host>/open/<service host>/<path>`, and the launchpad frames the
-chip on that host whose path matches best; a URL no chip owns goes to the launchpad's
-home page. Frame loads, form posts, fetch and XHR, and navigation within your own host
+chip on that host whose path matches best. A URL on a single-label Scout subdomain that no
+chip owns opens in a frame of its own, sandboxed like a chip with `sandbox: true`, with no
+rail entry; any other URL, and Keycloak's and the sign-in proxy's hosts, go to the
+launchpad's home page. Frame loads, form posts, fetch and XHR, and navigation within your own host
 reach your service directly. A new tab your service opens to its own host isn't
 redirected; to send it into the launchpad too, have a page that finds itself outside a
 frame (`window.parent === window`) go to `https://<launchpad host>/open/<its host><its
@@ -207,7 +210,9 @@ window.top.postMessage(
 ```
 
 The launchpad opens the page in the chip that owns it and answers the sender with
-`{ type: 'scout:opened', href }`. It accepts the request from any frame, nested ones
+`{ type: 'scout:opened', href }`. `href` can also be the launchpad's own address for a
+chip's page, `https://scout.example.edu/app/<chip id>/<path>`, so you can link to
+another service by its chip id without knowing its host. It accepts the request from any frame, nested ones
 included, whose origin is the launchpad's or a single-label subdomain of its host,
 except a chip with `sandbox: true`, and ignores pages no chip owns. Without an answer,
 open the page as you otherwise would. This also works from a page your service shows
@@ -218,15 +223,26 @@ new tab would inherit the sandbox, as long as that frame keeps your origin.
 
 Chips are grouped on the page into sections called Groups. A chip references a group id;
 if it references an undefined group the launchpad creates a new one with that id.
-But you can also explicitly define a group to control its header, position, and layout:
+
+The launchpad defines these sections itself, so any chip can join one by its id. The ids
+are stable: a site may rename the Imaging section, but its id stays `imaging`.
+
+| Group id  | Section       | Weight | For                                                      |
+| --------- | ------------- | ------ | -------------------------------------------------------- |
+| `core`    | Core Services | 10     | Scout's main tools                                       |
+| `imaging` | Imaging       | 15     | XNAT and other imaging services                          |
+| `admin`   | Admin Tools   | 30     | Administrators' tools; the section shows only to admins |
+| `more`    | More          | 40     | Chips that don't name a group                            |
+
+You can also define a group of your own to control its header, position, and layout:
 
 ```yaml
 groups:
-  - id: imaging
-    title: Imaging
-    description: Imaging platforms and data retrieval
-    icon: photograph
-    weight: 15 # Scout's own sections sit at 10 (core) and 30 (admin)
+  - id: research
+    title: Research
+    description: Study management and data requests
+    icon: beaker
+    weight: 25 # between Playbooks (20) and Admin Tools (30)
     layout: cards
 ```
 
@@ -237,15 +253,15 @@ groups:
 | `description` | no       | `""`                           | Section subtitle, max 200 characters.                                                               |
 | `icon`        | no       | `folder`                       | Small icon beside the heading.                                                                      |
 | `weight`      | no       | `100`                          | Section order on the page.                                                                          |
-| `layout`      | no       | `cards`                        | `cards` (large), `rows` (compact list with arrows), or `tiles` (compact grid).                      |
-| `maxColumns`  | no       | `cards` 3, `tiles` 2, `rows` 1 | Rendered columns = `min(visible chips, maxColumns)`.                                                |
+| `layout`      | no       | `cards`                        | `cards` (large), `carousel` (large cards in one row that scrolls sideways, with arrow buttons), `rows` (compact list with arrows), or `tiles` (compact grid). A launchpad from before `carousel` shows `cards` with a diagnostic. |
+| `maxColumns`  | no       | `cards` and `carousel` 3, `tiles` 2, `rows` 1 | Rendered columns = `min(visible chips, maxColumns)`; for `carousel`, the cards shown across before the row scrolls. |
 | `width`       | no       | `full`                         | Consecutive `half` groups pair side by side; an unpaired `half` renders full.                       |
 | `audience`    | no       | `user`                         | A group also hides automatically whenever it has no visible chips.                                  |
 | `railMenu`    | no       | —                              | Another group's id: the rail lists this group in that group's menu, under its own heading, rather than as its own entry. Ignored when that group isn't shown. |
-| `footerLink`  | no       | —                              | A link in the section heading: `{text, url}`, opened in a new tab, or `{text, link}` with a chip destination (see [links](#links)), so a Scout service opens inside the launchpad under the section's rail entry. A launchpad from before `link` drops a `{text, link}` footerLink with a diagnostic. |
+| `footerLink`  | no       | —                              | A link in the section heading, and beside the group's heading in a rail menu: `{text, url}`, opened in a new tab, or `{text, link}` with a chip destination (see [links](#links)), so a Scout service opens inside the launchpad under the section's rail entry. A launchpad from before `link` drops a `{text, link}` footerLink with a diagnostic. |
 
 Several documents may define the same group id (two services can both put chips in
-`imaging` and both ship the definition). The launchpad's own catalog wins a definition
+`research` and both ship the definition). The launchpad's own catalog wins a definition
 conflict, then the lowest `weight`, deterministically; chips from all sources land in
 the group regardless.
 
