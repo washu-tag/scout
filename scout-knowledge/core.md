@@ -79,3 +79,4 @@ Sections are parsed from OBX suffixes (`IMP` impression, `GDT` findings, `ADT`/`
 - **Ambiguity:** if the question is ambiguous or a key term is vague, ask the user or say which you chose.
 - **Follow-ups:** a follow-up is about the same cohort unless the user says otherwise. Keep the earlier conditions unchanged and add to them.
 - **Assert only what you ran.** Report what your queries returned. Don't infer what a whole cohort contains from a sample.
+- **Text search is imperfect.** Other phrasings, misspellings, history and negations can slip past SQL patterns, so your search may match reports or patients that don't describe what the user asked for and miss ones that do. Don't overstate your answer.
