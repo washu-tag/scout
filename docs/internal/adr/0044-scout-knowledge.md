@@ -22,8 +22,8 @@ All of these clients (OWUI, Claude Code, and Codex) now read the same skill form
 scout-knowledge/
   core.md                tables, columns and query rules, the same in every client
   skills/                skills for every client
-    scout-liver-lirads/SKILL.md, references/
-    scout-longitudinal-queries/SKILL.md, references/
+    scout-liver-lirads/SKILL.md
+    scout-longitudinal-queries/SKILL.md
   owui/
     owui.md              Open WebUI: who the assistant is, its tools, how it replies
     skills/              Open WebUI only, e.g. scout-charting
