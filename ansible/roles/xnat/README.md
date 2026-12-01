@@ -31,7 +31,9 @@ nothing XNAT is created — and the Keycloak realm omits the `xnat` client and t
 > The plugin checks each token's audience (`xnat`) and `xnat-access` role, and
 > refuses a token for a user with no XNAT account. Only the `scout-user` group
 > grants `xnat-access`, and it also grants the edge's `oauth2-proxy-user`, so a
-> bearer request meets at least the edge's bar.
+> bearer request meets at least the edge's bar. The same route also serves the public
+> `/.well-known/oauth-protected-resource` document, from which the Workstation learns
+> the realm and its client ID; the openid plugin publishes it from 2.0.0.
 
 ## How it deploys
 

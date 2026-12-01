@@ -3,6 +3,7 @@
 # with a bearer token, which oauth2-proxy doesn't accept. Those requests go
 # straight to XNAT, whose openid plugin checks the token's audience and the
 # xnat-access role. Browser requests carry no bearer token and keep the edge gate.
+# The tools find the realm and client in the public discovery document.
 - name: Apply the same-origin security headers in XNAT's namespace
   kubernetes.core.k8s:
     state: present
@@ -33,6 +34,16 @@
               Host(`xnat.{{ server_hostname }}`)
               && (PathPrefix(`/data/`) || PathPrefix(`/REST/`) || PathPrefix(`/xapi/`))
               && HeaderRegexp(`Authorization`, `(?i)^bearer\s`)
+            priority: 1000
+            middlewares:
+              - name: security-headers-sameorigin
+            services:
+              - name: '{{ xnat_helm_release_name }}'
+                port: 80
+          - kind: Rule
+            match: >-
+              Host(`xnat.{{ server_hostname }}`)
+              && Path(`/.well-known/oauth-protected-resource`)
             priority: 1000
             middlewares:
               - name: security-headers-sameorigin
