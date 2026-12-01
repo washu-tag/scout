@@ -925,16 +925,16 @@
           "offline_access"
         ]
       },
-      {{- /* XNAT Workstation and other desktop tools sign in through the user's
-          browser (authorization code + PKCE, RFC 8252 loopback redirect: Keycloak
-          accepts any port on the registered 127.0.0.1 URI) and call XNAT with the
-          access token. Public, so not a fragment: fragments always carry a secret.
-          fullScopeAllowed: false keeps the token's audience to xnat. */}}
+      {{- /* Desktop tools such as XNAT Workstation, and scripts, sign in through the
+          user's browser (authorization code + PKCE, RFC 8252 loopback redirect:
+          Keycloak accepts any port on the registered 127.0.0.1 URI) and call XNAT
+          with the access token. Public, so not a fragment: fragments always carry a
+          secret. fullScopeAllowed: false keeps the token's audience to xnat. */}}
       {
-        "name": "XNAT Workstation",
-        "description": "XNAT Workstation desktop app",
+        "name": "XNAT desktop tools and scripts",
+        "description": "Desktop tools and scripts that call XNAT's API",
         "enabled": true,
-        "clientId": "xnat-workstation",
+        "clientId": "xnat-tools",
         "publicClient": true,
         "fullScopeAllowed": false,
         "standardFlowEnabled": true,
