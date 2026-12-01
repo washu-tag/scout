@@ -8,8 +8,9 @@ HTTPS:
 | Ansible | `https://trino.{{ trino_namespace }}.svc:{{ trino_https_port }}` |
 | GitOps | `https://trino.${scout_analytics_namespace}.svc:${trino_https_port}` |
 
-Both are `https://trino.scout-analytics.svc:8443` unless the site changes them. Trino also
-has to admit your app's namespace; see [Apps that query Trino](install.md#apps-that-query-trino).
+Both are `https://trino.scout-analytics.svc:8443` unless the site changes them. Your pods
+also need Trino's client label, and the site has to offer Trino to apps; see
+[Apps that query Trino](install.md#apps-that-query-trino).
 
 ## Trust Trino's certificate
 
