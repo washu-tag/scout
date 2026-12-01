@@ -24,9 +24,10 @@ nothing XNAT is created — and the Keycloak realm omits the `xnat` client and t
 > working until they expire. ADR 0026 records the earlier posture, when the role
 > was not enforced.
 >
-> Requests to `/data/`, `/REST/` and `/xapi/` that carry an `Authorization: Bearer`
-> header skip oauth2-proxy, which doesn't accept bearer tokens, and go straight to
-> XNAT (the `xnat-bearer` IngressRoute). Desktop tools such as XNAT Workstation sign
+> Requests to `/data/`, `/REST/` and `/xapi/` whose `Authorization` headers are all
+> bearer tokens skip oauth2-proxy, which doesn't accept bearer tokens, and go straight
+> to XNAT with their cookies removed (the `xnat-bearer` IngressRoute), so XNAT
+> authenticates them by the token alone. Desktop tools such as XNAT Workstation sign
 > in through the realm's public `xnat-workstation` client and call XNAT this way.
 > The plugin checks each token's audience (`xnat`) and `xnat-access` role, and
 > refuses a token for a user with no XNAT account. Only the `scout-user` group

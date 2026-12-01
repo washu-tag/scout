@@ -172,6 +172,40 @@
     frame_location_namespace: '{{ xnat_namespace }}'
     frame_location_file: scout-frame-location.jar
 
+# The global security headers, except that XNAT's own UI and the launchpad may
+# frame its pages. The ingress and the bearer route both use it.
+- name: Apply the same-origin security headers middleware
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: traefik.io/v1alpha1
+      kind: Middleware
+      metadata:
+        name: security-headers-sameorigin
+        namespace: '{{ xnat_namespace }}'
+      spec:
+        headers:
+          stsSeconds: 31536000
+          stsIncludeSubdomains: true
+          frameDeny: false
+          customFrameOptionsValue: SAMEORIGIN
+          contentTypeNosniff: true
+          referrerPolicy: strict-origin-when-cross-origin
+          contentSecurityPolicy: >-
+            default-src 'self';
+            script-src 'self' 'unsafe-inline' 'unsafe-eval';
+            style-src 'self' 'unsafe-inline';
+            img-src 'self' data: blob:;
+            font-src 'self' data:;
+            connect-src 'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }};
+            form-action 'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }};
+            frame-ancestors {{ traefik_sameorigin_frame_ancestors }}
+          customResponseHeaders:
+            Permissions-Policy: 'camera=(), microphone=(), geolocation=(), payment=()'
+            Cross-Origin-Opener-Policy: 'same-origin'
+            X-Powered-By: ''
+            Server: ''
+
 # no_log: the rendered values contain xnat_postgres_password — a parse failure
 # (or -vvv) would otherwise print the whole document including the secret.
 - name: Parse Helm values
@@ -197,6 +231,14 @@
     helm_chart_create_namespace: false
     helm_chart_values: '{{ xnat_helm_chart_values }}'
     helm_chart_timeout: '{{ xnat_helm_timeout }}'
+
+- name: Remove the copy of the same-origin headers middleware the traefik role used to apply
+  kubernetes.core.k8s:
+    state: absent
+    api_version: traefik.io/v1alpha1
+    kind: Middleware
+    name: security-headers-sameorigin
+    namespace: '{{ traefik_namespace }}'
 
 # XNAT is session-based and Traefik load-balances across pod endpoints, so with
 # >1 replica the login/openid handshake bounces between pods (no shared session
