@@ -144,8 +144,16 @@ def build(values: dict, required: list) -> dict:
         if key in out:
             continue  # derived; don't let a stray input shadow it
         if key in values:
-            out[key] = str(values[key])
+            out[key] = _scalar(values[key])
     return out
+
+
+def _scalar(value) -> str:
+    """A value as the string a base substitutes. Booleans are lowercase, as YAML and
+    Ansible write them, so a JSON `true` matches a base's `-true` variant."""
+    if isinstance(value, bool):
+        return str(value).lower()
+    return str(value)
 
 
 def check(data: dict, required: list) -> tuple:
