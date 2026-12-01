@@ -3,7 +3,7 @@
   "displayName": "Scout",
   "description": "Set up your AI gateway key and keep your site's chat models current.",
   "publisher": "scout",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "engines": {
     "vscode": "^1.80.0"
   },
@@ -20,7 +20,7 @@
         "/opt/scout/vscode/instructions": true
       },
       "files.exclude": {
-        "**/..*": true,
+        "Scout/..*": true,
         "**/.ipynb_checkpoints": true,
         ".bash_history": true,
         ".bash_logout": true,
@@ -34,13 +34,11 @@
         ".jupyter": true,
         ".lesshst": true,
         ".local": true,
-        ".npm": true,
         ".profile": true,
         ".python_history": true,
         ".viminfo": true,
         ".vscode-oss-shared": true,
-        ".wget-hsts": true,
-        ".yarn": true
+        ".wget-hsts": true
       }
     },
     "commands": [
