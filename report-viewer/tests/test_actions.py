@@ -19,7 +19,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from scout_report_viewer import actions, kube
+from scout_report_viewer import actions, csv_upload, kube
 from scout_report_viewer.actions import (
     ActionDescriptor,
     is_safe_action_url,
@@ -490,9 +490,7 @@ def test_invoke_binds_rechecked_ids_and_never_writes_them_into_sql(
 def test_invoke_rechecks_in_batches(
     client, keypair, fake_trino, catalog_with_backend_call_action, monkeypatch
 ):
-    from scout_report_viewer.routes import searches
-
-    monkeypatch.setattr(searches, "_RECHECK_BATCH", 2)
+    monkeypatch.setattr(csv_upload, "MATCH_CHUNK", 2)
     headers = _bearer_headers(keypair[0])
     search_id = _create_search(client, headers, fake_trino)
     fake_trino(_ID_COLUMNS, [])

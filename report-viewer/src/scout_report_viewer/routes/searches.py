@@ -665,26 +665,17 @@ async def delete_search(
 
 
 # Every report version, so any id a search showed maps to a row.
-_RECHECK_TABLE = "reports_curated"
-# Bound ids end up in the query text, which Trino caps at 1,000,000 characters;
-# report ids are about 60 characters, so this stays near a third of that.
-_RECHECK_BATCH = 5000
-
-
 async def _readable_reports(user_sub: str, ids: list[str]) -> list[dict[str, Any]]:
     """The reports among `ids` that this user can read, looked up as them."""
-    table = f"{settings.trino_catalog}.{settings.trino_schema}.{_RECHECK_TABLE}"
+    table = f"{settings.trino_catalog}.{settings.trino_schema}.{ID_CHECK_TABLE}"
     found: list[dict[str, Any]] = []
-    for i in range(0, len(ids), _RECHECK_BATCH):
-        with metrics.time_trino("invoke_recheck_ids"):
-            # safe: the ids bind via ?; the table name is a constant
-            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-            _cols, rows = await trino_client.execute(
-                f"SELECT DISTINCT primary_report_identifier, accession_number "
-                f"FROM {table} WHERE contains(?, primary_report_identifier)",
-                user=user_sub,
-                params=[ids[i : i + _RECHECK_BATCH]],
-            )
+    async for rows in run_in_chunks(
+        f"SELECT DISTINCT primary_report_identifier, accession_number "
+        f"FROM {table} WHERE contains(?, primary_report_identifier)",
+        ids,
+        user_sub,
+        "invoke_recheck_ids",
+    ):
         found += [
             {
                 "primary_report_identifier": r["primary_report_identifier"],
