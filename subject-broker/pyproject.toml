@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scout_subject_broker"
+version = "0.0.dev0"
+description = "Scout subject broker - assigns XNAT subject labels that follow the lake's patient links"
+authors = [
+    {name = "Scout Team"},
+]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+]
+requires-python = ">= 3.14"
+dependencies = [
+    "fastapi<0.163",
+    "uvicorn[standard]",
+    "httpx2",
+    "psycopg[binary,pool]",
+    "pydantic>=2",
+    "pydantic-settings>=2",
+    "trino",
+    # trino pulls in requests -> certifi; older certifi trusts the compromised CA chain.
+    "certifi>=2026.10.19",
+    # trino imports tzlocal without declaring it.
+    "tzlocal",
+    "prometheus-client>=0.20",
+    "yoyo-migrations",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "ruff",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+scout_subject_broker = ["migrations/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
