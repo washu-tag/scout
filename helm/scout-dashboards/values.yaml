@@ -16,6 +16,10 @@ trino:
   namespace: scout-analytics
   port: 8080
   scheme: http
+  # A ConfigMap whose `ca.crt` the import Job mounts at /etc/trino-ca/, so
+  # DB_CONNECTION_MUTATOR can verify Trino's TLS during dataset validation.
+  # Leave empty for an http listener.
+  caConfigMap: ''
 
 # Names of secrets/configmaps already created by the apache/superset Helm
 # release. The import Job mounts these so it has the same DB/Redis/config as
@@ -24,10 +28,6 @@ supersetRelease:
   envSecret: superset-env # envFrom (DB connection, secret key)
   configSecret: superset-config # mounted at /app/pythonpath
   valkeyAuthSecret: superset-valkey-auth # REDIS_PASSWORD, VALKEY_CACHE_PASSWORD
-  # When set, the import Job mounts this Secret's `ca.crt` at /etc/trino-ca/
-  # so DB_CONNECTION_MUTATOR can verify Trino's self-signed TLS cert during
-  # dataset validation. Leave empty for non-AuthZ clusters.
-  trinoCaSecret: ''
 
 # Admin username dashboards are imported as. Must exist in Superset already
 # (created by the apache/superset chart's init Job).
