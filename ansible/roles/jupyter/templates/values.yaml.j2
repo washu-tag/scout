@@ -259,6 +259,9 @@ singleuser:
               chown -h $NB_USER:$NB_GID /home/$NB_USER/Scout
             fi
 
+            # VS Code chat only reads skill and instruction folders under home.
+            ln -sfn /opt/scout/vscode /home/$NB_USER/.scout-vscode
+
             starter=/opt/scout/user-starter
             if [ -f $starter/manifest ]; then
               while read -r key rel; do

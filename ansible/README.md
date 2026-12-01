@@ -671,7 +671,8 @@ managed `CLAUDE.md`, as Codex's `additional_developer_instructions`, which the r
 ahead of `jupyter_codex_requirements` in `requirements.toml`, and as a VS Code
 instructions file. The skills in `skills/` and `notebook/skills/` go under
 `/etc/claude-code/.claude/skills`, `/etc/codex/skills` and `/opt/scout/vscode/skills`,
-and the Scout VS Code extension points chat at `/opt/scout/vscode`.
+and VS Code chat reads `/opt/scout/vscode` through a `~/.scout-vscode` link, since it
+only accepts folders under home.
 
 On air-gapped clusters, add the gateway domain to `squid_extra_allowed_domains` and
 make sure `jupyter_egress_allow_cidr` covers the staging node. Notebook pods reach it
