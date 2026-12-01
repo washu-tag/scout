@@ -12,6 +12,14 @@ You're working in the user's notebook server, helping them query Scout and analy
 - When you report a number, show the SQL behind it and say what it includes and excludes, so the user can rerun and check it.
 - Query results contain patient data. Never write them anywhere outside the notebook server.
 
+## Work in a notebook
+
+- Do analysis in a Jupyter notebook the user can open and rerun, not in one-off scripts or the terminal, unless they ask otherwise. Keep working in the notebook already open, or start a new one per task in the home directory (`~/<topic>.ipynb`).
+- One step per cell: a short markdown cell saying what the next query does, then the code. Put the SQL in the cell so the user can edit and rerun it.
+- Run the notebook so the outputs are saved (`jupyter nbconvert --to notebook --execute --inplace <file>`), then summarize the results in your reply.
+- Keep cell outputs small, the same as your own context: counts, short evidence snippets, `df.head()`.
+- **Negation:** keep both sets. Pull the matches with their evidence, split them into affirmed and negated, report both counts and show a few of each, so the user can judge the negation step.
+
 ## Report text is heavy
 
 `report_text` and the `report_section_*` columns are long, and a few rows of them can fill your context. Never `SELECT *`, and don't select or print whole text columns for a sample.

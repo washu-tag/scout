@@ -22,4 +22,4 @@ description: How to find liver LI-RADS cohorts in radiology reports. Use for que
 
 7. **Don't use diagnosis codes as a stand-in.** C22.0 is liver cancer, including treated and known HCC. It is not LR-5. Only use diagnosis codes when the user asks for HCC diagnoses.
 
-For "then", "within N days", or other questions that compare exams over time, also load `scout-longitudinal-queries` if it is available.
+For "then", "within N days", or other questions that compare exams over time, also load `scout-longitudinal-queries`.
