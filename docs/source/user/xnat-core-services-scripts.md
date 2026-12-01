@@ -1,24 +1,29 @@
-# Calling XNAT from a Script
+# Scripting XNAT Core Services
 
-You can call XNAT's REST API from a script on your own computer, signed in as yourself. The script
-opens your browser to sign in to Scout, then calls XNAT with the access token it gets back. It uses
-your XNAT permissions: it can do whatever you can do in XNAT's web interface, and nothing more.
+XNAT Core Services holds Scout's imaging data; your site may show it on the launchpad under another
+name. You can call its REST API from a script on your own computer, signed in as yourself. The script
+opens your browser to sign in to Scout, then calls XNAT Core Services with the access token it gets
+back. It uses your permissions there: it can do whatever you can do in its web interface, and
+nothing more.
+
+This page covers imaging data only. For report data, query the data lake from a notebook with the
+`scout` package; see [Notebooks](quickstart.md#notebooks) in the quickstart.
 
 ## Before You Start
 
-- **You need access to XNAT.** If you can open XNAT from the launchpad, you have it.
-- **Open XNAT in your browser once first.** XNAT creates your account the first time you open it, and
-  turns scripts away until then.
+- **You need access to XNAT Core Services.** If you can open it from the launchpad, you have it.
+- **Open XNAT Core Services in your browser once first.** It creates your account the first time you
+  open it, and turns scripts away until then.
 - **Run the script on a computer with a web browser,** such as your laptop. Sign-in comes back to
   the computer the script runs on, so the script doesn't work in a Scout notebook.
 - **Python 3.10 or later, with `requests`** (`pip install requests`).
 
-XNAT's address is `xnat.` followed by your Scout address. If Scout is at `https://scout.example.edu`,
-XNAT is at `https://xnat.scout.example.edu`.
+Its address is `xnat.` followed by your Scout address: if Scout is at `https://scout.example.edu`,
+XNAT Core Services is at `https://xnat.scout.example.edu`.
 
 ## How Sign-In Works
 
-XNAT publishes where to sign in at `/.well-known/oauth-protected-resource`, for example
+XNAT Core Services publishes where to sign in at `/.well-known/oauth-protected-resource`, for example
 `https://xnat.scout.example.edu/.well-known/oauth-protected-resource`. The script reads that, opens
 your browser at Scout's sign-in page, and receives the result on a temporary address on your own
 computer (`http://127.0.0.1` with a free port). If you're already signed in to Scout in that browser,
@@ -26,7 +31,7 @@ this takes a moment and needs nothing from you.
 
 ## Example Script
 
-Save this as `xnat_session.py` and set `XNAT` to your site's XNAT address:
+Save this as `xnat_session.py` and set `XNAT` to your site's XNAT Core Services address:
 
 ```python
 """Sign in to XNAT through Scout in your browser, then call XNAT's REST API."""
@@ -186,9 +191,9 @@ may mean changing the library's default.
 
 ## Using the Session
 
-`sign_in` returns a [requests](https://requests.readthedocs.io/) session, so you call XNAT the way you
-would call any web API. Only XNAT's API paths work, those starting with `/data/`, `/REST/` or
-`/xapi/`; pages you open in the browser, such as `/app/...`, don't.
+`sign_in` returns a [requests](https://requests.readthedocs.io/) session, so you call XNAT Core
+Services the way you would call any web API. Only its API paths work, those starting with `/data/`,
+`/REST/` or `/xapi/`; pages you open in the browser, such as `/app/...`, don't.
 
 For example, to download one scan's DICOM files as a zip into the current folder:
 
@@ -207,7 +212,7 @@ with xnat.get(url, params={"format": "zip"}, stream=True) as response:
 
 Replace `XNAT_E00012` with the experiment's ID (not its label) and `"1"` with the scan's ID within
 that experiment. XNAT's [REST API Directory](https://wiki.xnat.org/xnat-api/xnat-rest-api-directory)
-lists the calls XNAT supports, including ones that list a project's experiments and an experiment's
+lists the calls it supports, including ones that list a project's experiments and an experiment's
 scans.
 
 ## Limits
@@ -216,7 +221,8 @@ scans.
   doing so until your Scout session ends: at most 8 hours after you signed in to Scout (not when the
   script started), or when you sign out of Scout. A token the script already holds keeps working for
   a few minutes after you sign out. Run the script again to sign in again.
-- **Your permissions.** The script sees and changes only what you can in XNAT's web interface.
-- **Don't send a browser User-Agent.** XNAT can turn away an API request whose User-Agent looks
-  like a web browser (status 500, `InvalidCsrfException`). The `requests` default is fine.
-- **Go easy on XNAT.** Everyone shares it. Download a few files at a time, not hundreds at once.
+- **Your permissions.** The script sees and changes only what you can in the XNAT Core Services web
+  interface.
+- **Don't send a browser User-Agent.** XNAT Core Services can turn away an API request whose
+  User-Agent looks like a web browser (status 500, `InvalidCsrfException`). The `requests` default
+  is fine.
