@@ -8,3 +8,24 @@ vulnerabilities:
       Keycloak release ships a fixed Guava yet. Keycloak does not
       Java-deserialize untrusted Guava collections. Remove when Keycloak
       bundles Guava >=33.7.2.
+  - id: CVE-2026-119373
+    purls:
+      - pkg:rpm/redhat/sqlite-libs@3.34.1-11.el9_8
+    expired_at: 2027-01-31
+    statement: &sqlite-statement >-
+      sqlite-libs in the upstream Keycloak image, present only as a dependency
+      of nss-softokn; no Keycloak 26.8.2 rebuild ships the fixed package yet.
+      Keycloak stores its data in PostgreSQL, and the image has no sqlite3
+      shell, so nothing processes untrusted FTS5 queries, session changesets
+      or databases. Remove when the Keycloak image ships sqlite-libs
+      >=3.34.1-12.el9_9.
+  - id: CVE-2026-119379
+    purls:
+      - pkg:rpm/redhat/sqlite-libs@3.34.1-11.el9_8
+    expired_at: 2027-01-31
+    statement: *sqlite-statement
+  - id: CVE-2026-119586
+    purls:
+      - pkg:rpm/redhat/sqlite-libs@3.34.1-11.el9_8
+    expired_at: 2027-01-31
+    statement: *sqlite-statement
