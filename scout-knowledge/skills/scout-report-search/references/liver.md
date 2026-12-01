@@ -21,7 +21,7 @@
    - US categories: `(?i)\bUS-?[123]\b(?!\s+(?:Negative|Subthreshold|Positive):)` (`3` in place of `[123]` for US-3 only). The lookahead skips the legend's own lines (`US-1 Negative:`, `US-2 Subthreshold:`, `US-3 Positive:`). Keep it even after cutting the legend: the report viewer highlights by rerunning your pattern on the full report.
    - Treatment response, also written `LR TR`, `LRTR`, `LI-RADS-TR`, `LR-Viable`, `LR-Nonviable`, `LR-Equivocal`: `(?i)\bLR[-\s]{0,2}TR\b|\bLI-?RADS[-\s]TR\b|\bLR[-\s]{0,2}(viable|nonviable|equivocal)`.
 
-6. **Drop mentions that are not this exam's category.** Remove whole sentences about treated observations and negations, then match what's left. Sentences end at periods only, since report text has hard line breaks mid-sentence. The cues: treatment (`treated`, `TACE`, `TARE`, ablation, radioembolization, `status post`, `s/p`), `pretreatment`, `previously`, treatment response, and `no ... LR` ("No LR-4 or LR-5 observation"). Only add a cue if your sample shows a wrong match.
+6. **Drop mentions that are not this exam's category.** Remove whole sentences about treated observations and negations, then match what's left. Sentences end at periods only, since report text has hard line breaks mid-sentence. The cues: treatment (`treated`, `TACE`, `TARE`, ablation, radioembolization, `status post`, `s/p`), `pretreatment`, `previously`, treatment response, and "no" before the category ("No LR-4 or LR-5 observation"). Allow at most four plain words between them, so "no threshold growth, LR-3" stays. Only add a cue if your sample shows a wrong match.
 
 7. **Sample once, then count.** Run one small query (`LIMIT 10`) that returns the evidence. If the matches look right, count and answer. Only fix the pattern and sample again if a match is clearly wrong; two samples is the most you need.
 
@@ -51,7 +51,7 @@ WITH s AS (
   SELECT primary_report_identifier
   FROM s
   WHERE regexp_like(regexp_replace(search_text,
-          '(?i)[^.]*(\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(viable|nonviable|equivocal)|\bno\b[^.]{0,20}LR)[^.]*',
+          '(?i)[^.]*(\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?:LR|LI-?RADS))[^.]*',
           ''), '(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?5\b(?!\.\d)')
 )
 SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi,
@@ -70,7 +70,7 @@ WHERE year >= 2025
 
 For evidence when sampling, add `regexp_extract(search_text, '(?is).{0,150}(<category pattern>).{0,150}')` to a `SELECT` over `s`.
 
-## Example: LR-3 to LR-4 or LR-5 within 6 months
+## Example: LR-3 to LR-4 or LR-5 within 6 months since 2024
 
 The steps are in `references/longitudinal.md`; here they are with this reference's patterns and drop cues. This finds patients with an LR-3 exam followed by an LR-4 or LR-5 exam. It can't tell whether it's the same observation, since a patient may have several, so call the results candidate progressions, not confirmed ones.
 
@@ -87,7 +87,7 @@ WITH exams AS (
                   ELSE concat_ws(chr(10), report_section_impression, report_section_findings, report_section_addendum)
              END,
              '(?is)\b(?:US\s+)?LI-?RADS\s+(?:v?20\d\d\s+)?REFERENCE\b.*', ''),
-           '(?i)[^.]*(\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(viable|nonviable|equivocal)|\bno\b[^.]{0,20}LR)[^.]*',
+           '(?i)[^.]*(\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?:LR|LI-?RADS))[^.]*',
            '') AS text_current
   FROM reports_latest_epic_view
   WHERE year >= 2024

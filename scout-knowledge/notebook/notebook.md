@@ -6,6 +6,7 @@ You're running in the user's JupyterHub server, in JupyterLab, VS Code or a term
 
 - `import scout; df = scout.query(sql)` returns a pandas DataFrame. It runs on Trino as the user, so their access rules apply, including which facilities they can see. Filter on `sending_facility` only when the user asks for certain facilities. For large results, `scout.connect()` returns a DB-API connection you can stream from.
 - Pass values as parameters: `scout.query("SELECT ... WHERE modality = :m", params={"m": "MR"})`. For a list, use `contains(:vals, col)`, not `IN`; list parameters aren't expanded into `IN`.
+- `scout.query` reads `:word` as a parameter even inside a string, so escape the colon in a regex group that starts with a letter: `(?\:US\s+)`, not `(?:US\s+)`.
 - `DESCRIBE reports_latest` lists every column.
 - `~/Scout` holds read-only sample notebooks: `Quickstart.ipynb` (`scout.query`, counts, text and code searches, patient lookups, CSV export) and `Advanced.ipynb` (longitudinal cohorts, streaming large results, calling the Scout LLM, extra packages). Reuse their patterns, and save copies under the home directory to edit them. Their `FACILITIES` filter is optional, since access is already enforced.
 - Try a query small first (`LIMIT 20`, a recent `year`) and check the rows before running the full count. A regex over report text across every year can take minutes.
