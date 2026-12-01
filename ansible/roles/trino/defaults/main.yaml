@@ -15,6 +15,10 @@ trino_helm_chart_name: trino
 # loading the trino role.
 trino_keystore_password: trinokeystorepass # protects the in-pod keystore; not a network secret
 
+# Offer Trino's HTTPS port to every Pluggable App pod labelled
+# trino.scout.xnat.org/client: 'true', in any namespace (ADR 0047).
+trino_offered_to_apps: false
+
 trino_keycloak_jwks_url: '{{ keycloak_internal_url }}/realms/{{ keycloak_realm_name }}/protocol/openid-connect/certs'
 trino_keycloak_required_audience: trino
 trino_opa_endpoint: 'http://opa-trino.{{ trino_namespace }}:8181'

@@ -282,11 +282,21 @@ def test_real_flux_patches_keep_auth_and_dependency_controls(prepared, tmp_path)
             if d["kind"] == kind and d["metadata"]["name"] == name
         )
 
-    trino = resource("trino-ro", "HelmRelease", "trino")["spec"]["values"]
+    trino_spec = resource("trino-ro", "HelmRelease", "trino")["spec"]
+    trino = trino_spec["values"]
     assert trino["server"]["workers"] == 1
     assert trino["server"]["config"]["authenticationType"] == "JWT"
     assert trino["server"]["config"]["https"]["enabled"] is True
-    assert trino["networkPolicy"]["enabled"] is True
+    network = [
+        v["name"]
+        for v in trino_spec["valuesFrom"]
+        if v["name"].startswith("trino-network-apps-")
+    ]
+    assert network == ["trino-network-apps-false"]
+    network_values = resource("trino-ro", "ConfigMap", network[0])["data"][
+        "values.yaml"
+    ]
+    assert yaml.safe_load(network_values)["networkPolicy"]["enabled"] is True
     assert "opa.policy.uri=" in trino["accessControl"]["properties"]
     for name in ("hive-metastore", "hive-metastore-readonly"):
         assert (

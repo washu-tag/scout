@@ -918,6 +918,8 @@ k3s_cluster:
     #---------------------------------------------------------------------------
     # Site-installed Helm charts, deployed after the rest of Scout - see
     # docs/source/customize/install.md and roles/pluggable_apps/README.md.
+    # Offer Trino's HTTPS port to app pods labelled trino.scout.xnat.org/client: 'true'.
+    # trino_offered_to_apps: true
     # pluggable_apps:
     #   - name: example-app
     #     namespace: scout-example

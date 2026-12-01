@@ -1,0 +1,70 @@
+# Trino's NetworkPolicy, picked by trino_offered_to_apps (default false). The chart
+# auto-allows Trino-pod-to-Trino-pod traffic, so port 8080 stays internal. 8443 (JWT
+# HTTPS) is open to the analytics namespace, and with true also to pods labelled
+# trino.scout.xnat.org/client: 'true' in any namespace (ADR 0047). 5556 (JMX) is open
+# to Prometheus.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: trino-network-apps-true
+  namespace: '${scout_analytics_namespace}'
+data:
+  values.yaml: |
+    networkPolicy:
+      enabled: true
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: '${scout_analytics_namespace}'
+          ports:
+            - port: 8443
+              protocol: TCP
+        - from:
+            - namespaceSelector: {}
+              podSelector:
+                matchLabels:
+                  trino.scout.xnat.org/client: 'true'
+          ports:
+            - port: 8443
+              protocol: TCP
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: '${prometheus_namespace}'
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: prometheus
+                  app.kubernetes.io/component: server
+          ports:
+            - port: 5556
+              protocol: TCP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: trino-network-apps-false
+  namespace: '${scout_analytics_namespace}'
+data:
+  values.yaml: |
+    networkPolicy:
+      enabled: true
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: '${scout_analytics_namespace}'
+          ports:
+            - port: 8443
+              protocol: TCP
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: '${prometheus_namespace}'
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: prometheus
+                  app.kubernetes.io/component: server
+          ports:
+            - port: 5556
+              protocol: TCP

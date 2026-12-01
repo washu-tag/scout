@@ -93,9 +93,12 @@ spec:
   # Storage/identity differs by deployment mode (ADR 0035): service_mode selects
   # the on-prem (MinIO creds + path-style) or aws (IRSA SA + S3) edge ConfigMap,
   # which supplies catalogs + envFrom (+ the aws ServiceAccount).
+  # The NetworkPolicy comes from network.yaml, picked by trino_offered_to_apps.
   valuesFrom:
     - kind: ConfigMap
       name: 'trino-ro-edge-${service_mode}'
+    - kind: ConfigMap
+      name: 'trino-network-apps-${trino_offered_to_apps:=false}'
   values:
     # JWT auth over HTTPS terminated by Trino itself (ADR 0022), OPA access
     # control (ADR 0020), internal-communication shared secret.
@@ -176,31 +179,5 @@ spec:
         limits:
           cpu: 2
           memory: 8Gi
-    # Restrict the HTTP listener (8080) to Trino-internal traffic: the chart
-    # auto-allows Trino-pod-to-Trino-pod when networkPolicy is enabled, so we only
-    # declare the external allowances -- 8443 (JWT HTTPS) from the analytics
-    # namespace and 5556 (JMX) from Prometheus. 8080 is deliberately absent, so a
-    # pod outside the auto-allow set can't reach plain HTTP with a stolen JWT.
-    networkPolicy:
-      enabled: true
-      ingress:
-        - from:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: '${scout_analytics_namespace}'
-          ports:
-            - port: 8443
-              protocol: TCP
-        - from:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: '${prometheus_namespace}'
-              podSelector:
-                matchLabels:
-                  app.kubernetes.io/name: prometheus
-                  app.kubernetes.io/component: server
-          ports:
-            - port: 5556
-              protocol: TCP
     # Read-only Delta catalog is mode-specific (MinIO creds/endpoint on-prem vs
     # IRSA S3 in aws) -> supplied by the edge ConfigMap via valuesFrom.

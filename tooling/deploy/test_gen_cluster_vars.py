@@ -154,3 +154,8 @@ def test_unquotable_free_text_fails_closed(values, tmp_path, value):
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_boolean_passthrough_is_lowercase(values, required):
+    values["trino_offered_to_apps"] = True
+    assert build(values, required)["trino_offered_to_apps"] == "true"
