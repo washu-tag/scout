@@ -30,6 +30,11 @@ history_schema = StructType(
 )
 
 
+# Every _epic_view lookup scans this table, so its merges must not leave it in thousands of
+# small files. Auto compaction rewrites only the small files, once enough accumulate.
+AUTO_COMPACT = "delta.autoOptimize.autoCompact"
+
+
 def create_exact_match_condition(df1: DataFrame, df2: DataFrame) -> Column:
     return (df1["mpi"].eqNullSafe(df2["mpi"])) & (
         df1["epic_mrn"].eqNullSafe(df2["epic_mrn"])
@@ -110,8 +115,6 @@ class MappingTableExtractor:
             df = self.process_stage_3(df)
             self.process_stage_4(df)
             self.process_stage_5()
-            # Each batch's merges add files, and every _epic_view lookup scans this table.
-            self.spark.sql(f"OPTIMIZE {self.table_name}")
             activity.logger.info("Mapping table derivation complete")
         finally:
             self.postprocess()
@@ -162,11 +165,23 @@ class MappingTableExtractor:
             False,
         )
 
+    def enable_auto_compaction(self):
+        properties = (
+            DeltaTable.forName(self.spark, self.table_name)
+            .detail()
+            .head()["properties"]
+        )
+        if properties.get(AUTO_COMPACT) != "true":
+            self.spark.sql(
+                f"ALTER TABLE {self.table_name} SET TBLPROPERTIES ('{AUTO_COMPACT}' = 'true')"
+            )
+
     def preprocess(self, filtered_df: DataFrame) -> DataFrame:
         mapping_exists = self.spark.catalog.tableExists(self.table_name)
         df = filtered_df
 
         if mapping_exists:
+            self.enable_auto_compaction()
             self.recache_existing_mapping()
             df = filtered_df.join(
                 self.existing_mapping_df.select("primary_report_identifier"),
@@ -180,6 +195,7 @@ class MappingTableExtractor:
                 .tableName(self.table_name)
                 .addColumns(mapping_schema)
                 .property("delta.enableChangeDataFeed", "true")
+                .property(AUTO_COMPACT, "true")
                 .execute()
             )
 

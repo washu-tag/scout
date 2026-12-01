@@ -78,3 +78,30 @@ def test_reports_with_ids_still_link(extract):
     assert mapping["R5"].scout_patient_id == patient_1
     assert mapping["R6"].scout_patient_id == patient_2
     assert all(row.consistent for row in mapping.values())
+
+
+def _auto_compact(spark, table_name):
+    return (
+        spark.sql(f"SHOW TBLPROPERTIES {table_name}")
+        .where("key = 'delta.autoOptimize.autoCompact'")
+        .collect()
+    )
+
+
+def test_new_mapping_table_auto_compacts(spark, extract, request):
+    extract(_report("R1", mpi="M1"))
+
+    assert _auto_compact(spark, f"mapping_{request.node.name}")[0].value == "true"
+
+
+def test_existing_mapping_table_gets_auto_compaction(spark, extract, request):
+    table_name = f"mapping_{request.node.name}"
+    extract(_report("R1", mpi="M1"))
+    spark.sql(
+        f"ALTER TABLE {table_name} UNSET TBLPROPERTIES ('delta.autoOptimize.autoCompact')"
+    )
+    assert not _auto_compact(spark, table_name)
+
+    extract(_report("R2", mpi="M2"))
+
+    assert _auto_compact(spark, table_name)[0].value == "true"
