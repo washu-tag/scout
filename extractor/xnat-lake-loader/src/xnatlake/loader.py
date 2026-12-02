@@ -4,6 +4,7 @@ repeat, so Temporal runs one per activity.
 Modes:
 - incremental: units changed since the feed's watermark, less `overlap`. XNAT stamps a change when it is
   saved, not when it commits, so the overlap re-reads late commits; unchanged rows aren't rewritten.
+  The overlap stops being re-read once the watermark has stood for that long.
 - reconcile: every unit, compared with what is stored, then units the source no longer has are removed.
   Anything it inserts, updates or deletes is something the incremental path missed.
 - bulk: every unit, rewritten without comparing.
@@ -46,12 +47,16 @@ class Loader:
         plans = []
         for source in self.sources.values():
             for feed in source.feeds():
-                stored = self.state.get(f"{source.name}/{feed.name}")
+                key = f"{source.name}/{feed.name}"
+                stored = self.state.get(key)
                 # A feed that has never loaded has nothing to compare with.
                 feed_mode = "bulk" if stored is None and mode == "incremental" else mode
-                since = (
-                    _minus(stored, self.overlap) if feed_mode == "incremental" else None
-                )
+                since = None
+                if feed_mode == "incremental":
+                    # Once the watermark has stood for the whole overlap, every change stamped
+                    # before it has committed and been read, so nothing is re-read.
+                    settled = self.state.settled(key, self.overlap.total_seconds())
+                    since = stored if settled else _minus(stored, self.overlap)
                 plans.append(
                     FeedPlan(
                         source.name,

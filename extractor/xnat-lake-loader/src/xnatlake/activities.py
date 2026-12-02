@@ -1,5 +1,6 @@
 """One activity per sync step. Each builds what it needs and closes it, so a step can run on any
-worker, and extends the lease so a run that has stopped can't block the next one for long."""
+worker, and extends the lease so a run that has stopped can't block the next one for long.
+"""
 
 import contextvars
 import threading

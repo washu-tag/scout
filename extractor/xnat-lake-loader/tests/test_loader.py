@@ -141,3 +141,39 @@ def test_the_watermark_is_saved_only_by_commit(loader, source):
     plan = loader.plan("incremental")[0]
     loader.load_batch(plan, None)
     assert loader.state.get("fake/items") is None
+
+
+def test_the_overlap_is_reread_only_until_the_watermark_has_stood_for_that_long(
+    loader, source
+):
+    now = [0.0]
+    loader.state.clock = lambda: now[0]
+    sync(loader, "incremental")
+
+    now[0] = 9 * 60
+    source.extracted.clear()
+    plans = sync(loader, "incremental")
+    assert plans[0].since == "2025-12-31 23:50:00" and source.extracted != []
+
+    now[0] = 11 * 60
+    source.extracted.clear()
+    plans = sync(loader, "incremental")
+    assert plans[0].since == "2026-01-01 00:00:00" and source.extracted == []
+
+
+def test_a_change_after_the_watermark_settled_is_loaded_and_starts_a_new_overlap(
+    loader, source, sink
+):
+    now = [0.0]
+    loader.state.clock = lambda: now[0]
+    sync(loader, "incremental")
+    now[0] = 60 * 60
+    source.put("u1", "2026-01-01 00:59:00", k1="2")
+    source.extracted.clear()
+    sync(loader, "incremental")
+    assert source.extracted == [["u1"]]
+    assert dict(stored(sink, ITEMS, "item_key", "value"))["k1"] == "2"
+
+    now[0] = 60 * 60 + 60
+    plans = sync(loader, "incremental")
+    assert plans[0].since == "2026-01-01 00:49:00"
