@@ -6,7 +6,7 @@ Trino is the query engine for Scout's lake. Your app can query it in two ways:
   exactly that user's access, with the same row filters and column masks the user gets in
   Superset or a notebook.
 - **As itself**, when your app needs data whoever is signed in, or with no one signed in.
-  It reads [app views](#app-views), which Scout publishes for apps, and nothing else.
+  It reads [app views](#app-views), narrow views Scout creates for apps, and nothing else.
 
 Scout sites allow both by default. Either way, your app needs:
 
@@ -140,17 +140,16 @@ no app may do.
 
 ## App views
 
-App views are views Scout publishes for apps, in the `app_views` schema of the `delta`
-catalog. An app that queries as itself reads the app views its AppPrincipal lists, in full,
-with none of the row filters or masks that apply to users. It can read nothing else, and it
-can't list schemas or tables. Users can't see the schema.
+Trino decides what a query may read from the user behind it. When your app queries as
+itself there is no user, so your app can't read the report tables. It reads app views
+instead: views that Scout's ingest creates in `delta.app_views`, each holding only the
+columns one kind of app needs. [Data Schema](../reference/dataschema.md#app-views) lists
+them, with their columns.
 
-Scout keeps each view's name and columns stable, whatever the site calls its report tables.
-These are the app views in this release of Scout:
-
-| View | Columns | Contents |
-| --- | --- | --- |
-| `patient_id_links` | `scout_patient_id`, `consistent`, `mpi`, `epic_mrn` | One row per report: the Scout patient the report belongs to, whether that patient's IDs are consistent, and the report's MPI and Epic MRN |
+Your app reads the app views its AppPrincipal names, in full: every row, from every
+facility, with no masked columns. It can read nothing else, and it can't list schemas or
+tables, so take view names from Data Schema rather than from Trino. A view's name and
+columns are the same at every site.
 
 ```sql
 SELECT scout_patient_id, bool_and(consistent), max(mpi), max(epic_mrn)
@@ -159,10 +158,11 @@ WHERE mpi = ? OR epic_mrn = ?
 GROUP BY scout_patient_id
 ```
 
-A site offers every app view to every app unless it narrows the offer. If your
-AppPrincipal names a view your site doesn't offer, Scout rejects the document, and the
-event on your ConfigMap lists the views the site does offer. A view exists once the site
-has ingested reports; until then, queries fail because the table doesn't exist.
+A site offers every app view unless its administrator narrows the offer
+([App views](../operate/data_authorization.md#app-views)). If your AppPrincipal names a
+view your site doesn't offer, Scout rejects the document, and the event on your ConfigMap
+lists the views the site does offer. A view exists once the site has ingested reports;
+until then, queries fail because the table doesn't exist.
 
 ## Troubleshooting
 
@@ -171,6 +171,8 @@ has ingested reports; until then, queries fail because the table doesn't exist.
 | Connecting to Trino times out | Your pods don't carry `trino.scout.xnat.org/client: 'true'` |
 | Certificate verification fails | Your client isn't verifying against the `scout-internal-ca` ConfigMap's `ca.crt` |
 | `401 Unauthorized` | The token isn't addressed to Trino: fetch it with `scope=trino-audience` |
+| Token exchange fails with `Audience not found` | The request sends `audience`; send only `scope=trino-audience` |
+| Token exchange fails with `Standard token exchange is not enabled` | Your Fragment's `clientScopes` doesn't list `trino-audience` |
 | `Access Denied: User ... cannot impersonate` | Your client sets a Trino user; leave it unset |
 | `Access Denied` reading an app view | The view isn't in your AppPrincipal's `appViews`, or the grant hasn't reached Trino yet; it takes a few seconds |
 | `Table ... does not exist` for an app view | The site hasn't ingested reports yet |

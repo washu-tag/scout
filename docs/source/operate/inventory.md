@@ -998,11 +998,12 @@ On a GitOps site these are cluster-vars of the same names (`enable_notifications
 `launchpad_postgres_password` in the site's secret values; an aws site creates the
 database in RDS itself (`deploy/required-secrets.md`).
 
+(pluggable-apps-trino)=
 #### Pluggable Apps' Access to Trino
 
-A Pluggable App can query Trino as its signed-in user, or as itself through the app views
-Scout publishes for apps ([Query Trino from Your App](../customize/trino.md)). Installing
-the app is the approval, so both are offered to every app by default. Narrow either offer
+A Pluggable App can query Trino as its signed-in user, or as itself through
+[app views](data_authorization.md#app-views), which it reads unfiltered. Installing the app
+is the approval, so both are offered to every app by default. Narrow either offer
 site-wide:
 
 ```yaml
