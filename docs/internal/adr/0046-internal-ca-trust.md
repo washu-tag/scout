@@ -30,7 +30,9 @@ into a namespace of its own gets the ConfigMap with nothing to opt into.
 **Layer 0.** trust-manager and the Bundle are installed with cert-manager and the
 ClusterIssuer, so the ConfigMap exists before any client in either lane. Ansible's
 `cert_manager` role installs trust-manager, and the `cluster_issuer_setup` tasks create the
-Bundle with the CA. A Flux site provides them as part of its Layer 0 (`deploy/README.md`).
+Bundle with the CA. A Flux site provides them as part of its Layer 0 (`deploy/README.md`),
+and so does an aws site deployed by Ansible, which provides cert-manager and the
+ClusterIssuer too; Ansible checks for the ConfigMap there before it deploys Trino.
 
 **trust-manager's trust namespace is cert-manager's,** because that is where `scout-ca`
 lives. trust-manager can read the Secrets there, the CA's key among them, which keeps that
