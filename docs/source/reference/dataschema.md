@@ -359,3 +359,114 @@ names and columns are the same at every site. See
 | view               | columns                                             | contents                                                                                                                   |
 |--------------------|-----------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------|
 | `patient_id_links` | `scout_patient_id`, `consistent`, `mpi`, `epic_mrn` | One row per report, from every facility: the columns of {ref}`reports_report_patient_mapping <mapping_ref>` without the report's identifier. |
+
+(imaging_tables_ref)=
+## Imaging Tables
+
+When a deployment copies its XNAT into the lake (see {ref}`XNAT lake loader <xnat_lake_ref>`), Trino has two more schemas:
+`imaging`, which describes the imaging data XNAT stores, and `access`, which holds who may read it. XNAT stays the
+record: these tables are a copy that follows it within a few minutes, and can be rebuilt from it at any time.
+
+### What a row is
+
+A row describes one **stored copy** of a DICOM study or series, not the study or series itself. XNAT can hold the same
+Study Instance UID in several image sessions (for example, one study sent to two projects), can hold several scans with
+one Series Instance UID, and can hold sessions with no UID at all. So the key of a row is XNAT's own identifier for the
+copy, and the DICOM UIDs are ordinary columns:
+
+| Table | Key | One row per |
+|---|---|---|
+| `imaging.studies` | `study_key` = `xnat:<session ID>` | XNAT image session |
+| `imaging.series` | `series_key` = `xnat:<session ID>/<scan ID>` | scan in a session |
+| `imaging.series_headers` | `series_key`, `header_source` | DICOM header read from a scan's files |
+| `imaging.subjects` | `subject_key` = `xnat:<subject ID>` | XNAT subject |
+
+Keys never change when a session is relabeled, moved to another project or shared; only columns do.
+
+To count DICOM studies, count distinct UIDs: `count(DISTINCT study_instance_uid)`. `count(*)` counts stored copies
+(XNAT sessions). The same holds for series and `series_instance_uid`. To join imaging to reports, join
+`imaging.studies.accession_number` to the report's accession number, and expect more than one session per accession
+number.
+
+### Columns every table has
+
+| Column | Description |
+|---|---|
+| `access_scope` | The XNAT project that owns the row. |
+| `access_type` | The XNAT data type that read access is granted by (for example `xnat:mrSessionData`). |
+| `content_hash` | Hash of the row's other columns, used to skip rewriting unchanged rows. |
+| `loaded_at` | When the row was last written. An unchanged row keeps its time. |
+
+### imaging.studies
+
+| Column | Type | Description |
+|---|---|---|
+| `study_key` | string | `xnat:<session ID>`. |
+| `source` | string | `xnat`. |
+| `study_instance_uid` | string | DICOM Study Instance UID. May be empty, and may repeat across rows. |
+| `accession_number`, `dicom_study_id` | string | From the session's DICOM fields. |
+| `study_date`, `study_time` | date, string | The session's date and time. |
+| `modalities` | array of string | Distinct modalities of the session's scans. |
+| `series_count`, `instance_count` | long | Scans in the session, and DICOM files XNAT counts in them. |
+| `manufacturer`, `manufacturer_model`, `field_strength` | string | Scanner fields XNAT recorded. |
+| `subject_key` | string | The subject's row in `imaging.subjects`. |
+| `xnat_session_id`, `xnat_label`, `xnat_subject_id` | string | XNAT's accession ID, the session label in its owning project, and the subject's ID. |
+| `xnat_modality`, `xnat_session_type`, `xnat_visit_id`, `xnat_note`, `xnat_status` | string | XNAT's own fields for the session. |
+| `xnat_inserted`, `xnat_modified` | timestamp | When XNAT created and last changed the session. |
+| `resources` | array of struct | Session-level resources: `label`, `format`, `content`, `file_count`, `file_size`, `uri`. |
+
+### imaging.series
+
+| Column | Type | Description |
+|---|---|---|
+| `series_key`, `study_key` | string | `xnat:<session ID>/<scan ID>` and the session's key. |
+| `series_instance_uid`, `study_instance_uid` | string | DICOM UIDs. May be empty, and may repeat across rows. |
+| `modality`, `series_description`, `body_part_examined`, `protocol_name` | string | As XNAT recorded them for the scan. |
+| `series_date`, `series_time` | date, string | The scan's start date and time. |
+| `manufacturer`, `manufacturer_model` | string | Scanner fields XNAT recorded. |
+| `frames`, `instance_count`, `size_bytes` | integer, long, long | Frames XNAT recorded, and the count and size of the scan's files. |
+| `files_location` | string | Folder of the scan's DICOM files on XNAT's archive. |
+| `files_revision` | string | Changes when the scan's DICOM files change. |
+| `resources` | array of struct | The scan's resources, as in `imaging.studies`. |
+| `xnat_session_id`, `xnat_scan_id`, `xnat_scan_data_type`, `xnat_scan_type`, `xnat_quality`, `xnat_note`, `xnat_series_class` | string | XNAT's own fields for the scan. |
+| `xnat_modified` | timestamp | When XNAT last changed the scan. |
+
+### imaging.series_headers
+
+One row per scan whose DICOM files could be found, read from one file of the series (the first by name).
+`parse_status` is `ok`, `no files`, `unreadable: <error>` or `invalid: <error>`; only `ok` rows have header values.
+
+| Column | Type | Description |
+|---|---|---|
+| `series_key`, `study_key` | string | The scan and its session. |
+| `header_source` | string | `dicom`: read from the files on XNAT's archive. |
+| `parse_status`, `source_file`, `files_revision` | string | The outcome, the file that was read, and the `files_revision` it was read at. |
+| `transfer_syntax_uid`, `sop_class_uid`, `series_instance_uid`, `study_instance_uid` | string | From the file. |
+| `modality`, `series_description`, `protocol_name`, `body_part_examined`, `manufacturer`, `manufacturer_model`, `station_name`, `institution_name`, `photometric_interpretation`, `contrast_bolus_agent`, `sequence_name`, `patient_age`, `patient_sex` | string | The DICOM attributes of the same names. |
+| `series_date`, `series_time` | string | As written in the file (`YYYYMMDD`, `HHMMSS`). |
+| `series_number`, `rows`, `columns`, `number_of_frames`, `bits_stored` | long | |
+| `slice_thickness`, `spacing_between_slices`, `kvp`, `ctdi_vol`, `magnetic_field_strength`, `repetition_time`, `echo_time`, `inversion_time`, `flip_angle` | double | |
+| `image_type`, `software_versions`, `convolution_kernel`, `scanning_sequence` | array of string | |
+| `pixel_spacing`, `image_orientation_patient` | array of double | |
+| `header_elements`, `invalid_elements` | long | Elements in the header, and how many could not be decoded. |
+| `header_json` | string | The whole header in the DICOM JSON model, without pixel data or other binary values over 1 KB. |
+
+### imaging.subjects
+
+| Column | Type | Description |
+|---|---|---|
+| `subject_key` | string | `xnat:<subject ID>`. |
+| `xnat_subject_id`, `xnat_label` | string | XNAT's subject ID and the label in the owning project. |
+| `gender`, `yob` | string, integer | From XNAT's demographics. |
+| `xnat_status`, `xnat_inserted`, `xnat_modified` | string, timestamp, timestamp | XNAT's own fields for the subject. |
+
+### Access tables
+
+Row filters on the `imaging` tables are checked against these (see [Data Authorization](../operate/data_authorization.md)).
+Each user sees only their own rows of them.
+
+| Table | One row per | Columns |
+|---|---|---|
+| `access.scopes` | XNAT project | `scope_id`, `name`, `short_name`, `description`, `keywords`, `pi`, `accessibility` (`public`, `protected` or `private`), `xnat_inserted` |
+| `access.scope_members` | project, username and data type the user may read | `scope_id`, `username` (`*` is everyone), `data_type`, `owned` (may read rows the project owns), `shared` (may read rows shared into it), `roles`, `xnat_login` |
+| `access.scope_items` | session or subject shared into another project | `scope_id`, `item_kind` (`study` or `subject`), `item_key`, `item_label` (its label in that project), `data_type`, `xnat_id` |

@@ -17,6 +17,7 @@ ghcr.io/washu-tag/report-viewer
 ghcr.io/washu-tag/xnat-explore-poc
 ghcr.io/washu-tag/keycloak-fragment-reconciler
 ghcr.io/washu-tag/xnat-role-reconciler
+ghcr.io/washu-tag/xnat-lake-loader
 
 # --- charts: repo = ghcr.io/washu-tag/charts/<name> ---
 # Map CONFIRMED: <name> is the Chart.yaml name == chart dir basename ==
@@ -47,3 +48,4 @@ ghcr.io/washu-tag/charts/report-viewer
 ghcr.io/washu-tag/charts/scout-dashboards
 ghcr.io/washu-tag/charts/scout-opa
 ghcr.io/washu-tag/charts/temporal-bootstrap
+ghcr.io/washu-tag/charts/xnat-lake-loader

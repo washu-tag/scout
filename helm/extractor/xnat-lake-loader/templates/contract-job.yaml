@@ -1,0 +1,81 @@
+{{- if .Values.contract.install }}
+{{- $db := .Values.contract.database }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "xnat-lake-loader.fullname" . }}-contract
+  labels:
+    {{- include "xnat-lake-loader.labels" . | nindent 4 }}
+    app.kubernetes.io/component: contract
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        {{- include "xnat-lake-loader.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: contract
+    spec:
+      restartPolicy: Never
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+        - name: install
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          command: ["python", "-m", "xnatlake.contract", "install"]
+          env:
+            - name: XNAT_DB_HOST
+              value: {{ required "contract.database.host is required" $db.host | quote }}
+            - name: XNAT_DB_PORT
+              value: {{ $db.port | quote }}
+            - name: XNAT_DB_NAME
+              value: {{ $db.name | quote }}
+            - name: XNAT_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "contract.ownerSecret is required" .Values.contract.ownerSecret }}
+                  key: username
+            - name: XNAT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.contract.ownerSecret }}
+                  key: password
+            - name: CONTRACT_READER_ROLE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "contract.readerSecret is required" .Values.contract.readerSecret }}
+                  key: username
+      containers:
+        - name: check
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          command: ["python", "-m", "xnatlake.contract", "check"]
+          env:
+            - name: XNAT_DB_HOST
+              value: {{ $db.host | quote }}
+            - name: XNAT_DB_PORT
+              value: {{ $db.port | quote }}
+            - name: XNAT_DB_NAME
+              value: {{ $db.name | quote }}
+            - name: XNAT_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.contract.readerSecret }}
+                  key: username
+            - name: XNAT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.contract.readerSecret }}
+                  key: password
+{{- end }}

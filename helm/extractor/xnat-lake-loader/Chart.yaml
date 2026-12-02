@@ -1,0 +1,6 @@
+apiVersion: v2
+name: xnat-lake-loader
+description: Copies XNAT's catalog, DICOM headers and read grants into Scout's lake
+type: application
+version: 0.0.0-dev
+appVersion: "latest"

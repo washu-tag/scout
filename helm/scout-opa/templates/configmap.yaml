@@ -7,6 +7,8 @@ metadata:
 data:
   policy.rego: |
 {{ include "scout-opa.rego" . | indent 4 }}
+  scopes.rego: |
+{{ include "scout-opa.scopes" . | indent 4 }}
   authz.rego: |
 {{ include "scout-opa.authz" . | indent 4 }}
   scout.rego: |
