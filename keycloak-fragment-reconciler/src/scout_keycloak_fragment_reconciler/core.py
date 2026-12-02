@@ -719,7 +719,7 @@ class Reconciler:
         offered = set(self.settings.offered_client_scopes) - {
             scope for _, scope, _ in translate.capability_scopes(spec)
         }
-        want = set(translate.offered_scopes_wanted(spec))
+        want = set(translate.offered_scopes_wanted(spec)) & offered
         have = set(linked) & offered
         if want == have:
             return

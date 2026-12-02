@@ -1030,6 +1030,17 @@ class TestAppPrincipals:
         reconciler.reconcile_once()
         assert TRINO not in kc.optional_scopes[uuid]
 
+    def test_a_client_that_asks_links_the_scope_once(self, settings, k8s, kc):
+        settings.offered_client_scopes = [TRINO]
+        kc.add_scope(TRINO)
+        k8s.add_fragment(with_fields(f"    clientScopes: [{TRINO}]"))
+        reconciler = Reconciler(settings, k8s, kc)
+        reconciler.reconcile_once()
+        assert kc.writes.count(f"add_scope:{TRINO}") == 1
+        after_first = list(kc.writes)
+        reconciler.reconcile_once()
+        assert kc.writes == after_first
+
     def test_a_client_loses_the_scope_linked_by_hand(self, settings, k8s, kc):
         kc.add_scope(TRINO)
         reconciler = Reconciler(settings, k8s, kc)
