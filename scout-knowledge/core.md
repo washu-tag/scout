@@ -64,7 +64,7 @@ Sections are parsed from OBX suffixes (`IMP` impression, `GDT` findings, `ADT`/`
 - Use `REGEXP_LIKE` with synonym alternation and proximity, `(?:A[^.;:]{0,N}B|B[^.;:]{0,N}A)` with N 30 to 60, not `LIKE '%term%'`. Keep both word orders in the one alternation.
 - Wrap abbreviations of 4 letters or fewer in `\b...\b`: `\bPE\b` doesn't match PELVIS.
 - In SQL string literals, write one backslash (`'\bPE\b'`). A doubled backslash matches nothing.
-- Exclude negated mentions. The most common way a term appears is a radiologist ruling it out, so a count without this step inverts rather than blurs. Pair each section's match with its own veto, `NOT REGEXP_LIKE(<section>, '(?is)(?:<cues>)[^.;:]*<positive>')`, never one `AND NOT` across all sections. The cues are `(?<![a-zA-Z])no(?![a-zA-Z])`, `without`, `negative for`, `absence of`, `(?:rules?|ruled) out`, `excludes?` and `denies?`. Use `[^.;:]*` up to the sentence end, not a counted window. A report with a matching diagnosis code stays in regardless.
+- Exclude negated mentions. The most common way a term appears is a radiologist ruling it out, so a count without this step inverts rather than blurs. Check each section by sentence, so a negation only cancels its own sentence: `REGEXP_LIKE(<section>, '(?is)<positive>') AND any_match(split(<section>, '.'), s -> REGEXP_LIKE(s, '(?is)<positive>') AND NOT REGEXP_LIKE(s, '(?is)(?:<cues>)[^.;:]*<positive>'))`. Never one `AND NOT` across all sections. The cues are `(?<![a-zA-Z])no(?![a-zA-Z])`, `without`, `negative for`, `absence of`, `(?:rules?|ruled) out`, `excludes?` and `denies?`. Use `[^.;:]*` up to the sentence end, not a counted window. A report with a matching diagnosis code stays in regardless.
 
 ## Results
 
