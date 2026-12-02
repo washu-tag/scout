@@ -34,14 +34,14 @@ env: []
 envFrom: []
 
 # XNAT's archive, mounted read-only at the path XNAT uses for it, so the file paths XNAT records
-# resolve here. `volume` is any pod volume source that holds the archive. The pod must run as a user
-# or group that can read XNAT's files (podSecurityContext).
+# resolve here. It comes from the claim `existingClaim`, or from `volume` when that is set: any pod
+# volume source that holds the archive. The pod must run as a user or group that can read XNAT's
+# files (podSecurityContext).
 archive:
   mountPath: /data/xnat/archive
   subPath: ''
-  volume:
-    persistentVolumeClaim:
-      claimName: xnat-archive
+  existingClaim: xnat-archive
+  volume: {}
 
 serviceAccount:
   create: true

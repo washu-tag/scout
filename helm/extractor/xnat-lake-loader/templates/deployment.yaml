@@ -79,7 +79,13 @@ spec:
         - name: tmp
           emptyDir: {}
         - name: archive
+          {{- if .Values.archive.volume }}
           {{- toYaml .Values.archive.volume | nindent 10 }}
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.archive.existingClaim }}
+            readOnly: true
+          {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
