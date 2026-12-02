@@ -208,4 +208,4 @@ spec:
 Trino accepts labelled pods on its HTTPS port from any namespace. Without the label, only pods
 in Trino's own namespace can connect. The label only opens the network path: Trino still
 requires a Keycloak token on every request, and authorizes each query through its access
-policy.
+policy. [Query Trino from Your App](trino.md) covers the rest.

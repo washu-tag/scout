@@ -157,14 +157,14 @@ subjects:
 
 ### An AppPrincipal: your app acting as itself
 
-A client is something your users log in to. If your app's backend reads Scout's data as itself, with no user involved, declare an AppPrincipal. It is a document of its own kind, which can sit in the same ConfigMap as your Fragment under another key:
+A client is something your users log in to. If your app's backend reads Scout's data as itself, with no user involved, declare an AppPrincipal. It is a document of its own kind, which sits in the same ConfigMap as your Fragment under another key, or in a ConfigMap of its own with the same `keycloak.scout.xnat.org/fragment: 'true'` label:
 
 ```yaml
 data:
   principal.yaml: |
     apiVersion: keycloak.scout.xnat.org/v1alpha1
     kind: AppPrincipal
-    clientId: my-service
+    clientId: my-service-reader
     description: One line about what it does
     secretRef:
       name: my-service-keycloak-principal
@@ -173,23 +173,14 @@ data:
 
 | Field | Meaning |
 | --- | --- |
-| `clientId` | Lowercase letters, digits, `.`, `_` and `-`, starting with a letter or digit. No other client or principal may use it. |
+| `clientId` | Lowercase letters, digits, `.`, `_` and `-`, starting with a letter or digit. No other client or principal may use it, including your Fragment's client. |
 | `description` | Optional, free text. Shown in the Keycloak admin console. |
-| `secretRef` | As for a client. The [RBAC grant](#the-rbac-grant-for-the-secret) must name this Secret too. |
-| `appViews` | The [app views](trino.md#read-app-views) your app reads, at least one. Each must be one your site offers. |
+| `secretRef` | A Secret of its own, like a client's. The [RBAC grant](#the-rbac-grant-for-the-secret) must name this Secret too. |
+| `appViews` | The [app views](trino.md#app-views) your app reads, at least one. Each must be one your site offers. |
 
-Your site offers each app view to every app. If it doesn't offer one you name, Scout rejects the document with an event naming what it does offer. If the site withdraws a view, or your document becomes invalid, your app loses its app views until the document is valid again.
+Sites offer every app view by default. If yours doesn't offer one you name, Scout rejects the document with an event naming what it does offer. If the site withdraws a view, or your document becomes invalid, your app loses its app views until the document is valid again.
 
-Your app authenticates with the `clientId` and the Secret's value, and asks for the `trino-audience` scope:
-
-```console
-$ curl -s -u "my-service:$CLIENT_SECRET" \
-    https://keycloak.<scout-host>/realms/scout/protocol/openid-connect/token \
-    -d grant_type=client_credentials \
-    -d scope=trino-audience
-```
-
-Trino knows your app as `service-account-my-service` and lets it read only its `appViews`. A token lasts one minute, so fetch a new one rather than holding one for long.
+[Query Trino from Your App](trino.md#as-your-app) shows how your app gets a token with the principal and queries with it.
 
 ## 3. Configure your app's OIDC client
 
@@ -285,7 +276,7 @@ Some Scout services accept a user's access token directly, so your app can call 
         clientScopes: [xnat-audience]
 ```
 
-A site offers a scope only for a service it runs. Scout's Ansible install offers `xnat-audience` when XNAT is enabled. A Fragment that names a scope the site does not offer is rejected as a whole, with an event listing the scopes the site does offer.
+A site offers a scope only for a service it runs. Scout offers `trino-audience` by default ([Query Trino from Your App](trino.md)), and `xnat-audience` when XNAT is enabled. A Fragment that names a scope the site does not offer is rejected as a whole, with an event listing the scopes the site does offer.
 
 The scope is added to your client as an _optional_ scope, so it changes nothing about your login tokens: they are still addressed to your app alone. What it does is let your app exchange a user's token for one addressed to the other service.
 
