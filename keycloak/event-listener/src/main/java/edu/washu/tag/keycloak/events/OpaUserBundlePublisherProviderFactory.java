@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 import org.jboss.logging.Logger;
 import org.keycloak.Config;
 import org.keycloak.events.EventListenerProviderFactory;
+import org.keycloak.models.AbstractKeycloakTransaction;
 import org.keycloak.models.GroupModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
@@ -152,12 +153,29 @@ public class OpaUserBundlePublisherProviderFactory implements EventListenerProvi
         factory.register(this::onProviderEvent);
     }
 
-    // Drops a user removed without a USER admin event.
+    // Drops a user of this realm removed without a USER admin event, once the removal
+    // commits. The event fires for every realm, inside the removing transaction.
     void onProviderEvent(ProviderEvent event) {
-        if (event instanceof UserModel.UserRemovedEvent removed) {
-            UserModel user = removed.getUser();
-            removeUser(user.getId(), user.getUsername());
+        if (!(event instanceof UserModel.UserRemovedEvent removed)) {
+            return;
         }
+        RealmModel realm = removed.getRealm();
+        if (realm == null || !realmName.equals(realm.getName())) {
+            return;
+        }
+        String userId = removed.getUser().getId();
+        String username = removed.getUser().getUsername();
+        removed.getKeycloakSession().getTransactionManager().enlistAfterCompletion(
+                new AbstractKeycloakTransaction() {
+                    @Override
+                    protected void commitImpl() {
+                        removeUser(userId, username);
+                    }
+
+                    @Override
+                    protected void rollbackImpl() {
+                    }
+                });
     }
 
     @Override
@@ -249,6 +267,7 @@ public class OpaUserBundlePublisherProviderFactory implements EventListenerProvi
         this.enabled = true;
         this.scheduler = testScheduler;
         this.debounceMs = DEFAULT_DEBOUNCE_MS;
+        this.realmName = "scout";
     }
 
     // Overload that also injects a (mock) uploader, so the publish/retry path
