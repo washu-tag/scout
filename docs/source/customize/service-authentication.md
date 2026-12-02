@@ -19,6 +19,7 @@ The two modes also differ in what gets past the gate: on-prem, OAuth2 Proxy admi
 | Secret | The client credential, which you generate |
 | Role + RoleBinding | Lets Scout read that one Secret |
 | Your app's OIDC config | Establishes who the user is inside your service |
+| AppPrincipal (optional) | Asks Scout for a client your app reads data with as itself |
 
 ## 1. Ingress (on-prem)
 
@@ -154,6 +155,42 @@ subjects:
 - The RoleBinding's `subjects` section is _not_ adjustable. The `ServiceAccount` name should be `scout-keycloak-fragment-reconciler` and the `namespace` should be whatever namespace your site installed Keycloak into, which is `scout-core` by default.
 - The role can be named whatever you want, so long as it does not conflict with an existing role, and you match up the Role's `metadata.name` with the RoleBinding's `roleRef.name`.
 
+### An AppPrincipal: your app acting as itself
+
+A client is something your users log in to. If your app's backend reads Scout's data as itself, with no user involved, declare an AppPrincipal. It is a document of its own kind, which can sit in the same ConfigMap as your Fragment under another key:
+
+```yaml
+data:
+  principal.yaml: |
+    apiVersion: keycloak.scout.xnat.org/v1alpha1
+    kind: AppPrincipal
+    clientId: my-service
+    description: One line about what it does
+    secretRef:
+      name: my-service-keycloak-principal
+    appViews: [patient_id_links]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `clientId` | Lowercase letters, digits, `.`, `_` and `-`, starting with a letter or digit. No other client or principal may use it. |
+| `description` | Optional, free text. Shown in the Keycloak admin console. |
+| `secretRef` | As for a client. The [RBAC grant](#the-rbac-grant-for-the-secret) must name this Secret too. |
+| `appViews` | The [app views](trino.md#read-app-views) your app reads, at least one. Each must be one your site offers. |
+
+Your site offers each app view to every app. If it doesn't offer one you name, Scout rejects the document with an event naming what it does offer. If the site withdraws a view, or your document becomes invalid, your app loses its app views until the document is valid again.
+
+Your app authenticates with the `clientId` and the Secret's value, and asks for the `trino-audience` scope:
+
+```console
+$ curl -s -u "my-service:$CLIENT_SECRET" \
+    https://keycloak.<scout-host>/realms/scout/protocol/openid-connect/token \
+    -d grant_type=client_credentials \
+    -d scope=trino-audience
+```
+
+Trino knows your app as `service-account-my-service` and lets it read only its `appViews`. A token lasts one minute, so fetch a new one rather than holding one for long.
+
 ## 3. Configure your app's OIDC client
 
 This part is somewhat beyond the scope of this document. You'll need to know how your app manages and configures OIDC. This is something of a loose guide to how you should integrate what we've already discussed:
@@ -194,7 +231,8 @@ The Fragment syntax is deliberately a subset of what Keycloak's clients can conf
 | Authorization code flow only | No implicit flow |
 | PKCE `S256` required | Send a code challenge — most libraries do by default ([RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636)) |
 | No direct access grants | You cannot get a token with a username and password; see [testing](#5-test-and-troubleshoot) |
-| No service accounts, except for `sendNotifications` | No `client_credentials` grant for machine-to-machine calls, other than [sending launchpad notices](#sending-launchpad-notices) |
+| A client's service account only sends notices | A client's `client_credentials` token can only [send launchpad notices](#sending-launchpad-notices); to read Scout's data as your app, declare an [AppPrincipal](#an-appprincipal-your-app-acting-as-itself) |
+| An AppPrincipal has no login and no roles | It reads its app views and nothing else, with one-minute tokens |
 | Sees only its own roles | Your login tokens name your roles and no other service's; a token for another service comes from [token exchange](#calling-another-scout-service-as-the-user) |
 
 ## 4. Read the token and act on roles
@@ -327,6 +365,10 @@ The error statuses will be re-published every time the Reconciler resyncs and ch
 | `unauthorized_client` from the `client_credentials` grant | `sendNotifications` is not `true` in your fragment, or the fragment has not been applied yet |
 | Launchpad answers `403 missing_role` | Your token request did not ask for `scope=launchpad-notifications` |
 | `FragmentFailed` naming `launchpad-notifications` | The site's base realm predates notices; the operator re-applies the realm |
+| `FragmentInvalid` naming `appViews` | Your site does not offer that app view |
+| `FragmentInvalid` naming an AppPrincipal's `clientId` | An uppercase letter, or a character other than letters, digits, `.`, `_` and `-` |
+| `invalid_client` for an AppPrincipal | The Secret's value differs from the one your app sends, or the document has not been applied yet |
+| `Access Denied` reading an app view | The view is not in your `appViews`, or the grant has not reached Trino yet; it takes a few seconds |
 
 ### Removal
 
