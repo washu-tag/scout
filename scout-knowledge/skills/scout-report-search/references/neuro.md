@@ -3,7 +3,7 @@
 ## Stroke
 
 1. **Ask which infarct ages count.** Hyperacute, acute, subacute and chronic infarcts answer different questions, and "stroke" alone may or may not include old infarcts. If the user didn't say, ask or say which you counted. Match each stage as its own word: `\bacute` skips hyperacute and subacute, and `(?:hyper|sub)?acute` takes all three. Diffusion wording is noisy (technique lines, "no restricted diffusion"), so match the infarct or stroke itself.
-2. **Reports mix positive and negative regions.** A report can say "no acute infarction" for some regions and "acute infarction" for another, so a veto on the whole section drops real positives. Check each sentence, as core says, adding the chronic and history cues, as in the example below.
+2. **Reports mix positive and negative regions.** "No acute infarct on the right; acute infarct in the left MCA territory" vetoes a whole section, so check each clause instead: split the section on periods and semicolons, and keep it if one clause has the positive with no cue before it, as in the example below. Don't split on commas, since "No hemorrhage, mass effect, or acute infarct" negates the whole list. Add the chronic and history cues to the core ones.
 3. **Diagnosis Codes:** `I63` acute ischemic stroke, `I61`/`I62` hemorrhage, `G45` TIA, `I69` sequelae of a past stroke (history, not an acute event). Tell the user which you used.
 4. **Body part:** add a brain or head `service_name` predicate; on cardiac MR, "infarct" means a heart attack.
 
@@ -18,20 +18,20 @@ WHERE year >= 2025
   AND REGEXP_LIKE(service_name, '(?i)(brain|head)')
   AND (
     (REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
-     AND any_match(split(COALESCE(report_section_impression, ''), '.'), s -> REGEXP_LIKE(s, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
-           AND NOT REGEXP_LIKE(s, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])|\bnot\b|without|free of|negative for|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')))
+     AND any_match(regexp_split(COALESCE(report_section_impression, ''), '[.;]'), c -> REGEXP_LIKE(c, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
+           AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])|\bnot\b|without|free of|negative for|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')))
     OR (REGEXP_LIKE(COALESCE(report_section_findings, ''), '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
-     AND any_match(split(COALESCE(report_section_findings, ''), '.'), s -> REGEXP_LIKE(s, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
-           AND NOT REGEXP_LIKE(s, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])|\bnot\b|without|free of|negative for|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')))
+     AND any_match(regexp_split(COALESCE(report_section_findings, ''), '[.;]'), c -> REGEXP_LIKE(c, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
+           AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])|\bnot\b|without|free of|negative for|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')))
     OR (REGEXP_LIKE(COALESCE(report_section_addendum, ''), '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
-     AND any_match(split(COALESCE(report_section_addendum, ''), '.'), s -> REGEXP_LIKE(s, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
-           AND NOT REGEXP_LIKE(s, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])|\bnot\b|without|free of|negative for|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')))
+     AND any_match(regexp_split(COALESCE(report_section_addendum, ''), '[.;]'), c -> REGEXP_LIKE(c, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
+           AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])|\bnot\b|without|free of|negative for|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')))
     OR (COALESCE(TRIM(report_section_impression), '') = ''
         AND COALESCE(TRIM(report_section_findings), '') = ''
         AND COALESCE(TRIM(report_section_addendum), '') = ''
         AND (REGEXP_LIKE(report_text, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
-         AND any_match(split(report_text, '.'), s -> REGEXP_LIKE(s, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
-               AND NOT REGEXP_LIKE(s, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])|\bnot\b|without|free of|negative for|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)'))))
+         AND any_match(regexp_split(report_text, '[.;]'), c -> REGEXP_LIKE(c, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
+               AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])|\bnot\b|without|free of|negative for|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)'))))
   )
 ```
 

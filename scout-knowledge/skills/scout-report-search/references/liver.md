@@ -9,7 +9,7 @@
 
 3. **Search the sections, as the core text-search rule says:** impression, findings and addendum, and `report_text` only when all three are blank.
 
-4. **Always cut the reference legend.** Many reports append a legend that lists every category ("US LI-RADS 2024 REFERENCE: US-1 Negative … US-3 Positive …"), so it matches every category search. Remove it from the text before matching:
+4. **Mind the reference legend.** Many reports append a legend that lists the US categories ("US LI-RADS 2024 REFERENCE: US-1 Negative … US-3 Positive …"). The US pattern below skips its lines:
    ```
    regexp_replace(<text>, '(?is)\b(?:US\s+)?LI-?RADS\s+(?:v?20\d\d\s+)?REFERENCE\b.*', '')
    ```
@@ -21,7 +21,7 @@
    - US categories: `(?i)\bUS-?[123]\b(?!\s+(?:Negative|Subthreshold|Positive):)` (`3` in place of `[123]` for US-3 only). The lookahead skips the legend's own lines (`US-1 Negative:`, `US-2 Subthreshold:`, `US-3 Positive:`). Keep it even after cutting the legend: the report viewer highlights by rerunning your pattern on the full report.
    - Treatment response, also written `LR TR`, `LRTR`, `LI-RADS-TR`, `LR-Viable`, `LR-Nonviable`, `LR-Equivocal`: `(?i)\bLR[-\s]{0,2}TR\b|\bLI-?RADS[-\s]TR\b|\bLR[-\s]{0,2}(viable|nonviable|equivocal)`.
 
-6. **Drop mentions that are not this exam's category.** Count a category only in a sentence with none of the cues below, anywhere in the sentence: `any_match(split(<text>, '.'), s -> regexp_like(s, '<category>') AND NOT regexp_like(s, '(?i)<cues>'))`. Sentences end at periods only, since report text has hard line breaks mid-sentence. The cues: treatment (`treated`, `TACE`, `TARE`, ablation, radioembolization, `status post`, `s/p`), `pretreatment`, `previously`, treatment response, and "no" before the category ("No LR-4 or LR-5 observation"). Allow at most four plain words between them, so "no threshold growth, LR-3" stays. Only add a cue if your sample shows a wrong match.
+6. **Drop mentions that are not this exam's category.** Veto each section's category match when one of these cues comes before it in the same clause, the same way core vetoes negations: `NOT REGEXP_LIKE(<section>, '(?i)(?:<cues>)[^.;:]*<category>')`. The cues: treatment (`treated`, `TACE`, `TARE`, ablation, radioembolization, `status post`, `s/p`), `pretreatment`, `previously`, treatment response, and "no" before the category ("No LR-4 or LR-5 observation"), with at most four plain words between them so "no threshold growth, LR-3" stays: `\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS)`. Only add a cue if your sample shows a wrong match.
 
 7. **Sample once, then count.** Run one small query (`LIMIT 10`) that returns the evidence. If the matches look right, count and answer. Only fix the pattern and sample again if a match is clearly wrong; two samples is the most you need.
 
@@ -31,76 +31,63 @@ For "then", "within N days", or other questions that compare exams over time, al
 
 ## Example: current-exam LR-5 since 2025
 
-The sentence check is the costly step, so `s` first keeps only reports that mention the category at all. The query ends on the table rather than a CTE, repeating the category pattern on the section columns, so the chat's report viewer can show each row's match; that changes no rows.
-
 ```sql
-WITH s AS (
-  SELECT primary_report_identifier,
-         regexp_replace(
-           CASE WHEN COALESCE(TRIM(report_section_impression), '') = ''
-                 AND COALESCE(TRIM(report_section_findings), '') = ''
-                 AND COALESCE(TRIM(report_section_addendum), '') = ''
-                THEN report_text
-                ELSE concat_ws(chr(10), report_section_impression, report_section_findings, report_section_addendum)
-           END,
-           '(?is)\b(?:US\s+)?LI-?RADS\s+(?:v?20\d\d\s+)?REFERENCE\b.*', '') AS search_text
-  FROM reports_latest
-  WHERE year >= 2025
-    AND regexp_like(report_text, '(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?5\b(?!\.\d)')
-), current_lr5 AS (
-  SELECT primary_report_identifier
-  FROM s
-  WHERE any_match(split(search_text, '.'), x ->
-          regexp_like(x, '(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?5\b(?!\.\d)')
-          AND NOT regexp_like(x, '(?i)\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?:LR|LI-?RADS)'))
-)
 SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi,
        requested_dt, observation_dt, message_dt, modality, service_name
 FROM reports_latest
 WHERE year >= 2025
-  AND primary_report_identifier IN (SELECT primary_report_identifier FROM current_lr5)
-  AND (REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?5\b(?!\.\d)')
-       OR REGEXP_LIKE(COALESCE(report_section_findings, ''), '(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?5\b(?!\.\d)')
-       OR REGEXP_LIKE(COALESCE(report_section_addendum, ''), '(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?5\b(?!\.\d)')
+  AND ((REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?5\b(?!\.\d)')
+         AND NOT REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?5\b(?!\.\d))'))
+       OR (REGEXP_LIKE(COALESCE(report_section_findings, ''), '(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?5\b(?!\.\d)')
+         AND NOT REGEXP_LIKE(COALESCE(report_section_findings, ''), '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?5\b(?!\.\d))'))
+       OR (REGEXP_LIKE(COALESCE(report_section_addendum, ''), '(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?5\b(?!\.\d)')
+         AND NOT REGEXP_LIKE(COALESCE(report_section_addendum, ''), '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?5\b(?!\.\d))'))
        OR (COALESCE(TRIM(report_section_impression), '') = ''
-           AND COALESCE(TRIM(report_section_findings), '') = ''
-           AND COALESCE(TRIM(report_section_addendum), '') = ''
-           AND REGEXP_LIKE(report_text, '(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?5\b(?!\.\d)')))
+         AND COALESCE(TRIM(report_section_findings), '') = ''
+         AND COALESCE(TRIM(report_section_addendum), '') = ''
+         AND REGEXP_LIKE(report_text, '(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?5\b(?!\.\d)')
+         AND NOT REGEXP_LIKE(report_text, '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?5\b(?!\.\d))')))
 ```
 
-For evidence when sampling, add `regexp_extract(search_text, '(?is).{0,150}(<category pattern>).{0,150}')` to a `SELECT` over `s`.
+For evidence when sampling, add `regexp_extract(report_section_impression, '(?is).{0,150}(?:<category>).{0,150}')` to the `SELECT`, and the same for findings.
 
 ## Example: LR-3 to LR-4 or LR-5 within 6 months since 2024
 
 The steps are in `references/longitudinal.md`; here they are with this reference's patterns and drop cues. This finds patients with an LR-3 exam followed by an LR-4 or LR-5 exam. It can't tell whether it's the same observation, since a patient may have several, so call the results candidate progressions, not confirmed ones.
 
 ```sql
-WITH exams AS (
+WITH lr3 AS (
   SELECT primary_report_identifier, scout_patient_id,
-         COALESCE(requested_dt, observation_dt, message_dt) AS exam_dt,
-         regexp_replace(
-           CASE WHEN COALESCE(TRIM(report_section_impression), '') = ''
-                 AND COALESCE(TRIM(report_section_findings), '') = ''
-                 AND COALESCE(TRIM(report_section_addendum), '') = ''
-                THEN report_text
-                ELSE concat_ws(chr(10), report_section_impression, report_section_findings, report_section_addendum)
-           END,
-           '(?is)\b(?:US\s+)?LI-?RADS\s+(?:v?20\d\d\s+)?REFERENCE\b.*', '') AS search_text
+         COALESCE(requested_dt, observation_dt, message_dt) AS exam_dt
   FROM reports_latest_epic_view
   WHERE year >= 2024
-    AND regexp_like(report_text, '(?i)\bLR[-\s]{0,2}[345]\b|\bLI-?RADS')
-), lr3 AS (
-  SELECT primary_report_identifier, scout_patient_id, exam_dt
-  FROM exams
-  WHERE any_match(split(search_text, '.'), x ->
-          regexp_like(x, '(?i)\bLR[-\s]{0,2}3\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?3\b(?!\.\d)')
-          AND NOT regexp_like(x, '(?i)\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?:LR|LI-?RADS)'))
+    AND ((REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?i)\bLR[-\s]{0,2}3\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?3\b(?!\.\d)')
+           AND NOT REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}3\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?3\b(?!\.\d))'))
+         OR (REGEXP_LIKE(COALESCE(report_section_findings, ''), '(?i)\bLR[-\s]{0,2}3\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?3\b(?!\.\d)')
+           AND NOT REGEXP_LIKE(COALESCE(report_section_findings, ''), '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}3\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?3\b(?!\.\d))'))
+         OR (REGEXP_LIKE(COALESCE(report_section_addendum, ''), '(?i)\bLR[-\s]{0,2}3\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?3\b(?!\.\d)')
+           AND NOT REGEXP_LIKE(COALESCE(report_section_addendum, ''), '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}3\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?3\b(?!\.\d))'))
+         OR (COALESCE(TRIM(report_section_impression), '') = ''
+           AND COALESCE(TRIM(report_section_findings), '') = ''
+           AND COALESCE(TRIM(report_section_addendum), '') = ''
+           AND REGEXP_LIKE(report_text, '(?i)\bLR[-\s]{0,2}3\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?3\b(?!\.\d)')
+           AND NOT REGEXP_LIKE(report_text, '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}3\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?3\b(?!\.\d))')))
 ), lr45 AS (
-  SELECT primary_report_identifier, scout_patient_id, exam_dt
-  FROM exams
-  WHERE any_match(split(search_text, '.'), x ->
-          regexp_like(x, '(?i)\bLR[-\s]{0,2}[45]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[45]\b(?!\.\d)')
-          AND NOT regexp_like(x, '(?i)\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?:LR|LI-?RADS)'))
+  SELECT primary_report_identifier, scout_patient_id,
+         COALESCE(requested_dt, observation_dt, message_dt) AS exam_dt
+  FROM reports_latest_epic_view
+  WHERE year >= 2024
+    AND ((REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?i)\bLR[-\s]{0,2}[45]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?[45]\b(?!\.\d)')
+           AND NOT REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}[45]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?[45]\b(?!\.\d))'))
+         OR (REGEXP_LIKE(COALESCE(report_section_findings, ''), '(?i)\bLR[-\s]{0,2}[45]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?[45]\b(?!\.\d)')
+           AND NOT REGEXP_LIKE(COALESCE(report_section_findings, ''), '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}[45]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?[45]\b(?!\.\d))'))
+         OR (REGEXP_LIKE(COALESCE(report_section_addendum, ''), '(?i)\bLR[-\s]{0,2}[45]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?[45]\b(?!\.\d)')
+           AND NOT REGEXP_LIKE(COALESCE(report_section_addendum, ''), '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}[45]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?[45]\b(?!\.\d))'))
+         OR (COALESCE(TRIM(report_section_impression), '') = ''
+           AND COALESCE(TRIM(report_section_findings), '') = ''
+           AND COALESCE(TRIM(report_section_addendum), '') = ''
+           AND REGEXP_LIKE(report_text, '(?i)\bLR[-\s]{0,2}[45]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?[45]\b(?!\.\d)')
+           AND NOT REGEXP_LIKE(report_text, '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}[45]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?[45]\b(?!\.\d))')))
 ), pairs AS (
   SELECT a.primary_report_identifier AS a_id, b.primary_report_identifier AS b_id
   FROM lr3 a
