@@ -74,6 +74,7 @@ jobs:
       xnat-role-reconciler: ${{ steps.plan.outputs.xnat-role-reconciler }}
       data-explorer: ${{ steps.plan.outputs.data-explorer }}
       hive-metastore: ${{ steps.plan.outputs.hive-metastore }}
+      xnat-lake-loader: ${{ steps.plan.outputs.xnat-lake-loader }}
       hl7-transformer-chart: ${{ steps.plan.outputs.hl7-transformer-chart }}
       dcm4chee-chart: ${{ steps.plan.outputs.dcm4chee-chart }}
       hive-metastore-chart: ${{ steps.plan.outputs.hive-metastore-chart }}
@@ -87,6 +88,7 @@ jobs:
       open-webui-bootstrap-chart: ${{ steps.plan.outputs.open-webui-bootstrap-chart }}
       orthanc-chart: ${{ steps.plan.outputs.orthanc-chart }}
       report-viewer-chart: ${{ steps.plan.outputs.report-viewer-chart }}
+      xnat-lake-loader-chart: ${{ steps.plan.outputs.xnat-lake-loader-chart }}
       scout-dashboards-chart: ${{ steps.plan.outputs.scout-dashboards-chart }}
       scout-opa-chart: ${{ steps.plan.outputs.scout-opa-chart }}
       temporal-bootstrap-chart: ${{ steps.plan.outputs.temporal-bootstrap-chart }}
@@ -188,6 +190,8 @@ jobs:
               - 'data-explorer/**'
             hive-metastore:
               - 'hive-metastore/**'
+            xnat-lake-loader:
+              - 'extractor/xnat-lake-loader/**'
             hl7-transformer-chart:
               - 'helm/extractor/hl7-transformer/**'
             dcm4chee-chart:
@@ -198,6 +202,8 @@ jobs:
               - 'helm/hl7-listener/**'
             hl7log-extractor-chart:
               - 'helm/extractor/hl7log-extractor/**'
+            xnat-lake-loader-chart:
+              - 'helm/extractor/xnat-lake-loader/**'
             keycloak-config-cli-chart:
               - 'helm/keycloak-config-cli/**'
               - 'ansible/group_vars/all/versions.yaml'
@@ -346,6 +352,7 @@ jobs:
       xnat-role-reconciler: ${{ matrix.image-name == 'xnat-role-reconciler' && steps.build.outputs.artifact-id || '' }}
       data-explorer: ${{ matrix.image-name == 'data-explorer' && steps.build.outputs.artifact-id || '' }}
       hive-metastore: ${{ matrix.image-name == 'hive-metastore' && steps.build.outputs.artifact-id || '' }}
+      xnat-lake-loader: ${{ matrix.image-name == 'xnat-lake-loader' && steps.build.outputs.artifact-id || '' }}
     permissions:
       contents: read
       packages: read
@@ -385,6 +392,8 @@ jobs:
             subproject: data-explorer
           - image-name: hive-metastore
             subproject: hive-metastore
+          - image-name: xnat-lake-loader
+            subproject: extractor/xnat-lake-loader
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 'Build/Cache Image - ${{ matrix.image-name }}'
@@ -528,6 +537,9 @@ jobs:
           cd data-explorer && uv sync --frozen
           uv run python -c "import psycopg; psycopg.connect('postgresql://postgres:test@localhost:5432/postgres', autocommit=True).execute('CREATE DATABASE data_explorer_test')"
           uv run pytest -v
+      - name: 'Unit tests: xnat-lake-loader'
+        shell: bash
+        run: cd extractor/xnat-lake-loader && pip install -e '.[test]' && pytest -v
       - name: 'Example pluggable app: fragment passes the reconciler'
         shell: bash
         run: .github/scripts/check-example-fragment.py
@@ -1934,6 +1946,10 @@ jobs:
             image-name: data-explorer
             chart-dir: helm/data-explorer
             changed: data-explorer-chart
+          - chart-name: xnat-lake-loader
+            image-name: xnat-lake-loader
+            chart-dir: helm/extractor/xnat-lake-loader
+            changed: xnat-lake-loader-chart
           - chart-name: launchpad
             image-name: launchpad
             chart-dir: helm/launchpad
@@ -2106,6 +2122,12 @@ jobs:
         with:
           artifact-id: ${{ needs.build-and-upload.outputs['hive-metastore'] }}
           image-name: hive-metastore
+      - name: 'Push Image - xnat-lake-loader'
+        if: needs.changes.outputs.xnat-lake-loader == 'true'
+        uses: ./.github/actions/docker-push
+        with:
+          artifact-id: ${{ needs.build-and-upload.outputs['xnat-lake-loader'] }}
+          image-name: xnat-lake-loader
 
   haul-guard-canary:
     # publish-haul's sync fails closed by counting hauler's "signature verified for
