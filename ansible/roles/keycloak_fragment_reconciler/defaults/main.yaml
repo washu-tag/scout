@@ -29,6 +29,10 @@ keycloak_fragment_reconciler_watched_namespaces:
 # has xnat-audience when XNAT is enabled.
 keycloak_fragment_reconciler_offered_client_scopes: "{{ ['xnat-audience'] if enable_xnat | default(false) | bool else [] }}"
 
+# App views an app principal may name under `appViews`, offered to every app (ADR
+# 0048). `patient_id_links` is the only one. Empty offers none.
+keycloak_fragment_reconciler_offered_app_views: []
+
 keycloak_fragment_reconciler_resources_default:
   requests:
     cpu: 10m

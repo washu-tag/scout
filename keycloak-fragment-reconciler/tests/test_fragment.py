@@ -12,8 +12,8 @@ from collections.abc import Collection
 import pytest
 from conftest import HOSTNAME, TIERS, fragment_text, with_fields
 
+from scout_keycloak_fragment_reconciler.contract import API_VERSION
 from scout_keycloak_fragment_reconciler.fragment import (
-    API_VERSION,
     RESERVED_CLAIMS,
     FragmentError,
     check_site_rules,

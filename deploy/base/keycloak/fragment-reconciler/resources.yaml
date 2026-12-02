@@ -58,3 +58,8 @@ spec:
     # as a deletion.
     watchedNamespaces:
       - ALL
+    # App views offered to every app principal (ADR 0048), comma-separated; the
+    # chart joins this list with commas. A cluster-var, so only the site can set
+    # it. Empty offers none.
+    offeredAppViews:
+      - '${keycloak_fragment_reconciler_offered_app_views:=}'
