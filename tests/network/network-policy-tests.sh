@@ -7,9 +7,7 @@
 #   - opa-trino     (scout-analytics): the AuthZ decision engine, restricted
 #                   to the trino-analytics coordinator and Report Viewer on
 #                   port 8181.
-#   - trino         (scout-analytics): user-facing Trino, HTTPS (8443) from its
-#                   own namespace and from pods labelled as Trino clients in any
-#                   namespace; HTTP (8080) from no one outside Trino.
+#   - trino         (scout-analytics): user-facing Trino.
 #
 # Spins up short-lived pods in different namespaces / with different labels
 # and confirms each can or can't reach its target. Runs all test pods in
@@ -56,8 +54,8 @@ TRINO_CLIENT_LABEL='trino.scout.xnat.org/client=true'
 #   opa-trino         — needs OPA + trino-analytics. Both smoke-test sides
 #                       (trino role deploys both).
 #   report-viewer-ingress — needs the report-viewer Service. Analytics side.
-#   trino-https       — needs trino-analytics. Both smoke-test sides.
-#   trino-apps        — needs trino-analytics. Both smoke-test sides.
+#   trino-https       — needs trino-analytics.
+#   trino-apps        — needs trino-analytics.
 INCLUDE_GROUPS=""
 
 while [[ $# -gt 0 ]]; do
@@ -170,14 +168,11 @@ if include_group "report-viewer-ingress"; then
   queue_test rv-owui-allowed        scout-analytics 200 'app.kubernetes.io/name=open-webui' "$REPORT_VIEWER_HOST" "$REPORT_VIEWER_PORT" "$REPORT_VIEWER_PATH"
 fi
 
-# trino: HTTPS from its own namespace whatever the offer; plain HTTP from no
-# other namespace, labelled or not.
 if include_group "trino-https"; then
   queue_test trino-https-analytics  scout-analytics 200 ''                    "$TRINO_HOST" 8443 "$TRINO_PATH" https
   queue_test trino-http-client      scout-extractor 000 "$TRINO_CLIENT_LABEL" "$TRINO_HOST" 8080 "$TRINO_PATH"
 fi
 
-# A labelled pod in another namespace reaches HTTPS; an unlabelled one doesn't.
 if include_group "trino-apps"; then
   queue_test trino-apps-labelled   scout-extractor 200 "$TRINO_CLIENT_LABEL" "$TRINO_HOST" 8443 "$TRINO_PATH" https
   queue_test trino-apps-unlabelled scout-extractor 000 ''                    "$TRINO_HOST" 8443 "$TRINO_PATH" https
