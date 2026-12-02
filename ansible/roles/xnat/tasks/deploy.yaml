@@ -239,6 +239,7 @@
     kind: Middleware
     name: security-headers-sameorigin
     namespace: '{{ traefik_namespace }}'
+  when: traefik_namespace != xnat_namespace
 
 # XNAT is session-based and Traefik load-balances across pod endpoints, so with
 # >1 replica the login/openid handshake bounces between pods (no shared session
