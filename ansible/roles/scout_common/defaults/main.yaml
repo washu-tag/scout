@@ -445,6 +445,12 @@ xnat_plugins_default:
           # someone with no XNAT account is refused rather than silently provisioning
           # one; they sign in through the browser once first.
           openid.keycloak.bearer.forceUserCreate: 'false'
+          # Publish /.well-known/oauth-protected-resource (plugin 2.0.0 and later), which
+          # tells a desktop tool which realm and client to sign in with. Tools without an
+          # entry of their own use the default one.
+          openid.discovery.enabled: 'true'
+          openid.discovery.provider: keycloak
+          openid.discovery.clients.default.clientId: xnat-tools
           # Skip the login page when the user already has a Keycloak session (prompt=none).
           openid.keycloak.autoLogin: 'true'
           # Log out through oauth2-proxy, as the other Scout services do: it clears the edge

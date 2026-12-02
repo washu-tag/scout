@@ -1,0 +1,62 @@
+---
+# Desktop tools and scripts sign in through the xnat-tools client and call XNAT's API
+# with a bearer token, which oauth2-proxy doesn't accept. Those requests go
+# straight to XNAT, whose openid plugin checks the token's audience and the
+# xnat-access role. Browser requests carry no bearer token and keep the edge gate.
+# The tools find the realm and client in the public discovery document.
+#
+# XNAT must authenticate these requests by the token alone. The plugin doesn't
+# check a token when the request already has an XNAT session, and XNAT reads only
+# the first Authorization header, so the route drops cookies and takes a request
+# only when every Authorization value is a bearer token.
+- name: Apply the cookie-dropping middleware for bearer-token requests
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: traefik.io/v1alpha1
+      kind: Middleware
+      metadata:
+        name: drop-cookies
+        namespace: '{{ xnat_namespace }}'
+      spec:
+        headers:
+          customRequestHeaders:
+            Cookie: ''
+
+- name: Route bearer-token API requests to XNAT past oauth2-proxy
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: traefik.io/v1alpha1
+      kind: IngressRoute
+      metadata:
+        name: xnat-bearer
+        namespace: '{{ xnat_namespace }}'
+      spec:
+        entryPoints:
+          - websecure
+        routes:
+          - kind: Rule
+            match: >-
+              Host(`xnat.{{ server_hostname }}`)
+              && (PathPrefix(`/data/`) || PathPrefix(`/REST/`) || PathPrefix(`/xapi/`))
+              && HeaderRegexp(`Authorization`, `(?i)^bearer `)
+              && !HeaderRegexp(`Authorization`, `(?i)^(?:[^b]|b[^e]|be[^a]|bea[^r]|bear[^e]|beare[^r]|bearer[^ ]|.{0,6}$)`)
+            priority: 1000
+            middlewares:
+              - name: drop-cookies
+              - name: security-headers-sameorigin
+            services:
+              - name: '{{ xnat_helm_release_name }}'
+                port: 80
+          - kind: Rule
+            match: >-
+              Host(`xnat.{{ server_hostname }}`)
+              && Path(`/.well-known/oauth-protected-resource`)
+            priority: 1000
+            middlewares:
+              - name: security-headers-sameorigin
+            services:
+              - name: '{{ xnat_helm_release_name }}'
+                port: 80
+        tls: {}
