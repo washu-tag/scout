@@ -283,6 +283,7 @@ def import_hl7_files_to_deltalake(
     health_file: Path,
     create_mapping: bool = True,
     on_spark_failure: Optional[Callable[[], None]] = None,
+    publish_app_views: bool = False,
 ) -> int:
     """Extract data from HL7 messages and write to Delta Lake."""
     activity_info = activity.info()
@@ -700,7 +701,12 @@ def import_hl7_files_to_deltalake(
         success_paths = [row.source_file for row in df.select("source_file").collect()]
 
         df.unpersist()
-        process_derivative_data(spark, report_table_name, create_mapping=create_mapping)
+        process_derivative_data(
+            spark,
+            report_table_name,
+            create_mapping=create_mapping,
+            publish_app_views=publish_app_views,
+        )
 
         activity.heartbeat()
         # write_successes runs inside the session context so that a cancellation
