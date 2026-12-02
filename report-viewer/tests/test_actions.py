@@ -1117,9 +1117,11 @@ def test_invoke_backend_call_action_cuts_long_filters(
     r = client.post(
         f"/api/searches/{search_id}/actions/explore-xnat-demo/invoke",
         headers=bearer_headers,
-        json={"filters": ["x" * 1500] + ["modality in (CT)"] * 40},
+        json={"filters": ["x" * 10_500, "y" * 10_000] + ["modality in (CT)"] * 40},
     )
     assert r.status_code == 200, r.text
     filters = _FakeAsyncClient.last_call["json"]["filters"]
-    assert len(filters) == 32
-    assert filters[0] == "x" * 1000
+    assert len(filters) == 16
+    assert filters[0] == "x" * 9_999 + "…"
+    assert filters[1] == "y" * 10_000
+    assert filters[2] == "modality in (CT)"

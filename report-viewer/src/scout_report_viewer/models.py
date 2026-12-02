@@ -302,8 +302,12 @@ class PlotMeta(BaseModel):
     owui_chat_id: str = ""
 
 
-MAX_FILTERS = 32
-MAX_FILTER_CHARS = 1000
+# Abuse guards only: well above what the SPA builds (about 13 clauses; an
+# evidence phrase can run to a paragraph).
+MAX_FILTERS = 16
+MAX_FILTER_CHARS = 10_000
+# Ends a filter cut to MAX_FILTER_CHARS; counted within the cap.
+FILTER_CUT_MARKER = "…"
 
 
 class ActionInvokeRequest(BaseModel):
@@ -315,7 +319,8 @@ class ActionInvokeRequest(BaseModel):
 
     visible_report_ids: list[str] | None = None
     # Readable text of the filters behind visible_report_ids; the invoke
-    # forwards at most MAX_FILTERS of them, each cut to MAX_FILTER_CHARS.
+    # forwards at most MAX_FILTERS of them, any longer than MAX_FILTER_CHARS
+    # cut to that length ending in FILTER_CUT_MARKER.
     filters: list[str] | None = None
 
 
