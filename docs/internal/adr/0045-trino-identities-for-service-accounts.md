@@ -39,6 +39,15 @@ creates service-account users without this validation, so it constrains only peo
 Ansible reserves the view owners listed in `scout_common`, the list it also gives OPA. The
 GitOps lane reserves the realm chart's default, which CI keeps equal to that list.
 
+### A service account is never an approved user
+
+The users bundle marks each service-account user (ADR 0021). OPA's approval gate is false
+for a service account even in an approved group, and the user administration console
+(ADR 0025) treats a service account as not found. A service account reaches data only as
+an impersonator, which OPA names, or as an app principal through its app views
+(ADR 0048). No identity may impersonate a service account or a view owner, whose
+identities carry exemptions an end user must not inherit.
+
 ## Consequences
 
 - Trino's query log and OPA's decision log show every service account with its prefix.

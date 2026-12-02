@@ -646,12 +646,13 @@ public class ScoutUsersResource {
         return new OffboardResult(user.getUsername(), wasAdmin);
     }
 
+    /** A person's account; a service account is not one, so it is not found. */
     private UserModel requireUser(RealmModel realm, String userId) {
         if (userId == null || userId.isBlank()) {
             throw new IllegalArgumentException("userId is required");
         }
         UserModel user = session.users().getUserById(realm, userId);
-        if (user == null) {
+        if (user == null || user.getServiceAccountClientLink() != null) {
             throw new NoSuchElementException("user not found: " + userId);
         }
         return user;

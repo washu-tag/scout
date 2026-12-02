@@ -1065,7 +1065,6 @@ test_random_user_cannot_impersonate if {
 test_service_principal_cannot_impersonate_a_service_principal if {
 	not trino.allow with input as impersonate_input(superset_principal, report_viewer_principal)
 	not trino.allow with input as impersonate_input(report_viewer_principal, superset_principal)
-	not trino.allow with input as impersonate_input(report_viewer_principal, "service-account-anything")
 }
 
 test_service_principal_cannot_impersonate_a_view_owner if {
@@ -1081,6 +1080,11 @@ test_a_near_name_is_not_the_principal_it_resembles if {
 		with data.view_owner_principals as fixture_view_owner_principals
 	not trino.allow with input as execute_query_input("service-account-trino", [])
 		with data.view_owner_principals as fixture_view_owner_principals
+}
+
+test_an_app_principal_is_inert_without_a_grant if {
+	not trino.allow with input as execute_query_input("service-account-subject-broker", [])
+	not trino.allow with input as select_input("service-account-subject-broker", [], "delta", "default", "reports")
 }
 
 test_admin_cannot_impersonate if {
@@ -1228,4 +1232,154 @@ test_report_viewer_other_metadata_tables_stay_filtered if {
 test_other_identities_history_stays_filtered if {
 	history_filter_check(superset_principal, "reports_latest$history") == {{"expression": "1=0"}}
 	history_filter_check("alice", "reports_latest$history") == {{"expression": "1=0"}}
+}
+
+# === App principals (ADR 0048) ================================================
+# A Pluggable App's principal reads only the app views its client grants, and
+# only while the bundle marks it an enabled service account.
+
+app_principal_user := "service-account-subject-broker"
+
+app_principal_attrs := {
+	"enabled": true,
+	"groups": [],
+	"service_account": true,
+	"app_views": ["patient_id_links"],
+}
+
+schema_input(user, operation, schema) := {
+	"context": {"identity": {"user": user, "groups": []}},
+	"action": {"operation": operation, "resource": {"schema": {"catalogName": "delta", "schemaName": schema}}},
+}
+
+access_catalog_input(user, catalog) := {
+	"context": {"identity": {"user": user, "groups": []}},
+	"action": {"operation": "AccessCatalog", "resource": {"catalog": {"name": catalog}}},
+}
+
+test_app_principal_selects_its_granted_view if {
+	trino.allow with input as select_input(app_principal_user, [], "delta", "app_views", "patient_id_links")
+		with trino.user_attrs as app_principal_attrs
+	trino.allow with input as execute_query_input(app_principal_user, [])
+		with trino.user_attrs as app_principal_attrs
+	trino.allow with input as access_catalog_input(app_principal_user, "delta")
+		with trino.user_attrs as app_principal_attrs
+}
+
+test_app_principal_reads_nothing_else if {
+	not trino.allow with input as select_input(app_principal_user, [], "delta", "app_views", "other_view")
+		with trino.user_attrs as app_principal_attrs
+	not trino.allow with input as select_input(app_principal_user, [], "delta", "default", "reports")
+		with trino.user_attrs as app_principal_attrs
+	not trino.allow with input as select_input(app_principal_user, [], "delta", "default", "reports_report_patient_mapping")
+		with trino.user_attrs as app_principal_attrs
+	not trino.allow with input as select_input(app_principal_user, [], "system", "runtime", "queries")
+		with trino.user_attrs as app_principal_attrs
+	not trino.allow with input as access_catalog_input(app_principal_user, "system")
+		with trino.user_attrs as app_principal_attrs
+}
+
+test_app_principal_cannot_list_what_it_reads if {
+	not trino.allow with input as schema_input(app_principal_user, "FilterSchemas", "app_views")
+		with trino.user_attrs as app_principal_attrs
+	not trino.allow with input as schema_input(app_principal_user, "ShowTables", "app_views")
+		with trino.user_attrs as app_principal_attrs
+}
+
+test_a_grant_names_only_app_views if {
+	attrs := object.union(app_principal_attrs, {"app_views": ["reports"]})
+	not trino.allow with input as select_input(app_principal_user, [], "delta", "default", "reports")
+		with trino.user_attrs as attrs
+}
+
+test_a_disabled_service_account_loses_its_grant if {
+	attrs := object.union(app_principal_attrs, {"enabled": false})
+	not trino.allow with input as select_input(app_principal_user, [], "delta", "app_views", "patient_id_links")
+		with trino.user_attrs as attrs
+	not trino.allow with input as execute_query_input(app_principal_user, [])
+		with trino.user_attrs as attrs
+}
+
+# The listener writes the flag as a boolean after the user's attributes, so an
+# attribute of the same name, which is always a list, can't stand in for it.
+test_only_the_listeners_flag_makes_an_app_principal if {
+	no_flag := object.remove(app_principal_attrs, ["service_account"])
+	not trino.allow with input as select_input(app_principal_user, [], "delta", "app_views", "patient_id_links")
+		with trino.user_attrs as no_flag
+	attribute_flag := object.union(app_principal_attrs, {"service_account": ["true"]})
+	not trino.allow with input as select_input(app_principal_user, [], "delta", "app_views", "patient_id_links")
+		with trino.user_attrs as attribute_flag
+}
+
+test_users_cannot_see_app_views if {
+	attrs := {"enabled": true, "groups": ["scout-admin"], "bypass_hidden_tables": ["true"]}
+	not trino.allow with input as select_input("alice", ["scout-admin"], "delta", "app_views", "patient_id_links")
+		with trino.user_attrs as attrs
+	not trino.allow with input as schema_input("alice", "FilterSchemas", "app_views")
+		with trino.user_attrs as attrs
+	not trino.allow with input as schema_input("alice", "ShowTables", "app_views")
+		with trino.user_attrs as attrs
+	trino.allow with input as schema_input("alice", "FilterSchemas", "default")
+		with trino.user_attrs as attrs
+}
+
+test_a_user_with_app_views_attribute_gets_nothing if {
+	attrs := {"enabled": true, "groups": ["scout-user"], "app_views": ["patient_id_links"]}
+	not trino.allow with input as select_input("alice", ["scout-user"], "delta", "app_views", "patient_id_links")
+		with trino.user_attrs as attrs
+}
+
+test_app_principal_reads_unfiltered_and_unmasked if {
+	inp := select_input(app_principal_user, [], "delta", "app_views", "patient_id_links")
+	count(trino.rowFilters) == 0 with input as inp
+		with trino.user_attrs as app_principal_attrs
+		with data.attribute_filters as fixture_attribute_filters
+		with data.filtered_tables as [{"catalog": "delta", "schema": "app_views", "table": "patient_id_links"}]
+	count(trino.rowFilters) == 0 with input as inp
+		with trino.user_attrs as object.union(app_principal_attrs, {"allowed_facilities": ["WUSM"]})
+		with data.attribute_filters as fixture_attribute_filters
+		with data.filtered_tables as [{"catalog": "delta", "schema": "app_views", "table": "patient_id_links"}]
+	masks := batch_mask_input(app_principal_user, [], "delta", "app_views", "patient_id_links", ["mpi"])
+	count(trino.batchColumnMasks) == 0 with input as masks
+		with trino.user_attrs as object.union(app_principal_attrs, {"redact_select_identifiers": ["true"]})
+		with data.masked_columns as ["mpi"]
+}
+
+test_service_accounts_cannot_be_impersonated if {
+	not trino.allow with input as impersonate_input(superset_principal, app_principal_user)
+	not trino.allow with input as impersonate_input(report_viewer_principal, "service-account-anything")
+}
+
+test_app_principal_cannot_impersonate if {
+	not trino.allow with input as impersonate_input(app_principal_user, "alice@example.org")
+		with trino.user_attrs as app_principal_attrs
+}
+
+test_app_principal_through_the_bundle if {
+	trino.allow with input as select_input(app_principal_user, [], "delta", "app_views", "patient_id_links")
+		with data.users as {app_principal_user: app_principal_attrs}
+	not trino.allow with input as select_input(app_principal_user, [], "delta", "app_views", "patient_id_links")
+		with data.users as {}
+}
+
+test_a_service_account_in_an_approved_group_is_not_a_user if {
+	attrs := object.union(app_principal_attrs, {"groups": ["scout-admin"], "bypass_hidden_tables": ["true"]})
+	not trino.allow with input as select_input(app_principal_user, [], "delta", "default", "reports")
+		with trino.user_attrs as attrs
+	not trino.allow with input as schema_input(app_principal_user, "FilterSchemas", "default")
+		with trino.user_attrs as attrs
+	not trino.allow with input as access_catalog_input(app_principal_user, "system")
+		with trino.user_attrs as attrs
+}
+
+test_app_principal_exemptions_stop_at_app_views if {
+	inp := select_input(app_principal_user, [], "delta", "default", "reports")
+	trino.rowFilters == {{"expression": "1=0"}} with input as inp
+		with trino.user_attrs as app_principal_attrs
+		with data.attribute_filters as fixture_attribute_filters
+		with data.filtered_tables as [{"catalog": "delta", "schema": "default", "table": "reports"}]
+	masks := batch_mask_input(app_principal_user, [], "delta", "default", "reports", ["mpi"])
+	count(trino.batchColumnMasks) == 1 with input as masks
+		with trino.user_attrs as object.union(app_principal_attrs, {"redact_select_identifiers": ["true"]})
+		with data.masked_columns as ["mpi"]
 }
