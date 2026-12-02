@@ -182,10 +182,14 @@ def add_app_views(mapping_table_name: str):
     catalog = os.environ["TRINO_CATALOG"]
     with trino_connection() as conn:
         cur = conn.cursor()
+        # DDL identifiers can't be bound as parameters. These come from this
+        # module's constants and the operator's report table name.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query
         cur.execute(f"CREATE SCHEMA IF NOT EXISTS {APP_VIEW_SCHEMA}")
         cur.fetchall()
         for view in APP_VIEW_COLUMNS:
             source = f"{catalog}.default.{mapping_table_name}"
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             cur.execute(
                 f"CREATE OR REPLACE VIEW {APP_VIEW_SCHEMA}.{view} SECURITY DEFINER AS "
                 + app_view_query(view, source)

@@ -67,6 +67,8 @@ def principal_token() -> str:
             "scope": "trino-audience",
         }
     ).encode()
+    # The chart sets TOKEN_URL; no request can change it.
+    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
     with urllib.request.urlopen(TOKEN_URL, data=body, timeout=10) as response:
         return json.load(response)["access_token"]
 
@@ -81,6 +83,9 @@ def trino_rows(sql: str) -> list:
     )
     rows = []
     while request is not None:
+        # TRINO_URL comes from the chart, then nextUri from Trino, verified by
+        # Scout's CA.
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
         with urllib.request.urlopen(request, context=context, timeout=30) as response:
             result = json.load(response)
         if "error" in result:
