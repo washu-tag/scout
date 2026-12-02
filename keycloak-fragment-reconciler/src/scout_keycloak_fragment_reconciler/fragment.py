@@ -114,6 +114,16 @@ class ClientSpec(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _check_service_account_client_id(self) -> ClientSpec:
+        if self.send_notifications and self.client_id != self.client_id.lower():
+            raise ValueError(
+                f"clientId {self.client_id!r} must be lowercase with "
+                "sendNotifications, because Keycloak lowercases the username of "
+                "the client's service account"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _check_lists_unique(self) -> ClientSpec:
         """Keycloak stores redirect URIs in a Set, so a duplicate reads back
         deduplicated and the client is rewritten as drifted every pass."""

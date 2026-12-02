@@ -27,9 +27,11 @@ same holds for a person whose username equals a service account's identity.
 
 Trino has no JWT user mapping, so a service account's identity is
 `service-account-<clientId>`, the impersonators' included: OPA names them
-`service-account-superset_svc` and `service-account-report_viewer_svc`. Keycloak keeps
-clientIds unique in the realm, so no service account can take another's identity, and no
-clientId can produce a person's username or a view owner's name.
+`service-account-superset_svc` and `service-account-report_viewer_svc`. Keycloak
+lowercases usernames and keeps them unique in the realm, so no service account can take
+another's identity; a client whose service-account username is taken gets none. Scout gives
+a service account only to a client with a lowercase clientId, so no two of its clients
+contend for one. No clientId can produce a person's username or a view owner's name.
 
 ### No person holds a reserved username
 

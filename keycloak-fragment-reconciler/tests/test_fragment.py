@@ -175,6 +175,16 @@ class TestSendNotifications:
         with pytest.raises(FragmentError, match="sendNotifications"):
             parse(with_fields(f"    sendNotifications: {value}"))
 
+    def test_it_needs_a_lowercase_client_id(self):
+        """Two clientIds that differ only in case would share a service account
+        username, so the second would get none."""
+        text = with_fields("    sendNotifications: true").replace(
+            "clientId: hello", "clientId: Hello"
+        )
+        with pytest.raises(FragmentError, match="must be lowercase"):
+            parse(text)
+        assert parse(fragment_text().replace("clientId: hello", "clientId: Hello"))
+
     def test_it_does_not_open_the_service_account_switch(self):
         with pytest.raises(FragmentError, match="Extra inputs|extra"):
             parse(
