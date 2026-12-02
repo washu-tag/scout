@@ -79,8 +79,8 @@ report-viewer, browser SPA / iframe (JWT + impersonation, header-driven)
        ↓ verifies gateway secret, reads username header → user context
        ↓ trino_client mints report_viewer_svc JWT (client_credentials; aud=trino; cached, re-minted at 4/5 lifetime)
        ↓ HTTP: Bearer <report_viewer_svc JWT>, X-Trino-User: <user>
-  Trino: principal=report_viewer_svc, user=alice → OPA evaluates against data.users["alice"]
-                                       impersonation: report_viewer_svc ∈ trino_service_principals
+  Trino: principal=service-account-report_viewer_svc, user=alice → OPA evaluates against data.users["alice"]
+                                       impersonation: service-account-report_viewer_svc ∈ trino_service_principals
 
 report-viewer, OWUI tool runtime (JWT + impersonation, Bearer inbound)
 ──────────────────────────────────────────────────────────────────────────────
@@ -90,8 +90,8 @@ report-viewer, OWUI tool runtime (JWT + impersonation, Bearer inbound)
        ↓ reads preferred_username from validated token; JWT discarded (never forwarded)
        ↓ trino_client mints report_viewer_svc JWT (client_credentials; aud=trino; cached, re-minted at 4/5 lifetime)
        ↓ HTTP: Bearer <report_viewer_svc JWT>, X-Trino-User: <user>
-  Trino: principal=report_viewer_svc, user=alice → OPA evaluates against data.users["alice"]
-                                       impersonation: report_viewer_svc ∈ trino_service_principals
+  Trino: principal=service-account-report_viewer_svc, user=alice → OPA evaluates against data.users["alice"]
+                                       impersonation: service-account-report_viewer_svc ∈ trino_service_principals
 ```
 
 ### iframe embedding

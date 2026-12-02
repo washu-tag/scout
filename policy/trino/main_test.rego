@@ -256,9 +256,9 @@ test_hidden_tables_metadata_tables_allowed_with_bypass if {
 }
 
 test_report_viewer_reads_only_a_hidden_tables_history if {
-	hidden_metadata_allowed("report_viewer_svc", {}, "reports_report_patient_mapping$history")
-	not hidden_metadata_allowed("report_viewer_svc", {}, "reports_report_patient_mapping$files")
-	not hidden_metadata_allowed("report_viewer_svc", {}, "reports_report_patient_mapping")
+	hidden_metadata_allowed("service-account-report_viewer_svc", {}, "reports_report_patient_mapping$history")
+	not hidden_metadata_allowed("service-account-report_viewer_svc", {}, "reports_report_patient_mapping$files")
+	not hidden_metadata_allowed("service-account-report_viewer_svc", {}, "reports_report_patient_mapping")
 }
 
 test_unhidden_tables_metadata_tables_unaffected if {
@@ -999,17 +999,21 @@ impersonate_input(principal, target_user) := {
 	},
 }
 
+superset_principal := "service-account-superset_svc"
+
+report_viewer_principal := "service-account-report_viewer_svc"
+
 test_superset_svc_can_impersonate if {
-	trino.allow with input as impersonate_input("superset_svc", "alice@example.org")
+	trino.allow with input as impersonate_input(superset_principal, "alice@example.org")
 }
 
 # The retired Voilà principal's Keycloak client can outlive it on a site's realm.
 test_voila_svc_cannot_impersonate if {
-	not trino.allow with input as impersonate_input("voila_svc", "alice@example.org")
+	not trino.allow with input as impersonate_input("service-account-voila_svc", "alice@example.org")
 }
 
 test_report_viewer_svc_can_impersonate if {
-	trino.allow with input as impersonate_input("report_viewer_svc", "alice@example.org")
+	trino.allow with input as impersonate_input(report_viewer_principal, "alice@example.org")
 }
 
 test_random_user_cannot_impersonate if {
@@ -1017,12 +1021,23 @@ test_random_user_cannot_impersonate if {
 }
 
 test_service_principal_cannot_impersonate_a_service_principal if {
-	not trino.allow with input as impersonate_input("superset_svc", "report_viewer_svc")
-	not trino.allow with input as impersonate_input("report_viewer_svc", "superset_svc")
+	not trino.allow with input as impersonate_input(superset_principal, report_viewer_principal)
+	not trino.allow with input as impersonate_input(report_viewer_principal, superset_principal)
+	not trino.allow with input as impersonate_input(report_viewer_principal, "service-account-anything")
 }
 
 test_service_principal_cannot_impersonate_a_view_owner if {
-	not trino.allow with input as impersonate_input("superset_svc", "trino")
+	not trino.allow with input as impersonate_input(superset_principal, "trino")
+		with data.view_owner_principals as fixture_view_owner_principals
+}
+
+# Trino identities keep `service-account-` (ADR 0045), so a name that matches a
+# trusted principal only after adding or dropping the prefix is a stranger.
+test_a_near_name_is_not_the_principal_it_resembles if {
+	not trino.allow with input as impersonate_input("superset_svc", "alice@example.org")
+	not trino.allow with input as select_input("service-account-trino", [], "delta", "default", "reports")
+		with data.view_owner_principals as fixture_view_owner_principals
+	not trino.allow with input as execute_query_input("service-account-trino", [])
 		with data.view_owner_principals as fixture_view_owner_principals
 }
 
@@ -1122,7 +1137,7 @@ test_disabled_user_denied_on_show_catalogs if {
 
 # === System-identity carve-outs ==============================================
 # View-owner principals (trino) and impersonation service principals
-# (superset_svc, report_viewer_svc) are not in data.users. The
+# (the Superset and report-viewer service accounts) aren't approved users. The
 # is_system_identity carve-out exempts them from user_enabled so their
 # operations don't deny by default.
 
@@ -1139,12 +1154,11 @@ test_view_owner_allowed_without_bundle_entry if {
 }
 
 test_impersonation_service_principal_allowed_without_bundle_entry if {
-	# superset_svc only ever calls ImpersonateUser; the impersonated
-	# end-user is what subsequent decisions evaluate. The service
-	# principal itself isn't in the bundle.
-	not trino.user_attrs.enabled with input as impersonate_input("superset_svc", "alice@example.org")
+	# The Superset service account only ever calls ImpersonateUser; the
+	# impersonated end-user is what subsequent decisions evaluate.
+	not trino.user_attrs.enabled with input as impersonate_input(superset_principal, "alice@example.org")
 		with data.users as {}
-	trino.allow with input as impersonate_input("superset_svc", "alice@example.org")
+	trino.allow with input as impersonate_input(superset_principal, "alice@example.org")
 		with data.users as {}
 }
 
@@ -1160,16 +1174,16 @@ history_filter_check(user, table) := filters if {
 }
 
 test_report_viewer_reads_history_unfiltered if {
-	count(history_filter_check("report_viewer_svc", "reports_latest$history")) == 0
+	count(history_filter_check(report_viewer_principal, "reports_latest$history")) == 0
 }
 
 test_report_viewer_other_metadata_tables_stay_filtered if {
-	history_filter_check("report_viewer_svc", "reports_latest$files") == {{"expression": "1=0"}}
-	history_filter_check("report_viewer_svc", "reports_latest$partitions") == {{"expression": "1=0"}}
-	history_filter_check("report_viewer_svc", "reports_latest") == {{"expression": "1=0"}}
+	history_filter_check(report_viewer_principal, "reports_latest$files") == {{"expression": "1=0"}}
+	history_filter_check(report_viewer_principal, "reports_latest$partitions") == {{"expression": "1=0"}}
+	history_filter_check(report_viewer_principal, "reports_latest") == {{"expression": "1=0"}}
 }
 
 test_other_identities_history_stays_filtered if {
-	history_filter_check("superset_svc", "reports_latest$history") == {{"expression": "1=0"}}
+	history_filter_check(superset_principal, "reports_latest$history") == {{"expression": "1=0"}}
 	history_filter_check("alice", "reports_latest$history") == {{"expression": "1=0"}}
 }

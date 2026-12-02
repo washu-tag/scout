@@ -121,7 +121,6 @@ spec:
         http-server.authentication.jwt.key-file=${keycloak_internal_url}/realms/${keycloak_realm_name}/protocol/openid-connect/certs
         http-server.authentication.jwt.required-audience=trino
         http-server.authentication.jwt.principal-field=preferred_username
-        http-server.authentication.jwt.user-mapping.pattern=(?:service-account-)?(.+)
         http-server.https.keystore.key=$${ENV:KEYSTORE_PASSWORD}
     # Common to coordinator + worker: the shared secret authenticates
     # worker->coordinator internal-comm and must be set on both.

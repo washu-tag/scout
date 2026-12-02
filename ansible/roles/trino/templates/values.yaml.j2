@@ -22,7 +22,6 @@ server:
     http-server.authentication.jwt.key-file={{ trino_keycloak_jwks_url }}
     http-server.authentication.jwt.required-audience={{ trino_keycloak_required_audience }}
     http-server.authentication.jwt.principal-field=preferred_username
-    http-server.authentication.jwt.user-mapping.pattern=(?:service-account-)?(.+)
     http-server.https.keystore.key=${ENV:KEYSTORE_PASSWORD}
 
 # Service exposes both ports per the chart's design:

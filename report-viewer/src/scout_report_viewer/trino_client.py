@@ -192,8 +192,9 @@ def _new_conn(user: str | None) -> Any:
         host=settings.trino_host,
         port=settings.trino_port,
         http_scheme=settings.trino_scheme,
-        # `user=` becomes X-Trino-User → OPA evaluates against this identity.
-        user=user or settings.trino_auth_client_id,
+        # `user=` becomes X-Trino-User → OPA evaluates against this identity;
+        # without one, Trino uses the token's own principal.
+        user=user,
         catalog=settings.trino_catalog,
         schema=settings.trino_schema,
         auth=JWTAuthentication(token),

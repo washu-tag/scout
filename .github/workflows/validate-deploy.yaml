@@ -200,7 +200,7 @@ jobs:
           done < <(find /tmp/stamped/base /tmp/stamped/bootstrap -name kustomization.yaml -exec dirname {} \; | sort)
           exit $fail
 
-      - name: OPA data document matches the Ansible source
+      - name: OPA data document and reserved usernames match the Ansible source
         run: |
           python3 - <<'PY'
           import yaml, json, sys
@@ -225,7 +225,7 @@ jobs:
           common = yaml.safe_load(open("ansible/roles/scout_common/defaults/main.yaml"))
           expected = {
               "attribute_filters": canon(common["trino_attribute_filters"]),
-              "view_owner_principals": canon(opa["trino_view_owner_principals"]),
+              "view_owner_principals": canon(common["trino_view_owner_principals"]),
               "masked_columns": canon(opa["trino_masked_columns"]),
               "filtered_tables": canon(opa["trino_filtered_tables"]),
               "hidden_tables": canon(opa["trino_hidden_tables"]),
@@ -237,6 +237,14 @@ jobs:
                   print(f"  {k}: ansible={exp} deploy={got}")
               sys.exit(1)
           print("OPA data document matches the Ansible trino_* source")
+          # The GitOps lane reserves the chart default's usernames, which must be
+          # the view owners Ansible reserves (ADR 0045).
+          chart = yaml.safe_load(open("helm/keycloak-config-cli/values.yaml"))
+          reserved = sorted(n.strip() for n in chart["reservedUsernames"].split(",") if n.strip())
+          owners = sorted(common["trino_view_owner_principals"])
+          if reserved != owners:
+              print(f"::error::keycloak-config-cli reservedUsernames {reserved} != trino_view_owner_principals {owners}")
+              sys.exit(1)
           PY
 
       - name: Parse Flux Kustomizations + check the DAG (per service_mode)

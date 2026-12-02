@@ -1,10 +1,12 @@
 # ADR 0022: Trino Authentication and Identity Propagation
 
 **Date**: 2026-05-19
-**Status**: Accepted (partially superseded by [ADR 0029](0029-report-viewer.md))
+**Status**: Accepted (partially superseded by [ADR 0029](0029-report-viewer.md) and [ADR 0045](0045-trino-identities-for-service-accounts.md))
 **Decision Owner**: TAG Team
 
 **Superseded in part by [ADR 0029](0029-report-viewer.md).** Open WebUI no longer reaches Trino through an MCP server. Its tool runtime posts to the report-viewer service, which talks to Trino. The `PASSWORD` authenticator, the `openwebui_mcp_svc` service principal, and `authenticationType: PASSWORD,JWT` below are removed, and Trino runs JWT-only. The JWT mechanism and the identity-propagation patterns in this ADR still stand.
+
+**Superseded in part by [ADR 0045](0045-trino-identities-for-service-accounts.md).** Trino has no JWT user mapping. A service account's Trino identity is its Keycloak username, `service-account-<clientId>`, so OPA's `trino_service_principals` names `service-account-superset_svc` and `service-account-report_viewer_svc`.
 
 ## Context
 
