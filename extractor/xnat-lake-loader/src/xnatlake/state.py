@@ -3,6 +3,7 @@ feed, one row per run, and the lease that keeps two runs from writing at once.
 """
 
 import json
+import time
 from typing import Protocol
 
 import psycopg
@@ -33,6 +34,9 @@ class State(Protocol):
     def get(self, feed: str) -> str | None: ...
 
     def set(self, feed: str, watermark: str) -> None: ...
+
+    def settled(self, feed: str, seconds: float) -> bool:
+        """Whether the feed's watermark has held its current value for at least `seconds`."""
 
     def acquire(self, holder: str, ttl_seconds: int) -> bool:
         """Take or extend the lease. False when another holder has it."""
@@ -66,9 +70,19 @@ class PostgresState:
     def set(self, feed: str, watermark: str) -> None:
         self._run(
             """INSERT INTO xnat_lake.watermarks (feed, watermark) VALUES (%s, %s)
-                     ON CONFLICT (feed) DO UPDATE SET watermark = EXCLUDED.watermark, updated_at = now()""",
+                     ON CONFLICT (feed) DO UPDATE SET watermark = EXCLUDED.watermark,
+                       updated_at = CASE WHEN watermarks.watermark = EXCLUDED.watermark
+                                         THEN watermarks.updated_at ELSE now() END""",
             (feed, watermark),
         )
+
+    def settled(self, feed: str, seconds: float) -> bool:
+        row = self._run(
+            """SELECT updated_at <= now() - make_interval(secs => %s)
+               FROM xnat_lake.watermarks WHERE feed = %s""",
+            (seconds, feed),
+        )
+        return bool(row and row[0])
 
     def acquire(self, holder: str, ttl_seconds: int) -> bool:
         row = self._run(
@@ -99,6 +113,8 @@ class MemoryState:
 
     def __init__(self):
         self.watermarks: dict[str, str] = {}
+        self.changed_at: dict[str, float] = {}
+        self.clock = time.monotonic
         self.holder: str | None = None
         self.runs: list[dict] = []
 
@@ -106,7 +122,14 @@ class MemoryState:
         return self.watermarks.get(feed)
 
     def set(self, feed, watermark):
+        if self.watermarks.get(feed) != watermark:
+            self.changed_at[feed] = self.clock()
         self.watermarks[feed] = watermark
+
+    def settled(self, feed, seconds):
+        return (
+            feed in self.changed_at and self.clock() - self.changed_at[feed] >= seconds
+        )
 
     def acquire(self, holder, ttl_seconds):
         if self.holder not in (None, holder):
