@@ -1176,14 +1176,14 @@ jobs:
             # '+' runs playbooks concurrently (.github/scripts/run-playbooks.sh).
             # lake follows auth here: with SSO on, MinIO's IAM waits for Keycloak.
             playbooks: k3s traefik postgres valkey auth lake trino superset+chatbot+report-viewer+launchpad
-            netpol_include: '--include trino-rw,opa-trino,report-viewer-ingress'
+            netpol_include: '--include trino-rw,opa-trino,report-viewer-ingress,trino-https,trino-apps'
             minio_sso: true
           - side: notebooks
             # testuser.jupyter is the per-user singleuser pod ingress
             subdomains: jupyter,grafana,keycloak,auth,testuser.jupyter
             san_extra: ',DNS:*.jupyter.scout.test'
             playbooks: k3s traefik postgres valkey auth+lake trino jupyter+monitor+launchpad
-            netpol_include: '--include trino-rw,opa-trino'
+            netpol_include: '--include trino-rw,opa-trino,trino-https'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 'Generate TLS certificates and configure /etc/hosts'
