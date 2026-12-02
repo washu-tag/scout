@@ -12,7 +12,7 @@ Chat is also no longer the only client. Notebook pods now work with Claude Code 
 
 Most of this knowledge is site-specific. The `reports` tables, the `_epic_view` family and the domain notes may not be needed at other sites. Another site could build its own importer and get different tables.
 
-All of these clients (OWUI, Claude Code, and Codex) now read the same skill format: a folder with a `SKILL.md` (a name and a one-line description in frontmatter, then instructions) and optional reference files. Open WebUI 0.13, Claude Code, Codex and Claude org skills all load it, and all of them list only the name and description up front and load the rest when a question matches.
+All of these clients (Open WebUI, Claude Code, Codex and VS Code chat) now read the same skill format: a folder with a `SKILL.md` (a name and a one-line description in frontmatter, then instructions) and optional reference files. Open WebUI 0.13, Claude Code, Codex and Claude org skills all load it, and all of them list only the name and description up front and load the rest when a question matches.
 
 ## Decision
 
@@ -22,7 +22,9 @@ All of these clients (OWUI, Claude Code, and Codex) now read the same skill form
 scout-knowledge/
   core.md                tables, columns and query rules, the same in every client
   skills/                skills for every client
-    scout-report-search/SKILL.md, references/liver.md, references/longitudinal.md
+    scout-report-search/
+      SKILL.md
+      references/        liver.md, neuro.md, longitudinal.md
   owui/
     owui.md              Open WebUI: who the assistant is, its tools, how it replies
     skills/              Open WebUI only, e.g. scout-charting
