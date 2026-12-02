@@ -636,6 +636,7 @@ async def invoke_search_action(
                     "reports": reports,
                     "cohort_truncated": cohort_truncated,
                     "filters": filters,
+                    "dropped_report_count": dropped,
                 },
                 headers=headers,
             )

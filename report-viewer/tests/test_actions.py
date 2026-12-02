@@ -378,6 +378,7 @@ def test_invoke_backend_call_action_returns_url(
     ]
     assert call["json"]["cohort_truncated"] is False
     assert call["json"]["filters"] == []
+    assert call["json"]["dropped_report_count"] == 0
 
 
 def test_invoke_backend_call_action_filters_to_visible_report_ids(
@@ -449,6 +450,7 @@ def test_invoke_backend_call_action_ignores_unauthorized_visible_ids(
     assert r.status_code == 200, r.text
     assert r.json()["dropped_report_count"] == 1
     call = _FakeAsyncClient.last_call
+    assert call["json"]["dropped_report_count"] == 1
     assert call["json"]["reports"] == []
 
 
@@ -469,6 +471,7 @@ def test_invoke_forwards_visible_reports_the_user_can_still_read(
     )
     r = _invoke(client, headers, search_id, ["s3://x/1", "s3://x/2", "s3://x/9"])
     assert r.json()["dropped_report_count"] == 1
+    assert _FakeAsyncClient.last_call["json"]["dropped_report_count"] == 1
     assert _FakeAsyncClient.last_call["json"]["reports"] == [
         {"primary_report_identifier": "s3://x/1", "accession_number": "ACC1"},
         {"primary_report_identifier": "s3://x/2", "accession_number": "ACC2"},
