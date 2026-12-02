@@ -171,6 +171,7 @@ allow if {
 	}
 	input.action.resource.table.catalogName in allowed_catalogs
 	not hidden_table_blocked
+	not metadata_table_blocked
 }
 
 # Catalog-less operations: ShowCatalogs, ExecuteQuery without a resource,
@@ -330,6 +331,19 @@ hidden_table_bypass if {
 	val := object.get(user_attrs, "bypass_hidden_tables", ["false"])
 	count(val) > 0
 	val[0] == "true"
+}
+
+# Metadata tables (`reports$history`, `reports$partitions`, ...) are read
+# without row filters or column masks. `$history` and `$properties` describe a
+# table's commits and settings. Every other one is closed to everyone,
+# because it carries column values: `$partitions` and `$transactions` list
+# each column's smallest and largest value.
+readable_metadata_tables := {"history", "properties"}
+
+metadata_table_blocked if {
+	parts := split(input.action.resource.table.tableName, "$")
+	count(parts) > 1
+	not parts[count(parts) - 1] in readable_metadata_tables
 }
 
 hidden_table_blocked if {

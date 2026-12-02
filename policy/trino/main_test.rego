@@ -266,6 +266,54 @@ test_unhidden_tables_metadata_tables_unaffected if {
 	hidden_metadata_allowed("alice", attrs, "reports_latest$history")
 }
 
+# Metadata tables that carry column values are closed to every identity, since
+# no row filter or column mask reaches them. Each identity can read the table's
+# history, so the denials below come from the metadata table alone.
+test_metadata_tables_with_column_values_are_denied if {
+	identities := [
+		["alice", {"enabled": true, "groups": ["scout-user"]}],
+		["alice", {"enabled": true, "groups": ["scout-user"], "allowed_facilities": ["*"], "redact_select_identifiers": ["true"]}],
+		["alice", {"enabled": true, "groups": ["scout-user"], "bypass_hidden_tables": ["true"]}],
+		["report_viewer_svc", {}],
+		["superset_svc", {}],
+		["trino", {}],
+	]
+	every identity in identities {
+		metadata_allowed_for_view_owner_fixture(identity, "reports$history")
+		every table in ["reports$partitions", "reports$transactions", "reports_latest$transactions", "reports$files", "reports$anything_new"] {
+			not metadata_allowed_for_view_owner_fixture(identity, table)
+		}
+	}
+}
+
+metadata_allowed_for_view_owner_fixture(identity, table) if {
+	hidden_metadata_allowed(identity[0], identity[1], table) with data.view_owner_principals as fixture_view_owner_principals
+}
+
+test_history_and_properties_stay_readable if {
+	attrs := {"enabled": true, "groups": ["scout-user"]}
+	hidden_metadata_allowed("alice", attrs, "reports$history")
+	hidden_metadata_allowed("alice", attrs, "reports$properties")
+	hidden_metadata_allowed("report_viewer_svc", {}, "reports_latest$history")
+}
+
+metadata_listing_allowed(operation, table) if {
+	inp := object.union(
+		select_input("alice", ["scout-user"], "delta", "default", table),
+		{"action": {"operation": operation}},
+	)
+	trino.allow with input as inp
+		with trino.user_attrs as {"enabled": true, "groups": ["scout-user"]}
+}
+
+test_metadata_tables_with_column_values_are_not_listed if {
+	every operation in ["ShowColumns", "FilterTables", "FilterColumns"] {
+		metadata_listing_allowed(operation, "reports")
+		metadata_listing_allowed(operation, "reports$history")
+		not metadata_listing_allowed(operation, "reports$partitions")
+	}
+}
+
 test_filter_tables_hides_hidden_table if {
 	# FilterTables is what populates SHOW TABLES. Denying it for a
 	# view-only table drops the table from the listing.
