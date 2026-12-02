@@ -64,17 +64,19 @@ user_attrs := attrs if {
 }
 
 # === System identities exempt from the `enabled` gate =========================
-# Two identity classes don't go through Keycloak's user-attribute store:
+# Two identity classes don't go through Scout's user approval:
 #   * View-owner principals (`trino`, used by hl7-transformer for DEFINER
 #     views) — see the `is_view_owner` carve-out in row filters / masks.
-#   * Impersonation service principals (`superset_svc`,
-#     `report_viewer_svc`). These only ever issue ImpersonateUser; the
+#   * Impersonation service principals (the Superset and report-viewer
+#     service accounts). These only ever issue ImpersonateUser; the
 #     impersonated end-user is what subsequent /allow calls evaluate.
-# These don't appear in the bundle. Gating /allow on `user_attrs.enabled`
-# without a carve-out would deny their queries entirely, so they get an
-# explicit exemption from the enabled check.
+# Gating /allow on approval without a carve-out would deny their queries
+# entirely, so they get an explicit exemption from the enabled check.
 
-trino_service_principals := {"superset_svc", "report_viewer_svc"}
+trino_service_principals := {
+	"service-account-superset_svc",
+	"service-account-report_viewer_svc",
+}
 
 is_system_identity if input.context.identity.user in view_owner_principals_set
 
@@ -201,16 +203,14 @@ allow if {
 # ImpersonateUser: only the configured Trino service principals may set
 # X-Trino-User to override the effective query identity. End users connecting
 # directly via JWT (Jupyter) cannot impersonate; only the impersonation-pattern
-# clients (Superset, report-viewer) can. The Trino JWT user-mapping
-# strips the Keycloak `service-account-` prefix, so identity.user matches the
-# bare client_id here. Deliberately does NOT check user_enabled — service
-# principals aren't in data.users. The target may not be a service principal or
-# view owner, whose identities carry exemptions an end user must not inherit.
+# clients (Superset, report-viewer) can. The target may not be a view owner or
+# a service account, whose identities carry exemptions or grants an end user
+# must not inherit (ADR 0045).
 allow if {
 	input.action.operation == "ImpersonateUser"
 	input.context.identity.user in trino_service_principals
-	not input.action.resource.user.user in trino_service_principals
 	not input.action.resource.user.user in view_owner_principals_set
+	not startswith(input.action.resource.user.user, "service-account-")
 }
 
 # === Row filters ==============================================================
@@ -400,7 +400,7 @@ attribute_scopes_table(config) if {
 # the epic views, the hidden check. Exactly $history: $files and $partitions carry column statistics.
 # Report Viewer must never return history rows to a user.
 report_viewer_history_read if {
-	input.context.identity.user == "report_viewer_svc"
+	input.context.identity.user == "service-account-report_viewer_svc"
 	endswith(input.action.resource.table.tableName, "$history")
 }
 

@@ -115,9 +115,9 @@ def DB_CONNECTION_MUTATOR(
     # which is neither a request nor a Celery task. Its `username` is the
     # Superset bootstrap admin, which doesn't exist in OPA's data.users;
     # skipping impersonation lets the connection fall through to the JWT's
-    # own principal (Trino user-mapping strips `service-account-` to leave
-    # `superset_svc`, which OPA's is_system_identity rule allows) so the
-    # import's SHOW CATALOGS / SHOW TABLES dataset validation works.
+    # own principal (`service-account-superset_svc`, which OPA's
+    # is_system_identity rule allows) so the import's SHOW CATALOGS /
+    # SHOW TABLES dataset validation works.
     #
     # Gating on request-context alone would wrongly skip the Celery paths and
     # clamp every async query to zero rows; gating on username alone can't
