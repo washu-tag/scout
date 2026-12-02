@@ -246,6 +246,7 @@ the ADR itself before changing anything it covers.
 - **0045** Trino identities for service accounts — Trino's identity is the Keycloak username, so every service account keeps its `service-account-` prefix, and no person may take that prefix or a view owner's name. Read before changing Trino's user mapping, trusting a new principal name in OPA, or letting a service account read data
 - **0046** internal CA trust — trust-manager publishes the internal CA's certificate to every namespace, and clients trust Scout's in-cluster TLS only from that copy, never from a service's TLS Secret. Read before connecting a service or Pluggable App to Trino, adding a service with internal TLS, or changing the internal CA
 - **0047** Trino for Pluggable Apps — Trino's NetworkPolicy admits HTTPS from pods in any namespace that carry the Trino client label. Read before letting a service outside Trino's namespace reach Trino, or changing Trino's NetworkPolicy
+- **0048** app principals and data grants — an app acting as itself declares an `AppPrincipal` and reads only the app views it names that the site offers. Read before granting an app data, adding an app view, or changing how OPA or the fragment reconciler treat service accounts
 
 For 0030/0031 start with `docs/internal/adr/0030-0031-tldr.md`; the phased migration plan
 is `docs/internal/gitops-implementation-plan.md`.
