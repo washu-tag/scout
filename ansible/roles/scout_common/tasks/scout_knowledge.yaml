@@ -1,28 +1,35 @@
 ---
-# Publish scout_knowledge_dir as the scout-knowledge ConfigMap in
-# scout_knowledge_namespace. Skill files become <folder>__<skill>__<path> keys, and
-# scout.instructions.md is AGENTS.md as a VS Code chat instructions file.
+# Skill files become <folder>__<skill>__<path> keys, and scout.instructions.md is
+# AGENTS.md as a VS Code chat instructions file.
 - name: Discover Scout knowledge skill files
   delegate_to: localhost
   ansible.builtin.find:
-    paths: '{{ scout_knowledge_dir }}/{{ item }}'
+    paths: '{{ item.0 }}/{{ item.1 }}'
     recurse: true
     file_type: file
-  loop: [skills, owui/skills, notebook/skills]
+  loop: "{{ [scout_knowledge_dir, scout_knowledge_site_dir] | select | map('realpath') | product(['skills', 'owui/skills', 'notebook/skills']) | list }}"
   register: _scout_knowledge_skill_files
 
 - name: Build Scout knowledge ConfigMap data
   ansible.builtin.set_fact:
     _scout_knowledge_data: >-
-      {%- set core = lookup('file', scout_knowledge_dir ~ '/core.md') -%}
+      {%- set dirs = [scout_knowledge_site_dir, scout_knowledge_dir] | select | map('realpath') | list -%}
+      {%- set core = lookup('file', lookup('first_found', dirs | map('regex_replace', '$', '/core.md') | list)) -%}
       {%- set data = {
-            'owui-system-prompt.md': lookup('file', scout_knowledge_dir ~ '/owui/owui.md') ~ '\n\n' ~ core ~ '\n',
-            'AGENTS.md': lookup('file', scout_knowledge_dir ~ '/notebook/notebook.md') ~ '\n\n' ~ core ~ '\n'} -%}
+            'owui-system-prompt.md': lookup('file', lookup('first_found', dirs | map('regex_replace', '$', '/owui/owui.md') | list)) ~ '\n\n' ~ core ~ '\n',
+            'AGENTS.md': lookup('file', lookup('first_found', dirs | map('regex_replace', '$', '/notebook/notebook.md') | list)) ~ '\n\n' ~ core ~ '\n'} -%}
       {%- set _ = data.update({'scout.instructions.md': '---\ndescription: Scout tables, query rules and notebook guidance\napplyTo: \'**\'\n---\n\n' ~ data['AGENTS.md']}) -%}
       {%- for result in _scout_knowledge_skill_files.results -%}
-      {%- set prefix = result.item | replace('/', '-') ~ '__' -%}
+      {%- set prefix = result.item.1 | replace('/', '-') ~ '__' -%}
       {%- for f in result.files | map(attribute='path') | sort -%}
-      {%- set _ = data.update({prefix ~ (f | relpath(scout_knowledge_dir ~ '/' ~ result.item) | replace('/', '__')): lookup('file', f) ~ '\n'}) -%}
+      {%- set rel = f | relpath(result.item.0) -%}
+      {%- set ns = namespace(skip=false) -%}
+      {%- for x in scout_knowledge_exclude | map('regex_replace', '/+$', '') if result.item.0 == scout_knowledge_dir | realpath and (rel == x or rel.startswith(x ~ '/')) -%}
+      {%- set ns.skip = true -%}
+      {%- endfor -%}
+      {%- if not ns.skip -%}
+      {%- set _ = data.update({prefix ~ (f | relpath(result.item.0 ~ '/' ~ result.item.1) | replace('/', '__')): lookup('file', f) ~ '\n'}) -%}
+      {%- endif -%}
       {%- endfor -%}
       {%- endfor -%}
       {{ data }}

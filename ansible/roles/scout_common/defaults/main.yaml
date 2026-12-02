@@ -60,8 +60,12 @@ local_kubeconfig_yaml: "{{ (local_kubeconfig_dir + '/config') if ansible_control
 # Default assumes running Ansible from within the cloned scout repo
 scout_repo_dir: '{{ (playbook_dir ~ "/../..") | realpath }}'
 
-# Knowledge for chat and notebook agents. A site points this at its own copy.
+# Knowledge for chat and notebook agents. A site's files in scout_knowledge_site_dir are
+# added or replace the same path; scout_knowledge_exclude drops shared skill folders or
+# files, e.g. skills/scout-report-search.
 scout_knowledge_dir: '{{ scout_repo_dir }}/scout-knowledge'
+scout_knowledge_site_dir: ''
+scout_knowledge_exclude: []
 
 # Clone/update scout repo to scout_repo_dir before deployment
 # Default: false (assumes running from within cloned repo)

@@ -54,16 +54,16 @@ Agents outside the cluster, such as a Claude desktop app, can load the same skil
 
 Scout models have Open WebUI's skill tools turned on. Bootstrap keeps Scout's skills active and readable by every user. Open WebUI offers every skill a user can read to every model, so there is no per-model skill list.
 
-### A site replaces the whole directory
+### A site adds or replaces files
 
-A site points one inventory setting, `scout_knowledge_dir`, at its own copy. There are no layers and no merging of shared and site content. A site with different tables needs a different `core.md` anyway, and writing shared content generic enough for every site would make it worse for all of them.
+A site can point `scout_knowledge_site_dir` at a directory with the same layout. Its files are added to the shared ones, and a file at the same path replaces the shared file. A site can also drop shared files it doesn't need with `scout_knowledge_exclude`, a list of skill folders or single files. Files are combined one by one, so to replace a whole skill a site excludes it and ships its own. A site with different tables ships its own `core.md`, and a site's clinical domains are references it adds to a skill.
 
 ## Consequences
 
 - The always-loaded prompt shrinks. In testing, a 1,340-word core plus skills used about half the input tokens of the full prompt for the same question.
 - Loading a skill is an extra tool call, which counts against any upstream rate limits.
 - Knowledge is written once for chat and notebooks. Tool instructions stay client specific.
-- A site that copies the directory does not get later scout-knowledge changes on its own. It has to diff and merge them itself.
+- A site that replaces a file, such as `core.md`, keeps it in step with later shared changes itself.
 
 ## Alternatives considered
 
