@@ -13,6 +13,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,8 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.models.UserModel;
+import org.keycloak.provider.ProviderEvent;
 import org.mockito.ArgumentCaptor;
 
 /**
@@ -52,7 +55,48 @@ class OpaUserBundlePublisherProviderFactoryTest {
                 username,
                 true,
                 List.of("scout-user"),
-                Map.of("allowed_facilities", List.of(facility)));
+                Map.of("allowed_facilities", List.of(facility)),
+                null);
+    }
+
+    private static UserModel.UserRemovedEvent removed(String userId, String username) {
+        UserModel user = mock(UserModel.class);
+        when(user.getId()).thenReturn(userId);
+        when(user.getUsername()).thenReturn(username);
+        UserModel.UserRemovedEvent event = mock(UserModel.UserRemovedEvent.class);
+        when(event.getUser()).thenReturn(user);
+        return event;
+    }
+
+    @Test
+    void removed_user_leaves_the_snapshot() {
+        // A deleted client's service account goes without a USER admin event.
+        upsert("u-1", "service-account-subject-broker", "WUSM");
+        factory.onProviderEvent(removed("u-1", "service-account-subject-broker"));
+        assertFalse(factory.usersForTest().containsKey("service-account-subject-broker"));
+        assertNull(factory.mappedUsernameForTest("u-1"));
+    }
+
+    @Test
+    void service_account_leaves_with_its_client() {
+        upsert("sa-1", "service-account-subject-broker", "WUSM");
+        factory.recordServiceAccount("c-1", "sa-1");
+        factory.removeServiceAccountOf("c-1");
+        assertFalse(factory.usersForTest().containsKey("service-account-subject-broker"));
+    }
+
+    @Test
+    void unknown_client_removes_nothing() {
+        upsert("u-1", "alice", "WUSM");
+        factory.removeServiceAccountOf("c-unknown");
+        assertTrue(factory.usersForTest().containsKey("alice"));
+    }
+
+    @Test
+    void other_provider_events_are_ignored() {
+        upsert("u-1", "alice", "WUSM");
+        factory.onProviderEvent(mock(ProviderEvent.class));
+        assertTrue(factory.usersForTest().containsKey("alice"));
     }
 
     @Test
