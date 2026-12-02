@@ -42,8 +42,9 @@ fetches one when it needs one, so a token that leaks is good for little. Princip
 the reconciler's ownership stamp, credential flow, drift repair and garbage collection
 with clients, and a clientId is arbitrated across both kinds, so a principal cannot take a
 client's name or the reverse. A clientId that changes kind keeps nothing of the other:
-roles, mappers and scopes a client had come off a principal, and a principal's grant comes
-off a client.
+roles, mappers and scopes a client had come off a principal, and a principal's grant and
+`trino-audience` link come off a client. A client has that scope only while it asks for it
+through the site's offer.
 
 A principal's clientId is lowercase, because Keycloak lowercases the service-account
 username that becomes its Trino identity.

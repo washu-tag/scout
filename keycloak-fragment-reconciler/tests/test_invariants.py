@@ -752,10 +752,10 @@ class TestClientScopes:
         """Added by hand, or offered once and since withdrawn: either way not
         this service's to remove."""
         offering.reconcile_once()
-        kc.add_scope("trino-audience")
-        self.scopes(kc).append("trino-audience")
+        kc.add_scope("site-audience")
+        self.scopes(kc).append("site-audience")
         offering.reconcile_once()
-        assert "trino-audience" in self.scopes(kc)
+        assert "site-audience" in self.scopes(kc)
         assert not [w for w in kc.writes if w.startswith("remove_scope")]
 
     def test_a_site_that_offers_none_never_reads_scopes(self, reconciler, kc):
@@ -1017,6 +1017,29 @@ class TestAppPrincipals:
         Reconciler(settings, k8s, kc).reconcile_once()
         assert TRINO not in kc.find_client("hello")["optionalClientScopes"]
 
+    def test_a_client_has_the_scope_only_while_it_asks(self, settings, k8s, kc):
+        settings.offered_client_scopes = [TRINO]
+        kc.add_scope(TRINO)
+        k8s.add_fragment(with_fields(f"    clientScopes: [{TRINO}]"))
+        reconciler = Reconciler(settings, k8s, kc)
+        reconciler.reconcile_once()
+        uuid = kc.find_client("hello")["id"]
+        assert TRINO in kc.optional_scopes[uuid]
+
+        k8s.add_fragment(fragment_text())
+        reconciler.reconcile_once()
+        assert TRINO not in kc.optional_scopes[uuid]
+
+    def test_a_client_loses_the_scope_linked_by_hand(self, settings, k8s, kc):
+        kc.add_scope(TRINO)
+        reconciler = Reconciler(settings, k8s, kc)
+        reconciler.reconcile_once()
+        uuid = kc.find_client("hello")["id"]
+        kc.optional_scopes[uuid].append(TRINO)
+        reconciler.reconcile_once()
+        assert kc.writes[-1] == f"remove_scope:{TRINO}"
+        assert TRINO not in kc.optional_scopes[uuid]
+
     def test_a_realm_without_the_scope_fails_and_is_retried_soon(
         self, settings, missing_scope, kc
     ):
@@ -1102,6 +1125,7 @@ class TestAppPrincipals:
         attributes = kc.clients[uuid]["attributes"]
         assert translate.APP_VIEWS_ATTRIBUTE not in attributes
         assert translate.TOKEN_LIFESPAN_ATTRIBUTE not in attributes
+        assert TRINO not in kc.optional_scopes[uuid]
 
 
 class TestAppViewGrants:

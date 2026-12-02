@@ -207,15 +207,19 @@ def offered_scopes_wanted(spec: Spec) -> list[str]:
 def capability_scopes(spec: Spec) -> list[tuple[str, str, bool]]:
     """(what needs it, scope, wanted) for each base-realm scope Scout links.
 
-    A client's offered-scope list never manages these. `trino-audience` is also a
-    scope a site may offer to clients, so only a principal's is listed here.
+    The offered-scope pass never manages these. A client has `trino-audience`,
+    which a site may also offer, only while it asks for it, so neither one that
+    was a principal nor a scope linked by hand gives a client Trino tokens.
     """
     if isinstance(spec, AppPrincipal):
         return [
             ("An app principal", TRINO_SCOPE, True),
             ("sendNotifications", NOTIFICATIONS_SCOPE, False),
         ]
-    return [("sendNotifications", NOTIFICATIONS_SCOPE, spec.send_notifications)]
+    return [
+        ("sendNotifications", NOTIFICATIONS_SCOPE, spec.send_notifications),
+        ("clientScopes", TRINO_SCOPE, TRINO_SCOPE in spec.client_scopes),
+    ]
 
 
 # Fields `client_representation` is authoritative for. Anything else Keycloak
