@@ -73,9 +73,10 @@ A change in XNAT reaches the lake on the next incremental run, so within the sch
 the run's own time. That includes access: a user removed from a project in XNAT can still read that
 project's rows in the lake until the next run.
 
-Each incremental run re-reads the last 10 minutes before its starting point, because XNAT stamps a
-change when it is saved and not when it is committed. Re-read rows that have not changed are not
-rewritten.
+XNAT stamps a change when it is saved, not when it is committed, so a run also re-reads the 10 minutes
+before the newest change it has already loaded. It stops doing so once that newest change is itself
+10 minutes old, and re-read rows that have not changed are not rewritten. On a quiet XNAT a run reads
+the change feeds, finds nothing, and writes nothing.
 
 ## Checking on it
 
@@ -111,6 +112,6 @@ Every row in the lake also carries `loaded_at`, the time it was last written.
 | `INCREMENTAL_EVERY_SECONDS` | `300` | Interval of the incremental schedule. |
 | `RECONCILE_CRON` | `0 8 * * *` | When the reconcile schedule runs (UTC). |
 | `BATCH_UNITS` | `5000` | Sessions or subjects per batch. |
-| `OVERLAP_MINUTES` | `10` | How far before its starting point each incremental run re-reads. |
+| `OVERLAP_MINUTES` | `10` | How far before the newest loaded change an incremental run re-reads, and for how long. |
 | `PARSE_WORKERS` | `4` | Processes reading DICOM headers. |
 | `VACUUM_RETENTION_HOURS` | `168` | How long replaced files are kept before the reconcile run removes them. |
