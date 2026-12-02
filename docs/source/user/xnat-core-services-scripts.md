@@ -96,6 +96,12 @@ class XnatSession(requests.Session):
         kwargs.setdefault("timeout", 60)
         return super().request(method, url, *args, **kwargs)
 
+    def rebuild_auth(self, prepared_request, response):
+        # On a redirect, send the token only to XNAT, and never a ~/.netrc entry instead.
+        prepared_request.headers.pop("Authorization", None)
+        if prepared_request.url.startswith(self.base_url + "/"):
+            self._add_token(prepared_request)
+
 
 def sign_in(xnat_url):
     """Open the browser to sign in, and return an XnatSession once you have."""
