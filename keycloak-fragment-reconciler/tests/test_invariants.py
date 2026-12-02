@@ -17,6 +17,7 @@ from conftest import (
     TransportError,
     fragment_text,
     fragment_text_without_roles,
+    principal_text,
     translate,
     with_fields,
 )
@@ -930,6 +931,296 @@ class TestSendNotifications:
         assert sender.write_attempts == attempts + 1
         assert kc.writes == writes
         assert translate.NOTIFICATIONS_SCOPE not in linked
+
+
+TRINO = translate.TRINO_SCOPE
+VIEW = "patient_id_links"
+
+
+class TestAppPrincipals:
+    """An AppPrincipal becomes a client-credentials client with the base
+    realm's Trino scope linked last, its views as its grant, and nothing a user
+    can be granted."""
+
+    @pytest.fixture
+    def k8s_with_principal(self, k8s):
+        k8s.remove_fragment()
+        k8s.add_fragment(principal_text(), name="broker-keycloak")
+        k8s.add_secret("broker-secret", name="broker-keycloak-principal")
+        return k8s
+
+    @pytest.fixture
+    def missing_scope(self, settings, k8s_with_principal, kc) -> Reconciler:
+        settings.offered_app_views = [VIEW]
+        return Reconciler(settings, k8s_with_principal, kc)
+
+    @pytest.fixture
+    def principal(self, missing_scope, kc) -> Reconciler:
+        kc.add_scope(TRINO)
+        return missing_scope
+
+    @staticmethod
+    def client(kc, client_id: str = "broker") -> dict:
+        return kc.find_client(client_id)
+
+    def test_the_first_pass_creates_the_client_and_links_the_scope(self, principal, kc):
+        principal.reconcile_once()
+        assert kc.writes == ["create_client:broker", f"add_scope:{TRINO}"]
+        client = self.client(kc)
+        assert client["serviceAccountsEnabled"] is True
+        assert client["standardFlowEnabled"] is False
+        assert TRINO in client["optionalClientScopes"]
+        attributes = client["attributes"]
+        assert attributes[translate.APP_VIEWS_ATTRIBUTE] == VIEW
+        assert attributes[translate.TOKEN_LIFESPAN_ATTRIBUTE] == "60"
+        assert kc.secrets[client["id"]] == "broker-secret"
+        assert kc.edges("scout-user") == set() and kc.edges("scout-admin") == set()
+
+    def test_a_steady_pass_writes_nothing_and_reads_no_scopes(self, principal, kc):
+        principal.reconcile_once()
+        after_first, lookups = list(kc.writes), kc.calls["client_scopes"]
+        principal.reconcile_once()
+        assert kc.writes == after_first
+        assert kc.calls["client_scopes"] == lookups
+
+    def test_a_scope_removed_by_hand_is_put_back(self, principal, kc):
+        principal.reconcile_once()
+        kc.optional_scopes[self.client(kc)["id"]].remove(TRINO)
+        principal.reconcile_once()
+        assert kc.writes[-1:] == [f"add_scope:{TRINO}"]
+
+    def test_a_lifespan_changed_by_hand_is_put_back(self, principal, kc):
+        principal.reconcile_once()
+        uuid = self.client(kc)["id"]
+        kc.clients[uuid]["attributes"][translate.TOKEN_LIFESPAN_ATTRIBUTE] = "14400"
+        principal.reconcile_once()
+        assert kc.writes[-1] == "update_client:broker"
+        lifespan = kc.clients[uuid]["attributes"][translate.TOKEN_LIFESPAN_ATTRIBUTE]
+        assert lifespan == "60"
+
+    def test_a_site_that_offers_the_scope_to_clients_leaves_it_linked(
+        self, settings, principal, kc
+    ):
+        """The offer is for clients' token exchange. The offered-scope pass must
+        not unlink a principal's."""
+        settings.offered_client_scopes = [TRINO]
+        principal.reconcile_once()
+        principal.reconcile_once()
+        assert not [w for w in kc.writes if w.startswith("remove_scope")]
+        assert TRINO in self.client(kc)["optionalClientScopes"]
+
+    def test_a_client_never_gets_the_scope_unasked(self, settings, k8s, kc):
+        """Clients reach Trino as their users, and only through the offer."""
+        kc.add_scope(TRINO)
+        kc.add_scope(translate.NOTIFICATIONS_SCOPE)
+        k8s.add_fragment(with_fields("    sendNotifications: true"))
+        Reconciler(settings, k8s, kc).reconcile_once()
+        assert TRINO not in kc.find_client("hello")["optionalClientScopes"]
+
+    def test_a_realm_without_the_scope_fails_and_is_retried_soon(
+        self, settings, missing_scope, kc
+    ):
+        settings.resync_seconds = -1
+        missing_scope.reconcile_once()
+        outcome = next(o for o in missing_scope.snapshot.outcomes)
+        assert outcome.status == FAILED
+        assert "app principal" in outcome.detail and TRINO in outcome.detail
+        wait = core.next_wait(missing_scope)
+        assert wait is not None and wait <= core.TIER_RETRY_SECONDS
+
+        kc.add_scope(TRINO)
+        missing_scope.reconcile_once()
+        assert kc.writes[-1] == f"add_scope:{TRINO}"
+
+    def test_a_client_and_a_principal_with_one_clientid_are_contested(
+        self, principal, kc, k8s_with_principal
+    ):
+        k8s_with_principal.add_fragment(fragment_text("broker"), name="rival-keycloak")
+        principal.reconcile_once()
+        assert kc.writes == []
+        assert {o.status for o in principal.snapshot.outcomes} == {REJECTED}
+
+    def test_it_may_share_a_configmap_with_a_fragment(self, principal, kc, k8s):
+        k8s.remove_fragment(name="broker-keycloak")
+        item = k8s.add_fragment(fragment_text(), name="hello-keycloak")
+        item["data"]["principal.yaml"] = principal_text()
+        k8s.add_secret("broker-secret", name="broker-keycloak-principal")
+        principal.reconcile_once()
+        assert {o.status for o in principal.snapshot.outcomes} == {APPLIED}
+        assert self.client(kc) is not None and kc.find_client("hello") is not None
+
+    def test_a_rotated_secret_is_written(self, principal, kc, k8s_with_principal):
+        principal.reconcile_once()
+        k8s_with_principal.add_secret("rotated", name="broker-keycloak-principal")
+        principal.reconcile_once()
+        assert kc.writes[-1] == "update_client:broker"
+        assert kc.secrets[self.client(kc)["id"]] == "rotated"
+
+    def test_removed_it_is_collected_after_grace(
+        self, principal, kc, k8s_with_principal
+    ):
+        principal.reconcile_once()
+        k8s_with_principal.remove_fragment(name="broker-keycloak")
+        snapshot = principal.take_snapshot()
+        principal.collect(snapshot, now=1000.0)
+        assert self.client(kc) is not None
+        principal.collect(snapshot, now=1000.0 + 301)
+        assert self.client(kc) is None
+
+    def test_a_client_that_becomes_a_principal_keeps_nothing_it_granted(
+        self, settings, k8s, kc
+    ):
+        """Roles, their tier edges, the role mapper and the notifications scope
+        all go, so the principal's token carries only what a principal's does."""
+        settings.offered_app_views = [VIEW]
+        kc.add_scope(TRINO)
+        kc.add_scope(translate.NOTIFICATIONS_SCOPE)
+        k8s.add_fragment(with_fields("    sendNotifications: true"))
+        reconciler = Reconciler(settings, k8s, kc)
+        reconciler.reconcile_once()
+        uuid = kc.find_client("hello")["id"]
+        assert kc.edges("scout-user")
+
+        k8s.add_fragment(principal_text("hello"))
+        k8s.add_secret("hello-secret", name="hello-keycloak-principal")
+        reconciler.reconcile_once()
+        assert kc.roles[uuid] == {} and kc.mappers[uuid] == []
+        assert kc.edges("scout-user") == set() and kc.edges("scout-admin") == set()
+        assert kc.optional_scopes[uuid].count(translate.NOTIFICATIONS_SCOPE) == 0
+        attributes = kc.clients[uuid]["attributes"]
+        assert "post.logout.redirect.uris" not in attributes
+        assert attributes[translate.APP_VIEWS_ATTRIBUTE] == VIEW
+
+    def test_a_principal_that_becomes_a_client_loses_its_grant(
+        self, principal, kc, k8s_with_principal
+    ):
+        principal.reconcile_once()
+        uuid = self.client(kc)["id"]
+        k8s_with_principal.add_fragment(fragment_text("broker"), name="broker-keycloak")
+        k8s_with_principal.add_secret("broker-secret", name="broker-keycloak-client")
+        principal.reconcile_once()
+        attributes = kc.clients[uuid]["attributes"]
+        assert translate.APP_VIEWS_ATTRIBUTE not in attributes
+        assert translate.TOKEN_LIFESPAN_ATTRIBUTE not in attributes
+
+
+class TestAppViewGrants:
+    """An app principal's views are its data grant (ADR 0048). The grant holds
+    only while a valid document declares it, unlike the rest of an invalid
+    document's client, so a withdrawn view comes off every principal that named
+    it."""
+
+    @pytest.fixture
+    def k8s_with_principal(self, k8s):
+        k8s.add_fragment(principal_text(), name="broker-keycloak")
+        k8s.add_secret("broker-secret", name="broker-keycloak-principal")
+        return k8s
+
+    @pytest.fixture
+    def granting(self, settings, k8s_with_principal, kc) -> Reconciler:
+        settings.offered_app_views = [VIEW]
+        kc.add_scope(TRINO)
+        return Reconciler(settings, k8s_with_principal, kc)
+
+    @staticmethod
+    def grant(kc) -> str | None:
+        attributes = kc.find_client("broker").get("attributes") or {}
+        return attributes.get(translate.APP_VIEWS_ATTRIBUTE)
+
+    @staticmethod
+    def outcome(reconciler):
+        return next(o for o in reconciler.snapshot.outcomes if o.client_id == "broker")
+
+    def test_an_unoffered_view_is_invalid_and_creates_nothing(
+        self, settings, k8s_with_principal, kc
+    ):
+        kc.add_scope(TRINO)
+        reconciler = Reconciler(settings, k8s_with_principal, kc)
+        reconciler.reconcile_once()
+        assert kc.find_client("broker") is None
+        outcome = self.outcome(reconciler)
+        assert outcome.status == INVALID
+        assert outcome.detail == (
+            f"appViews names {VIEW!r}, which this site does not offer (offered: none)"
+        )
+        assert kc.find_client("hello") is not None, "the other fragment still applies"
+
+    def test_a_withdrawn_view_clears_the_grant_and_keeps_the_client(self, granting, kc):
+        granting.reconcile_once()
+        uuid = kc.find_client("broker")["id"]
+
+        granting.settings.offered_app_views = []
+        granting.reconcile_once()
+        assert kc.writes[-1] == "update_client:broker"
+        assert self.grant(kc) is None
+        assert self.outcome(granting).status == INVALID
+        assert kc.clients[uuid]["serviceAccountsEnabled"] is True
+        assert kc.secrets[uuid] == "broker-secret"
+
+        writes = list(kc.writes)
+        granting.reconcile_once()
+        assert kc.writes == writes, "a cleared grant is not cleared again"
+
+        granting.collect(granting.take_snapshot(), now=10_000_000.0)
+        assert uuid in kc.clients, "an invalid document's client is not collected"
+
+    def test_offered_again_the_grant_returns(self, granting, kc):
+        granting.reconcile_once()
+        granting.settings.offered_app_views = []
+        granting.reconcile_once()
+        granting.settings.offered_app_views = [VIEW]
+        granting.reconcile_once()
+        assert self.grant(kc) == VIEW
+        assert self.outcome(granting).status == APPLIED
+
+    def test_a_view_dropped_from_the_document_is_ungranted(
+        self, granting, kc, k8s_with_principal
+    ):
+        granting.settings.offered_app_views = [VIEW, "other_view"]
+        k8s_with_principal.add_fragment(
+            principal_text(views=(VIEW, "other_view")), name="broker-keycloak"
+        )
+        granting.reconcile_once()
+        assert self.grant(kc) == f"other_view,{VIEW}"
+        k8s_with_principal.add_fragment(principal_text(), name="broker-keycloak")
+        granting.reconcile_once()
+        assert self.grant(kc) == VIEW
+        assert self.outcome(granting).status == APPLIED
+
+    def test_an_unparsable_document_loses_its_grant(
+        self, granting, kc, k8s_with_principal
+    ):
+        granting.reconcile_once()
+        k8s_with_principal.add_fragment("not: [valid", name="broker-keycloak")
+        granting.reconcile_once()
+        assert self.grant(kc) is None
+        assert kc.find_client("broker") is not None
+
+    def test_an_absent_document_keeps_its_grant_through_the_grace_period(
+        self, granting, kc, k8s_with_principal
+    ):
+        """So an uninstall and quick reinstall does not interrupt the app."""
+        granting.reconcile_once()
+        k8s_with_principal.remove_fragment(name="broker-keycloak")
+        granting.reconcile_once()
+        assert self.grant(kc) == VIEW
+
+    def test_a_clear_under_dry_run_writes_nothing(self, granting, kc):
+        granting.reconcile_once()
+        granting.settings.offered_app_views = []
+        granting.settings.dry_run = True
+        granting.reconcile_once()
+        assert self.grant(kc) == VIEW
+
+    def test_a_client_made_by_hand_is_not_touched(self, granting, kc):
+        """Only this reconciler's clients carry a grant it manages."""
+        kc.seed_client(
+            {"clientId": "other", "attributes": {translate.APP_VIEWS_ATTRIBUTE: VIEW}}
+        )
+        granting.reconcile_once()
+        assert kc.find_client("other")["attributes"] == {
+            translate.APP_VIEWS_ATTRIBUTE: VIEW
+        }
 
 
 class TestOneWaySecretFlow:

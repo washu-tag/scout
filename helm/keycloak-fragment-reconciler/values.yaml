@@ -41,6 +41,11 @@ serverHostname: ''
 # only for a service this site runs. Empty offers none.
 offeredClientScopes: []
 
+# App views an app principal may name under `appViews`, offered to every app: the
+# site's approval is installing the app (ADR 0048). Empty offers none, and an app
+# principal that names a withdrawn view has its grant cleared.
+offeredAppViews: []
+
 # Namespaces to read fragments from, or the lone value `ALL` for every
 # namespace. Empty is the default and means none: no ClusterRole is created, so
 # the chart alone installs a reconciler that can read nothing and leaves the

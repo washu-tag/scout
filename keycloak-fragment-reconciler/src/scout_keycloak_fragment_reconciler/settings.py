@@ -1,10 +1,12 @@
 """Process configuration, read from the environment as Settings is built."""
 
+import re
 from typing import Annotated
 
 from pydantic import Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from .principal import APP_VIEW_NAME_PATTERN
 from .translate import (
     DEFAULT_CLIENT_SCOPES,
     NOTIFICATIONS_SCOPE,
@@ -48,6 +50,9 @@ class Settings(BaseSettings):
     # not any realm scope: a scope can carry another service's audience and
     # roles, and the base realm may gain new ones at any time.
     offered_client_scopes: CommaList = []
+    # App views an app principal may name, offered to every app the same way
+    # (ADR 0048).
+    offered_app_views: CommaList = []
 
     # --- Discovery ------------------------------------------------------
     fragment_label: str = FRAGMENT_LABEL
@@ -71,7 +76,11 @@ class Settings(BaseSettings):
     dry_run: bool = False
 
     @field_validator(
-        "tier_roles", "watched_namespaces", "offered_client_scopes", mode="before"
+        "tier_roles",
+        "watched_namespaces",
+        "offered_client_scopes",
+        "offered_app_views",
+        mode="before",
     )
     @classmethod
     def _split_list(cls, value: object) -> object:
@@ -119,6 +128,14 @@ class Settings(BaseSettings):
                 f"{NOTIFICATIONS_SCOPE} comes with a fragment's sendNotifications, "
                 "so it cannot be offered"
             )
+        return value
+
+    @field_validator("offered_app_views")
+    @classmethod
+    def _offers_app_view_names(cls, value: list[str]) -> list[str]:
+        bad = sorted(v for v in value if not re.match(APP_VIEW_NAME_PATTERN, v))
+        if bad:
+            raise ValueError(f"{', '.join(bad)} is not an app view name")
         return value
 
     @property

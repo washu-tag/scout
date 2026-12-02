@@ -38,6 +38,7 @@ CHART_ENV = {
     "TIER_ROLES": "scout-user,scout-admin",
     "WATCHED_NAMESPACES": "",
     "OFFERED_CLIENT_SCOPES": "",
+    "OFFERED_APP_VIEWS": "",
     "RESYNC_SECONDS": "300",
     "ORPHAN_GRACE_SECONDS": "300",
     "DEBOUNCE_SECONDS": "2",
@@ -151,6 +152,24 @@ class TestOfferedClientScopes:
         with pytest.raises(
             SystemExit, match="comes with a fragment's sendNotifications"
         ):
+            RequiredSettings()
+
+
+class TestOfferedAppViews:
+    def test_the_chart_default_offers_none(self, env):
+        env()
+        assert RequiredSettings().offered_app_views == []
+
+    def test_views_can_be_offered(self, env):
+        env(OFFERED_APP_VIEWS="patient_id_links, other_view")
+        assert RequiredSettings().offered_app_views == [
+            "patient_id_links",
+            "other_view",
+        ]
+
+    def test_only_app_view_names_are_accepted(self, env):
+        env(OFFERED_APP_VIEWS="patient_id_links,default.reports")
+        with pytest.raises(SystemExit, match="not an app view name"):
             RequiredSettings()
 
 
