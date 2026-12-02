@@ -4,9 +4,13 @@ Replace this with your real app. The chart around it is the part worth copying.
 """
 
 import html
+import json
 import logging
 import os
+import ssl
 import threading
+import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8080"))
@@ -14,6 +18,14 @@ PORT = int(os.environ.get("PORT", "8080"))
 # oauth2-proxy sets this at the ingress (ADR 0022). It is worth trusting only
 # because the edge gate is the sole route to this pod.
 USER_HEADER = "X-Auth-Request-Preferred-Username"
+
+# Set only when the chart is installed with trino.enabled.
+TRINO_URL = os.environ.get("TRINO_URL")
+TOKEN_URL = os.environ.get("TOKEN_URL")
+PRINCIPAL_CLIENT_ID = os.environ.get("PRINCIPAL_CLIENT_ID")
+PRINCIPAL_CLIENT_SECRET = os.environ.get("PRINCIPAL_CLIENT_SECRET")
+SCOUT_CA = "/etc/scout-ca/ca.crt"
+APP_VIEW_SQL = "SELECT count(*) FROM delta.app_views.patient_id_links"
 
 log = logging.getLogger("example-app")
 
@@ -35,8 +47,61 @@ client. Nothing in the Scout base realm mentions it.</p>
   <dt>Signed in as</dt>
   <dd><code>{user}</code>, from the <code>{header}</code> header the
       oauth2-proxy edge gate put on this request</dd>
+{trino}
 </dl>
 """
+
+TRINO_ITEM = """
+  <dt>Rows in <code>patient_id_links</code>, read from Trino as the app itself</dt>
+  <dd>{rows}</dd>
+"""
+
+
+def principal_token() -> str:
+    """A token addressed to Trino, for the app's AppPrincipal."""
+    body = urllib.parse.urlencode(
+        {
+            "grant_type": "client_credentials",
+            "client_id": PRINCIPAL_CLIENT_ID,
+            "client_secret": PRINCIPAL_CLIENT_SECRET,
+            "scope": "trino-audience",
+        }
+    ).encode()
+    with urllib.request.urlopen(TOKEN_URL, data=body, timeout=10) as response:
+        return json.load(response)["access_token"]
+
+
+def trino_rows(sql: str) -> list:
+    """One query's rows, over Trino's HTTP protocol. A real app uses a Trino
+    client library, which does the same: a bearer token, Scout's CA, no user."""
+    context = ssl.create_default_context(cafile=SCOUT_CA)
+    headers = {"Authorization": f"Bearer {principal_token()}"}
+    request = urllib.request.Request(
+        f"{TRINO_URL}/v1/statement", data=sql.encode(), headers=headers
+    )
+    rows = []
+    while request is not None:
+        with urllib.request.urlopen(request, context=context, timeout=30) as response:
+            result = json.load(response)
+        if "error" in result:
+            raise RuntimeError(result["error"]["message"])
+        rows += result.get("data", [])
+        next_uri = result.get("nextUri")
+        request = (
+            urllib.request.Request(next_uri, headers=headers) if next_uri else None
+        )
+    return rows
+
+
+def trino_item() -> str:
+    if not TRINO_URL:
+        return ""
+    try:
+        rows = str(trino_rows(APP_VIEW_SQL)[0][0])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("reading the app view failed: %s", exc)
+        rows = f"Unavailable: {exc}"
+    return TRINO_ITEM.format(rows=html.escape(rows))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -62,6 +127,7 @@ class Handler(BaseHTTPRequestHandler):
             body = PAGE.format(
                 user=html.escape(user or "(header absent)"),
                 header=USER_HEADER,
+                trino=trino_item(),
             ).encode()
             content_type = "text/html; charset=utf-8"
         self.send_response(200)
