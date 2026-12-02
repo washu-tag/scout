@@ -15,6 +15,12 @@
 > **Amended:** §8 originally used the chart's bundled CloudNativePG cluster. XNAT
 > now has a separate cluster that the role owns (#931).
 
+> **Amended:** Section 5's edge gate no longer covers every request to XNAT. API
+> requests whose only credential is a bearer token, and the public
+> `/.well-known/oauth-protected-resource` document, reach XNAT without passing
+> oauth2-proxy, and XNAT checks the token itself. The `security-headers-sameorigin`
+> middleware moved to XNAT's namespace (#1034); see the XNAT role README.
+
 ## Context
 
 XNAT (the imaging informatics platform — repo
