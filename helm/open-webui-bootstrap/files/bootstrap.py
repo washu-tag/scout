@@ -456,8 +456,7 @@ def push_skills(token):
     ]
     skills = load_skills()
     if not skills:
-        print("  skip: no skills in the knowledge ConfigMap")
-        return
+        print("  no skills in the knowledge ConfigMap")
     for skill_id, files in skills.items():
         meta = skill_frontmatter(files.get("SKILL.md", ""))
         payload = {
