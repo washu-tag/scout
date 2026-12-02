@@ -6,7 +6,7 @@ from typing import Annotated
 from pydantic import Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-from .principal import APP_VIEW_NAME_PATTERN
+from .principal import APP_VIEW_NAME_PATTERN, OFFER_ALL
 from .translate import (
     DEFAULT_CLIENT_SCOPES,
     NOTIFICATIONS_SCOPE,
@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     # roles, and the base realm may gain new ones at any time.
     offered_client_scopes: CommaList = []
     # App views an app principal may name, offered to every app the same way
-    # (ADR 0048).
+    # (ADR 0048): view names, or the lone `OFFER_ALL`. Empty means none.
     offered_app_views: CommaList = []
 
     # --- Discovery ------------------------------------------------------
@@ -133,6 +133,13 @@ class Settings(BaseSettings):
     @field_validator("offered_app_views")
     @classmethod
     def _offers_app_view_names(cls, value: list[str]) -> list[str]:
+        if value == [OFFER_ALL]:
+            return value
+        if OFFER_ALL in value:
+            raise ValueError(
+                f"{OFFER_ALL} means every app view, so it cannot be combined "
+                f"with view names (got {','.join(value)!r})"
+            )
         bad = sorted(v for v in value if not re.match(APP_VIEW_NAME_PATTERN, v))
         if bad:
             raise ValueError(f"{', '.join(bad)} is not an app view name")

@@ -64,8 +64,10 @@ crosses the hidden-table rule itself: the view's owner does, as for `_epic_view`
 
 ### The app declares, the site offers
 
-The reconciler's `offeredAppViews` lists the views the site offers to every app, and is
-empty by default. A principal that names a view the site does not offer is invalid, and
+The reconciler's `offeredAppViews` lists the views the site offers to every app, or is
+`ALL`, which both deploy lanes offer by default: installing an app that declares a view is
+the approval, and a site narrows or withdraws the offer only if it wants to. A principal
+that names a view the site does not offer is invalid, and
 its reported reason names what the site does offer. The offer is site configuration in
 both lanes: an inventory variable under Ansible, a `cluster-vars` value under GitOps.
 

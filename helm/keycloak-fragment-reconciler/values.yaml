@@ -42,8 +42,10 @@ serverHostname: ''
 offeredClientScopes: []
 
 # App views an app principal may name under `appViews`, offered to every app: the
-# site's approval is installing the app (ADR 0048). Empty offers none, and an app
-# principal that names a withdrawn view has its grant cleared.
+# site's approval is installing the app (ADR 0048). View names, or the lone value
+# `ALL` for every app view. Empty is the default and offers none; Scout's deploy
+# lanes offer `ALL`. An app principal that names a withdrawn view has its grant
+# cleared.
 offeredAppViews: []
 
 # Namespaces to read fragments from, or the lone value `ALL` for every

@@ -37,9 +37,10 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   `deployer_name` and `launchpad_imaging_group_*` are substituted inside double
   quotes, so they may not contain `"`, `\` or a control character;
   `gen_cluster_vars.py` rejects such values.
-  `keycloak_fragment_reconciler_offered_app_views` is the comma-separated list of app
-  views every Pluggable App's principal may read (ADR 0048); unset, it offers none. It
-  is a cluster-var because it is site configuration.
+  `keycloak_fragment_reconciler_offered_app_views` is the app views every Pluggable
+  App's principal may read (ADR 0048): `ALL`, which Ansible defaults to, a
+  comma-separated list, or empty for none. It is a cluster-var because it is site
+  configuration.
 - **Chart/image refs** are stamped from the build-lane haul at config-artifact
   publish (placeholder in git, concrete only in the published artifact). Upstream
   chart versions are pinned in `versions.yaml` + Renovate-tracked.

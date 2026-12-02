@@ -74,6 +74,9 @@ class TestSiteRules:
             parse_principal(principal_text()), offered_app_views=["patient_id_links"]
         )
 
+    def test_all_offers_any_view(self):
+        check_site_rules(parse_principal(principal_text()), offered_app_views=["ALL"])
+
     def test_an_unoffered_view_names_the_offer(self):
         with pytest.raises(FragmentError, match=r"\(offered: none\)"):
             check_site_rules(parse_principal(principal_text()), offered_app_views=[])

@@ -167,6 +167,15 @@ class TestOfferedAppViews:
             "other_view",
         ]
 
+    def test_all_offers_every_view(self, env):
+        env(OFFERED_APP_VIEWS="ALL")
+        assert RequiredSettings().offered_app_views == ["ALL"]
+
+    def test_all_stands_alone(self, env):
+        env(OFFERED_APP_VIEWS="ALL,patient_id_links")
+        with pytest.raises(SystemExit, match="cannot be combined"):
+            RequiredSettings()
+
     def test_only_app_view_names_are_accepted(self, env):
         env(OFFERED_APP_VIEWS="patient_id_links,default.reports")
         with pytest.raises(SystemExit, match="not an app view name"):

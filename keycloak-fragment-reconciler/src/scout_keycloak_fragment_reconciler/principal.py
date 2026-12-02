@@ -25,6 +25,9 @@ CLIENT_ID_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,62}$"
 # An app view's name, as the transformer publishes it in Trino.
 APP_VIEW_NAME_PATTERN = r"^[a-z][a-z0-9_]{0,62}$"
 
+# Offers every app view. View names are lowercase, so none can be this.
+OFFER_ALL = "ALL"
+
 ClientId = Annotated[str, Field(pattern=CLIENT_ID_PATTERN)]
 AppViewName = Annotated[str, Field(pattern=APP_VIEW_NAME_PATTERN)]
 
@@ -49,6 +52,8 @@ class AppPrincipal(BaseModel):
 def check_site_rules(
     principal: AppPrincipal, *, offered_app_views: Collection[str] = ()
 ) -> None:
+    if OFFER_ALL in offered_app_views:
+        return
     for view in principal.app_views:
         if view not in offered_app_views:
             offered = ", ".join(sorted(offered_app_views)) or "none"
