@@ -18,6 +18,17 @@
       Example: openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
     quiet: true
 
+- name: Validate the lake reader's password
+  when: enable_xnat_lake | default(false) | bool
+  ansible.builtin.assert:
+    that:
+      - xnat_lake_reader_password | length > 0
+    fail_msg: >
+      xnat_lake_reader_password is required when enable_xnat_lake is true. Set it in your
+      inventory.yaml (use vault encryption).
+      Example: openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
+    quiet: true
+
 # Mirrors XNAT 1.10.1's hash-detection heuristic, including its [A-z] range.
 - name: Validate the first-boot administrator password
   ansible.builtin.assert:
