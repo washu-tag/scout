@@ -194,6 +194,14 @@ def main() -> None:
         "SELECT COUNT(*) AS c FROM default.reports_report_patient_mapping"
     ).collect()[0]["c"]
     print(f"seeded delta.default.reports_report_patient_mapping: {mapping_count} rows")
+
+    # A table in the app-view schema stands in for an app view (ADR 0048): there is
+    # no Trino here to create a view, and OPA grants by schema and name alike.
+    spark.sql("CREATE SCHEMA IF NOT EXISTS app_views")
+    mapping_df.write.format("delta").mode("overwrite").saveAsTable(
+        "app_views.authz_ci_links"
+    )
+    print("seeded delta.app_views.authz_ci_links")
     spark.stop()
 
 

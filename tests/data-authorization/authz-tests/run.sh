@@ -28,7 +28,7 @@
 #   exit:   0 if all pass, non-zero if any scenario fails (all scenarios run;
 #           failures are aggregated, not fail-fast)
 #
-# Test scenarios (14):
+# Test scenarios (15):
 #   1. enabled=true, allowed_facilities=["ABCHOSP1"], allowed_modalities=["*"]
 #      -> COUNT(*) FROM test_reports = 3   (only ABCHOSP1 rows)
 #   2. allowed_facilities=["*"]
@@ -61,6 +61,9 @@
 #      -> denied: Trino sees `service-account-trino`, not the view owner
 #   12. a person registering a reserved username
 #      -> Keycloak refuses `service-account-*` and `trino`
+#   13. an app principal whose client grants it an app view
+#      -> reads that view and nothing else; a person can't read it, and
+#         clearing the grant on the client revokes it
 
 set -euo pipefail
 
@@ -620,6 +623,71 @@ for reserved in service-account-authz-ci trino; do
         fi
     fi
 done
+
+# --- Scenario 13: an app principal's app-view grant -------------------------
+# The reconciler keeps the grant on an app principal's client (ADR 0048); here
+# the client is made by hand so the listener -> bundle -> OPA path is what is
+# under test. The principal queries as itself, so X-Trino-User is its
+# own identity.
+log "scenario 13: an app principal reads only its granted app view"
+APP_CLIENT=authz-ci-app
+APP_USER=service-account-$APP_CLIENT
+APP_VIEW_SQL="SELECT COUNT(*) FROM app_views.authz_ci_links"
+APP_SECRET=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
+
+app_view_count_is() {
+    local expected=$1 out
+    if out=$(_trino_run "$APP_VIEW_SQL" "$APP_USER" -H "Authorization: Bearer $APP_TOKEN" 2>&1); then
+        GOT=$(echo "$out" | jq -r '.[0][0]')
+    else
+        GOT=$out
+    fi
+    [[ "$GOT" == "$expected" ]]
+}
+
+app_view_denied() {
+    trino_query_expect_deny "$APP_VIEW_SQL" "" "$APP_TOKEN"
+}
+
+status=$(curl -sS -o /dev/null -w "%{http_code}" -X POST \
+    "$KC_URL/admin/realms/$KC_REALM/clients" \
+    -H "Authorization: Bearer $(get_admin_token)" \
+    -H "Content-Type: application/json" \
+    -d "{\"clientId\":\"$APP_CLIENT\",\"enabled\":true,\"publicClient\":false,\"standardFlowEnabled\":false,\"serviceAccountsEnabled\":true,\"fullScopeAllowed\":false,\"secret\":\"$APP_SECRET\",\"defaultClientScopes\":[\"profile\",\"basic\",\"trino-audience\"],\"attributes\":{\"scout.app-views\":\"authz_ci_links\"}}")
+if [[ "$status" != "201" ]]; then
+    fail "could not create the app principal's client (HTTP $status)"
+else
+    APP_TOKEN=$(_get_svc_token "$APP_CLIENT" "$APP_SECRET")
+    app_id=$(curl -fsS "$KC_URL/admin/realms/$KC_REALM/clients?clientId=$APP_CLIENT" \
+        -H "Authorization: Bearer $(get_admin_token)" | jq -r '.[0].id')
+    if eventually app_view_count_is 2; then
+        ok "the app principal reads its granted view"
+    else
+        fail "the app principal's granted view: expected 2 rows, got $GOT"
+    fi
+    if trino_query_expect_deny "SELECT COUNT(*) FROM test_reports" "" "$APP_TOKEN"; then
+        ok "the app principal is denied a table it was not granted"
+    else
+        fail "the app principal read test_reports, got: $GOT"
+    fi
+    set_user_state "$USER_ID" true '{"allowed_facilities":["*"],"allowed_modalities":["*"],"bypass_hidden_tables":["true"]}'
+    if trino_query_expect_deny "$APP_VIEW_SQL" "$TEST_USER"; then
+        ok "a person is denied the app view"
+    else
+        fail "a person read the app view, got: $GOT"
+    fi
+    curl -fsS -o /dev/null -X PUT "$KC_URL/admin/realms/$KC_REALM/clients/$app_id" \
+        -H "Authorization: Bearer $(get_admin_token)" \
+        -H "Content-Type: application/json" \
+        -d "{\"clientId\":\"$APP_CLIENT\",\"attributes\":{\"scout.app-views\":\"\"}}"
+    if eventually app_view_denied; then
+        ok "clearing the grant revokes the app view"
+    else
+        fail "the app view was still readable after the grant was cleared, got: $GOT"
+    fi
+    curl -fsS -o /dev/null -X DELETE "$KC_URL/admin/realms/$KC_REALM/clients/$app_id" \
+        -H "Authorization: Bearer $(get_admin_token)" || true
+fi
 
 # ---------------------------------------------------------------------------
 # Cleanup
