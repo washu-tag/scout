@@ -19,3 +19,5 @@
   roles:
     - role: xnat
     - role: xnat_role_reconciler
+    - role: xnat_lake_loader
+      when: enable_xnat_lake | default(false) | bool

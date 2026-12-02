@@ -1,0 +1,42 @@
+---
+# XNAT lake loader: copies XNAT into the lake (docs/source/operate/xnat-lake.md).
+# Runs after the xnat role, which creates the reader role in XNAT's database.
+# User-configurable settings belong in inventory.yaml
+
+xnat_lake_loader_namespace: '{{ extractor_namespace }}'
+
+# Helm. One chart, two releases: the contract next to XNAT's database, the
+# worker next to the lake's other writers.
+xnat_lake_loader_helm_chart_ref: '{{ scout_repo_dir }}/helm/extractor/xnat-lake-loader'
+xnat_lake_loader_helm_release_name: xnat-lake-loader
+xnat_lake_loader_contract_helm_release_name: xnat-data-contract
+
+# Image
+xnat_lake_loader_image_repository: ghcr.io/washu-tag/xnat-lake-loader
+xnat_lake_loader_image_tag: latest
+xnat_lake_loader_image_pull_policy: IfNotPresent
+
+# XNAT's database, read as the reader role. Point at a replica where there is one.
+xnat_lake_loader_xnat_db_host: '{{ xnat_postgres_cluster_name }}-rw.{{ xnat_namespace }}'
+
+# The identity provider link grants are published under: only XNAT accounts
+# linked to it get access in the lake, under that provider's username.
+xnat_lake_loader_auth_method: openid
+xnat_lake_loader_auth_provider: keycloak
+
+xnat_lake_loader_incremental_every_seconds: 300
+xnat_lake_loader_reconcile_cron: '0 8 * * *'
+
+# XNAT's archive is mounted read-only from the volume XNAT itself uses. The
+# loader's pod joins XNAT's group, which owns the files.
+xnat_lake_loader_archive_claim: xnat-archive
+xnat_lake_loader_archive_mount_path: /data/xnat/archive
+xnat_lake_loader_archive_gid: 1000
+
+xnat_lake_loader_resources:
+  requests:
+    cpu: 250m
+    memory: 1Gi
+  limits:
+    cpu: 4
+    memory: 4Gi
