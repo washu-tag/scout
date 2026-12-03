@@ -26,20 +26,6 @@
       Wiping deletes all XNAT data.
     quiet: true
 
-# A login role with no privileges of its own. The lake loader's contract install
-# grants it the contract views and nothing else.
-- name: Declare the lake reader role
-  when: enable_xnat_lake | default(false) | bool
-  ansible.builtin.set_fact:
-    _xnat_postgres_managed:
-      roles:
-        - name: '{{ xnat_lake_reader_role }}'
-          ensure: present
-          login: true
-          connectionLimit: 20
-          passwordSecret:
-            name: '{{ xnat_lake_reader_secret }}'
-
 - name: Create the XNAT Postgres cluster
   kubernetes.core.k8s:
     state: present
@@ -69,7 +55,16 @@
               name: xnat-postgres-credentials
         postgresql:
           parameters: '{{ xnat_postgres_parameters }}'
-        managed: '{{ _xnat_postgres_managed | default(omit) }}'
+        # The lake reader: a login role with no privileges of its own. The lake loader's
+        # contract install grants it the contract views and nothing else.
+        managed:
+          roles:
+            - name: '{{ xnat_lake_reader_role }}'
+              ensure: present
+              login: true
+              connectionLimit: 20
+              passwordSecret:
+                name: '{{ xnat_lake_reader_secret }}'
 
 - name: Expose the XNAT Postgres metrics for Prometheus
   kubernetes.core.k8s:

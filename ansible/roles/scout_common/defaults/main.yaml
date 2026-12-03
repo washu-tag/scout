@@ -344,11 +344,9 @@ enable_notifications: false
 # in Keycloak (keycloak-config-cli runs in no-delete mode); delete them by hand.
 enable_xnat: false
 
-# Copy XNAT into the lake (docs/source/operate/xnat-lake.md). Needs enable_xnat.
-# The xnat role creates the read-only database role below; the xnat_lake_loader
-# role installs the data contract and the loader. xnat_lake_reader_password is
-# required when true.
-enable_xnat_lake: false
+# XNAT is copied into the lake (docs/source/operate/xnat-lake.md). The xnat role
+# creates the read-only database role below; the xnat_lake_loader role installs
+# the data contract and the loader.
 xnat_lake_reader_role: scout_reader
 xnat_lake_reader_secret: xnat-postgres-scout-reader
 

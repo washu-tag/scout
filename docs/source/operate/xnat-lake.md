@@ -26,18 +26,14 @@ For DICOM headers the loader reads one file of each series from XNAT's archive, 
 read-only in the loader's pod at the same path XNAT uses for it. The pod has to run as a user or group
 that can read XNAT's files.
 
-## Turning it on
+## Deploying it
 
-In the inventory, next to `enable_xnat`:
-
-```yaml
-enable_xnat_lake: true
-```
-
-and, with the other XNAT secrets, a vault-encrypted `xnat_lake_reader_password`. Then run
-`make install-opa`, `make install-trino` and `make install-xnat` (or `make all`). The XNAT deploy
-creates the reader role on XNAT's database, installs and checks the contract, and deploys the loader
-with XNAT's archive mounted read-only. The first scheduled run loads everything.
+The loader deploys with XNAT: wherever `enable_xnat` is true. It needs one more secret in the
+inventory, with the other XNAT secrets: a vault-encrypted `xnat_lake_reader_password`. On a site that
+already runs XNAT, add it and run `make install-opa`, `make install-trino` and `make install-xnat`
+(or `make all`). The XNAT deploy creates the reader role on XNAT's database, installs and checks the
+contract, and deploys the loader with XNAT's archive mounted read-only. The first scheduled run loads
+everything.
 
 On an XNAT with a single database instance the loader reads the primary. Where XNAT's database has a
 replica, set `xnat_lake_loader_xnat_db_host` to its read-only service.

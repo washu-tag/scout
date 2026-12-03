@@ -10,22 +10,12 @@
       - xnat_postgres_password | length > 0
       - xnat_admin_password is defined
       - xnat_admin_password | length > 0
-    fail_msg: >
-      keycloak_xnat_client_secret, xnat_postgres_password, and
-      xnat_admin_password are required when enable_xnat is true. Set them in your
-      inventory.yaml (use vault encryption). xnat_admin_password seeds the XNAT
-      admin account, replacing the default admin:admin — do not leave it unset.
-      Example: openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
-    quiet: true
-
-- name: Validate the lake reader's password
-  when: enable_xnat_lake | default(false) | bool
-  ansible.builtin.assert:
-    that:
       - xnat_lake_reader_password | length > 0
     fail_msg: >
-      xnat_lake_reader_password is required when enable_xnat_lake is true. Set it in your
-      inventory.yaml (use vault encryption).
+      keycloak_xnat_client_secret, xnat_postgres_password, xnat_admin_password, and
+      xnat_lake_reader_password are required when enable_xnat is true. Set them in your
+      inventory.yaml (use vault encryption). xnat_admin_password seeds the XNAT
+      admin account, replacing the default admin:admin — do not leave it unset.
       Example: openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
     quiet: true
 

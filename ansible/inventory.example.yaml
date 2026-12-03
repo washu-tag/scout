@@ -38,10 +38,6 @@ all:
     # XNAT plugin proxies' membership in the scout-maven group.
     # enable_xnat: true  # Default is false
     #
-    # Copy XNAT into the lake (docs/source/operate/xnat-lake.md). Needs enable_xnat
-    # and xnat_lake_reader_password (below, with the other XNAT secrets).
-    # enable_xnat_lake: true  # Default is false
-    #
     # Extra XNAT plugins (ADDITIVE over the required openid plugin). Set here at
     # the `all` level, NOT under k3s_cluster: the staging Nexus role derives one
     # Maven proxy per distinct coordinate `repo_url` so air-gapped deploys can
@@ -432,11 +428,12 @@ k3s_cluster:
     # delete it by hand too.
     #
     # Required when enable_xnat is true:
-    # - the password for XNAT's Postgres cluster, and
+    # - the password for XNAT's Postgres cluster,
+    # - xnat_lake_reader_password, for the read-only database role that the loader
+    #   copying XNAT into the lake signs in with (docs/source/operate/xnat-lake.md), and
     # - xnat_admin_password, which seeds the XNAT `admin` account on first boot
     #   (replacing the default admin:admin). The deploy fails if it is unset.
     # xnat_postgres_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
-    # Required when enable_xnat_lake is true: the read-only database role the lake loader uses.
     # xnat_lake_reader_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
     # xnat_admin_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
     #

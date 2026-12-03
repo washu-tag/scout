@@ -1209,7 +1209,13 @@ XNAT runs its own Postgres cluster, separate from Scout's shared one, which also
 xnat_postgres_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
 ```
 
-Its defaults are sized for development. For production, set `xnat_postgres_storage_size`, `xnat_postgres_resources` and `xnat_postgres_parameters` (and optionally `xnat_postgres_storage_class`, which defaults to `xnat_storage_class`); `inventory.example.yaml` has a starting point. Size storage generously, because local-path volumes can't be enlarged later.
+The loader that copies XNAT into the lake ({ref}`XNAT Lake Loader <xnat_lake_ref>`) signs in to that cluster as a read-only role, which needs its own password:
+
+```yaml
+xnat_lake_reader_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+```
+
+The cluster's defaults are sized for development. For production, set `xnat_postgres_storage_size`, `xnat_postgres_resources` and `xnat_postgres_parameters` (and optionally `xnat_postgres_storage_class`, which defaults to `xnat_storage_class`); `inventory.example.yaml` has a starting point. Size storage generously, because local-path volumes can't be enlarged later.
 
 So does `xnat_admin_password`, which seeds XNAT's built-in `admin` account on first boot via the `[system] defaultAdminPassword` preference, replacing XNAT's insecure `admin:admin` default. **The deploy fails if it is unset**, so a deployed XNAT never ships with the default admin credentials. Set a strong, vault-encrypted value:
 
