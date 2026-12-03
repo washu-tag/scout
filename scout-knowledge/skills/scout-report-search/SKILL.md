@@ -13,7 +13,7 @@ Build the pattern with `REGEXP_LIKE`, `(?is)` and an alternation of the medicall
 
 ```sql
 SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi,
-       requested_dt, observation_dt, message_dt, modality, service_name
+       message_dt, modality, service_name
 FROM reports_latest
 WHERE modality = 'CT'
   AND REGEXP_LIKE(service_name, '(?i)(chest|thorax|lung)')
@@ -31,6 +31,7 @@ WHERE modality = 'CT'
         AND REGEXP_LIKE(report_text, '(?is)(?:(?:pulmonary|lung)[^.;:]{0,30}(?:nodul(?:es?|ar)|mass(?:es)?|lesion)|(?:nodul(?:es?|ar)|mass(?:es)?|lesion)[^.;:]{0,30}(?:pulmonary|lung))')
         AND NOT REGEXP_LIKE(report_text, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])(?!\s+(?:\w+\s+)?(?:change|increase))|\bnot\b|without(?!\s+(?:IV\s+)?contrast)|\bnegative\b|free of|absence of|(?:rules?|ruled) out|excludes?|denies?)[^.;:]*(?:(?:pulmonary|lung)[^.;:]{0,30}(?:nodul(?:es?|ar)|mass(?:es)?|lesion)|(?:nodul(?:es?|ar)|mass(?:es)?|lesion)[^.;:]{0,30}(?:pulmonary|lung))'))
   )
+ORDER BY epic_mrn, patient_mpi, message_dt
 ```
 
 Use the same positive pattern in every match and veto, so each section is matched and vetoed the same way.

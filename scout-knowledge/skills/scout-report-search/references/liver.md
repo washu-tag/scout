@@ -33,7 +33,7 @@ For "then", "within N days", or other questions that compare exams over time, al
 
 ```sql
 SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi,
-       requested_dt, observation_dt, message_dt, modality, service_name
+       message_dt, modality, service_name
 FROM reports_latest
 WHERE year >= 2025
   AND ((REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?5\b(?!\.\d)')
@@ -47,6 +47,7 @@ WHERE year >= 2025
          AND COALESCE(TRIM(report_section_addendum), '') = ''
          AND REGEXP_LIKE(report_text, '(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?5\b(?!\.\d)')
          AND NOT REGEXP_LIKE(report_text, '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?5\b(?!\.\d))')))
+ORDER BY epic_mrn, patient_mpi, message_dt
 ```
 
 For evidence when sampling, add `regexp_extract(report_section_impression, '(?is).{0,150}(?:<category>).{0,150}')` to the `SELECT`, and the same for findings.
@@ -58,7 +59,7 @@ The steps are in `references/longitudinal.md`; here they are with this reference
 ```sql
 WITH lr3 AS (
   SELECT primary_report_identifier, scout_patient_id,
-         COALESCE(requested_dt, observation_dt, message_dt) AS exam_dt
+         message_dt
   FROM reports_latest_epic_view
   WHERE year >= 2024
     AND ((REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?i)\bLR[-\s]{0,2}3\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?3\b(?!\.\d)')
@@ -74,7 +75,7 @@ WITH lr3 AS (
            AND NOT REGEXP_LIKE(report_text, '(?i)(?:\btreated\b|\bTACE\b|\bTARE\b|ablat|radioembol|status post|\bs/p\b|pre-?treatment|previously|\bLR[-\s]{0,2}TR\b|\bLR[-\s]{0,2}(?:viable|nonviable|equivocal)|\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS))[^.;:]*(?:\bLR[-\s]{0,2}3\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?3\b(?!\.\d))')))
 ), lr45 AS (
   SELECT primary_report_identifier, scout_patient_id,
-         COALESCE(requested_dt, observation_dt, message_dt) AS exam_dt
+         message_dt
   FROM reports_latest_epic_view
   WHERE year >= 2024
     AND ((REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?i)\bLR[-\s]{0,2}[45]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(?:category[-:\s]{0,3})?[45]\b(?!\.\d)')
@@ -92,12 +93,12 @@ WITH lr3 AS (
   SELECT a.primary_report_identifier AS a_id, b.primary_report_identifier AS b_id
   FROM lr3 a
   JOIN lr45 b ON a.scout_patient_id = b.scout_patient_id
-  WHERE b.exam_dt > a.exam_dt
-    AND b.exam_dt <= a.exam_dt + INTERVAL '6' MONTH
+  WHERE b.message_dt > a.message_dt
+    AND b.message_dt <= a.message_dt + INTERVAL '6' MONTH
 )
 SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi,
        resolved_epic_mrn, resolved_mpi, scout_patient_id,
-       requested_dt, observation_dt, message_dt, modality, service_name
+       message_dt, modality, service_name
 FROM reports_latest_epic_view
 WHERE year >= 2024
   AND primary_report_identifier IN (SELECT a_id FROM pairs UNION SELECT b_id FROM pairs)
@@ -108,7 +109,7 @@ WHERE year >= 2024
            AND COALESCE(TRIM(report_section_findings), '') = ''
            AND COALESCE(TRIM(report_section_addendum), '') = ''
            AND REGEXP_LIKE(report_text, '(?i)\bLR[-\s]{0,2}[345]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[345]\b(?!\.\d)')))
-ORDER BY scout_patient_id, COALESCE(requested_dt, observation_dt, message_dt)
+ORDER BY scout_patient_id, message_dt
 ```
 
 For "how many patients", add `a.scout_patient_id` to `pairs` and end with `SELECT COUNT(DISTINCT scout_patient_id) FROM pairs`.

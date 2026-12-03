@@ -18,13 +18,14 @@ For an uploaded CSV of IDs, pass `file_id` from `__files__[0].id`. In custom SQL
 scout_find_reports(
   sql=
     SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi,
-           requested_dt, observation_dt, message_dt,
+           message_dt,
            sending_facility, modality, service_name, patient_age, sex
     FROM reports_latest
     WHERE modality = 'CT'
       AND REGEXP_LIKE(service_name, '(?i)(chest|thorax)')
       AND any_match(diagnoses, d -> d.diagnosis_code LIKE 'J1%')
       AND year >= 2020
+    ORDER BY epic_mrn, patient_mpi, message_dt
     LIMIT 50000
   sql_explanation="Chest CTs from 2020 onward with a pneumonia (J1x) diagnosis code, one per study as of its most recent report (reports_latest).",
 )

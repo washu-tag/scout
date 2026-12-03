@@ -68,9 +68,9 @@ Sections are parsed from OBX suffixes (`IMP` impression, `GDT` findings, `ADT`/`
 
 ## Results
 
-- **Identifiers and dates:** every list of reports includes `primary_report_identifier`, `accession_number`, `epic_mrn`, `patient_mpi`, `requested_dt`, `observation_dt` and `message_dt`, as stored. On an epic view, also `scout_patient_id`, `resolved_epic_mrn` and `resolved_mpi`.
-- **Exam date:** to filter, order or bucket by exam date, use `COALESCE(requested_dt, observation_dt, message_dt)`. Any one of them alone drops the reports where it is NULL. Return the three columns, not a computed date in their place.
-- **Patients:** link a patient's reports with `scout_patient_id`, for `COUNT(DISTINCT ...)`, `GROUP BY` and joins. For patient questions, `ORDER BY scout_patient_id`, then exam date.
+- **Identifiers and dates:** every list of reports includes `primary_report_identifier`, `accession_number`, `epic_mrn`, `patient_mpi` and `message_dt`. On an epic view, also `scout_patient_id`, `resolved_epic_mrn` and `resolved_mpi`.
+- **Dates:** filter, order and bucket by `message_dt`. It's always set, `year` comes from it, and it's the report viewer's Date column.
+- **Patients and order:** link a patient's reports with `scout_patient_id` (epic views) for `COUNT(DISTINCT ...)`, `GROUP BY` and joins. Sort lists by patient, then date: `ORDER BY scout_patient_id, message_dt` on an epic view, or `ORDER BY epic_mrn, patient_mpi, message_dt` on other report tables.
 - **Totals:** get totals from SQL with a separate `COUNT` query. Don't add numbers up yourself.
 
 ## Before you answer

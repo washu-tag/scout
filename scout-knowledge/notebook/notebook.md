@@ -32,7 +32,7 @@ You're running in the user's JupyterHub server, in JupyterLab, VS Code or a term
 
 ```sql
 WITH t AS (
-  SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi, requested_dt, observation_dt, message_dt,
+  SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi, message_dt,
          CASE WHEN COALESCE(TRIM(report_section_impression), '') = ''
                AND COALESCE(TRIM(report_section_findings), '') = ''
                AND COALESCE(TRIM(report_section_addendum), '') = ''
@@ -42,10 +42,11 @@ WITH t AS (
   FROM reports_latest
   WHERE year >= 2025
 )
-SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi, requested_dt, observation_dt, message_dt,
+SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi, message_dt,
        regexp_extract(search_text, '(?is).{0,150}(\bPE\b|pulmonary embol).{0,150}') AS evidence
 FROM t
 WHERE regexp_like(search_text, '(?i)\bPE\b|pulmonary embol')
+ORDER BY epic_mrn, patient_mpi, message_dt
 LIMIT 20
 ```
 

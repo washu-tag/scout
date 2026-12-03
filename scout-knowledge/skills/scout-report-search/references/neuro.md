@@ -11,7 +11,7 @@
 
 ```sql
 SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi,
-       requested_dt, observation_dt, message_dt, modality, service_name
+       message_dt, modality, service_name
 FROM reports_latest
 WHERE year >= 2025
   AND modality IN ('CT', 'MR')
@@ -33,6 +33,7 @@ WHERE year >= 2025
          AND any_match(regexp_split(report_text, '[.;]'), c -> REGEXP_LIKE(c, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
                AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])(?!\s+(?:\w+\s+)?(?:change|increase))|\bnot\b|without(?!\s+(?:IV\s+)?contrast)|free of|\bnegative\b|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)'))))
   )
+ORDER BY epic_mrn, patient_mpi, message_dt
 ```
 
 Add `any_match(diagnoses, d -> d.diagnosis_code LIKE 'I63%') OR` inside the parentheses if the user wants coded strokes too.
