@@ -28,7 +28,7 @@ import org.keycloak.models.UserModel;
  *   <li>{@link OperationType#DELETE DELETE} on a {@link ResourceType#USER USER}
  *       — remove the user from the snapshot.</li>
  *   <li>Any event on a {@link ResourceType#CLIENT CLIENT} — re-snapshot its service
- *       account, whose app-view grant lives on the client (ADR 0048), or drop it
+ *       account, whose app-view grant lives on the client, or drop it
  *       when the client is gone or no longer has one.</li>
  * </ul>
  * All other events (user-level login/logout/password-reset, non-USER

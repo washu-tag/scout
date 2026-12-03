@@ -84,7 +84,7 @@ is_system_identity if input.context.identity.user in view_owner_principals_set
 
 is_system_identity if input.context.identity.user in trino_service_principals
 
-# === App principals (ADR 0048) ================================================
+# === App principals (ADR 0046) ================================================
 # A Pluggable App's principal queries as itself, and reads only the app views its
 # principal declares and the site offers, unfiltered and unmasked. The Keycloak
 # listener marks service-account users and copies their client's grant after the
@@ -271,7 +271,7 @@ allow if {
 # directly via JWT (Jupyter) cannot impersonate; only the impersonation-pattern
 # clients (Superset, report-viewer) can. The target may not be a view owner or
 # a service account, whose identities carry exemptions or grants an end user
-# must not inherit (ADR 0045).
+# must not inherit.
 allow if {
 	input.action.operation == "ImpersonateUser"
 	input.context.identity.user in trino_service_principals

@@ -163,7 +163,7 @@ def add_epic_views(spark: SparkSession, source_table: str, mapping_table_name: s
         cur.fetchall()  # Trino DB-API requires fetching to actually execute
 
 
-# Views Scout publishes for Pluggable Apps to read as themselves (ADR 0048), in a
+# Views Scout publishes for Pluggable Apps to read as themselves (ADR 0046), in a
 # schema users can't see. An app's grant names a view, so each view's name and
 # columns are a contract, independent of report_delta_table_name.
 APP_VIEW_SCHEMA = "app_views"

@@ -50,8 +50,8 @@ class Settings(BaseSettings):
     # not any realm scope: a scope can carry another service's audience and
     # roles, and the base realm may gain new ones at any time.
     offered_client_scopes: CommaList = []
-    # App views an app principal may name, offered to every app the same way
-    # (ADR 0048): view names, or the lone `OFFER_ALL`. Empty means none.
+    # App views an app principal may name, offered to every app the same way:
+    # view names, or the lone `OFFER_ALL`. Empty means none.
     offered_app_views: CommaList = []
 
     # --- Discovery ------------------------------------------------------

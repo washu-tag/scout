@@ -87,7 +87,7 @@ final class BundleAssembler {
      * @param enabled    {@link org.keycloak.models.UserModel#isEnabled()}
      * @param groups     list of group names the user belongs to; never null
      * @param attributes {@link org.keycloak.models.UserModel#getAttributes()}
-     * @param appViews   the app views a service account's client grants (ADR 0048), or
+     * @param appViews   the app views a service account's client grants, or
      *                   null when the user is not a service account
      * @return a payload map suitable for inclusion under
      *         {@code data.users.&lt;username&gt;} in the bundle

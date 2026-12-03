@@ -516,7 +516,7 @@ enable_gpu_node_taint: true
 # the view level via trino_filtered_tables. Defaults to the Trino
 # password-auth admin (`trino`), which is what hl7-transformer connects
 # as when running CREATE VIEW. The opa role puts these in OPA's data
-# document, and the keycloak role reserves them as usernames (ADR 0045).
+# document, and the keycloak role reserves them as usernames (ADR 0046).
 trino_view_owner_principals:
   - trino
 

@@ -51,7 +51,7 @@ the offered scopes, and the base realm's scopes a capability brings
 (`launchpad-notifications`, and `trino-audience` for an app principal).
 `keycloak_fragment_reconciler_offered_client_scopes` is the offer of scopes: `trino-audience`,
 plus `xnat-audience` when `enable_xnat` is true. `keycloak_fragment_reconciler_offered_app_views`
-is the offer of app views to every app principal (ADR 0048), `ALL` by default; a grant holds
+is the offer of app views to every app principal, `ALL` by default; a grant holds
 only while its document is valid, so withdrawing a view clears it from every app principal
 that names it. It holds no standing Secret permission:
 each app's chart grants it a `resourceNames`-scoped `get` on that app's own credential.

@@ -1140,7 +1140,7 @@ class TestAppPrincipals:
 
 
 class TestAppViewGrants:
-    """An app principal's views are its data grant (ADR 0048). The grant holds
+    """An app principal's views are its data grant. The grant holds
     only while a valid document declares it, unlike the rest of an invalid
     document's client, so a withdrawn view comes off every principal that named
     it."""

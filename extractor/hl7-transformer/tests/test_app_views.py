@@ -1,4 +1,4 @@
-"""The app views Pluggable Apps are granted (ADR 0048). Their names and columns are a
+"""The app views Pluggable Apps are granted. Their names and columns are a
 contract with apps, so these tests pin them."""
 
 from unittest import mock

@@ -29,8 +29,8 @@ keycloak_fragment_reconciler_watched_namespaces:
 # has xnat-audience when XNAT is enabled.
 keycloak_fragment_reconciler_offered_client_scopes: "{{ ['trino-audience'] + (['xnat-audience'] if enable_xnat | default(false) | bool else []) }}"
 
-# App views an app principal may name under `appViews`, offered to every app (ADR
-# 0048): ALL, a list of view names, or empty for none.
+# App views an app principal may name under `appViews`, offered to every app: ALL,
+# a list of view names, or empty for none.
 keycloak_fragment_reconciler_offered_app_views: [ALL]
 
 keycloak_fragment_reconciler_resources_default:

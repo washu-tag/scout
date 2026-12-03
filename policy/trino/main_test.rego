@@ -1072,7 +1072,7 @@ test_service_principal_cannot_impersonate_a_view_owner if {
 		with data.view_owner_principals as fixture_view_owner_principals
 }
 
-# Trino identities keep `service-account-` (ADR 0045), so a name that matches a
+# Trino identities keep `service-account-`, so a name that matches a
 # trusted principal only after adding or dropping the prefix is a stranger.
 test_a_near_name_is_not_the_principal_it_resembles if {
 	not trino.allow with input as impersonate_input("superset_svc", "alice@example.org")
@@ -1234,7 +1234,7 @@ test_other_identities_history_stays_filtered if {
 	history_filter_check("alice", "reports_latest$history") == {{"expression": "1=0"}}
 }
 
-# === App principals (ADR 0048) ================================================
+# === App principals ===========================================================
 # A Pluggable App's principal reads only the app views its client grants, and
 # only while the bundle marks it an enabled service account.
 

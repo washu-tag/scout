@@ -46,7 +46,7 @@ TOKEN_LIFESPAN_ATTRIBUTE = "access.token.lifespan"
 PRINCIPAL_TOKEN_LIFESPAN_SECONDS = 60
 
 # An app principal's views, comma-separated, which the users bundle carries to
-# OPA as its grant (ADR 0048).
+# OPA as its grant.
 APP_VIEWS_ATTRIBUTE = "scout.app-views"
 
 

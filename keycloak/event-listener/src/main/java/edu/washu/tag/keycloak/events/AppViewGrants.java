@@ -8,7 +8,7 @@ import org.keycloak.models.UserModel;
 
 /**
  * The app views a service account may read through Trino. The fragment reconciler keeps
- * them, comma-separated, in an attribute on the service account's client (ADR 0048).
+ * them, comma-separated, in an attribute on the service account's client (ADR 0046).
  */
 final class AppViewGrants {
 

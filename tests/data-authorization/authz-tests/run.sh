@@ -583,7 +583,7 @@ else
 fi
 
 # --- Scenario 11: a service account named after a trusted principal ---------
-# Trino keeps `service-account-` on every service account (ADR 0045), so a
+# Trino keeps `service-account-` on every service account, so a
 # client named `trino` queries as `service-account-trino` and gets none of the
 # view owner's exemptions. No X-Trino-User: the token's own identity is what is
 # under test.
@@ -631,7 +631,7 @@ for reserved in service-account-authz-ci trino; do
 done
 
 # --- Scenario 13: an app principal's app-view grant -------------------------
-# The reconciler keeps the grant on an app principal's client (ADR 0048); here
+# The reconciler keeps the grant on an app principal's client; here
 # the client is made by hand so the listener -> bundle -> OPA path is what is
 # under test. The principal queries as itself, so X-Trino-User is its
 # own identity.

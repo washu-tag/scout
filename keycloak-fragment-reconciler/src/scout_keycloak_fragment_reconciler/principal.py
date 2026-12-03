@@ -1,4 +1,4 @@
-"""The app principal contract: a Pluggable App acting as itself (ADR 0048).
+"""The app principal contract: a Pluggable App acting as itself (ADR 0046).
 
 An AppPrincipal document asks for a client-credentials client with no login,
 which reads through Trino the app views it names and nothing else. Scout decides

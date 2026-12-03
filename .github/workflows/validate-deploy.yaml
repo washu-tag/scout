@@ -238,7 +238,7 @@ jobs:
               sys.exit(1)
           print("OPA data document matches the Ansible trino_* source")
           # The GitOps lane reserves the chart default's usernames, which must be
-          # the view owners Ansible reserves (ADR 0045).
+          # the view owners Ansible reserves.
           chart = yaml.safe_load(open("helm/keycloak-config-cli/values.yaml"))
           reserved = sorted(n.strip() for n in chart["reservedUsernames"].split(",") if n.strip())
           owners = sorted(common["trino_view_owner_principals"])

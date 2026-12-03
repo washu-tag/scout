@@ -1098,7 +1098,7 @@
         ScoutTermsRequiredAction writes to them via UserModel.setSingleAttribute,
         which bypasses user-profile permissions and goes direct to JpaUserProvider. */}}
     {{- /* A person may not take a service account's name or a view owner's
-        (ADR 0045): Trino's identity is the username, so a collision is an
+        (ADR 0046): Trino's identity is the username, so a collision is an
         impersonation. Keycloak creates service-account users without this
         validation. */}}
     {{- $reserved := list }}

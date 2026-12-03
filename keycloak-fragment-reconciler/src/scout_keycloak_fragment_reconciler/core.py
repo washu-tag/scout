@@ -750,7 +750,7 @@ class Reconciler:
         The service account is already on or off by here, from the client
         representation; without the scope its token carries nothing the other
         service accepts: the launchpad's send role (ADR 0043), or Trino's
-        audience for an app principal (ADR 0048). Each scope belongs to the base
+        audience for an app principal. Each scope belongs to the base
         realm, so it is only ever linked or unlinked, the way an offered scope
         is. Its absence is a precondition we do not own, like a missing tier
         role: on a deploy that brings the scope, the realm import may still be
@@ -787,7 +787,7 @@ class Reconciler:
 
         An invalid document's client is otherwise left as it is (ADR 0037), so
         that a mistake in it does not break a working app. A data grant is the
-        exception: it holds only while a valid document declares it (ADR 0048),
+        exception: it holds only while a valid document declares it,
         which is also how a view the site stops offering comes off every app. An
         absent document keeps its grant through the orphan grace period, until
         its client is deleted.

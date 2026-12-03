@@ -61,7 +61,7 @@ spec:
     # Lets an app call Trino as its signed-in user.
     offeredClientScopes:
       - trino-audience
-    # App views offered to every app principal (ADR 0048): ALL, comma-separated
+    # App views offered to every app principal: ALL, comma-separated
     # view names, or empty for none. No default, because Flux substitutes a
     # default for an empty value too.
     offeredAppViews:
