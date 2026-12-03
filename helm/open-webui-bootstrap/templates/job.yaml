@@ -1,3 +1,10 @@
+{{- $needsPrompt := false -}}
+{{- range .Values.scoutModels }}{{ if .ui }}{{ $needsPrompt = true }}{{ end }}{{ end -}}
+{{- range .Values.openaiConnections }}{{ range .models }}{{ if .ui }}{{ $needsPrompt = true }}{{ end }}{{ end }}{{ end -}}
+{{- $promptFile := .Values.scoutDefaults.systemPromptFile -}}
+{{- if and $needsPrompt (not .Values.knowledge.configMap) (not (.Files.Get (printf "files/payloads/%s" $promptFile))) -}}
+{{- fail (printf "knowledge.configMap is required: Scout models load the system prompt %s from it, built from scout-knowledge/" $promptFile) -}}
+{{- end -}}
 apiVersion: batch/v1
 kind: Job
 metadata:
