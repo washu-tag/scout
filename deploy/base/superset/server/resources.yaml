@@ -14,7 +14,7 @@
 # basic-auth, used by DB Job); superset-valkey-auth (REDIS_PASSWORD,
 # VALKEY_CACHE_PASSWORD; dashboards Job);
 # scout-logo ConfigMap (binary logo/favicon branding).
-# The scout-internal-ca ConfigMap (Layer 0, ADR 0046) holds the CA that
+# The scout-internal-ca ConfigMap (Layer 0) holds the CA that
 # DB_CONNECTION_MUTATOR verifies Trino with.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository
@@ -383,8 +383,8 @@ spec:
       - name: head-extra
         configMap:
           name: superset-head-extra
-      # Scout's internal CA (ADR 0046). DB_CONNECTION_MUTATOR verifies Trino
-      # against /etc/trino-ca/ca.crt.
+      # Scout's internal CA. DB_CONNECTION_MUTATOR verifies Trino against
+      # /etc/trino-ca/ca.crt.
       - name: trino-ca
         configMap:
           name: scout-internal-ca

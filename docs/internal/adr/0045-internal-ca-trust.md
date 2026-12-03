@@ -1,4 +1,4 @@
-# ADR 0046: Trusting Scout's Internal CA
+# ADR 0045: Trusting Scout's Internal CA
 
 **Date:** 2026-12
 **Status:** Proposed

@@ -246,8 +246,8 @@ extraVolumes:
   - name: statsd-mapping
     configMap:
       name: superset-statsd-mapping
-  # Scout's internal CA (ADR 0046). DB_CONNECTION_MUTATOR verifies Trino
-  # against /etc/trino-ca/ca.crt.
+  # Scout's internal CA. DB_CONNECTION_MUTATOR verifies Trino against
+  # /etc/trino-ca/ca.crt.
   - name: trino-ca
     configMap:
       name: scout-internal-ca

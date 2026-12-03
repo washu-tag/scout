@@ -1,7 +1,7 @@
 ---
 # Scout's internal CA, the scout-internal-ca ClusterIssuer that signs internal TLS
 # certificates, and the ConfigMap of the same name in every namespace that clients
-# trust it from (ADR 0046). Idempotent; can be called from multiple roles.
+# trust it from (ADR 0045). Idempotent; can be called from multiple roles.
 #
 # The CA keeps its key when it renews, so the published certificate keeps
 # verifying certificates issued before the renewal.
