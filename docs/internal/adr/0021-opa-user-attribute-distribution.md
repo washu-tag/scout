@@ -108,7 +108,7 @@ bundle.tar.gz
 }
 ```
 
-User-profile attribute values mirror Keycloak's `Map<String, List<String>>` shape so the listener writes them verbatim — no per-key schema in two places. `enabled` and `groups` are synthesized from the user row to feed the policy's `user_enabled` approval gate (ADR 0020). The listener handles both `USER` and `GROUP_MEMBERSHIP` admin events so adding/removing someone from `scout-user` propagates on the next bundle pull. For a service account it also synthesizes `service_account` and its client's `app_views`, and handles `CLIENT` admin events and removed users, for app data grants (ADR 0048).
+User-profile attribute values mirror Keycloak's `Map<String, List<String>>` shape so the listener writes them verbatim — no per-key schema in two places. `enabled` and `groups` are synthesized from the user row to feed the policy's `user_enabled` approval gate (ADR 0020). The listener handles both `USER` and `GROUP_MEMBERSHIP` admin events so adding/removing someone from `scout-user` propagates on the next bundle pull. For a service account it also synthesizes `service_account` and its client's `app_views`, and handles `CLIENT` admin events and removed users, for app data grants (ADR 0046).
 
 ### Failure modes
 
