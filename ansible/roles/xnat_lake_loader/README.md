@@ -4,17 +4,16 @@ Copies XNAT into the lake: installs the XNAT data contract in XNAT's database, t
 loader. What the loader does, how to check on it and its settings are in
 `docs/source/operate/xnat-lake.md`.
 
-Runs from `playbooks/xnat.yaml` after the `xnat` role (`make install-xnat`), when both `enable_xnat`
-and `enable_xnat_lake` are true.
+Runs from `playbooks/xnat.yaml` after the `xnat` role (`make install-xnat`), so wherever `enable_xnat`
+is true.
 
 ## What it needs
 
 | Inventory variable | Meaning |
 |---|---|
-| `enable_xnat_lake: true` | Turns this on. Set next to `enable_xnat`. |
 | `xnat_lake_reader_password` | Vault-encrypted password of the read-only database role (`scout_reader`) the loader signs in with. The `xnat` role declares the role on XNAT's Postgres cluster. |
 
-Also re-run `make install-trino` and `make install-opa` (or `make all`) when first enabling it: the
+Also re-run `make install-trino` and `make install-opa` (or `make all`) the first time it deploys: the
 loader registers its tables through `trino-rw`, and the row filters for the `imaging` and `access`
 schemas ship with the OPA policy.
 
@@ -32,9 +31,9 @@ schemas ship with the OPA policy.
 4. **Loader.** Releases the worker next to the lake's other writers. It creates its own Temporal
    schedules.
 
-## Turning it off
+## Removing it
 
-Setting `enable_xnat_lake: false` stops deploying it but removes nothing. To remove it:
+It deploys with XNAT and has no switch of its own. To remove it by hand:
 `helm -n <extractor namespace> uninstall xnat-lake-loader`, `helm -n <xnat namespace> uninstall
 xnat-data-contract`, delete the two Temporal schedules (`xnat-lake-incremental`,
 `xnat-lake-reconcile`), and drop the `scout` schema and the reader role from XNAT's database.
