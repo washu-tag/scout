@@ -17,7 +17,8 @@ WHERE year >= 2025
   AND modality IN ('CT', 'MR')
   AND REGEXP_LIKE(service_name, '(?i)(brain|head)')
   AND (
-    (REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
+    any_match(diagnoses, d -> d.diagnosis_code LIKE 'I63%')
+    OR (REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
      AND any_match(regexp_split(COALESCE(report_section_impression, ''), '[.;]'), c -> REGEXP_LIKE(c, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
            AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])(?!\s+(?:\w+\s+)?(?:change|increase))|\bnot\b|without(?!\s+(?:IV\s+)?contrast)|free of|\bnegative\b|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')))
     OR (REGEXP_LIKE(COALESCE(report_section_findings, ''), '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
@@ -36,4 +37,4 @@ WHERE year >= 2025
 ORDER BY epic_mrn, patient_mpi, message_dt
 ```
 
-Add `any_match(diagnoses, d -> d.diagnosis_code LIKE 'I63%') OR` inside the parentheses if the user wants coded strokes too.
+Drop the code arm if the user wants only what the reports say. `I63` doesn't say how old the infarct is, so mention that when the user asked for acute ones.

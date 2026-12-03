@@ -54,7 +54,7 @@ Sections are parsed from OBX suffixes (`IMP` impression, `GDT` findings, `ADT`/`
 ## Choosing reports
 
 - **Conditions and findings:** a cohort usually needs both ways a condition shows up. Diagnosis codes catch formally coded cases; report text catches incidental, indeterminate and uncoded findings. OR them together unless the user asked for one.
-- **Diagnosis codes:** filter with `any_match(diagnoses, d -> d.diagnosis_code LIKE 'I63%')`, or use `reports_dx`. Prefer the code to its text: `diagnosis_code_text LIKE '%infarct%'` also matches myocardial infarction. Prefer specific codes: `R91.1` is a lung nodule, `R91` is any abnormal lung finding. Tell the user which codes you chose and what they leave out ("stroke" spans `I63`, `I60`-`I62` and the sequelae in `I69`).
+- **Diagnosis codes:** filter with `any_match(diagnoses, d -> d.diagnosis_code LIKE 'I63%')`, or use `reports_dx`. Prefer the code to its text: `diagnosis_code_text LIKE '%infarct%'` also matches myocardial infarction. Prefer specific codes: `R91.1` is a lung nodule, `R91` is any abnormal lung finding. Tell the user which codes you chose and what they leave out ("stroke" spans `I63`, `I60`-`I62` and the sequelae in `I69`). Older reports may carry no codes, so text is the only way to find them.
 - **Body part:** `modality` is the scanner, never the body part. Add a `service_name` predicate to any condition cohort, e.g. `REGEXP_LIKE(service_name, '(?i)(brain|head)')`. Without it, a stroke search also collects cardiac MRs, where "infarct" means a heart attack.
 - **Time:** filter on `year` when the question has a time window. Don't narrow an answer by year the user didn't ask for; a recent year is fine for exploratory samples.
 
