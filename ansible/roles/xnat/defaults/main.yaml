@@ -99,9 +99,12 @@ xnat_dicom_scp_receivers:
 
 # --- Site-wide anonymization ----------------------------------------------
 # XNAT's site-wide DicomEdit script and whether XNAT applies it. After each
-# deploy the role makes XNAT match whichever of these is set; unset ('' / null)
-# leaves XNAT's current value alone.
-xnat_site_anon_script: ''
+# deploy the role makes XNAT match whichever of these is set; unset or empty
+# leaves XNAT's current value alone. The script is read from a file whose path
+# is absolute or relative to the inventory file's directory (after following
+# symlinks), e.g.
+#
+# xnat_site_anon_script_file: ../../de-script/site-anon.das
 xnat_site_anon_enabled: null
 
 # --- Postgres -------------------------------------------------------------
