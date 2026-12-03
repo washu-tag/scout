@@ -10,6 +10,26 @@
   loop: "{{ [scout_knowledge_dir, scout_knowledge_site_dir] | select | map('realpath') | product(['skills', 'owui/skills', 'notebook/skills']) | list }}"
   register: _scout_knowledge_skill_files
 
+- name: Check Scout knowledge skill file names
+  ansible.builtin.assert:
+    that: _bad_names | length == 0
+    fail_msg: >-
+      Skill file and folder names may only use letters, digits, '.', '-' and '_', not '__', and no name may end in '_':
+      {{ _bad_names | join(', ') }}
+    quiet: true
+  vars:
+    _bad_names: >-
+      {%- set out = [] -%}
+      {%- for r in _scout_knowledge_skill_files.results -%}
+      {%- for f in r.files | map(attribute='path') -%}
+      {%- set rel = f | relpath(r.item.0 ~ '/' ~ r.item.1) -%}
+      {%- if rel is not match('^[-.A-Za-z0-9_/]+$') or '__' in rel or '_/' in rel -%}
+      {%- set _ = out.append(r.item.1 ~ '/' ~ rel) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
 - name: Build Scout knowledge ConfigMap data
   ansible.builtin.set_fact:
     _scout_knowledge_data: >-

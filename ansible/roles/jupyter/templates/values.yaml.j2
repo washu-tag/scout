@@ -412,6 +412,7 @@ singleuser:
                   - key: {{ f.key }}
                     path: .claude/skills/{{ f.path }}
 {% endfor %}
+{% if scout_knowledge_notebook_skill_files %}
       codex-skills:
         name: codex-skills
         configMap:
@@ -422,6 +423,7 @@ singleuser:
             - key: {{ f.key }}
               path: {{ f.path }}
 {% endfor %}
+{% endif %}
       codex-requirements:
         name: codex-requirements
         configMap:
@@ -512,10 +514,12 @@ singleuser:
         name: claude-code-managed
         mountPath: /etc/claude-code
         readOnly: true
+{% if scout_knowledge_notebook_skill_files %}
       codex-skills:
         name: codex-skills
         mountPath: /etc/codex/skills
         readOnly: true
+{% endif %}
       codex-requirements:
         name: codex-requirements
         mountPath: /etc/codex/requirements.toml
