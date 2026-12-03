@@ -334,9 +334,10 @@ name. Such a site should set a template that keeps UIDs out of file names.
 
 `xnat_dicom_file_name_template` sets the template, and
 `xnat_use_sop_instance_uid_to_identify_dicom` sets
-`useSopInstanceUidToUniquelyIdentifyDicom`. With a new template, an instance
-already archived under its old name is stored a second time when merged into the
-same session, unless XNAT identifies files by SOP Instance UID.
+`useSopInstanceUidToUniquelyIdentifyDicom`. XNAT's
+[DICOM Instance File Naming and Uniqueness](https://wiki.xnat.org/documentation/dicom-instance-file-naming-and-uniqueness)
+page explains both, including the template syntax and why to identify files by
+SOP Instance UID before changing the template.
 
 ```yaml
 xnat_dicom_file_name_template: '${SeriesNumber}-${InstanceNumber}-${HashSOPClassUIDWithSOPInstanceUID}'
