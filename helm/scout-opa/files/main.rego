@@ -333,11 +333,9 @@ hidden_table_bypass if {
 	val[0] == "true"
 }
 
-# Metadata tables (`reports$history`, `reports$partitions`, ...) are read
-# without row filters or column masks. `$history` and `$properties` describe a
-# table's commits and settings. Every other one is closed to everyone,
-# because it carries column values: `$partitions` and `$transactions` list
-# each column's smallest and largest value.
+# Column masks do not reach the column values in metadata tables
+# (`$partitions` and `$transactions` list each column's smallest and largest
+# value), so only `$history` and `$properties`, which hold none, are readable.
 readable_metadata_tables := {"history", "properties"}
 
 metadata_table_blocked if {

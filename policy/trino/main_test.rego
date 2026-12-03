@@ -267,7 +267,7 @@ test_unhidden_tables_metadata_tables_unaffected if {
 }
 
 # Metadata tables that carry column values are closed to every identity, since
-# no row filter or column mask reaches them. Each identity can read the table's
+# column masks do not reach those values. Each identity can read the table's
 # history, so the denials below come from the metadata table alone.
 test_metadata_tables_with_column_values_are_denied if {
 	identities := [

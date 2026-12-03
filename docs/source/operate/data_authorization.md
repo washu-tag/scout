@@ -118,11 +118,13 @@ The joined `*_epic_view` views (created by the HL7 transformer with `SECURITY DE
 
 For administrators who legitimately need direct mapping-table access (e.g., for cross-facility patient-ID reconciliation), set `bypass_hidden_tables` to `"true"` on that specific user. Use sparingly — every user with this attribute can enumerate the full cross-facility patient population.
 
-(adding-a-new-restriction-dimension)=
 ## Metadata tables
 
-Trino lists metadata tables next to every Delta table, such as `reports$history`. Row filters and column masks do not apply to them, so only the two that hold no column values are readable: `$history` (the table's commits) and `$properties` (its settings). Every other metadata table, including `$partitions` and `$transactions`, is denied to all users.
+Trino lists metadata tables next to every Delta table, such as `reports$history`. Column masks do not reach the column values these tables hold, so only the two that hold none are allowed: `$history` (the table's commits) and `$properties` (its settings). Every other metadata table, including `$partitions` and `$transactions`, is denied to all users.
 
+Row filters do reach metadata tables: the default `table_prefix` entry in `trino_filtered_tables` matches `reports$history` as well as `reports`. A metadata table lacks the filter's column, so a user with a row restriction on a table cannot read its `$history` or `$properties` either.
+
+(adding-a-new-restriction-dimension)=
 ## Adding a new restriction dimension
 
 The set of row-filter dimensions is configured per-deployment in the Ansible inventory under `trino_attribute_filters` (default: `allowed_facilities` only). Adding a new dimension (e.g., `allowed_modalities` → `modality`, or `allowed_departments`) is a one-line inventory edit; the Keycloak realm template auto-renders the new user-profile attribute, and the rego policy auto-fires the new row filter. See [Inventory](inventory.md) for the configuration shape.
