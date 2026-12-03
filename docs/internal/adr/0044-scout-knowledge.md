@@ -10,9 +10,17 @@ Everything Scout chat knows lives in one system prompt, `helm/open-webui-bootstr
 
 Chat is also no longer the only client. Notebook pods now work with Claude Code and Codex, and they know nothing about Scout. A PHI-approved Claude desktop app may come later and would need the same knowledge.
 
-Most of this knowledge is site-specific. The `reports` tables, the `_epic_view` family and the domain notes may not be needed at other sites. Another site could build its own importer and get different tables.
+Some of this knowledge is site-specific. The `reports` tables, the `_epic_view` family and the domain notes may not be needed at other sites. Another site could build its own importer and get different tables.
 
 All of these clients (Open WebUI, Claude Code, Codex and VS Code chat) now read the same skill format: a folder with a `SKILL.md` (a name and a one-line description in frontmatter, then instructions) and optional reference files. Open WebUI 0.13, Claude Code, Codex and Claude org skills all load it, and all of them list only the name and description up front and load the rest when a question matches.
+
+## Goals
+
+- Keep the always-on rules short enough that the model follows all of them, and bring in detailed guidance only for the questions that need it, so it isn't lost in a long prompt.
+- Write Scout's knowledge once for every agent: chat, Claude Code, Codex and VS Code chat.
+- Make answers to hard questions more consistent: the same question gets the same kind of query, and the model asks or says what it chose when a question is ambiguous.
+- Make it easy to add clinical domain knowledge and share it between sites
+- Let a site add, replace or drop knowledge without forking it.
 
 ## Decision
 
@@ -33,7 +41,7 @@ scout-knowledge/
     skills/              notebooks only
 ```
 
-`core.md` is always loaded into Open WebUI, Claude Code and Codex, after the client's own file, so it holds nothing client-specific. Skills are methods, such as searching reports or charting. Knowledge about a clinical domain goes in one of a skill's references (`references/liver.md`), which the model reads only when a question needs it, so the list of skills stays short while domains grow. A skill that only makes sense in one client, such as charting with an Open WebUI tool, goes in that client's `skills/`. The model loads a skill when the question matches its description.
+`core.md` is always loaded into Open WebUI, Claude Code and Codex, after the client's own file, so it holds nothing client-specific. Skills are instructions for using Scout's tools well on one kind of task, such as searching report text or charting. Knowledge about a clinical domain goes in one of a skill's references (`references/liver.md`), which the model reads only when a question needs it, so the list of skills stays short while domains grow. A skill that only makes sense in one client, such as charting with an Open WebUI tool, goes in that client's `skills/`. The model loads a skill when the question matches its description.
 
 The directory sits at the top of the repo, `scout-knowledge/`, not inside any chart, as it is now shared by multiple services.
 
@@ -50,11 +58,11 @@ Ansible publishes the directory as one ConfigMap, joining each client's file wit
 
 Codex has no admin `AGENTS.md`, so the text goes in its admin `requirements.toml` as `additional_developer_instructions`, which users can't override and which loads alongside their own `AGENTS.md`. In both agents, users can still add their own skills and instructions in their home directory.
 
-Agents outside the cluster, such as a Claude desktop app, can load the same skills. How they authenticate to Scout's APIs (Trino, report-viewer, XNAT) is a separate decision.
+Agents outside the cluster, such as a Claude desktop app, could load the same skills. How they authenticate to Scout's APIs (Trino, report-viewer, XNAT) is a separate decision.
 
 ### Open WebUI turns skills on for Scout models
 
-Scout models have Open WebUI's skill tools turned on. Bootstrap keeps Scout's skills active and readable by every user. Open WebUI offers every skill a user can read to every model, so there is no per-model skill list.
+Scout models have Open WebUI's skill tools turned on. Bootstrap keeps Scout's skills active and readable by every user.
 
 ### A site adds or replaces files
 
@@ -62,14 +70,14 @@ A site can point `scout_knowledge_site_dir` at a directory with the same layout.
 
 ## Consequences
 
-- The always-loaded prompt shrinks. In testing, a 1,340-word core plus skills used about half the input tokens of the full prompt for the same question.
+- The always-loaded prompt shrinks.
 - Loading a skill is an extra tool call, which counts against any upstream rate limits.
 - Knowledge is written once for chat and notebooks. Tool instructions stay client specific.
 - A site that replaces a file, such as `core.md`, keeps it in step with later shared changes itself.
 
 ## Alternatives considered
 
-**One skill per clinical topic.** Each topic loads in one step, but the list of skills grows with every domain a site adds, and a site has to name and describe each one well enough to be found. Methods as skills with domains as references keeps the list short; a domain question costs one extra read.
+**One skill per clinical topic.** Each topic loads in one step, but the list of skills grows with every domain a site adds, and a site has to name and describe each one well enough to be found. Task skills with domains as references keeps the list short; a domain question costs one extra read.
 
 **Open WebUI knowledge collections.** Native function calling bypasses the RAG injection that would load them.
 
