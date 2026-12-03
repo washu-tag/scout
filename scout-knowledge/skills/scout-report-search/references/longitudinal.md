@@ -6,7 +6,7 @@ A question is longitudinal when its answer depends on two or more reports for th
 2. **Text.** For events in report text, compute the text to search (the core text-search rule), keeping the identifiers and dates every report list returns. When several events search text, compute it once in a shared CTE.
 3. **One CTE per event.** Name each after its event and select only that event's exams: with the matching clinical domain reference's patterns and drop rules when the event is in report text, or with exam or diagnosis code columns when it isn't.
 4. **Pair the exams.** Join the event CTEs on `scout_patient_id` with the order and window: `b.message_dt > a.message_dt AND b.message_dt <= a.message_dt + INTERVAL '6' MONTH`. State whether the window is inclusive.
-5. **Return both exams.** For a list, return the A and B reports together, `ORDER BY scout_patient_id`, then `message_dt`, not only the later one. End on the epic view itself, not a CTE: pick the reports with `primary_report_identifier IN (...)` and repeat the event patterns on the section columns, so the chat's report viewer can show each row's match. For a count, `COUNT(DISTINCT scout_patient_id)` over the pairs.
+5. **Return both exams.** For a list, return the A and B reports together, `ORDER BY scout_patient_id`, then `message_dt`, not only the later one. End on the epic view itself, not a CTE: join it to the pair IDs with `JOIN (SELECT a_id AS id FROM pairs UNION SELECT b_id FROM pairs) ids ON r.primary_report_identifier = ids.id`, not `IN (...)`, which can run out of memory on the epic view, and repeat the event patterns on the section columns, so the chat's report viewer can show each row's match. For a count, `COUNT(DISTINCT scout_patient_id)` over the pairs.
 6. **Keep it fast.** Epic view queries over many years are slow. Filter on `year`, and keep only candidate reports in the first CTE with a cheap filter before any expensive text work. If the user gave no time window, ask the user or say you're starting with recent years before scanning every year: epic-view comparisons across all years take minutes per query.
 
 ## Example
@@ -37,9 +37,9 @@ WITH stroke AS (
 SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi,
        resolved_epic_mrn, resolved_mpi, scout_patient_id,
        message_dt, modality, service_name
-FROM reports_latest_epic_view
-WHERE year >= 2023
-  AND primary_report_identifier IN (SELECT a_id FROM pairs UNION SELECT b_id FROM pairs)
+FROM reports_latest_epic_view r
+JOIN (SELECT a_id AS id FROM pairs UNION SELECT b_id FROM pairs) ids ON r.primary_report_identifier = ids.id
+WHERE r.year >= 2023
 ORDER BY scout_patient_id, message_dt
 ```
 

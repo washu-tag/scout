@@ -99,9 +99,9 @@ WITH lr3 AS (
 SELECT primary_report_identifier, accession_number, epic_mrn, patient_mpi,
        resolved_epic_mrn, resolved_mpi, scout_patient_id,
        message_dt, modality, service_name
-FROM reports_latest_epic_view
-WHERE year >= 2024
-  AND primary_report_identifier IN (SELECT a_id FROM pairs UNION SELECT b_id FROM pairs)
+FROM reports_latest_epic_view r
+JOIN (SELECT a_id AS id FROM pairs UNION SELECT b_id FROM pairs) ids ON r.primary_report_identifier = ids.id
+WHERE r.year >= 2024
   AND (REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?i)\bLR[-\s]{0,2}[345]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[345]\b(?!\.\d)')
        OR REGEXP_LIKE(COALESCE(report_section_findings, ''), '(?i)\bLR[-\s]{0,2}[345]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[345]\b(?!\.\d)')
        OR REGEXP_LIKE(COALESCE(report_section_addendum, ''), '(?i)\bLR[-\s]{0,2}[345]\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?[345]\b(?!\.\d)')
