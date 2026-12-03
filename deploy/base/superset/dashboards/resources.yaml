@@ -47,5 +47,5 @@ spec:
       # Trino TLS bundle; Job mounts its ca.crt so DB_CONNECTION_MUTATOR verifies
       # Trino's self-signed cert during validation. Fixed name (CI/site), never in git.
       trinoCaSecret: trino-tls
-    # bundles.enabled left to chart default (core + patients); a site overlay tunes
+    # bundles.enabled left to chart default (core); a site overlay tunes
     # it (a list, not a scalar cluster-var).
