@@ -182,8 +182,22 @@
       ],
       "groupName": "Valkey chart + images",
       "prBodyNotes": [
-        "**Version-coupling reminder:** `valkey_image_tag` must equal the Valkey chart's appVersion, and `redis_exporter_image_tag` its `metrics.exporter.image.tag` default. When the chart bumps, set both from the new chart's values."
+        "**Version-coupling reminder:** `valkey_image_tag` must stay on the same minor version as the Valkey chart's appVersion, and `redis_exporter_image_tag` on the same minor as the chart's `metrics.exporter.image.tag` default; newer patches are fine. The `allowedVersions` regexes on both images in `renovate.json5` hold them there. When the chart moves to a new minor of either, update both regexes and `versions.yaml` together."
       ]
+    },
+    // The Valkey images are pinned only so offline bundles carry them (#1054),
+    // so they stay on the minor versions the chart ships (appVersion 9.1,
+    // exporter default v1.79). Renovate looks the chart and images up
+    // independently, so these hold the images to those minors; patches are
+    // fine. On a chart bump that changes either minor, update the regex here,
+    // the tag in versions.yaml and its deploy/ mirrors together.
+    {
+      "matchDepNames": ["valkey/valkey"],
+      "allowedVersions": "/^9\\.1\\.\\d+$/"
+    },
+    {
+      "matchDepNames": ["ghcr.io/oliver006/redis_exporter"],
+      "allowedVersions": "/^v1\\.79\\.\\d+$/"
     },
     {
       "matchDepNames": ["open-webui", "ghcr.io/open-webui/open-webui"],
