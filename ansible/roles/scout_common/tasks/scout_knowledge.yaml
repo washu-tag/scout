@@ -34,6 +34,17 @@
       {%- endfor -%}
       {{ data }}
 
+- name: Check no skill name is in both skills/ and a client's skills/
+  ansible.builtin.assert:
+    that: _clashes | length == 0
+    fail_msg: >-
+      Skills {{ _clashes | join(', ') }} are in both skills/ and owui/skills/ or notebook/skills/.
+      Exclude the shared one with scout_knowledge_exclude, or rename one of them.
+    quiet: true
+  vars:
+    _shared: "{{ _scout_knowledge_data.keys() | select('match', '^skills__') | map('split', '__') | map(attribute='1') | unique }}"
+    _clashes: "{{ _scout_knowledge_data.keys() | select('match', '^(owui|notebook)-skills__') | map('split', '__') | map(attribute='1') | unique | intersect(_shared) }}"
+
 - name: Set Scout knowledge facts
   ansible.builtin.set_fact:
     scout_knowledge_checksum: '{{ _scout_knowledge_data | to_json | hash("sha256") }}'

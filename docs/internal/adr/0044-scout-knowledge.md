@@ -58,7 +58,7 @@ Scout models have Open WebUI's skill tools turned on. Bootstrap keeps Scout's sk
 
 ### A site adds or replaces files
 
-A site can point `scout_knowledge_site_dir` at a directory with the same layout. Its files are added to the shared ones, and a file at the same path replaces the shared file. A site can also drop shared files it doesn't need with `scout_knowledge_exclude`, a list of skill folders or single files. Files are combined one by one, so to replace a whole skill a site excludes it and ships its own. A site with different tables ships its own `core.md`, and a site's clinical domains are references it adds to a skill.
+A site can point `scout_knowledge_site_dir` at a directory with the same layout. Its files are added to the shared ones, and a file at the same path replaces the shared file. A site can also drop shared files it doesn't need with `scout_knowledge_exclude`, a list of skill folders or single files. Files are combined one by one, so to replace a whole skill a site excludes it and ships its own. A skill name can't be in both `skills/` and a client's `skills/`; the deploy fails until one is excluded or renamed. A site with different tables ships its own `core.md`, and a site's clinical domains are references it adds to a skill.
 
 ## Consequences
 
