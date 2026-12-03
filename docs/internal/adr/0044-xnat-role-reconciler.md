@@ -52,10 +52,10 @@ Requirements:
    Requirement 11 covers a grant made by hand in XNAT.
 3. Skip a mapping whose Keycloak group does not exist or cannot be read, instead of
    treating the Keycloak group as empty, and a mapping whose XNAT site role XNAT does not
-   define, and resume the mapping automatically once the problem is gone; removals that
-   do not depend on that Keycloak group continue (section Skipped mappings). Show in
-   Scout's monitoring, per mapping, whether XNAT matches Keycloak and the reason when
-   XNAT does not.
+   define, and resume the mapping automatically once the problem is gone. A skipped
+   mapping keeps making the removals that do not depend on its Keycloak group, unless
+   XNAT does not define its XNAT site role (section Skipped mappings). Show in Scout's
+   monitoring, per mapping, whether XNAT matches Keycloak and the reason for a mismatch.
 4. Never change an XNAT account without a Keycloak auth link, or one of the *protected
    accounts*: `admin`, the accounts named by the XNAT site settings
    `primaryAdminUsername` and `receivedFileUser`, and the reconciler's own account.
@@ -167,14 +167,14 @@ one of the problems below; every other mapping keeps working. A skipped mapping 
 makes every removal whose reason the reconciler can read: from a managed account with a
 Keycloak auth link naming a Keycloak user who is disabled or deleted, who is not an
 approved Scout user (while `/scout-user` and `/scout-admin` can be read), or who left the
-mapped Keycloak group (while that Keycloak group can be read). The reconciler tries the
-mapping again at every Keycloak check, with no operator action. A *retiring mapping* (an
-entry with `retire: true`, section Configuration) reads no Keycloak group and is never
-skipped. Any other mapping is skipped when one of the following holds:
+mapped Keycloak group (while that Keycloak group can be read). A mapping skipped because
+XNAT does not define its XNAT site role makes no removal either. The reconciler tries a
+skipped mapping again at every Keycloak check, with no operator action. A *retiring
+mapping* (an entry with `retire: true`, section Configuration) reads no Keycloak group
+and is never skipped. Any other mapping is skipped when one of the following holds:
 
-- the mapping's Keycloak group does not exist; a missing Keycloak group never reads as
-  "no members". A Keycloak group deleted and created again under the same path is found
-  by its path at the next Keycloak check;
+- the mapping's Keycloak group does not exist (a missing Keycloak group never reads as
+  "no members"; a Keycloak group created again under the same path is found by path);
 - `/scout-user` or `/scout-admin` does not exist or cannot be read, because the
   reconciler cannot tell who is an approved Scout user: a problem with `/scout-admin`
   skips every mapping that is not retiring, and a problem with `/scout-user` skips every
