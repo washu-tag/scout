@@ -20,19 +20,19 @@ WHERE year >= 2025
     any_match(diagnoses, d -> d.diagnosis_code LIKE 'I63%')
     OR (REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
      AND any_match(regexp_split(COALESCE(report_section_impression, ''), '[.;]'), c -> REGEXP_LIKE(c, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
-           AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])(?!\s+(?:\w+\s+)?(?:change|increase))|\bnot\b|without(?!\s+(?:IV\s+)?contrast)|free of|\bnegative\b|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')))
+           AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])(?!\s+(?:\w+\s+)?(?:change|increase))|\bnot\b|without(?!\s+(?:IV\s+)?contrast)|free of|\bnegative\b|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela|\bassess for|\bevaluat(?:e|ion) for|\bconcern for|\bconsider\b)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')))
     OR (REGEXP_LIKE(COALESCE(report_section_findings, ''), '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
      AND any_match(regexp_split(COALESCE(report_section_findings, ''), '[.;]'), c -> REGEXP_LIKE(c, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
-           AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])(?!\s+(?:\w+\s+)?(?:change|increase))|\bnot\b|without(?!\s+(?:IV\s+)?contrast)|free of|\bnegative\b|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')))
+           AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])(?!\s+(?:\w+\s+)?(?:change|increase))|\bnot\b|without(?!\s+(?:IV\s+)?contrast)|free of|\bnegative\b|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela|\bassess for|\bevaluat(?:e|ion) for|\bconcern for|\bconsider\b)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')))
     OR (REGEXP_LIKE(COALESCE(report_section_addendum, ''), '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
      AND any_match(regexp_split(COALESCE(report_section_addendum, ''), '[.;]'), c -> REGEXP_LIKE(c, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
-           AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])(?!\s+(?:\w+\s+)?(?:change|increase))|\bnot\b|without(?!\s+(?:IV\s+)?contrast)|free of|\bnegative\b|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')))
+           AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])(?!\s+(?:\w+\s+)?(?:change|increase))|\bnot\b|without(?!\s+(?:IV\s+)?contrast)|free of|\bnegative\b|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela|\bassess for|\bevaluat(?:e|ion) for|\bconcern for|\bconsider\b)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')))
     OR (COALESCE(TRIM(report_section_impression), '') = ''
         AND COALESCE(TRIM(report_section_findings), '') = ''
         AND COALESCE(TRIM(report_section_addendum), '') = ''
         AND (REGEXP_LIKE(report_text, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
          AND any_match(regexp_split(report_text, '[.;]'), c -> REGEXP_LIKE(c, '(?is)(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)')
-               AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])(?!\s+(?:\w+\s+)?(?:change|increase))|\bnot\b|without(?!\s+(?:IV\s+)?contrast)|free of|\bnegative\b|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)'))))
+               AND NOT REGEXP_LIKE(c, '(?is)(?:(?<![a-zA-Z])no(?![a-zA-Z])(?!\s+(?:\w+\s+)?(?:change|increase))|\bnot\b|without(?!\s+(?:IV\s+)?contrast)|free of|\bnegative\b|absence of|(?:rules?|ruled) out|chronic|remote|prior infarct|sequela|\bassess for|\bevaluat(?:e|ion) for|\bconcern for|\bconsider\b)[^.;:]*(?:\bacute[^.;:]{0,40}(?:infarct|stroke)|(?:infarct|stroke)[^.;:]{0,40}\bacute)'))))
   )
 ORDER BY epic_mrn, patient_mpi, message_dt
 ```
