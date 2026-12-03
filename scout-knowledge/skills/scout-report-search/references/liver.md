@@ -9,16 +9,16 @@
 
 3. **Search the sections, as the core text-search rule says:** impression, findings and addendum, and `report_text` only when all three are blank.
 
-4. **Mind the reference legend.** Many reports append a legend that lists the US categories ("US LI-RADS 2024 REFERENCE: US-1 Negative … US-3 Positive …"). The US pattern below skips its lines:
+4. **Mind the reference legend.** Many reports append a legend that lists the US categories ("US LI-RADS 2024 REFERENCE: US-1 Negative … US-3 Positive …", or "US LI-RADS SURVEILLANCE CATEGORY - DEFINITION" with "US-3 (Positive):" lines). The US pattern below skips its lines:
    ```
-   regexp_replace(<text>, '(?is)\b(?:US\s+)?LI-?RADS\s+(?:v?20\d\d\s+)?REFERENCE\b.*', '')
+   regexp_replace(<text>, '(?is)\b(?:US\s+)?LI-?RADS\s+(?:(?:v?20\d\d\s+)?REFERENCE|SURVEILLANCE\s+CATEGORY\W{1,5}DEFINITION)\b.*', '')
    ```
 
 5. **Match the category with every spelling.** Never use loose patterns like `LR.{0,20}5`, which match unrelated text. In SQL string literals, write one backslash.
    - LR-5: `(?i)\bLR[-\s]{0,2}5\b(?!\.\d)|\bLI-?RADS[-:\s]{0,3}(category[-:\s]{0,3})?5\b(?!\.\d)`. That covers `LR-5`, `LR 5`, `LR5`, `LR- 5`, `LI-RADS 5`, `LIRADS-5`, `LI-RADS: 5` and `LI-RADS category: LR-5`. The `(?!\.\d)` skips measurements labelled LR (left-right), like `LR 5.2 cm`.
    - LR-4 or LR-5: the same with `[45]` in place of `5`.
    - LR-M: `(?i)\bLR[-\s]{0,2}M\b`. LR-TIV: `(?i)\bLR[-\s]{0,2}TIV\b`.
-   - US categories: `(?i)\bUS-?[123]\b(?!\s+(?:Negative|Subthreshold|Positive):)` (`3` in place of `[123]` for US-3 only). The lookahead skips the legend's own lines (`US-1 Negative:`, `US-2 Subthreshold:`, `US-3 Positive:`). Keep it even after cutting the legend: the report viewer highlights by rerunning your pattern on the full report.
+   - US categories: `(?i)\bUS[-\s]{0,2}[123]\b(?!\s+\(?(?:Negative|Subthreshold|Positive)\)?:)` (`3` in place of `[123]` for US-3 only). That covers `US-3`, `US 3` and `US3`. The lookahead skips the legend's own lines (`US-1 Negative:`, `US-3 (Positive):`). Keep it even after cutting the legend: the report viewer highlights by rerunning your pattern on the full report.
    - Treatment response, also written `LR TR`, `LRTR`, `LI-RADS-TR`, `LR-Viable`, `LR-Nonviable`, `LR-Equivocal`: `(?i)\bLR[-\s]{0,2}TR\b|\bLI-?RADS[-\s]TR\b|\bLR[-\s]{0,2}(viable|nonviable|equivocal)`.
 
 6. **Drop mentions that are not this exam's category.** Veto each section's category match when one of these cues comes before it in the same clause, the same way core vetoes negations: `NOT REGEXP_LIKE(<section>, '(?i)(?:<cues>)[^.;:]*<category>')`. The cues: treatment (`treated`, `TACE`, `TARE`, ablation, radioembolization, `status post`, `s/p`), `pretreatment`, `previously`, treatment response, and "no" before the category ("No LR-4 or LR-5 observation"), with at most four plain words between them so "no threshold growth, LR-3" stays: `\bno\b(?:\s+\w+){0,4}\s+(?=LR|LI-?RADS)`. Only add a cue if your sample shows a wrong match.
