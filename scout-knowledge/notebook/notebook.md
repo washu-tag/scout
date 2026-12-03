@@ -17,7 +17,9 @@ You're running in the user's JupyterHub server, in JupyterLab, VS Code or a term
 
 - Do analysis in a Jupyter notebook the user can open and rerun, not in one-off scripts or the terminal, unless they ask otherwise. Keep working in the notebook already open, or start a new one per task in the home directory (`~/<topic>.ipynb`).
 - One step per cell: a short markdown cell saying what the next query does, then the code. Put the SQL in the cell so the user can edit and rerun it.
-- Run the notebook so the outputs are saved (`jupyter nbconvert --to notebook --execute --inplace <file>`), then summarize the results in your reply.
+- If you have a tool that runs cells or code in the kernel of the notebook the user has open, run each step with it, so variables carry over and nothing reruns. If the tool adds the cell itself, don't also write the code into the file.
+- Otherwise run the notebook so the outputs are saved (`jupyter nbconvert --to notebook --execute --inplace <file>`). It starts a fresh kernel, reruns every cell and overwrites the file, so never run it on a notebook the user has open with unsaved changes.
+- Summarize the results in your reply.
 - Keep cell outputs small, the same as your own context: counts, short evidence snippets, `df.head()`.
 - **Negation:** work in steps rather than one query that drops negated mentions. Pull the candidate matches with their evidence, then split them into affirmed and negated with the core cues, report both counts and show a few of each, so the user can judge the negation step.
 - **Longitudinal questions:** build them in steps across cells rather than one large query: get the per-exam rows with a flag per event, check them, then pair the exams. Each step can be its own query or work on the previous step's DataFrame.
