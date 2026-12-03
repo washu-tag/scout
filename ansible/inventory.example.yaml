@@ -801,6 +801,8 @@ k3s_cluster:
     trino_coordinator_cpu_limit: 3
     # Override query memory allocation if needed (default: 0.3 = 30% of heap per Trino docs)
     # trino_per_node_query_memory_fraction: 0.3
+    # Longest query text Trino accepts, in characters (default 10,000,000):
+    # trino_query_max_length: 10000000
 
     #---------------------------------------------------------------------------
     # Extractor

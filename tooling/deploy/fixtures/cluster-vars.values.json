@@ -83,6 +83,7 @@
   "temporal_web_auth": "oidc",
   "timezone": "America/Chicago",
   "trino_https_port": "8443",
+  "trino_query_max_length": "10000000",
   "trino_rw_endpoint_port": "8080",
   "trino_user": "trino",
   "trino_view_enabled": "true",

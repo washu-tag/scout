@@ -489,6 +489,8 @@ trino_coordinator_cpu_request: 1
 trino_coordinator_cpu_limit: 3
 # Optional: Override query memory allocation (default 0.3 = 30% of heap)
 # trino_per_node_query_memory_fraction: 0.3
+# Optional: Longest query text Trino accepts, in characters (default 10,000,000)
+# trino_query_max_length: 10000000
 ```
 
 Memory is computed automatically from heap size (requests = 1x heap, limits = 2x heap).
@@ -498,6 +500,12 @@ Memory is computed automatically from heap size (requests = 1x heap, limits = 2x
 - `query.max-memory` (cluster-wide) is calculated as `worker_count × worker_heap × trino_per_node_query_memory_fraction`
 - These limits scale automatically with worker count and heap size changes
 - Only override `trino_per_node_query_memory_fraction` if you understand [Trino's memory management](https://trino.io/docs/current/admin/properties-resource-management.html)
+
+**Query Length Limit:**
+- `trino_query_max_length` sets Trino's `query.max-length`, the longest query text it accepts, in characters. Longer queries fail with `QUERY_TEXT_TOO_LARGE`.
+- The default, 10,000,000 characters (about 10 MB), leaves room for queries listing many IDs: about 500,000 accession numbers. Trino's own default is 1,000,000.
+- The coordinator keeps the text of recent queries (the last 100 by default) for its query history, so raising the limit far beyond this mostly costs coordinator heap. Very long `IN` lists also take longer to plan.
+- GitOps sites set it as `trino_query_max_length` in `cluster-vars`; it defaults to 10,000,000 when unset.
 
 #### MinIO
 

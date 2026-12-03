@@ -116,6 +116,7 @@ spark_sql_shuffle_partitions
 temporal_web_auth
 timezone
 trino_https_port
+trino_query_max_length
 trino_rw_endpoint_host
 trino_rw_endpoint_port
 trino_user
