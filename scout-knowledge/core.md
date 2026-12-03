@@ -60,7 +60,7 @@ Sections are parsed from OBX suffixes (`IMP` impression, `GDT` findings, `ADT`/`
 
 ## Searching report text
 
-- Search `report_section_impression`, `report_section_findings` and `report_section_addendum`. Fall back to `report_text` only when all three are blank, testing with `COALESCE(TRIM(col), '') = ''`, never `IS NULL`. `report_text` also holds history and comparison, so searching it when sections exist matches findings from earlier exams.
+- Search `report_section_findings`, `report_section_impression` and `report_section_addendum`. Fall back to `report_text` only when all three are blank, testing with `COALESCE(TRIM(col), '') = ''`, never `IS NULL`. Older reports usually have no parsed sections so the fallback is how they're searched. In newer reports, the parsed findings section commonly contains exam name, history, indication and technique, so a match only in findings can be the reason for the exam, not its result.
 - Use `REGEXP_LIKE` with synonym alternation and proximity, `(?:A[^.;:]{0,N}B|B[^.;:]{0,N}A)` with N 30 to 60, not `LIKE '%term%'`. Keep both word orders in the one alternation.
 - Wrap abbreviations of 4 letters or fewer in `\b...\b`: `\bPE\b` doesn't match PELVIS.
 - In SQL string literals, write one backslash (`'\bPE\b'`). A doubled backslash matches nothing.
