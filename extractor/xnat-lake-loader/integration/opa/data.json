@@ -1,0 +1,12 @@
+{
+  "users": {
+    "admin": { "enabled": true, "groups": ["scout-user"] },
+    "siteadmin": { "enabled": true, "groups": ["scout-user"] },
+    "owner": { "enabled": true, "groups": ["scout-user"] },
+    "member": { "enabled": true, "groups": ["scout-user"] },
+    "collab": { "enabled": true, "groups": ["scout-user"] },
+    "mronly": { "enabled": true, "groups": ["scout-user"] },
+    "nobody": { "enabled": true, "groups": ["scout-user"] },
+    "guest": { "enabled": true, "groups": ["scout-user"] }
+  }
+}
