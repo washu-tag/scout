@@ -120,9 +120,7 @@ For administrators who legitimately need direct mapping-table access (e.g., for 
 
 ## Metadata tables
 
-Trino lists metadata tables next to every Delta table, such as `reports$history`. Column masks do not reach the column values these tables hold, so only the two that hold none are allowed: `$history` (the table's commits) and `$properties` (its settings). Every other metadata table, including `$partitions` and `$transactions`, is denied to all users.
-
-Row filters do reach metadata tables: the default `table_prefix` entry in `trino_filtered_tables` matches `reports$history` as well as `reports`. A metadata table lacks the filter's column, so a user with a row restriction on a table cannot read its `$history` or `$properties` either.
+Trino serves metadata tables next to every Delta table, such as `reports$history` and `reports$partitions`. Column masks do not reach the column values some of them hold, so all of them are denied to every user, including users with `bypass_hidden_tables`. The one exception is Report Viewer, which reads `$history` under its own service account to key its query cache.
 
 (adding-a-new-restriction-dimension)=
 ## Adding a new restriction dimension
