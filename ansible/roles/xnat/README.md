@@ -330,7 +330,7 @@ XNAT names each DICOM file it receives from its `dicomFileNameTemplate`
 preference, filled in from the file as received, before anonymization. XNAT's
 default template starts with `${StudyInstanceUID}`, so a site whose anonymization
 script replaces UIDs still stores the original Study Instance UID in every file
-name. Such a site should set a template that doesn't use them.
+name. Such a site should set a template that keeps UIDs out of file names.
 
 `xnat_dicom_file_name_template` sets the template, and
 `xnat_use_sop_instance_uid_to_identify_dicom` sets
