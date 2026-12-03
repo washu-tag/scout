@@ -47,7 +47,8 @@ nothing XNAT is created — and the Keycloak realm omits the `xnat` client and t
 2. **Secrets** (`create_secrets.yaml`): all Secrets are created by Ansible and
    referenced by name in the templated values — the chart owns no Secrets. This
    includes the first-boot `xnat-prefs-init`, the every-boot `xnat-prefs-override`
-   (which pins the session timeout to the Scout SSO lifetime), the database
+   (which pins the session timeout to the Scout SSO lifetime, and holds any
+   [DICOM file name](#dicom-file-names) settings), the database
    credentials, per-plugin config Secrets, and any Pattern-A jar Secrets.
 3. **Database** (`postgres.yaml`): XNAT's own CNPG cluster, outside the Helm
    release. See [Database](#database).
@@ -322,6 +323,31 @@ before anything is installed.
 xnat_site_anon_enabled: true
 xnat_site_anon_script_file: ../../de-script/site-anon.das
 ```
+
+## DICOM file names
+
+XNAT names each DICOM file it receives from its `dicomFileNameTemplate`
+preference, filled in from the file as received, before anonymization. XNAT's
+default template starts with `${StudyInstanceUID}`, so a site whose anonymization
+script replaces UIDs still stores the original Study Instance UID in every file
+name. Such a site should set a template that doesn't use them.
+
+`xnat_dicom_file_name_template` sets the template, and
+`xnat_use_sop_instance_uid_to_identify_dicom` sets
+`useSopInstanceUidToUniquelyIdentifyDicom`. With a new template, an instance
+already archived under its old name is stored a second time when merged into the
+same session, unless XNAT identifies files by SOP Instance UID.
+
+```yaml
+xnat_dicom_file_name_template: '${SeriesNumber}-${InstanceNumber}-${HashSOPClassUIDWithSOPInstanceUID}'
+xnat_use_sop_instance_uid_to_identify_dicom: true
+```
+
+Both go in `prefs-override.ini`, so XNAT applies them on every restart. Unset,
+they're left out and XNAT keeps its own values. XNAT stores what it applies, so
+unsetting a variable later keeps the last value rather than restoring XNAT's
+default. The role doesn't check the template; XNAT fails to start if it names a
+tag that isn't a DICOM keyword.
 
 ## Key variables
 
