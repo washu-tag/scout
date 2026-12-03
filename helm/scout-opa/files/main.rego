@@ -171,6 +171,7 @@ allow if {
 	}
 	input.action.resource.table.catalogName in allowed_catalogs
 	not hidden_table_blocked
+	not metadata_table_blocked
 }
 
 # Catalog-less operations: ShowCatalogs, ExecuteQuery without a resource,
@@ -332,6 +333,14 @@ hidden_table_bypass if {
 	val[0] == "true"
 }
 
+# Metadata tables (`reports$history`, `reports$partitions`, ...) are closed to
+# everyone but Report Viewer's `$history` read. Column masks do not reach the
+# column values `$partitions` and `$transactions` hold.
+metadata_table_blocked if {
+	contains(input.action.resource.table.tableName, "$")
+	not report_viewer_history_read
+}
+
 hidden_table_blocked if {
 	is_hidden_table
 	not hidden_table_bypass
@@ -387,8 +396,8 @@ attribute_scopes_table(config) if {
 # Report Viewer keys its query cache on each table's latest Delta commit, read
 # as its own identity, which has no attributes and so would be clamped to zero
 # rows. A $history table holds commit metadata, not report rows, so this read
-# skips row filters and, for the hidden tables behind the epic views, the hidden
-# check. Exactly $history: $files and $partitions carry column statistics.
+# skips row filters, the metadata-table denial and, for the hidden tables behind
+# the epic views, the hidden check. Exactly $history: $files and $partitions carry column statistics.
 # Report Viewer must never return history rows to a user.
 report_viewer_history_read if {
 	input.context.identity.user == "report_viewer_svc"
