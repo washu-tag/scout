@@ -1,9 +1,9 @@
 package trino
 
-# Row filters for lake tables whose rows carry an access scope (schema `imaging`), and for the grants
+# Row filters for lake tables whose rows carry an access scope (schema `research`), and for the grants
 # tables they are checked against (schema `access`). Evaluated together with main.rego.
 #
-# Every `imaging` row carries `access_scope` (the project that owns it) and `access_type` (the data type
+# Every `research` row carries `access_scope` (the project that owns it) and `access_type` (the data type
 # access is granted by). A user may read a row when access.scope_members gives them an owned grant on
 # that (scope, type), or when the row is shared into a scope where they hold a shared grant on its
 # type. Username '*' rows are grants to everyone.
@@ -16,11 +16,11 @@ import rego.v1
 
 scope_catalog := "delta"
 
-scope_fact_schema := "imaging"
+scope_fact_schema := "research"
 
 scope_grant_schema := "access"
 
-# imaging table -> the column holding the key that access.scope_items rows point at, and their kind.
+# research table -> the column holding the key that access.scope_items rows point at, and their kind.
 scope_fact_tables := {
 	"studies": {"item_column": "study_key", "item_kind": "study"},
 	"series": {"item_column": "study_key", "item_kind": "study"},
