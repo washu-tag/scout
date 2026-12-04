@@ -87,19 +87,18 @@ scope_allowed(user, attrs, schema, table) if {
 		with trino.user_attrs as attrs
 }
 
-test_metadata_tables_of_scoped_schemas_are_hidden if {
+test_metadata_tables_of_scoped_schemas_are_denied if {
+	bypass := {"enabled": true, "groups": ["scout-user"], "bypass_hidden_tables": ["true"]}
 	every table in ["studies$history", "studies$partitions", "studies$files", "series_headers$properties"] {
 		not scope_allowed("alice", scope_user_attrs, "imaging", table)
+		not scope_allowed("alice", bypass, "imaging", table)
 	}
 	not scope_allowed("alice", scope_user_attrs, "access", "scope_members$history")
 	scope_allowed("alice", scope_user_attrs, "imaging", "studies")
 	scope_allowed("alice", scope_user_attrs, "access", "scope_members")
 }
 
-test_a_metadata_table_reached_through_a_bypass_still_returns_no_rows if {
-	bypass := {"enabled": true, "groups": ["scout-user"], "bypass_hidden_tables": ["true"]}
-	scope_allowed("alice", bypass, "imaging", "studies$partitions")
-	scope_filters("alice", "imaging", "studies$partitions") == {{"expression": "1=0"}}
+test_report_viewers_history_read_of_a_scoped_table_returns_no_rows if {
 	scope_allowed("report_viewer_svc", {}, "imaging", "studies$history")
 	scope_filters("report_viewer_svc", "imaging", "studies$history") == {{"expression": "1=0"}}
 }
