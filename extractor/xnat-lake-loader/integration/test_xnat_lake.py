@@ -277,6 +277,13 @@ def test_user_scout_does_not_know_is_refused():
     assert refused.value.error_name == "PERMISSION_DENIED"
 
 
+@pytest.mark.parametrize("table", ["studies$history", "studies$partitions"])
+def test_metadata_tables_are_closed_to_users(table):
+    with pytest.raises(trino.exceptions.TrinoUserError) as refused:
+        as_user("owner", f'SELECT count(*) FROM imaging."{table}"')
+    assert refused.value.error_name == "PERMISSION_DENIED"
+
+
 def test_reconcile_removes_a_session_deleted_in_xnat(keys):
     s10_ct = "/data/projects/PRIVD/subjects/S10/experiments/S10_CT"
     call("DELETE", s10_ct, params={"removeFiles": "true"})
@@ -300,3 +307,21 @@ def test_idle_incremental_writes_nothing():
     before = versions()
     assert rows_written(sync("incremental")) == {}
     assert versions() == before
+
+
+def test_a_change_loads_while_the_write_capable_trino_is_down(keys):
+    scan = "/data/projects/PRIVA/subjects/S07/experiments/S07_MR/scans/1"
+    call("PUT", scan, params={"quality": "questionable"})
+
+    sync("incremental", trino_up=False)
+
+    quality = lake(
+        f"SELECT xnat_quality FROM imaging.series WHERE series_key = '{keys['S07_MR']}/1'"
+    )
+    assert quality == [["questionable"]]
+
+
+def test_a_reconcile_fails_while_the_write_capable_trino_is_down():
+    with pytest.raises(ConnectionRefusedError):
+        sync("reconcile", trino_up=False)
+    sync("reconcile")

@@ -98,7 +98,9 @@ class XnatLakeSyncWorkflow:
                 progress.index += 1
             if sync.mode == "reconcile":
                 progress.stats["maintenance"] = await step("maintain")
-            progress.stats["registered"] = await step("register", timeout=SHORT)
+            progress.stats["registered"] = await step(
+                "register", sync.mode, timeout=SHORT
+            )
         except ActivityError:
             await finish("failed")
             raise

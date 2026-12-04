@@ -119,10 +119,16 @@ class Activities:
             ]
 
     @activity.defn
-    def register(self) -> list[str]:
+    def register(self, mode: str) -> list[str]:
         if not self.cfg.trino_host:
             return []
-        return catalog.register(self.cfg, self.sink, tables.ALL)
+        return catalog.register(
+            lambda: catalog.connect(self.cfg),
+            self.sink,
+            self.state,
+            tables.ALL,
+            verify=mode != "incremental",
+        )
 
     @activity.defn
     def finish(self, done: FinishInput) -> None:

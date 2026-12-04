@@ -45,9 +45,11 @@ table registration. Temporal is not part of this test; the workflow has unit tes
    project; a member added and removed; a project made public; a file added to a scan.
 4. Each user reads through Trino and OPA exactly what XNAT lets them read: sessions and shares
    against XNAT's own access function, subjects and projects against its REST API. A user OPA has no
-   record of is refused.
+   record of is refused, and so is a user's read of a table's metadata tables.
 5. A reconcile run removes a session deleted in XNAT and changes nothing else, a second reconcile
    finds no drift, and an incremental run with nothing to do writes nothing.
+6. With the table-registering Trino unreachable, an incremental run still loads a change, and a
+   reconcile run fails.
 
 With `--keep`, XNAT is at <http://localhost:18640> (`admin` / `admin`) and the Trino behind OPA at
 `localhost:18641`. Running `./run.sh` again starts from an empty stack. To remove a kept stack:
