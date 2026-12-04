@@ -1,0 +1,241 @@
+{
+  "uid": "scout_xnat_role_reconciler_01",
+  "title": "XNAT role sync",
+  "tags": ["xnat", "xnat-role-reconciler"],
+  "editable": false,
+  "schemaVersion": 39,
+  "time": { "from": "now-24h", "to": "now" },
+  "refresh": "1m",
+  "templating": {
+    "list": [
+      { "name": "datasource", "label": "Prometheus", "type": "datasource", "query": "prometheus", "hide": 2 },
+      { "name": "loki", "label": "Loki", "type": "datasource", "query": "loki", "hide": 2 },
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "query": { "query": "label_values(scout_xnat_role_reconciler_up, namespace)", "refId": "namespace" },
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Time since the last Keycloak check",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 180 }, { "color": "red", "value": 600 }] }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "time() - max(scout_xnat_role_reconciler_last_check_success_timestamp_seconds{namespace=\"$namespace\"})",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "XNAT or Keycloak in back-off",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [{ "type": "value", "options": { "0": { "text": "no" }, "1": { "text": "yes" } } }],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "max by (service) (scout_xnat_role_reconciler_backoff{namespace=\"$namespace\"})",
+          "legendFormat": "{{service}}",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Dry-run and planned changes per mapping",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "max by (role) (scout_xnat_role_reconciler_mapping_dry_run{namespace=\"$namespace\"})",
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (role, action) (scout_xnat_role_reconciler_planned_changes{namespace=\"$namespace\"})",
+          "format": "table",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Counted members and managed holders per mapping",
+      "gridPos": { "x": 0, "y": 5, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "max by (role) (scout_xnat_role_reconciler_counted_members{namespace=\"$namespace\"})",
+          "legendFormat": "counted {{role}}"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "max by (role) (scout_xnat_role_reconciler_managed_holders{namespace=\"$namespace\"})",
+          "legendFormat": "holders {{role}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Age of the oldest due removal",
+      "gridPos": { "x": 12, "y": 5, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "max by (role) (scout_xnat_role_reconciler_oldest_due_removal_age_seconds{namespace=\"$namespace\"})",
+          "legendFormat": "{{role}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Changes and failures",
+      "gridPos": { "x": 0, "y": 13, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (action, role) (increase(scout_xnat_role_reconciler_changes_total{namespace=\"$namespace\"}[5m]))",
+          "legendFormat": "{{action}} {{role}}"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (action, role, reason) (increase(scout_xnat_role_reconciler_change_failures_total{namespace=\"$namespace\"}[5m]))",
+          "legendFormat": "failed {{action}} {{role}} {{reason}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Skipped mappings and pending users",
+      "gridPos": { "x": 12, "y": 13, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "max by (role, group, reason) (scout_xnat_role_reconciler_skipped_mappings{namespace=\"$namespace\"})",
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (role, reason) (scout_xnat_role_reconciler_pending_users{namespace=\"$namespace\"})",
+          "format": "table",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Local accounts that hold a mapped XNAT site role",
+      "gridPos": { "x": 0, "y": 21, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "max by (role, login) (scout_xnat_role_reconciler_local_holders{namespace=\"$namespace\"})",
+          "format": "table",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Requests to XNAT and Keycloak (p95 duration)",
+      "gridPos": { "x": 12, "y": 21, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "histogram_quantile(0.95, sum by (service, call, le) (rate(scout_xnat_role_reconciler_request_duration_seconds_bucket{namespace=\"$namespace\"}[5m])))",
+          "legendFormat": "{{service}} {{call}}"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Failed XNAT reads and unexpected errors",
+      "gridPos": { "x": 0, "y": 28, "w": 24, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (call) (increase(scout_xnat_role_reconciler_read_failures_total{namespace=\"$namespace\"}[5m]))",
+          "legendFormat": "failed read {{call}}"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum(increase(scout_xnat_role_reconciler_step_errors_total{namespace=\"$namespace\"}[5m]))",
+          "legendFormat": "unexpected error"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "logs",
+      "title": "Changes, failures and warnings",
+      "gridPos": { "x": 0, "y": 35, "w": 24, "h": 10 },
+      "datasource": { "type": "loki", "uid": "${loki}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "${loki}" },
+          "expr": "{namespace=\"$namespace\", container=\"reconciler\"} |~ \"event=(role_granted|role_removed|change_failed|change_dropped|mapping_skipped|pending_user|local_holder|backoff|backoff_end|request_unavailable|xnat_signin_rejected|xnat_signin_failed|xnat_access_refused|xnat_password_changed|role_remains|check_failed|config_invalid|step_error|holder_read_failed|link_read_failed|login_list_failed|full_read_list_failed|full_read_complete|protected_settings_unreadable|account_unreadable|user_lookup_failed)\""
+        }
+      ]
+    }
+  ]
+}

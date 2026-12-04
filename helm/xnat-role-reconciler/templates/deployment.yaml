@@ -1,0 +1,110 @@
+{{- $credentialDir := "/var/run/secrets/xnat-role-reconciler" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "xnat-role-reconciler.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "xnat-role-reconciler.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "xnat-role-reconciler.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: {{ .Values.port | quote }}
+        prometheus.io/path: '/metrics'
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "xnat-role-reconciler.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "xnat-role-reconciler.fullname" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: reconciler
+          image: '{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}'
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: XNAT_ROLE_RECONCILER_KEYCLOAK_URL
+              value: {{ .Values.keycloak.url | quote }}
+            - name: XNAT_ROLE_RECONCILER_REALM
+              value: {{ .Values.keycloak.realm | quote }}
+            - name: XNAT_ROLE_RECONCILER_CLIENT_ID
+              value: {{ .Values.keycloak.clientId | quote }}
+            - name: XNAT_ROLE_RECONCILER_CLIENT_SECRET_FILE
+              value: {{ printf "%s/keycloak/%s" $credentialDir .Values.keycloak.existingSecretKey | quote }}
+            - name: XNAT_ROLE_RECONCILER_XNAT_URL
+              value: {{ .Values.xnat.url | quote }}
+            - name: XNAT_ROLE_RECONCILER_XNAT_USERNAME
+              value: {{ .Values.xnat.username | quote }}
+            - name: XNAT_ROLE_RECONCILER_XNAT_PASSWORD_FILE
+              value: {{ printf "%s/xnat/%s" $credentialDir .Values.xnat.existingSecretKey | quote }}
+            - name: XNAT_ROLE_RECONCILER_MAPPINGS
+              value: {{ include "xnat-role-reconciler.mappingsJson" . | quote }}
+            - name: XNAT_ROLE_RECONCILER_DRY_RUN
+              value: {{ include "xnat-role-reconciler.dryRun" . | quote }}
+            - name: XNAT_ROLE_RECONCILER_PORT
+              value: {{ .Values.port | quote }}
+            - name: XNAT_ROLE_RECONCILER_LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+          {{/*
+            Liveness asks only whether the process is up; readiness asks
+            whether a Keycloak check has completed. A probe on XNAT or Keycloak
+            would restart the pod during their outages and start its start-up fill again.
+          */}}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 5
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: keycloak-credential
+              mountPath: {{ printf "%s/keycloak" $credentialDir | quote }}
+              readOnly: true
+            - name: xnat-credential
+              mountPath: {{ printf "%s/xnat" $credentialDir | quote }}
+              readOnly: true
+      volumes:
+        - name: keycloak-credential
+          secret:
+            secretName: {{ .Values.keycloak.existingSecret | quote }}
+            items:
+              - key: {{ .Values.keycloak.existingSecretKey | quote }}
+                path: {{ .Values.keycloak.existingSecretKey | quote }}
+        - name: xnat-credential
+          secret:
+            secretName: {{ .Values.xnat.existingSecret | quote }}
+            items:
+              - key: {{ .Values.xnat.existingSecretKey | quote }}
+                path: {{ .Values.xnat.existingSecretKey | quote }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

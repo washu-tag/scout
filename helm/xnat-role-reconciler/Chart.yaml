@@ -1,0 +1,7 @@
+---
+apiVersion: v2
+name: xnat-role-reconciler
+description: Keeps mapped XNAT site roles in step with Keycloak groups (ADR 0044)
+type: application
+version: 0.0.0-dev
+appVersion: "latest"

@@ -90,8 +90,9 @@ and the role README is the authoritative list.
 - `enable_chat` — Open WebUI + Ollama. GPU node recommended; needs post-deployment setup
   (`ansible/roles/open-webui/README.md`).
 - `enable_xnat` — XNAT imaging platform (`ansible/roles/xnat/README.md`, ADR 0026). When
-  false, nothing XNAT is created, including its Keycloak client — so toggling back to
-  false orphans provisioned XNAT users.
+  false, nothing XNAT is created, including its Keycloak client. Switching an enabled
+  site back to false removes the XNAT role reconciler but leaves XNAT running and its
+  Keycloak client in place (keycloak-config-cli's no-delete mode).
 - `enable_hl7_listener` — real-time HL7 listener stack: Strimzi Kafka, MLLP listener,
   batcher (ADR 0028). Also gates `make install-hl7-listener`.
 
@@ -243,6 +244,7 @@ the ADR itself before changing anything it covers.
 - **0041** Pluggable App private images — an app's registry logins are used only for its own pods' pulls, through a namespace-scoped admission policy that adds a pull Secret when connected and sends images to a per-app Harbor project when air-gapped. Read before changing how Pluggable Apps or air-gapped nodes pull images
 - **0042** launchpad shell — every service opens framed beside the launchpad's rail, deep links go through `/open/<service host>`, and services talk to the launchpad only through checked `scout:location`/`scout:open` messages; chat's frame is sandboxed. Read before changing framing headers, the deep-link edge, a service's launchpad messages, or chat exfiltration controls
 - **0043** in-app notifications — the launchpad stores notices that registered apps send with a send-only Keycloak service account and streams their counts to the rail's bell over SSE. Read before making a service send notifications or changing the bell, the launchpad's database, or its stream
+- **0044** XNAT role reconciler — XNAT site roles follow Keycloak groups through a polling Scout reconciler, not token claims in the openid plugin. Read before changing who becomes an XNAT administrator, mapping Keycloak groups to XNAT site roles, or touching XNAT/Keycloak role wiring
 - **0045** internal CA trust — trust-manager publishes the internal CA's certificate to every namespace, and clients trust Scout's in-cluster TLS only from that copy, never from a service's TLS Secret. Read before connecting a service or Pluggable App to Trino, adding a service with internal TLS, or changing the internal CA
 - **0046** Trino for Pluggable Apps — labelled app pods reach Trino from any namespace and query as their signed-in user or as an `AppPrincipal` limited to the app views it names, and every service account keeps its `service-account-` prefix as its Trino identity. Read before changing Trino's NetworkPolicy or user mapping, letting an app or service account read data, or adding an app view
 - **0047** Scout knowledge — chat and notebook agents load one markdown directory of core rules plus task skills, and a site adds or replaces files. Read before changing the chat system prompt, adding a skill, or changing how notebook agents get Scout context

@@ -1,0 +1,101 @@
+{%- if enable_xnat | default(false) | bool %}
+{
+  "apiVersion": 1,
+  "groups": [
+    {
+      "orgId": 1,
+      "name": "1m-evaluations",
+      "folder": "Scout",
+      "interval": "1m",
+      "rules": [
+        {
+          "uid": "xnat_role_rec_dry_run_planned_alert_01",
+          "title": "XNAT Role Reconciler: Dry-Run With Planned Changes",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus_datasource_01",
+              "model": {
+                "editorMode": "code",
+                "expr": "sum_over_time((sum(scout_xnat_role_reconciler_planned_changes{namespace=\"[% xnat_namespace %]\"}) > bool 0)[24h:5m])",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "B",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [258.5],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": []
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "B",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Alerting",
+          "for": "0s",
+          "annotations": {
+            "summary": "The XNAT role reconciler has kept planned changes from being applied for at least 90% of the last 24 hours (dry-run).",
+            "description": "Review the planned changes (log lines with dry_run=true, or the dashboard), then switch dry-run off for the global setting or the mapping. Runbook: ansible/roles/xnat_role_reconciler/README.md, section \"A8 Dry-run with planned changes\".",
+            "URL": "[% server_hostname %]"
+          },
+          "labels": {},
+          "isPaused": [% alert_is_disabled | default(false) | bool | tojson %],
+          "notification_settings": {
+            "receiver": "[% grafana_alert_contact_point %]"
+          }
+        }
+      ]
+    }
+  ]
+}
+{%- else %}
+{
+  "apiVersion": 1,
+  "deleteRules": [
+    {
+      "orgId": 1,
+      "uid": "xnat_role_rec_dry_run_planned_alert_01"
+    }
+  ]
+}
+{%- endif %}

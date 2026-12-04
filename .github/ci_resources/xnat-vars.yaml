@@ -1,0 +1,27 @@
+# Merged into k3s_cluster.vars of the CI inventory by the smoke-test-xnat job.
+# The smallest XNAT that still signs in through Keycloak: the openid plugin stays,
+# mail and DICOM receivers are off, and every volume is 1Gi.
+enable_xnat: true
+
+keycloak_xnat_client_secret: ci-secret-xnat
+keycloak_xnat_role_reconciler_svc_client_secret: ci-secret-svc-xnat-role-reconciler
+xnat_postgres_password: xnat123
+xnat_admin_password: ci-xnat-admin-password
+# Quotes, a backslash and a dollar sign check that the deploy passes the
+# password to XNAT intact.
+xnat_role_reconciler_xnat_password: 'ci-xnat-role-reconciler-''"\$-password'
+
+# Named explicitly so that the smoke test does not depend on how the xnat role
+# and the XNAT chart resolve an empty storage class; local-path is k3s's class.
+xnat_storage_class: local-path
+xnat_volume_sizes:
+  xnatdata: 1Gi
+  build: 1Gi
+  cache: 1Gi
+  archive: 1Gi
+  prearchive: 1Gi
+xnat_postgres_storage_size: 1Gi
+xnat_smtp_enabled: false
+xnat_dicom_scp_receivers: []
+
+xnat_role_reconciler_image_repository: docker.io/local/washu-tag/xnat-role-reconciler

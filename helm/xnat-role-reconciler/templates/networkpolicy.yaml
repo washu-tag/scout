@@ -1,0 +1,56 @@
+{{- if .Values.networkPolicy.enabled }}
+# In: only Prometheus scrapes /metrics. Out: DNS, Keycloak's pods, XNAT's pods.
+# The pod holds an XNAT Administrator credential, so nothing else is reachable.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "xnat-role-reconciler.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "xnat-role-reconciler.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "xnat-role-reconciler.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ required "networkPolicy.prometheusNamespace is required" .Values.networkPolicy.prometheusNamespace | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.port }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ required "networkPolicy.keycloakNamespace is required" .Values.networkPolicy.keycloakNamespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml (required "networkPolicy.keycloakPodLabels is required" .Values.networkPolicy.keycloakPodLabels) | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.keycloakPort }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml (required "networkPolicy.xnatPodLabels is required" .Values.networkPolicy.xnatPodLabels) | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.xnatPort }}
+{{- end }}

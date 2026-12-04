@@ -60,6 +60,7 @@ jobs:
       e2e: ${{ steps.filter.outputs.e2e == 'true' || inputs.rebuild_images == true }}
       publish: ${{ steps.plan.outputs.publish }}
       release_pr: ${{ steps.filter.outputs.release_pr }}
+      xnat: ${{ steps.xnat.outputs.run }}
       hl7log-extractor: ${{ steps.plan.outputs.hl7log-extractor }}
       hl7-transformer: ${{ steps.plan.outputs.hl7-transformer }}
       hl7-listener: ${{ steps.plan.outputs.hl7-listener }}
@@ -70,6 +71,7 @@ jobs:
       report-viewer: ${{ steps.plan.outputs.report-viewer }}
       xnat-explore-poc: ${{ steps.plan.outputs.xnat-explore-poc }}
       keycloak-fragment-reconciler: ${{ steps.plan.outputs.keycloak-fragment-reconciler }}
+      xnat-role-reconciler: ${{ steps.plan.outputs.xnat-role-reconciler }}
       hl7-transformer-chart: ${{ steps.plan.outputs.hl7-transformer-chart }}
       dcm4chee-chart: ${{ steps.plan.outputs.dcm4chee-chart }}
       hive-metastore-chart: ${{ steps.plan.outputs.hive-metastore-chart }}
@@ -77,6 +79,7 @@ jobs:
       hl7log-extractor-chart: ${{ steps.plan.outputs.hl7log-extractor-chart }}
       keycloak-config-cli-chart: ${{ steps.plan.outputs.keycloak-config-cli-chart }}
       keycloak-fragment-reconciler-chart: ${{ steps.plan.outputs.keycloak-fragment-reconciler-chart }}
+      xnat-role-reconciler-chart: ${{ steps.plan.outputs.xnat-role-reconciler-chart }}
       launchpad-chart: ${{ steps.plan.outputs.launchpad-chart }}
       open-webui-bootstrap-chart: ${{ steps.plan.outputs.open-webui-bootstrap-chart }}
       orthanc-chart: ${{ steps.plan.outputs.orthanc-chart }}
@@ -132,6 +135,20 @@ jobs:
             # rather than the stamped commit after it.
             release_pr:
               - '.release-please-manifest.json'
+            # What smoke-test-xnat deploys or checks; the versions.yaml pins it deploys
+            # are matched line by line by PINS in the step after this one.
+            # .github/scripts/test_xnat_ci_scope.py fails when the XNAT playbook, its
+            # roles or the job use a path or pin that neither list covers.
+            xnat:
+              - 'xnat-role-reconciler/**'
+              - 'helm/xnat-role-reconciler/**'
+              - 'ansible/roles/xnat/**'
+              - 'ansible/roles/xnat_role_reconciler/**'
+              - 'ansible/playbooks/xnat.yaml'
+              - 'ansible/filter_plugins/**'
+              - 'tests/xnat/**'
+              - 'tests/network/network-policy-tests.sh'
+              - '.github/ci_resources/xnat-vars.yaml'
             hl7log-extractor:
               - 'extractor/hl7log-extractor/**'
               - 'linting_java_checkstyle.xml'
@@ -156,6 +173,8 @@ jobs:
               - 'examples/xnat-explore-poc/**'
             keycloak-fragment-reconciler:
               - 'keycloak-fragment-reconciler/**'
+            xnat-role-reconciler:
+              - 'xnat-role-reconciler/**'
             hl7-transformer-chart:
               - 'helm/extractor/hl7-transformer/**'
             dcm4chee-chart:
@@ -172,6 +191,8 @@ jobs:
               - 'ansible/group_vars/all/versions.yaml'
             keycloak-fragment-reconciler-chart:
               - 'helm/keycloak-fragment-reconciler/**'
+            xnat-role-reconciler-chart:
+              - 'helm/xnat-role-reconciler/**'
             launchpad-chart:
               - 'helm/launchpad/**'
             open-webui-bootstrap-chart:
@@ -188,6 +209,25 @@ jobs:
             temporal-bootstrap-chart:
               - 'helm/temporal-bootstrap/**'
               - 'ansible/group_vars/all/versions.yaml'
+      - name: 'Decide whether smoke-test-xnat runs on this PR'
+        id: xnat
+        shell: bash
+        env:
+          PATHS_CHANGED: ${{ steps.filter.outputs.xnat }}
+          PINS: >-
+            xnat_image_tag xnat_openid_plugin_version xnat_chart_version
+            xnat_awscli_image xnat_awscli_image_tag
+            keycloak_version keycloak_config_cli_image_tag
+            postgres_image postgres_image_tag
+            minio_client_image minio_client_image_tag
+        run: |
+          run=$PATHS_CHANGED
+          if [ "$run" != true ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # HEAD is the PR's merge commit; its first parent is the base branch.
+            changed=$(git diff -U0 HEAD^1 HEAD -- ansible/group_vars/all/versions.yaml)
+            if grep -qE "^[-+](${PINS// /|}):" <<<"$changed"; then run=true; fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
       - name: 'Mint build version'
         id: version
         shell: bash
@@ -289,6 +329,7 @@ jobs:
       report-viewer: ${{ matrix.image-name == 'report-viewer' && steps.build.outputs.artifact-id || '' }}
       xnat-explore-poc: ${{ matrix.image-name == 'xnat-explore-poc' && steps.build.outputs.artifact-id || '' }}
       keycloak-fragment-reconciler: ${{ matrix.image-name == 'keycloak-fragment-reconciler' && steps.build.outputs.artifact-id || '' }}
+      xnat-role-reconciler: ${{ matrix.image-name == 'xnat-role-reconciler' && steps.build.outputs.artifact-id || '' }}
     permissions:
       contents: read
       packages: read
@@ -322,6 +363,8 @@ jobs:
             subproject: examples/xnat-explore-poc
           - image-name: keycloak-fragment-reconciler
             subproject: keycloak-fragment-reconciler
+          - image-name: xnat-role-reconciler
+            subproject: xnat-role-reconciler
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 'Build/Cache Image - ${{ matrix.image-name }}'
@@ -416,13 +459,14 @@ jobs:
       - name: 'Unit tests: filter plugins'
         shell: bash
         run: cd ansible && pytest tests/unit/filter_plugins/ -v
-      - name: 'Ansible tests: staging CA and Ollama model storage'
+      - name: 'Ansible tests: staging CA, Ollama model storage, XNAT role reconciler'
         shell: bash
         run: |
           cd ansible
           ansible-playbook -i localhost, tests/unit/roles/grafana-ca.yaml
           ansible-playbook -i tests/unit/roles/grafana-ca-inventory.yaml tests/unit/roles/grafana-ca.yaml
           ansible-playbook -i localhost, tests/unit/roles/ollama-model-storage.yaml
+          ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler.yaml
       - name: 'Unit tests: Open WebUI link sanitizer filter'
         shell: bash
         run: cd helm/open-webui-bootstrap && PYTHONPATH=files/payloads pytest tests/test_link_sanitizer_filter.py -v
@@ -443,6 +487,9 @@ jobs:
       - name: 'Unit tests: keycloak-fragment-reconciler'
         shell: bash
         run: cd keycloak-fragment-reconciler && pip install -e '.[test]' && pytest -v
+      - name: 'Unit tests: xnat-role-reconciler'
+        shell: bash
+        run: cd xnat-role-reconciler && pip install -e '.[test]' && pytest -v --cov
       - name: 'Example pluggable app: fragment passes the reconciler'
         shell: bash
         run: .github/scripts/check-example-fragment.py
@@ -494,6 +541,22 @@ jobs:
       - name: 'Molecule tests: scout_common role'
         shell: bash
         run: cd ansible/roles/scout_common && molecule test -s default
+  chart-render:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: pip install pyyaml pytest
+      - name: 'Unit tests: chart render checks, smoke-test-xnat path filter'
+        run: python -m pytest -q .github/scripts/test_check_chart_renders.py .github/scripts/test_xnat_ci_scope.py
+      - name: Charts render with every ci/*-values.yaml
+        run: .github/scripts/check-chart-renders.py
+      - name: 'Keycloak realm: what enableXnat adds'
+        run: .github/scripts/check-realm-clients.py
   scan-images:
     runs-on: ubuntu-24.04
     needs: [changes, build-and-upload]
@@ -1479,6 +1542,141 @@ jobs:
               sudo -E kubectl logs -n "$ns" "$pod" --all-containers --tail=30 2>/dev/null || true
             done
           done
+  # XNAT and its role reconciler on Keycloak, then enable_xnat switched off and on
+  # again. Pushes and the release PR always run it; other PRs only when changes.xnat is true.
+  smoke-test-xnat:
+    runs-on: ubuntu-24.04
+    needs:
+      - changes
+      - lint
+      - build-and-upload
+    if: ${{ success() && (github.event_name != 'pull_request' || needs.changes.outputs.xnat == 'true' || needs.changes.outputs.release_pr == 'true') }}
+    permissions:
+      contents: read
+      packages: read
+    env:
+      KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+      KC_URL: https://keycloak.scout.test
+      KUBECTL: sudo -E kubectl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 'Generate TLS certificates and configure /etc/hosts'
+        shell: bash
+        run: |
+          mkdir -p /tmp/scout-ci-tls
+          openssl req -x509 -newkey rsa:2048 -keyout /tmp/scout-ci-tls/key.pem \
+            -out /tmp/scout-ci-tls/cert.pem -days 1 -nodes \
+            -subj "/CN=scout.test" \
+            -addext "subjectAltName=DNS:scout.test,DNS:*.scout.test"
+          sudo cp /tmp/scout-ci-tls/cert.pem /usr/local/share/ca-certificates/scout-ci.crt
+          sudo update-ca-certificates
+          printf '127.0.0.1 %s\n' scout.test keycloak.scout.test auth.scout.test xnat.scout.test |
+            sudo tee -a /etc/hosts
+      - name: 'Prepare inventory.yaml'
+        shell: bash
+        run: |
+          NODE_IP=$(hostname -I | awk '{print $1}')
+          sed -e "s/HOSTNAME/$(hostname)/" -e "s/K3S_TOKEN/$(openssl rand -hex 16)/" \
+            -e "s:WORK_DIR:$(pwd):" -e "s/NODE_IP/$NODE_IP/g" \
+            -e "s:K3S_DATA_DIR:$K3S_DATA_DIR:g" \
+            .github/ci_resources/inventory.yaml > ansible/inventory.yaml
+          yq -i '.k3s_cluster.vars *= load(".github/ci_resources/xnat-vars.yaml")' ansible/inventory.yaml
+          {
+            echo "KC_ADMIN_PASSWORD=$(yq '.k3s_cluster.vars.keycloak_bootstrap_admin_password' ansible/inventory.yaml)"
+            echo "XNAT_ADMIN_PASSWORD=$(yq '.k3s_cluster.vars.xnat_admin_password' ansible/inventory.yaml)"
+          } >> "$GITHUB_ENV"
+      - name: 'ansible-galaxy dependencies'
+        shell: bash
+        run: cd ansible && sudo -E /opt/pipx_bin/ansible-galaxy install -r collections/requirements.yaml
+      - name: Install Python dependencies for Ansible Kubernetes modules
+        run: /opt/pipx/venvs/ansible-core/bin/python -m pip install kubernetes
+      - name: 'Install k3s'
+        shell: bash
+        run: cd ansible && sudo -E /opt/pipx_bin/ansible-playbook -v -i inventory.yaml --diff playbooks/k3s.yaml
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: 'Push image to k3s - keycloak'
+        uses: ./.github/actions/k3s-image-import-or-pull
+        with:
+          artifact-id: ${{ needs.build-and-upload.outputs['keycloak'] }}
+          subproject: keycloak
+          image-name: keycloak
+          artifact-required: ${{ needs.changes.outputs['keycloak'] }}
+      - name: 'Push image to k3s - keycloak-fragment-reconciler'
+        uses: ./.github/actions/k3s-image-import-or-pull
+        with:
+          artifact-id: ${{ needs.build-and-upload.outputs['keycloak-fragment-reconciler'] }}
+          subproject: keycloak-fragment-reconciler
+          image-name: keycloak-fragment-reconciler
+          artifact-required: ${{ needs.changes.outputs['keycloak-fragment-reconciler'] }}
+      - name: 'Push image to k3s - xnat-role-reconciler'
+        uses: ./.github/actions/k3s-image-import-or-pull
+        with:
+          artifact-id: ${{ needs.build-and-upload.outputs['xnat-role-reconciler'] }}
+          subproject: xnat-role-reconciler
+          image-name: xnat-role-reconciler
+          artifact-required: ${{ needs.changes.outputs['xnat-role-reconciler'] }}
+      - name: 'Install helm and helm diff'
+        shell: bash
+        run: cd ansible && sudo -E /opt/pipx_bin/ansible-playbook -v -i inventory.yaml --diff playbooks/helm.yaml
+      - name: 'Deploy Keycloak and the services XNAT needs'
+        shell: bash
+        run: cd ansible && bash ../.github/scripts/run-playbooks.sh "k3s traefik postgres valkey auth"
+      # A site that never enabled XNAT runs this playbook on every `make all`.
+      - name: 'Run the XNAT playbook with enable_xnat off before XNAT exists'
+        shell: bash
+        run: |
+          cd ansible
+          sudo -E /opt/pipx_bin/ansible-playbook -i inventory.yaml --diff playbooks/xnat.yaml \
+            -e enable_xnat=false | tee "$RUNNER_TEMP/xnat-never-on.log"
+          recap=$(sed -n '/^PLAY RECAP/,$p' "$RUNNER_TEMP/xnat-never-on.log" | grep ' ok=' || true)
+          [ -n "$recap" ] || { echo "::error::no PLAY RECAP"; exit 1; }
+          if grep -Ev 'changed=0 +unreachable=0 +failed=0' <<<"$recap"; then
+            echo "::error::the XNAT playbook with enable_xnat off changed or failed something"
+            exit 1
+          fi
+          bash ../tests/xnat/reconciler-smoke.sh never-on
+      - name: 'Deploy XNAT'
+        shell: bash
+        run: cd ansible && bash ../.github/scripts/run-playbooks.sh "xnat"
+      - name: 'XNAT role reconciler: running'
+        shell: bash
+        run: bash tests/xnat/reconciler-smoke.sh on
+      # Only Prometheus's namespace may reach the reconciler's metrics port; this job
+      # deploys no Prometheus, so the namespace is created empty for the allowed case.
+      - name: 'NetworkPolicy tests'
+        shell: bash
+        run: |
+          $KUBECTL create namespace scout-monitoring --dry-run=client -o yaml | $KUBECTL apply -f -
+          bash tests/network/network-policy-tests.sh --include xnat-role-reconciler
+      - name: 'Switch enable_xnat off'
+        shell: bash
+        run: cd ansible && sudo -E /opt/pipx_bin/ansible-playbook -i inventory.yaml --diff playbooks/xnat.yaml -e enable_xnat=false
+      - name: 'XNAT role reconciler: off'
+        shell: bash
+        run: bash tests/xnat/reconciler-smoke.sh off
+      - name: 'Switch enable_xnat on again'
+        shell: bash
+        run: cd ansible && sudo -E /opt/pipx_bin/ansible-playbook -i inventory.yaml --diff playbooks/xnat.yaml
+      - name: 'XNAT role reconciler: on again'
+        shell: bash
+        run: bash tests/xnat/reconciler-smoke.sh on-again
+      - name: 'Debug - pods, events and logs'
+        if: failure()
+        shell: bash
+        run: |
+          $KUBECTL get pods -A
+          $KUBECTL get events -A --sort-by='.lastTimestamp' | tail -50
+          for ns in xnat scout-core kube-system; do
+            for pod in $($KUBECTL get pods -n "$ns" -o jsonpath='{.items[*].metadata.name}'); do
+              echo "=== $ns/$pod ==="
+              $KUBECTL logs -n "$ns" "$pod" --all-containers --tail=100 || true
+            done
+          done
   publish:
     if: github.ref_name == 'main' && needs.changes.outputs.publish == 'true' && needs.deploy-and-test.result == 'success' && needs.smoke-test.result == 'success'
     runs-on: ubuntu-24.04
@@ -1579,6 +1777,10 @@ jobs:
             image-name: keycloak-fragment-reconciler
             chart-dir: helm/keycloak-fragment-reconciler
             changed: keycloak-fragment-reconciler-chart
+          - chart-name: xnat-role-reconciler
+            image-name: xnat-role-reconciler
+            chart-dir: helm/xnat-role-reconciler
+            changed: xnat-role-reconciler-chart
           - chart-name: launchpad
             image-name: launchpad
             chart-dir: helm/launchpad
@@ -1733,6 +1935,12 @@ jobs:
         with:
           artifact-id: ${{ needs.build-and-upload.outputs['keycloak-fragment-reconciler'] }}
           image-name: keycloak-fragment-reconciler
+      - name: 'Push Image - xnat-role-reconciler'
+        if: needs.changes.outputs.xnat-role-reconciler == 'true'
+        uses: ./.github/actions/docker-push
+        with:
+          artifact-id: ${{ needs.build-and-upload.outputs['xnat-role-reconciler'] }}
+          image-name: xnat-role-reconciler
 
   haul-guard-canary:
     # publish-haul's sync fails closed by counting hauler's "signature verified for
@@ -1886,12 +2094,14 @@ jobs:
       - unit-test
       - hl7-transformer-unit
       - ansible-and-python-tests
+      - chart-render
       - scan-images
       - prepare-flux-artifacts
       - deploy-and-test-flux
       - deploy-and-test-e2e
       - deploy-and-test
       - smoke-test
+      - smoke-test-xnat
       - publish
       - publish-charts
       - publish-demo
