@@ -99,6 +99,6 @@ test_metadata_tables_of_scoped_schemas_are_denied if {
 }
 
 test_report_viewers_history_read_of_a_scoped_table_returns_no_rows if {
-	scope_allowed("report_viewer_svc", {}, "imaging", "studies$history")
-	scope_filters("report_viewer_svc", "imaging", "studies$history") == {{"expression": "1=0"}}
+	scope_allowed("service-account-report_viewer_svc", {}, "imaging", "studies$history")
+	scope_filters("service-account-report_viewer_svc", "imaging", "studies$history") == {{"expression": "1=0"}}
 }
