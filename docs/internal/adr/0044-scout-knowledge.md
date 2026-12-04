@@ -6,7 +6,7 @@
 
 ## Context
 
-Everything Scout chat knows lives in one system prompt, `helm/open-webui-bootstrap/files/payloads/scout-system-prompt.md`: rules for every query, the full table and column reference, SQL patterns, tool instructions, charting guidance and domain notes such as the LI-RADS regexes. It was inlined because native function calling skips Open WebUI's RAG injection, so knowledge collections never reach the model. Each new topic makes it longer.
+Everything Scout chat knows lives in one system prompt, `helm/open-webui-bootstrap/files/payloads/scout-system-prompt.md`: rules for every query, the full table and column reference, SQL patterns, tool instructions, charting guidance and clinical domain notes. It was inlined because native function calling skips Open WebUI's RAG injection, so knowledge collections never reach the model. Each new topic makes it longer.
 
 Chat is also no longer the only client. Notebook pods now work with Claude Code and Codex, and they know nothing about Scout. A PHI-approved Claude desktop app may come later and would need the same knowledge.
 

@@ -3,7 +3,7 @@
 ## Stroke
 
 1. **Ask which infarct ages count.** Hyperacute, acute, subacute and chronic infarcts answer different questions, and "stroke" alone may or may not include old infarcts. If the user didn't say, ask or say which you counted. Match each stage as its own word: `\bacute` skips hyperacute and subacute, and `(?:hyper|sub)?acute` takes all three. Diffusion wording is noisy (technique lines, "no restricted diffusion"), so match the infarct or stroke itself.
-2. **Reports mix positive and negative regions.** "No acute infarct on the right; acute infarct in the left MCA territory" vetoes a whole section, so check each clause instead: split the section on periods and semicolons, and keep it if one clause has the positive with no cue before it, as in the example below. Don't split on commas, since "No hemorrhage, mass effect, or acute infarct" negates the whole list. Add the chronic and history cues to the core ones.
+2. **Reports mix positive and negative regions.** "No acute infarct on the right; acute infarct in the left MCA territory" vetoes a whole section, so check each clause instead: split the section on periods and semicolons, and keep it if one clause has the positive with no cue before it, as in the example below. Don't split on commas, since "No hemorrhage, mass effect, or acute infarct" negates the whole list. Add the chronic, history and hedge cues (`consider`, `assess for`, `evaluate for`, `concern for`) to the core ones.
 3. **Diagnosis Codes:** `I63` acute ischemic stroke, `I61`/`I62` hemorrhage, `G45` TIA, `I69` sequelae of a past stroke (history, not an acute event). Tell the user which you used.
 4. **Body part:** add a brain or head `service_name` predicate; on cardiac MR, "infarct" means a heart attack.
 
