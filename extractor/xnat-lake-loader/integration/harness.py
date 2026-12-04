@@ -28,8 +28,14 @@ class _AsTrinoSeesIt:
         return f"{self.root}/{spec.name}"
 
 
-def _query(host: str, user: str, sql: str) -> list[list]:
-    con = trino.dbapi.connect(host=host, port=8080, user=user, catalog="delta")
+def _query(host: str, user: str, sql: str, zone: str | None = None) -> list[list]:
+    con = trino.dbapi.connect(
+        host=host,
+        port=8080,
+        user=user,
+        catalog="delta",
+        extra_credential=[("zone", zone)] if zone else None,
+    )
     try:
         cur = con.cursor()
         cur.execute(sql)
@@ -43,9 +49,9 @@ def lake(sql: str) -> list[list]:
     return _query("trino-rw", "xnat-lake-loader", sql)
 
 
-def as_user(user: str, sql: str) -> list[list]:
-    """What the user may read, through the Trino that asks OPA."""
-    return _query("trino", user, sql)
+def as_user(user: str, sql: str, zone: str | None = "research") -> list[list]:
+    """What the user may read on a connection in `zone`, through the Trino that asks OPA."""
+    return _query("trino", user, sql, zone)
 
 
 def _no_trino():

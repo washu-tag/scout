@@ -83,7 +83,7 @@ test_scope_filters_do_not_depend_on_static_data if {
 }
 
 scope_allowed(user, attrs, schema, table) if {
-	trino.allow with input as select_input(user, [], "delta", schema, table)
+	trino.allow with input as in_zone(select_input(user, [], "delta", schema, table), "research")
 		with trino.user_attrs as attrs
 }
 

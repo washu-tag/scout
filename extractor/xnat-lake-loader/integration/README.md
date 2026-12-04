@@ -21,8 +21,8 @@ about 5 GB of images and builds the loader's.
 | Service | Image | Role |
 |---|---|---|
 | `xnat`, `db` | `ghcr.io/nrgxnat/xnat:1.10.2.1`, `postgres:18-alpine` | The XNAT release Scout deploys, and its database, which also holds the loader's own records. |
-| `trino-rw` | `trinodb/trino:480` | Trino with no access control, as Scout's write-capable Trino: registers the tables, and reads every row for the tests. |
-| `trino`, `opa` | `trinodb/trino:480`, `openpolicyagent/opa:1.21.4` | Trino behind OPA, which loads `helm/scout-opa/files/*.rego` from this checkout and the users in `opa/data.json`. |
+| `trino-rw` | `trinodb/trino:484` | Trino with no access control, as Scout's write-capable Trino: registers the tables, and reads every row for the tests. |
+| `trino`, `opa` | `trinodb/trino:484`, `openpolicyagent/opa:1.21.4` | Trino behind OPA, which loads `helm/scout-opa/files/*.rego` from this checkout and the users in `opa/data.json`. |
 | `tests` | built from `../Dockerfile` | The loader's image. The tests run in it, with XNAT's archive mounted read-only at XNAT's own path and XNAT's group. |
 
 `fixture.py` builds a small synthetic XNAT through its REST API: six projects (public, protected and

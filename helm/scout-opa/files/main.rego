@@ -196,6 +196,7 @@ allow if {
 	input.action.operation in {"ShowTables", "FilterSchemas"}
 	input.action.resource.schema.catalogName in allowed_catalogs
 	not in_app_view_schema
+	not schema_zone_blocked
 }
 
 # Table-/column-level ops: SELECT-style + per-table/per-column filters.
@@ -223,6 +224,7 @@ allow if {
 	not hidden_table_blocked
 	not metadata_table_blocked
 	not in_app_view_schema
+	not zone_blocked
 }
 
 # Catalog-less operations: ShowCatalogs, ExecuteQuery without a resource,
@@ -280,6 +282,37 @@ allow if {
 	input.context.identity.user in trino_service_principals
 	not input.action.resource.user.user in view_owner_principals_set
 	not startswith(input.action.resource.user.user, "service-account-")
+}
+
+# === Zones ====================================================================
+# Every schema of a guarded catalog belongs to one zone, and a connection reads
+# one zone: the one its `zone` extra credential names, else the default. Tables
+# of another zone are denied and left out of listings, so no query reads two.
+# The client sets the credential, so this keeps zones apart for a user who may
+# read both. What a user may read at all is decided by the other rules.
+
+default_zone := "clinical"
+
+# Schemas not listed belong to the default zone.
+schema_zones := {"imaging": "research", "access": "research"}
+
+session_zone := zone if {
+	zone := input.context.identity.extraCredentials.zone
+} else := default_zone
+
+zone_of(catalog, schema) := object.get(schema_zones, schema, default_zone) if {
+	catalog in guarded_catalogs
+	schema != "information_schema"
+}
+
+zone_blocked if {
+	t := input.action.resource.table
+	zone_of(t.catalogName, t.schemaName) != session_zone
+}
+
+schema_zone_blocked if {
+	s := input.action.resource.schema
+	zone_of(s.catalogName, s.schemaName) != session_zone
 }
 
 # === Row filters ==============================================================

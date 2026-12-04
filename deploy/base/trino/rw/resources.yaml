@@ -32,13 +32,13 @@ metadata:
   namespace: '${scout_extractor_namespace}'
 spec:
   interval: 30m
-  # Upstream chart pinned in versions.yaml (trino_helm_chart_version ~1.42.2,
+  # Upstream chart pinned in versions.yaml (trino_helm_chart_version ~1.45.0,
   # Renovate-tracked there). Literal mirror (not stamped); keep in lockstep.
   chart:
     spec:
       chart: trino
       # renovate: datasource=helm registryUrl=https://trinodb.github.io/charts depName=trino
-      version: '1.42.2'
+      version: '1.45.0'
       sourceRef:
         kind: HelmRepository
         name: trino
