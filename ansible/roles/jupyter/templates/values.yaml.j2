@@ -204,8 +204,9 @@ singleuser:
     limits:
       ephemeral-storage: '{{ jupyter_singleuser_ephemeral_storage_limit }}'
 {% set _profiles = [] %}
+{% set _shared_options = jupyter_interfaces | combine(jupyter_zones if (enable_xnat | default(false) | bool) else {}) %}
 {% for _profile in jupyter_profiles %}
-{%   set _ = _profiles.append(_profile | combine({'profile_options': jupyter_interfaces | combine(_profile.profile_options | default({}), recursive=True)})) %}
+{%   set _ = _profiles.append(_profile | combine({'profile_options': _shared_options | combine(_profile.profile_options | default({}), recursive=True)})) %}
 {% endfor %}
   profileList: {{ _profiles | to_json }}
 {% if jupyter_target_node_name is defined %}
@@ -300,6 +301,7 @@ singleuser:
   'TRINO_SCHEME': 'https',
   'TRINO_CATALOG': 'delta',
   'TRINO_SCHEMA': 'default',
+  'SCOUT_ZONE': 'clinical',
   'TRINO_CA_CERT': '/etc/trino-ca/ca.crt',
   'OLLAMA_URL': 'http://ollama.' ~ chatbot_namespace ~ ':11434',
   'OLLAMA_MODEL': ollama_default_model,
