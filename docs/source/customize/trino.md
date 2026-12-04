@@ -40,8 +40,7 @@ spec:
         trino.scout.xnat.org/client: 'true'
 ```
 
-Without the label, connections from your namespace time out. See
-[Apps that query Trino](install.md#apps-that-query-trino).
+Without the label, connections from your namespace time out.
 
 ## Trust Trino's certificate
 
