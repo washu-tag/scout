@@ -62,7 +62,7 @@ Agents outside the cluster, such as a Claude desktop app, could load the same sk
 
 ### Open WebUI turns skills on for Scout models
 
-Scout models have Open WebUI's skill tools turned on. Bootstrap keeps Scout's skills active and readable by every user.
+Scout models have Open WebUI's skill tools turned on. Bootstrap keeps Scout's skills active and readable by every user. The skill tools can also edit any skill the user can write to, and Open WebUI lets admins write to every skill by default, so Scout turns off `BYPASS_ADMIN_ACCESS_CONTROL`. Admins then follow sharing like other users, and an admin's chat can't inadvertently change site-wide Scout skills.
 
 ### A site adds or replaces files
 
@@ -74,6 +74,7 @@ A site can point `scout_knowledge_site_dir` at a directory with the same layout.
 - Loading a skill is an extra tool call, which counts against any upstream rate limits.
 - Knowledge is written once for chat and notebooks. Tool instructions stay client specific.
 - A site that replaces a file, such as `core.md`, keeps it in step with later shared changes itself.
+- Admins no longer see other users' private workspace items (skills, models, knowledge, prompts, tools). Admin panel access, analytics, and admin chat viewing are unchanged.
 
 ## Alternatives considered
 

@@ -177,6 +177,9 @@ open_webui_enable_arena_models: false
 open_webui_show_release_notes: false
 open_webui_enable_version_update_check: false
 
+# True lets admins edit every user's workspace items, including Scout's skills.
+open_webui_bypass_admin_access_control: false
+
 # Model preselected in the picker for new chats.
 open_webui_default_model_id: '{{ ollama_default_model }}'
 
