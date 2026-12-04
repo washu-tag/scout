@@ -1248,7 +1248,7 @@ app_principal_attrs := {
 }
 
 schema_input(user, operation, schema) := {
-	"context": {"identity": {"user": user, "groups": []}},
+	"context": {"identity": {"user": user, "groups": [], "extraCredentials": {"zone": "clinical"}}},
 	"action": {"operation": operation, "resource": {"schema": {"catalogName": "delta", "schemaName": schema}}},
 }
 

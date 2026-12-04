@@ -68,7 +68,7 @@ test_report_viewer_reads_commit_history_in_any_zone if {
 	every schema in ["default", "imaging"] {
 		trino.allow with input as json.patch(
 			unmarked("SelectFromColumns", table_resource(schema, "t$history")),
-			[{"op": "replace", "path": "/context/identity/user", "value": "report_viewer_svc"}],
+			[{"op": "replace", "path": "/context/identity/user", "value": "service-account-report_viewer_svc"}],
 		)
 		not zone_allows("SelectFromColumns", table_resource(schema, "t$history"), "elsewhere")
 	}
