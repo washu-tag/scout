@@ -73,6 +73,7 @@ jobs:
       keycloak-fragment-reconciler: ${{ steps.plan.outputs.keycloak-fragment-reconciler }}
       xnat-role-reconciler: ${{ steps.plan.outputs.xnat-role-reconciler }}
       xnat-lake-loader: ${{ steps.plan.outputs.xnat-lake-loader }}
+      xnat-lake-integration: ${{ steps.filter.outputs.xnat-lake-integration }}
       hl7-transformer-chart: ${{ steps.plan.outputs.hl7-transformer-chart }}
       dcm4chee-chart: ${{ steps.plan.outputs.dcm4chee-chart }}
       hive-metastore-chart: ${{ steps.plan.outputs.hive-metastore-chart }}
@@ -181,6 +182,12 @@ jobs:
               - 'xnat-role-reconciler/**'
             xnat-lake-loader:
               - 'extractor/xnat-lake-loader/**'
+            # What the loader's integration test runs: the loader, and the Trino
+            # policy it reads the lake through.
+            xnat-lake-integration:
+              - 'extractor/xnat-lake-loader/**'
+              - 'helm/scout-opa/files/**'
+              - '.github/workflows/ci.yaml'
             hl7-transformer-chart:
               - 'helm/extractor/hl7-transformer/**'
             dcm4chee-chart:
@@ -574,6 +581,25 @@ jobs:
         run: .github/scripts/check-chart-renders.py
       - name: 'Keycloak realm: what enableXnat adds'
         run: .github/scripts/check-realm-clients.py
+  # The loader against a real XNAT, Trino and OPA in Docker Compose; no cluster.
+  xnat-lake-loader-integration:
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.xnat-lake-integration == 'true' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: extractor/xnat-lake-loader/integration
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 'Integration test: xnat-lake-loader'
+        run: ./run.sh --keep
+      - name: 'Service logs'
+        if: failure()
+        run: docker compose logs --no-color --tail 300
   scan-images:
     runs-on: ubuntu-24.04
     needs: [changes, build-and-upload]
