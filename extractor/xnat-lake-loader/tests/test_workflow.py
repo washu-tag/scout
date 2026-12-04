@@ -72,8 +72,8 @@ class Steps:
         return []
 
     @activity.defn
-    def register(self) -> list[str]:
-        self.calls.append("register")
+    def register(self, mode: str) -> list[str]:
+        self.calls.append(f"register {mode}")
         return ["imaging/studies"]
 
     @activity.defn
@@ -131,7 +131,7 @@ async def test_incremental_runs_snapshots_then_each_feed_in_batches_and_commits_
         "load headers after 1",
         "load headers after 2",
         "commit headers w1",
-        "register",
+        "register incremental",
         "finish completed",
     ]
     assert result["status"] == "completed"
@@ -155,7 +155,7 @@ async def test_reconcile_prunes_each_feed_before_committing_and_then_maintains(e
         "prune headers",
         "commit headers w1",
         "maintain",
-        "register",
+        "register reconcile",
         "finish completed",
     ]
     assert result["xnat/sessions"]["tables"]["imaging/studies"] == {

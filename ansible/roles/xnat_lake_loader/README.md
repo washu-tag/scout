@@ -13,9 +13,9 @@ is true.
 |---|---|
 | `xnat_lake_reader_password` | Vault-encrypted password of the read-only database role (`scout_reader`) the loader signs in with. The `xnat` role declares the role on XNAT's Postgres cluster. |
 
-Also re-run `make install-trino` and `make install-opa` (or `make all`) the first time it deploys: the
-loader registers its tables through `trino-rw`, and the row filters for the `imaging` and `access`
-schemas ship with the OPA policy.
+Also re-run `make install-trino` (or `make all`) the first time it deploys: the loader registers its
+tables through `trino-rw`, and the row filters for the `imaging` and `access` schemas ship with the OPA
+policy, which that target deploys too.
 
 ## What it does
 

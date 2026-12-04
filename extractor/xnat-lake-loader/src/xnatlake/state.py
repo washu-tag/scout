@@ -1,5 +1,6 @@
 """The loader's own records, kept outside Temporal so they outlive workflow history: a watermark per
-feed, one row per run, and the lease that keeps two runs from writing at once.
+feed, one row per run, the lease that keeps two runs from writing at once, and the tables known to be
+registered.
 """
 
 import json
@@ -27,6 +28,9 @@ CREATE TABLE IF NOT EXISTS xnat_lake.runs (
     finished_at timestamptz NOT NULL DEFAULT now(),
     stats jsonb NOT NULL);
 CREATE INDEX IF NOT EXISTS runs_finished_at ON xnat_lake.runs (finished_at);
+CREATE TABLE IF NOT EXISTS xnat_lake.registered_tables (
+    name text PRIMARY KEY,
+    registered_at timestamptz NOT NULL DEFAULT now());
 """
 
 
@@ -46,6 +50,11 @@ class State(Protocol):
     def record_run(
         self, workflow_id: str, mode: str, status: str, started_at: str, stats: dict
     ) -> None: ...
+
+    def registered(self) -> frozenset[str]:
+        """The tables last seen registered."""
+
+    def set_registered(self, names: frozenset[str]) -> None: ...
 
 
 class PostgresState:
@@ -107,6 +116,25 @@ class PostgresState:
             (workflow_id, mode, status, started_at, json.dumps(stats)),
         )
 
+    def registered(self) -> frozenset[str]:
+        with psycopg.connect(self.conninfo) as con:
+            return frozenset(
+                r[0]
+                for r in con.execute("SELECT name FROM xnat_lake.registered_tables")
+            )
+
+    def set_registered(self, names: frozenset[str]) -> None:
+        with psycopg.connect(self.conninfo) as con:
+            con.execute(
+                "DELETE FROM xnat_lake.registered_tables WHERE NOT name = ANY(%s)",
+                (sorted(names),),
+            )
+            con.execute(
+                """INSERT INTO xnat_lake.registered_tables (name)
+                   SELECT unnest(%s::text[]) ON CONFLICT DO NOTHING""",
+                (sorted(names),),
+            )
+
 
 class MemoryState:
     """For tests."""
@@ -117,6 +145,7 @@ class MemoryState:
         self.clock = time.monotonic
         self.holder: str | None = None
         self.runs: list[dict] = []
+        self.registered_tables: frozenset[str] = frozenset()
 
     def get(self, feed):
         return self.watermarks.get(feed)
@@ -145,3 +174,9 @@ class MemoryState:
         self.runs.append(
             {"workflow_id": workflow_id, "mode": mode, "status": status, "stats": stats}
         )
+
+    def registered(self):
+        return self.registered_tables
+
+    def set_registered(self, names):
+        self.registered_tables = frozenset(names)

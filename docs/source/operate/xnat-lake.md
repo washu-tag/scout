@@ -30,8 +30,8 @@ that can read XNAT's files.
 
 The loader deploys with XNAT: wherever `enable_xnat` is true. It needs one more secret in the
 inventory, with the other XNAT secrets: a vault-encrypted `xnat_lake_reader_password`. On a site that
-already runs XNAT, add it and run `make install-opa`, `make install-trino` and `make install-xnat`
-(or `make all`). The XNAT deploy creates the reader role on XNAT's database, installs and checks the
+already runs XNAT, add it and run `make install-trino`, which also deploys the access policy, and
+`make install-xnat` (or `make all`). The XNAT deploy creates the reader role on XNAT's database, installs and checks the
 contract, and deploys the loader with XNAT's archive mounted read-only. The first scheduled run loads
 everything.
 
@@ -53,6 +53,11 @@ keeps their timing in line with its settings. Pausing a schedule in Temporal sur
 
 Only one run writes at a time. A scheduled incremental run that finds another run in progress ends at
 once with the result `skipped`; a reconcile or bulk run waits for the running one to finish.
+
+A run registers any table the catalog doesn't have yet, through the write-capable Trino. An
+incremental run connects to that Trino only while a table is not yet recorded as registered, so it
+keeps loading when that Trino is down. A reconcile or bulk run always checks, and registers again
+anything the catalog has lost.
 
 To start a run by hand:
 
@@ -84,6 +89,7 @@ Temporal's workflow history:
 | `xnat_lake.runs` | One row per finished run: mode, status (`completed` or `failed`), start and finish times, and `stats`, the units read and the rows inserted, updated, deleted or rewritten per table. |
 | `xnat_lake.watermarks` | Per feed, the newest XNAT change time already loaded. |
 | `xnat_lake.lease` | The run that is writing now, if any. |
+| `xnat_lake.registered_tables` | The lake tables last seen registered with the catalog. |
 
 Useful questions to ask of `xnat_lake.runs`:
 

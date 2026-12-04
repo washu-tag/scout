@@ -48,7 +48,11 @@ def as_user(user: str, sql: str) -> list[list]:
     return _query("trino", user, sql)
 
 
-def sync(mode: str) -> list[dict]:
+def _no_trino():
+    raise ConnectionRefusedError("the write-capable Trino is down")
+
+
+def sync(mode: str, trino_up: bool = True) -> list[dict]:
     """One run: the steps in XnatLakeSyncWorkflow's order, wired as Activities._loader wires them.
     Returns the result of every table write."""
     global _runs
@@ -88,16 +92,18 @@ def sync(mode: str) -> list[dict]:
     if mode == "reconcile":
         for spec in tables.ALL:
             sink.maintain(spec, cfg.vacuum_retention_hours)
-    con = trino.dbapi.connect(
-        host=cfg.trino_host,
-        port=cfg.trino_port,
-        user="xnat-lake-loader",
-        catalog=cfg.trino_catalog,
-    )
     try:
-        catalog.register_missing(con.cursor(), _AsTrinoSeesIt(sink), tables.ALL)
-    finally:
-        con.close()
+        catalog.register(
+            (lambda: catalog.connect(cfg)) if trino_up else _no_trino,
+            _AsTrinoSeesIt(sink),
+            state,
+            tables.ALL,
+            verify=mode != "incremental",
+        )
+    except Exception:
+        state.record_run(holder, mode, "failed", started.isoformat(), {})
+        state.release(holder)
+        raise
     state.record_run(holder, mode, "completed", started.isoformat(), {"writes": writes})
     state.release(holder)
     return writes
