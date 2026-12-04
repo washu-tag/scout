@@ -122,7 +122,7 @@ spec:
         http-server.authentication.jwt.required-audience=trino
         http-server.authentication.jwt.principal-field=preferred_username
         http-server.https.keystore.key=$${ENV:KEYSTORE_PASSWORD}
-        query.max-length=${trino_query_max_length:=10000000}
+        query.max-length=${trino_query_max_length:=3000000}
     # Common to coordinator + worker: the shared secret authenticates
     # worker->coordinator internal-comm and must be set on both.
     additionalConfigProperties:

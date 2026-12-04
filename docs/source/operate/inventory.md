@@ -489,8 +489,8 @@ trino_coordinator_cpu_request: 1
 trino_coordinator_cpu_limit: 3
 # Optional: Override query memory allocation (default 0.3 = 30% of heap)
 # trino_per_node_query_memory_fraction: 0.3
-# Optional: Longest query text Trino accepts, in characters (default 10,000,000)
-# trino_query_max_length: 10000000
+# Optional: Longest query text Trino accepts, in characters (default 3,000,000)
+# trino_query_max_length: 3000000
 ```
 
 Memory is computed automatically from heap size (requests = 1x heap, limits = 2x heap).
@@ -503,9 +503,10 @@ Memory is computed automatically from heap size (requests = 1x heap, limits = 2x
 
 **Query Length Limit:**
 - `trino_query_max_length` sets Trino's `query.max-length`, the longest query text it accepts, in characters. Longer queries fail with `QUERY_TEXT_TOO_LARGE`.
-- The default, 10,000,000 characters (about 10 MB), leaves room for queries listing many IDs: about 500,000 accession numbers. Trino's own default is 1,000,000.
-- The coordinator keeps the text of recent queries (the last 100 by default) for its query history, so raising the limit far beyond this mostly costs coordinator heap. Very long `IN` lists also take longer to plan.
-- GitOps sites set it as `trino_query_max_length` in `cluster-vars`; it defaults to 10,000,000 when unset.
+- The default, 3,000,000 characters, leaves room for queries listing many IDs: about 200,000 accession numbers. Trino's own default is 1,000,000.
+- The coordinator keeps each finished query for at least 15 minutes, and a long query holds roughly 28 times its length in coordinator heap: about 85 MB at 3,000,000 characters, or about 280 MB at 10,000,000. The default 1 GB coordinator heap has room for several queries at the default limit. **Raise `trino_coordinator_max_heap` before raising this limit**: with a 1 GB heap, a second 10,000,000-character query runs the coordinator out of memory, which restarts Trino and fails every running query. A 3 GB heap handled six such queries in a row.
+- Very long `IN` lists also take longer to plan, and planning runs on the coordinator.
+- GitOps sites set it as `trino_query_max_length` in `cluster-vars`; it defaults to 3,000,000 when unset.
 
 #### MinIO
 
