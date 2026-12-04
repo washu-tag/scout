@@ -384,9 +384,12 @@ copy, and the DICOM UIDs are ordinary columns:
 Keys never change when a session is relabeled, moved to another project or shared; only columns do.
 
 To count DICOM studies, count distinct UIDs: `count(DISTINCT study_instance_uid)`. `count(*)` counts stored copies
-(XNAT sessions). The same holds for series and `series_instance_uid`. To join imaging to reports, join
-`imaging.studies.accession_number` to the report's accession number, and expect more than one session per accession
-number.
+(XNAT sessions). The same holds for series and `series_instance_uid`.
+
+Imaging tables and report tables are separate pools of data. Reports are identified. An XNAT archive usually holds
+de-identified data, whose accession numbers, UIDs and dates may have been replaced when it was de-identified. So an
+imaging row's `accession_number` or `study_instance_uid` is not expected to match a report's, and there is no
+supported join between the two.
 
 ### Columns every table has
 
