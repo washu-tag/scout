@@ -686,8 +686,8 @@ def test_filtered_history_is_never_recorded_as_a_version(delta):
 def test_a_research_query_is_planned_in_its_zone_and_runs_uncached(live, delta):
     """Report Viewer's `$history` read of a research table returns no rows, so
     the query has no version to key on."""
-    sql = "SELECT * FROM imaging.studies"
-    delta.inputs[sql] = [("delta", "imaging", "studies")]
+    sql = "SELECT * FROM research.studies"
+    delta.inputs[sql] = [("delta", "research", "studies")]
     delta.filtered = {"studies"}
 
     async def go():

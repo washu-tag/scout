@@ -900,13 +900,13 @@ async def test_query_sends_the_zone_and_the_chat(monkeypatch):
     ok = httpx.Response(200, json={"columns": ["n"], "rows": [{"n": 3}]})
     tool = _tool_with_transport(_recording_handler(seen, ok), monkeypatch)
     out = await tool.scout_query_sql(
-        sql="SELECT count(*) n FROM imaging.studies",
+        sql="SELECT count(*) n FROM research.studies",
         zone="research",
         __oauth_token__="tok",
         __metadata__={"chat_id": "chat-9"},
     )
     assert seen["body"] == {
-        "sql": "SELECT count(*) n FROM imaging.studies",
+        "sql": "SELECT count(*) n FROM research.studies",
         "zone": "research",
         "owui_chat_id": "chat-9",
     }
@@ -930,7 +930,7 @@ async def test_chart_sends_the_zone(monkeypatch):
     )
     tool = _tool_with_transport(_recording_handler(seen, ok), monkeypatch)
     await tool.scout_chart_sql(
-        sql="SELECT modality, count(*) n FROM imaging.series GROUP BY 1",
+        sql="SELECT modality, count(*) n FROM research.series GROUP BY 1",
         vega_lite_spec='{"mark": "bar"}',
         zone="research",
         __oauth_token__="tok",

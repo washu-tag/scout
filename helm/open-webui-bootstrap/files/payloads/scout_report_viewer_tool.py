@@ -253,7 +253,7 @@ class Tools:
         :param id_header: Optional, file mode only. The CSV column holding the
             IDs.
         :param zone: Optional. `"clinical"` (default) for report tables,
-            `"research"` for `imaging.*` and `access.*` tables. File mode
+            `"research"` for `research.*` and `access.*` tables. File mode
             is always clinical.
         :return: A one-line confirmation plus the chart's internal handle
             (keep it in mind for a later `scout_get_chart_data` call). The
@@ -460,7 +460,7 @@ class Tools:
         :param id_header: Optional (file mode only). The CSV column name
             holding the IDs.
         :param zone: Optional. `"clinical"` (default) for report tables,
-            `"research"` for `imaging.*` and `access.*` tables. File mode
+            `"research"` for `research.*` and `access.*` tables. File mode
             is always clinical.
         :return: Markdown table of rows for direct inclusion in your
             prose reply.

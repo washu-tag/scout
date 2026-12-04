@@ -3,7 +3,7 @@
 
 The XNAT lake loader copies an XNAT's catalog into Scout's lake and keeps the copy current: its
 projects, subjects, image sessions and scans, the DICOM header of each series, and who may read what.
-The tables it writes are described in {ref}`Imaging Tables <imaging_tables_ref>`. XNAT stays the
+The tables it writes are described in {ref}`Research Tables <research_tables_ref>`. XNAT stays the
 record. The copy can be thrown away and rebuilt.
 
 ## How it reads XNAT

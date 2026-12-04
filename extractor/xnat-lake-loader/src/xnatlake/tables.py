@@ -34,11 +34,11 @@ class TableSpec:
         return self.name.split("/")[1]
 
 
-SUBJECTS = TableSpec("imaging/subjects", ("subject_key",), "subject_key")
-STUDIES = TableSpec("imaging/studies", ("study_key",), "study_key")
-SERIES = TableSpec("imaging/series", ("series_key",), "study_key")
+SUBJECTS = TableSpec("research/subjects", ("subject_key",), "subject_key")
+STUDIES = TableSpec("research/studies", ("study_key",), "study_key")
+SERIES = TableSpec("research/series", ("series_key",), "study_key")
 SERIES_HEADERS = TableSpec(
-    "imaging/series_headers",
+    "research/series_headers",
     ("series_key", "header_source"),
     "study_key",
     owner=("header_source", "dicom"),

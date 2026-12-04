@@ -39,7 +39,7 @@ Enable the research database only where the research schemas exist; the
 `superset` Ansible role enables it when `enable_xnat` is true. Enabling it also
 installs the `imaging` bundle (the Imaging Overview dashboard). The Gamma role is
 granted the `gammaSchemaAccess` schema of Scout Data Lake and the
-`researchDatabase.gammaSchemaAccess` schemas (default `imaging` and `access`) of
+`researchDatabase.gammaSchemaAccess` schemas (default `research` and `access`) of
 Scout Research Lake. Disabling the research database later leaves it, and its
 grants, in Superset; delete it in the Superset UI.
 
@@ -63,7 +63,7 @@ files/analytics/
     ├── Scout_Data_Lake/
     │   └── core/         # reports_latest, reports_dx, reports (raw scale)
     └── Scout_Research_Lake/
-        └── imaging/      # studies, series (schema imaging)
+        └── imaging/      # studies, series (schema research)
 ```
 
 A dataset sits under the directory named after its database, as in Superset's

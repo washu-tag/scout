@@ -6,7 +6,7 @@ default_endpoint: null
 offset: 0
 cache_timeout: null
 catalog: delta
-schema: imaging
+schema: research
 sql: null
 params: null
 template_params: null

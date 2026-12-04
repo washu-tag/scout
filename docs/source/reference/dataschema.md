@@ -360,11 +360,11 @@ names and columns are the same at every site. See
 |--------------------|-----------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------|
 | `patient_id_links` | `scout_patient_id`, `consistent`, `mpi`, `epic_mrn` | One row per report, from every facility: the columns of {ref}`reports_report_patient_mapping <mapping_ref>` without the report's identifier. |
 
-(imaging_tables_ref)=
-## Imaging Tables
+(research_tables_ref)=
+## Research Tables
 
 When a deployment copies its XNAT into the lake (see {ref}`XNAT lake loader <xnat_lake_ref>`), Trino has two more schemas:
-`imaging`, which describes the imaging data XNAT stores, and `access`, which holds who may read it. XNAT stays the
+`research`, which describes the data XNAT stores, and `access`, which holds who may read it. XNAT stays the
 record: these tables are a copy that follows it within a few minutes, and can be rebuilt from it at any time.
 
 ### What a row is
@@ -376,19 +376,19 @@ copy, and the DICOM UIDs are ordinary columns:
 
 | Table | Key | One row per |
 |---|---|---|
-| `imaging.studies` | `study_key` = `xnat:<session ID>` | XNAT image session |
-| `imaging.series` | `series_key` = `xnat:<session ID>/<scan ID>` | scan in a session |
-| `imaging.series_headers` | `series_key`, `header_source` | DICOM header read from a scan's files |
-| `imaging.subjects` | `subject_key` = `xnat:<subject ID>` | XNAT subject |
+| `research.studies` | `study_key` = `xnat:<session ID>` | XNAT image session |
+| `research.series` | `series_key` = `xnat:<session ID>/<scan ID>` | scan in a session |
+| `research.series_headers` | `series_key`, `header_source` | DICOM header read from a scan's files |
+| `research.subjects` | `subject_key` = `xnat:<subject ID>` | XNAT subject |
 
 Keys never change when a session is relabeled, moved to another project or shared; only columns do.
 
 To count DICOM studies, count distinct UIDs: `count(DISTINCT study_instance_uid)`. `count(*)` counts stored copies
 (XNAT sessions). The same holds for series and `series_instance_uid`.
 
-Imaging tables and report tables are separate pools of data. Reports are identified. An XNAT archive usually holds
-de-identified data, whose accession numbers, UIDs and dates may have been replaced when it was de-identified. So an
-imaging row's `accession_number` or `study_instance_uid` is not expected to match a report's, and there is no
+These tables and the report tables are separate pools of data. Reports are identified. An XNAT archive usually holds
+de-identified data, whose accession numbers, UIDs and dates may have been replaced when it was de-identified. So a
+`research` row's `accession_number` or `study_instance_uid` is not expected to match a report's, and there is no
 supported join between the two.
 
 ### Columns every table has
@@ -400,7 +400,7 @@ supported join between the two.
 | `content_hash` | Hash of the row's other columns, used to skip rewriting unchanged rows. |
 | `loaded_at` | When the row was last written. An unchanged row keeps its time. |
 
-### imaging.studies
+### research.studies
 
 | Column | Type | Description |
 |---|---|---|
@@ -412,13 +412,13 @@ supported join between the two.
 | `modalities` | array of string | Distinct modalities of the session's scans. |
 | `series_count`, `instance_count` | long | Scans in the session, and DICOM files XNAT counts in them. |
 | `manufacturer`, `manufacturer_model`, `field_strength` | string | Scanner fields XNAT recorded. |
-| `subject_key` | string | The subject's row in `imaging.subjects`. |
+| `subject_key` | string | The subject's row in `research.subjects`. |
 | `xnat_session_id`, `xnat_label`, `xnat_subject_id` | string | XNAT's accession ID, the session label in its owning project, and the subject's ID. |
 | `xnat_modality`, `xnat_session_type`, `xnat_visit_id`, `xnat_note`, `xnat_status` | string | XNAT's own fields for the session. |
 | `xnat_inserted`, `xnat_modified` | timestamp | When XNAT created and last changed the session. |
 | `resources` | array of struct | Session-level resources: `label`, `format`, `content`, `file_count`, `file_size`, `uri`. |
 
-### imaging.series
+### research.series
 
 | Column | Type | Description |
 |---|---|---|
@@ -430,11 +430,11 @@ supported join between the two.
 | `frames`, `instance_count`, `size_bytes` | integer, long, long | Frames XNAT recorded, and the count and size of the scan's files. |
 | `files_location` | string | Folder of the scan's DICOM files on XNAT's archive. |
 | `files_revision` | string | Changes when the scan's DICOM files change. |
-| `resources` | array of struct | The scan's resources, as in `imaging.studies`. |
+| `resources` | array of struct | The scan's resources, as in `research.studies`. |
 | `xnat_session_id`, `xnat_scan_id`, `xnat_scan_data_type`, `xnat_scan_type`, `xnat_quality`, `xnat_note`, `xnat_series_class` | string | XNAT's own fields for the scan. |
 | `xnat_modified` | timestamp | When XNAT last changed the scan. |
 
-### imaging.series_headers
+### research.series_headers
 
 One row per scan whose DICOM files could be found, read from one file of the series (the first by name).
 `parse_status` is `ok`, `no files`, `unreadable: <error>` or `invalid: <error>`; only `ok` rows have header values.
@@ -454,7 +454,7 @@ One row per scan whose DICOM files could be found, read from one file of the ser
 | `header_elements`, `invalid_elements` | long | Elements in the header, and how many could not be decoded. |
 | `header_json` | string | The whole header in the DICOM JSON model, without pixel data or other binary values over 1 KB. |
 
-### imaging.subjects
+### research.subjects
 
 | Column | Type | Description |
 |---|---|---|
@@ -465,7 +465,7 @@ One row per scan whose DICOM files could be found, read from one file of the ser
 
 ### Access tables
 
-Row filters on the `imaging` tables are checked against these (see [Data Authorization](../operate/data_authorization.md)).
+Row filters on the `research` tables are checked against these (see [Data Authorization](../operate/data_authorization.md)).
 Each user sees only their own rows of them.
 
 | Table | One row per | Columns |

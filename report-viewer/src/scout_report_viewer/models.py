@@ -106,7 +106,6 @@ EPIC_VIEW_TABLES: frozenset[str] = frozenset(
 )
 
 
-# Trino zones: report tables are clinical, the imaging archive is research.
 Zone = Literal["clinical", "research"]
 
 

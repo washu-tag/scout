@@ -34,7 +34,7 @@ schema_operations := ["ShowTables", "FilterSchemas"]
 test_a_connection_that_names_no_zone_reads_research_only if {
 	every zone in ["", "research"] {
 		every op in table_operations {
-			zone_allows(op, table_resource("imaging", "studies"), zone)
+			zone_allows(op, table_resource("research", "studies"), zone)
 			zone_allows(op, table_resource("access", "scopes"), zone)
 			not zone_allows(op, table_resource("default", "reports"), zone)
 		}
@@ -44,7 +44,7 @@ test_a_connection_that_names_no_zone_reads_research_only if {
 test_a_clinical_connection_reads_clinical_schemas_only if {
 	every op in table_operations {
 		zone_allows(op, table_resource("default", "reports"), "clinical")
-		not zone_allows(op, table_resource("imaging", "studies"), "clinical")
+		not zone_allows(op, table_resource("research", "studies"), "clinical")
 		not zone_allows(op, table_resource("access", "scopes"), "clinical")
 	}
 }
@@ -65,7 +65,7 @@ test_a_views_owner_reads_the_views_tables_in_any_zone if {
 }
 
 test_report_viewer_reads_commit_history_in_any_zone if {
-	every schema in ["default", "imaging"] {
+	every schema in ["default", "research"] {
 		trino.allow with input as json.patch(
 			unmarked("SelectFromColumns", table_resource(schema, "t$history")),
 			[{"op": "replace", "path": "/context/identity/user", "value": "service-account-report_viewer_svc"}],
@@ -75,7 +75,7 @@ test_report_viewer_reads_commit_history_in_any_zone if {
 }
 
 test_an_unknown_zone_reads_no_zone if {
-	every schema in ["default", "imaging", "access"] {
+	every schema in ["default", "research", "access"] {
 		not zone_allows("SelectFromColumns", table_resource(schema, "t"), "elsewhere")
 	}
 }
@@ -83,8 +83,8 @@ test_an_unknown_zone_reads_no_zone if {
 test_schemas_of_another_zone_are_left_out_of_listings if {
 	every op in schema_operations {
 		zone_allows(op, schema_resource("default"), "clinical")
-		not zone_allows(op, schema_resource("imaging"), "clinical")
-		zone_allows(op, schema_resource("imaging"), "")
+		not zone_allows(op, schema_resource("research"), "clinical")
+		zone_allows(op, schema_resource("research"), "")
 		not zone_allows(op, schema_resource("default"), "")
 	}
 }

@@ -171,9 +171,9 @@ Useful when the transformer adds new derivative tables sharing a naming conventi
 
 **Caveat for `trino_filtered_tables`:** the row filter emits `<column> IN (...)` based on `trino_attribute_filters`, so every table matched by the prefix must have those columns or queries error with `COLUMN_NOT_FOUND`. Tables that match the prefix but are also in `trino_hidden_tables` are automatically excluded from row-filter scoping (no filter is emitted for them) — that's the safety latch keeping `reports_report_patient_mapping` correct under a `reports_` prefix.
 
-## Imaging tables follow XNAT's permissions
+## Research tables follow XNAT's permissions
 
-The `imaging` tables that the {ref}`XNAT lake loader <xnat_lake_ref>` writes are not filtered by Keycloak
+The `research` tables that the {ref}`XNAT lake loader <xnat_lake_ref>` writes are not filtered by Keycloak
 attributes. Their rows are filtered by XNAT's own permissions, which the loader copies into the `access`
 tables on every run:
 
@@ -188,8 +188,7 @@ tables on every run:
 There is nothing to configure in the inventory: the rules ship with the policy
 (`helm/scout-opa/files/scopes.rego`), and any table added to either schema returns no rows until it has a
 rule. To change what someone can read, change it in XNAT; the lake follows on the loader's next run. The
-attribute filters above still decide which report rows a user sees, so a join between reports and imaging
-returns only rows the user may read on both sides.
+attribute filters above still decide which report rows a user sees.
 
 The metadata tables of these schemas (`studies$history` and the like) are hidden.
 

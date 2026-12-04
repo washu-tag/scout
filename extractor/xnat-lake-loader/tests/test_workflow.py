@@ -50,7 +50,7 @@ class Steps:
             "units": 2,
             "last": str(n + 1) if n + 1 < self.batches else None,
             "tables": [
-                {"table": "imaging/studies", "inserted": 2, "updated": 0, "deleted": 1}
+                {"table": "research/studies", "inserted": 2, "updated": 0, "deleted": 1}
             ],
         }
 
@@ -59,7 +59,7 @@ class Steps:
         self.calls.append(f"prune {plan.feed}")
         return {
             "feed": plan.feed,
-            "tables": [{"table": "imaging/studies", "deleted": 3}],
+            "tables": [{"table": "research/studies", "deleted": 3}],
         }
 
     @activity.defn
@@ -74,7 +74,7 @@ class Steps:
     @activity.defn
     def register(self, mode: str) -> list[str]:
         self.calls.append(f"register {mode}")
-        return ["imaging/studies"]
+        return ["research/studies"]
 
     @activity.defn
     def finish(self, done: FinishInput) -> None:
@@ -137,7 +137,7 @@ async def test_incremental_runs_snapshots_then_each_feed_in_batches_and_commits_
     assert result["status"] == "completed"
     assert result["xnat/sessions"] == {
         "units": 6,
-        "tables": {"imaging/studies": {"inserted": 6, "deleted": 3}},
+        "tables": {"research/studies": {"inserted": 6, "deleted": 3}},
     }
     assert steps.finished.stats["xnat/sessions"]["units"] == 6
 
@@ -158,7 +158,7 @@ async def test_reconcile_prunes_each_feed_before_committing_and_then_maintains(e
         "register reconcile",
         "finish completed",
     ]
-    assert result["xnat/sessions"]["tables"]["imaging/studies"] == {
+    assert result["xnat/sessions"]["tables"]["research/studies"] == {
         "inserted": 2,
         "deleted": 4,
     }

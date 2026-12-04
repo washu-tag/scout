@@ -48,7 +48,7 @@ researchDatabase:
   # Schemas of this database to grant the Gamma role, as gammaSchemaAccess
   # does for Scout Data Lake. Empty disables the grant.
   gammaSchemaAccess:
-    - imaging
+    - research
     - access
 
 # Built-in dashboard bundles to install. Each name corresponds to a

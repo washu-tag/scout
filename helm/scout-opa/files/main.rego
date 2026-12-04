@@ -292,7 +292,7 @@ allow if {
 # both. What a user may read at all is decided by the other rules.
 
 # Schemas not listed are clinical.
-schema_zones := {"imaging": "research", "access": "research"}
+schema_zones := {"research": "research", "access": "research"}
 
 session_zone := zone if {
 	zone := input.context.identity.extraCredentials.zone

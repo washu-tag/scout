@@ -55,19 +55,19 @@ def test_first_sync_copies_everything(xnat_db):
         return xnat_db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
 
     expected = {
-        "imaging.subjects": in_xnat("xnat_subjectdata"),
-        "imaging.studies": in_xnat("xnat_imagesessiondata"),
-        "imaging.series": in_xnat("xnat_imagescandata"),
-        "imaging.series_headers": in_xnat("xnat_resource WHERE format = 'DICOM'"),
+        "research.subjects": in_xnat("xnat_subjectdata"),
+        "research.studies": in_xnat("xnat_imagesessiondata"),
+        "research.series": in_xnat("xnat_imagescandata"),
+        "research.series_headers": in_xnat("xnat_resource WHERE format = 'DICOM'"),
         "access.scopes": in_xnat("xnat_projectdata"),
         "access.scope_items": in_xnat("xnat_experimentdata_share")
         + in_xnat("xnat_projectparticipant"),
     }
     assert expected == {
-        "imaging.subjects": 10,
-        "imaging.studies": 21,
-        "imaging.series": 51,
-        "imaging.series_headers": 50,
+        "research.subjects": 10,
+        "research.studies": 21,
+        "research.series": 51,
+        "research.series_headers": 50,
         "access.scopes": 6,
         "access.scope_items": 7,
     }
@@ -75,13 +75,13 @@ def test_first_sync_copies_everything(xnat_db):
     sync("incremental")
 
     assert {table: count(table) for table in expected} == expected
-    assert count("imaging.series_headers", "parse_status <> 'ok'") == 0
+    assert count("research.series_headers", "parse_status <> 'ok'") == 0
     no_uid = lake(
-        "SELECT xnat_label FROM imaging.studies WHERE study_instance_uid IS NULL"
+        "SELECT xnat_label FROM research.studies WHERE study_instance_uid IS NULL"
     )
     assert no_uid == [["S05_NOUID"]]
     same_uid = lake(
-        f"""SELECT xnat_label FROM imaging.studies
+        f"""SELECT xnat_label FROM research.studies
             WHERE study_instance_uid = '{fixture.uid("S06_CT")}' ORDER BY 1"""
     )
     assert same_uid == [["S06_CT"], ["S08_CT"]]
@@ -91,7 +91,7 @@ def test_first_sync_copies_everything(xnat_db):
 def keys():
     """One change of each kind in XNAT, then an incremental run. Returns each session's lake key by the
     label it had before the changes."""
-    keys = dict(lake("SELECT xnat_label, study_key FROM imaging.studies"))
+    keys = dict(lake("SELECT xnat_label, study_key FROM research.studies"))
     priva, privb = "/data/projects/PRIVA/subjects", "/data/projects/PRIVB/subjects"
 
     s07_mr = priva + "/S07/experiments/S07_MR"
@@ -133,17 +133,17 @@ def keys():
 
 def test_scan_edited(keys):
     quality = lake(
-        f"SELECT xnat_quality FROM imaging.series WHERE series_key = '{keys['S07_MR']}/1'"
+        f"SELECT xnat_quality FROM research.series WHERE series_key = '{keys['S07_MR']}/1'"
     )
     assert quality == [["unusable"]]
 
 
 def test_scan_added(keys):
-    assert count("imaging.series", f"series_key = '{keys['S07_MR']}/9'") == 1
+    assert count("research.series", f"series_key = '{keys['S07_MR']}/9'") == 1
 
 
 def test_scan_deleted(keys):
-    for table in ("imaging.series", "imaging.series_headers"):
+    for table in ("research.series", "research.series_headers"):
         assert count(table, f"series_key = '{keys['S07_MR']}/2'") == 0
 
 
@@ -159,7 +159,7 @@ def test_session_unshared(keys):
 
 def test_session_relabeled(keys):
     label = lake(
-        f"SELECT xnat_label FROM imaging.studies WHERE study_key = '{keys['S05_CT']}'"
+        f"SELECT xnat_label FROM research.studies WHERE study_key = '{keys['S05_CT']}'"
     )
     assert label == [["S05_CT_RELABELED"]]
     assert_headers_point_into(
@@ -168,14 +168,14 @@ def test_session_relabeled(keys):
 
 
 def test_session_deleted(keys):
-    for table in ("imaging.studies", "imaging.series", "imaging.series_headers"):
+    for table in ("research.studies", "research.series", "research.series_headers"):
         assert count(table, f"study_key = '{keys['S08_MR']}'") == 0
 
 
 def test_subject_and_session_created():
     created = lake(
-        """SELECT count(*) FROM imaging.studies s
-           JOIN imaging.series r USING (study_key) JOIN imaging.subjects j USING (subject_key)
+        """SELECT count(*) FROM research.studies s
+           JOIN research.series r USING (study_key) JOIN research.subjects j USING (subject_key)
            WHERE s.xnat_label = 'NEW_SESS' AND j.xnat_label = 'NEW_SUBJ' AND s.access_scope = 'PRIVC'"""
     )
     assert created == [[1]]
@@ -198,7 +198,7 @@ def test_project_made_public():
 
 
 def test_session_moved_to_another_project(keys):
-    for table in ("imaging.studies", "imaging.series", "imaging.series_headers"):
+    for table in ("research.studies", "research.series", "research.series_headers"):
         scopes = lake(
             f"SELECT DISTINCT access_scope FROM {table} WHERE study_key = '{keys['S09_MR']}'"
         )
@@ -209,7 +209,7 @@ def test_session_moved_to_another_project(keys):
 def test_file_added_to_a_scan(keys):
     series = lake(
         f"""SELECT r.instance_count, h.files_revision = r.files_revision
-            FROM imaging.series r JOIN imaging.series_headers h USING (series_key)
+            FROM research.series r JOIN research.series_headers h USING (series_key)
             WHERE series_key = '{keys['S01_MR']}/1'"""
     )
     assert series == [[3, True]]
@@ -218,7 +218,7 @@ def test_file_added_to_a_scan(keys):
 def assert_headers_point_into(study_key: str, folder: str):
     """Every header row of the session names a file that exists in the folder XNAT now keeps it in."""
     files = lake(
-        f"SELECT source_file FROM imaging.series_headers WHERE study_key = '{study_key}'"
+        f"SELECT source_file FROM research.series_headers WHERE study_key = '{study_key}'"
     )
     assert files
     for [file] in files:
@@ -244,9 +244,9 @@ def test_user_reads_what_xnat_lets_them_read(user, xnat_db):
     def first_column(rows):
         return {row[0] for row in rows}
 
-    studies = as_user(user, "SELECT study_key FROM imaging.studies")
+    studies = as_user(user, "SELECT study_key FROM research.studies")
     assert first_column(studies) == sessions
-    for table in ("imaging.series", "imaging.series_headers"):
+    for table in ("research.series", "research.series_headers"):
         everyone = lake(f"SELECT DISTINCT study_key FROM {table}")
         mine = as_user(user, f"SELECT DISTINCT study_key FROM {table}")
         assert first_column(mine) == first_column(everyone) & sessions
@@ -265,7 +265,7 @@ def test_user_reads_what_xnat_lets_them_read(user, xnat_db):
         r.raise_for_status()
         return {row["ID"] for row in r.json()["ResultSet"]["Result"]}
 
-    subjects = as_user(user, "SELECT subject_key FROM imaging.subjects")
+    subjects = as_user(user, "SELECT subject_key FROM research.subjects")
     assert first_column(subjects) == {"xnat:" + i for i in listed("/data/subjects")}
     projects = as_user(user, "SELECT scope_id FROM access.scopes")
     assert first_column(projects) == listed("/data/projects")
@@ -273,14 +273,14 @@ def test_user_reads_what_xnat_lets_them_read(user, xnat_db):
 
 def test_user_scout_does_not_know_is_refused():
     with pytest.raises(trino.exceptions.TrinoUserError) as refused:
-        as_user("stranger", "SELECT count(*) FROM imaging.studies")
+        as_user("stranger", "SELECT count(*) FROM research.studies")
     assert refused.value.error_name == "PERMISSION_DENIED"
 
 
 @pytest.mark.parametrize("table", ["studies$history", "studies$partitions"])
 def test_metadata_tables_are_closed_to_users(table):
     with pytest.raises(trino.exceptions.TrinoUserError) as refused:
-        as_user("owner", f'SELECT count(*) FROM imaging."{table}"')
+        as_user("owner", f'SELECT count(*) FROM research."{table}"')
     assert refused.value.error_name == "PERMISSION_DENIED"
 
 
@@ -298,7 +298,7 @@ def clinical_table():
 
 
 def test_a_connection_reads_one_zone(clinical_table):
-    studies = "SELECT count(*) FROM imaging.studies"
+    studies = "SELECT count(*) FROM research.studies"
     notes = f"SELECT count(*) FROM {clinical_table}"
     assert as_user("owner", notes, zone="clinical") == [[1]]
     assert denied("owner", studies, zone="clinical")
@@ -311,7 +311,7 @@ def test_a_connection_reads_one_zone(clinical_table):
 
 @pytest.mark.parametrize("zone", [None, "clinical"])
 def test_no_query_reads_two_zones(clinical_table, zone):
-    both = f"SELECT count(*) FROM imaging.studies, {clinical_table}"
+    both = f"SELECT count(*) FROM research.studies, {clinical_table}"
     assert denied("owner", both, zone)
 
 
@@ -319,10 +319,10 @@ def test_a_connection_lists_its_own_zone(clinical_table):
     def schemas(zone):
         return {row[0] for row in as_user("owner", "SHOW SCHEMAS FROM delta", zone)}
 
-    assert {"imaging", "access"} <= schemas(None)
+    assert {"research", "access"} <= schemas(None)
     assert "clinic" not in schemas(None)
     assert "clinic" in schemas("clinical")
-    assert not {"imaging", "access"} & schemas("clinical")
+    assert not {"research", "access"} & schemas("clinical")
 
 
 def test_reconcile_removes_a_session_deleted_in_xnat(keys):
@@ -331,12 +331,12 @@ def test_reconcile_removes_a_session_deleted_in_xnat(keys):
 
     written = rows_written(sync("reconcile"))
 
-    assert count("imaging.studies", f"study_key = '{keys['S10_CT']}'") == 0
+    assert count("research.studies", f"study_key = '{keys['S10_CT']}'") == 0
     # Only the deleted session's rows: anything else is a change the incremental run missed.
     assert written == {
-        "imaging/studies": 1,
-        "imaging/series": 2,
-        "imaging/series_headers": 2,
+        "research/studies": 1,
+        "research/series": 2,
+        "research/series_headers": 2,
     }
 
 
@@ -357,7 +357,7 @@ def test_a_change_loads_while_the_write_capable_trino_is_down(keys):
     sync("incremental", trino_up=False)
 
     quality = lake(
-        f"SELECT xnat_quality FROM imaging.series WHERE series_key = '{keys['S07_MR']}/1'"
+        f"SELECT xnat_quality FROM research.series WHERE series_key = '{keys['S07_MR']}/1'"
     )
     assert quality == [["questionable"]]
 
