@@ -81,6 +81,11 @@
       the inventory file, after following symlinks.
     quiet: true
 
+- name: Read the site-wide anonymization switch
+  when: xnat_site_anon_enabled not in [none, '']
+  ansible.builtin.set_fact:
+    _xnat_site_anon_enabled: '{{ xnat_site_anon_enabled | bool }}'
+
 - name: Create namespace
   ansible.builtin.include_role:
     name: scout_common
@@ -310,7 +315,7 @@
 
 - name: Configure the site-wide anonymization script
   ansible.builtin.include_tasks: configure_site_anon.yaml
-  when: _xnat_site_anon_script_path is defined or xnat_site_anon_enabled is not none
+  when: _xnat_site_anon_script_path is defined or _xnat_site_anon_enabled is defined
 
 - name: Configure the DICOM SCP receivers
   ansible.builtin.include_tasks: configure_dicom_scp.yaml
