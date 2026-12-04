@@ -616,6 +616,7 @@ jupyter_claude_available_models:
 # Optional Codex requirements, mounted at /etc/codex/requirements.toml, which users
 # cannot override. Pin the gateway provider here rather than in a starter config.toml,
 # so a changed URL reaches every user. Users' keys are exported into env_key's variable.
+# Scout adds its own additional_developer_instructions, so leave that key out.
 jupyter_codex_requirements: |
   model_provider = "gateway"
 

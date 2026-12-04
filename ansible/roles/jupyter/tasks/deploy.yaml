@@ -242,6 +242,13 @@
          | rejectattr('key', 'in', ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'])
          | items2dict }}
 
+- name: Publish Scout knowledge
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: scout_knowledge
+  vars:
+    scout_knowledge_namespace: '{{ jupyter_namespace }}'
+
 - name: Build starter files for user home directories
   ansible.builtin.set_fact:
     _jupyter_starter_data: >-
@@ -296,7 +303,10 @@
         extensions.json: '[]'
     - name: scout-codex-requirements
       data:
-        requirements.toml: '{{ jupyter_codex_requirements }}'
+        requirements.toml: |
+          additional_developer_instructions = {{ scout_knowledge_notebook_instructions | to_json(ensure_ascii=False) }}
+
+          {{ jupyter_codex_requirements }}
     - name: scout-vscode-chat-models
       data:
         chat-models.json: '{{ jupyter_vscode_chat_models | to_nice_json }}'

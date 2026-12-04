@@ -60,7 +60,7 @@ jupyter_claude_available_models: []
 
 # Codex admin requirements, mounted at /etc/codex/requirements.toml, which users cannot
 # override. Use it to pin model_provider and model_providers to the site's gateway.
-# Empty ships no file.
+# Don't set additional_developer_instructions; the role sets it from scout_knowledge_dir.
 jupyter_codex_requirements: ''
 
 # VS Code chat model providers, in chatLanguageModels.json's format, with

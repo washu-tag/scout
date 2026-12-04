@@ -229,47 +229,28 @@ class Tools:
         __metadata__: Optional[dict] = None,
         __message_id__: Optional[str] = None,
     ) -> str:
-        """Chart the result of a query and show it to the user. Use whenever
-        the user asks for a chart, plot, graph, distribution, trend,
-        histogram, or breakdown.
+        """Chart a query's result for the user, one chart per call. Load the
+        `scout-charting` skill for spec guidance first.
 
-        One chart per call. Several calls in one turn all render, and a
-        chart can share a turn with a `scout_find_reports` viewer - prefer
-        two focused charts over one crowded spec.
-
-        Write the SQL and the Vega-Lite spec together in this one call, and
-        **omit `data`** - the service runs the query and renders the chart
-        itself, so neither the spec nor the rows come back to you.
-
-        Always aggregate in the SQL so the query returns one row per mark -
-        `GROUP BY`, bucketing ages or dates yourself. Reference columns by
-        the names your SQL projects, e.g. `{"mark": "bar", "encoding":
-        {"x": {"field": "age_bracket", "type": "ordinal"},
-         "y": {"field": "patients", "type": "quantitative"}}}`.
-
-        To chart a CSV cohort the user uploaded, pass `file_id` and include
-        `{{cohort}}` exactly once in the SQL - the backend substitutes the ID
-        predicate and stores the list with the chart, so it keeps working on
-        later views. Never write the ID list out yourself.
+        Pass the SQL and the Vega-Lite spec together and omit `data`: the
+        service runs the query and renders the chart, so neither the spec nor
+        the rows come back to you. Aggregate in the SQL to one row per mark.
+        Up to 4 charts per turn stay visible; past that the oldest drops.
 
         :param sql: Trino SQL for the chart's rows, already aggregated. In
             file mode, include `{{cohort}}` exactly once.
         :param vega_lite_spec: Vega-Lite spec as a JSON string, with no
             `data` key.
-        :param sql_explanation: One- to three-sentence plain-language
-            description of what the chart shows, covering both the rows the
-            SQL selects and what the chart does with them. Surfaced behind
-            the viewer's "Explain Search" button so the user can sanity-check
-            the chart without reading raw SQL.
-        :param file_id: Optional. OWUI file id for a cohort CSV
-            (typically `__files__[0].id`).
-        :param id_column: Optional (file mode only). One of
-            `primary_report_identifier`, `accession_number`, `epic_mrn`,
-            `patient_mpi`. When omitted, the user's earlier choice for the
-            file in this chat is reused, or the column is inferred from the
+        :param sql_explanation: One to three plain sentences on the rows the
+            SQL selects and what the chart does with them, shown to the user.
+        :param file_id: Optional. OWUI file id of an uploaded ID CSV
+            (`__files__[0].id`).
+        :param id_column: Optional, file mode only: `primary_report_identifier`,
+            `accession_number`, `epic_mrn` or `patient_mpi`. When omitted, the
+            earlier choice for the file is reused, or it's inferred from the
             CSV header.
-        :param id_header: Optional (file mode only). The CSV column name
-            holding the IDs.
+        :param id_header: Optional, file mode only. The CSV column holding the
+            IDs.
         :return: A one-line confirmation plus the chart's internal handle
             (keep it in mind for a later `scout_get_chart_data` call). The
             chart is rendered for the user above your message, next to
@@ -418,17 +399,9 @@ class Tools:
         __request__: Any = None,
         __user__: Optional[dict] = None,
     ) -> Any:
-        """Fetch the SQL, explanation, and rows behind a chart the user
-        is already looking at, so you can analyze it in prose.
-
-        Use whenever the user wants your read on a chart shown earlier
-        in this conversation, whether or not they name it: patterns,
-        outliers, follow-ups. If they name a chart's internal handle,
-        use it; otherwise use the handle from the most recent
-        `scout_chart_sql` call in this conversation. Unlike
-        `scout_chart_sql`, which never returns its rows so a chart
-        doesn't bloat every turn's context, this tool deliberately
-        pulls them in for exactly this ask.
+        """Fetch the SQL, explanation and rows behind a chart already in this
+        conversation, to analyse it. Use the handle the user names, or your
+        most recent chart's.
 
         :param chart_id: The chart's internal handle: the one the
             user named, or your most recent chart's if they didn't.

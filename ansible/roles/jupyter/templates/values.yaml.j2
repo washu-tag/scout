@@ -259,6 +259,9 @@ singleuser:
               chown -h $NB_USER:$NB_GID /home/$NB_USER/Scout
             fi
 
+            # VS Code chat only reads skill and instruction folders under home.
+            ln -sfn /opt/scout/vscode /home/$NB_USER/.scout-vscode
+
             starter=/opt/scout/user-starter
             if [ -f $starter/manifest ]; then
               while read -r key rel; do
@@ -395,16 +398,49 @@ singleuser:
           defaultMode: 0644
       claude-code-managed:
         name: claude-code-managed
-        configMap:
-          name: claude-code-managed
+        projected:
           defaultMode: 0644
-{% if jupyter_codex_requirements %}
+          sources:
+            - configMap:
+                name: claude-code-managed
+            - configMap:
+                name: scout-knowledge
+                items:
+                  - key: AGENTS.md
+                    path: CLAUDE.md
+{% for f in scout_knowledge_notebook_skill_files %}
+                  - key: {{ f.key }}
+                    path: .claude/skills/{{ f.path }}
+{% endfor %}
+{% if scout_knowledge_notebook_skill_files %}
+      codex-skills:
+        name: codex-skills
+        configMap:
+          name: scout-knowledge
+          defaultMode: 0644
+          items:
+{% for f in scout_knowledge_notebook_skill_files %}
+            - key: {{ f.key }}
+              path: {{ f.path }}
+{% endfor %}
+{% endif %}
       codex-requirements:
         name: codex-requirements
         configMap:
           name: scout-codex-requirements
           defaultMode: 0644
-{% endif %}
+      vscode-knowledge:
+        name: vscode-knowledge
+        configMap:
+          name: scout-knowledge
+          defaultMode: 0644
+          items:
+            - key: scout.instructions.md
+              path: instructions/scout.instructions.md
+{% for f in scout_knowledge_notebook_skill_files %}
+            - key: {{ f.key }}
+              path: skills/{{ f.path }}
+{% endfor %}
       user-starter:
         name: user-starter
         configMap:
@@ -473,13 +509,21 @@ singleuser:
         name: claude-code-managed
         mountPath: /etc/claude-code
         readOnly: true
-{% if jupyter_codex_requirements %}
+{% if scout_knowledge_notebook_skill_files %}
+      codex-skills:
+        name: codex-skills
+        mountPath: /etc/codex/skills
+        readOnly: true
+{% endif %}
       codex-requirements:
         name: codex-requirements
         mountPath: /etc/codex/requirements.toml
         subPath: requirements.toml
         readOnly: true
-{% endif %}
+      vscode-knowledge:
+        name: vscode-knowledge
+        mountPath: /opt/scout/vscode
+        readOnly: true
       user-starter:
         name: user-starter
         mountPath: /opt/scout/user-starter

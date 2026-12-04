@@ -245,6 +245,7 @@ the ADR itself before changing anything it covers.
 - **0043** in-app notifications — the launchpad stores notices that registered apps send with a send-only Keycloak service account and streams their counts to the rail's bell over SSE. Read before making a service send notifications or changing the bell, the launchpad's database, or its stream
 - **0045** internal CA trust — trust-manager publishes the internal CA's certificate to every namespace, and clients trust Scout's in-cluster TLS only from that copy, never from a service's TLS Secret. Read before connecting a service or Pluggable App to Trino, adding a service with internal TLS, or changing the internal CA
 - **0046** Trino for Pluggable Apps — labelled app pods reach Trino from any namespace and query as their signed-in user or as an `AppPrincipal` limited to the app views it names, and every service account keeps its `service-account-` prefix as its Trino identity. Read before changing Trino's NetworkPolicy or user mapping, letting an app or service account read data, or adding an app view
+- **0047** Scout knowledge — chat and notebook agents load one markdown directory of core rules plus task skills, and a site adds or replaces files. Read before changing the chat system prompt, adding a skill, or changing how notebook agents get Scout context
 
 For 0030/0031 start with `docs/internal/adr/0030-0031-tldr.md`; the phased migration plan
 is `docs/internal/gitops-implementation-plan.md`.
@@ -268,10 +269,8 @@ code, trim or streamline the existing comments in the area you touch.
 ## Common Modification Patterns
 
 - **Add an HL7 field** — parser in `extractor/hl7-transformer/`, then
-  `docs/source/dataschema.md`, then the "Tables & Columns Reference" in
-  `helm/open-webui-bootstrap/files/payloads/scout-system-prompt.md` (schema docs are
-  inlined into that prompt because native function-calling bypasses OWUI's RAG
-  injection, so a new field is invisible to chat until it is added there).
+  `docs/source/dataschema.md`, then the columns table in `scout-knowledge/core.md`
+  (chat and notebook agents only know the columns listed there, ADR 0047).
 - **Change the ingest workflow** — Java in `extractor/hl7log-extractor/`, then
   `make install-extractor`.
 - **Adjust resources (heap, CPU, memory, storage)** — override in `inventory.yaml`.
