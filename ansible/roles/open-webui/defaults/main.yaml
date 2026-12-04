@@ -158,9 +158,7 @@ open_webui_csp_enabled: true
 #
 # RAG_TEMPLATE is intentionally NOT pushed: Scout Explorer models run with
 # function_calling: native, which bypasses OWUI's RAG auto-injection path.
-# The schema/charting instructions that RAG would otherwise carry are inlined
-# into the system prompt (helm/open-webui-bootstrap/files/payloads/scout-system-prompt.md)
-# instead.
+# Schema and query rules come from scout_knowledge_dir instead.
 #
 # Genuinely seed-only (we set once at first launch and don't expect to change):
 #   - ENABLE_EVALUATION_ARENA_MODELS, ENABLE_SIGNUP, ENABLE_LOGIN_FORM,
@@ -178,6 +176,9 @@ open_webui_enable_arena_models: false
 # OWUI's own release notes, both off by default (see README).
 open_webui_show_release_notes: false
 open_webui_enable_version_update_check: false
+
+# True lets admins edit every user's workspace items, including Scout's skills.
+open_webui_bypass_admin_access_control: false
 
 # Model preselected in the picker for new chats.
 open_webui_default_model_id: '{{ ollama_default_model }}'
@@ -286,7 +287,7 @@ open_webui_tool_functions:
 # A scout_models entry with NO `ui:` block is left as a plain Ollama model
 # (still selectable but without Scout Explorer system prompt / tools / display
 # name / advanced params).
-open_webui_scout_system_prompt_file: scout-system-prompt.md
+open_webui_scout_system_prompt_file: owui-system-prompt.md
 open_webui_scout_tool_ids:
   - scout_report_viewer_tool
 open_webui_scout_default_reasoning_effort: high
@@ -376,8 +377,8 @@ open_webui_scout_default_capabilities:
 # All categories default true upstream. Disable the ones that need outbound
 # internet (won't work air-gapped) and the ones that would inject empty/risky
 # tools given Scout's setup: knowledge (no knowledge collections attached —
-# schema docs are inlined into the system prompt), code_interpreter (already
-# capability-blocked; defensive redundant gate).
+# schema docs are in the system prompt), code_interpreter (already
+# capability-blocked; defensive redundant gate), tools (create_tool).
 # Leave the rest at default — `time` and `tasks` are useful; `chats` and
 # `memory` are gated further by env/permission and have local-only effect;
 # `notes`/`channels`/`automations`/`calendar` are gated by ENABLE_X envs
@@ -388,4 +389,4 @@ open_webui_scout_default_builtin_tools:
   code_interpreter: false # arbitrary code execution; already blocked via capabilities, kept here for defense in depth
   knowledge: false # no knowledge collections attached; would inject empty discovery tools
   tools: false # OWUI 0.13+: create_tool writes Python tools that run in the OWUI server
-  skills: false # OWUI 0.12+: create_skill and skill-file edits
+  skills: true # create_skill still needs admin or the workspace.skills permission

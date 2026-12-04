@@ -23,6 +23,7 @@ server:
     http-server.authentication.jwt.required-audience={{ trino_keycloak_required_audience }}
     http-server.authentication.jwt.principal-field=preferred_username
     http-server.https.keystore.key=${ENV:KEYSTORE_PASSWORD}
+    query.max-length={{ trino_query_max_length }}
 
 # Service exposes both ports per the chart's design:
 #   - 8080/http: worker→coordinator internal-communication (shared-secret-

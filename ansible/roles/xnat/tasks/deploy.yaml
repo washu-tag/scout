@@ -64,6 +64,28 @@
       volume, and init-container names. Offending values: {{ _bad_names }}
     quiet: true
 
+- name: Locate the site-wide anonymization script
+  when: xnat_site_anon_script_file | default('', true) | length > 0
+  ansible.builtin.set_fact:
+    _xnat_site_anon_script_path: >-
+      {{ [inventory_file | realpath | dirname, xnat_site_anon_script_file | expanduser] | path_join | realpath }}
+
+- name: Validate the site-wide anonymization script
+  when: _xnat_site_anon_script_path is defined
+  ansible.builtin.assert:
+    that:
+      - _xnat_site_anon_script_path is file
+    fail_msg: >-
+      xnat_site_anon_script_file resolves to {{ _xnat_site_anon_script_path }},
+      which is not a file. A relative path starts from the directory that holds
+      the inventory file, after following symlinks.
+    quiet: true
+
+- name: Read the site-wide anonymization switch
+  when: xnat_site_anon_enabled not in [none, '']
+  ansible.builtin.set_fact:
+    _xnat_site_anon_enabled: '{{ xnat_site_anon_enabled | bool }}'
+
 - name: Create namespace
   ansible.builtin.include_role:
     name: scout_common
@@ -290,6 +312,10 @@
 - name: Configure the container-service Kubernetes backend
   ansible.builtin.include_tasks: configure_cs.yaml
   when: xnat_container_service | bool
+
+- name: Configure the site-wide anonymization script
+  ansible.builtin.include_tasks: configure_site_anon.yaml
+  when: _xnat_site_anon_script_path is defined or _xnat_site_anon_enabled is defined
 
 - name: Configure the DICOM SCP receivers
   ansible.builtin.include_tasks: configure_dicom_scp.yaml

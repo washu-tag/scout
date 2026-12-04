@@ -665,6 +665,15 @@ each user's `chatLanguageModels.json` whenever VS Code starts, so model and URL 
 reach existing users. Keep per-user values, such as key placeholders, in
 `jupyter_user_starter_files`.
 
+Claude Code, Codex and VS Code chat also get Scout's knowledge from
+`scout_knowledge_dir` (ADR 0047): `notebook/notebook.md` and `core.md` as Claude Code's
+managed `CLAUDE.md`, as Codex's `additional_developer_instructions`, which the role puts
+ahead of `jupyter_codex_requirements` in `requirements.toml`, and as a VS Code
+instructions file. The skills in `skills/` and `notebook/skills/` go under
+`/etc/claude-code/.claude/skills`, `/etc/codex/skills` and `/opt/scout/vscode/skills`,
+and VS Code chat reads `/opt/scout/vscode` through a `~/.scout-vscode` link, since it
+only accepts folders under home.
+
 On air-gapped clusters, add the gateway domain to `squid_extra_allowed_domains` and
 make sure `jupyter_egress_allow_cidr` covers the staging node. Notebook pods reach it
 through Squid.

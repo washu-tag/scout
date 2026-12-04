@@ -22,14 +22,16 @@ Phases:
 7. Python tools. Idempotent GET-create-or-update against /api/v1/tools;
    `content_file` inlined as source, public-read grant so users can attach.
 8. Prune tools not in the seeded set.
-9. Custom models. Idempotent GET-create-or-update one per scout_models[].ui
+9. Skills from the Scout knowledge ConfigMap, public-read and active, then
+   prune skills the bootstrap user owns that are no longer in it.
+10. Custom models. Idempotent GET-create-or-update one per scout_models[].ui
    and openai_connections[].models[].ui entry, plus hide overrides on the raw
    models.
-10. OpenAI-compatible connections. Replaces OWUI's connection list when any
+11. OpenAI-compatible connections. Replaces OWUI's connection list when any
    are configured, minting OAuth2 client-credentials keys where set. Last, so
    a failed token request does not skip the steps above.
 
-With --refresh-connections, runs only step 10 (the token-refresh CronJob).
+With --refresh-connections, runs only step 11 (the token-refresh CronJob).
 
 Inputs (from env, set by the Job spec):
   OWUI_BASE_URL          — e.g., http://open-webui:80
@@ -53,6 +55,12 @@ Inputs (from /app/config/, mounted from a ConfigMap the chart renders):
                            contents are inlined as `params.system`.
   openai_connections.json — list of connections; secrets are named by env var
                            (headersFromEnv, apiKeyEnv, oauth2.client*Env).
+
+Inputs (from /app/knowledge/, the optional Scout knowledge ConfigMap):
+  owui-system-prompt.md  — a params.system_file not found in /app/config/
+  skills__<skill>__<path> — one key per shared skill file, / written as __;
+  owui-skills__…          Open WebUI-only skills, same shape (notebook-skills__
+                           keys are skipped)
 """
 
 import json
@@ -64,6 +72,8 @@ import urllib.parse
 import urllib.request
 
 CONFIG_DIR = "/app/config"
+KNOWLEDGE_DIR = "/app/knowledge"
+SKILL_PREFIXES = ("skills__", "owui-skills__")
 HTTP_TIMEOUT = 30
 SIGNIN_RETRIES = 20
 SIGNIN_RETRY_DELAY_SEC = 3
@@ -122,16 +132,19 @@ def load_config(filename):
 
 
 def load_text(filename):
-    """Read /app/config/<filename> as raw text.
+    """Read <filename> from /app/config/, else /app/knowledge/, as raw text.
 
     Used to resolve filter `content_file` and model `params.system_file`
     references in the JSON payloads — bootstrap.py inlines these as `content`
     / `params.system` before POSTing to OWUI. Missing file is fatal: the
     payload references it explicitly, so silent skip would mask a bug.
     """
-    path = os.path.join(CONFIG_DIR, filename)
-    with open(path, encoding="utf-8") as f:
-        return f.read()
+    for directory in (CONFIG_DIR, KNOWLEDGE_DIR):
+        path = os.path.join(directory, filename)
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+    raise FileNotFoundError(f"{filename} not in {CONFIG_DIR} or {KNOWLEDGE_DIR}")
 
 
 def migrate_password():
@@ -411,6 +424,76 @@ def push_tools(token):
         )
 
 
+def load_skills():
+    """Group the knowledge ConfigMap's shared and Open WebUI skill keys by skill."""
+    skills = {}
+    if not os.path.isdir(KNOWLEDGE_DIR):
+        return skills
+    for key in sorted(os.listdir(KNOWLEDGE_DIR)):
+        if not key.startswith(SKILL_PREFIXES):
+            continue
+        skill_id, _, path = key.split("__", 1)[1].partition("__")
+        with open(os.path.join(KNOWLEDGE_DIR, key), encoding="utf-8") as f:
+            skills.setdefault(skill_id, {})[path.replace("__", "/")] = f.read()
+    return skills
+
+
+def skill_frontmatter(text):
+    meta = {}
+    if text.startswith("---\n"):
+        for line in text[4:].split("\n---", 1)[0].splitlines():
+            key, sep, value = line.partition(":")
+            if sep:
+                meta[key.strip()] = value.strip()
+    return meta
+
+
+def push_skills(token):
+    """Upsert each skill, public-read and active, then prune removed skills the
+    bootstrap user owns."""
+    public_read = [
+        {"principal_type": "user", "principal_id": "*", "permission": "read"}
+    ]
+    skills = load_skills()
+    if not skills:
+        print("  no skills in the knowledge ConfigMap")
+    for skill_id, files in skills.items():
+        meta = skill_frontmatter(files.get("SKILL.md", ""))
+        payload = {
+            "id": skill_id,
+            "name": meta.get("name", skill_id),
+            "description": meta.get("description", ""),
+            "files": [{"path": p, "content": c} for p, c in sorted(files.items())],
+            "is_active": True,
+        }
+        skill_id_q = urllib.parse.quote(skill_id, safe="")
+        code, body = http("GET", f"/api/v1/skills/id/{skill_id_q}", token=token)
+        if code == 200:
+            payload["expected_version_id"] = json.loads(body).get("version_id")
+            http_or_raise(
+                "POST", f"/api/v1/skills/id/{skill_id_q}/update", payload, token
+            )
+            print(f"  {skill_id}: updated")
+        else:
+            http_or_raise("POST", "/api/v1/skills/create", payload, token)
+            print(f"  {skill_id}: created")
+        http_or_raise(
+            "POST",
+            f"/api/v1/skills/id/{skill_id_q}/access/update",
+            {"access_grants": public_read},
+            token,
+        )
+
+    owner = json.loads(http_or_raise("GET", "/api/v1/auths/", token=token))["id"]
+    for skill in json.loads(http_or_raise("GET", "/api/v1/skills/", token=token)):
+        if skill.get("user_id") == owner and skill["id"] not in skills:
+            skill_id_q = urllib.parse.quote(skill["id"], safe="")
+            http_or_raise(
+                "DELETE", f"/api/v1/skills/id/{skill_id_q}/delete", token=token
+            )
+            print(f"  pruned removed skill: {skill['id']}")
+
+
 def fetch_client_credentials_token(oauth2):
     form = {
         "grant_type": "client_credentials",
@@ -602,6 +685,9 @@ def main():
         ["tools.json"],
         "tool",
     )
+
+    print("Configuring skills...")
+    push_skills(token)
 
     print("Configuring custom models...")
     push_models(token)

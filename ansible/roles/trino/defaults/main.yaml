@@ -31,6 +31,12 @@ trino_coordinator_max_heap: 1G # JVM heap size for coordinator
 # Per https://trino.io/docs/current/admin/properties-resource-management.html
 trino_per_node_query_memory_fraction: 0.3 # Fraction of heap allocated to query.max-memory-per-node
 
+# Longest query text Trino accepts, in characters (query.max-length; Trino's own
+# default is 1,000,000). Room for long ID lists, about 200,000 accession numbers.
+# The coordinator keeps each finished query for 15 minutes, holding roughly 28x
+# its text in heap; raise trino_coordinator_max_heap before raising this.
+trino_query_max_length: 3000000
+
 # CPU (dev defaults - CI friendly)
 trino_worker_cpu_request: 250m
 trino_worker_cpu_limit: 2

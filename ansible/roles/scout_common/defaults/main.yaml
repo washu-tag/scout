@@ -60,6 +60,13 @@ local_kubeconfig_yaml: "{{ (local_kubeconfig_dir + '/config') if ansible_control
 # Default assumes running Ansible from within the cloned scout repo
 scout_repo_dir: '{{ (playbook_dir ~ "/../..") | realpath }}'
 
+# Knowledge for chat and notebook agents. A site's files in scout_knowledge_site_dir are
+# added or replace the same path; scout_knowledge_exclude drops shared skill folders or
+# files, e.g. skills/scout-report-search.
+scout_knowledge_dir: '{{ scout_repo_dir }}/scout-knowledge'
+scout_knowledge_site_dir: ''
+scout_knowledge_exclude: []
+
 # Clone/update scout repo to scout_repo_dir before deployment
 # Default: false (assumes running from within cloned repo)
 # Set to true to clone or update the repo to a different location
@@ -454,9 +461,11 @@ xnat_plugins_default:
           # Skip the login page when the user already has a Keycloak session (prompt=none).
           openid.keycloak.autoLogin: 'true'
           # Log out through oauth2-proxy, as the other Scout services do: it clears the edge
-          # session and ends the Keycloak one. XNAT's idle timeout also lands here, which is
-          # why the xnat role pins that timeout to the SSO lifetime (prefs-override.ini).
+          # session and ends the Keycloak one.
           openid.keycloak.logoutUri: '{{ oauth2_proxy_signout_url }}'
+          # An expired XNAT session (idle timeout included) signs in again through Keycloak
+          # rather than signing out of Scout. Needs openid plugin 2.0.0 or later.
+          openid.keycloak.session.onInvalid: reauth
 
 # Combined list the xnat role's templates/tasks iterate. xnat_plugins is
 # operator-supplied (defaulted to [] inline here).
