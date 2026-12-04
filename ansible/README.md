@@ -666,7 +666,7 @@ reach existing users. Keep per-user values, such as key placeholders, in
 `jupyter_user_starter_files`.
 
 Claude Code, Codex and VS Code chat also get Scout's knowledge from
-`scout_knowledge_dir` (ADR 0044): `notebook/notebook.md` and `core.md` as Claude Code's
+`scout_knowledge_dir` (ADR 0047): `notebook/notebook.md` and `core.md` as Claude Code's
 managed `CLAUDE.md`, as Codex's `additional_developer_instructions`, which the role puts
 ahead of `jupyter_codex_requirements` in `requirements.toml`, and as a VS Code
 instructions file. The skills in `skills/` and `notebook/skills/` go under

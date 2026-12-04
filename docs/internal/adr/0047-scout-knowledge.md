@@ -1,7 +1,7 @@
-# ADR 0044: Scout Knowledge for Chat and Coding Agents
+# ADR 0047: Scout Knowledge for Chat and Coding Agents
 
-**Date:** 2026-11
-**Status:** Proposed
+**Date:** 2026-12
+**Status:** Accepted
 **Decision Owner:** TAG Team
 
 ## Context
