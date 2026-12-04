@@ -69,7 +69,7 @@ Sections are parsed from OBX suffixes (`IMP` impression, `GDT` findings, `ADT`/`
 ## Results
 
 - **Identifiers and dates:** every list of reports includes `primary_report_identifier`, `accession_number`, `epic_mrn`, `patient_mpi` and `message_dt`. On an epic view, also `scout_patient_id`, `resolved_epic_mrn` and `resolved_mpi`.
-- **Dates:** filter, order and bucket by `message_dt`. It's always set, `year` comes from it, and it's the report viewer's Date column.
+- **Dates:** filter, order and bucket by `message_dt`. It's always set, `year` comes from it, and it's the report viewer's Date column. For turnaround time, measure from `COALESCE(requested_dt, observation_dt)` to `results_report_status_change_dt`, not from `message_dt`.
 - **Patients and order:** link a patient's reports with `scout_patient_id` (epic views) for `COUNT(DISTINCT ...)`, `GROUP BY` and joins. Sort lists by patient, then date: `ORDER BY scout_patient_id, message_dt` on an epic view, or `ORDER BY epic_mrn, patient_mpi, message_dt` on other report tables.
 - **Totals:** get totals from SQL with a separate `COUNT` query. Don't add numbers up yourself.
 
