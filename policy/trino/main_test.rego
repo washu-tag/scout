@@ -250,20 +250,62 @@ test_hidden_tables_metadata_tables_are_hidden if {
 	not hidden_metadata_allowed("alice", attrs, "reports_report_patient_mapping$partitions")
 }
 
-test_hidden_tables_metadata_tables_allowed_with_bypass if {
-	attrs := {"enabled": true, "groups": ["scout-user"], "bypass_hidden_tables": ["true"]}
-	hidden_metadata_allowed("alice", attrs, "reports_report_patient_mapping$history")
-}
-
 test_report_viewer_reads_only_a_hidden_tables_history if {
 	hidden_metadata_allowed("report_viewer_svc", {}, "reports_report_patient_mapping$history")
 	not hidden_metadata_allowed("report_viewer_svc", {}, "reports_report_patient_mapping$files")
 	not hidden_metadata_allowed("report_viewer_svc", {}, "reports_report_patient_mapping")
 }
 
-test_unhidden_tables_metadata_tables_unaffected if {
-	attrs := {"enabled": true, "groups": ["scout-user"]}
-	hidden_metadata_allowed("alice", attrs, "reports_latest$history")
+# Each identity can read the table itself, so the denials below come from the
+# metadata table alone.
+test_metadata_tables_are_denied if {
+	identities := [
+		["alice", {"enabled": true, "groups": ["scout-user"]}],
+		["alice", {"enabled": true, "groups": ["scout-user"], "allowed_facilities": ["*"], "redact_select_identifiers": ["true"]}],
+		["alice", {"enabled": true, "groups": ["scout-user"], "bypass_hidden_tables": ["true"]}],
+		["superset_svc", {}],
+		["trino", {}],
+	]
+	every identity in identities {
+		metadata_allowed_for_view_owner_fixture(identity, "reports")
+		every table in ["reports$history", "reports$properties", "reports$partitions", "reports$transactions", "reports_latest$history", "reports$files", "reports$anything_new"] {
+			not metadata_allowed_for_view_owner_fixture(identity, table)
+		}
+	}
+}
+
+metadata_allowed_for_view_owner_fixture(identity, table) if {
+	hidden_metadata_allowed(identity[0], identity[1], table) with data.view_owner_principals as fixture_view_owner_principals
+}
+
+test_bypass_does_not_open_hidden_tables_metadata_tables if {
+	attrs := {"enabled": true, "groups": ["scout-user"], "bypass_hidden_tables": ["true"]}
+	hidden_metadata_allowed("alice", attrs, "reports_report_patient_mapping")
+	not hidden_metadata_allowed("alice", attrs, "reports_report_patient_mapping$history")
+}
+
+test_report_viewer_reads_only_history if {
+	hidden_metadata_allowed("report_viewer_svc", {}, "reports_latest$history")
+	every table in ["reports_latest$properties", "reports_latest$partitions", "reports_latest$transactions"] {
+		not hidden_metadata_allowed("report_viewer_svc", {}, table)
+	}
+}
+
+metadata_listing_allowed(operation, table) if {
+	inp := object.union(
+		select_input("alice", ["scout-user"], "delta", "default", table),
+		{"action": {"operation": operation}},
+	)
+	trino.allow with input as inp
+		with trino.user_attrs as {"enabled": true, "groups": ["scout-user"]}
+}
+
+test_metadata_tables_are_not_listed if {
+	every operation in ["ShowColumns", "FilterTables", "FilterColumns"] {
+		metadata_listing_allowed(operation, "reports")
+		not metadata_listing_allowed(operation, "reports$history")
+		not metadata_listing_allowed(operation, "reports$partitions")
+	}
 }
 
 test_filter_tables_hides_hidden_table if {

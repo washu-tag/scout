@@ -118,6 +118,10 @@ The joined `*_epic_view` views (created by the HL7 transformer with `SECURITY DE
 
 For administrators who legitimately need direct mapping-table access (e.g., for cross-facility patient-ID reconciliation), set `bypass_hidden_tables` to `"true"` on that specific user. Use sparingly — every user with this attribute can enumerate the full cross-facility patient population.
 
+## Metadata tables
+
+Trino serves metadata tables next to every Delta table, such as `reports$history` and `reports$partitions`. Column masks do not reach the column values some of them hold, so all of them are denied to every user, including users with `bypass_hidden_tables`. The one exception is Report Viewer, which reads `$history` under its own service account to key its query cache.
+
 (adding-a-new-restriction-dimension)=
 ## Adding a new restriction dimension
 

@@ -12,7 +12,8 @@ Invoked twice by the import Job:
      can heal it.
   2. `python import.py <dir>` (no flag) runs AFTER the CLI. Sweeps
      databases / datasets / charts / dashboards and force-overwrites
-     params, position_json, json_metadata, etc. on existing rows.
+     params, position_json, json_metadata, etc. on existing rows, then
+     deletes the assets Scout no longer ships (RETIRED_*).
 
 For dashboards we also remap chartId references in position_json and
 json_metadata. YAML files capture chartId values from whatever DB the
@@ -26,6 +27,7 @@ import glob
 import json
 import os
 import sys
+from uuid import UUID
 
 import yaml
 
@@ -46,6 +48,30 @@ from superset.connectors.sqla.models import (  # noqa: E402
 from superset.models.core import Database  # noqa: E402
 from superset.models.dashboard import Dashboard  # noqa: E402
 from superset.models.slice import Slice  # noqa: E402
+from superset.reports.models import ReportSchedule  # noqa: E402
+
+# Assets earlier Scout releases shipped. Pass 4 deletes them from existing
+# installs, keeping any that a user's own dashboard, chart or report uses.
+RETIRED_DASHBOARDS = ("788d87cf-2d99-45ae-ba0d-40557dde4a53",)  # Patients
+RETIRED_CHARTS = (
+    "3dda37e7-e56c-4376-8846-87d162b2b5c5",  # Distinct patients
+    "42e51eab-5b63-454f-935d-ed6cc8bab4a4",  # Distinct modalities per patient
+    "49ebb04c-8241-4e71-9aa6-8043f76218a8",  # New vs returning patients per month
+    "4ead6ebc-9e4d-4051-b9f4-3f2d91c8c1ac",  # Diagnoses x modality
+    "5e9d4349-dc24-467f-a277-7d7f26acac0f",  # Exams per patient
+    "670fc2f1-716e-415b-8c22-c7bccd9ca88e",  # Distinct diagnoses per patient
+    "89154b90-53d7-4298-a3cb-20c8e70a3721",  # Patient age (at latest exam)
+    "9844af58-3b35-4c54-b68d-7e524c61dc77",  # Avg exams per patient
+    "9c297468-03cd-461f-826c-bf4092bdf5ef",  # Patient demographics
+    "b747fcd4-80b5-42c0-b438-e42ab4a73fab",  # Top diagnoses over time
+    "e2fb8f6b-27c9-4227-9b61-f5896412135f",  # Top diagnoses by patient count
+    "e4d6828b-f512-41d9-b942-29fc30e9a05d",  # % patients with 2+ exams
+)
+RETIRED_DATASETS = (
+    "5d6cdd41-c41d-439c-a4ba-e2ee12772c20",  # patients_longitudinal
+    "73d00dd5-6736-4188-b406-7970f8d77db8",  # patient_cohort_events
+    "c2b3af3d-7e2e-445b-86ff-bf0242dd552e",  # reports_dx_epic_view
+)
 
 # `--databases-only` runs Pass 0 and exits. Used pre-CLI to heal a stale
 # `sqlalchemy_uri` before `superset import-dashboards` opens a Trino
@@ -306,6 +332,39 @@ def update_dashboard(path: str, chart_id_map: dict[int, int]) -> bool:
     return True
 
 
+def _has_reports(**owner) -> bool:
+    return db.session.query(ReportSchedule).filter_by(**owner).first() is not None
+
+
+def retire(model, name_attr: str, uuids, in_use) -> tuple[int, list[str]]:
+    """Delete the `uuids` rows of `model`, except those `in_use` says a user's
+    own asset depends on. Returns the deleted count and the kept names."""
+    deleted, kept = 0, []
+    rows = db.session.query(model).filter(model.uuid.in_([UUID(u) for u in uuids]))
+    for obj in rows.all():
+        if in_use(obj):
+            kept.append(getattr(obj, name_attr))
+        else:
+            db.session.delete(obj)
+            deleted += 1
+    db.session.flush()
+    return deleted, kept
+
+
+def chart_in_use(s: Slice) -> bool:
+    on_dashboard = (
+        db.session.query(Dashboard).filter(Dashboard.slices.any(Slice.id == s.id))
+    ).first()
+    return on_dashboard is not None or _has_reports(chart_id=s.id)
+
+
+def dataset_in_use(ds: SqlaTable) -> bool:
+    chart = (
+        db.session.query(Slice).filter_by(datasource_type="table", datasource_id=ds.id)
+    ).first()
+    return chart is not None
+
+
 # Pass 0: databases. Force-overwrite the SQLAlchemy URI + connection
 # flags on existing Database rows so a Helm values change (port, scheme,
 # user) propagates.
@@ -370,6 +429,20 @@ for path in sorted(glob.glob(f"{ANALYTICS}/dashboards/*.yaml")):
         updated_dashboards += 1
     else:
         skipped_dashboards += 1
+db.session.flush()
+
+# Pass 4: retired assets. Dashboards first, so their charts are free to go,
+# then charts, so their datasets are.
+retired = {
+    "dashboards": retire(
+        Dashboard,
+        "dashboard_title",
+        RETIRED_DASHBOARDS,
+        lambda d: _has_reports(dashboard_id=d.id),
+    ),
+    "charts": retire(Slice, "slice_name", RETIRED_CHARTS, chart_in_use),
+    "datasets": retire(SqlaTable, "table_name", RETIRED_DATASETS, dataset_in_use),
+}
 
 db.session.commit()
 
@@ -381,3 +454,5 @@ print(
     f"dashboards updated={updated_dashboards} skipped={skipped_dashboards}, "
     f"chart_id_map_size={len(chart_id_map)}"
 )
+for kind, (deleted, kept) in retired.items():
+    print(f"retired {kind}: deleted={deleted} kept_in_use={kept}")
