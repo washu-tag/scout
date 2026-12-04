@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     trino_scheme: str = "http"
     trino_catalog: str = "delta"
     trino_schema: str = "default"
+    trino_zone: str = "clinical"
     trino_auth_token_url: str = ""
     trino_auth_client_id: str = "report_viewer_svc"
     trino_auth_client_secret: str = ""

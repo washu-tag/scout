@@ -197,6 +197,7 @@ def _new_conn(user: str | None) -> Any:
         user=user,
         catalog=settings.trino_catalog,
         schema=settings.trino_schema,
+        extra_credential=[("zone", settings.trino_zone)],
         auth=JWTAuthentication(token),
     )
 

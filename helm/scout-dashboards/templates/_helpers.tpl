@@ -65,7 +65,9 @@ allow_dml: false
 allow_file_upload: false
 extra:
   metadata_params: {}
-  engine_params: {}
+  engine_params:
+    connect_args:
+      extra_credential: [[zone, clinical]]
   metadata_cache_timeout: {}
   schemas_allowed_for_file_upload: []
 impersonate_user: false

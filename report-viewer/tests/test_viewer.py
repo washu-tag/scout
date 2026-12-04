@@ -331,3 +331,15 @@ def test_a_cancel_while_the_query_starts_is_reapplied(monkeypatch):
     # Cancelled once the query had an id, and never fetched.
     assert True in cancels
     assert fetched == []
+
+
+def test_trino_connections_name_the_zone(monkeypatch):
+    from scout_report_viewer import trino_client
+
+    opened = {}
+    monkeypatch.setattr(trino_client._default_cache, "get", lambda: "token")
+    monkeypatch.setattr(trino_client, "trino_connect", lambda **kw: opened.update(kw))
+
+    trino_client._new_conn("alice")
+
+    assert opened["extra_credential"] == [("zone", "clinical")]
