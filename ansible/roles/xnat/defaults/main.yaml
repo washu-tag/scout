@@ -107,6 +107,13 @@ xnat_dicom_scp_receivers:
 # xnat_site_anon_script_file: ../../de-script/site-anon.das
 xnat_site_anon_enabled: null
 
+# --- DICOM file names -----------------------------------------------------
+# XNAT's dicomFileNameTemplate and useSopInstanceUidToUniquelyIdentifyDicom
+# preferences. Unset, XNAT keeps its own values. A site whose anonymization
+# script replaces UIDs should keep them out of file names (see the README).
+xnat_dicom_file_name_template: null
+xnat_use_sop_instance_uid_to_identify_dicom: null
+
 # --- Postgres -------------------------------------------------------------
 # XNAT's own CNPG cluster, separate from Scout's shared one. Sized for dev;
 # size prod in inventory. Each XNAT replica opens up to 40 connections.
