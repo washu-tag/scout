@@ -2,7 +2,8 @@
 
 Runs the loader against a real XNAT, and reads what it wrote through Trino with the repo's OPA policy.
 It needs Docker and nothing outside this repo. The unit tests (`uv run --extra test pytest` in the
-package) do not run it.
+package) do not run it. CI runs it in the `xnat-lake-loader-integration` job when the loader or the
+Trino policy changes.
 
 ```shell
 ./run.sh          # bring the stack up, run the tests, remove the stack
