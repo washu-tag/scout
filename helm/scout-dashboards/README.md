@@ -24,6 +24,24 @@ so it runs on every install and upgrade. Its pod template carries a
 `checksum/config` annotation tied to the rendered ConfigMap, which makes the
 hash visible in the manifest diff.
 
+## Databases
+
+Trino serves each connection one zone of the lake, so the chart defines one
+Superset database per zone. A dashboard or dataset belongs to one database, and
+so reads one zone; in SQL Lab the database picker chooses the zone.
+
+| Database            | Zone     | Created                                           |
+| ------------------- | -------- | ------------------------------------------------- |
+| Scout Data Lake     | clinical | always                                            |
+| Scout Research Lake | research | when `researchDatabase.enabled` (default `false`) |
+
+Enable the research database only where the research schemas exist; the
+`superset` Ansible role enables it when `enable_xnat` is true. The Gamma role is
+granted the `gammaSchemaAccess` schema of Scout Data Lake and the
+`researchDatabase.gammaSchemaAccess` schemas (default `imaging` and `access`) of
+Scout Research Lake. Disabling the research database later leaves it, and its
+grants, in Superset; delete it in the Superset UI.
+
 ## File layout
 
 Built-in dashboards are partitioned by **bundle** — each bundle is a

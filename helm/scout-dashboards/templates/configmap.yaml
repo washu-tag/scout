@@ -12,6 +12,10 @@ data:
 {{ .Files.Get "files/analytics/metadata.yaml" | indent 4 }}
   Scout_Data_Lake.yaml: |-
 {{ include "scout-dashboards.databaseYaml" . | indent 4 }}
+{{- if .Values.researchDatabase.enabled }}
+  Scout_Research_Lake.yaml: |-
+{{ include "scout-dashboards.researchDatabaseYaml" . | indent 4 }}
+{{- end }}
 {{- range $bundle := .Values.bundles.enabled }}
 {{- range $path, $_ := $.Files.Glob (printf "files/analytics/charts/%s/*.yaml" $bundle) }}
   {{ base $path }}: |-

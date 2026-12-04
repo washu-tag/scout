@@ -39,6 +39,17 @@ importUser: admin
 # above, all of which live in this one schema. Empty disables the grant.
 gammaSchemaAccess: default
 
+# A second Superset database, "Scout Research Lake": the same Trino connection
+# in the research zone, where "Scout Data Lake" reads the clinical zone. Enable
+# it only where the research schemas exist (sites that run XNAT).
+researchDatabase:
+  enabled: false
+  # Schemas of this database to grant the Gamma role, as gammaSchemaAccess
+  # does for Scout Data Lake. Empty disables the grant.
+  gammaSchemaAccess:
+    - imaging
+    - access
+
 # Built-in dashboard bundles to install. Each name corresponds to a
 # subdirectory under files/analytics/{charts,dashboards,datasets/Scout_Data_Lake}/.
 # Available built-ins: core, quality.
