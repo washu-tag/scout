@@ -154,11 +154,13 @@ open_webui_csp_enabled: true
 #
 # The Job also force-disables chat sharing (user.permissions.chat.share) on
 # every deploy — a fixed safety policy, not an inventory knob; see the role
-# README and issue #506.
+# README and issue #506. Likewise it turns on rag.bypass_embedding_and_retrieval
+# so file uploads skip the embedding call (issue #1051).
 #
-# RAG_TEMPLATE is intentionally NOT pushed: Scout Explorer models run with
-# function_calling: native, which bypasses OWUI's RAG auto-injection path.
-# Schema and query rules come from scout_knowledge_dir instead.
+# RAG_TEMPLATE is intentionally NOT pushed: Scout Explorer models inject no
+# RAG context (native function calling skips knowledge injection, and
+# `file_context: false` skips attachments). Schema and query rules come from
+# scout_knowledge_dir instead.
 #
 # Genuinely seed-only (we set once at first launch and don't expect to change):
 #   - ENABLE_EVALUATION_ARENA_MODELS, ENABLE_SIGNUP, ENABLE_LOGIN_FORM,
@@ -304,6 +306,8 @@ open_webui_scout_keep_alive_cold_load: '5m'
 # a custom model row with id=base, base_model_id=null, is_active=false; OWUI's
 # merge logic removes it from the picker. Set false to keep raw bases visible
 # (e.g., for debugging or to let users compare raw vs Scout-configured behavior).
+# Either way the row sets file_context: false; on a row that already exists the
+# bootstrap Job changes only that and is_active, keeping admin UI edits.
 open_webui_hide_base_models: true
 
 # Default suggestion prompt cards shown when starting a new chat with a Scout
@@ -352,18 +356,24 @@ open_webui_scout_default_suggestion_prompts:
 #   - code_interpreter:  arbitrary code execution can exfiltrate or escape
 #   - terminal:          shell access — same risks, broader blast radius
 #   - vision:            unused by Scout (no images in the data)
-# Capabilities not listed here keep their OWUI default (true): file_context,
-# file_upload, status_updates.
-#   - citations: Scout bypasses OWUI's RAG (native function-calling inlines
-#     schema docs into the system prompt instead), so there are never any
-#     sources to cite; leaving this on just renders an empty "No sources
-#     found" pill on every turn.
+#   - file_context:      OWUI's files handler runs under native function calling
+#     too, and would paste an attachment's text (e.g. an uploaded ID list) into
+#     the prompt. Attachments reach the report-viewer tool as __files__ instead.
+#     Must stay off whenever `rag.bypass_embedding_and_retrieval` is on (the
+#     bootstrap Job sets it), or the whole file is inserted.
+#   - citations:         with no RAG sources there is nothing to cite; on, it
+#     renders an empty "No sources found" pill on every turn.
+# A per-model `ui.capabilities` is merged over this dict and changes only the
+# keys it lists.
+# Capabilities not listed here keep their OWUI default (true): file_upload,
+# status_updates.
 open_webui_scout_default_capabilities:
   vision: false
   web_search: false
   image_generation: false
   code_interpreter: false
   terminal: false
+  file_context: false
   citations: false
 
 # Builtin tools (OWUI 0.9.x) — per-category enable/disable for the helper
@@ -383,6 +393,8 @@ open_webui_scout_default_capabilities:
 # `memory` are gated further by env/permission and have local-only effect;
 # `notes`/`channels`/`automations`/`calendar` are gated by ENABLE_X envs
 # that default off in Scout's Helm values.
+# A per-model `ui.builtin_tools` is merged over this dict and changes only the
+# keys it lists.
 open_webui_scout_default_builtin_tools:
   web_search: false # requires internet
   image_generation: false # requires internet (DALL-E etc.)

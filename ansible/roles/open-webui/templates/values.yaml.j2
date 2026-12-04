@@ -247,12 +247,12 @@ extraEnvVars:
   # because pod DNS to huggingface.co fails fast, but internet-
   # connected clusters (CI) succeed slowly: ~250MB of model weights
   # over 2-3 minutes, racing the open-webui-bootstrap Job's signin
-  # retry budget and causing atomic Helm rollback. Scout doesn't
-  # actively use RAG (Scout Explorer's function_calling: native
-  # bypasses OWUI's RAG auto-injection per the role README), so
-  # the engine choice is functionally moot — but pointing at Ollama
-  # prevents the HF lookup entirely and makes startup deterministic
-  # everywhere.
+  # retry budget and causing atomic Helm rollback. Scout never
+  # embeds: the bootstrap Job turns on
+  # rag.bypass_embedding_and_retrieval and Scout Explorer models set
+  # file_context: false (see the role README), so the engine choice
+  # is moot — but pointing at Ollama prevents the HF lookup entirely
+  # and makes startup deterministic everywhere.
   - name: RAG_EMBEDDING_ENGINE
     value: 'ollama'
 

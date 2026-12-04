@@ -13,9 +13,11 @@ Phases:
    Falls through to /signup on a truly empty DB (gated by ENABLE_INITIAL_ADMIN_SIGNUP).
 3. PersistentConfig re-push. Tool servers (full overwrite); DEFAULT_MODELS
    + TASK_MODEL + JWT_EXPIRES_IN (GET-merge-POST to preserve siblings). RAG
-   template is not pushed — Scout Explorer models use function_calling:
-   native, which bypasses OWUI's RAG auto-injection path entirely. Also
-   force-disables chat sharing (chat.share) platform-wide — see issue #506.
+   template is not pushed — Scout Explorer models inject no RAG context
+   (native function calling skips knowledge; capability file_context: false
+   skips attachments). Also force-disables chat sharing (chat.share)
+   platform-wide (issue #506) and forces rag.bypass_embedding_and_retrieval
+   on so uploads skip embedding (issue #1051).
 4. Filter functions, then 5. event functions. Both seed via
    /api/v1/functions: idempotent GET-create-or-update, set valves, toggle.
 6. Prune functions not in the seeded set (config-authoritative).
@@ -25,13 +27,16 @@ Phases:
 9. Skills from the Scout knowledge ConfigMap, public-read and active, then
    prune skills the bootstrap user owns that are no longer in it.
 10. Custom models. Idempotent GET-create-or-update one per scout_models[].ui
-   and openai_connections[].models[].ui entry, plus hide overrides on the raw
-   models.
-11. OpenAI-compatible connections. Replaces OWUI's connection list when any
+   and openai_connections[].models[].ui entry, plus a plain file_context:
+   false row for each other model the chart knows of (hidden when
+   hideBaseModels). An existing plain row keeps its other settings.
+11. Sweep: file_context off on every other stored model, because the bypass
+   from step 3 applies to all of them.
+12. OpenAI-compatible connections. Replaces OWUI's connection list when any
    are configured, minting OAuth2 client-credentials keys where set. Last, so
    a failed token request does not skip the steps above.
 
-With --refresh-connections, runs only step 11 (the token-refresh CronJob).
+With --refresh-connections, runs only step 12 (the token-refresh CronJob).
 
 Inputs (from env, set by the Job spec):
   OWUI_BASE_URL          — e.g., http://open-webui:80
@@ -306,6 +311,26 @@ def push_persistent_config(token):
         perms.setdefault("chat", {})["share"] = False
         http_or_raise("POST", "/api/v1/users/default/permissions", perms, token)
         print("  chat.share: disabled (chat sharing off)")
+
+    enable_rag_bypass(token)
+
+
+def enable_rag_bypass(token):
+    """Needs file_context: false on every model (steps 10 and 11)."""
+    rag = json.loads(http_or_raise("GET", "/api/v1/retrieval/config", token=token))
+    if rag.get("BYPASS_EMBEDDING_AND_RETRIEVAL") is True:
+        print("  rag.bypass_embedding_and_retrieval: already enabled")
+    else:
+        http_or_raise(
+            "POST",
+            "/api/v1/retrieval/config/update",
+            {"BYPASS_EMBEDDING_AND_RETRIEVAL": True},
+            token,
+        )
+        rag = json.loads(http_or_raise("GET", "/api/v1/retrieval/config", token=token))
+        if rag.get("BYPASS_EMBEDDING_AND_RETRIEVAL") is not True:
+            raise RuntimeError("rag.bypass_embedding_and_retrieval did not turn on")
+        print("  rag.bypass_embedding_and_retrieval: enabled")
 
 
 def push_functions(token, config_file):
@@ -593,14 +618,54 @@ def push_openai_connections(token):
         raise RuntimeError("Token request failed:\n  " + "\n  ".join(failures))
 
 
-def push_models(token):
-    for m in load_config("models.json") or []:
+def dedupe_models(models):
+    """One payload per id. A Scout Explorer row beats a plain one, and an
+    active plain row beats an inactive one, so a tag listed without ui stays
+    visible when another entry names it as its base."""
+
+    def rank(m):
+        return (not m.get("plain"), m.get("is_active", True))
+
+    chosen = {}
+    for m in models:
         if not m.get("id"):
             raise RuntimeError(f"model payload missing id: {m}")
+        kept = chosen.get(m["id"])
+        if kept is None or rank(m) > rank(kept):
+            chosen[m["id"]] = m
+    return list(chosen.values())
+
+
+def disable_file_context(existing, token, is_active=None):
+    """Save an existing model back with only file_context (and is_active, when
+    given) changed. The update leaves its owner and access grants alone."""
+    form = {
+        k: existing.get(k) for k in ("id", "base_model_id", "name", "meta", "params")
+    }
+    form["meta"] = dict(form["meta"] or {})
+    form["meta"]["capabilities"] = {
+        **(form["meta"].get("capabilities") or {}),
+        "file_context": False,
+    }
+    if is_active is not None:
+        form["is_active"] = is_active
+    model_id_q = urllib.parse.quote(existing["id"], safe="")
+    http_or_raise("POST", f"/api/v1/models/model/update?id={model_id_q}", form, token)
+
+
+def file_context_off(model):
+    return ((model.get("meta") or {}).get("capabilities") or {}).get(
+        "file_context"
+    ) is False
+
+
+def push_models(token):
+    for m in dedupe_models(load_config("models.json") or []):
+        plain = m.pop("plain", False)
         # Inline the system prompt from its referenced file. Keeps the JSON
         # payload small and avoids duplicating ~24 KB of prompt across every
-        # Scout Explorer entry. Hide-base entries leave `params` empty, so
-        # there's nothing to inline for them.
+        # Scout Explorer entry. Plain rows leave `params` empty, so there's
+        # nothing to inline for them.
         system_file = m.get("params", {}).pop("system_file", None)
         if system_file:
             m["params"]["system"] = load_text(system_file)
@@ -614,10 +679,20 @@ def push_models(token):
                 }
 
         model_id_q = urllib.parse.quote(m["id"], safe="")
-        exists_code, _ = http(
+        exists_code, body = http(
             "GET", f"/api/v1/models/model?id={model_id_q}", token=token
         )
-        if exists_code == 200:
+        existing = json.loads(body) if exists_code == 200 else None
+        # A plain row the model already has keeps its admin edits and access.
+        if plain and existing:
+            same_state = existing.get("is_active") == m["is_active"]
+            if file_context_off(existing) and same_state:
+                print(f'  {m["id"]}: unchanged')
+            else:
+                disable_file_context(existing, token, is_active=m["is_active"])
+                print(f'  {m["id"]}: file_context off')
+            continue
+        if existing:
             http_or_raise(
                 "POST", f"/api/v1/models/model/update?id={model_id_q}", m, token
             )
@@ -635,6 +710,27 @@ def push_models(token):
                 {"id": m["id"], "access_grants": m["access_grants"]},
                 token,
             )
+
+
+def sweep_file_context(token):
+    """Turn file_context off on every stored model models.json doesn't manage,
+    such as workspace models users made. A model that fails to save is
+    reported and skipped, so one bad row doesn't fail the deploy."""
+    managed = {m.get("id") for m in load_config("models.json") or []}
+    models = json.loads(http_or_raise("GET", "/api/v1/models/all", token=token))
+    changed = 0
+    for existing in models:
+        if existing.get("id") in managed or file_context_off(existing):
+            continue
+        try:
+            disable_file_context(existing, token)
+        except RuntimeError as e:
+            print(f'  WARNING: {existing.get("id")}: file_context left on: {e}')
+            continue
+        print(f'  {existing["id"]}: file_context off')
+        changed += 1
+    if not changed:
+        print("  no changes")
 
 
 def refresh_connections():
@@ -691,6 +787,9 @@ def main():
 
     print("Configuring custom models...")
     push_models(token)
+
+    print("Turning off file_context on unmanaged models...")
+    sweep_file_context(token)
 
     print("Configuring OpenAI-compatible connections...")
     push_openai_connections(token)
