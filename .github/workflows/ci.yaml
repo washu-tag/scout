@@ -14,12 +14,13 @@ on:
       - .release-please-manifest.json
       - CHANGELOG.md
       - version.txt
-  # Force a full rebuild and rescan when requested. The frozen plan still binds
-  # every build and scan to one artifact generation, and publication still requires tests.
+  # Force a full rebuild and rescan when requested, without the layer cache so package
+  # upgrade steps fetch current packages. The frozen plan still binds every build and
+  # scan to one artifact generation, and publication still requires tests.
   workflow_dispatch:
     inputs:
       rebuild_images:
-        description: 'Force all images to rebuild; on main, also publish all images and charts'
+        description: 'Force all images to rebuild without the layer cache; on main, also publish all images and charts'
         type: boolean
         default: false
       values:
@@ -331,6 +332,7 @@ jobs:
           subproject: ${{ matrix.subproject }}
           image-name: ${{ matrix.image-name }}
           context: ${{ matrix.context || '' }}
+          no-cache: ${{ inputs.rebuild_images == true }}
   unit-test:
     runs-on: ubuntu-24.04
     permissions:

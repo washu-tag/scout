@@ -75,3 +75,107 @@ vulnerabilities:
       - usr/lib/code-server/lib/vscode/node_modules/undici/package.json
     expired_at: 2027-01-31
     statement: *undici-statement
+  - id: CVE-2026-137198
+    paths:
+      - usr/lib/code-server/node_modules/cross-spawn/package.json
+    expired_at: 2027-01-31
+    statement: &cross-spawn-statement >-
+      cross-spawn 7.0.6 bundled in code-server; 4.146.0, the newest release,
+      still ships it. Replacing it would mean patching code-server's install.
+      Remove when a code-server release ships cross-spawn >=7.1.0.
+  - id: CVE-2026-137199
+    paths:
+      - usr/lib/code-server/node_modules/cross-spawn/package.json
+    expired_at: 2027-01-31
+    statement: *cross-spawn-statement
+  - id: CVE-2026-140009
+    paths:
+      - usr/lib/code-server/node_modules/ws/package.json
+      - usr/lib/code-server/lib/vscode/node_modules/ws/package.json
+    expired_at: 2027-01-31
+    statement: >-
+      ws 8.21.0 bundled in code-server and in VS Code core inside it; 4.146.0,
+      the newest release, updates only the top-level copy. Replacing them would
+      mean patching code-server's install. Remove when a code-server release
+      ships ws >=8.23.0 in both places.
+  - id: CVE-2026-140230
+    paths: &tar-paths
+      - usr/lib/code-server/lib/vscode/node_modules/tar/package.json
+    expired_at: 2027-01-31
+    statement: &tar-statement >-
+      tar 7.5.22 bundled in VS Code core inside code-server; 4.146.0, the
+      newest release, still ships it. Replacing it would mean patching
+      code-server's install. Remove when a code-server release ships tar
+      >=8.0.2.
+  - id: CVE-2026-140231
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140234
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140235
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140236
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140238
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140239
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140240
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140241
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140242
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140244
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140245
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140246
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140247
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140248
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140249
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140250
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140251
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140252
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
