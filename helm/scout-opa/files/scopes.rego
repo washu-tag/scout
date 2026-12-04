@@ -97,10 +97,3 @@ rowFilters contains {"expression": "1=0"} if {
 	scope_schema
 	not scope_expression
 }
-
-# Metadata tables (`studies$history`, `studies$partitions`, ...) describe files and column ranges without
-# passing through a row filter.
-is_hidden_table if {
-	scope_schema
-	contains(scope_table, "$")
-}
