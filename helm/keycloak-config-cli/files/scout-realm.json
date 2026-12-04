@@ -303,7 +303,12 @@
               an admin likely needs) to a finer-grained set of roles. */}}
           "realm-management": [
             "realm-admin"
-          ]
+          ]{{- if eq (.Values.enableXnat | toString) "true" }},
+          {{- /* So a member of scout-admin who is not in scout-user still passes
+              XNAT's access check. */}}
+          "xnat": [
+            "xnat-access"
+          ]{{- end }}
         }
       },
       {
@@ -956,6 +961,32 @@
           "xnat-audience"
         ],
         "optionalClientScopes": []
+      },
+      {{- /* The XNAT role reconciler's principal: reads users and
+          groups, writes nothing. Like fragment_reconciler_svc, its admin role
+          must be in the token, so it is also in clientScopeMappings below. */}}
+      {
+        "name": "xnat_role_reconciler_svc",
+        "description": "Service principal for the XNAT role reconciler (ADR 0044)",
+        "enabled": true,
+        "fullScopeAllowed": false,
+        "clientId": "xnat_role_reconciler_svc",
+        "clientAuthenticatorType": "client-secret",
+        "secret": "$(env:xnat_role_reconciler_svc)",
+        "serviceAccountsEnabled": true,
+        "standardFlowEnabled": false,
+        "directAccessGrantsEnabled": false,
+        "publicClient": false,
+        "protocol": "openid-connect",
+        "defaultClientScopes": [
+          "web-origins",
+          "acr",
+          "profile",
+          "roles",
+          "basic",
+          "email",
+          "kc-admin-api"
+        ]
       }{{- end }}
     ],
     {{- /* The only `users` entry this realm has, and the only one it should
@@ -990,7 +1021,17 @@
             "manage-realm"
           ]
         }
-      }
+      }{{- if eq (.Values.enableXnat | toString) "true" }},
+      {
+        "username": "service-account-xnat_role_reconciler_svc",
+        "enabled": true,
+        "serviceAccountClientId": "xnat_role_reconciler_svc",
+        "clientRoles": {
+          "realm-management": [
+            "view-users"
+          ]
+        }
+      }{{- end }}
     ],
     "identityProviders": [
         {{- if eq (.Values.github.enabled | toString) "true" }}
@@ -1364,7 +1405,11 @@
         {
           "client": "fragment_reconciler_svc",
           "roles": ["manage-clients", "view-realm", "manage-realm"]
-        }
+        }{{- if eq (.Values.enableXnat | toString) "true" }},
+        {
+          "client": "xnat_role_reconciler_svc",
+          "roles": ["view-users"]
+        }{{- end }}
       ]{{- if eq (.Values.enableXnat | toString) "true" }},
       {{- /* The clientScope entry brings xnat-access along with aud=xnat. A
           fullScopeAllowed: false client (jupyterhub, every fragment client)

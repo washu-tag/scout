@@ -126,6 +126,7 @@ stringData:
   report_viewer_svc: ${sq}${keycloak_report_viewer_svc_client_secret}${sq}
   fragment_reconciler_svc: ${sq}${keycloak_fragment_reconciler_svc_client_secret}${sq}
   xnat: ${sq}${keycloak_xnat_client_secret:=}${sq}
+  xnat_role_reconciler_svc: ${sq}${keycloak_xnat_role_reconciler_svc_client_secret:=}${sq}
   github_client_id: ${sq}${keycloak_gh_client_id:=}${sq}
   github_client_secret: ${sq}${keycloak_gh_client_secret:=}${sq}
   microsoft_client_id: ${sq}${keycloak_microsoft_client_id:=}${sq}

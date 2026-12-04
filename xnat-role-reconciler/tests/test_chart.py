@@ -1,0 +1,96 @@
+"""The chart's render-time mapping check agrees with config.py on every shared case."""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from scout_xnat_role_reconciler.config import parse_mappings
+from scout_xnat_role_reconciler.settings import ENV_PREFIX
+
+CHART = Path(__file__).parents[2] / "helm" / "xnat-role-reconciler"
+CASES = json.loads((Path(__file__).parent / "data" / "mapping-cases.json").read_text())
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("helm") is None, reason="helm not installed"
+)
+
+
+def render(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["helm", "template", "t", str(CHART), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def deployment_env(manifests: str) -> dict[str, str]:
+    for doc in yaml.safe_load_all(manifests):
+        if doc and doc["kind"] == "Deployment":
+            container = doc["spec"]["template"]["spec"]["containers"][0]
+            return {e["name"]: e["value"] for e in container["env"]}
+    raise AssertionError("no Deployment rendered")
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
+def test_mapping_cases(case):
+    """The list is the pod's env, so a changed list restarts the pod."""
+    result = render("--set-json", f"mappings={json.dumps(case['mappings'])}")
+    if not case["valid"]:
+        assert result.returncode != 0
+        assert "mappings" in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    rendered = deployment_env(result.stdout)[f"{ENV_PREFIX}MAPPINGS"]
+    assert parse_mappings(rendered) == parse_mappings(json.dumps(case["mappings"]))
+
+
+@pytest.mark.parametrize("value", ['"false"', "1", "null"])
+def test_dry_run_must_be_boolean(value):
+    result = render("--set-json", f"dryRun={value}")
+    assert result.returncode != 0
+    assert "dryRun must be true or false" in result.stderr
+
+
+def test_defaults_render_the_hardened_pod():
+    """One replica, replaced with Recreate."""
+    result = render()
+    assert result.returncode == 0, result.stderr
+    docs = {d["kind"]: d for d in yaml.safe_load_all(result.stdout) if d}
+    pod = docs["Deployment"]["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert docs["ServiceAccount"]["automountServiceAccountToken"] is False
+    assert pod["securityContext"] == {
+        "runAsNonRoot": True,
+        "runAsUser": 65532,
+        "fsGroup": 65532,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    assert pod["containers"][0]["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    assert docs["Deployment"]["spec"]["replicas"] == 1
+    assert docs["Deployment"]["spec"]["strategy"]["type"] == "Recreate"
+    assert set(docs["NetworkPolicy"]["spec"]["policyTypes"]) == {"Ingress", "Egress"}
+    assert docs["ConfigMap"]["metadata"]["labels"]["grafana_dashboard"] == "1"
+    json.loads(docs["ConfigMap"]["data"]["xnat-role-reconciler.json"])
+    env = deployment_env(result.stdout)
+    assert env[f"{ENV_PREFIX}DRY_RUN"] == "false"
+    assert json.loads(env[f"{ENV_PREFIX}MAPPINGS"]) == [
+        {"keycloak_group": "/scout-admin", "xnat_role": "Administrator"}
+    ]
+
+
+def test_optional_objects_can_be_turned_off():
+    result = render(
+        "--set", "networkPolicy.enabled=false", "--set", "dashboard.enabled=false"
+    )
+    assert result.returncode == 0, result.stderr
+    kinds = {d["kind"] for d in yaml.safe_load_all(result.stdout) if d}
+    assert kinds == {"Deployment", "ServiceAccount"}
