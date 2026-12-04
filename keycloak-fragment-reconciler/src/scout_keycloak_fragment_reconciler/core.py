@@ -64,11 +64,10 @@ KINDS = {fragment.KIND: fragment.from_mapping, principal.KIND: principal.from_ma
 def parse(text: str) -> Fragment | AppPrincipal:
     """One document of any kind, or a FragmentError an author can act on."""
     raw = contract.load(text)
-    read = KINDS.get(raw.get("kind"))
+    kind = raw.get("kind")
+    read = KINDS.get(kind) if isinstance(kind, str) else None
     if read is None:
-        raise FragmentError(
-            f"kind {raw.get('kind')!r} is not one of {', '.join(sorted(KINDS))}"
-        )
+        raise FragmentError(f"kind {kind!r} is not one of {', '.join(sorted(KINDS))}")
     return read(raw)
 
 

@@ -87,8 +87,9 @@ class TestKinds:
         assert isinstance(parse(principal_text()), AppPrincipal)
         assert isinstance(parse(fragment_text()), Fragment)
 
-    def test_an_unknown_kind_names_the_known_ones(self):
-        text = f"apiVersion: {API_VERSION}\nkind: Something\n"
+    @pytest.mark.parametrize("kind", ["Something", "[AppPrincipal]", "{a: b}"])
+    def test_an_unknown_kind_names_the_known_ones(self, kind):
+        text = f"apiVersion: {API_VERSION}\nkind: {kind}\n"
         with pytest.raises(FragmentError, match="AppPrincipal, KeycloakFragment"):
             parse(text)
 
