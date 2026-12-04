@@ -85,6 +85,12 @@ albOidcHosts: ''
 # Subdomain oauth2-proxy is served on; the realm registers its callback and
 # sign-out URIs against it.
 oauth2ProxySubdomain: auth
+# Comma-separated usernames no person may take, besides the service-account-
+# prefix: the view owners Trino's policy trusts. Ansible sets it from
+# scout_common's trino_view_owner_principals; validate-deploy keeps this
+# default, which the GitOps lane uses, equal to that list.
+reservedUsernames: 'trino'
+
 # Realm SMTP (dev default is mailhog; a real site overrides host + from).
 smtp:
   host: mailhog-service.mailhog

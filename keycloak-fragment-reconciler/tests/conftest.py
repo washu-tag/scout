@@ -53,6 +53,23 @@ def fragment_text(client_id: str = "hello") -> str:
     return FRAGMENT.format(client_id=client_id)
 
 
+PRINCIPAL = """
+apiVersion: keycloak.scout.xnat.org/v1alpha1
+kind: AppPrincipal
+clientId: {client_id}
+description: reads the lake as itself
+secretRef:
+  name: {client_id}-keycloak-principal
+appViews: [{views}]
+"""
+
+
+def principal_text(
+    client_id: str = "broker", views: tuple[str, ...] = ("patient_id_links",)
+) -> str:
+    return PRINCIPAL.format(client_id=client_id, views=", ".join(views))
+
+
 def with_fields(*lines: str) -> str:
     """The fixture fragment plus extra client-level fields."""
     extra = "".join(f"{line}\n" for line in lines)
@@ -67,6 +84,11 @@ def fragment_text_without_roles(client_id: str = "hello") -> str:
     """
     head = fragment_text(client_id).split("    roles:")[0]
     return f"{head}    secretRef:\n      name: {client_id}-keycloak-client\n"
+
+
+def _stored(attributes: dict) -> dict:
+    """Keycloak stores no empty client attribute."""
+    return {k: v for k, v in attributes.items() if v is not None and str(v).strip()}
 
 
 class FakeKeycloak:
@@ -160,7 +182,11 @@ class FakeKeycloak:
         self._check("create_client")
         self.writes.append(f"create_client:{representation['clientId']}")
         uuid = self._uid("client")
-        self.clients[uuid] = {**representation, "id": uuid}
+        self.clients[uuid] = {
+            **representation,
+            "id": uuid,
+            "attributes": _stored(representation.get("attributes") or {}),
+        }
         self.roles[uuid] = {}
         self.mappers[uuid] = []
         self.secrets[uuid] = representation.get("secret", "")
@@ -170,11 +196,20 @@ class FakeKeycloak:
         return uuid
 
     # Scope lists in the body are ignored, as `ClientResource.updateClient`
-    # ignores them.
+    # ignores them. Like Keycloak, a field the body leaves out keeps its value,
+    # and an attribute the body empties is removed.
     def update_client(self, uuid: str, representation: dict) -> None:
         self._check("update_client")
         self.writes.append(f"update_client:{representation['clientId']}")
-        self.clients[uuid] = {**representation, "id": uuid}
+        live = self.clients[uuid]
+        attributes = dict(live.get("attributes") or {})
+        attributes.update(representation.get("attributes") or {})
+        self.clients[uuid] = {
+            **live,
+            **{k: v for k, v in representation.items() if v is not None},
+            "id": uuid,
+            "attributes": _stored(attributes),
+        }
         if "secret" in representation:
             self.secrets[uuid] = representation["secret"]
 
@@ -471,6 +506,7 @@ __all__ = [
     "TransportError",
     "fragment_text",
     "fragment_text_without_roles",
+    "principal_text",
     "translate",
     "with_fields",
 ]

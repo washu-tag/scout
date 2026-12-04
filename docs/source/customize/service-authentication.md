@@ -19,6 +19,7 @@ The two modes also differ in what gets past the gate: on-prem, OAuth2 Proxy admi
 | Secret | The client credential, which you generate |
 | Role + RoleBinding | Lets Scout read that one Secret |
 | Your app's OIDC config | Establishes who the user is inside your service |
+| AppPrincipal (optional) | Asks Scout for a client your app reads data with as itself |
 
 ## 1. Ingress (on-prem)
 
@@ -94,7 +95,7 @@ See also the example pluggable app: https://github.com/washu-tag/scout/tree/main
 | `secretRef` | `name`, and optionally `key`, of the Secret holding your credential. |
 | `grants` | How you map Scout's user groups (`scout-user` and `scout-admin`) to your app's role vocabulary. The roles must exist in the `roles` section above. |
 | `clientScopes` | Optional. Keycloak client scopes your app needs in order to call another Scout service as the signed-in user, for example `[xnat-audience]`. Each must be one your site offers; see [Calling another Scout service as the user](#calling-another-scout-service-as-the-user). |
-| `sendNotifications` | Optional, `true` or `false` (the default). Lets your app send notices to the launchpad bell as its own client; see [Sending launchpad notices](#sending-launchpad-notices). |
+| `sendNotifications` | Optional, `true` or `false` (the default). Lets your app send notices to the launchpad bell as its own client; see [Sending launchpad notices](#sending-launchpad-notices). Requires a lowercase `clientId`. |
 
 A bit more on `roles` and `grants`, since this is an important piece to understand if you are going to get auth right. When a Scout user gets authorized by an admin to use the platform, they will be added to `scout-user` to give them basic access, or `scout-admin` to give them admin access. As of writing those are the _only_ groups and only levels of permission Scout recognizes. In the `grants` section of the Fragment is where you can express something like "When a user is in `scout-user`, they should get these roles in my app: `[...]`". Those roles are the only thing you will see in the tokens that your service gets on user requests; you won't see `scout-user` or `scout-admin`, you'll see the roles that those two groups map to.
 
@@ -154,6 +155,33 @@ subjects:
 - The RoleBinding's `subjects` section is _not_ adjustable. The `ServiceAccount` name should be `scout-keycloak-fragment-reconciler` and the `namespace` should be whatever namespace your site installed Keycloak into, which is `scout-core` by default.
 - The role can be named whatever you want, so long as it does not conflict with an existing role, and you match up the Role's `metadata.name` with the RoleBinding's `roleRef.name`.
 
+### An AppPrincipal: your app acting as itself
+
+A client is something your users log in to. If your app's backend reads Scout's data as itself, with no user involved, declare an AppPrincipal. It is a document of its own kind, which sits in the same ConfigMap as your Fragment under another key, or in a ConfigMap of its own with the same `keycloak.scout.xnat.org/fragment: 'true'` label:
+
+```yaml
+data:
+  principal.yaml: |
+    apiVersion: keycloak.scout.xnat.org/v1alpha1
+    kind: AppPrincipal
+    clientId: my-service-reader
+    description: One line about what it does
+    secretRef:
+      name: my-service-keycloak-principal
+    appViews: [patient_id_links]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `clientId` | Lowercase letters, digits, `.`, `_` and `-`, starting with a letter or digit. No other client or principal may use it, including your Fragment's client. |
+| `description` | Optional, free text. Shown in the Keycloak admin console. |
+| `secretRef` | A Secret of its own, like a client's. The [RBAC grant](#the-rbac-grant-for-the-secret) must name this Secret too. |
+| `appViews` | The [app views](trino.md#app-views) your app reads, at least one. Each must be one your site offers. |
+
+Sites offer every app view by default. If yours doesn't offer one you name, Scout rejects the document with an event naming what it does offer. If the site withdraws a view, or your document becomes invalid, your app loses its app views until the document is valid again.
+
+[Query Trino from Your App](trino.md#as-your-app) shows how your app gets a token with the principal and queries with it.
+
 ## 3. Configure your app's OIDC client
 
 This part is somewhat beyond the scope of this document. You'll need to know how your app manages and configures OIDC. This is something of a loose guide to how you should integrate what we've already discussed:
@@ -194,7 +222,8 @@ The Fragment syntax is deliberately a subset of what Keycloak's clients can conf
 | Authorization code flow only | No implicit flow |
 | PKCE `S256` required | Send a code challenge — most libraries do by default ([RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636)) |
 | No direct access grants | You cannot get a token with a username and password; see [testing](#5-test-and-troubleshoot) |
-| No service accounts, except for `sendNotifications` | No `client_credentials` grant for machine-to-machine calls, other than [sending launchpad notices](#sending-launchpad-notices) |
+| A client's service account only sends notices | A client's `client_credentials` token can only [send launchpad notices](#sending-launchpad-notices); to read Scout's data as your app, declare an [AppPrincipal](#an-appprincipal-your-app-acting-as-itself) |
+| An AppPrincipal has no login and no roles | It reads its app views and nothing else, with one-minute tokens |
 | Sees only its own roles | Your login tokens name your roles and no other service's; a token for another service comes from [token exchange](#calling-another-scout-service-as-the-user) |
 
 ## 4. Read the token and act on roles
@@ -247,7 +276,7 @@ Some Scout services accept a user's access token directly, so your app can call 
         clientScopes: [xnat-audience]
 ```
 
-A site offers a scope only for a service it runs. Scout's Ansible install offers `xnat-audience` when XNAT is enabled. A Fragment that names a scope the site does not offer is rejected as a whole, with an event listing the scopes the site does offer.
+A site offers a scope only for a service it runs. Scout offers `trino-audience` by default ([Query Trino from Your App](trino.md)), and `xnat-audience` when XNAT is enabled. A Fragment that names a scope the site does not offer is rejected as a whole, with an event listing the scopes the site does offer.
 
 The scope is added to your client as an _optional_ scope, so it changes nothing about your login tokens: they are still addressed to your app alone. What it does is let your app exchange a user's token for one addressed to the other service.
 
@@ -327,6 +356,10 @@ The error statuses will be re-published every time the Reconciler resyncs and ch
 | `unauthorized_client` from the `client_credentials` grant | `sendNotifications` is not `true` in your fragment, or the fragment has not been applied yet |
 | Launchpad answers `403 missing_role` | Your token request did not ask for `scope=launchpad-notifications` |
 | `FragmentFailed` naming `launchpad-notifications` | The site's base realm predates notices; the operator re-applies the realm |
+| `FragmentInvalid` naming `appViews` | Your site does not offer that app view |
+| `FragmentInvalid` naming an AppPrincipal's `clientId` | An uppercase letter, or a character other than letters, digits, `.`, `_` and `-` |
+| `invalid_client` for an AppPrincipal | The Secret's value differs from the one your app sends, or the document has not been applied yet |
+| `Access Denied` reading an app view | The view is not in your `appViews`, or the grant has not reached Trino yet; it takes a few seconds |
 
 ### Removal
 

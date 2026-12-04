@@ -7,6 +7,7 @@ import org.keycloak.events.EventListenerProvider;
 import org.keycloak.events.admin.AdminEvent;
 import org.keycloak.events.admin.OperationType;
 import org.keycloak.events.admin.ResourceType;
+import org.keycloak.models.ClientModel;
 import org.keycloak.models.GroupModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
@@ -26,6 +27,9 @@ import org.keycloak.models.UserModel;
  *       upsert into the snapshot.</li>
  *   <li>{@link OperationType#DELETE DELETE} on a {@link ResourceType#USER USER}
  *       — remove the user from the snapshot.</li>
+ *   <li>Any event on a {@link ResourceType#CLIENT CLIENT} — re-snapshot its service
+ *       account, whose app-view grant lives on the client, or drop it
+ *       when the client is gone or no longer has one.</li>
  * </ul>
  * All other events (user-level login/logout/password-reset, non-USER
  * admin events) are no-ops — they don't change AuthZ-relevant state.
@@ -54,6 +58,10 @@ public class OpaUserBundlePublisherProvider implements EventListenerProvider {
             return;
         }
         ResourceType rt = event.getResourceType();
+        if (rt == ResourceType.CLIENT) {
+            upsertServiceAccount(event.getRealmId(), extractId(event.getResourcePath(), "clients/"));
+            return;
+        }
         // USER covers attribute changes; GROUP_MEMBERSHIP covers add/remove
         // from groups (e.g., scout-user), which the rego policy's approval
         // gate reads from `user_attrs.groups`. Without handling the latter,
@@ -62,7 +70,7 @@ public class OpaUserBundlePublisherProvider implements EventListenerProvider {
             return;
         }
         OperationType op = event.getOperationType();
-        String userId = extractUserId(event.getResourcePath());
+        String userId = extractId(event.getResourcePath(), "users/");
         if (userId == null) {
             return;
         }
@@ -91,24 +99,50 @@ public class OpaUserBundlePublisherProvider implements EventListenerProvider {
     }
 
     private void upsertFromCurrentState(String realmId, String userId) {
-        RealmModel realm = session.realms().getRealm(realmId);
+        RealmModel realm = bindRealm(realmId);
         if (realm == null) {
             return;
         }
-        // The user provider's validateUser path needs a realm-bound
-        // session context (InfinispanOrganizationProvider.getRealm).
-        // AdminEvent listeners receive a session whose context isn't
-        // guaranteed to have the realm set — bind it explicitly so
-        // getUserById doesn't throw mid-call.
-        session.getContext().setRealm(realm);
-        UserModel user = session.users().getUserById(realm, userId);
+        upsert(realm, userId, session.users().getUserById(realm, userId));
+    }
+
+    private void upsertServiceAccount(String realmId, String clientId) {
+        RealmModel realm = clientId == null ? null : bindRealm(realmId);
+        if (realm == null) {
+            return;
+        }
+        ClientModel client = realm.getClientById(clientId);
+        UserModel user = client == null ? null : session.users().getServiceAccount(client);
+        if (user == null) {
+            factory.removeServiceAccountOf(clientId);
+            return;
+        }
+        upsert(realm, user.getId(), user);
+    }
+
+    private void upsert(RealmModel realm, String userId, UserModel user) {
         if (user == null || user.getUsername() == null) {
             return;
         }
         List<String> groups = user.getGroupsStream()
                 .map(GroupModel::getName)
                 .collect(Collectors.toList());
-        factory.upsertUser(userId, user.getUsername(), user.isEnabled(), groups, user.getAttributes());
+        factory.recordServiceAccount(user.getServiceAccountClientLink(), userId);
+        factory.upsertUser(userId, user.getUsername(), user.isEnabled(), groups,
+                user.getAttributes(), AppViewGrants.of(realm, user));
+    }
+
+    private RealmModel bindRealm(String realmId) {
+        RealmModel realm = session.realms().getRealm(realmId);
+        if (realm != null) {
+            // The user provider's validateUser path needs a realm-bound
+            // session context (InfinispanOrganizationProvider.getRealm).
+            // AdminEvent listeners receive a session whose context isn't
+            // guaranteed to have the realm set — bind it explicitly so
+            // user lookups don't throw mid-call.
+            session.getContext().setRealm(realm);
+        }
+        return realm;
     }
 
     private void handleDelete(AdminEvent event, String userId) {
@@ -121,11 +155,12 @@ public class OpaUserBundlePublisherProvider implements EventListenerProvider {
         factory.removeUser(userId, username);
     }
 
-    private static String extractUserId(String resourcePath) {
-        if (resourcePath == null || !resourcePath.startsWith("users/")) {
+    private static String extractId(String resourcePath, String prefix) {
+        if (resourcePath == null || !resourcePath.startsWith(prefix)) {
             return null;
         }
-        // resourcePath shape: "users/{userId}" or "users/{userId}/role-mappings/..."
-        return resourcePath.substring("users/".length()).split("/", 2)[0];
+        // resourcePath shape: "users/{userId}" or "users/{userId}/role-mappings/...",
+        // and the same for "clients/{clientId}".
+        return resourcePath.substring(prefix.length()).split("/", 2)[0];
     }
 }
