@@ -21,6 +21,8 @@ requires-python = ">= 3.10"  # delta-spark 4.x requires 3.10
 dependencies = [
     "delta-spark==4.4.1",
     "fastapi",
+    # 1.46 changed get_logger(), which fastapi 0.162's telemetry still calls the old way.
+    "opentelemetry-api<1.46",
     "psycopg[binary]",
     "pyspark==4.2.0",
     "s3fs",
