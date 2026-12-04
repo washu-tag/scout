@@ -1188,6 +1188,32 @@ xnat_admin_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vau
 Outbound emails will be sent from the `xnat_admin_email` value. This must be overriden with a real address; the 
 default placeholder `admin@{{ server_hostname }}` may not exist.
 
+XNAT site roles such as `Administrator`, and roles that XNAT plugins define, follow Keycloak groups through the XNAT role reconciler (ADR 0044), which
+`make install-xnat` deploys after XNAT. By default members of `/scout-admin` get
+`Administrator`, and lose it about a minute after they leave the group, are disabled or
+are offboarded. The reconciler uses its own local XNAT account and Keycloak client, which
+need two more vault-encrypted values when `enable_xnat` is `true`:
+
+```yaml
+keycloak_xnat_role_reconciler_svc_client_secret: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+xnat_role_reconciler_xnat_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+```
+
+The reconciler runs live: it removes `Administrator` from every XNAT account linked to
+Keycloak whose user is not a direct member of `/scout-admin`. When you add it to an XNAT
+that already has XNAT site roles granted by hand, set `xnat_role_reconciler_dry_run: true`
+first: the reconciler then logs the changes it would make and applies none. Review them on
+the Grafana dashboard "XNAT role sync" or in its log, then set dry-run back to false.
+Setting the mapping list replaces the whole default list:
+
+```yaml
+xnat_role_reconciler_mappings:
+  - { keycloak_group: /scout-admin, xnat_role: Administrator }
+  - { keycloak_group: /xnat-form-manager, xnat_role: CustomFormManager }
+```
+
+The `xnat_role_reconciler` role README has the details and the runbook for its alerts.
+
 Plugins beyond the bundled openid plugin are **additive**: entries in `xnat_plugins` are installed *in addition to* the role's `xnat_plugins_default` (which carries the required openid plugin), so you never repeat or risk dropping it. Each entry names a source (`file`, `url`, `coordinates`, `s3`, or `image`) and optional config files — see the `xnat` role README.
 
 A plugin published to a private S3 bucket uses `type: s3` with `s3_uri: s3://bucket/key.jar`, and needs read access to the bucket. The entry is the same on connected and air-gapped sites: a connected cluster downloads the jar from S3, and an air-gapped one installs a copy that `make install-staging` puts in Nexus, so run that first. Publish each new build under a new key; an air-gapped site keeps the first copy it made.

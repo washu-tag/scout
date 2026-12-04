@@ -1,0 +1,54 @@
+---
+# Requests to XNAT's REST API for the reconciler's account, sent as `admin` by
+# the xnat role's tasks/xnat_api.yaml.
+_xnat_role_reconciler_login_path: '/xapi/users/{{ xnat_role_reconciler_xnat_username | urlencode }}'
+
+_xnat_role_reconciler_create:
+  - method: POST
+    path: /xapi/users
+    label: create the reconciler's XNAT account
+    body:
+      username: '{{ xnat_role_reconciler_xnat_username }}'
+      password: '{{ xnat_role_reconciler_xnat_password }}'
+      email: '{{ xnat_role_reconciler_xnat_username }}@{{ server_hostname }}'
+      firstName: XNAT role
+      lastName: reconciler
+      enabled: true
+      verified: true
+
+# Every deploy: enabled and verified (XNAT refuses to remove Administrator
+# unless another enabled, verified account holds it), the password from the
+# inventory, and the two XNAT site roles. Each call is idempotent. XNAT answers
+# the first request 304 when neither flag changed and 200 when one did; the
+# deploy restarts the reconciler after a change (tasks/deploy.yaml).
+_xnat_role_reconciler_repair:
+  - method: PUT
+    path: '{{ _xnat_role_reconciler_login_path }}'
+    label: set the reconciler account enabled and verified
+    ok: '(2[0-9][0-9]|304)'
+    body:
+      enabled: true
+      verified: true
+  - method: PUT
+    path: '{{ _xnat_role_reconciler_login_path }}'
+    label: set the reconciler account's password
+    body:
+      password: '{{ xnat_role_reconciler_xnat_password }}'
+  - method: PUT
+    path: '{{ _xnat_role_reconciler_login_path }}/roles/Administrator'
+    label: grant Administrator to the reconciler account
+  - method: PUT
+    path: '{{ _xnat_role_reconciler_login_path }}/roles/non_expiring'
+    label: grant non_expiring to the reconciler account
+
+_xnat_role_reconciler_roles_read:
+  - method: GET
+    path: '{{ _xnat_role_reconciler_login_path }}/roles'
+    label: read the reconciler account's XNAT site roles
+    ok: '(2[0-9][0-9]|404|500)'
+
+_xnat_role_reconciler_disable:
+  - method: PUT
+    path: '{{ _xnat_role_reconciler_login_path }}/enabled/false'
+    label: disable the reconciler's XNAT account
+    ok: '(2[0-9][0-9]|304|404)'

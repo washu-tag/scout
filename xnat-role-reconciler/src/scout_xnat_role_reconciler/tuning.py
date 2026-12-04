@@ -1,0 +1,41 @@
+"""Every tuning value in one place.
+
+Hidden settings may override the intervals so integration tests run in
+seconds; the chart never sets them.
+"""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Tuning:
+    check_interval: float = 60.0
+    # Also the time between background reads of a login: a local holder, or a
+    # failed auth-link read of a login that holds no mapped role.
+    pending_read_interval: float = 900.0
+    daily_refresh_interval: float = 86400.0
+    xnat_request_delay: float = 0.1
+    backoff_first: float = 60.0
+    backoff_cap: float = 600.0
+    credentials_stop: float = 21600.0
+    list_retry: float = 900.0
+    xnat_account_timeout: float = 5.0
+    xnat_list_timeout: float = 30.0
+    keycloak_timeout: float = 10.0
+    group_page_size: int = 100
+    member_page_size: int = 500
+    max_pages: int = 1000
+    token_refresh_fraction: float = 0.2
+    default_token_lifetime: float = 60.0
+
+
+HIDDEN = (
+    "check_interval",
+    "pending_read_interval",
+    "daily_refresh_interval",
+    "xnat_request_delay",
+    "backoff_first",
+    "backoff_cap",
+    "credentials_stop",
+    "list_retry",
+)

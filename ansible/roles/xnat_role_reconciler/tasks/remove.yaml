@@ -1,0 +1,66 @@
+---
+# Runs when enable_xnat is false, before the XNAT play ends. XNAT itself is left
+# as it is, and XNAT accounts keep their XNAT site roles.
+- name: Remove the XNAT role reconciler's Helm release
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: deploy_helm_chart
+  vars:
+    helm_chart_name: '{{ xnat_role_reconciler_helm_release_name }}'
+    helm_chart_namespace: '{{ xnat_role_reconciler_namespace }}'
+    helm_chart_state: absent
+
+- name: Remove the reconciler's Secrets
+  loop:
+    - '{{ xnat_role_reconciler_keycloak_secret_name }}'
+    - '{{ xnat_role_reconciler_xnat_secret_name }}'
+  kubernetes.core.k8s:
+    state: absent
+    api_version: v1
+    kind: Secret
+    name: '{{ item }}'
+    namespace: '{{ xnat_role_reconciler_namespace }}'
+
+- name: Look for an installed XNAT
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    name: "{{ xnat_helm_release_name | default('xnat') }}-0"
+    namespace: '{{ xnat_namespace }}'
+  register: _xnat_role_reconciler_xnat_pod
+
+# XNAT was never installed: nothing more to do.
+- name: Disable the reconciler's XNAT account in an installed XNAT
+  when: _xnat_role_reconciler_xnat_pod.resources | length > 0
+  block:
+    - name: Ask whether XNAT's REST API answers
+      kubernetes.core.k8s_exec:
+        namespace: '{{ xnat_namespace }}'
+        pod: "{{ xnat_helm_release_name | default('xnat') }}-0"
+        container: xnat
+        command: >-
+          sh -c "curl -s -o /dev/null -w '%{http_code}' --max-time 10
+          http://localhost:8080/xapi/siteConfig/buildInfo"
+      register: _xnat_role_reconciler_xnat_api
+      changed_when: false
+      failed_when: false
+
+    - name: Disable the account as admin
+      when:
+        - _xnat_role_reconciler_xnat_api.stdout | default('') == '200'
+        - xnat_admin_password | default('') | length > 0
+      ansible.builtin.include_role:
+        name: xnat
+        tasks_from: xnat_api
+      vars:
+        _xnat_api_requests: '{{ _xnat_role_reconciler_disable }}'
+
+    - name: Warn that the reconciler's XNAT account is still enabled
+      when: >-
+        _xnat_role_reconciler_xnat_api.stdout | default('') != '200'
+        or xnat_admin_password | default('') | length == 0
+      ansible.builtin.debug:
+        msg: >-
+          XNAT did not answer (or xnat_admin_password is unset), so the local
+          XNAT account {{ xnat_role_reconciler_xnat_username }} is still enabled
+          with Administrator. Disable it in XNAT's user administration.

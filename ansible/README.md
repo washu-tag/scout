@@ -459,6 +459,34 @@ logins: "{{ {'name': app.name, 'chart': app.chart, 'registry': app.registry | de
 chart_login: "{{ logins | pluggable_app_login_for(app.chart) }}"  # None when no login covers it
 ```
 
+#### `xnat_role_reconciler_account_changed`
+
+Decides whether a deploy restarts the XNAT role reconciler (ADR 0044). The
+reconciler stops sending XNAT requests after XNAT refuses its credentials, so the
+xnat_role_reconciler role restarts it when the deploy created the reconciler's XNAT
+account, the sign-in probe with its credentials did not answer 200, the "enabled and
+verified" `PUT` answered 200 (a flag changed), or the account lacked `Administrator`
+or `non_expiring`.
+
+```yaml
+changed: "{{ account_existed | xnat_role_reconciler_account_changed(probe_stdout, enable_stdout, roles_before) }}"
+```
+
+#### `xnat_api_responses`
+
+Removes the secrets from the registered results of the xnat role's
+`tasks/xnat_api.yaml` calls to XNAT's REST API, before the role's status check
+prints them. Each registered result holds the request, whose body can carry a
+password, and a failed call's message, which can quote the command with the admin
+password. Each result the filter returns holds the request's method, path, label
+and accepted-status regex, and `stdout`: the HTTP status line, then the response
+body only for a request sent without a body. A failed call's message comes back
+with the admin password masked.
+
+```yaml
+_xnat_api_responses: "{{ _xnat_api_calls | xnat_api_responses(xnat_admin_password) }}"
+```
+
 ### Creating Custom Filters
 
 1. **Create filter plugin file** in `filter_plugins/`:

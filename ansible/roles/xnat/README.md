@@ -10,9 +10,13 @@ nothing XNAT is created — and the Keycloak realm omits the `xnat` client and t
 `xnat-access` role (gated on the realm's `enableXnat` value in
 `helm/keycloak-config-cli/files/scout-realm.json`).
 
-> **Toggle-off caveat:** flipping `enable_xnat` from true back to false deletes
-> the `xnat` Keycloak client on the next `make install-auth` (keycloak-config-cli
-> reconciles the realm), orphaning provisioned XNAT users.
+XNAT site roles (`Administrator`, plugin roles) follow Keycloak groups through the
+`xnat_role_reconciler` role, which this playbook runs after XNAT (ADR 0044).
+
+> **Toggle-off caveat:** flipping `enable_xnat` from true back to false leaves
+> the `xnat` Keycloak client and its `xnat-access` role in Keycloak
+> (keycloak-config-cli runs in no-delete mode). Deleting the client by hand
+> orphans provisioned XNAT users.
 
 > **Authorization note:** oauth2-proxy admits approved Scout users at the edge,
 > and the openid plugin then requires the `xnat-access` client role, both at

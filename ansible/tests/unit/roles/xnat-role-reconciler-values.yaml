@@ -1,0 +1,50 @@
+---
+- name: Create a values file ({{ case.name }})
+  ansible.builtin.tempfile:
+    suffix: .json
+  register: _values_file
+
+- name: Write the role's values ({{ case.name }})
+  ansible.builtin.copy:
+    dest: '{{ _values_file.path }}'
+    content: "{{ lookup('template', _roles ~ '/xnat_role_reconciler/templates/values.yaml.j2', template_vars=case.vars) | from_yaml | to_json }}"
+    mode: '0600'
+
+- name: Render the chart with the role's values ({{ case.name }})
+  ansible.builtin.command:
+    argv: [helm, template, t, '{{ _chart }}', -f, '{{ _values_file.path }}']
+  register: _rendered
+  changed_when: false
+
+- name: Require the site's settings in the Deployment ({{ case.name }})
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - _env.XNAT_ROLE_RECONCILER_DRY_RUN == case.dry_run
+      - _env.XNAT_ROLE_RECONCILER_MAPPINGS | from_json == case.mappings
+      - _env.XNAT_ROLE_RECONCILER_XNAT_URL == 'http://' ~ _v.xnat_helm_release_name
+      - _env.XNAT_ROLE_RECONCILER_XNAT_USERNAME == _v.xnat_role_reconciler_xnat_username
+      - _env.XNAT_ROLE_RECONCILER_KEYCLOAK_URL == _v.keycloak_internal_url
+      - _env.XNAT_ROLE_RECONCILER_REALM == _v.keycloak_realm_name
+      - _container.image == _v.xnat_role_reconciler_image_repository ~ ':' ~ _v.xnat_role_reconciler_image_tag
+      - _container.resources == case.resources
+      - _secrets == [_v.xnat_role_reconciler_keycloak_secret_name, _v.xnat_role_reconciler_xnat_secret_name] | sort
+  vars:
+    _v:
+      xnat_helm_release_name: '{{ case.vars.xnat_helm_release_name | default(xnat_helm_release_name) }}'
+      xnat_role_reconciler_xnat_username: '{{ case.vars.xnat_role_reconciler_xnat_username | default(xnat_role_reconciler_xnat_username) }}'
+      keycloak_internal_url: '{{ case.vars.keycloak_internal_url | default(keycloak_internal_url) }}'
+      keycloak_realm_name: '{{ case.vars.keycloak_realm_name | default(keycloak_realm_name) }}'
+      xnat_role_reconciler_image_repository: '{{ case.vars.xnat_role_reconciler_image_repository | default(xnat_role_reconciler_image_repository) }}'
+      xnat_role_reconciler_image_tag: '{{ case.vars.xnat_role_reconciler_image_tag | default(xnat_role_reconciler_image_tag) }}'
+      xnat_role_reconciler_keycloak_secret_name: '{{ case.vars.xnat_role_reconciler_keycloak_secret_name | default(xnat_role_reconciler_keycloak_secret_name) }}'
+      xnat_role_reconciler_xnat_secret_name: '{{ case.vars.xnat_role_reconciler_xnat_secret_name | default(xnat_role_reconciler_xnat_secret_name) }}'
+    _deployment: "{{ _rendered.stdout | from_yaml_all | selectattr('kind', 'defined') | selectattr('kind', 'eq', 'Deployment') | first }}"
+    _container: '{{ _deployment.spec.template.spec.containers[0] }}'
+    _env: "{{ _container.env | items2dict(key_name='name', value_name='value') }}"
+    _secrets: "{{ _deployment.spec.template.spec.volumes | selectattr('secret', 'defined') | map(attribute='secret.secretName') | sort }}"
+
+- name: Remove the values file ({{ case.name }})
+  ansible.builtin.file:
+    path: '{{ _values_file.path }}'
+    state: absent
