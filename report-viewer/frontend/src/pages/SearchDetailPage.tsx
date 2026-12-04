@@ -70,6 +70,13 @@ const COLUMNS_CONFIG: Array<{
     mono: true,
     defaultHidden: true,
   },
+  {
+    field: 'scout_patient_id',
+    title: 'Scout Patient ID',
+    width: 100,
+    mono: true,
+    defaultHidden: true,
+  },
   { field: 'message_dt', title: 'Date', width: 118, kind: 'date' },
   { field: 'modality', title: 'Modality', width: 84 },
   { field: 'service_name', title: 'Service', width: 162 },
