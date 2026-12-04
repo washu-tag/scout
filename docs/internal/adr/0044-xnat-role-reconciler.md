@@ -73,7 +73,8 @@ Requirements:
    mapping.
 10. Keep the reconciler's requests to XNAT few: one request per mapping at each Keycloak
     check (the holder read), and otherwise a request only for a holder whose auth links
-    the reconciler lacks or records as local, a change, a pending user, a failed read,
+    the reconciler lacks, a holder recorded as local (at most every 15 minutes), a
+    change, a pending user, a failed read,
     the start-up fill and the daily refresh (all defined in section How the reconciler
     works).
 11. Correct a mapped XNAT site role granted or removed by hand on a managed account
@@ -133,8 +134,10 @@ operator, and an alert says so.
 3. **Keep an in-memory copy of XNAT's auth links:** the `auth_user` of each Keycloak auth
    link of every XNAT account. The reconciler fills it after start-up (the *start-up
    fill*), reads all of it from XNAT again once a day (the *daily refresh*), and at each
-   Keycloak check reads the auth links of a holder that the copy lacks or records as
-   local, so that an account linked to Keycloak by hand is found within a minute.
+   Keycloak check reads the auth links of a holder that the copy lacks. The auth links of
+   a holder recorded as local are read again 15 minutes after their last read, at most
+   100 holders per Keycloak check, so that an account linked to Keycloak by hand is found
+   within about 15 minutes.
 4. **Remove.** A managed account keeps a mapped XNAT site role only when the account
    belongs to counted members of the mapping; otherwise the reconciler removes the XNAT
    site role.
@@ -382,9 +385,10 @@ alerts, each with a runbook entry, fire when:
 - A mapped XNAT site role granted or removed in XNAT through its pages or REST API, by
   hand or by another tool, is corrected within about a minute, at the next holder read. A
   change to an account's auth links is picked up at the daily refresh, except on an
-  account that holds a mapped XNAT site role while recorded as local, which is re-read at
-  each Keycloak check; so a grant to a pending user whose Keycloak auth link was added by
-  hand to an existing account waits for the daily refresh.
+  account that holds a mapped XNAT site role while recorded as local, which is re-read
+  every 15 minutes (every ceil(local holders / 100) minutes above 1,500 such accounts); so
+  a grant to a pending user whose Keycloak auth link was added by hand to an existing
+  account waits for the daily refresh.
 - Right after a start-up (every upgrade restarts the pod), and while XNAT or Keycloak is
   slow or unavailable, a removal can be delayed.
 - XNAT load: 1,440 requests a day per mapping for the holder read, about one per XNAT
