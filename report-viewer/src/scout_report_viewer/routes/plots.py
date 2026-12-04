@@ -51,11 +51,14 @@ from ..models import (
     PlotResponse,
 )
 from ..store import (
+    ChatZoneStore,
     PlotStore,
     UploadChoiceStore,
+    get_chat_zone_store,
     get_plot_store,
     get_upload_choice_store,
 )
+from ..zones import pin_zone, resolve_zone
 
 log = logging.getLogger(__name__)
 
@@ -391,6 +394,7 @@ async def _run_chart_query(
     *,
     user_sub: str,
     op: str,
+    zone: str,
     params: list | None = None,
     hint: str = "",
 ) -> list[str]:
@@ -403,7 +407,7 @@ async def _run_chart_query(
             # safe: sql is LLM-authored, wrapped as subquery; OPA is the AuthZ boundary
             # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             columns, _ = await trino_client.execute(
-                probe_sql, user=user_sub, params=params
+                probe_sql, user=user_sub, params=params, zone=zone
             )
     except Exception as exc:
         log.exception("trino plot query failed")
@@ -421,6 +425,7 @@ async def _save_chart(
     raw_spec: dict[str, Any],
     columns: list[str],
     user_sub: str,
+    zone: str,
     sql_explanation: str | None,
     owui_chat_id: str | None,
     uploaded_ids: list[str] | None = None,
@@ -435,6 +440,7 @@ async def _save_chart(
         sql=sql,
         spec=spec,
         owner_sub=user_sub,
+        zone=zone,
         sql_explanation=sql_explanation,
         owui_chat_id=owui_chat_id,
         uploaded_ids=uploaded_ids,
@@ -451,18 +457,22 @@ async def create_plot(
     body: PlotRequest,
     user: User = Depends(get_current_user),
     store: PlotStore = Depends(get_plot_store),
+    chats: ChatZoneStore = Depends(get_chat_zone_store),
 ) -> PlotResponse:
     spec = _add_legend_toggle(_clean_spec(body.vega_lite_spec))
     await _validate_spec(spec)
+    zone = await resolve_zone(chats, user, body.owui_chat_id, body.zone)
     sql = _wrap_sql(body.sql)
-    columns = await _run_chart_query(sql, user_sub=user.sub, op="plot_query")
+    columns = await _run_chart_query(sql, user_sub=user.sub, op="plot_query", zone=zone)
     _reject_unknown_fields(spec, columns)
+    await pin_zone(chats, user, body.owui_chat_id, zone)
     return await _save_chart(
         store,
         sql=sql,
         raw_spec=spec,
         columns=columns,
         user_sub=user.sub,
+        zone=zone,
         sql_explanation=body.sql_explanation,
         owui_chat_id=body.owui_chat_id,
     )
@@ -481,6 +491,7 @@ async def create_plot_from_file(
     user: User = Depends(get_current_user),
     store: PlotStore = Depends(get_plot_store),
     choices: UploadChoiceStore = Depends(get_upload_choice_store),
+    chats: ChatZoneStore = Depends(get_chat_zone_store),
 ) -> PlotResponse:
     """Chart a cohort uploaded as a CSV of identifiers. Backs `scout_chart_sql`
     in file mode.
@@ -499,6 +510,7 @@ async def create_plot_from_file(
     guard_upload_size(raw)
     sql = _wrap_sql(sql)
     assert_cohort_placeholder(sql)
+    zone = await resolve_zone(chats, user, owui_chat_id, "clinical")
     parsed, save_choice = await resolve_upload(
         raw,
         id_column,
@@ -515,16 +527,19 @@ async def create_plot_from_file(
         chart_sql,
         user_sub=user.sub,
         op="plot_query_from_file",
+        zone=zone,
         params=[cleaned],
         hint=f". Your SQL (before {{{{cohort}}}} substitution): {sql}",
     )
     _reject_unknown_fields(spec, columns)
+    await pin_zone(chats, user, owui_chat_id, zone)
     saved = await _save_chart(
         store,
         sql=chart_sql,
         raw_spec=spec,
         columns=columns,
         user_sub=user.sub,
+        zone=zone,
         sql_explanation=sql_explanation,
         owui_chat_id=owui_chat_id,
         uploaded_ids=cleaned,
@@ -545,21 +560,26 @@ async def get_plot(
     plot_id: str,
     request: Request,
     progress_id: str | None = Query(default=None),
+    owui_chat_id: str | None = Query(default=None),
     user: User = Depends(get_current_user),
     store: PlotStore = Depends(get_plot_store),
+    chats: ChatZoneStore = Depends(get_chat_zone_store),
 ) -> PlotDetail:
     """Spec, freshly-evaluated rows, and the SQL behind them, for the SPA's
-    chart route."""
+    chart route and for a chat reading a chart back."""
     plot = await store.get_plot(plot_id, user.sub)
     if plot is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="chart not found"
         )
+    await resolve_zone(chats, user, owui_chat_id, plot["zone"])
     uploaded_ids = plot.get("uploaded_ids")
     cap = settings.max_cohort_rows
     # Fetch cap+1 so we can flag truncation without a separate COUNT.
     all_sql = f"SELECT s.* FROM ({plot['sql']}) s LIMIT {cap + 1}"
-    found = await cache.lookup("plot", user.sub, all_sql, uploaded_ids, item_id=plot_id)
+    found = await cache.lookup(
+        "plot", user.sub, all_sql, uploaded_ids, item_id=plot_id, zone=plot["zone"]
+    )
     if found.value is not None:
         cached = found.value
         return PlotDetail(
@@ -585,6 +605,7 @@ async def get_plot(
                     params=[uploaded_ids] if uploaded_ids else None,
                     progress_key=progress_key,
                     handle=handle,
+                    zone=plot["zone"],
                 ),
                 handle,
             )

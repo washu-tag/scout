@@ -45,8 +45,10 @@ from ..actions import (
 )
 from ..evidence import EV_COLUMNS, with_evidence
 from ..store import (
+    ChatZoneStore,
     SearchStore,
     UploadChoiceStore,
+    get_chat_zone_store,
     get_store,
     get_upload_choice_store,
 )
@@ -81,6 +83,7 @@ from ..models import (
     RowsResponse,
     SearchMeta,
 )
+from ..zones import pin_zone, resolve_zone
 
 log = logging.getLogger(__name__)
 
@@ -183,6 +186,7 @@ async def create_search(
     body: CreateSearchRequest,
     user: User = Depends(get_current_user),
     store: SearchStore = Depends(get_store),
+    chats: ChatZoneStore = Depends(get_chat_zone_store),
 ) -> CreateSearchResponse:
     """Save a SQL query as a search. No row materialization - fetches a
     small sample for the LLM. Per-row evidence rides along on that sample:
@@ -195,6 +199,7 @@ async def create_search(
     constraint. The saved SQL is standalone, no placeholder
     substitution, no parent reference required.
     """
+    zone = await resolve_zone(chats, user, body.owui_chat_id, "clinical")
     sql = _wrap_sql(body.sql)
 
     # Sample query doubles as SQL validation: errors surface here before
@@ -244,6 +249,7 @@ async def create_search(
             }
         )
 
+    await pin_zone(chats, user, body.owui_chat_id, zone)
     search_id = new_search_id()
     stored = await store.insert_search(
         search_id=search_id,
@@ -317,6 +323,7 @@ async def create_search_from_file(
     user: User = Depends(get_current_user),
     store: SearchStore = Depends(get_store),
     choices: UploadChoiceStore = Depends(get_upload_choice_store),
+    chats: ChatZoneStore = Depends(get_chat_zone_store),
 ) -> CreateFromFileResponse:
     """Materialize a search from a researcher-supplied CSV of IDs.
 
@@ -339,6 +346,7 @@ async def create_search_from_file(
     guard_upload_size(raw)
     if sql:
         assert_cohort_placeholder(sql)
+    zone = await resolve_zone(chats, user, owui_chat_id, "clinical")
     parsed, save_choice = await resolve_upload(
         raw,
         id_column,
@@ -436,6 +444,7 @@ async def create_search_from_file(
     unmatched = [i for i in cleaned if i not in matched] if matched is not None else []
     matched_count = len(cleaned) - len(unmatched) if matched is not None else None
 
+    await pin_zone(chats, user, owui_chat_id, zone)
     search_id = new_search_id()
     stored = await store.insert_search(
         search_id=search_id,

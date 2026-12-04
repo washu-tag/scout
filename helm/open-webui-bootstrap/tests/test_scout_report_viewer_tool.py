@@ -875,3 +875,99 @@ async def test_file_mode_query_forwards_the_column_choice(monkeypatch):
     assert "chat-9" in seen["body"]
     assert 'the CSV column "Patient ID"' in out
     assert "| 3 |" in out
+
+
+# --- zones ---------------------------------------------------------------------
+
+_OTHER_ZONE = (
+    "This conversation works with clinical data. Start a new conversation to "
+    "work with research data."
+)
+
+
+def _recording_handler(seen, response):
+    def handler(request):
+        seen["path"] = request.url.path
+        seen["body"] = json.loads(request.content)
+        return response
+
+    return handler
+
+
+@pytest.mark.asyncio
+async def test_query_sends_the_zone_and_the_chat(monkeypatch):
+    seen = {}
+    ok = httpx.Response(200, json={"columns": ["n"], "rows": [{"n": 3}]})
+    tool = _tool_with_transport(_recording_handler(seen, ok), monkeypatch)
+    out = await tool.scout_query_sql(
+        sql="SELECT count(*) n FROM imaging.studies",
+        zone="research",
+        __oauth_token__="tok",
+        __metadata__={"chat_id": "chat-9"},
+    )
+    assert seen["body"] == {
+        "sql": "SELECT count(*) n FROM imaging.studies",
+        "zone": "research",
+        "owui_chat_id": "chat-9",
+    }
+    assert "| 3 |" in out
+
+
+@pytest.mark.asyncio
+async def test_query_without_a_zone_leaves_the_default_to_the_service(monkeypatch):
+    seen = {}
+    ok = httpx.Response(200, json={"columns": ["n"], "rows": [{"n": 3}]})
+    tool = _tool_with_transport(_recording_handler(seen, ok), monkeypatch)
+    await tool.scout_query_sql(sql="SELECT 1 AS n", __oauth_token__="tok")
+    assert seen["body"] == {"sql": "SELECT 1 AS n"}
+
+
+@pytest.mark.asyncio
+async def test_chart_sends_the_zone(monkeypatch):
+    seen = {}
+    ok = httpx.Response(
+        200, json={"id": "pl_1", "view_url": "https://rv/spa/plots/pl_1"}
+    )
+    tool = _tool_with_transport(_recording_handler(seen, ok), monkeypatch)
+    await tool.scout_chart_sql(
+        sql="SELECT modality, count(*) n FROM imaging.series GROUP BY 1",
+        vega_lite_spec='{"mark": "bar"}',
+        zone="research",
+        __oauth_token__="tok",
+        __metadata__={"chat_id": "chat-9"},
+    )
+    assert seen["body"]["zone"] == "research"
+    assert seen["body"]["owui_chat_id"] == "chat-9"
+
+
+@pytest.mark.asyncio
+async def test_get_reports_sends_the_chat(monkeypatch):
+    seen = {}
+    ok = httpx.Response(200, json={"columns": [], "rows": []})
+    tool = _tool_with_transport(_recording_handler(seen, ok), monkeypatch)
+    await tool.scout_get_reports(
+        ids=["A1"], __oauth_token__="tok", __metadata__={"chat_id": "chat-9"}
+    )
+    assert seen["path"] == "/api/reports/read"
+    assert seen["body"]["owui_chat_id"] == "chat-9"
+
+
+@pytest.mark.asyncio
+async def test_a_chat_in_the_other_zone_gets_the_services_message(monkeypatch):
+    refused = httpx.Response(409, json={"detail": _OTHER_ZONE})
+    tool = _tool_with_transport(_recording_handler({}, refused), monkeypatch)
+    emitter = _Emitter()
+    args = {
+        "zone": "research",
+        "__event_emitter__": emitter,
+        "__oauth_token__": "tok",
+        "__metadata__": {"chat_id": "chat-9"},
+    }
+    queried = await tool.scout_query_sql(sql="SELECT 1 AS n", **args)
+    charted = await tool.scout_chart_sql(
+        sql="SELECT 1 AS n", vega_lite_spec='{"mark": "bar"}', **args
+    )
+    assert queried == _OTHER_ZONE
+    assert charted == _OTHER_ZONE
+    statuses = [e["data"]["description"] for e in emitter.events if e["data"]["done"]]
+    assert statuses == [_OTHER_ZONE, _OTHER_ZONE]

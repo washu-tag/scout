@@ -64,6 +64,7 @@ async def reset_schema():
                 await cur.execute("DROP TABLE IF EXISTS searches CASCADE")
                 await cur.execute("DROP TABLE IF EXISTS plots CASCADE")
                 await cur.execute("DROP TABLE IF EXISTS upload_choices CASCADE")
+                await cur.execute("DROP TABLE IF EXISTS chat_zones CASCADE")
                 await cur.execute("DROP TABLE IF EXISTS _yoyo_migration CASCADE")
                 await cur.execute("DROP TABLE IF EXISTS _yoyo_log CASCADE")
                 await cur.execute("DROP TABLE IF EXISTS _yoyo_version CASCADE")
@@ -83,13 +84,15 @@ def fake_trino(monkeypatch) -> Callable[[list[str], list[dict[str, Any]]], None]
     for each Trino round-trip.
 
     Every (sql, params) round-trip is recorded on `enqueue.calls` so tests
-    can assert on the SQL/params the service generated.
+    can assert on the SQL/params the service generated, and the zone each ran
+    in on `enqueue.zones`.
 
     `when=` ties a response to the first query whose SQL contains that text,
     for queries the service runs concurrently in no fixed order.
     """
     queue: list[tuple[str | None, Any]] = []
     calls: list[tuple[str, list | tuple | None]] = []
+    zones: list[str | None] = []
 
     def take(sql: str) -> Any:
         tied = [i for i, (when, _) in enumerate(queue) if when and when in sql]
@@ -109,8 +112,10 @@ def fake_trino(monkeypatch) -> Callable[[list[str], list[dict[str, Any]]], None]
         params: list | tuple | None = None,
         progress_key: str | None = None,
         handle: object | None = None,
+        zone: str | None = None,
     ):
         calls.append((sql, params))
+        zones.append(zone)
         return take(sql)
 
     async def fake_stream(
@@ -142,6 +147,7 @@ def fake_trino(monkeypatch) -> Callable[[list[str], list[dict[str, Any]]], None]
 
     enqueue.error = enqueue_error  # type: ignore[attr-defined]
     enqueue.calls = calls  # type: ignore[attr-defined]
+    enqueue.zones = zones  # type: ignore[attr-defined]
     return enqueue
 
 
