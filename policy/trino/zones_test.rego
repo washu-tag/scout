@@ -31,30 +31,47 @@ table_operations := ["SelectFromColumns", "ShowColumns", "FilterTables", "Filter
 
 schema_operations := ["ShowTables", "FilterSchemas"]
 
-test_a_connection_that_names_no_zone_reads_the_default_zone_only if {
-	every op in table_operations {
-		zone_allows(op, table_resource("default", "reports"), "")
-		not zone_allows(op, table_resource("imaging", "studies"), "")
-		not zone_allows(op, table_resource("access", "scopes"), "")
+test_a_connection_that_names_no_zone_reads_research_only if {
+	every zone in ["", "research"] {
+		every op in table_operations {
+			zone_allows(op, table_resource("imaging", "studies"), zone)
+			zone_allows(op, table_resource("access", "scopes"), zone)
+			not zone_allows(op, table_resource("default", "reports"), zone)
+		}
 	}
 }
 
-test_a_research_connection_reads_research_schemas_only if {
+test_a_clinical_connection_reads_clinical_schemas_only if {
 	every op in table_operations {
-		zone_allows(op, table_resource("imaging", "studies"), "research")
-		zone_allows(op, table_resource("access", "scopes"), "research")
-		not zone_allows(op, table_resource("default", "reports"), "research")
+		zone_allows(op, table_resource("default", "reports"), "clinical")
+		not zone_allows(op, table_resource("imaging", "studies"), "clinical")
+		not zone_allows(op, table_resource("access", "scopes"), "clinical")
 	}
 }
 
-test_naming_the_default_zone_is_the_same_as_naming_none if {
-	zone_allows("SelectFromColumns", table_resource("default", "reports"), "clinical")
-	not zone_allows("SelectFromColumns", table_resource("imaging", "studies"), "clinical")
+test_a_schema_nobody_listed_is_clinical if {
+	zone_allows("SelectFromColumns", table_resource("site_extras", "t"), "clinical")
+	not zone_allows("SelectFromColumns", table_resource("site_extras", "t"), "")
 }
 
-test_a_schema_nobody_listed_belongs_to_the_default_zone if {
-	zone_allows("SelectFromColumns", table_resource("site_extras", "t"), "")
-	not zone_allows("SelectFromColumns", table_resource("site_extras", "t"), "research")
+test_a_views_owner_reads_the_views_tables_in_any_zone if {
+	every zone in ["", "research", "clinical"] {
+		trino.allow with input as json.patch(
+			zone_input("SelectFromColumns", table_resource("default", "reports"), zone),
+			[{"op": "replace", "path": "/context/identity/user", "value": "trino"}],
+		)
+			with data.view_owner_principals as ["trino"]
+	}
+}
+
+test_report_viewer_reads_commit_history_in_any_zone if {
+	every schema in ["default", "imaging"] {
+		trino.allow with input as json.patch(
+			unmarked("SelectFromColumns", table_resource(schema, "t$history")),
+			[{"op": "replace", "path": "/context/identity/user", "value": "report_viewer_svc"}],
+		)
+		not zone_allows("SelectFromColumns", table_resource(schema, "t$history"), "elsewhere")
+	}
 }
 
 test_an_unknown_zone_reads_no_zone if {
@@ -65,15 +82,15 @@ test_an_unknown_zone_reads_no_zone if {
 
 test_schemas_of_another_zone_are_left_out_of_listings if {
 	every op in schema_operations {
-		zone_allows(op, schema_resource("default"), "")
-		not zone_allows(op, schema_resource("imaging"), "")
-		zone_allows(op, schema_resource("imaging"), "research")
-		not zone_allows(op, schema_resource("default"), "research")
+		zone_allows(op, schema_resource("default"), "clinical")
+		not zone_allows(op, schema_resource("imaging"), "clinical")
+		zone_allows(op, schema_resource("imaging"), "")
+		not zone_allows(op, schema_resource("default"), "")
 	}
 }
 
 test_metadata_schemas_and_catalogs_belong_to_no_zone if {
-	every zone in ["", "research"] {
+	every zone in ["", "clinical"] {
 		zone_allows("SelectFromColumns", table_resource("information_schema", "tables"), zone)
 		zone_allows("ShowTables", schema_resource("information_schema"), zone)
 		zone_allows(

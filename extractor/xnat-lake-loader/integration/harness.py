@@ -49,7 +49,7 @@ def lake(sql: str) -> list[list]:
     return _query("trino-rw", "xnat-lake-loader", sql)
 
 
-def as_user(user: str, sql: str, zone: str | None = "research") -> list[list]:
+def as_user(user: str, sql: str, zone: str | None = None) -> list[list]:
     """What the user may read on a connection in `zone`, through the Trino that asks OPA."""
     return _query("trino", user, sql, zone)
 

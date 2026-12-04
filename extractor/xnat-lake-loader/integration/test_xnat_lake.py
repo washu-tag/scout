@@ -300,15 +300,16 @@ def clinical_table():
 def test_a_connection_reads_one_zone(clinical_table):
     studies = "SELECT count(*) FROM imaging.studies"
     notes = f"SELECT count(*) FROM {clinical_table}"
-    assert as_user("owner", notes, zone=None) == [[1]]
-    assert denied("owner", studies, zone=None)
-    assert as_user("owner", studies, zone="research")[0][0] > 0
-    assert denied("owner", notes, zone="research")
+    assert as_user("owner", notes, zone="clinical") == [[1]]
+    assert denied("owner", studies, zone="clinical")
+    for research in (None, "research"):
+        assert as_user("owner", studies, research)[0][0] > 0
+        assert denied("owner", notes, research)
     assert denied("owner", studies, zone="elsewhere")
     assert denied("owner", notes, zone="elsewhere")
 
 
-@pytest.mark.parametrize("zone", [None, "research"])
+@pytest.mark.parametrize("zone", [None, "clinical"])
 def test_no_query_reads_two_zones(clinical_table, zone):
     both = f"SELECT count(*) FROM imaging.studies, {clinical_table}"
     assert denied("owner", both, zone)
@@ -318,10 +319,10 @@ def test_a_connection_lists_its_own_zone(clinical_table):
     def schemas(zone):
         return {row[0] for row in as_user("owner", "SHOW SCHEMAS FROM delta", zone)}
 
-    assert {"imaging", "access"} <= schemas("research")
-    assert "clinic" not in schemas("research")
-    assert "clinic" in schemas(None)
-    assert not {"imaging", "access"} & schemas(None)
+    assert {"imaging", "access"} <= schemas(None)
+    assert "clinic" not in schemas(None)
+    assert "clinic" in schemas("clinical")
+    assert not {"imaging", "access"} & schemas("clinical")
 
 
 def test_reconcile_removes_a_session_deleted_in_xnat(keys):

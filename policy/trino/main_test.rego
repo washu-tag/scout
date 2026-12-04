@@ -41,7 +41,7 @@ fixture_masked_columns := ["patient_name", "full_patient_name", "zip_or_postal_c
 # === Input builders ===========================================================
 
 select_input(user, groups, catalog, schema, table) := {
-	"context": {"identity": {"user": user, "groups": groups}},
+	"context": {"identity": {"user": user, "groups": groups, "extraCredentials": {"zone": "clinical"}}},
 	"action": {
 		"operation": "SelectFromColumns",
 		"resource": {"table": {"catalogName": catalog, "schemaName": schema, "tableName": table}},
@@ -49,7 +49,7 @@ select_input(user, groups, catalog, schema, table) := {
 }
 
 batch_mask_input(user, groups, catalog, schema, table, column_names) := {
-	"context": {"identity": {"user": user, "groups": groups}},
+	"context": {"identity": {"user": user, "groups": groups, "extraCredentials": {"zone": "clinical"}}},
 	"action": {
 		"operation": "GetColumnMask",
 		"filterResources": [{"column": {
@@ -68,7 +68,7 @@ batch_mask_input(user, groups, catalog, schema, table, column_names) := {
 # type. Used by the type-dispatch mask tests where varchar columns
 # get '[REDACTED]' and everything else gets bare NULL.
 batch_mask_input_typed(user, groups, catalog, schema, table, columns) := {
-	"context": {"identity": {"user": user, "groups": groups}},
+	"context": {"identity": {"user": user, "groups": groups, "extraCredentials": {"zone": "clinical"}}},
 	"action": {
 		"operation": "GetColumnMask",
 		"filterResources": [{"column": {
@@ -84,7 +84,7 @@ batch_mask_input_typed(user, groups, catalog, schema, table, columns) := {
 }
 
 execute_query_input(user, groups) := {
-	"context": {"identity": {"user": user, "groups": groups}},
+	"context": {"identity": {"user": user, "groups": groups, "extraCredentials": {"zone": "clinical"}}},
 	"action": {"operation": "ExecuteQuery"},
 }
 
@@ -211,7 +211,7 @@ test_show_catalogs_no_resource_allowed if {
 
 test_show_tables_schema_allowed if {
 	inp := {
-		"context": {"identity": {"user": "alice", "groups": ["scout-user"]}},
+		"context": {"identity": {"user": "alice", "groups": ["scout-user"], "extraCredentials": {"zone": "clinical"}}},
 		"action": {"operation": "ShowTables", "resource": {"schema": {"catalogName": "delta", "schemaName": "default"}}},
 	}
 	trino.allow with input as inp with trino.user_attrs as{"enabled": true, "groups": ["scout-user"]}
@@ -219,7 +219,7 @@ test_show_tables_schema_allowed if {
 
 test_filter_schemas_allowed if {
 	inp := {
-		"context": {"identity": {"user": "alice", "groups": ["scout-user"]}},
+		"context": {"identity": {"user": "alice", "groups": ["scout-user"], "extraCredentials": {"zone": "clinical"}}},
 		"action": {"operation": "FilterSchemas", "resource": {"schema": {"catalogName": "delta", "schemaName": "default"}}},
 	}
 	trino.allow with input as inp with trino.user_attrs as{"enabled": true, "groups": ["scout-user"]}
@@ -396,7 +396,7 @@ test_select_hidden_table_allowed_with_bypass if {
 test_filter_tables_shows_hidden_table_with_bypass if {
 	# SHOW TABLES surfaces the view-only table for bypass-enabled users.
 	inp := {
-		"context": {"identity": {"user": "admin", "groups": ["scout-admin"]}},
+		"context": {"identity": {"user": "admin", "groups": ["scout-admin"], "extraCredentials": {"zone": "clinical"}}},
 		"action": {
 			"operation": "FilterTables",
 			"resource": {"table": {"catalogName": "delta", "schemaName": "default", "tableName": "reports_report_patient_mapping"}},

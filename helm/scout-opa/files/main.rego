@@ -286,26 +286,29 @@ allow if {
 
 # === Zones ====================================================================
 # Every schema of a guarded catalog belongs to one zone, and a connection reads
-# one zone: the one its `zone` extra credential names, else the default. Tables
-# of another zone are denied and left out of listings, so no query reads two.
-# The client sets the credential, so this keeps zones apart for a user who may
-# read both. What a user may read at all is decided by the other rules.
+# one zone: the one its `zone` extra credential names, else research. Tables of
+# another zone are denied and left out of listings, so no query reads two. The
+# client sets the credential, so this keeps zones apart for a user who may read
+# both. What a user may read at all is decided by the other rules.
 
-default_zone := "clinical"
-
-# Schemas not listed belong to the default zone.
+# Schemas not listed are clinical.
 schema_zones := {"imaging": "research", "access": "research"}
 
 session_zone := zone if {
 	zone := input.context.identity.extraCredentials.zone
-} else := default_zone
+} else := "research"
 
-zone_of(catalog, schema) := object.get(schema_zones, schema, default_zone) if {
+zone_of(catalog, schema) := object.get(schema_zones, schema, "clinical") if {
 	catalog in guarded_catalogs
 	schema != "information_schema"
 }
 
+# A view's owner reads its tables inside the view; the zone is checked on the
+# view itself, for the user who queries it. Report Viewer reads commit history
+# of tables in either zone on one connection.
 zone_blocked if {
+	not is_view_owner
+	not report_viewer_history_read
 	t := input.action.resource.table
 	zone_of(t.catalogName, t.schemaName) != session_zone
 }
