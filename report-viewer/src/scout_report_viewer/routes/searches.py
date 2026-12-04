@@ -68,6 +68,9 @@ from ..csv_upload import (
 from ..ids import new_search_id
 from ..logging_setup import scrub_for_log
 from ..models import (
+    FILTER_CUT_MARKER,
+    MAX_FILTER_CHARS,
+    MAX_FILTERS,
     REPORT_BODY_COLUMNS,
     SEARCH_REQUIRED_COLUMNS,
     ActionInvokeRequest,
@@ -612,6 +615,13 @@ async def invoke_search_action(
                 )
         dropped = len(visible - {r["primary_report_identifier"] for r in reports})
 
+    filters = [
+        _cut_filter(f)
+        for f in (body.filters if body is not None and body.filters else [])[
+            :MAX_FILTERS
+        ]
+    ]
+
     headers = {}
     if invoke_token:
         headers["X-Report-Viewer-Action-Token"] = invoke_token
@@ -625,6 +635,8 @@ async def invoke_search_action(
                     "username": user.sub,
                     "reports": reports,
                     "cohort_truncated": cohort_truncated,
+                    "filters": filters,
+                    "dropped_report_count": dropped,
                 },
                 headers=headers,
             )
@@ -662,6 +674,12 @@ async def delete_search(
             detail="search not found",
         )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _cut_filter(f: str) -> str:
+    if len(f) <= MAX_FILTER_CHARS:
+        return f
+    return f[: MAX_FILTER_CHARS - len(FILTER_CUT_MARKER)] + FILTER_CUT_MARKER
 
 
 # Every report version, so any id a search showed maps to a row.

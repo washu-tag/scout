@@ -347,3 +347,15 @@ might return something like:
 ```
 Note that the example includes no reports for an EPIC MRN of `E123458`, which could happen if that patient ID has been
 determined to be "inconsistent".
+(app_views_ref)=
+## App Views
+
+App views are views in the `app_views` schema that Pluggable Apps read as themselves, with no
+user behind the query, so no row filters or column masks apply. Users can't query them. Their
+names and columns are the same at every site. See
+[App views](../operate/data_authorization.md#app-views) for how a site controls them, and
+[Query Trino from Your App](../customize/trino.md#app-views) for how an app reads them.
+
+| view               | columns                                             | contents                                                                                                                   |
+|--------------------|-----------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------|
+| `patient_id_links` | `scout_patient_id`, `consistent`, `mpi`, `epic_mrn` | One row per report, from every facility: the columns of {ref}`reports_report_patient_mapping <mapping_ref>` without the report's identifier. |

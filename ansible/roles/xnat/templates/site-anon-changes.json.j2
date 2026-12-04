@@ -1,0 +1,10 @@
+{#- The /xapi/anonymize/settings fields whose configured value differs from XNAT's
+    current settings (_xnat_site_anon_current). Omitted fields stay as they are. #}
+{%- set changes = {} -%}
+{%- if _xnat_site_anon_script and _xnat_site_anon_script != _xnat_site_anon_current.sitewideAnonymizationScript -%}
+{%-   set _ = changes.update({'sitewideAnonymizationScript': _xnat_site_anon_script}) -%}
+{%- endif -%}
+{%- if _xnat_site_anon_enabled is defined and _xnat_site_anon_enabled != (_xnat_site_anon_current.enableSitewideAnonymizationScript | bool) -%}
+{%-   set _ = changes.update({'enableSitewideAnonymizationScript': _xnat_site_anon_enabled}) -%}
+{%- endif -%}
+{{ changes | to_json }}

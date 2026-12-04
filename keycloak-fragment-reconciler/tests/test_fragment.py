@@ -12,8 +12,8 @@ from collections.abc import Collection
 import pytest
 from conftest import HOSTNAME, TIERS, fragment_text, with_fields
 
+from scout_keycloak_fragment_reconciler.contract import API_VERSION
 from scout_keycloak_fragment_reconciler.fragment import (
-    API_VERSION,
     RESERVED_CLAIMS,
     FragmentError,
     check_site_rules,
@@ -174,6 +174,16 @@ class TestSendNotifications:
     def test_only_a_yaml_boolean_is_accepted(self, value):
         with pytest.raises(FragmentError, match="sendNotifications"):
             parse(with_fields(f"    sendNotifications: {value}"))
+
+    def test_it_needs_a_lowercase_client_id(self):
+        """Two clientIds that differ only in case would share a service account
+        username, so the second would get none."""
+        text = with_fields("    sendNotifications: true").replace(
+            "clientId: hello", "clientId: Hello"
+        )
+        with pytest.raises(FragmentError, match="must be lowercase"):
+            parse(text)
+        assert parse(fragment_text().replace("clientId: hello", "clientId: Hello"))
 
     def test_it_does_not_open_the_service_account_switch(self):
         with pytest.raises(FragmentError, match="Extra inputs|extra"):

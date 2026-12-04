@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.keycloak.events.admin.AdminEvent;
 import org.keycloak.events.admin.OperationType;
 import org.keycloak.events.admin.ResourceType;
+import org.keycloak.models.ClientModel;
 import org.keycloak.models.GroupModel;
 import org.keycloak.models.KeycloakContext;
 import org.keycloak.models.KeycloakSession;
@@ -83,7 +84,7 @@ class OpaUserBundlePublisherProviderTest {
     }
 
     private void verifyNoMutation() {
-        verify(factory, never()).upsertUser(any(), any(), anyBoolean(), anyList(), anyMap());
+        verify(factory, never()).upsertUser(any(), any(), anyBoolean(), anyList(), anyMap(), any());
         verify(factory, never()).removeUser(any(), any());
     }
 
@@ -94,7 +95,7 @@ class OpaUserBundlePublisherProviderTest {
         provider.onEvent(adminEvent(ResourceType.USER, OperationType.CREATE,
                 "users/u-1", "realm-1", null), false);
         verify(factory).upsertUser("u-1", "alice", true, List.of("scout-user"),
-                Map.of("allowed_facilities", List.of("WUSM")));
+                Map.of("allowed_facilities", List.of("WUSM")), null);
     }
 
     @Test
@@ -111,7 +112,7 @@ class OpaUserBundlePublisherProviderTest {
         stubUser("realm-1", "u-1", "alice", true, List.of("scout-user"), Map.of());
         provider.onEvent(adminEvent(ResourceType.GROUP_MEMBERSHIP, OperationType.CREATE,
                 "users/u-1/groups/g-1", "realm-1", null), false);
-        verify(factory).upsertUser(eq("u-1"), eq("alice"), anyBoolean(), anyList(), anyMap());
+        verify(factory).upsertUser(eq("u-1"), eq("alice"), anyBoolean(), anyList(), anyMap(), any());
     }
 
     @Test
@@ -121,7 +122,7 @@ class OpaUserBundlePublisherProviderTest {
         stubUser("realm-1", "u-1", "alice", true, List.of(), Map.of());
         provider.onEvent(adminEvent(ResourceType.GROUP_MEMBERSHIP, OperationType.DELETE,
                 "users/u-1/groups/g-1", "realm-1", null), false);
-        verify(factory).upsertUser(eq("u-1"), eq("alice"), anyBoolean(), anyList(), anyMap());
+        verify(factory).upsertUser(eq("u-1"), eq("alice"), anyBoolean(), anyList(), anyMap(), any());
     }
 
     @Test
@@ -160,7 +161,7 @@ class OpaUserBundlePublisherProviderTest {
         stubUser("realm-1", "u-1", "alice", true, List.of("scout-user"), Map.of());
         provider.onEvent(adminEvent(ResourceType.USER, OperationType.UPDATE,
                 "users/u-1/role-mappings/realm", "realm-1", null), false);
-        verify(factory).upsertUser(eq("u-1"), eq("alice"), anyBoolean(), anyList(), anyMap());
+        verify(factory).upsertUser(eq("u-1"), eq("alice"), anyBoolean(), anyList(), anyMap(), any());
     }
 
     @Test
@@ -169,6 +170,69 @@ class OpaUserBundlePublisherProviderTest {
         provider.onEvent(adminEvent(ResourceType.GROUP_MEMBERSHIP, OperationType.CREATE,
                 "groups/g-1/children", "realm-1", null), false);
         verifyNoMutation();
+    }
+
+    // Wire session -> realm -> client -> service account, with the client's grant.
+    private UserModel stubServiceAccount(String realmId, String clientId, String grant) {
+        RealmModel realm = mock(RealmModel.class);
+        RealmProvider realms = mock(RealmProvider.class);
+        when(session.realms()).thenReturn(realms);
+        when(realms.getRealm(realmId)).thenReturn(realm);
+        ClientModel client = mock(ClientModel.class);
+        when(realm.getClientById(clientId)).thenReturn(client);
+        when(client.getAttribute(AppViewGrants.CLIENT_ATTRIBUTE)).thenReturn(grant);
+        UserProvider users = mock(UserProvider.class);
+        when(session.users()).thenReturn(users);
+        UserModel user = mock(UserModel.class);
+        when(users.getServiceAccount(client)).thenReturn(user);
+        when(user.getId()).thenReturn("sa-1");
+        when(user.getUsername()).thenReturn("service-account-subject-broker");
+        when(user.isEnabled()).thenReturn(true);
+        when(user.getGroupsStream()).thenReturn(Stream.empty());
+        when(user.getAttributes()).thenReturn(Map.of());
+        when(user.getServiceAccountClientLink()).thenReturn(clientId);
+        return user;
+    }
+
+    @Test
+    void client_update_upserts_its_service_account_with_the_grant() {
+        stubServiceAccount("realm-1", "c-1", "patient_id_links");
+        provider.onEvent(adminEvent(ResourceType.CLIENT, OperationType.UPDATE,
+                "clients/c-1", "realm-1", null), false);
+        verify(factory).recordServiceAccount("c-1", "sa-1");
+        verify(factory).upsertUser("sa-1", "service-account-subject-broker", true,
+                List.of(), Map.of(), List.of("patient_id_links"));
+    }
+
+    @Test
+    void client_subresource_event_upserts_its_service_account() {
+        stubServiceAccount("realm-1", "c-1", null);
+        provider.onEvent(adminEvent(ResourceType.CLIENT, OperationType.DELETE,
+                "clients/c-1/optional-client-scopes/s-1", "realm-1", null), false);
+        verify(factory).upsertUser("sa-1", "service-account-subject-broker", true,
+                List.of(), Map.of(), List.of());
+    }
+
+    @Test
+    void client_whose_service_account_is_off_drops_it() {
+        stubServiceAccount("realm-1", "c-1", "patient_id_links");
+        when(session.users().getServiceAccount(any())).thenReturn(null);
+        provider.onEvent(adminEvent(ResourceType.CLIENT, OperationType.UPDATE,
+                "clients/c-1", "realm-1", null), false);
+        verify(factory).removeServiceAccountOf("c-1");
+        verify(factory, never()).upsertUser(any(), any(), anyBoolean(), anyList(), anyMap(), any());
+    }
+
+    @Test
+    void deleted_client_drops_its_service_account() {
+        RealmModel realm = mock(RealmModel.class);
+        RealmProvider realms = mock(RealmProvider.class);
+        when(session.realms()).thenReturn(realms);
+        when(realms.getRealm("realm-1")).thenReturn(realm);
+        provider.onEvent(adminEvent(ResourceType.CLIENT, OperationType.DELETE,
+                "clients/c-1", "realm-1", null), false);
+        verify(factory).removeServiceAccountOf("c-1");
+        verify(factory, never()).upsertUser(any(), any(), anyBoolean(), anyList(), anyMap(), any());
     }
 
     @Test
@@ -183,6 +247,6 @@ class OpaUserBundlePublisherProviderTest {
         when(users.getUserById(realm, "u-1")).thenReturn(null);
         provider.onEvent(adminEvent(ResourceType.USER, OperationType.CREATE,
                 "users/u-1", "realm-1", null), false);
-        verify(factory, never()).upsertUser(any(), any(), anyBoolean(), anyList(), anyMap());
+        verify(factory, never()).upsertUser(any(), any(), anyBoolean(), anyList(), anyMap(), any());
     }
 }

@@ -195,6 +195,20 @@ class ScoutUsersResourceTest {
     }
 
     @Test
+    void service_account_is_never_found_as_user() {
+        UserModel account = mock(UserModel.class);
+        when(account.getServiceAccountClientLink()).thenReturn("client-uuid");
+        when(users.getUserById(realm, "sa")).thenReturn(account);
+
+        assertThrows(NoSuchElementException.class, () -> resource.applyApproval(
+                new ScoutUsersResource.ApproveRequest("sa", Map.of())));
+        assertThrows(NoSuchElementException.class, () -> resource.promote("sa"));
+        assertThrows(NoSuchElementException.class, () -> resource.setAttributes("sa", Map.of()));
+        verify(account, never()).joinGroup(any());
+        verify(account, never()).setAttribute(any(), any());
+    }
+
+    @Test
     void approve_already_approved_user_is_rejected_without_reapplying() {
         UserModel target = mock(UserModel.class);
         when(target.getUsername()).thenReturn("alice");

@@ -50,6 +50,28 @@
     tasks_from: cluster_issuer_setup
   when: not aws_deployment
 
+# Trino's clients mount this ConfigMap and wait for it.
+- name: Require the site's internal CA ConfigMap
+  when: aws_deployment
+  block:
+    - name: Read the internal CA ConfigMap
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: scout-internal-ca
+        namespace: '{{ trino_namespace }}'
+      register: trino_internal_ca_configmap
+
+    - name: Assert the site publishes the internal CA certificate
+      ansible.builtin.assert:
+        that: trino_internal_ca_configmap.resources | length > 0
+        quiet: true
+        fail_msg: >-
+          ConfigMap scout-internal-ca is missing from {{ trino_namespace }}. On aws the
+          site provides cert-manager and the scout-internal-ca ClusterIssuer, and with
+          them trust-manager and the scout-internal-ca Bundle that publishes the CA's
+          certificate to every namespace (deploy/README.md).
+
 - name: Create Trino AuthZ env Secret (keystore password + internal shared secret)
   no_log: true
   kubernetes.core.k8s:

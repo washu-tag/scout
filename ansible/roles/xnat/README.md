@@ -305,14 +305,32 @@ xnat_dicom_scp_receivers:
       customProcessing: true
 ```
 
+## Site-wide anonymization
+
+`xnat_site_anon_script_file` names a file holding XNAT's site-wide DicomEdit
+script, which XNAT applies to every DICOM import, and `xnat_site_anon_enabled`
+turns it on or off. After each deploy, `tasks/configure_site_anon.yaml` compares
+them with XNAT's `/xapi/anonymize/settings` and writes only what differs. Either
+one left unset keeps XNAT's current value, so by default the role changes nothing.
+
+The file is read on the machine that runs Ansible. A relative path starts from the
+directory that holds the inventory file; if the inventory is a symlink, from the
+directory of the file it links to. A path that names no file fails the deploy
+before anything is installed.
+
+```yaml
+xnat_site_anon_enabled: true
+xnat_site_anon_script_file: ../../de-script/site-anon.das
+```
+
 ## Key variables
 
 See `defaults/main.yaml`. Commonly set in inventory: `enable_xnat`,
 `keycloak_xnat_client_secret`, `xnat_postgres_password`, `xnat_admin_password`,
 `xnat_site_name`, `xnat_launchpad_description`, `xnat_site_id`, `xnat_admin_email`,
-`xnat_smtp_host`, `xnat_plugins`, `xnat_dicom_scp_receivers`, and the
-`xnat_postgres_*` sizing variables. Chart and image versions are pinned in
-`group_vars/all/versions.yaml`.
+`xnat_smtp_host`, `xnat_plugins`, `xnat_dicom_scp_receivers`,
+`xnat_site_anon_script_file`, and the `xnat_postgres_*` sizing variables. Chart and
+image versions are pinned in `group_vars/all/versions.yaml`.
 
 Startup and readiness use the unauthenticated `/xapi/siteConfig/buildInfo`
 endpoint; liveness checks the TCP listener.

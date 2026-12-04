@@ -70,6 +70,9 @@ class IngestHl7FilesActivity:
             self.health_file,
             create_mapping=create_mapping,
             on_spark_failure=self.on_spark_failure,
+            # Only the site's own report table backs the app views, so a test
+            # ingest into another table can't repoint them.
+            publish_app_views=report_table_name == self.default_report_table_name,
         )
 
         return IngestHl7FilesToDeltaLakeActivityOutput(num_hl7_ingested)

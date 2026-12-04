@@ -28,7 +28,7 @@
 #   exit:   0 if all pass, non-zero if any scenario fails (all scenarios run;
 #           failures are aggregated, not fail-fast)
 #
-# Test scenarios (12):
+# Test scenarios (16):
 #   1. enabled=true, allowed_facilities=["ABCHOSP1"], allowed_modalities=["*"]
 #      -> COUNT(*) FROM test_reports = 3   (only ABCHOSP1 rows)
 #   2. allowed_facilities=["*"]
@@ -57,6 +57,16 @@
 #      -> COUNT(*) FROM test_reports = 3   (same shape as scenario 1
 #         but proves the report_viewer_svc client has the right
 #         Keycloak scopes and OPA impersonation grant)
+#   11. a service account whose client is named `trino`
+#      -> denied: Trino sees `service-account-trino`, not the view owner
+#   12. a person registering a reserved username
+#      -> Keycloak refuses `service-account-*` and `trino`
+#   13. an app principal whose client grants it an app view
+#      -> reads that view and nothing else; a person can't read it, and
+#         clearing the grant on the client revokes it
+#   14. an app exchanging its signed-in user's token for trino-audience
+#      -> Trino refuses the login token, and the exchanged one queries as the
+#         user, with the user's row filter
 
 set -euo pipefail
 
@@ -282,21 +292,24 @@ query_denied() {
 
 # Submit a SQL statement and follow nextUri until done. Returns the
 # combined data array on stdout, or "ERROR: ..." on stderr + non-zero
-# exit if Trino reports an error. The auth curl args (a Bearer header or
-# -u for HTTP Basic) are passed as trailing arguments and reused for the
-# POST and every nextUri follow, so the JWT and PASSWORD paths differ only
-# in how they authenticate. (trino_query_expect_deny keeps its own loop —
-# it inverts this, treating a Trino error as the expected outcome, and
-# needs the raw HTTP status, so sharing would obscure both.)
+# exit if Trino reports an error. An empty user sends no X-Trino-User. The
+# auth curl args (a Bearer header or -u for HTTP Basic) are passed as
+# trailing arguments and reused for the POST and every nextUri follow, so
+# the JWT and PASSWORD paths differ only in how they authenticate.
+# (trino_query_expect_deny keeps its own loop — it inverts this, treating
+# a Trino error as the expected outcome, and needs the raw HTTP status, so
+# sharing would obscure both.)
 _trino_run() {
     local sql=$1 user=$2
     shift 2
     local auth=("$@")
     local next response data page_data err
+    local as_user=()
+    [[ -z "$user" ]] || as_user=(-H "X-Trino-User: $user")
 
     response=$(curl -fsS "${CURL_CA_OPTS[@]}" -X POST "$TRINO_URL/v1/statement" \
         "${auth[@]}" \
-        -H "X-Trino-User: $user" \
+        "${as_user[@]}" \
         -H "X-Trino-Catalog: delta" \
         -H "X-Trino-Schema: default" \
         --data-binary "$sql")
@@ -319,7 +332,7 @@ _trino_run() {
         fi
         response=$(curl -fsS "${CURL_CA_OPTS[@]}" "$next" \
             "${auth[@]}" \
-            -H "X-Trino-User: $user")
+            "${as_user[@]}")
     done
 }
 
@@ -343,15 +356,18 @@ trino_query_via_report_viewer_svc() {
 
 # Variant that expects an access denial. Returns 0 only if Trino refused the
 # query with one; success or any other failure (no token, a transient error)
-# returns 1 and leaves what it saw in GOT.
+# returns 1 and leaves what it saw in GOT. An empty user sends no
+# X-Trino-User, and a third argument replaces superset_svc's token.
 trino_query_expect_deny() {
-    local sql=$1 user=$2
-    local token raw http_code response next
-    token=$(get_svc_token)
+    local sql=$1 user=$2 token=${3:-}
+    local raw http_code response next
+    local as_user=()
+    [[ -n "$token" ]] || token=$(get_svc_token)
+    [[ -z "$user" ]] || as_user=(-H "X-Trino-User: $user")
 
     raw=$(curl -sS "${CURL_CA_OPTS[@]}" -X POST "$TRINO_URL/v1/statement" \
         -H "Authorization: Bearer $token" \
-        -H "X-Trino-User: $user" \
+        "${as_user[@]}" \
         -H "X-Trino-Catalog: delta" \
         -H "X-Trino-Schema: default" \
         --data-binary "$sql" -w "\n%{http_code}")
@@ -374,7 +390,7 @@ trino_query_expect_deny() {
         fi
         raw=$(curl -sS "${CURL_CA_OPTS[@]}" "$next" \
             -H "Authorization: Bearer $token" \
-            -H "X-Trino-User: $user" -w "\n%{http_code}")
+            "${as_user[@]}" -w "\n%{http_code}")
     done
 }
 
@@ -564,6 +580,210 @@ if eventually count_is 3 trino_query_via_report_viewer_svc; then
     ok "report_viewer_svc+impersonation: row filter sees 3 ABCHOSP1 rows"
 else
     fail "report_viewer_svc+impersonation expected 3 rows, got $GOT"
+fi
+
+# --- Scenario 11: a service account named after a trusted principal ---------
+# Trino keeps `service-account-` on every service account, so a
+# client named `trino` queries as `service-account-trino` and gets none of the
+# view owner's exemptions. No X-Trino-User: the token's own identity is what is
+# under test.
+log "scenario 11: a client named trino is not the view owner"
+SQUAT_SECRET=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
+status=$(curl -sS -o /dev/null -w "%{http_code}" -X POST \
+    "$KC_URL/admin/realms/$KC_REALM/clients" \
+    -H "Authorization: Bearer $(get_admin_token)" \
+    -H "Content-Type: application/json" \
+    -d "{\"clientId\":\"trino\",\"enabled\":true,\"publicClient\":false,\"standardFlowEnabled\":false,\"serviceAccountsEnabled\":true,\"fullScopeAllowed\":false,\"secret\":\"$SQUAT_SECRET\",\"defaultClientScopes\":[\"profile\",\"basic\",\"trino-audience\"]}")
+if [[ "$status" != "201" ]]; then
+    fail "could not create the squatting client (HTTP $status)"
+else
+    squat_token=$(_get_svc_token trino "$SQUAT_SECRET")
+    if trino_query_expect_deny "SELECT 1" "" "$squat_token"; then
+        ok "a service account named trino is denied"
+    else
+        fail "a service account named trino was not denied, got: $GOT"
+    fi
+    squat_id=$(curl -fsS "$KC_URL/admin/realms/$KC_REALM/clients?clientId=trino" \
+        -H "Authorization: Bearer $(get_admin_token)" | jq -r '.[0].id')
+    curl -fsS -o /dev/null -X DELETE "$KC_URL/admin/realms/$KC_REALM/clients/$squat_id" \
+        -H "Authorization: Bearer $(get_admin_token)" || true
+fi
+
+# --- Scenario 12: reserved usernames ----------------------------------------
+log "scenario 12: a person cannot take a service account's or trino's username"
+for reserved in service-account-authz-ci trino; do
+    status=$(curl -sS -o /dev/null -w "%{http_code}" -X POST \
+        "$KC_URL/admin/realms/$KC_REALM/users" \
+        -H "Authorization: Bearer $(get_admin_token)" \
+        -H "Content-Type: application/json" \
+        -d "{\"username\":\"$reserved\",\"enabled\":true}")
+    if [[ "$status" == "400" ]]; then
+        ok "username $reserved refused"
+    else
+        fail "username $reserved: expected 400, got $status"
+        if [[ "$status" == "201" ]]; then
+            stray=$(curl -fsS "$KC_URL/admin/realms/$KC_REALM/users?username=$reserved&exact=true" \
+                -H "Authorization: Bearer $(get_admin_token)" | jq -r '.[0].id')
+            curl -fsS -o /dev/null -X DELETE "$KC_URL/admin/realms/$KC_REALM/users/$stray" \
+                -H "Authorization: Bearer $(get_admin_token)" || true
+        fi
+    fi
+done
+
+# --- Scenario 13: an app principal's app-view grant -------------------------
+# The reconciler keeps the grant on an app principal's client; here
+# the client is made by hand so the listener -> bundle -> OPA path is what is
+# under test. The principal queries as itself, so X-Trino-User is its
+# own identity.
+log "scenario 13: an app principal reads only its granted app view"
+APP_CLIENT=authz-ci-app
+APP_USER=service-account-$APP_CLIENT
+APP_VIEW_SQL="SELECT COUNT(*) FROM app_views.authz_ci_links"
+APP_SECRET=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
+
+app_view_count_is() {
+    local expected=$1 out
+    if out=$(_trino_run "$APP_VIEW_SQL" "$APP_USER" -H "Authorization: Bearer $APP_TOKEN" 2>&1); then
+        GOT=$(echo "$out" | jq -r '.[0][0]')
+    else
+        GOT=$out
+    fi
+    [[ "$GOT" == "$expected" ]]
+}
+
+app_view_denied() {
+    trino_query_expect_deny "$APP_VIEW_SQL" "" "$APP_TOKEN"
+}
+
+status=$(curl -sS -o /dev/null -w "%{http_code}" -X POST \
+    "$KC_URL/admin/realms/$KC_REALM/clients" \
+    -H "Authorization: Bearer $(get_admin_token)" \
+    -H "Content-Type: application/json" \
+    -d "{\"clientId\":\"$APP_CLIENT\",\"enabled\":true,\"publicClient\":false,\"standardFlowEnabled\":false,\"serviceAccountsEnabled\":true,\"fullScopeAllowed\":false,\"secret\":\"$APP_SECRET\",\"defaultClientScopes\":[\"profile\",\"basic\",\"trino-audience\"],\"attributes\":{\"scout.app-views\":\"authz_ci_links\"}}")
+if [[ "$status" != "201" ]]; then
+    fail "could not create the app principal's client (HTTP $status)"
+else
+    APP_TOKEN=$(_get_svc_token "$APP_CLIENT" "$APP_SECRET")
+    app_id=$(curl -fsS "$KC_URL/admin/realms/$KC_REALM/clients?clientId=$APP_CLIENT" \
+        -H "Authorization: Bearer $(get_admin_token)" | jq -r '.[0].id')
+    if eventually app_view_count_is 2; then
+        ok "the app principal reads its granted view"
+    else
+        fail "the app principal's granted view: expected 2 rows, got $GOT"
+    fi
+    if trino_query_expect_deny "SELECT COUNT(*) FROM test_reports" "" "$APP_TOKEN"; then
+        ok "the app principal is denied a table it was not granted"
+    else
+        fail "the app principal read test_reports, got: $GOT"
+    fi
+    set_user_state "$USER_ID" true '{"allowed_facilities":["*"],"allowed_modalities":["*"],"bypass_hidden_tables":["true"]}'
+    if trino_query_expect_deny "$APP_VIEW_SQL" "$TEST_USER"; then
+        ok "a person is denied the app view"
+    else
+        fail "a person read the app view, got: $GOT"
+    fi
+    curl -fsS -o /dev/null -X PUT "$KC_URL/admin/realms/$KC_REALM/clients/$app_id" \
+        -H "Authorization: Bearer $(get_admin_token)" \
+        -H "Content-Type: application/json" \
+        -d "{\"clientId\":\"$APP_CLIENT\",\"attributes\":{\"scout.app-views\":\"\"}}"
+    if eventually app_view_denied; then
+        ok "clearing the grant revokes the app view"
+    else
+        fail "the app view was still readable after the grant was cleared, got: $GOT"
+    fi
+    curl -fsS -o /dev/null -X DELETE "$KC_URL/admin/realms/$KC_REALM/clients/$app_id" \
+        -H "Authorization: Bearer $(get_admin_token)" || true
+fi
+
+# --- Scenario 14: an app querying as its signed-in user ---------------------
+# The app exchanges the user's token for one addressed to Trino, as
+# docs/source/customize/trino.md tells app authors to. A password grant stands
+# in for the app's browser login. The client is set up the way the reconciler
+# sets up a fragment client that asks for trino-audience.
+log "scenario 14: an app exchanges its user's token to query as that user"
+EXCHANGE_CLIENT=authz-ci-exchange
+EXCHANGE_SECRET=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
+USER_PASSWORD=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
+TOKEN_URL="$KC_URL/realms/$KC_REALM/protocol/openid-connect/token"
+
+# A password grant is refused while the user has Scout's terms to accept, so
+# record the current terms as accepted, as the terms page would.
+terms_hash() {
+    local locale body
+    locale=$(curl -fsS "$KC_URL/admin/realms/$KC_REALM" \
+        -H "Authorization: Bearer $(get_admin_token)" | jq -r '.defaultLocale // empty')
+    [[ -n "$locale" ]] || return 0
+    body=$(curl -fsS "$KC_URL/resources/$KC_REALM/login/$locale" \
+        | jq -j '.[] | select(.key == "termsBody") | .value')
+    [[ -n "$body" ]] || return 0
+    printf '%s' "$body" | sha256sum | cut -c1-16
+}
+
+exchanged_count_is() {
+    local expected=$1 out
+    if out=$(_trino_run "SELECT COUNT(*) FROM test_reports" "" \
+        -H "Authorization: Bearer $EXCHANGED_TOKEN" 2>&1); then
+        GOT=$(echo "$out" | jq -r '.[0][0]')
+    else
+        GOT=$out
+    fi
+    [[ "$GOT" == "$expected" ]]
+}
+
+curl -fsS -o /dev/null -X PUT "$KC_URL/admin/realms/$KC_REALM/users/$USER_ID" \
+    -H "Authorization: Bearer $(get_admin_token)" \
+    -H "Content-Type: application/json" \
+    -d "$(jq -cn --arg email "$TEST_USER@example.test" --arg terms "$(terms_hash)" \
+        '{enabled: true, email: $email, emailVerified: true, requiredActions: [],
+          attributes: ({allowed_facilities: ["ABCHOSP1"], allowed_modalities: ["*"]}
+            + (if $terms == "" then {} else {scout_terms_hash_accepted: [$terms]} end))}')"
+curl -fsS -o /dev/null -X PUT "$KC_URL/admin/realms/$KC_REALM/users/$USER_ID/reset-password" \
+    -H "Authorization: Bearer $(get_admin_token)" \
+    -H "Content-Type: application/json" \
+    -d "{\"type\":\"password\",\"value\":\"$USER_PASSWORD\",\"temporary\":false}"
+
+status=$(curl -sS -o /dev/null -w "%{http_code}" -X POST \
+    "$KC_URL/admin/realms/$KC_REALM/clients" \
+    -H "Authorization: Bearer $(get_admin_token)" \
+    -H "Content-Type: application/json" \
+    -d "{\"clientId\":\"$EXCHANGE_CLIENT\",\"enabled\":true,\"publicClient\":false,\"standardFlowEnabled\":false,\"directAccessGrantsEnabled\":true,\"fullScopeAllowed\":false,\"secret\":\"$EXCHANGE_SECRET\",\"defaultClientScopes\":[\"web-origins\",\"acr\",\"profile\",\"roles\",\"basic\",\"email\"],\"optionalClientScopes\":[\"trino-audience\"],\"attributes\":{\"standard.token.exchange.enabled\":\"true\"}}")
+if [[ "$status" != "201" ]]; then
+    fail "could not create the exchanging client (HTTP $status)"
+else
+    login_token=$(curl -fsS -X POST "$TOKEN_URL" \
+        -u "$EXCHANGE_CLIENT:$EXCHANGE_SECRET" \
+        -d grant_type=password -d scope=openid \
+        --data-urlencode "username=$TEST_USER" \
+        --data-urlencode "password=$USER_PASSWORD" | jq -r '.access_token // empty') || true
+    if [[ -z "$login_token" ]]; then
+        fail "the test user could not sign in to $EXCHANGE_CLIENT"
+    else
+        status=$(curl -sS -o /dev/null -w "%{http_code}" "${CURL_CA_OPTS[@]}" -X POST \
+            "$TRINO_URL/v1/statement" -H "Authorization: Bearer $login_token" \
+            --data-binary "SELECT 1")
+        if [[ "$status" == "401" ]]; then
+            ok "Trino refuses the app's own login token"
+        else
+            fail "Trino answered the app's login token with HTTP $status, expected 401"
+        fi
+        EXCHANGED_TOKEN=$(curl -fsS -X POST "$TOKEN_URL" \
+            -u "$EXCHANGE_CLIENT:$EXCHANGE_SECRET" \
+            -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+            --data-urlencode "subject_token=$login_token" \
+            -d subject_token_type=urn:ietf:params:oauth:token-type:access_token \
+            -d scope=trino-audience | jq -r '.access_token // empty') || true
+        if [[ -z "$EXCHANGED_TOKEN" ]]; then
+            fail "the token exchange for trino-audience was refused"
+        elif eventually exchanged_count_is 3; then
+            ok "the exchanged token queries as the user, with the user's row filter"
+        else
+            fail "the exchanged token: expected 3 ABCHOSP1 rows, got $GOT"
+        fi
+    fi
+    exchange_id=$(curl -fsS "$KC_URL/admin/realms/$KC_REALM/clients?clientId=$EXCHANGE_CLIENT" \
+        -H "Authorization: Bearer $(get_admin_token)" | jq -r '.[0].id')
+    curl -fsS -o /dev/null -X DELETE "$KC_URL/admin/realms/$KC_REALM/clients/$exchange_id" \
+        -H "Authorization: Bearer $(get_admin_token)" || true
 fi
 
 # ---------------------------------------------------------------------------

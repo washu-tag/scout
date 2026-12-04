@@ -22,6 +22,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- printf "%s.%s" .Values.subdomain (required "domain is required" .Values.domain) -}}
 {{- end }}
 
+{{- define "example.principalId" -}}
+{{- printf "%s-reader" .Values.clientId -}}
+{{- end }}
+
+{{- define "example.principalSecretName" -}}
+{{- printf "%s-keycloak-principal" .Values.clientId -}}
+{{- end }}
+
 {{- define "example.clientSecretName" -}}
 {{- .Values.existingSecret | default (printf "%s-keycloak-client" .Values.clientId) -}}
 {{- end }}

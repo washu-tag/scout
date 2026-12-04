@@ -440,13 +440,8 @@ singleuser:
           name: jupyter-frame-location
       trino-ca:
         name: trino-ca
-        secret:
-          secretName: trino-tls
-          # cert-manager issues this Secret as part of the analytics
-          # playbook; tolerate its absence so a cold deploy doesn't block
-          # spawn (the scout SDK's TLS handshake fails loudly until kubelet
-          # picks up the issued Secret on its next sync).
-          optional: true
+        configMap:
+          name: scout-internal-ca
           items:
             - key: ca.crt
               path: ca.crt

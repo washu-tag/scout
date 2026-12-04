@@ -33,7 +33,9 @@ package trino
 #                                  "allowed_facilities": [...],
 #                                  "allowed_modalities": [...],
 #                                  "redact_select_identifiers": ["true"|"false"],
-#                                  ...
+#                                  ...,
+#                                  "service_account": bool,      # set by the listener
+#                                  "app_views": [view_name, ...] # service accounts only
 #                                }                               # bundled (Keycloak)
 # Table-list entries support two shapes — exact `table` match or
 # `table_prefix` startswith match. See table_entry_matches.
@@ -64,25 +66,68 @@ user_attrs := attrs if {
 }
 
 # === System identities exempt from the `enabled` gate =========================
-# Two identity classes don't go through Keycloak's user-attribute store:
+# Two identity classes don't go through Scout's user approval:
 #   * View-owner principals (`trino`, used by hl7-transformer for DEFINER
 #     views) — see the `is_view_owner` carve-out in row filters / masks.
-#   * Impersonation service principals (`superset_svc`,
-#     `report_viewer_svc`). These only ever issue ImpersonateUser; the
+#   * Impersonation service principals (the Superset and report-viewer
+#     service accounts). These only ever issue ImpersonateUser; the
 #     impersonated end-user is what subsequent /allow calls evaluate.
-# These don't appear in the bundle. Gating /allow on `user_attrs.enabled`
-# without a carve-out would deny their queries entirely, so they get an
-# explicit exemption from the enabled check.
+# Gating /allow on approval without a carve-out would deny their queries
+# entirely, so they get an explicit exemption from the enabled check.
 
-trino_service_principals := {"superset_svc", "report_viewer_svc"}
+trino_service_principals := {
+	"service-account-superset_svc",
+	"service-account-report_viewer_svc",
+}
 
 is_system_identity if input.context.identity.user in view_owner_principals_set
 
 is_system_identity if input.context.identity.user in trino_service_principals
 
+# === App principals (ADR 0046) ================================================
+# A Pluggable App's principal queries as itself, and reads only the app views its
+# principal declares and the site offers, unfiltered and unmasked. The Keycloak
+# listener marks service-account users and copies their client's grant after the
+# user's own attributes, so no attribute can supply either, and the grant holds
+# only while that user is enabled.
+
+app_view_schema := "app_views"
+
+service_account if user_attrs.service_account == true
+
+default app_principal := false
+
+app_principal if {
+	identity_present
+	service_account
+	user_attrs.enabled == true
+}
+
+app_view_grant contains view if {
+	app_principal
+	some view in user_attrs.app_views
+}
+
+in_app_view_schema if {
+	input.action.resource.table.catalogName == "delta"
+	input.action.resource.table.schemaName == app_view_schema
+}
+
+in_app_view_schema if {
+	input.action.resource.schema.catalogName == "delta"
+	input.action.resource.schema.schemaName == app_view_schema
+}
+
+app_view_resource(r) if {
+	app_principal
+	r.catalogName == "delta"
+	r.schemaName == app_view_schema
+}
+
 # `user_enabled` is the approval+enabled gate. True for system identities
 # (carve-out above) and for end-users whose bundle entry has both
-# enabled=true AND membership in one of the approved groups below. The
+# enabled=true AND membership in one of the approved groups below. Never true
+# for any other service account, which reads only through an app-view grant. The
 # group check exists because Keycloak federates from upstream IdPs — a
 # user can land in the realm with enabled=true purely from a successful
 # upstream OIDC login, before going through Scout's approval flow that
@@ -109,6 +154,7 @@ user_enabled if is_system_identity
 user_enabled if {
 	user_attrs.enabled == true
 	user_in_approved_group
+	not service_account
 }
 
 # === Allow rules ==============================================================
@@ -146,6 +192,7 @@ allow if {
 	user_enabled
 	input.action.operation in {"ShowTables", "FilterSchemas"}
 	input.action.resource.schema.catalogName in allowed_catalogs
+	not in_app_view_schema
 }
 
 # Table-/column-level ops: SELECT-style + per-table/per-column filters.
@@ -171,6 +218,8 @@ allow if {
 	}
 	input.action.resource.table.catalogName in allowed_catalogs
 	not hidden_table_blocked
+	not metadata_table_blocked
+	not in_app_view_schema
 }
 
 # Catalog-less operations: ShowCatalogs, ExecuteQuery without a resource,
@@ -181,6 +230,26 @@ allow if {
 	user_enabled
 	input.action.operation in {"ExecuteQuery", "ReadSystemInformation", "ShowCatalogs"}
 	not input.action.resource
+}
+
+# An app principal runs queries, reaches the delta catalog, and selects from its
+# granted views. Nothing else, including listing what it may read.
+allow if {
+	app_principal
+	input.action.operation == "ExecuteQuery"
+	not input.action.resource
+}
+
+allow if {
+	app_principal
+	input.action.operation == "AccessCatalog"
+	input.action.resource.catalog.name == "delta"
+}
+
+allow if {
+	input.action.operation == "SelectFromColumns"
+	in_app_view_schema
+	input.action.resource.table.tableName in app_view_grant
 }
 
 # CreateViewWithSelectFromColumns: Trino calls this when a user queries
@@ -200,16 +269,14 @@ allow if {
 # ImpersonateUser: only the configured Trino service principals may set
 # X-Trino-User to override the effective query identity. End users connecting
 # directly via JWT (Jupyter) cannot impersonate; only the impersonation-pattern
-# clients (Superset, report-viewer) can. The Trino JWT user-mapping
-# strips the Keycloak `service-account-` prefix, so identity.user matches the
-# bare client_id here. Deliberately does NOT check user_enabled — service
-# principals aren't in data.users. The target may not be a service principal or
-# view owner, whose identities carry exemptions an end user must not inherit.
+# clients (Superset, report-viewer) can. The target may not be a view owner or
+# a service account, whose identities carry exemptions or grants an end user
+# must not inherit.
 allow if {
 	input.action.operation == "ImpersonateUser"
 	input.context.identity.user in trino_service_principals
-	not input.action.resource.user.user in trino_service_principals
 	not input.action.resource.user.user in view_owner_principals_set
+	not startswith(input.action.resource.user.user, "service-account-")
 }
 
 # === Row filters ==============================================================
@@ -332,6 +399,14 @@ hidden_table_bypass if {
 	val[0] == "true"
 }
 
+# Metadata tables (`reports$history`, `reports$partitions`, ...) are closed to
+# everyone but Report Viewer's `$history` read. Column masks do not reach the
+# column values `$partitions` and `$transactions` hold.
+metadata_table_blocked if {
+	contains(input.action.resource.table.tableName, "$")
+	not report_viewer_history_read
+}
+
 hidden_table_blocked if {
 	is_hidden_table
 	not hidden_table_bypass
@@ -387,11 +462,11 @@ attribute_scopes_table(config) if {
 # Report Viewer keys its query cache on each table's latest Delta commit, read
 # as its own identity, which has no attributes and so would be clamped to zero
 # rows. A $history table holds commit metadata, not report rows, so this read
-# skips row filters and, for the hidden tables behind the epic views, the hidden
-# check. Exactly $history: $files and $partitions carry column statistics.
+# skips row filters, the metadata-table denial and, for the hidden tables behind
+# the epic views, the hidden check. Exactly $history: $files and $partitions carry column statistics.
 # Report Viewer must never return history rows to a user.
 report_viewer_history_read if {
-	input.context.identity.user == "report_viewer_svc"
+	input.context.identity.user == "service-account-report_viewer_svc"
 	endswith(input.action.resource.table.tableName, "$history")
 }
 
@@ -399,6 +474,7 @@ report_viewer_history_read if {
 # has valid non-wildcard values for, scoped to that attribute's tables.
 rowFilters contains {"expression": expr} if {
 	not is_view_owner
+	not app_view_resource(input.action.resource.table)
 	some attr_name, config in data.attribute_filters
 	attribute_scopes_table(config)
 	not has_wildcard(attr_name)
@@ -415,6 +491,7 @@ rowFilters contains {"expression": expr} if {
 # with AND), so missing values on any one dimension blocks all rows.
 rowFilters contains {"expression": "1=0"} if {
 	not is_view_owner
+	not app_view_resource(input.action.resource.table)
 	some attr_name, config in data.attribute_filters
 	attribute_scopes_table(config)
 	not has_wildcard(attr_name)
@@ -461,6 +538,7 @@ batchColumnMasks contains {"index": i, "viewExpression": {"expression": expr}} i
 	should_mask
 	some i, resource in input.action.filterResources
 	resource.column.catalogName == "delta"
+	not app_view_resource(resource.column)
 	resource.column.columnName in masked_columns
 	expr := mask_expression(resource.column)
 }
@@ -486,4 +564,6 @@ decision_context := {
 	"redact_select_identifiers": object.get(user_attrs, "redact_select_identifiers", ["unset"]),
 	"bypass_hidden_tables": hidden_table_bypass,
 	"row_filters": rowFilters,
+	"app_principal": app_principal,
+	"app_views": app_view_grant,
 }

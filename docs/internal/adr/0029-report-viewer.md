@@ -1,7 +1,7 @@
 # ADR 0029: Report Viewer Service for Chat
 
 **Date**: 2026-07-07
-**Status**: Accepted
+**Status**: Accepted (partially superseded by [ADR 0046](0046-trino-for-pluggable-apps.md))
 **Decision Owner**: TAG Team
 **Supersedes**: Open WebUI's Trino-access parts of ADR 0019, ADR 0020, and ADR 0022 (the MCP Trino tool, openwebui_mcp_svc, and the interim PASSWORD authenticator)
 
@@ -12,6 +12,8 @@ table of reports — the same just-in-time re-run pattern as `scout_find_reports
 spec is sanitized server-side before it's persisted or rendered, and the frontend
 renders it in CSP-safe mode, consistent with this ADR's existing iframe security
 posture.
+
+**Superseded in part by [ADR 0046](0046-trino-for-pluggable-apps.md).** Report-viewer's Trino identity is its service account's username, `service-account-report_viewer_svc`, so that is the principal in OPA's `trino_service_principals`. The flows below name it `report_viewer_svc`.
 
 ## Context
 

@@ -57,7 +57,7 @@ class BundleAssemblerTest {
         attrs.put("redact_select_identifiers", List.of("false"));
 
         Map<String, Object> payload = BundleAssembler.userPayload(
-                true, List.of("scout-user"), attrs);
+                true, List.of("scout-user"), attrs, null);
 
         assertEquals(true, payload.get("enabled"));
         assertEquals(List.of("scout-user"), payload.get("groups"));
@@ -69,7 +69,7 @@ class BundleAssemblerTest {
     void user_payload_groups_default_to_empty_list_when_null() {
         // The provider should always pass a non-null list, but be defensive
         // here so a misuse doesn't produce a malformed bundle.
-        Map<String, Object> payload = BundleAssembler.userPayload(true, null, Map.of());
+        Map<String, Object> payload = BundleAssembler.userPayload(true, null, Map.of(), null);
         assertEquals(List.of(), payload.get("groups"));
     }
 
@@ -86,7 +86,7 @@ class BundleAssemblerTest {
         attrs.put("kc.something.internal", List.of("ignore"));
 
         Map<String, Object> payload = BundleAssembler.userPayload(
-                true, List.of("scout-user"), attrs);
+                true, List.of("scout-user"), attrs, null);
 
         assertTrue(payload.containsKey("allowed_facilities"));
         assertFalse(payload.containsKey("email"), "email should be excluded");
@@ -97,8 +97,39 @@ class BundleAssemblerTest {
     @Test
     void disabled_user_serialized_as_enabled_false() {
         Map<String, Object> payload = BundleAssembler.userPayload(false,
-                List.of("scout-user"), Map.of("allowed_facilities", List.of("WUSM")));
+                List.of("scout-user"), Map.of("allowed_facilities", List.of("WUSM")), null);
         assertEquals(false, payload.get("enabled"));
+    }
+
+    @Test
+    void user_is_not_service_account_and_has_no_grant() {
+        Map<String, Object> payload = BundleAssembler.userPayload(
+                true, List.of("scout-user"), Map.of(), null);
+        assertEquals(false, payload.get("service_account"));
+        assertFalse(payload.containsKey("app_views"));
+    }
+
+    @Test
+    void service_account_carries_its_clients_grant() {
+        Map<String, Object> payload = BundleAssembler.userPayload(
+                true, List.of(), Map.of(), List.of("patient_id_links"));
+        assertEquals(true, payload.get("service_account"));
+        assertEquals(List.of("patient_id_links"), payload.get("app_views"));
+    }
+
+    @Test
+    void attributes_cannot_supply_the_flag_or_the_grant() {
+        Map<String, List<String>> attrs = Map.of(
+                "service_account", List.of("true"),
+                "app_views", List.of("patient_id_links"));
+
+        Map<String, Object> user = BundleAssembler.userPayload(true, List.of(), attrs, null);
+        assertEquals(false, user.get("service_account"));
+        assertFalse(user.containsKey("app_views"));
+
+        Map<String, Object> account = BundleAssembler.userPayload(true, List.of(), attrs, List.of());
+        assertEquals(true, account.get("service_account"));
+        assertEquals(List.of(), account.get("app_views"));
     }
 
     @Test

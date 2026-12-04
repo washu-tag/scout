@@ -359,6 +359,9 @@ k3s_cluster:
     keycloak_report_viewer_svc_client_secret: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
     # The fragment reconciler's principal (ADR 0037)
     keycloak_fragment_reconciler_svc_client_secret: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+    # App views offered to every Pluggable App's principal, which it
+    # reads unfiltered through Trino. Default is ALL; [] offers none.
+    # keycloak_fragment_reconciler_offered_app_views: [patient_id_links]
     # XNAT's confidential OIDC client secret. Required only when enable_xnat is
     # true. See the XNAT section below.
     # keycloak_xnat_client_secret: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
@@ -767,10 +770,10 @@ k3s_cluster:
         cpu: 2
         memory: 8Gi
     # Superset dashboard bundles to install. Built-in bundles: core (Scout
-    # main dashboard), quality (Quality & TAT dashboard), patients. Removing a
+    # main dashboard), quality (Quality & TAT dashboard). Removing a
     # bundle later won't remove already-imported assets — drop them via the
     # Superset UI if needed.
-    # scout_dashboard_bundles: [core, quality, patients]
+    # scout_dashboard_bundles: [core, quality]
 
     #---------------------------------------------------------------------------
     # Hive Metastore

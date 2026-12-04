@@ -21,6 +21,8 @@ elasticsearch_version: 9.5.4
 # v1.21.3+ is built with go1.26.10 and a clean CA bundle (the ACME issuer calls out with credentials).
 # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager
 cert_manager_version: v1.21.3
+# renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=trust-manager
+trust_manager_version: v0.26.0
 # renovate: datasource=helm registryUrl=https://helm.k8ssandra.io/stable depName=cass-operator
 cass_operator_version: 0.67.2
 # Managed by cass-operator (pulls k8ssandra/cass-management-api).
@@ -38,9 +40,10 @@ postgres_image_tag: 18.3-system-trixie
 
 # Databases & Data Storage - Valkey
 # renovate: datasource=helm registryUrl=https://valkey-io.github.io/valkey-helm/ depName=valkey
-valkey_chart_version: 0.12.0
+valkey_chart_version: 0.12.1
+# Both images stay on the minor version the chart ships (allowedVersions in renovate.json5).
 # renovate: datasource=docker depName=valkey/valkey
-valkey_image_tag: 9.1.2
+valkey_image_tag: 9.1.4
 # renovate: datasource=docker depName=ghcr.io/oliver006/redis_exporter
 redis_exporter_image_tag: v1.79.0
 
