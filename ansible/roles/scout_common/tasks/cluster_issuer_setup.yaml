@@ -1,16 +1,10 @@
 ---
-# Bootstrap a self-signed CA for Scout internal TLS (Trino now; future internal
-# services that need cluster-internal TLS will reuse the same CA).
+# Scout's internal CA, the scout-internal-ca ClusterIssuer that signs internal TLS
+# certificates, and the ConfigMap of the same name in every namespace that clients
+# trust it from (ADR 0045). Idempotent; can be called from multiple roles.
 #
-# Standard cert-manager "bootstrap CA" pattern:
-#   1. scout-selfsigned-bootstrap (SelfSigned ClusterIssuer) — issues the CA cert
-#   2. scout-ca (Certificate, isCA: true) — the actual CA cert + key in
-#      cert-manager namespace; output Secret 'scout-ca' has tls.crt, tls.key, ca.crt
-#   3. scout-internal-ca (CA ClusterIssuer) — signs all internal certs using
-#      the scout-ca Secret
-#
-# Idempotent; can be called from multiple roles. The Certificate has a long
-# duration (10y) and renews 1y before expiry, so re-deploys don't churn it.
+# The CA keeps its key when it renews, so the published certificate keeps
+# verifying certificates issued before the renewal.
 
 - name: Create Scout SelfSigned bootstrap ClusterIssuer
   kubernetes.core.k8s:
@@ -39,6 +33,7 @@
         privateKey:
           algorithm: ECDSA
           size: 256
+          rotationPolicy: Never
         duration: 87600h # 10 years
         renewBefore: 8760h # 1 year
         issuerRef:
@@ -68,3 +63,25 @@
       spec:
         ca:
           secretName: scout-ca
+
+- name: Publish the Scout internal CA certificate to every namespace
+  kubernetes.core.k8s:
+    state: present
+    wait: true
+    wait_condition:
+      type: Synced
+      status: 'True'
+    wait_timeout: 120
+    definition:
+      apiVersion: trust.cert-manager.io/v1alpha1
+      kind: Bundle
+      metadata:
+        name: scout-internal-ca
+      spec:
+        sources:
+          - secret:
+              name: scout-ca
+              key: ca.crt
+        target:
+          configMap:
+            key: ca.crt

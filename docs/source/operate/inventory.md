@@ -999,6 +999,28 @@ On a GitOps site these are cluster-vars of the same names (`enable_notifications
 `launchpad_postgres_password` in the site's secret values; an aws site creates the
 database in RDS itself (`deploy/required-secrets.md`).
 
+(pluggable-apps-trino)=
+#### Pluggable Apps' Access to Trino
+
+A Pluggable App can query Trino as its signed-in user, or as itself through
+[app views](data_authorization.md#app-views), which it reads unfiltered. Installing the app
+is the approval, so both are offered to every app by default. Narrow either offer
+site-wide:
+
+```yaml
+# Client scopes a fragment may ask for. trino-audience lets an app query as its user;
+# drop it to stop that. Default: trino-audience, plus xnat-audience with enable_xnat.
+keycloak_fragment_reconciler_offered_client_scopes: [trino-audience]
+# App views an app may read as itself, unfiltered: ALL (the default), a list, or [].
+keycloak_fragment_reconciler_offered_app_views: [patient_id_links]
+```
+
+Then run `make install-auth`. An app that names something the site
+no longer offers keeps its Keycloak client but loses that access.
+
+On a GitOps site, `keycloak_fragment_reconciler_offered_app_views` is a cluster-var:
+`ALL`, a comma-separated list, or empty for none.
+
 #### Ollama Models
 
 Specify which AI models to pull automatically:

@@ -14,7 +14,7 @@ FROM python:3.12-slim AS base
 # Debian security patches lag this base image tag; pull them in explicitly
 # until upstream rebuilds. No-op once the base image catches up.
 RUN apt-get update && apt-get install -y --no-install-recommends --only-upgrade \
-        bsdutils libblkid1 liblastlog2-2 libmount1 libsmartcols1 libuuid1 login mount util-linux \
+        bsdutils libblkid1 liblastlog2-2 libmount1 libsmartcols1 libuuid1 login login.defs passwd mount util-linux \
         ca-certificates libssl3t64 openssl openssl-provider-legacy \
         perl-base libsqlite3-0 gzip libpcre2-8-0 zlib1g libzstd1 \
     && rm -rf /var/lib/apt/lists/*

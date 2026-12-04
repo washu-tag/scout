@@ -15,11 +15,14 @@ import java.util.stream.Collectors;
 import org.jboss.logging.Logger;
 import org.keycloak.Config;
 import org.keycloak.events.EventListenerProviderFactory;
+import org.keycloak.models.AbstractKeycloakTransaction;
 import org.keycloak.models.GroupModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.models.RealmModel;
+import org.keycloak.models.UserModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
+import org.keycloak.provider.ProviderEvent;
 import org.keycloak.utils.StringUtil;
 
 /**
@@ -75,6 +78,10 @@ public class OpaUserBundlePublisherProviderFactory implements EventListenerProvi
     // when a user is renamed — the bundle would keep both names, and a later
     // user recycling the old username would inherit the renamed user's attrs.
     private final ConcurrentHashMap<String, String> userIdToUsername = new ConcurrentHashMap<>();
+    // Client id -> its service account's user id, so the account leaves the bundle
+    // with its client: deleting a client deletes its service account without a USER
+    // admin event, and the removed-user event does not reliably reach this listener.
+    private final ConcurrentHashMap<String, String> clientToServiceAccount = new ConcurrentHashMap<>();
     private final AtomicReference<ScheduledFuture<?>> pendingPublish = new AtomicReference<>();
 
     private MinioBundleUploader uploader;
@@ -143,6 +150,32 @@ public class OpaUserBundlePublisherProviderFactory implements EventListenerProvi
         // Keycloak before it's stabilized. 5s is enough to clear the
         // common startup contention without making cold-start painful.
         scheduler.schedule(() -> seedFromKeycloak(factory), INITIAL_PUBLISH_DELAY_MS, TimeUnit.MILLISECONDS);
+        factory.register(this::onProviderEvent);
+    }
+
+    // Drops a user of this realm removed without a USER admin event, once the removal
+    // commits. The event fires for every realm, inside the removing transaction.
+    void onProviderEvent(ProviderEvent event) {
+        if (!(event instanceof UserModel.UserRemovedEvent removed)) {
+            return;
+        }
+        RealmModel realm = removed.getRealm();
+        if (realm == null || !realmName.equals(realm.getName())) {
+            return;
+        }
+        String userId = removed.getUser().getId();
+        String username = removed.getUser().getUsername();
+        removed.getKeycloakSession().getTransactionManager().enlistAfterCompletion(
+                new AbstractKeycloakTransaction() {
+                    @Override
+                    protected void commitImpl() {
+                        removeUser(userId, username);
+                    }
+
+                    @Override
+                    protected void rollbackImpl() {
+                    }
+                });
     }
 
     @Override
@@ -166,7 +199,7 @@ public class OpaUserBundlePublisherProviderFactory implements EventListenerProvi
     // === Mutation API (called from per-session provider) =================
 
     void upsertUser(String userId, String username, boolean userEnabled, List<String> groups,
-                    Map<String, List<String>> attributes) {
+                    Map<String, List<String>> attributes, List<String> appViews) {
         if (!enabled || username == null) {
             return;
         }
@@ -178,8 +211,24 @@ public class OpaUserBundlePublisherProviderFactory implements EventListenerProvi
                 users.remove(previous);
             }
         }
-        users.put(username, BundleAssembler.userPayload(userEnabled, groups, attributes));
+        users.put(username, BundleAssembler.userPayload(userEnabled, groups, attributes, appViews));
         scheduleDebouncedPublish();
+    }
+
+    void recordServiceAccount(String clientId, String userId) {
+        if (enabled && clientId != null && userId != null) {
+            clientToServiceAccount.put(clientId, userId);
+        }
+    }
+
+    void removeServiceAccountOf(String clientId) {
+        if (!enabled || clientId == null) {
+            return;
+        }
+        String userId = clientToServiceAccount.remove(clientId);
+        if (userId != null) {
+            removeUser(userId, null);
+        }
     }
 
     void removeUser(String userId, String username) {
@@ -218,6 +267,7 @@ public class OpaUserBundlePublisherProviderFactory implements EventListenerProvi
         this.enabled = true;
         this.scheduler = testScheduler;
         this.debounceMs = DEFAULT_DEBOUNCE_MS;
+        this.realmName = "scout";
     }
 
     // Overload that also injects a (mock) uploader, so the publish/retry path
@@ -312,12 +362,16 @@ public class OpaUserBundlePublisherProviderFactory implements EventListenerProvi
                     }
                     if (user.getId() != null) {
                         userIdToUsername.put(user.getId(), username);
+                        if (user.getServiceAccountClientLink() != null) {
+                            clientToServiceAccount.put(user.getServiceAccountClientLink(), user.getId());
+                        }
                     }
                     List<String> groups = user.getGroupsStream()
                             .map(GroupModel::getName)
                             .collect(Collectors.toList());
                     Map<String, Object> payload = BundleAssembler.userPayload(
-                            user.isEnabled(), groups, user.getAttributes());
+                            user.isEnabled(), groups, user.getAttributes(),
+                            AppViewGrants.of(realm, user));
                     users.put(username, payload);
                 });
                 log.infof("OPA bundle seed: loaded %d users from realm %s", users.size(), realmName);

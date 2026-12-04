@@ -9,7 +9,8 @@ power, and it removes the timer rather than lengthening it.
 
 Apply order per fragment is chosen so every prefix is inert: a client with no
 roles yields an empty claim and the app 403s. Tier edges go last, because an
-edge is what makes a role reach a user.
+edge is what makes a role reach a user. An app principal goes through the same
+steps with nothing to grant, so a clientId that changes kind loses what it had.
 """
 
 from __future__ import annotations
@@ -22,10 +23,12 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import TypeVar
 
-from . import shutdown, translate
-from .fragment import ClientSpec, Fragment, FragmentError, check_site_rules, parse
+from . import contract, fragment, principal, shutdown, translate
+from .contract import FragmentError
+from .fragment import ClientSpec, Fragment
 from .k8s import ApiError, Client, value_of
 from .keycloak import Admin, KeycloakError
+from .principal import AppPrincipal
 from .settings import Settings
 
 log = logging.getLogger("keycloak-fragment-reconciler")
@@ -55,14 +58,26 @@ TIER_RECHECK_SECONDS = 600.0
 
 T = TypeVar("T")
 
+KINDS = {fragment.KIND: fragment.from_mapping, principal.KIND: principal.from_mapping}
+
+
+def parse(text: str) -> Fragment | AppPrincipal:
+    """One document of any kind, or a FragmentError an author can act on."""
+    raw = contract.load(text)
+    kind = raw.get("kind")
+    read = KINDS.get(kind) if isinstance(kind, str) else None
+    if read is None:
+        raise FragmentError(f"kind {kind!r} is not one of {', '.join(sorted(KINDS))}")
+    return read(raw)
+
 
 @dataclass
 class Claim:
-    """One client a fragment asks for, and where it came from."""
+    """One client a document asks for, and where it came from."""
 
     namespace: str
     configmap: str
-    spec: ClientSpec
+    spec: translate.Spec
     # The ConfigMap `data` key it came from, so two documents in one ConfigMap
     # are distinguishable in an outcome and in a metric label set.
     document: str = ""
@@ -255,29 +270,25 @@ class Reconciler:
             return claims
         for key, text in sorted(data.items()):
             try:
-                document: Fragment = parse(text)
+                document = parse(text)
             except FragmentError as exc:
                 snapshot.unparsable_sources.add(source)
                 snapshot.outcomes.append(
                     Outcome(source, "", INVALID, str(exc), document=key)
                 )
                 continue
-            for spec in document.clients:
+            specs = document.clients if isinstance(document, Fragment) else [document]
+            for spec in specs:
                 # Named, therefore protected from GC even if it fails below.
                 snapshot.seen_client_ids.add(spec.client_id)
                 try:
-                    check_site_rules(
-                        spec,
-                        hostname=self.settings.server_hostname,
-                        tiers=self.settings.tier_roles,
-                        offered_scopes=self.settings.offered_client_scopes,
-                    )
+                    self._check_site_rules(spec)
                 except FragmentError as exc:
                     snapshot.outcomes.append(
                         Outcome(source, spec.client_id, INVALID, str(exc), document=key)
                     )
                     continue
-                if spec.app_origin != spec.app_url:
+                if isinstance(spec, ClientSpec) and spec.app_origin != spec.app_url:
                     log.debug(
                         "%s: webOrigins for %s is the origin %s, from appUrl %s",
                         source,
@@ -287,6 +298,19 @@ class Reconciler:
                     )
                 claims.append(Claim(namespace, name, spec, document=key))
         return claims
+
+    def _check_site_rules(self, spec: translate.Spec) -> None:
+        if isinstance(spec, AppPrincipal):
+            principal.check_site_rules(
+                spec, offered_app_views=self.settings.offered_app_views
+            )
+            return
+        fragment.check_site_rules(
+            spec,
+            hostname=self.settings.server_hostname,
+            tiers=self.settings.tier_roles,
+            offered_scopes=self.settings.offered_client_scopes,
+        )
 
     def _arbitrate(
         self, contenders: dict[str, list[Claim]], snapshot: Snapshot
@@ -448,9 +472,7 @@ class Reconciler:
         secret, problem = self._read_secret(claim)
         if secret is None:
             return Outcome(claim.source, spec.client_id, FAILED, problem)
-        desired = translate.client_representation(
-            spec, secret=secret, source=claim.source
-        )
+        desired = translate.representation(spec, secret=secret, source=claim.source)
         try:
             client, stop = self._ensure_client(claim, desired, secret, listed=listed)
             if stop is not None:
@@ -461,7 +483,7 @@ class Reconciler:
             self._reconcile_tier_edges(uuid, spec, roles=roles, new_roles=new_roles)
             linked = client.get("optionalClientScopes") or []
             self._reconcile_client_scopes(uuid, spec, linked=linked)
-            self._reconcile_notifications(uuid, spec, linked=linked)
+            self._reconcile_capability_scopes(uuid, spec, linked=linked)
         except KeycloakError as exc:
             level = log.warning if exc.retryable else log.error
             level("applying %s failed: %s", spec.client_id, exc)
@@ -561,7 +583,7 @@ class Reconciler:
             return False
 
     def _reconcile_roles(
-        self, uuid: str, spec: ClientSpec
+        self, uuid: str, spec: translate.Spec
     ) -> tuple[dict[str, dict], set[str]]:
         """Returns the client's roles by name, and the ones this pass created.
 
@@ -592,7 +614,7 @@ class Reconciler:
             return live, created
         return {name: role for name, role in live.items() if name in desired}, created
 
-    def _reconcile_mappers(self, uuid: str, spec: ClientSpec) -> None:
+    def _reconcile_mappers(self, uuid: str, spec: translate.Spec) -> None:
         live = self.admin.protocol_mappers(uuid)
         write, delete = translate.mapper_drift(live, translate.protocol_mappers(spec))
         by_name = {m.get("name"): m for m in live}
@@ -616,7 +638,7 @@ class Reconciler:
     def _reconcile_tier_edges(
         self,
         uuid: str,
-        spec: ClientSpec,
+        spec: translate.Spec,
         *,
         roles: dict[str, dict],
         new_roles: set[str],
@@ -683,17 +705,20 @@ class Reconciler:
                 )
 
     def _reconcile_client_scopes(
-        self, uuid: str, spec: ClientSpec, *, linked: list[str]
+        self, uuid: str, spec: translate.Spec, *, linked: list[str]
     ) -> None:
         """After the tier edges, because a linked scope is itself a grant.
 
         `linked` is the client's optional scopes as listed or created this pass,
         so a converged client costs no read. Scopes the site does not offer are
-        never touched. Removals go first, so a scope missing from the realm can
-        never hold back a revocation.
+        never touched, and neither are the ones a capability links. Removals go
+        first, so a scope missing from the realm can never hold back a
+        revocation.
         """
-        offered = set(self.settings.offered_client_scopes)
-        want = set(spec.client_scopes)
+        offered = set(self.settings.offered_client_scopes) - {
+            scope for _, scope, _ in translate.capability_scopes(spec)
+        }
+        want = set(translate.offered_scopes_wanted(spec)) & offered
         have = set(linked) & offered
         if want == have:
             return
@@ -716,42 +741,82 @@ class Reconciler:
                 partial(self.admin.add_optional_client_scope, uuid, ids[name]),
             )
 
-    def _reconcile_notifications(
-        self, uuid: str, spec: ClientSpec, *, linked: list[str]
+    def _reconcile_capability_scopes(
+        self, uuid: str, spec: translate.Spec, *, linked: list[str]
     ) -> None:
-        """Last, because the scope is what lets the app send (ADR 0043).
+        """Last, because a capability's scope is what lets the app use it.
 
         The service account is already on or off by here, from the client
-        representation; without this scope its token carries nothing the
-        launchpad accepts. The scope belongs to the base realm, so it is only
-        ever linked or unlinked, the way an offered scope is. Its absence is a
-        precondition we do not own, like a missing tier role: on a deploy that
-        brings the scope, the realm import may still be running, and its
-        arrival wakes no watch. So it is retried on `TIER_RETRY_SECONDS`.
+        representation; without the scope its token carries nothing the other
+        service accepts: the launchpad's send role (ADR 0043), or Trino's
+        audience for an app principal. Each scope belongs to the base
+        realm, so it is only ever linked or unlinked, the way an offered scope
+        is. Its absence is a precondition we do not own, like a missing tier
+        role: on a deploy that brings the scope, the realm import may still be
+        running, and its arrival wakes no watch. So it is retried on
+        `TIER_RETRY_SECONDS`.
         """
-        name = translate.NOTIFICATIONS_SCOPE
-        want, have = spec.send_notifications, name in linked
-        if want == have:
-            return
-        ids = {s.get("name"): s.get("id") for s in self.admin.client_scopes()}
-        scope_id = ids.get(name)
-        if not want:
+        ids: dict[str, str] | None = None
+        for needed_by, name, want in translate.capability_scopes(spec):
+            if want == (name in linked):
+                continue
+            if ids is None:
+                ids = {s.get("name"): s.get("id") for s in self.admin.client_scopes()}
+            scope_id = ids.get(name)
+            if not want:
+                self._write(
+                    f"remove scope {name} from {spec.client_id}",
+                    partial(self.admin.remove_optional_client_scope, uuid, scope_id),
+                )
+                continue
+            if not scope_id:
+                self._schedule_recheck(spec.client_id, TIER_RETRY_SECONDS)
+                raise KeycloakError(
+                    404,
+                    f"{needed_by} needs the realm's {name} client scope, which "
+                    "the realm does not have; apply the base realm",
+                )
             self._write(
-                f"remove scope {name} from {spec.client_id}",
-                partial(self.admin.remove_optional_client_scope, uuid, scope_id),
+                f"add scope {name} to {spec.client_id}",
+                partial(self.admin.add_optional_client_scope, uuid, scope_id),
             )
-            return
-        if not scope_id:
-            self._schedule_recheck(spec.client_id, TIER_RETRY_SECONDS)
-            raise KeycloakError(
-                404,
-                f"sendNotifications needs the realm's {name} client scope, which "
-                "the realm does not have; apply the base realm",
+
+    def withdraw_invalid_grants(self, snapshot: Snapshot) -> None:
+        """Clear the app-view grant of a client whose document is invalid.
+
+        An invalid document's client is otherwise left as it is (ADR 0037), so
+        that a mistake in it does not break a working app. A data grant is the
+        exception: it holds only while a valid document declares it,
+        which is also how a view the site stops offering comes off every app. An
+        absent document keeps its grant through the orphan grace period, until
+        its client is deleted.
+
+        Reads the clients GC listed, so it acts only on a complete pass.
+        """
+        stale = [
+            client
+            for client_id, client in snapshot.live_clients.items()
+            if translate.is_ours(client)
+            and (client.get("attributes") or {}).get(translate.APP_VIEWS_ATTRIBUTE)
+            and client_id not in snapshot.claims
+            and (
+                client_id in snapshot.seen_client_ids
+                or translate.source_of(client) in snapshot.unparsable_sources
             )
-        self._write(
-            f"add scope {name} to {spec.client_id}",
-            partial(self.admin.add_optional_client_scope, uuid, scope_id),
-        )
+        ]
+        for client in stale:
+            body = {
+                "clientId": client["clientId"],
+                "attributes": {translate.APP_VIEWS_ATTRIBUTE: ""},
+            }
+            try:
+                self._write(
+                    f"clear the app-view grant of {client['clientId']}, whose "
+                    "document is invalid",
+                    partial(self.admin.update_client, client["id"], body),
+                )
+            except KeycloakError as exc:
+                log.warning("clearing an invalid document's grant failed: %s", exc)
 
     # --- garbage collection ---------------------------------------------
 
@@ -909,7 +974,7 @@ class Reconciler:
         """Book a one-shot pass, keeping the soonest if one is already booked.
 
         Keyed by source for a witnessed deletion, and by clientId for an orphan
-        mid-grace or a sender waiting on the notifications scope. A source
+        mid-grace or a client waiting on a capability's scope. A source
         cannot collide with a clientId, because a clientId may not contain the
         slash a source always has, and a client is never both an orphan and a
         fragment's.
@@ -944,6 +1009,7 @@ class Reconciler:
         # GC before apply, so a fragment that changed clientId resolves in one
         # cycle rather than against its own stale state.
         self.collect(snapshot, now=time.time())
+        self.withdraw_invalid_grants(snapshot)
         for claim in snapshot.claims.values():
             listed = snapshot.live_clients.get(claim.spec.client_id)
             snapshot.outcomes.append(self.apply(claim, listed=listed))
@@ -1069,8 +1135,8 @@ def next_wait(reconciler: Reconciler) -> float | None:
       rather than at the resync interval -- but never in a tight loop, because
       the failure is usually somebody else's deploy still running. This retry
       survives `resync_seconds: -1`: it is startup, not a resync, and a pass
-      that fails `check_tiers` reads nothing and concludes nothing. A sender
-      whose notifications scope is not in the realm yet books a re-check on
+      that fails `check_tiers` reads nothing and concludes nothing. A client
+      whose capability scope is not in the realm yet books a re-check on
       the same interval.
     - A grace period that has to expire. `witness_deletion` books a deadline
       past the grace period so a witnessed absence is re-confirmed from a fresh

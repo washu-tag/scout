@@ -149,7 +149,6 @@ class _SvcTokenCache:
                 "client_secret": settings.trino_auth_client_secret,
             },
             timeout=15.0,
-            verify=settings.trino_ca_cert or True,
         )
         resp.raise_for_status()
         payload = resp.json()
@@ -193,11 +192,11 @@ def _new_conn(user: str | None) -> Any:
         host=settings.trino_host,
         port=settings.trino_port,
         http_scheme=settings.trino_scheme,
-        # `user=` becomes X-Trino-User → OPA evaluates against this identity.
-        user=user or settings.trino_auth_client_id,
+        # `user=` becomes X-Trino-User → OPA evaluates against this identity;
+        # without one, Trino uses the token's own principal.
+        user=user,
         catalog=settings.trino_catalog,
         schema=settings.trino_schema,
-        verify=settings.trino_ca_cert or True,
         auth=JWTAuthentication(token),
     )
 

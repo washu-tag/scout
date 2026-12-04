@@ -13,6 +13,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,12 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.KeycloakTransaction;
+import org.keycloak.models.KeycloakTransactionManager;
+import org.keycloak.models.RealmModel;
+import org.keycloak.models.UserModel;
+import org.keycloak.provider.ProviderEvent;
 import org.mockito.ArgumentCaptor;
 
 /**
@@ -52,7 +59,83 @@ class OpaUserBundlePublisherProviderFactoryTest {
                 username,
                 true,
                 List.of("scout-user"),
-                Map.of("allowed_facilities", List.of(facility)));
+                Map.of("allowed_facilities", List.of(facility)),
+                null);
+    }
+
+    private final KeycloakTransactionManager transactions = mock(KeycloakTransactionManager.class);
+
+    private UserModel.UserRemovedEvent removed(String realmName, String userId, String username) {
+        UserModel user = mock(UserModel.class);
+        when(user.getId()).thenReturn(userId);
+        when(user.getUsername()).thenReturn(username);
+        RealmModel realm = mock(RealmModel.class);
+        when(realm.getName()).thenReturn(realmName);
+        KeycloakSession session = mock(KeycloakSession.class);
+        when(session.getTransactionManager()).thenReturn(transactions);
+        UserModel.UserRemovedEvent event = mock(UserModel.UserRemovedEvent.class);
+        when(event.getUser()).thenReturn(user);
+        when(event.getRealm()).thenReturn(realm);
+        when(event.getKeycloakSession()).thenReturn(session);
+        return event;
+    }
+
+    private KeycloakTransaction enlisted() {
+        ArgumentCaptor<KeycloakTransaction> captor = ArgumentCaptor.forClass(KeycloakTransaction.class);
+        verify(transactions).enlistAfterCompletion(captor.capture());
+        KeycloakTransaction transaction = captor.getValue();
+        transaction.begin();
+        return transaction;
+    }
+
+    @Test
+    void removed_user_leaves_the_snapshot_when_the_removal_commits() {
+        // A deleted client's service account goes without a USER admin event.
+        upsert("u-1", "service-account-subject-broker", "WUSM");
+        factory.onProviderEvent(removed("scout", "u-1", "service-account-subject-broker"));
+        assertTrue(factory.usersForTest().containsKey("service-account-subject-broker"));
+
+        enlisted().commit();
+        assertFalse(factory.usersForTest().containsKey("service-account-subject-broker"));
+        assertNull(factory.mappedUsernameForTest("u-1"));
+    }
+
+    @Test
+    void removal_that_rolls_back_keeps_the_user() {
+        upsert("u-1", "alice", "WUSM");
+        factory.onProviderEvent(removed("scout", "u-1", "alice"));
+        enlisted().rollback();
+        assertTrue(factory.usersForTest().containsKey("alice"));
+    }
+
+    @Test
+    void user_removed_from_another_realm_leaves_the_same_named_user() {
+        upsert("u-1", "admin", "WUSM");
+        factory.onProviderEvent(removed("master", "m-1", "admin"));
+        verify(transactions, never()).enlistAfterCompletion(any());
+        assertTrue(factory.usersForTest().containsKey("admin"));
+    }
+
+    @Test
+    void service_account_leaves_with_its_client() {
+        upsert("sa-1", "service-account-subject-broker", "WUSM");
+        factory.recordServiceAccount("c-1", "sa-1");
+        factory.removeServiceAccountOf("c-1");
+        assertFalse(factory.usersForTest().containsKey("service-account-subject-broker"));
+    }
+
+    @Test
+    void unknown_client_removes_nothing() {
+        upsert("u-1", "alice", "WUSM");
+        factory.removeServiceAccountOf("c-unknown");
+        assertTrue(factory.usersForTest().containsKey("alice"));
+    }
+
+    @Test
+    void other_provider_events_are_ignored() {
+        upsert("u-1", "alice", "WUSM");
+        factory.onProviderEvent(mock(ProviderEvent.class));
+        assertTrue(factory.usersForTest().containsKey("alice"));
     }
 
     @Test
