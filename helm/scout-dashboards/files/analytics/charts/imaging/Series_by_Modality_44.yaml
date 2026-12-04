@@ -1,0 +1,39 @@
+slice_name: Series by Modality
+description: Scans by the modality XNAT recorded for them.
+certified_by: null
+certification_details: null
+viz_type: pie
+params:
+  datasource: 8__table
+  viz_type: pie
+  slice_id: 44
+  groupby:
+    - modality
+  metric: count
+  adhoc_filters: []
+  row_limit: 100
+  sort_by_metric: true
+  color_scheme: presetColors
+  show_labels_threshold: 5
+  show_legend: true
+  legendType: scroll
+  legendOrientation: top
+  label_type: key_value_percent
+  number_format: SMART_NUMBER
+  date_format: smart_date
+  show_labels: true
+  labels_outside: true
+  label_line: true
+  show_total: true
+  outerRadius: 70
+  donut: true
+  innerRadius: 30
+  extra_form_data: {}
+  dashboards:
+    - 3
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 5b919db3-a89e-41e5-b287-c236e7fc3b12
+version: 1.0.0
+dataset_uuid: 166b636f-82c1-45a0-bc72-869be75a2b57

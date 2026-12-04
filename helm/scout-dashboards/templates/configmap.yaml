@@ -16,7 +16,7 @@ data:
   Scout_Research_Lake.yaml: |-
 {{ include "scout-dashboards.researchDatabaseYaml" . | indent 4 }}
 {{- end }}
-{{- range $bundle := .Values.bundles.enabled }}
+{{- range $bundle := include "scout-dashboards.bundles" . | fromJsonArray }}
 {{- range $path, $_ := $.Files.Glob (printf "files/analytics/charts/%s/*.yaml" $bundle) }}
   {{ base $path }}: |-
 {{ $.Files.Get $path | indent 4 }}
@@ -26,6 +26,10 @@ data:
 {{ $.Files.Get $path | indent 4 }}
 {{- end }}
 {{- range $path, $_ := $.Files.Glob (printf "files/analytics/datasets/Scout_Data_Lake/%s/*.yaml" $bundle) }}
+  {{ base $path }}: |-
+{{ $.Files.Get $path | indent 4 }}
+{{- end }}
+{{- range $path, $_ := $.Files.Glob (printf "files/analytics/datasets/Scout_Research_Lake/%s/*.yaml" $bundle) }}
   {{ base $path }}: |-
 {{ $.Files.Get $path | indent 4 }}
 {{- end }}

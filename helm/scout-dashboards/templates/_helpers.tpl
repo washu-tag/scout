@@ -92,15 +92,28 @@ research zone.
 {{- end -}}
 
 {{/*
+The bundles to install, as a JSON list: .Values.bundles.enabled, plus the
+imaging bundle exactly when the research database its datasets belong to is
+enabled.
+*/}}
+{{- define "scout-dashboards.bundles" -}}
+{{- $bundles := without (.Values.bundles.enabled | default list) "imaging" -}}
+{{- if .Values.researchDatabase.enabled -}}
+{{- $bundles = append $bundles "imaging" -}}
+{{- end -}}
+{{- toJson $bundles -}}
+{{- end -}}
+
+{{/*
 Render the configmap items list — one entry per enabled analytics file,
 mapping the configmap key (file basename) to the mount path Superset's
 import-dashboards command expects (analytics/<kind>/<file>, with the
 bundle subdir dropped from the mount path). Iterates over the
-.Values.bundles.enabled list so bundles can be toggled without touching
+scout-dashboards.bundles list so bundles can be toggled without touching
 templates.
 */}}
 {{- define "scout-dashboards.configMapItems" -}}
-{{- range $bundle := .Values.bundles.enabled }}
+{{- range $bundle := include "scout-dashboards.bundles" . | fromJsonArray }}
 {{- range $path, $_ := $.Files.Glob (printf "files/analytics/charts/%s/*.yaml" $bundle) }}
 - key: {{ base $path }}
   path: analytics/charts/{{ base $path }}
@@ -112,6 +125,10 @@ templates.
 {{- range $path, $_ := $.Files.Glob (printf "files/analytics/datasets/Scout_Data_Lake/%s/*.yaml" $bundle) }}
 - key: {{ base $path }}
   path: analytics/datasets/Scout_Data_Lake/{{ base $path }}
+{{- end }}
+{{- range $path, $_ := $.Files.Glob (printf "files/analytics/datasets/Scout_Research_Lake/%s/*.yaml" $bundle) }}
+- key: {{ base $path }}
+  path: analytics/datasets/Scout_Research_Lake/{{ base $path }}
 {{- end }}
 {{- end }}
 - key: metadata.yaml

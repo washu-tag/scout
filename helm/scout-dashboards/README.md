@@ -36,7 +36,8 @@ so reads one zone; in SQL Lab the database picker chooses the zone.
 | Scout Research Lake | research | when `researchDatabase.enabled` (default `false`) |
 
 Enable the research database only where the research schemas exist; the
-`superset` Ansible role enables it when `enable_xnat` is true. The Gamma role is
+`superset` Ansible role enables it when `enable_xnat` is true. Enabling it also
+installs the `imaging` bundle (the Imaging Overview dashboard). The Gamma role is
 granted the `gammaSchemaAccess` schema of Scout Data Lake and the
 `researchDatabase.gammaSchemaAccess` schemas (default `imaging` and `access`) of
 Scout Research Lake. Disabling the research database later leaves it, and its
@@ -52,14 +53,21 @@ files/analytics/
 ├── metadata.yaml
 ├── charts/
 │   ├── core/         # 10 charts on the Scout main dashboard
-│   └── quality/      #  8 charts on the Quality & TAT dashboard
+│   ├── quality/      #  8 charts on the Quality & TAT dashboard
+│   └── imaging/      #  7 charts on the Imaging Overview dashboard
 ├── dashboards/
 │   ├── core/
-│   └── quality/
+│   ├── quality/
+│   └── imaging/
 └── datasets/
-    └── Scout_Data_Lake/
-        └── core/         # reports_latest, reports_dx, reports (raw scale)
+    ├── Scout_Data_Lake/
+    │   └── core/         # reports_latest, reports_dx, reports (raw scale)
+    └── Scout_Research_Lake/
+        └── imaging/      # studies, series (schema imaging)
 ```
+
+A dataset sits under the directory named after its database, as in Superset's
+own export layout.
 
 `values.yaml` enables bundles by name:
 
@@ -67,6 +75,11 @@ files/analytics/
 bundles:
   enabled: [core]   # add quality to install it too
 ```
+
+The `imaging` bundle is the exception: its datasets belong to Scout Research
+Lake, so `researchDatabase.enabled` installs it and listing it in
+`bundles.enabled` has no effect. Its counts cover only the XNAT projects the
+viewer may read.
 
 The chart's templates iterate the list and `.Files.Glob` only the matching
 subdirs into the ConfigMap, so unselected bundles are simply not packaged.
