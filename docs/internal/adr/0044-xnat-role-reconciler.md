@@ -135,9 +135,9 @@ operator, and an alert says so.
    link of every XNAT account. The reconciler fills it after start-up (the *start-up
    fill*), reads all of it from XNAT again once a day (the *daily refresh*), and at each
    Keycloak check reads the auth links of a holder that the copy lacks. The auth links of
-   a holder recorded as local are read again 15 minutes after their last read, at most
-   100 holders per Keycloak check, so that an account linked to Keycloak by hand is found
-   within about 15 minutes.
+   a holder recorded as local are read again 15 minutes after their last read, taking
+   turns with the requests of the start-up fill and the daily refresh, so that an account
+   linked to Keycloak by hand is found within about 15 minutes.
 4. **Remove.** A managed account keeps a mapped XNAT site role only when the account
    belongs to counted members of the mapping; otherwise the reconciler removes the XNAT
    site role.
@@ -386,7 +386,7 @@ alerts, each with a runbook entry, fire when:
   hand or by another tool, is corrected within about a minute, at the next holder read. A
   change to an account's auth links is picked up at the daily refresh, except on an
   account that holds a mapped XNAT site role while recorded as local, which is re-read
-  every 15 minutes (every ceil(local holders / 100) minutes above 1,500 such accounts); so
+  every 15 minutes (later with many such accounts or while XNAT is slow); so
   a grant to a pending user whose Keycloak auth link was added by hand to an existing
   account waits for the daily refresh.
 - Right after a start-up (every upgrade restarts the pod), and while XNAT or Keycloak is
