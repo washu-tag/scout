@@ -282,9 +282,9 @@ unfiltered data whoever holds it, so a short lifetime limits what a leaked one i
 
 - **ADRs 0020 and 0023**: the policy that authorizes every query and the identities it
   trusts, and the view security model app views use.
-- **ADR 0021**: the users bundle that carries a service account's mark and grant.
-- **ADR 0022**: superseded in part. Its user-mapping pattern stripped the prefix from
-  every service account.
+- **ADR 0021**: amended. The users bundle carries a service account's mark and grant.
+- **ADRs 0022 and 0029**: superseded in part. 0022's user-mapping pattern stripped the
+  prefix from every service account, and 0029 names report-viewer's identity without it.
 - **ADR 0037**: fragments, offered client scopes, and the reconciler whose ownership rules
   principals share; grants depart from its invalid-document rule.
 - **ADR 0043**: `sendNotifications`, the other service account a document can bring.
