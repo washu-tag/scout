@@ -3,6 +3,10 @@
 # the xnat role's tasks/xnat_api.yaml.
 _xnat_role_reconciler_login_path: '/xapi/users/{{ xnat_role_reconciler_xnat_username | urlencode }}'
 
+# The JSON body of the first response in _xnat_api_responses: its stdout after
+# the status line.
+_xnat_role_reconciler_response_body: '{{ _xnat_api_responses.results[0].stdout.splitlines()[1:] | join | from_json }}'
+
 _xnat_role_reconciler_create:
   - method: POST
     path: /xapi/users

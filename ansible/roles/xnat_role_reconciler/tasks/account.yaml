@@ -14,8 +14,7 @@
 - name: Note whether the reconciler's XNAT account exists
   ansible.builtin.set_fact:
     _xnat_role_reconciler_account_exists: >-
-      {{ xnat_role_reconciler_xnat_username in
-         (_xnat_api_responses.results[0].stdout.split('\n', 1) | last | from_json) }}
+      {{ xnat_role_reconciler_xnat_username in _xnat_role_reconciler_response_body }}
 
 # A login linked to an SSO identity belongs to that identity's user, who would
 # become an XNAT Administrator through the repair below.
@@ -77,7 +76,7 @@
 - name: Note the reconciler account's XNAT site roles
   ansible.builtin.set_fact:
     _xnat_role_reconciler_roles_before: >-
-      {{ (_xnat_api_responses.results[0].stdout.split('\n', 1) | last | from_json)
+      {{ _xnat_role_reconciler_response_body
          if (_xnat_api_responses.results[0].stdout | default('')).startswith('200') else [] }}
 
 - name: Repair the reconciler's XNAT account

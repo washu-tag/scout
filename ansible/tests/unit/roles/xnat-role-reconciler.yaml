@@ -63,6 +63,28 @@
       vars:
         xnat_role_reconciler_xnat_username: svc@x y
 
+    - name: Parse the body after the status line of an XNAT REST API response
+      ansible.builtin.set_fact:
+        _parsed_logins: >-
+          {{ _xnat_role_reconciler_response_body }}
+      vars:
+        _xnat_api_responses: { results: [{ stdout: "200\n[\"admin\",\"svc-roles\"]" }] }
+
+    - name: Parse a body that spans lines
+      ansible.builtin.set_fact:
+        _parsed_roles: >-
+          {{ _xnat_role_reconciler_response_body }}
+      vars:
+        _xnat_api_responses:
+          { results: [{ stdout: "200\n[\n  \"Administrator\",\n  \"non_expiring\"\n]\n" }] }
+
+    - name: Require the parsed bodies
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _parsed_logins == ['admin', 'svc-roles']
+          - _parsed_roles == ['Administrator', 'non_expiring']
+
     - name: Render the chart from the role's values
       ansible.builtin.include_tasks: xnat-role-reconciler-values.yaml
       loop:
