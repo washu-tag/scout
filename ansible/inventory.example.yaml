@@ -767,10 +767,10 @@ k3s_cluster:
         cpu: 2
         memory: 8Gi
     # Superset dashboard bundles to install. Built-in bundles: core (Scout
-    # main dashboard), quality (Quality & TAT dashboard), patients. Removing a
+    # main dashboard), quality (Quality & TAT dashboard). Removing a
     # bundle later won't remove already-imported assets — drop them via the
     # Superset UI if needed.
-    # scout_dashboard_bundles: [core, quality, patients]
+    # scout_dashboard_bundles: [core, quality]
 
     #---------------------------------------------------------------------------
     # Hive Metastore
