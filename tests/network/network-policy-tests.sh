@@ -59,6 +59,7 @@ OAUTH2_PROXY_HOST=oauth2-proxy.kube-system
 OAUTH2_PROXY_PORT=80
 OAUTH2_PROXY_PATH=/ping
 XNAT_ROLE_RECONCILER_LABELS='app.kubernetes.io/name=xnat-role-reconciler,app.kubernetes.io/instance=xnat-role-reconciler'
+XNAT_ROLE_RECONCILER=deployment/xnat-role-reconciler
 
 # Test groups can be filtered via --include for split CI runs where not
 # every target service is deployed. Empty = run all groups.
@@ -130,9 +131,27 @@ done
 echo "RESULT=$code"
 exit 1'
 
+# The same loop in Python, for a test that runs in an existing pod (labels
+# "exec:<resource>"): a new pod can reach any address until kube-router applies
+# its egress rules, so a denied egress is checked from the running pod.
+PY_RETRY_LOOP='import sys, time, urllib.error, urllib.request
+code = "000"
+for _ in range(20):
+    try:
+        code = str(urllib.request.urlopen(sys.argv[1], timeout=2).status)
+    except urllib.error.HTTPError as e:
+        code = str(e.code)
+    except Exception:
+        code = "000"
+    if code == "200":
+        break
+    time.sleep(1)
+print("RESULT=" + code)'
+
 # ── Test queue ────────────────────────────────────────────────────────────────
 # Parallel arrays. queue_test args: name namespace expected [labels] [host] [port] [path] [scheme]
 # host/port/path default to the trino-rw target, and scheme to http, when omitted.
+# labels "exec:<resource>" runs the test in that existing pod, which needs python3.
 NAMES=()
 NAMESPACES=()
 EXPECTED=()
@@ -205,9 +224,9 @@ if [[ ",$INCLUDE_GROUPS," == *",xnat-role-reconciler,"* ]]; then
     echo "xnat-role-reconciler: no running reconciler pod in namespace xnat" >&2
     exit 2
   fi
-  queue_test xrr-to-keycloak        xnat 200 "$XNAT_ROLE_RECONCILER_LABELS" "$KEYCLOAK_HOST" "$KEYCLOAK_PORT" "$KEYCLOAK_PATH"
-  queue_test xrr-to-xnat            xnat 200 "$XNAT_ROLE_RECONCILER_LABELS" "$XNAT_HOST" "$XNAT_PORT" "$XNAT_PATH"
-  queue_test xrr-to-oauth2-proxy    xnat 000 "$XNAT_ROLE_RECONCILER_LABELS" "$OAUTH2_PROXY_HOST" "$OAUTH2_PROXY_PORT" "$OAUTH2_PROXY_PATH"
+  queue_test xrr-to-keycloak        xnat 200 "exec:$XNAT_ROLE_RECONCILER" "$KEYCLOAK_HOST" "$KEYCLOAK_PORT" "$KEYCLOAK_PATH"
+  queue_test xrr-to-xnat            xnat 200 "exec:$XNAT_ROLE_RECONCILER" "$XNAT_HOST" "$XNAT_PORT" "$XNAT_PATH"
+  queue_test xrr-to-oauth2-proxy    xnat 000 "exec:$XNAT_ROLE_RECONCILER" "$OAUTH2_PROXY_HOST" "$OAUTH2_PROXY_PORT" "$OAUTH2_PROXY_PATH"
   queue_test xnat-rando-to-oauth2-proxy xnat 200 ''                       "$OAUTH2_PROXY_HOST" "$OAUTH2_PROXY_PORT" "$OAUTH2_PROXY_PATH"
   queue_test xrr-metrics-from-xnat  xnat 000 ''                             "$XRR_IP" 8080 /metrics
   queue_test xrr-metrics-from-monitoring scout-monitoring 200 ''            "$XRR_IP" 8080 /metrics
@@ -242,6 +261,14 @@ for i in "${!NAMES[@]}"; do
   labels=${LABELS[$i]}
 
   echo "  launching $name (namespace=$namespace labels=${labels:-<none>} target=${SCHEMES[$i]}://${HOSTS[$i]}:${PORTS[$i]}${PATHS[$i]})"
+
+  if [[ $labels == exec:* ]]; then
+    (
+      $KUBECTL exec -n "$namespace" "${labels#exec:}" -- python3 -c "$PY_RETRY_LOOP" \
+        "${SCHEMES[$i]}://${HOSTS[$i]}:${PORTS[$i]}${PATHS[$i]}" >"$RESULTS_DIR/$name.out" 2>&1 || true
+    ) &
+    continue
+  fi
 
   label_arg=()
   [ -n "$labels" ] && label_arg=(--labels="$labels")
