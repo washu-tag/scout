@@ -833,6 +833,15 @@ class TestFullRead:
         realm.tick(realm.tuning.list_retry)
         assert realm.worker.copy.full_read_done
 
+    def test_fill_completes_soon_after_xnat_starts_answering(self, realm):
+        """XNAT starts after the reconciler, as after a node reboot."""
+        for path in ("/data/services/features", "primaryAdminUsername", "/xapi/users$"):
+            realm.xnat.faults.add("GET", path, httpx.ReadTimeout("down"))
+        realm.settle()
+        assert not realm.worker.copy.full_read_done
+        run_for(realm, 2 * realm.tuning.check_interval)
+        assert realm.worker.copy.full_read_done
+
     def test_unreadable_login_does_not_block_the_fill(self, realm, caplog):
         """XNAT answers 400 for one login."""
         realm.xnat.add("1abc")
@@ -1348,12 +1357,12 @@ class TestRoleCheck:
     def test_grants_wait_until_the_roles_are_read(self, realm):
         realm.kc.add_user("bob", SCOUT_ADMIN)
         realm.kc.leave("ann", SCOUT_ADMIN)
-        realm.xnat.faults.add("GET", "/data/services/features", 500)
+        realm.xnat.faults.add("GET", "/data/services/features", 500, times=2)
         started(realm)
         assert realm.worker.copy.defined_roles is None
         assert "Administrator" not in realm.xnat.roles_of("ann_x")
         assert "Administrator" not in realm.xnat.roles_of("bob_x")
-        assert realm.metric("read_failures_total", call="roles") == 1
+        assert realm.metric("read_failures_total", call="roles") == 2
         realm.tick(realm.tuning.list_retry)
         realm.tick()
         assert "Administrator" in realm.xnat.roles_of("bob_x")
@@ -1365,11 +1374,11 @@ class TestRoleCheck:
 
     def test_unavailable_roles_read_lets_removals_start(self, realm):
         realm.kc.leave("ann", SCOUT_ADMIN)
-        realm.xnat.faults.add("GET", "/data/services/features", 503)
+        realm.xnat.faults.add("GET", "/data/services/features", 503, times=2)
         started(realm)
         assert realm.worker.copy.defined_roles is None
         assert "Administrator" not in realm.xnat.roles_of("ann_x")
-        assert realm.metric("read_failures_total", call="roles") == 1
+        assert realm.metric("read_failures_total", call="roles") == 2
 
     def test_malformed_roles_answer_lets_removals_start(self, realm):
         realm.kc.leave("ann", SCOUT_ADMIN)
@@ -1379,7 +1388,7 @@ class TestRoleCheck:
         started(realm)
         assert realm.worker.copy.defined_roles is None
         assert "Administrator" not in realm.xnat.roles_of("ann_x")
-        assert realm.metric("read_failures_total", call="roles") == 1
+        assert realm.metric("read_failures_total", call="roles") == 2
         assert realm.metric("step_errors_total") == 0
 
 

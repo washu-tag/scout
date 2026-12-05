@@ -118,11 +118,12 @@ class FullRead:
     A failed list request leaves the queue, so one failing list never blocks
     the others. A failed holder list stays out: the worker's holder read at
     each Keycloak check reads it. Any other failed list (defined roles,
-    protected settings, logins) returns to the front `list_retry` after the
-    first failure, and the full read completes only after it succeeds. A
-    failed auth-link read goes
-    to the copy's `link_retry`, which the worker reads again as a background
-    read; the full read completes without waiting for it.
+    protected settings, logins) returns to the front after a retry delay that
+    starts at `first_retry` and doubles with each round of failures up to
+    `list_retry` (each full read starts again at `first_retry`), and the full
+    read completes only after it succeeds. A failed
+    auth-link read goes to the copy's `link_retry`, which the worker reads
+    again as a background read; the full read completes without waiting for it.
     """
 
     kind: FullReadKind
@@ -134,6 +135,7 @@ class FullRead:
     queued_links: set[str] = field(default_factory=set)
     logins: frozenset[str] = frozenset()
     retry_at: float = 0.0
+    retry_rounds: int = 0
 
     def __post_init__(self) -> None:
         self.queue.extend(
@@ -159,11 +161,15 @@ class FullRead:
             return 0.0
         return self.retry_at if self.failed else None
 
-    def list_failed(self, now: float, list_retry: float, copy: InMemoryCopy) -> None:
+    def list_failed(
+        self, now: float, first_retry: float, list_retry: float, copy: InMemoryCopy
+    ) -> None:
         step = self.queue.popleft()
         if step.kind is not StepKind.HOLDERS:
             if not self.failed:
-                self.retry_at = now + list_retry
+                delay = min(list_retry, first_retry * 2**self.retry_rounds)
+                self.retry_at = now + delay
+                self.retry_rounds += 1
             self.failed.append(step)
         self._advance(copy)
 

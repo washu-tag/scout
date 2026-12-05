@@ -202,7 +202,9 @@ class Worker:
             self.next_check = now + self.tuning.check_interval
         read = self.full_read
         if isinstance(item, StepKind) and read is not None and read.queue:
-            read.list_failed(now, self.tuning.list_retry, self.copy)
+            read.list_failed(
+                now, self.tuning.check_interval, self.tuning.list_retry, self.copy
+            )
 
     # --- the Keycloak check ---------------------------------------------
 
@@ -624,7 +626,12 @@ class Worker:
 
     def _list_step_failed(self, read: FullRead, kind: StepKind, status: int) -> None:
         self.metrics.read_failures.labels(STEP_READS[kind]).inc()
-        read.list_failed(self.clock.now(), self.tuning.list_retry, self.copy)
+        read.list_failed(
+            self.clock.now(),
+            self.tuning.check_interval,
+            self.tuning.list_retry,
+            self.copy,
+        )
         event(
             logging.WARNING,
             "full_read_list_failed",

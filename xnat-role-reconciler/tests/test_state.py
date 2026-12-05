@@ -116,9 +116,9 @@ def test_failed_holder_list_drops_out_and_other_lists_wait_for_retry():
     read = FullRead(FullReadKind.STARTUP_FILL, ("A", "B"), started=0)
     read.done(copy)
     assert read.current(5) == Step(StepKind.PROTECTED)
-    read.list_failed(now=5, list_retry=900, copy=copy)
+    read.list_failed(now=5, first_retry=60, list_retry=900, copy=copy)
     assert read.current(10) == Step(StepKind.HOLDERS, "A")
-    read.list_failed(now=10, list_retry=900, copy=copy)
+    read.list_failed(now=10, first_retry=60, list_retry=900, copy=copy)
     assert (read.due_at(), read.failed) == (0.0, [Step(StepKind.PROTECTED)])
     assert read.current(20) == Step(StepKind.HOLDERS, "B")
     copy.set_holders("B", frozenset({"b1"}))
@@ -126,9 +126,9 @@ def test_failed_holder_list_drops_out_and_other_lists_wait_for_retry():
     assert read.current(30) == Step(StepKind.LINKS, "b1")
     read.done(copy)
     assert read.current(35) == Step(StepKind.LOGINS)
-    read.list_failed(now=40, list_retry=900, copy=copy)
-    assert (read.current(100), read.due_at(), read.finished) == (None, 905, False)
-    assert read.current(905) == Step(StepKind.PROTECTED)
+    read.list_failed(now=40, first_retry=60, list_retry=900, copy=copy)
+    assert (read.current(50), read.due_at(), read.finished) == (None, 65, False)
+    assert read.current(65) == Step(StepKind.PROTECTED)
     read.done(copy)
     assert read.current(910) == Step(StepKind.LOGINS)
     read.done(copy, frozenset({"a1", "b1"}))
@@ -143,11 +143,27 @@ def test_failed_list_retried_before_the_remaining_account_reads():
     read = FullRead(FullReadKind.STARTUP_FILL, ("A",), started=0)
     read.done(copy)
     assert read.current(10) == Step(StepKind.PROTECTED)
-    read.list_failed(now=10, list_retry=900, copy=copy)
+    read.list_failed(now=10, first_retry=60, list_retry=900, copy=copy)
     read.done(copy)
     read.done(copy, frozenset({"l1", "l2", "l3"}))
     assert read.current(20) == Step(StepKind.LINKS, "l1")
     read.done(copy)
-    assert read.current(910) == Step(StepKind.PROTECTED)
+    assert read.current(70) == Step(StepKind.PROTECTED)
     read.done(copy)
-    assert read.current(911) == Step(StepKind.LINKS, "l2")
+    assert read.current(71) == Step(StepKind.LINKS, "l2")
+
+
+def test_list_retry_doubles_up_to_list_retry():
+    copy = InMemoryCopy()
+    read = FullRead(FullReadKind.STARTUP_FILL, (), started=0)
+    read.done(copy)
+    now, delays = 0.0, []
+    for _ in range(6):
+        assert read.current(now) == Step(StepKind.PROTECTED)
+        read.list_failed(now=now, first_retry=60, list_retry=900, copy=copy)
+        if read.current(now) == Step(StepKind.LOGINS):
+            read.done(copy, frozenset())
+        assert read.current(now) is None
+        delays.append(read.due_at() - now)
+        now = read.due_at()
+    assert delays == [60, 120, 240, 480, 900, 900]
