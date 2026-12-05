@@ -1,14 +1,28 @@
 ---
-- name: Wait for the XNAT REST API to answer
+# On a first boot XNAT answers REST calls before it creates admin, so wait for a
+# call that admin signs in to.
+- name: Wait until the XNAT REST API accepts admin
+  no_log: true
   kubernetes.core.k8s_exec:
     namespace: '{{ xnat_namespace }}'
     pod: '{{ xnat_helm_release_name }}-0'
     container: xnat
     command: >-
       sh -c "curl -s -o /dev/null -w '%{http_code}' --max-time 10
-      http://localhost:8080/xapi/siteConfig/buildInfo"
+      -H 'Authorization: Basic {{ ("admin:" ~ xnat_admin_password) | b64encode }}'
+      http://localhost:8080/xapi/users/username"
   register: _xnat_api_ready
   changed_when: false
+  failed_when: false
   retries: 45
   delay: 20
   until: (_xnat_api_ready.stdout | default('')) == '200'
+
+- name: Require the XNAT REST API to accept admin
+  ansible.builtin.assert:
+    that: (_xnat_api_ready.stdout | default('')) == '200'
+    fail_msg: >-
+      XNAT's REST API did not accept admin with xnat_admin_password within 15 minutes
+      (last HTTP status: {{ _xnat_api_ready.stdout | default('none') }}). Check the XNAT
+      pod's log; 401 means admin does not exist yet or has another password in XNAT.
+    quiet: true
