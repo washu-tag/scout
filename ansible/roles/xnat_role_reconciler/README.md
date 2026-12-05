@@ -6,8 +6,9 @@ other XNAT account linked to Keycloak. Every 60 seconds it reads Keycloak and, f
 the accounts that hold each mapped XNAT site role (one request per mapping); it reads every
 XNAT account's auth links at start-up and once a day.
 
-Runs from `playbooks/xnat.yaml` after the `xnat` role. With `enable_xnat: false` the same
-playbook runs `tasks/remove.yaml` instead: it deletes the Helm release and the two
+Runs from `playbooks/xnat.yaml` after the `xnat` role. The playbook runs
+`tasks/validate.yaml` first, so a missing setting stops the run before the `xnat` role
+changes XNAT. With `enable_xnat: false` the same playbook runs `tasks/remove.yaml` instead: it deletes the Helm release and the two
 Secrets and, when an installed XNAT answers, disables the reconciler's XNAT account.
 XNAT accounts keep their XNAT site roles. While the reconciler is removed it changes no
 XNAT site role: an account whose user leaves a mapped group (by default `/scout-admin`)

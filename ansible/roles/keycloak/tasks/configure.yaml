@@ -1,8 +1,8 @@
 ---
-# The realm template consumes keycloak_xnat_client_secret inside its
-# enable_xnat-gated client block, and the auth play runs before the xnat role
-# (whose own assert can therefore never fire first) — fail here with a clear
-# message instead of a raw AnsibleUndefinedVariable mid-template.
+# The realm template consumes the XNAT client secrets inside its
+# enable_xnat-gated client blocks, and the auth play runs before the xnat play
+# (whose own asserts can therefore never fire first) — fail here with a clear
+# message instead of a raw AnsibleUndefinedVariable or an empty secret.
 - name: Validate XNAT client secret is set when enable_xnat is true
   ansible.builtin.assert:
     that:
@@ -12,6 +12,18 @@
       keycloak_xnat_client_secret is required when enable_xnat is true: the
       Keycloak realm provisions the xnat client. Set it in your inventory.yaml
       (use vault encryption).
+      Example: openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
+    quiet: true
+  when: enable_xnat | default(false) | bool
+
+- name: Validate the XNAT role reconciler's client secret is set when enable_xnat is true
+  ansible.builtin.assert:
+    that:
+      - keycloak_xnat_role_reconciler_svc_client_secret | default('') | length > 0
+    fail_msg: >
+      keycloak_xnat_role_reconciler_svc_client_secret is required when enable_xnat
+      is true: the Keycloak realm provisions the xnat_role_reconciler_svc client.
+      Set it in your inventory.yaml (use vault encryption).
       Example: openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
     quiet: true
   when: enable_xnat | default(false) | bool

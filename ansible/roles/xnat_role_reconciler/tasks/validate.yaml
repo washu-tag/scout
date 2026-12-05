@@ -1,0 +1,29 @@
+---
+# playbooks/xnat.yaml runs these in pre_tasks, before the xnat role changes XNAT.
+- name: Validate required variables
+  ansible.builtin.assert:
+    that:
+      - keycloak_xnat_role_reconciler_svc_client_secret | default('') | length > 0
+      - xnat_role_reconciler_xnat_password | default('') | length > 0
+    fail_msg: >
+      keycloak_xnat_role_reconciler_svc_client_secret and
+      xnat_role_reconciler_xnat_password are required when enable_xnat is true.
+      Set them in your inventory.yaml (use vault encryption), then run
+      `make install-auth` (writes the Keycloak client) and `make install-xnat`.
+      Example: openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
+    quiet: true
+
+# The reconciler strips the whitespace around the values it reads from its
+# Secret, so a value with such whitespace would never match.
+- name: Refuse whitespace around the reconciler's credentials
+  ansible.builtin.assert:
+    that:
+      - (xnat_role_reconciler_xnat_password | string) == (xnat_role_reconciler_xnat_password | string | trim)
+      - >-
+        (keycloak_xnat_role_reconciler_svc_client_secret | string)
+        == (keycloak_xnat_role_reconciler_svc_client_secret | string | trim)
+    fail_msg: >-
+      xnat_role_reconciler_xnat_password and
+      keycloak_xnat_role_reconciler_svc_client_secret must not start or end with
+      whitespace.
+    quiet: true
