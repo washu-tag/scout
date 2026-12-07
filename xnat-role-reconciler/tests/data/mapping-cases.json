@@ -81,6 +81,12 @@
     "mappings": [{ "keycloak_group": "/a", "xnat_role": "a.b" }]
   },
   {
+    "id": "role-semicolon",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "Administrator;x" }]
+  },
+  {
     "id": "role-empty",
     "valid": false,
     "problem": "not a valid XNAT site role name",
