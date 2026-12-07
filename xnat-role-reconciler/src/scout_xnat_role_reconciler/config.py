@@ -13,8 +13,9 @@ from .model import RoleMapping
 
 GROUP_PATH = re.compile(r"/[^/\x00-\x1f]+")
 # A dot is refused because XNAT's REST API may read a role name's ending after a
-# dot as a format suffix and act on another role.
-ROLE_FORBIDDEN = re.compile(r"[./\\%?#\x00-\x1f\x7f]")
+# dot as a format suffix and act on another role. A semicolon is refused because
+# a servlet container may read what follows a semicolon as a path parameter.
+ROLE_FORBIDDEN = re.compile(r"[./\\%?#;\x00-\x1f\x7f]")
 
 
 class _Entry(BaseModel):

@@ -291,6 +291,17 @@ class TestPlanMapping:
         plan = self.plan(copy)
         assert (plan.local_holders, dict(plan.pending)) == (frozenset(), {})
 
+    def test_one_grant_for_a_login_linked_to_two_counted_users(self):
+        copy = copy_with(holders={"Administrator": set()}, links={"ab": {"a", "b"}})
+        assert self.plan(copy).grants == (grant("ab"),)
+
+    def test_grants_are_in_login_order(self):
+        copy = copy_with(
+            holders={"Administrator": set()},
+            links={"z": {"a"}, "y": {"b"}, "x": {"c"}, "w": {"a", "c"}},
+        )
+        assert self.plan(copy).grants == tuple(grant(login) for login in "wxyz")
+
     def test_pending_and_not_belonging(self):
         copy = copy_with(holders={"Administrator": set()}, links={"ab": {"a", "z"}})
         plan = self.plan(copy)
@@ -361,9 +372,10 @@ class TestLive:
             "d": LiveUser(False, frozenset()),
             "gone": None,
         }
-        f = rules.live_facts(users, frozenset({FORMS.group, SCOUT_USER}))
+        links = frozenset({"a", "d", "gone", "late"})
+        f = rules.live_facts(links, users, frozenset({FORMS.group, SCOUT_USER}))
         assert f.members == {FORMS.group: {"a"}, SCOUT_USER: {"a"}}
-        assert (f.disabled, f.missing) == ({"d"}, {"gone"})
+        assert (f.disabled, f.missing, f.unknown) == ({"d"}, {"gone"}, {"late"})
 
     @pytest.mark.parametrize(
         ("login", "links", "roles", "expected"),
@@ -411,9 +423,55 @@ class TestLive:
             is expected
         )
 
+    LIVE_GROUPS = frozenset({FORMS.group, SCOUT_USER, SCOUT_ADMIN})
+    LIVE_USERS = {
+        "a": LiveUser(True, frozenset({SCOUT_USER, FORMS.group})),
+        "x": LiveUser(True, frozenset({SCOUT_USER})),
+    }
+
+    def live(self, links, m=FORMS):
+        """The removal reason for an account with `links`, when only the users in
+        LIVE_USERS have a lookup result."""
+        links = frozenset(links)
+        users = {u: lu for u, lu in self.LIVE_USERS.items() if u in links}
+        f = rules.live_facts(links, users, self.LIVE_GROUPS)
+        return f, rules.live_removal_reason(
+            remove("acct", m), links, frozenset({m.role}), f, PROTECTED
+        )
+
+    @pytest.mark.parametrize(
+        ("links", "expected"),
+        [
+            ({"a"}, None),
+            ({"x"}, R.NOT_MEMBER),
+            ({"a", "late"}, None),
+            ({"x", "late"}, None),
+            ({"late"}, None),
+        ],
+        ids=[
+            "member",
+            "non-member",
+            "member-and-unknown",
+            "non-member-and-unknown",
+            "only-unknown",
+        ],
+    )
+    def test_no_live_removal_with_an_unknown_link(self, links, expected):
+        assert self.live(links)[1] is expected
+
+    def test_retire_needs_no_lookup(self):
+        m = mapping(FORMS.group, FORMS.role, retire=True)
+        assert self.live({"late"}, m)[1] is R.RETIRED
+
+    def test_no_live_grant_with_an_unknown_link(self):
+        f, _ = self.live({"a", "late"})
+        assert not rules.live_grant_ok(
+            grant("acct", FORMS), frozenset({"a", "late"}), frozenset(), f, PROTECTED
+        )
+
     def test_subgroup_path_does_not_count(self):
         users = {"a": LiveUser(True, frozenset({SCOUT_USER, f"{FORMS.group}/sub"}))}
-        f = rules.live_facts(users, frozenset({FORMS.group, SCOUT_USER, SCOUT_ADMIN}))
+        f = rules.live_facts(frozenset({"a"}), users, self.LIVE_GROUPS)
         assert rules.excluded("a", FORMS, f) is R.NOT_MEMBER
 
 
