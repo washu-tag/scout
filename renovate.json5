@@ -29,8 +29,10 @@
   },
 
   // Dependency dashboard (GitHub issue) for overview of all detected dependencies
-  "dependencyDashboard": true,
-  "dependencyDashboardOSVVulnerabilitySummary": "all",
+  "dependencyDashboard": {
+    "enabled": true,
+    "osvVulnerabilitySummary": "all"
+  },
 
   // Limit concurrent PRs to avoid noise
   "prConcurrentLimit": 5,
