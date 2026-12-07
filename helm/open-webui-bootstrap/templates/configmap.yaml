@@ -81,14 +81,16 @@ data:
   # Scout Explorer model payloads — one per scoutModels[].ui entry — plus a
   # `plain` row for each other model the chart knows of (raw Ollama tags,
   # scoutModels without ui, connection models without ui): file_context: false,
-  # inactive when hideBaseModels. bootstrap.py changes only those two fields
-  # on a plain row that already exists, and inlines params.system_file as
-  # params.system.
+  # inactive when hideBaseModels, and created with no access grants so it
+  # stays as hidden from users as a model with no row. bootstrap.py changes
+  # only file_context and is_active on a plain row that already exists, and
+  # inlines params.system_file as params.system.
   models.json: |-
     {{- $defaults := .Values.scoutDefaults -}}
     {{- $profile := printf "data:image/png;base64,%s" ($.Files.Get (printf "files/payloads/%s" $defaults.profileImageFile)) -}}
     {{- $hideBase := dig "hideBaseModels" true $defaults -}}
     {{- $publicRead := list (dict "principal_type" "user" "principal_id" "*" "permission" "read") -}}
+    {{- $noGrants := list -}}
     {{- $plainMeta := dict "capabilities" (dict "file_context" false) -}}
     {{- $models := list -}}
     {{- range $m := .Values.scoutModels -}}
@@ -100,7 +102,7 @@ data:
         "meta" $plainMeta
         "params" (dict)
         "is_active" true
-        "access_grants" $publicRead
+        "access_grants" $noGrants
         "plain" true
     ) -}}
     {{- else -}}
@@ -145,7 +147,7 @@ data:
         "meta" $plainMeta
         "params" (dict)
         "is_active" (not $hideBase)
-        "access_grants" $publicRead
+        "access_grants" $noGrants
         "plain" true
     ) -}}
     {{- end -}}
@@ -162,7 +164,7 @@ data:
         "meta" $plainMeta
         "params" (dict)
         "is_active" (not $hideBase)
-        "access_grants" $publicRead
+        "access_grants" $noGrants
         "plain" true
     ) -}}
     {{- else -}}

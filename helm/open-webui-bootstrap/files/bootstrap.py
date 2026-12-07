@@ -16,8 +16,7 @@ Phases:
    template is not pushed — Scout Explorer models inject no RAG context
    (native function calling skips knowledge; capability file_context: false
    skips attachments). Also force-disables chat sharing (chat.share)
-   platform-wide (issue #506) and forces rag.bypass_embedding_and_retrieval
-   on so uploads skip embedding (issue #1051).
+   platform-wide (issue #506).
 4. Filter functions, then 5. event functions. Both seed via
    /api/v1/functions: idempotent GET-create-or-update, set valves, toggle.
 6. Prune functions not in the seeded set (config-authoritative).
@@ -29,14 +28,17 @@ Phases:
 10. Custom models. Idempotent GET-create-or-update one per scout_models[].ui
    and openai_connections[].models[].ui entry, plus a plain file_context:
    false row for each other model the chart knows of (hidden when
-   hideBaseModels). An existing plain row keeps its other settings.
-11. Sweep: file_context off on every other stored model, because the bypass
-   from step 3 applies to all of them.
-12. OpenAI-compatible connections. Replaces OWUI's connection list when any
+   hideBaseModels, no access grants when created). An existing plain row
+   keeps its other settings.
+11. Sweep: file_context off on every other stored model.
+12. rag.bypass_embedding_and_retrieval on, so uploads skip embedding (issue
+   #1051). Only after steps 10 and 11, since with file_context on the bypass
+   pastes each attachment's full text into the prompt.
+13. OpenAI-compatible connections. Replaces OWUI's connection list when any
    are configured, minting OAuth2 client-credentials keys where set. Last, so
    a failed token request does not skip the steps above.
 
-With --refresh-connections, runs only step 12 (the token-refresh CronJob).
+With --refresh-connections, runs only step 13 (the token-refresh CronJob).
 
 Inputs (from env, set by the Job spec):
   OWUI_BASE_URL          — e.g., http://open-webui:80
@@ -312,11 +314,9 @@ def push_persistent_config(token):
         http_or_raise("POST", "/api/v1/users/default/permissions", perms, token)
         print("  chat.share: disabled (chat sharing off)")
 
-    enable_rag_bypass(token)
-
 
 def enable_rag_bypass(token):
-    """Needs file_context: false on every model (steps 10 and 11)."""
+    """Run only after push_models and sweep_file_context."""
     rag = json.loads(http_or_raise("GET", "/api/v1/retrieval/config", token=token))
     if rag.get("BYPASS_EMBEDDING_AND_RETRIEVAL") is True:
         print("  rag.bypass_embedding_and_retrieval: already enabled")
@@ -790,6 +790,9 @@ def main():
 
     print("Turning off file_context on unmanaged models...")
     sweep_file_context(token)
+
+    print("Turning on RAG bypass...")
+    enable_rag_bypass(token)
 
     print("Configuring OpenAI-compatible connections...")
     push_openai_connections(token)
