@@ -11,7 +11,52 @@
   vars:
     _roles: '{{ playbook_dir }}/../../../roles'
     _chart: '{{ playbook_dir }}/../../../../helm/xnat-role-reconciler'
+    _alert_files: >-
+      {{ query('fileglob', _roles ~ '/grafana/templates/alerts/xnat-role-reconciler-*-alert.json.j2') | sort }}
+    _alert_vars:
+      server_hostname: scout.test
+      grafana_alert_contact_point: test
   tasks:
+    - name: Render each alert with enable_xnat true and false
+      ansible.builtin.set_fact:
+        _alerts: >-
+          {{ _alerts | default([]) + [{
+               'file': item | basename,
+               'on': lookup('template', item, variable_start_string='[%', variable_end_string='%]',
+                            template_vars=_alert_vars | combine({'enable_xnat': true})) | from_json,
+               'off': lookup('template', item, variable_start_string='[%', variable_end_string='%]',
+                             template_vars=_alert_vars | combine({'enable_xnat': false})) | from_json }] }}
+      loop: '{{ _alert_files }}'
+      loop_control:
+        label: '{{ item | basename }}'
+
+    - name: Require one rule per alert, deleted by its own uid when XNAT is off
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - item.on.groups | length == 1
+          - item.on.groups[0].rules | length == 1
+          - item.off.groups is not defined
+          - item.off.deleteRules | map(attribute='uid') | list == [item.on.groups[0].rules[0].uid]
+          - not (_rule.execErrState == 'Alerting' and _rule.for == '0s')
+      vars:
+        _rule: '{{ item.on.groups[0].rules[0] }}'
+      loop: '{{ _alerts }}'
+      loop_control:
+        label: '{{ item.file }}'
+
+    - name: Require twelve alerts with unique uids and titles
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _alerts | length == 12
+          - _uids | unique | length == 12
+          - _titles | unique | length == 12
+      vars:
+        _rules: "{{ _alerts | map(attribute='on') | map(attribute='groups') | map('first') | map(attribute='rules') | map('first') | list }}"
+        _uids: "{{ _rules | map(attribute='uid') | list }}"
+        _titles: "{{ _rules | map(attribute='title') | list }}"
+
     - name: Require the login to be URL-encoded in the account request paths
       ansible.builtin.assert:
         quiet: true

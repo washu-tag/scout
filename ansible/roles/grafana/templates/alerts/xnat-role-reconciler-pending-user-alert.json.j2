@@ -1,0 +1,101 @@
+{%- if enable_xnat | default(false) | bool %}
+{
+  "apiVersion": 1,
+  "groups": [
+    {
+      "orgId": 1,
+      "name": "1m-evaluations",
+      "folder": "Scout",
+      "interval": "1m",
+      "rules": [
+        {
+          "uid": "xnat_role_rec_pending_user_alert_01",
+          "title": "XNAT Role Reconciler: Pending User Needs an Operator",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus_datasource_01",
+              "model": {
+                "editorMode": "code",
+                "expr": "sum(scout_xnat_role_reconciler_pending_users{namespace=\"[% xnat_namespace %]\", reason!=\"no_account\"})",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "B",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [0],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": []
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "B",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Alerting",
+          "for": "1h",
+          "annotations": {
+            "summary": "A member of a mapped Keycloak group cannot get the XNAT site role without an operator.",
+            "description": "See event=pending_user: login_taken (another XNAT account has the derived login) or invalid_login. Runbook: ansible/roles/xnat_role_reconciler/README.md, section \"A6 Pending user needs an operator\".",
+            "URL": "[% server_hostname %]"
+          },
+          "labels": {},
+          "isPaused": [% alert_is_disabled | default(false) | bool | tojson %],
+          "notification_settings": {
+            "receiver": "[% grafana_alert_contact_point %]"
+          }
+        }
+      ]
+    }
+  ]
+}
+{%- else %}
+{
+  "apiVersion": 1,
+  "deleteRules": [
+    {
+      "orgId": 1,
+      "uid": "xnat_role_rec_pending_user_alert_01"
+    }
+  ]
+}
+{%- endif %}
