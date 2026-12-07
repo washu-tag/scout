@@ -75,12 +75,14 @@ class UserFacts:
 
     `members` holds the direct members of every readable group, by path; a path
     that is absent was missing or unreadable. `disabled` and `missing` hold
-    usernames seen disabled, or known not to exist.
+    usernames seen disabled, or known not to exist. `unknown` holds the usernames
+    of an account's auth links that were not looked up: nothing is known of them.
     """
 
     members: Mapping[str, frozenset[str]] = field(default_factory=dict)
     disabled: frozenset[str] = frozenset()
     missing: frozenset[str] = frozenset()
+    unknown: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)

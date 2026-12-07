@@ -1745,6 +1745,17 @@ class TestDryRun:
         assert realm.metric("mapping_dry_run", role="Administrator") == 1
         assert realm.metric("oldest_due_removal_age_seconds", role="Administrator") == 0
 
+    def test_one_planned_grant_for_an_account_with_two_links(self, realm):
+        realm.dry_run = True
+        realm.kc.add_user("cat", SCOUT_USER, SCOUT_ADMIN)
+        realm.kc.add_user("dan", SCOUT_USER, SCOUT_ADMIN)
+        realm.xnat.add("shared", users=("cat", "dan"))
+        started(realm)
+        assert realm.xnat.writes() == []
+        assert (
+            realm.metric("planned_changes", action="grant", role="Administrator") == 1
+        )
+
     @staticmethod
     def _primary_admin_outside_the_group(realm):
         realm.dry_run = True
