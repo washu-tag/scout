@@ -43,6 +43,22 @@ def test_expired_session_signs_in_again_once(world, client):
     assert world.xnat.reads("buildInfo") == 2
 
 
+def test_signin_carries_no_cookie_that_xnat_set_earlier(world, client, monkeypatch):
+    """XNAT sets a JSESSIONID without `Secure` on a 401; a Basic request that
+    carried it would not be sure to open a new session."""
+    signin, cookies = world.xnat._signin, []
+
+    def spy(request):
+        cookies.append(request.headers.get("cookie"))
+        return signin(request)
+
+    monkeypatch.setattr(world.xnat, "_signin", spy)
+    client.account_roles("u1")
+    world.xnat.expire_sessions()
+    client.account_roles("u1")
+    assert cookies == [None, None]
+
+
 def test_session_lost_twice_is_a_rejected_signin(world, client):
     world.xnat.faults.add("GET", "/roles$", 401, times=2)
     with pytest.raises(SigninRejected):

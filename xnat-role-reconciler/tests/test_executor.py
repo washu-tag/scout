@@ -206,9 +206,22 @@ class TestApply:
             "keycloak_failed",
         )
 
-    def test_bad_response_fails_the_change(self, world, ex):
-        world.xnat.faults.add("GET", "authDetails/ann_x", 200)
-        assert ex.apply(grant("ann_x"), check(), PROTECTED).outcome is Outcome.FAILED
+    @pytest.mark.parametrize(
+        ("service", "pattern", "failure"),
+        [
+            ("xnat", "authDetails/ann_x", "bad_response"),
+            ("kc", "/users$", "keycloak_failed"),
+        ],
+    )
+    def test_bad_response_fails_the_change(self, world, ex, service, pattern, failure):
+        """A malformed Keycloak answer names Keycloak, as a refused request does."""
+        getattr(world, service).faults.add("GET", pattern, 200)
+        result = ex.apply(grant("ann_x"), check(), PROTECTED)
+        assert (result.outcome, result.status, result.failure) == (
+            Outcome.FAILED,
+            200,
+            failure,
+        )
 
     @pytest.mark.parametrize(
         ("service", "error"),
