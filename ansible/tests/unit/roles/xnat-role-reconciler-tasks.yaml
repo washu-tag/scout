@@ -1,0 +1,210 @@
+---
+# Run from ansible/ with ANSIBLE_COLLECTIONS_PATH=tests/unit/collections, so that
+# kubernetes.core is the stand-in collection.
+- name: Verify the XNAT role reconciler's account, deploy and remove tasks
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    _roles: '{{ playbook_dir }}/../../../roles'
+    xnat_namespace: xnat
+    xnat_helm_release_name: xnat
+    xnat_admin_password: test-password
+    xnat_role_reconciler_xnat_password: pw
+    keycloak_xnat_role_reconciler_svc_client_secret: kc
+    server_hostname: scout.test
+    keycloak_internal_url: http://keycloak.test
+    keycloak_realm_name: scout
+    keycloak_namespace: keycloak
+    prometheus_namespace: prometheus
+    local_kubeconfig_yaml: /dev/null
+    kubeconfig_yaml: /dev/null
+    _marker: xnat-role-reconciler.scout.xnat.org/restart-pending
+  tasks:
+    - name: Create or repair the reconciler's XNAT account
+      ansible.builtin.include_tasks: xnat-role-reconciler-account-case.yaml
+      loop:
+        - name: a healthy account
+          calls: [logins, auth, probe, account, roles]
+          changed: false
+        - name: a password that XNAT refuses
+          answers: { probe: '401' }
+          calls: [logins, auth, probe, account, roles, password]
+          changed: true
+        - name: a missing XNAT site role
+          answers: { roles: "200\n[\"non_expiring\"]" }
+          calls: [logins, auth, probe, account, roles, Administrator]
+          changed: true
+        - name: a disabled account
+          answers: { account: "200\n{\"enabled\": false, \"verified\": true}" }
+          calls: [logins, auth, probe, account, roles, flags]
+          changed: true
+        - name: an account that cannot be read
+          answers: { account: "500\nerror" }
+          calls: [logins, auth, probe, account, roles, flags]
+          changed: true
+        - name: a new account
+          answers: { logins: "200\n[\"admin\"]", roles: "200\n[]" }
+          calls: [logins, create, account, roles, password, Administrator, non_expiring]
+          changed: true
+        - name: an account linked to an SSO identity
+          answers: { auth: "200\n[{\"authMethod\": \"openid\"}]" }
+          calls: [logins, auth]
+          changed: failed
+          message: is linked to an SSO identity
+      loop_control:
+        loop_var: case
+        label: '{{ case.name }}'
+
+    - name: Create the reconciler's XNAT account with -v
+      ansible.builtin.command:
+        cmd: ansible-playbook -v -i localhost, tests/unit/roles/xnat-role-reconciler-account-output.yaml
+        chdir: '{{ playbook_dir }}/../../..'
+      environment:
+        ANSIBLE_COLLECTIONS_PATH: tests/unit/collections
+      register: _verbose_account
+      changed_when: false
+
+    # The run's own assert requires that the password repair was sent.
+    - name: Require no password in the output of the account repair
+      ansible.builtin.assert:
+        quiet: true
+        that: "'reconciler-password-marker' not in _verbose_account.stdout"
+
+    - name: Set up the stand-ins with a Helm step that fails
+      ansible.builtin.include_tasks: fake-cluster.yaml
+      vars:
+        _cluster: { fail: { helm: 'timed out waiting for the condition' } }
+
+    - name: Note the account verdict (deploy after a repair of the account, with a helm step that fails)
+      ansible.builtin.set_fact:
+        _xnat_role_reconciler_account_changed: true
+
+    - name: Deploy after a repair of the account, with a Helm step that fails
+      environment:
+        FAKE_K8S: '{{ _fake_k8s.path }}'
+      block:
+        - name: Run deploy.yaml
+          ansible.builtin.include_role:
+            name: '{{ _roles }}/xnat_role_reconciler'
+            tasks_from: deploy
+      rescue:
+        - name: Note the Helm failure
+          ansible.builtin.set_fact:
+            _helm_failed: true
+
+    - name: Require the restart to stay due on the password Secret
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _helm_failed | default(false)
+          - _state.objects['Secret/xnat/xnat-role-reconciler-xnat'].metadata.annotations[_marker] == 'true'
+          - _state.calls == ['k8s present Secret/xnat-role-reconciler-keycloak',
+            'k8s present Secret/xnat-role-reconciler-xnat',
+            'helm present xnat-role-reconciler']
+      vars:
+        _state: "{{ lookup('file', _fake_k8s.path) | from_json }}"
+
+    - name: Let the Helm step pass
+      ansible.builtin.copy:
+        dest: '{{ _fake_k8s.path }}'
+        content: '{{ _state | combine({"fail": {}, "calls": []}) | to_json }}'
+        mode: '0600'
+      vars:
+        _state: "{{ lookup('file', _fake_k8s.path) | from_json }}"
+
+    - name: Note the account verdict (deploy again with no change to the account)
+      ansible.builtin.set_fact:
+        _xnat_role_reconciler_account_changed: false
+
+    - name: Deploy again with no change to the account
+      environment:
+        FAKE_K8S: '{{ _fake_k8s.path }}'
+      block:
+        - name: Run deploy.yaml (deploy again with no change to the account)
+          ansible.builtin.include_role:
+            name: '{{ _roles }}/xnat_role_reconciler'
+            tasks_from: deploy
+
+    - name: Require the due restart, then the marker removed
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _state.calls == ['k8s present Secret/xnat-role-reconciler-keycloak',
+            'k8s present Secret/xnat-role-reconciler-xnat',
+            'helm present xnat-role-reconciler',
+            'k8s patched Deployment/xnat-role-reconciler',
+            'k8s patched Secret/xnat-role-reconciler-xnat']
+          - _marker not in _state.objects['Secret/xnat/xnat-role-reconciler-xnat'].metadata.annotations | default({})
+      vars:
+        _state: "{{ lookup('file', _fake_k8s.path) | from_json }}"
+
+    - name: Forget the calls so far
+      ansible.builtin.copy:
+        dest: '{{ _fake_k8s.path }}'
+        content: '{{ _state | combine({"calls": []}) | to_json }}'
+        mode: '0600'
+      vars:
+        _state: "{{ lookup('file', _fake_k8s.path) | from_json }}"
+
+    - name: Note the account verdict (deploy a third time with no change)
+      ansible.builtin.set_fact:
+        _xnat_role_reconciler_account_changed: false
+
+    - name: Deploy a third time with no change
+      environment:
+        FAKE_K8S: '{{ _fake_k8s.path }}'
+      block:
+        - name: Run deploy.yaml (deploy a third time with no change)
+          ansible.builtin.include_role:
+            name: '{{ _roles }}/xnat_role_reconciler'
+            tasks_from: deploy
+
+    - name: Require no restart and unchanged Secrets
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - not _xnat_role_reconciler_password_secret.changed
+          - not _xnat_role_reconciler_restart | bool
+          - (lookup('file', _fake_k8s.path) | from_json).calls ==
+            ['k8s present Secret/xnat-role-reconciler-keycloak',
+            'k8s present Secret/xnat-role-reconciler-xnat',
+            'helm present xnat-role-reconciler']
+
+    - name: Remove the reconciler with enable_xnat false
+      ansible.builtin.include_tasks: xnat-role-reconciler-remove-case.yaml
+      loop:
+        - name: an enabled account
+          calls: [buildInfo, logins, enabled, disable]
+          disabled: true
+        - name: an account already disabled
+          answers: { enabled: "200\nfalse" }
+          calls: [buildInfo, logins, enabled]
+          disabled: true
+        - name: no reconciler account in XNAT
+          answers: { logins: "200\n[\"admin\"]" }
+          calls: [buildInfo, logins, enabled]
+          disabled: true
+        - name: XNAT refuses admin
+          answers: { logins: "401\n", enabled: "401\n" }
+          calls: [buildInfo, logins, enabled]
+          disabled: false
+        - name: XNAT refuses the disable request
+          answers: { disable: "403\n" }
+          calls: [buildInfo, logins, enabled, disable]
+          disabled: false
+        - name: no xnat_admin_password
+          admin_password: ''
+          calls: [buildInfo]
+          disabled: false
+        - name: an XNAT StatefulSet without its pod
+          answers: { buildInfo: { fail: 'pods "xnat-0" not found' } }
+          calls: [buildInfo]
+          disabled: false
+        - name: XNAT never installed
+          no_statefulset: true
+          calls: []
+          disabled: not decided
+      loop_control:
+        loop_var: case
+        label: '{{ case.name }}'

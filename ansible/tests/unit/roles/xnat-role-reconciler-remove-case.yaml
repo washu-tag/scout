@@ -1,0 +1,56 @@
+---
+- name: Set up the stand-ins ({{ case.name }})
+  ansible.builtin.include_tasks: fake-cluster.yaml
+  vars:
+    _usual:
+      buildInfo: '200'
+      logins: "200\n[\"admin\", \"xnat-role-reconciler\"]"
+      enabled: "200\ntrue"
+      disable: '200'
+    _a: '{{ _usual | combine(case.answers | default({})) }}'
+    _login: 'http://localhost:8080/xapi/users/xnat-role-reconciler'
+    _cluster:
+      objects: "{{ {} if case.no_statefulset | default(false) else {'StatefulSet/xnat/xnat': {'kind': 'StatefulSet'}} }}"
+      exec:
+        - { name: buildInfo, match: 'siteConfig/buildInfo', answers: ['{{ _a.buildInfo }}'] }
+        - {
+            name: logins,
+            match: '-X GET http://localhost:8080/xapi/users;',
+            answers: ['{{ _a.logins }}'],
+          }
+        - { name: enabled, match: '-X GET {{ _login }}/enabled;', answers: ['{{ _a.enabled }}'] }
+        - {
+            name: disable,
+            match: '-X PUT {{ _login }}/enabled/false;',
+            answers: ['{{ _a.disable }}'],
+          }
+
+- name: Forget the previous case's verdict ({{ case.name }})
+  ansible.builtin.set_fact:
+    _xnat_role_reconciler_account_disabled: not decided
+
+- name: Run remove.yaml ({{ case.name }})
+  environment:
+    FAKE_K8S: '{{ _fake_k8s.path }}'
+  vars:
+    xnat_admin_password: "{{ case.admin_password | default('test-password') }}"
+  block:
+    - name: Run remove.yaml ({{ case.name }})
+      ansible.builtin.include_role:
+        name: '{{ _roles }}/xnat_role_reconciler'
+        tasks_from: remove
+
+- name: Require the expected requests and verdict ({{ case.name }})
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - _calls == _removal + case.calls
+      - (_xnat_role_reconciler_account_disabled | string) == (case.disabled | string)
+    fail_msg: 'calls {{ _calls }}, disabled {{ _xnat_role_reconciler_account_disabled }}'
+  vars:
+    _calls: "{{ (lookup('file', _fake_k8s.path) | from_json).calls }}"
+    _removal:
+      - helm absent xnat-role-reconciler
+      - k8s absent Secret/xnat-role-reconciler-keycloak
+      - k8s absent Secret/xnat-role-reconciler-xnat
+      - k8s_info StatefulSet/xnat

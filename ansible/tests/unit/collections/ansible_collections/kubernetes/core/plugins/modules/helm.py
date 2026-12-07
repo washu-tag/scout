@@ -1,0 +1,34 @@
+"""A stand-in for kubernetes.core.helm; see module_utils/fake_cluster.py."""
+
+from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.kubernetes.core.plugins.module_utils import fake_cluster
+
+
+def main():
+    module = AnsibleModule(
+        argument_spec={
+            "name": {},
+            "chart_ref": {},
+            "chart_version": {},
+            "release_namespace": {},
+            "create_namespace": {"type": "bool"},
+            "release_state": {"default": "present"},
+            "update_repo_cache": {"type": "bool"},
+            "wait": {"type": "bool"},
+            "wait_timeout": {},
+            "atomic": {"type": "bool"},
+            "values": {"type": "dict"},
+            "values_files": {"type": "list", "elements": "str"},
+        }
+    )
+    p = module.params
+    state = fake_cluster.load()
+    fake_cluster.record(state, f"helm {p['release_state']} {p['name']}")
+    message = state.get("fail", {}).get("helm")
+    if message:
+        module.fail_json(msg=message, stderr=message)
+    module.exit_json(changed=True, stderr="")
+
+
+if __name__ == "__main__":
+    main()

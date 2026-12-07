@@ -423,6 +423,7 @@ This section documents all files containing version strings. The Release Workflo
 | `ansible/roles/report_viewer/defaults/main.yaml` | `report_viewer_image_tag` |
 | `ansible/roles/hl7-listener/defaults/main.yaml` | `hl7_listener_image_tag` |
 | `ansible/roles/keycloak_fragment_reconciler/defaults/main.yaml` | `keycloak_fragment_reconciler_image_tag` |
+| `ansible/roles/xnat_role_reconciler/defaults/main.yaml` | `xnat_role_reconciler_image_tag` |
 
 ### Python Packages
 

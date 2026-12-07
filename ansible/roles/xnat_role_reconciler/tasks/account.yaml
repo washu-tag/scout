@@ -1,0 +1,97 @@
+---
+# Existence from the login list: GET /xapi/users/{login} answers 500, not 404,
+# for an unknown login.
+- name: Read XNAT's logins
+  ansible.builtin.include_role:
+    name: xnat
+    tasks_from: xnat_api
+  vars:
+    _xnat_api_requests:
+      - method: GET
+        path: /xapi/users
+        label: list logins
+
+- name: Note whether the reconciler's XNAT account exists
+  ansible.builtin.set_fact:
+    _xnat_role_reconciler_account_exists: >-
+      {{ xnat_role_reconciler_xnat_username in _xnat_role_reconciler_response_body }}
+
+# A login linked to an SSO identity belongs to that identity's user, who would
+# become an XNAT Administrator through the repair below.
+- name: Read the existing reconciler account's auth links
+  when: _xnat_role_reconciler_account_exists | bool
+  ansible.builtin.include_role:
+    name: xnat
+    tasks_from: xnat_api
+  vars:
+    _xnat_api_requests:
+      - method: GET
+        path: '/xapi/users/authDetails/{{ xnat_role_reconciler_xnat_username | urlencode }}/'
+        label: read the reconciler account's auth links
+
+- name: Refuse an existing reconciler account linked to an SSO identity
+  when: _xnat_role_reconciler_account_exists | bool
+  ansible.builtin.assert:
+    that: not (_xnat_api_responses.results[0].stdout | xnat_role_reconciler_sso_linked)
+    fail_msg: >-
+      The XNAT account {{ xnat_role_reconciler_xnat_username }} is linked to an SSO
+      identity, so it belongs to that identity's user and must not become the
+      reconciler's account. Remove the link in XNAT, or set
+      xnat_role_reconciler_xnat_username to an unused login, then deploy again.
+    quiet: true
+
+- name: Create the reconciler's XNAT account
+  when: not _xnat_role_reconciler_account_exists | bool
+  ansible.builtin.include_role:
+    name: xnat
+    tasks_from: xnat_api
+  vars:
+    _xnat_api_requests: '{{ _xnat_role_reconciler_create }}'
+
+# One sign-in with the reconciler's own credentials: a refusal means its password
+# or account changed in XNAT, so the reconciler is in its credentials stop and
+# needs a restart after the repair.
+- name: Check that XNAT accepts the reconciler's credentials before the repair
+  when: _xnat_role_reconciler_account_exists | bool
+  no_log: true
+  kubernetes.core.k8s_exec:
+    namespace: '{{ xnat_namespace }}'
+    pod: '{{ xnat_helm_release_name }}-0'
+    container: xnat
+    command: >-
+      curl -s -o /dev/null -w '%{http_code}' --max-time 10
+      -H 'Authorization: Basic {{ (xnat_role_reconciler_xnat_username ~ ":" ~ _xnat_role_reconciler_xnat_password) | b64encode }}'
+      http://localhost:8080/xapi/users/username
+  register: _xnat_role_reconciler_signin_probe
+  changed_when: false
+  failed_when: false
+
+- name: Read the reconciler's XNAT account before the repair
+  ansible.builtin.include_role:
+    name: xnat
+    tasks_from: xnat_api
+  vars:
+    _xnat_api_requests: '{{ _xnat_role_reconciler_account_read }}'
+
+- name: Choose the repairs that the reconciler's XNAT account needs
+  no_log: true
+  ansible.builtin.set_fact:
+    _xnat_role_reconciler_needed_repairs: >-
+      {{ _xnat_role_reconciler_repair | xnat_role_reconciler_needed_repairs(
+           _xnat_api_responses.results[0].stdout,
+           _xnat_api_responses.results[1].stdout,
+           _xnat_role_reconciler_signin_probe.stdout | default('')) }}
+
+- name: Repair the reconciler's XNAT account
+  when: _xnat_role_reconciler_needed_repairs | length > 0
+  ansible.builtin.include_role:
+    name: xnat
+    tasks_from: xnat_api
+  vars:
+    _xnat_api_requests: '{{ _xnat_role_reconciler_needed_repairs }}'
+
+- name: Note whether the deploy created or repaired the reconciler's XNAT account
+  ansible.builtin.set_fact:
+    _xnat_role_reconciler_account_changed: >-
+      {{ not (_xnat_role_reconciler_account_exists | bool)
+         or _xnat_role_reconciler_needed_repairs | length > 0 }}

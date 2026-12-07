@@ -1,0 +1,32 @@
+---
+- name: Run the reconciler's checks ({{ case.name }})
+  block:
+    - name: Run validate.yaml ({{ case.name }})
+      ansible.builtin.include_tasks: '{{ _roles }}/xnat_role_reconciler/tasks/validate.yaml'
+      vars:
+        keycloak_xnat_role_reconciler_svc_client_secret: "{{ case.secret | default('kc-secret') }}"
+        xnat_role_reconciler_xnat_password: "{{ case.password | default('xnat-password') }}"
+        xnat_role_reconciler_xnat_username: "{{ case.username | default('xnat-role-reconciler') }}"
+        xnat_role_reconciler_dry_run: '{{ case.dry_run if "dry_run" in case else false }}'
+        xnat_role_reconciler_helm_chart_ref: '{{ _chart }}'
+        xnat_role_reconciler_mappings: >-
+          {{ case.mappings if 'mappings' in case
+             else [{'keycloak_group': '/scout-admin', 'xnat_role': 'Administrator'}] }}
+
+    - name: Note that the checks passed ({{ case.name }})
+      ansible.builtin.set_fact:
+        _validate_failed: false
+        _validate_message: ''
+  rescue:
+    - name: Note that the checks failed ({{ case.name }})
+      ansible.builtin.set_fact:
+        _validate_failed: true
+        _validate_message: '{{ ansible_failed_result.msg }}'
+
+- name: Require the expected verdict ({{ case.name }})
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - _validate_failed == (not case.ok)
+      - case.message | default('') in _validate_message
+    fail_msg: "validate.yaml {{ 'refused' if _validate_failed else 'accepted' }} the case {{ case.name }}"

@@ -115,6 +115,11 @@ update_file "ansible/roles/keycloak_fragment_reconciler/defaults/main.yaml" \
     "\\1 $DOCKER_TAG" \
     "keycloak_fragment_reconciler_image_tag"
 
+update_file "ansible/roles/xnat_role_reconciler/defaults/main.yaml" \
+    "^(xnat_role_reconciler_image_tag:) .+$" \
+    "\\1 $DOCKER_TAG" \
+    "xnat_role_reconciler_image_tag"
+
 echo ""
 echo "Python packages..."
 update_file "extractor/hl7-transformer/pyproject.toml" \

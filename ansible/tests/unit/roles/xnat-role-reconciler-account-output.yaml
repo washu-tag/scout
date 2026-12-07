@@ -1,0 +1,28 @@
+---
+# Run by xnat-role-reconciler-tasks.yaml with -v: the deploy output of an account
+# repair that sets the password must not hold the password.
+- name: Create the reconciler's XNAT account with -v
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    _roles: '{{ playbook_dir }}/../../../roles'
+    xnat_namespace: xnat
+    xnat_helm_release_name: xnat
+    xnat_admin_password: test-password
+    xnat_role_reconciler_xnat_password: reconciler-password-marker
+    keycloak_xnat_role_reconciler_svc_client_secret: kc
+    server_hostname: scout.test
+    keycloak_internal_url: http://keycloak.test
+    keycloak_realm_name: scout
+    keycloak_namespace: keycloak
+    prometheus_namespace: prometheus
+  tasks:
+    - name: Create the account
+      ansible.builtin.include_tasks: xnat-role-reconciler-account-case.yaml
+      vars:
+        case:
+          name: a new account
+          answers: { logins: "200\n[\"admin\"]", roles: "200\n[]" }
+          calls: [logins, create, account, roles, password, Administrator, non_expiring]
+          changed: true

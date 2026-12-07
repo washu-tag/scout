@@ -1,0 +1,85 @@
+---
+- name: Create the reconciler's Keycloak client secret
+  no_log: true
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: '{{ xnat_role_reconciler_keycloak_secret_name }}'
+        namespace: '{{ xnat_role_reconciler_namespace }}'
+      type: Opaque
+      stringData:
+        client-secret: '{{ _xnat_role_reconciler_keycloak_client_secret }}'
+
+- name: Create the reconciler's XNAT password secret
+  no_log: true
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: '{{ xnat_role_reconciler_xnat_secret_name }}'
+        namespace: '{{ xnat_role_reconciler_namespace }}'
+        annotations: >-
+          {{ {_xnat_role_reconciler_restart_marker: 'true'}
+             if _xnat_role_reconciler_account_changed | bool else {} }}
+      type: Opaque
+      stringData:
+        password: '{{ _xnat_role_reconciler_xnat_password }}'
+  register: _xnat_role_reconciler_password_secret
+
+- name: Note whether the reconciler needs a restart
+  ansible.builtin.set_fact:
+    _xnat_role_reconciler_restart: >-
+      {{ _xnat_role_reconciler_password_secret.changed
+         or _xnat_role_reconciler_restart_marker in
+            (_xnat_role_reconciler_password_secret.result.metadata.annotations | default({}, true)) }}
+
+- name: Parse Helm values
+  ansible.builtin.set_fact:
+    xnat_role_reconciler_helm_values: "{{ lookup('template', 'values.yaml.j2') | from_yaml }}"
+
+- name: Deploy the XNAT role reconciler
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: deploy_helm_chart
+  vars:
+    helm_chart_name: '{{ xnat_role_reconciler_helm_release_name }}'
+    helm_chart_ref: '{{ xnat_role_reconciler_helm_chart_ref }}'
+    helm_chart_namespace: '{{ xnat_role_reconciler_namespace }}'
+    helm_chart_values_files:
+      - '{{ scout_repo_dir }}/helm/xnat-role-reconciler/values.yaml'
+    helm_chart_values: '{{ xnat_role_reconciler_helm_values }}'
+    # Readiness means a Keycloak check completed, so a wrong Keycloak secret or
+    # an unreachable Keycloak fails the deploy here.
+    helm_chart_wait: true
+    helm_chart_timeout: 5m
+
+- name: Restart the reconciler after a change to its XNAT account or password
+  when: _xnat_role_reconciler_restart | bool
+  kubernetes.core.k8s:
+    state: patched
+    kind: Deployment
+    name: '{{ xnat_role_reconciler_helm_release_name }}'
+    namespace: '{{ xnat_role_reconciler_namespace }}'
+    definition:
+      spec:
+        template:
+          metadata:
+            annotations:
+              kubectl.kubernetes.io/restartedAt: '{{ now(utc=true).isoformat() }}'
+
+- name: Note that the reconciler's restart is done
+  when: _xnat_role_reconciler_restart | bool
+  no_log: true
+  kubernetes.core.k8s:
+    state: patched
+    kind: Secret
+    name: '{{ xnat_role_reconciler_xnat_secret_name }}'
+    namespace: '{{ xnat_role_reconciler_namespace }}'
+    definition:
+      metadata:
+        annotations: '{{ {_xnat_role_reconciler_restart_marker: none} }}'

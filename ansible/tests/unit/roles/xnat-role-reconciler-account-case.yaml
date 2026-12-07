@@ -1,0 +1,69 @@
+---
+- name: Set up the stand-ins ({{ case.name }})
+  ansible.builtin.include_tasks: fake-cluster.yaml
+  vars:
+    _healthy:
+      logins: "200\n[\"admin\", \"xnat-role-reconciler\"]"
+      auth: "200\n[{\"authMethod\": \"localdb\"}]"
+      probe: '200'
+      account: "200\n{\"enabled\": true, \"verified\": true}"
+      roles: "200\n[\"Administrator\", \"non_expiring\"]"
+    _a: '{{ _healthy | combine(case.answers | default({})) }}'
+    _login: 'http://localhost:8080/xapi/users/xnat-role-reconciler'
+    _cluster:
+      exec:
+        - {
+            name: logins,
+            match: '-X GET http://localhost:8080/xapi/users;',
+            answers: ['{{ _a.logins }}'],
+          }
+        - {
+            name: auth,
+            match: '-X GET http://localhost:8080/xapi/users/authDetails/',
+            answers: ['{{ _a.auth }}'],
+          }
+        - { name: create, match: '-X POST .*8080/xapi/users;', answers: ["201\n{}"] }
+        - { name: probe, match: '8080/xapi/users/username ', answers: ['{{ _a.probe }}'] }
+        - { name: account, match: '-X GET {{ _login }};', answers: ['{{ _a.account }}'] }
+        - { name: roles, match: '-X GET {{ _login }}/roles;', answers: ['{{ _a.roles }}'] }
+        - { name: flags, match: '-X PUT .*{{ _login }};.* body=.*"enabled"', answers: ["200\n{}"] }
+        - {
+            name: password,
+            match: '-X PUT .*{{ _login }};.* body=.*"password"',
+            answers: ["200\n{}"],
+          }
+        - {
+            name: Administrator,
+            match: '-X PUT {{ _login }}/roles/Administrator;',
+            answers: ['200'],
+          }
+        - { name: non_expiring, match: '-X PUT {{ _login }}/roles/non_expiring;', answers: ['200'] }
+
+- name: Run account.yaml ({{ case.name }})
+  environment:
+    FAKE_K8S: '{{ _fake_k8s.path }}'
+  block:
+    - name: Run account.yaml ({{ case.name }})
+      ansible.builtin.include_role:
+        name: '{{ _roles }}/xnat_role_reconciler'
+        tasks_from: account
+
+    - name: Note that account.yaml passed ({{ case.name }})
+      ansible.builtin.set_fact:
+        _account_message: ''
+  rescue:
+    - name: Note the failure message ({{ case.name }})
+      ansible.builtin.set_fact:
+        _account_message: '{{ ansible_failed_result.msg }}'
+        _xnat_role_reconciler_account_changed: failed
+
+- name: Require the expected requests and verdict ({{ case.name }})
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - _calls == case.calls
+      - (_xnat_role_reconciler_account_changed | string) == (case.changed | string)
+      - case.message | default('') in _account_message
+    fail_msg: 'calls {{ _calls }}, changed {{ _xnat_role_reconciler_account_changed }}, message {{ _account_message }}'
+  vars:
+    _calls: "{{ (lookup('file', _fake_k8s.path) | from_json).calls }}"

@@ -1,0 +1,53 @@
+---
+# playbooks/xnat.yaml runs these in pre_tasks, before the xnat role changes XNAT.
+- name: Validate required variables
+  ansible.builtin.assert:
+    that:
+      - _xnat_role_reconciler_keycloak_client_secret | length > 0
+      - _xnat_role_reconciler_xnat_password | length > 0
+    fail_msg: >
+      keycloak_xnat_role_reconciler_svc_client_secret and
+      xnat_role_reconciler_xnat_password are required when enable_xnat is true.
+      Set them in your inventory.yaml (use vault encryption), then run
+      `make install-auth` (writes the Keycloak client) and `make install-xnat`.
+      Example: openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
+      With both set, the reconciler runs live: it grants and removes XNAT site
+      roles to match the Keycloak groups in xnat_role_reconciler_mappings. To
+      review its planned changes before it makes any, also set
+      xnat_role_reconciler_dry_run: true in inventory.yaml.
+    quiet: true
+
+# The bool filter reads any value it does not know as false, which would run the
+# reconciler live.
+- name: Require a boolean for xnat_role_reconciler_dry_run
+  ansible.builtin.assert:
+    that: >-
+      xnat_role_reconciler_dry_run is boolean
+      or (xnat_role_reconciler_dry_run | string | lower) in ['true', 'false', 'yes', 'no']
+    fail_msg: >-
+      xnat_role_reconciler_dry_run must be true or false, not
+      '{{ xnat_role_reconciler_dry_run }}'.
+    quiet: true
+
+# The account repair sets the password of this login, so it must not be the
+# account the xnat role signs in with.
+- name: Refuse admin as the reconciler's XNAT login
+  ansible.builtin.assert:
+    that: (xnat_role_reconciler_xnat_username | trim | lower) != 'admin'
+    fail_msg: >-
+      xnat_role_reconciler_xnat_username must not be admin: the deploy sets the
+      password of this XNAT account to xnat_role_reconciler_xnat_password.
+    quiet: true
+
+# The chart's own check of the mapping list (templates/_mappings.tpl), run before
+# the xnat role changes XNAT.
+- name: Check the mapping list with the chart
+  delegate_to: localhost
+  kubernetes.core.helm_template:
+    chart_ref: '{{ xnat_role_reconciler_helm_chart_ref }}'
+    release_name: '{{ xnat_role_reconciler_helm_release_name }}'
+    show_only: [templates/deployment.yaml]
+    release_values:
+      mappings: '{{ xnat_role_reconciler_mappings }}'
+      dryRun: '{{ xnat_role_reconciler_dry_run | bool }}'
+  changed_when: false
