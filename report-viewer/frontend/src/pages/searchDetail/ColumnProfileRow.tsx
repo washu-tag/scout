@@ -456,12 +456,14 @@ export function ColumnProfileRow({
   dateFields,
   stickyTop,
   pinnedId,
+  pinnedDivider = false,
 }: {
   columns: Column<Row, unknown>[];
   rows: Row[];
   dateFields: ReadonlySet<string>;
   stickyTop: number;
   pinnedId?: string;
+  pinnedDivider?: boolean;
 }) {
   // The cell renders chips, not the raw category, so profile the same value
   // they lead with: the negation, else the matched phrase, else the diagnosis.
@@ -517,9 +519,10 @@ export function ColumnProfileRow({
               verticalAlign:
                 profile.kind === 'identifier' || profile.kind === 'none' ? 'middle' : 'bottom',
               background: 'var(--rv-surface-2)',
-              boxShadow: pinned
-                ? 'inset 0 -1px 0 var(--rv-border), inset -1px 0 0 var(--rv-border)'
-                : 'inset 0 -1px 0 var(--rv-border)',
+              boxShadow:
+                pinned && pinnedDivider
+                  ? 'inset 0 -1px 0 var(--rv-border), inset -1px 0 0 var(--rv-border)'
+                  : 'inset 0 -1px 0 var(--rv-border)',
               position: 'sticky',
               top: stickyTop,
               ...(pinned ? { left: 0, zIndex: 2 } : { zIndex: 1 }),

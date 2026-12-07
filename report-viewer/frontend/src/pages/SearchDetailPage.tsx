@@ -209,6 +209,7 @@ export default function SearchDetailPage() {
   const [colPickerOpen, setColPickerOpen] = useState(false);
   const [colPickerMaxHeight, setColPickerMaxHeight] = useState<number>();
   const [colQuery, setColQuery] = useState('');
+  const [scrolledX, setScrolledX] = useState(false);
   const colPickerRef = useRef<HTMLDivElement>(null);
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(INITIAL_VISIBILITY);
   const [iframeExpanded, setIframeExpanded] = useState(false);
@@ -445,25 +446,23 @@ export default function SearchDetailPage() {
 
   const allColumns = table.getAllLeafColumns();
   const visibleCount = allColumns.filter((c) => c.getIsVisible()).length;
+  useEffect(() => {
+    if (visibleCount === 0) setReview(null);
+  }, [visibleCount]);
   const query = colQuery.trim().toLowerCase();
   const matchingColumns = query
     ? allColumns.filter(
         (c) => columnLabel(c).toLowerCase().includes(query) || c.id.toLowerCase().includes(query),
       )
     : allColumns;
-  const setMatchingVisible = (visible: boolean) => {
-    const next = {
+  const setMatchingVisible = (visible: boolean) =>
+    setColumnVisibility({
       ...columnVisibility,
       ...Object.fromEntries(matchingColumns.map((c) => [c.id, visible])),
-    };
-    // An empty table would leave nothing to identify the rows by.
-    if (allColumns.length && allColumns.every((c) => next[c.id] === false)) {
-      next[allColumns[0].id] = true;
-    }
-    setColumnVisibility(next);
-  };
+    });
   const resetColumns = () => {
     if (!rowsQ.data) return;
+    table.resetColumnSizing();
     setColumnVisibility({
       ...INITIAL_VISIBILITY,
       ...dataVisibility(rowsQ.data.columns, rowsQ.data.rows),
@@ -628,6 +627,7 @@ export default function SearchDetailPage() {
               so anchoring to it would scroll the panel away with the rows. */}
           <div style={{ position: 'relative', flex: '1 1 auto', minHeight: 0 }}>
             <div
+              onScroll={(e) => setScrolledX(e.currentTarget.scrollLeft > 0)}
               style={{
                 position: 'absolute',
                 inset: 0,
@@ -643,8 +643,8 @@ export default function SearchDetailPage() {
                   borderCollapse: 'collapse',
                   fontSize: '0.85rem',
                   width: '100%',
-                  // Columns stretch to fill the box and scroll sideways rather
-                  // than shrink below their sizes.
+                  // Columns keep their sizes, the last takes any spare width,
+                  // and the box scrolls sideways when they don't fit.
                   minWidth: table.getTotalSize(),
                   // Fixed layout so column-resize widths actually render.
                   tableLayout: 'fixed',
@@ -653,10 +653,11 @@ export default function SearchDetailPage() {
                 <thead>
                   {table.getHeaderGroups().map((hg, hgIndex) => (
                     <tr key={hg.id} ref={hgIndex === 0 ? headerRowRef : undefined}>
-                      {hg.headers.map((header) => {
+                      {hg.headers.map((header, i) => {
                         const colMeta = header.column.columnDef.meta as
                           | { align?: 'right' | 'center' }
                           | undefined;
+                        const last = i === hg.headers.length - 1;
                         const sorted = header.column.getIsSorted();
                         const isResizing = header.column.getIsResizing();
                         const label = columnLabel(header.column);
@@ -675,13 +676,14 @@ export default function SearchDetailPage() {
                               background: 'var(--rv-surface-2)',
                               // border-collapse: collapse + sticky drops
                               // border-bottom on scroll; box-shadow survives.
-                              boxShadow: pinned
-                                ? 'inset 0 -1px 0 var(--rv-border), inset -1px 0 0 var(--rv-border)'
-                                : 'inset 0 -1px 0 var(--rv-border)',
+                              boxShadow:
+                                pinned && scrolledX
+                                  ? 'inset 0 -1px 0 var(--rv-border), inset -1px 0 0 var(--rv-border)'
+                                  : 'inset 0 -1px 0 var(--rv-border)',
                               whiteSpace: 'nowrap',
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
-                              width: `${(header.getSize() / table.getTotalSize()) * 100}%`,
+                              width: last ? undefined : header.getSize(),
                               cursor: 'pointer',
                               userSelect: 'none',
                               position: 'sticky',
@@ -730,11 +732,21 @@ export default function SearchDetailPage() {
                       dateFields={dateFields}
                       stickyTop={headerHeight}
                       pinnedId={pinnedId}
+                      pinnedDivider={scrolledX}
                     />
                   )}
                 </thead>
                 <tbody>
-                  {table.getRowModel().rows.map((row, onPage) => {
+                  {visibleCount === 0 && !!rowsQ.data && (
+                    <tr>
+                      <td
+                        style={{ padding: '1rem', textAlign: 'center', color: 'var(--rv-muted)' }}
+                      >
+                        No columns shown. Choose some from Columns.
+                      </td>
+                    </tr>
+                  )}
+                  {(visibleCount > 0 ? table.getRowModel().rows : []).map((row, onPage) => {
                     const at = pageIndex * pageSize + onPage;
                     const active = reviewAt === at;
                     return (
@@ -772,7 +784,9 @@ export default function SearchDetailPage() {
                                     ? {
                                         position: 'sticky',
                                         left: 0,
-                                        boxShadow: 'inset -1px 0 0 var(--rv-border)',
+                                        ...(scrolledX
+                                          ? { boxShadow: 'inset -1px 0 0 var(--rv-border)' }
+                                          : null),
                                         ...(active ? { background: ROW_ACTIVE_BG } : null),
                                       }
                                     : null),
@@ -786,7 +800,7 @@ export default function SearchDetailPage() {
                       </React.Fragment>
                     );
                   })}
-                  {table.getRowModel().rows.length === 0 && !!rowsQ.data && (
+                  {visibleCount > 0 && table.getRowModel().rows.length === 0 && !!rowsQ.data && (
                     <tr>
                       <td
                         colSpan={table.getVisibleFlatColumns().length}
