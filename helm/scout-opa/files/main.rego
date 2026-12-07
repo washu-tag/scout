@@ -137,9 +137,12 @@ app_view_resource(r) if {
 #
 # `approved_groups` is hardcoded here because the same group names are
 # hardcoded in the Keycloak realm document
-# (helm/keycloak-config-cli/files/scout-realm.json). Both sides are
+# (helm/keycloak-config-cli/files/scout-realm.json) and in the XNAT role
+# reconciler (APPROVAL_GROUPS in
+# xnat-role-reconciler/src/scout_xnat_role_reconciler/model.py, whose unit
+# tests fail when the two lists differ). All sides are
 # managed by the same team; if the group set ever needs to expand it's
-# one rego edit + one realm edit, not worth the inventory plumbing.
+# one edit on each side, not worth the inventory plumbing.
 approved_groups := {"scout-user", "scout-admin"}
 
 user_in_approved_group if {

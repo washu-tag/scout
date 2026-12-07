@@ -74,11 +74,16 @@ never has to set them.
 
 #### Disabling XNAT is a destructive operation (accepted)
 
-Flipping `enable_xnat` from `true` to `false` deletes the `xnat` Keycloak client
-on the next auth deploy (keycloak-config-cli reconciles the realm to match the
-template). This **orphans any XNAT users provisioned through that client**. We
-accept this consequence: XNAT is an optional feature, and turning it off is a
-deliberate teardown action, not a routine toggle.
+Flipping `enable_xnat` from `true` to `false` drops the `xnat` Keycloak client
+from the realm template, but keycloak-config-cli runs in no-delete mode, so the
+client and its `xnat-access` role stay in Keycloak until an operator deletes
+them by hand. Deleting the client **orphans any XNAT users provisioned through
+it**. The realm import does remove the grant of `xnat-access` from the Keycloak
+groups `/scout-user` and `/scout-admin`, so Keycloak sign-in to an XNAT that still
+runs is refused. The Keycloak client `xnat_role_reconciler_svc`, the service
+account of the XNAT role reconciler (ADR 0044), also stays, with its secret and the
+realm-management role `view-users`, until an operator deletes it by hand. We accept this consequence: XNAT is an optional feature, and turning it
+off is a deliberate teardown action, not a routine toggle.
 
 As shipped, `enable_xnat: false` *skips* the play — an already-deployed XNAT
 keeps running until manually removed. Active teardown is a deliberate
@@ -275,8 +280,8 @@ and should be repointed at a 1.10 release tag once one exists.
 
 ### Negative / Accepted trade-offs
 
-- Disabling XNAT is destructive to its Keycloak client and orphans provisioned
-  users (accepted).
+- Disabling XNAT and then deleting its Keycloak client by hand orphans
+  provisioned users (accepted).
 - The single-node posture (single replica, no Redis/ActiveMQ, node-pinned
   storage) is not HA and must be re-architected before a multi-node deployment.
 - Day-2 preference changes bypass `prefs-init.ini` and must go through the UI or

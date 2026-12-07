@@ -57,7 +57,8 @@ spec:
       repository: docker.io/adorsys/keycloak-config-cli
       # renovate: datasource=docker depName=adorsys/keycloak-config-cli versioning=loose
       tag: 6.5.1-26.5.5
-    # Scout realm config (cluster-vars; arrive as strings, the realm gates on eq "true").
+    # Scout realm config (cluster-vars). Kustomize drops the quotes around '${var}', so a
+    # flag arrives as a boolean; the realm gates on (toString) eq "true" to accept both.
     # enableXnat provisions the XNAT client/role; github/microsoft toggle the IdPs;
     # albOidcHosts is the comma-separated full ALB-OIDC host list (AWS sites; empty
     # on-prem, which uses the oauth2-proxy callback the realm builds from server_hostname).
