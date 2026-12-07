@@ -8,6 +8,7 @@ import {
   getSortedRowModel,
   getPaginationRowModel,
   useReactTable,
+  type Column,
   type SortingFn,
   type SortingState,
   type VisibilityState,
@@ -106,6 +107,51 @@ const CONFIGURED_FIELDS = new Set(COLUMNS_CONFIG.map((c) => c.field));
 // Used by the page but never shown as a column of their own.
 const INTERNAL_FIELDS = new Set(['primary_report_identifier', ...EVIDENCE_EXPORT]);
 const EXTRA_COLUMN_WIDTH = 110;
+// Pinned while the table scrolls sideways, when one leads the visible columns.
+const IDENTIFIER_FIELDS = new Set([
+  'epic_mrn',
+  'patient_mpi',
+  'accession_number',
+  'resolved_epic_mrn',
+  'resolved_mpi',
+  'scout_patient_id',
+]);
+// Past this many columns, the Columns menu gets a search box.
+const COLUMN_SEARCH_THRESHOLD = 15;
+
+const INITIAL_VISIBILITY: VisibilityState = Object.fromEntries(
+  COLUMNS_CONFIG.filter((c) => c.defaultHidden).map((c) => [c.field, false]),
+);
+
+/** Defaults that depend on what the search returned. */
+function dataVisibility(columns: string[], rows: Row[]): VisibilityState {
+  // Four columns reads thin for a plain "latest reports" search.
+  const bare = !columns.includes('ev_source');
+  const visibility: VisibilityState = { patient_age: bare, sex: bare };
+  // MPI-only legacy cohorts would otherwise show no patient ID.
+  const blank = (v: unknown) => v == null || v === '';
+  if (rows.some((r) => blank(r.epic_mrn) && !blank(r.patient_mpi))) visibility.patient_mpi = true;
+  return visibility;
+}
+
+function columnLabel(col: Column<Row, unknown>): string {
+  return String(col.columnDef.header ?? col.id);
+}
+
+const FIT_MIN_WIDTH = 40;
+const FIT_MAX_WIDTH = 600;
+
+/** Width of `content`'s laid-out text plus `cell`'s horizontal padding. */
+function fittedWidth(content: HTMLElement, cell: HTMLElement): number {
+  const range = document.createRange();
+  range.selectNodeContents(content);
+  const style = getComputedStyle(cell);
+  return (
+    range.getBoundingClientRect().width +
+    parseFloat(style.paddingLeft) +
+    parseFloat(style.paddingRight)
+  );
+}
 
 type SortKey = (v: unknown) => number | undefined;
 
@@ -161,10 +207,10 @@ export default function SearchDetailPage() {
   const [filtersModalOpen, setFiltersModalOpen] = useState(false);
   const [sqlModalOpen, setSqlModalOpen] = useState(false);
   const [colPickerOpen, setColPickerOpen] = useState(false);
+  const [colPickerMaxHeight, setColPickerMaxHeight] = useState<number>();
+  const [colQuery, setColQuery] = useState('');
   const colPickerRef = useRef<HTMLDivElement>(null);
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(() =>
-    Object.fromEntries(COLUMNS_CONFIG.filter((c) => c.defaultHidden).map((c) => [c.field, false])),
-  );
+  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(INITIAL_VISIBILITY);
   const [iframeExpanded, setIframeExpanded] = useState(false);
   const [review, setReview] = useState<{ id: string; at: number } | null>(null);
   const appliedFiltersKey = useMemo(() => JSON.stringify(appliedFilters), [appliedFilters]);
@@ -211,27 +257,13 @@ export default function SearchDetailPage() {
     setReview(null);
   }, [rowsQ.data]);
 
-  // Four columns reads thin for a plain "latest reports" search. Once per
-  // search, so hiding them again survives a refetch.
-  const demographicsFor = useRef<string | null>(null);
+  // Once per search, so a column the user hides stays hidden after a refetch.
+  const defaultsFor = useRef<string | null>(null);
   useEffect(() => {
-    const columns = rowsQ.data?.columns;
-    if (!columns || demographicsFor.current === searchId) return;
-    demographicsFor.current = searchId;
-    const bare = !columns.includes('ev_source');
-    setColumnVisibility((v) => ({ ...v, patient_age: bare, sex: bare }));
-  }, [rowsQ.data, searchId]);
-
-  // MPI-only legacy cohorts would otherwise show no patient ID.
-  const autoMpiFor = useRef<string | null>(null);
-  useEffect(() => {
-    const rows = rowsQ.data?.rows;
-    if (!rows || autoMpiFor.current === searchId) return;
-    autoMpiFor.current = searchId;
-    const blank = (v: unknown) => v == null || v === '';
-    if (rows.some((r) => blank(r.epic_mrn) && !blank(r.patient_mpi))) {
-      setColumnVisibility((v) => ({ ...v, patient_mpi: true }));
-    }
+    if (!rowsQ.data || defaultsFor.current === searchId) return;
+    defaultsFor.current = searchId;
+    const { columns, rows } = rowsQ.data;
+    setColumnVisibility((v) => ({ ...v, ...dataVisibility(columns, rows) }));
   }, [rowsQ.data, searchId]);
 
   useEffect(() => {
@@ -407,6 +439,49 @@ export default function SearchDetailPage() {
     defaultColumn: { minSize: 40 },
   });
 
+  const firstVisible = table.getVisibleLeafColumns()[0];
+  const pinnedId =
+    firstVisible && IDENTIFIER_FIELDS.has(firstVisible.id) ? firstVisible.id : undefined;
+
+  const allColumns = table.getAllLeafColumns();
+  const visibleCount = allColumns.filter((c) => c.getIsVisible()).length;
+  const query = colQuery.trim().toLowerCase();
+  const matchingColumns = query
+    ? allColumns.filter(
+        (c) => columnLabel(c).toLowerCase().includes(query) || c.id.toLowerCase().includes(query),
+      )
+    : allColumns;
+  const setMatchingVisible = (visible: boolean) => {
+    const next = {
+      ...columnVisibility,
+      ...Object.fromEntries(matchingColumns.map((c) => [c.id, visible])),
+    };
+    // An empty table would leave nothing to identify the rows by.
+    if (allColumns.length && allColumns.every((c) => next[c.id] === false)) {
+      next[allColumns[0].id] = true;
+    }
+    setColumnVisibility(next);
+  };
+  const resetColumns = () => {
+    if (!rowsQ.data) return;
+    setColumnVisibility({
+      ...INITIAL_VISIBILITY,
+      ...dataVisibility(rowsQ.data.columns, rowsQ.data.rows),
+    });
+  };
+
+  // Fits the header and the cells on the current page.
+  const fitColumn = (columnId: string, th: HTMLElement) => {
+    const label = th.querySelector<HTMLElement>('[data-col-label]');
+    let widest = label ? fittedWidth(label, th) : 0;
+    const cells = th.closest('table')?.querySelectorAll<HTMLElement>('td[data-col]') ?? [];
+    for (const td of cells) {
+      if (td.dataset.col === columnId) widest = Math.max(widest, fittedWidth(td, td));
+    }
+    const width = Math.min(FIT_MAX_WIDTH, Math.max(FIT_MIN_WIDTH, Math.ceil(widest) + 4));
+    table.setColumnSizing((sizes) => ({ ...sizes, [columnId]: width }));
+  };
+
   // Sorted, not paginated: the reader walks the whole filtered cohort.
   const queue = table.getSortedRowModel().rows;
   const pageSize = pagination.pageSize;
@@ -556,7 +631,7 @@ export default function SearchDetailPage() {
               style={{
                 position: 'absolute',
                 inset: 0,
-                overflowX: 'hidden',
+                overflowX: 'auto',
                 overflowY: 'auto',
                 background: 'var(--rv-surface)',
                 border: '1px solid var(--rv-border)',
@@ -568,6 +643,9 @@ export default function SearchDetailPage() {
                   borderCollapse: 'collapse',
                   fontSize: '0.85rem',
                   width: '100%',
+                  // Columns stretch to fill the box and scroll sideways rather
+                  // than shrink below their sizes.
+                  minWidth: table.getTotalSize(),
                   // Fixed layout so column-resize widths actually render.
                   tableLayout: 'fixed',
                 }}
@@ -581,10 +659,13 @@ export default function SearchDetailPage() {
                           | undefined;
                         const sorted = header.column.getIsSorted();
                         const isResizing = header.column.getIsResizing();
+                        const label = columnLabel(header.column);
+                        const pinned = header.column.id === pinnedId;
                         return (
                           <th
                             key={header.id}
                             onClick={header.column.getToggleSortingHandler()}
+                            title={label === header.id ? label : `${label} (${header.id})`}
                             style={{
                               textAlign: colMeta?.align ?? 'left',
                               padding: '0.35rem 0.45rem',
@@ -594,24 +675,35 @@ export default function SearchDetailPage() {
                               background: 'var(--rv-surface-2)',
                               // border-collapse: collapse + sticky drops
                               // border-bottom on scroll; box-shadow survives.
-                              boxShadow: 'inset 0 -1px 0 var(--rv-border)',
+                              boxShadow: pinned
+                                ? 'inset 0 -1px 0 var(--rv-border), inset -1px 0 0 var(--rv-border)'
+                                : 'inset 0 -1px 0 var(--rv-border)',
                               whiteSpace: 'nowrap',
-                              // Shares of the table, so columns shrink to fit instead of scrolling.
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
                               width: `${(header.getSize() / table.getTotalSize()) * 100}%`,
                               cursor: 'pointer',
                               userSelect: 'none',
                               position: 'sticky',
                               top: 0,
-                              zIndex: 1,
+                              ...(pinned ? { left: 0, zIndex: 3 } : { zIndex: 1 }),
                             }}
                           >
-                            {flexRender(header.column.columnDef.header, header.getContext())}
-                            {sorted === 'asc' ? ' ↑' : sorted === 'desc' ? ' ↓' : ''}
+                            <span data-col-label>
+                              {flexRender(header.column.columnDef.header, header.getContext())}
+                              {sorted === 'asc' ? ' ↑' : sorted === 'desc' ? ' ↓' : ''}
+                            </span>
                             <div
                               className="scout-col-resize"
+                              title="Drag to resize, double-click to fit"
                               onMouseDown={header.getResizeHandler()}
                               onTouchStart={header.getResizeHandler()}
                               onClick={(e) => e.stopPropagation()}
+                              onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                const th = e.currentTarget.closest('th');
+                                if (th) fitColumn(header.column.id, th);
+                              }}
                               style={{
                                 position: 'absolute',
                                 right: 0,
@@ -637,6 +729,7 @@ export default function SearchDetailPage() {
                       rows={data}
                       dateFields={dateFields}
                       stickyTop={headerHeight}
+                      pinnedId={pinnedId}
                     />
                   )}
                 </thead>
@@ -659,9 +752,12 @@ export default function SearchDetailPage() {
                             const colMeta = cell.column.columnDef.meta as
                               | { align?: 'right' | 'center'; mono?: boolean }
                               | undefined;
+                            const pinned = cell.column.id === pinnedId;
                             return (
                               <td
                                 key={cell.id}
+                                data-col={cell.column.id}
+                                className={pinned ? 'scout-pinned' : undefined}
                                 style={{
                                   padding: '0.3rem 0.45rem',
                                   fontSize: '0.78rem',
@@ -672,6 +768,14 @@ export default function SearchDetailPage() {
                                   fontFamily: colMeta?.mono
                                     ? 'ui-monospace, SFMono-Regular, Menlo, monospace'
                                     : 'inherit',
+                                  ...(pinned
+                                    ? {
+                                        position: 'sticky',
+                                        left: 0,
+                                        boxShadow: 'inset -1px 0 0 var(--rv-border)',
+                                        ...(active ? { background: ROW_ACTIVE_BG } : null),
+                                      }
+                                    : null),
                                 }}
                               >
                                 {flexRender(cell.column.columnDef.cell, cell.getContext())}
@@ -874,7 +978,12 @@ export default function SearchDetailPage() {
               <button
                 type="button"
                 disabled={!rowsQ.data}
-                onClick={() => setColPickerOpen((v) => !v)}
+                onClick={() => {
+                  const top = colPickerRef.current?.getBoundingClientRect().top ?? 0;
+                  setColPickerMaxHeight(Math.max(120, top - 12));
+                  setColQuery('');
+                  setColPickerOpen((v) => !v);
+                }}
                 className="scout-toolbar-btn"
                 style={paginationBtn}
                 title="Show/hide columns"
@@ -895,28 +1004,98 @@ export default function SearchDetailPage() {
                     padding: '0.4rem 0.6rem',
                     fontSize: '0.78rem',
                     zIndex: 10,
-                    minWidth: 160,
+                    minWidth: 200,
+                    maxHeight: colPickerMaxHeight,
+                    display: 'flex',
+                    flexDirection: 'column',
                   }}
                 >
-                  {table.getAllLeafColumns().map((col) => (
-                    <label
-                      key={col.id}
-                      style={{
-                        display: 'flex',
-                        gap: '0.4rem',
-                        padding: '0.15rem 0',
-                        cursor: 'pointer',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
+                  <div
+                    style={{
+                      flexShrink: 0,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.35rem',
+                      paddingBottom: '0.35rem',
+                      marginBottom: '0.2rem',
+                      borderBottom: '1px solid var(--rv-border)',
+                    }}
+                  >
+                    <div style={{ color: 'var(--rv-muted)' }}>
+                      {visibleCount} of {allColumns.length} shown
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.3rem' }}>
+                      <button
+                        type="button"
+                        style={{ ...compactBtn, marginLeft: 0 }}
+                        disabled={matchingColumns.every((c) => c.getIsVisible())}
+                        onClick={() => setMatchingVisible(true)}
+                      >
+                        {query ? 'Show matches' : 'Show all'}
+                      </button>
+                      <button
+                        type="button"
+                        style={{ ...compactBtn, marginLeft: 0 }}
+                        disabled={!matchingColumns.some((c) => c.getIsVisible())}
+                        onClick={() => setMatchingVisible(false)}
+                      >
+                        {query ? 'Hide matches' : 'Hide all'}
+                      </button>
+                      <button
+                        type="button"
+                        style={{ ...compactBtn, marginLeft: 0 }}
+                        onClick={resetColumns}
+                        title="Back to the columns this search opened with"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                    {allColumns.length > COLUMN_SEARCH_THRESHOLD && (
                       <input
-                        type="checkbox"
-                        checked={col.getIsVisible()}
-                        onChange={col.getToggleVisibilityHandler()}
+                        type="search"
+                        autoFocus
+                        value={colQuery}
+                        onChange={(e) => setColQuery(e.target.value)}
+                        placeholder="Find a column"
+                        aria-label="Find a column"
+                        style={{
+                          fontSize: '0.75rem',
+                          padding: '0.2rem 0.35rem',
+                          border: '1px solid var(--rv-border)',
+                          borderRadius: 3,
+                          background: 'var(--rv-surface)',
+                          color: 'var(--rv-fg)',
+                        }}
                       />
-                      {String(col.columnDef.header ?? col.id)}
-                    </label>
-                  ))}
+                    )}
+                  </div>
+                  <div style={{ overflowY: 'auto', minHeight: 0 }}>
+                    {matchingColumns.map((col) => (
+                      <label
+                        key={col.id}
+                        title={col.id}
+                        style={{
+                          display: 'flex',
+                          gap: '0.4rem',
+                          padding: '0.15rem 0',
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={col.getIsVisible()}
+                          onChange={col.getToggleVisibilityHandler()}
+                        />
+                        {columnLabel(col)}
+                      </label>
+                    ))}
+                    {matchingColumns.length === 0 && (
+                      <div style={{ color: 'var(--rv-muted)', padding: '0.15rem 0' }}>
+                        No matching columns
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
