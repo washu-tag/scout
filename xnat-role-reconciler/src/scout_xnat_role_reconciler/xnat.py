@@ -3,7 +3,8 @@
 One session, signed in with HTTP Basic once: every Basic request without a
 cookie opens a new XNAT session. XNAT marks the session cookie `Secure` when its
 site URL is https, and a cookie jar would not send it over the in-cluster http
-connection, so the session ID travels in an explicit `Cookie` header. An
+connection, so the session ID travels in an explicit `Cookie` header and the
+client keeps no cookie that XNAT sets. An
 expired session answers 401 (never a redirect); the client then signs in once
 more with Basic and repeats the request.
 
@@ -13,6 +14,7 @@ same for connect, read, write and pool. Requests are paced by
 """
 
 import hashlib
+from http.cookiejar import CookieJar
 from pathlib import Path
 
 import httpx2 as httpx
@@ -56,6 +58,11 @@ def session_id(response: httpx.Response) -> str | None:
     return None
 
 
+class NoCookies(CookieJar):
+    def extract_cookies(self, response, request) -> None:
+        return None
+
+
 class Xnat:
     def __init__(
         self,
@@ -78,6 +85,7 @@ class Xnat:
             base_url=base_url.rstrip("/"),
             follow_redirects=False,
             transport=transport,
+            cookies=NoCookies(),
             headers={"User-Agent": f"scout-xnat-role-reconciler/{__version__}"},
         )
 

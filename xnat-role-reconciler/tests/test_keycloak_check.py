@@ -179,6 +179,37 @@ def _expire_after(calls):
     return expired
 
 
+def test_time_limit_before_the_first_lookup_keeps_the_resume_point(world, kc):
+    result = run_check(kc, lambda: True, (FORMS,), ("u1", "u2", "u3"), "u2")
+    assert world.kc.calls("/users") == 0
+    assert result.lookup_failures == {"u1", "u2", "u3"}
+    assert result.lookup_resume == "u2"
+
+
+def test_unavailable_first_lookup_keeps_the_resume_point(world, kc):
+    world.kc.drop_group(SCOUT_USER)
+    world.kc.faults.add("GET", "/users$", 503)
+    result = run_check(kc, NO_LIMIT, (FORMS,), ("u1", "u2", "u3"), "u2")
+    assert result.lookup_failures == {"u1", "u2", "u3"}
+    assert result.lookup_resume == "u2"
+
+
+def test_unavailable_lookup_resumes_after_the_last_user_looked_up(world, kc):
+    world.kc.drop_group(SCOUT_USER)
+    before = world.kc.calls("/users")
+
+    def keycloak_goes_down_after_one_lookup():
+        if world.kc.calls("/users") - before == 1 and not world.kc.faults.rules:
+            world.kc.faults.add("GET", "/users$", 503)
+        return False
+
+    result = run_check(
+        kc, keycloak_goes_down_after_one_lookup, (FORMS,), ("u1", "u2", "u3")
+    )
+    assert result.lookup_failures == {"u2", "u3"}
+    assert result.lookup_resume == "u1"
+
+
 def test_time_limit_ends_lookups_as_failed_lookups(world, kc):
     world.kc.drop_group(SCOUT_USER)
     world.kc.add_user("off", enabled=False)

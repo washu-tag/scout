@@ -108,25 +108,27 @@ def _lookup(
     failed: set[str] = set()
     ordered = sorted(set(linked_users) - known - facts.disabled)
     pending = [u for u in ordered if u > resume] + [u for u in ordered if u <= resume]
-    last, resume_at = "", ""
+    stopped_at: int | None = None
     for i, user in enumerate(pending):
         if expired():
-            failed.update(pending[i:])
-            resume_at = last
+            stopped_at = i
             break
-        last = user
         try:
             enabled = kc.user_enabled(user)
         except (RequestFailed, BadResponse):
             failed.add(user)
             continue
         except Unavailable:
-            failed.update(pending[i:])
+            stopped_at = i
             break
         if enabled is None:
             missing.add(user)
         elif not enabled:
             disabled.add(user)
+    resume_at = ""
+    if stopped_at is not None:
+        failed.update(pending[stopped_at:])
+        resume_at = pending[stopped_at - 1] if stopped_at else resume
     facts = replace(
         facts, missing=frozenset(missing), disabled=facts.disabled | disabled
     )
