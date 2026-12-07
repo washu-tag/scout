@@ -114,7 +114,7 @@ class CheckResult:
     facts: UserFacts
     read_failures: Mapping[str, int] = field(default_factory=dict)
     lookup_failures: frozenset[str] = frozenset()
-    # The last user looked up before the time limit; empty when all were.
+    # The last user looked up before the lookups stopped; empty when all were.
     lookup_resume: str = ""
 
 
