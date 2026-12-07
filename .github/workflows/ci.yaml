@@ -443,6 +443,9 @@ jobs:
       - name: 'Unit tests: keycloak-fragment-reconciler'
         shell: bash
         run: cd keycloak-fragment-reconciler && pip install -e '.[test]' && pytest -v
+      - name: 'Unit tests: xnat-role-reconciler'
+        shell: bash
+        run: cd xnat-role-reconciler && pip install -e '.[test]' && pytest -v --cov
       - name: 'Example pluggable app: fragment passes the reconciler'
         shell: bash
         run: .github/scripts/check-example-fragment.py

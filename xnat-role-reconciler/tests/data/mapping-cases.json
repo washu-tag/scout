@@ -1,0 +1,171 @@
+[
+  {
+    "id": "default",
+    "valid": true,
+    "mappings": [{ "keycloak_group": "/scout-admin", "xnat_role": "Administrator" }]
+  },
+  {
+    "id": "flags",
+    "valid": true,
+    "mappings": [
+      {
+        "keycloak_group": "/xnat-form-manager",
+        "xnat_role": "CustomFormManager",
+        "dry_run": true,
+        "retire": false
+      }
+    ]
+  },
+  { "id": "empty-list", "valid": true, "mappings": [] },
+  {
+    "id": "duplicate-role",
+    "valid": false,
+    "problem": "appears in more than one entry",
+    "mappings": [
+      { "keycloak_group": "/a", "xnat_role": "X" },
+      { "keycloak_group": "/b", "xnat_role": "X" }
+    ]
+  },
+  {
+    "id": "subgroup-path",
+    "valid": false,
+    "problem": "top-level group path",
+    "mappings": [{ "keycloak_group": "/a/b", "xnat_role": "X" }]
+  },
+  {
+    "id": "no-leading-slash",
+    "valid": false,
+    "problem": "top-level group path",
+    "mappings": [{ "keycloak_group": "a", "xnat_role": "X" }]
+  },
+  {
+    "id": "root-path",
+    "valid": false,
+    "problem": "top-level group path",
+    "mappings": [{ "keycloak_group": "/", "xnat_role": "X" }]
+  },
+  {
+    "id": "group-edge-space",
+    "valid": false,
+    "problem": "top-level group path",
+    "mappings": [{ "keycloak_group": "/a ", "xnat_role": "X" }]
+  },
+  {
+    "id": "group-control-char",
+    "valid": false,
+    "problem": "top-level group path",
+    "mappings": [{ "keycloak_group": "/a\nb", "xnat_role": "X" }]
+  },
+  {
+    "id": "role-dot",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "." }]
+  },
+  {
+    "id": "role-dotdot",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": ".." }]
+  },
+  {
+    "id": "role-format-ending",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "Foo.json" }]
+  },
+  {
+    "id": "role-inner-dot",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "a.b" }]
+  },
+  {
+    "id": "role-semicolon",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "Administrator;x" }]
+  },
+  {
+    "id": "role-empty",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "" }]
+  },
+  {
+    "id": "role-edge-space",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "X " }]
+  },
+  {
+    "id": "role-slash",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "a/b" }]
+  },
+  {
+    "id": "role-control-char",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "a\tb" }]
+  },
+  {
+    "id": "role-percent",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "a%b" }]
+  },
+  {
+    "id": "role-question-mark",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "a?b" }]
+  },
+  {
+    "id": "role-hash",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "a#b" }]
+  },
+  {
+    "id": "role-backslash",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "a\\b" }]
+  },
+  {
+    "id": "role-delete-char",
+    "valid": false,
+    "problem": "not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "a\u007fb" }]
+  },
+  {
+    "id": "retire-string-false",
+    "valid": false,
+    "problem": "valid boolean",
+    "chart_problem": "retire must be true or false",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "X", "retire": "false" }]
+  },
+  {
+    "id": "unknown-field",
+    "valid": false,
+    "problem": "Extra inputs are not permitted",
+    "chart_problem": "unknown field role",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": "X", "role": "Y" }]
+  },
+  {
+    "id": "missing-field",
+    "valid": false,
+    "problem": "Field required",
+    "chart_problem": "xnat_role is not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a" }]
+  },
+  {
+    "id": "role-not-string",
+    "valid": false,
+    "problem": "valid string",
+    "chart_problem": "xnat_role is not a valid XNAT site role name",
+    "mappings": [{ "keycloak_group": "/a", "xnat_role": 5 }]
+  }
+]
