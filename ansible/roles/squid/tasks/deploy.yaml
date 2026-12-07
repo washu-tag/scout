@@ -60,6 +60,7 @@
   loop: "{{ groups['k3s_cluster'] | default([]) }}"
   register: _squid_node_routes
   changed_when: false
+  check_mode: false
   failed_when: false
   ignore_unreachable: true
 
