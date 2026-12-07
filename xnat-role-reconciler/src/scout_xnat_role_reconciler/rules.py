@@ -161,23 +161,25 @@ def plan_mapping(
             reason = removal_reason(links, mapping, facts)
             if reason is not None:
                 removals.append(Change(Action.REMOVE, login, mapping, reason))
-    grants: list[Change] = []
+    grant_logins: set[str] = set()
     pending: dict[str, PendingReason] = {}
     report_pending = copy.full_read_done and not copy.unread(holders)
     if check.skip is None and not mapping.retire:
         for user in sorted(check.counted):
             logins = copy.logins_naming(user)
-            for login in sorted(logins - holders):
+            for login in logins - holders:
                 links = copy.links[login]
                 if account_kind(
                     login, links, protected
                 ) is AccountKind.MANAGED and belongs(links, check.counted):
-                    grants.append(Change(Action.GRANT, login, mapping))
+                    grant_logins.add(login)
             if not logins and report_pending:
                 pending[user] = pending_reason(user, copy)
     return MappingPlan(
         removals=tuple(removals),
-        grants=tuple(grants),
+        grants=tuple(
+            Change(Action.GRANT, login, mapping) for login in sorted(grant_logins)
+        ),
         pending=pending,
         local_holders=frozenset(local) if copy.full_read_done else frozenset(),
         managed_holders=managed,
@@ -185,7 +187,9 @@ def plan_mapping(
 
 
 def live_facts(
-    users: Mapping[str, LiveUser | None], groups: frozenset[str]
+    links: frozenset[str],
+    users: Mapping[str, LiveUser | None],
+    groups: frozenset[str],
 ) -> UserFacts:
     present = {u: lu for u, lu in users.items() if lu is not None}
     return UserFacts(
@@ -195,6 +199,7 @@ def live_facts(
         },
         disabled=frozenset(u for u, lu in present.items() if not lu.enabled),
         missing=frozenset(u for u, lu in users.items() if lu is None),
+        unknown=links.difference(users),
     )
 
 
@@ -208,6 +213,8 @@ def live_removal_reason(
     if account_kind(change.login, links, protected) is not AccountKind.MANAGED:
         return None
     if change.role not in roles:
+        return None
+    if facts.unknown and not change.mapping.retire:
         return None
     return removal_reason(links, change.mapping, facts)
 

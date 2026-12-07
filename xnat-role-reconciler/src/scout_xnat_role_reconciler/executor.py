@@ -169,7 +169,7 @@ class Executor:
         users = (
             {} if change.mapping.retire else {u: self.kc.user(u) for u in sorted(links)}
         )
-        facts = live_facts(users, check.readable)
+        facts = live_facts(links, users, check.readable)
         if change.action is Action.REMOVE:
             reason = live_removal_reason(change, links, roles, facts, protected)
             if reason is None:
