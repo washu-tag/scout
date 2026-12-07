@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
   "pydantic>=2.13.5,<3",
   "pydantic-settings>=2.15,<3",
+  "httpx2>=2.13,<3",
 ]
 
 [project.optional-dependencies]
