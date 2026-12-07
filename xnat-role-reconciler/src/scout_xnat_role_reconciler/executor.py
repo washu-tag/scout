@@ -155,9 +155,8 @@ class Executor:
             failure = "keycloak_failed" if exc.service == KEYCLOAK else "xnat_refused"
             return ChangeResult(Outcome.FAILED, status=exc.status, failure=failure)
         except BadResponse as exc:
-            return ChangeResult(
-                Outcome.FAILED, status=exc.status, failure="bad_response"
-            )
+            failure = "keycloak_failed" if exc.service == KEYCLOAK else "bad_response"
+            return ChangeResult(Outcome.FAILED, status=exc.status, failure=failure)
 
     def _apply(
         self, change: Change, check: MappingCheck, protected: frozenset[str]
