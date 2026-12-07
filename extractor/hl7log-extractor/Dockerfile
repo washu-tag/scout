@@ -23,9 +23,9 @@ RUN ./gradlew build -x test -x checkstyleMain -x checkstyleTest
 # Use a smaller base image for the final stage
 FROM amazoncorretto:21-alpine
 
-# libssl3/libcrypto3 repeatedly lag Alpine's OpenSSL patches on this base image;
+# OpenSSL and BusyBox packages repeatedly lag Alpine's patches on this base image;
 # pull latest explicitly instead of waiting on a rebuild. No-op once caught up.
-RUN apk add --no-cache --upgrade libssl3 libcrypto3
+RUN apk add --no-cache --upgrade libssl3 libcrypto3 busybox busybox-binsh ssl_client
 
 # Drop the trust anchors the compromised intermediates chain to (CVE-2026-91403)
 # until the JDK's cacerts is fixed upstream. Fails the build if either survives.

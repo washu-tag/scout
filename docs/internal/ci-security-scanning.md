@@ -269,6 +269,14 @@ When scanners are first enabled, expect a large initial set of findings from pre
 
 ## Tuning and common modifications
 
+### Picking up a fixed OS package
+
+Several Dockerfiles upgrade named OS packages that lag a published fix in their base image (`apt-get install --only-upgrade` or `apk add --upgrade`). When Trivy flags an OS package that has a fixed version:
+
+1. If the package is not in that image's upgrade step, add it. Changing the step's text rebuilds it.
+2. If it is, the build reused the step from the layer cache. Each image keeps its own cache and reuses a step until its text or base image changes. Run **Post-Commit Tasks** on `main` with **rebuild_images** checked. It rebuilds every image without reading the cache, publishes them once the tests pass, and writes the fresh layers to each image's cache.
+3. Then use **Re-run all jobs** or push a commit on an open PR. **Re-run failed jobs** keeps the run's frozen plan and image archives, so it scans the same images again.
+
 ### Suppressing a Trivy CVE
 
 Each subproject can have its own `.trivyignore.yaml` alongside its `Dockerfile`. The composite action automatically detects and uses it if present. For example:
