@@ -17,6 +17,9 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=9.1,<10", "pytest-cov>=6,<8", "PyYAML>=6.0.3,<7"]
 
+[project.scripts]
+xnat-role-reconciler = "scout_xnat_role_reconciler.main:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
