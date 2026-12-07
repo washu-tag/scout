@@ -27,6 +27,7 @@ spec:
     spec:
       serviceAccountName: {{ include "xnat-role-reconciler.fullname" . }}
       automountServiceAccountToken: false
+      enableServiceLinks: false
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:

@@ -23,7 +23,7 @@ xnat-role-reconciler/tests/data/mapping-cases.json.
 {{- if not (and (kindIs "string" $group) (regexMatch "^/[^/\\x00-\\x1f]+$" $group) (eq $group (trim $group))) -}}
 {{- fail (printf "mappings entry %d: keycloak_group must be a top-level group path" $i) -}}
 {{- end -}}
-{{- if not (and (kindIs "string" $role) $role (eq $role (trim $role)) (not (regexMatch "[./\\\\%?#\\x00-\\x1f\\x7f]" $role))) -}}
+{{- if not (and (kindIs "string" $role) $role (eq $role (trim $role)) (not (regexMatch "[./\\\\%?#;\\x00-\\x1f\\x7f]" $role))) -}}
 {{- fail (printf "mappings entry %d: xnat_role is not a valid XNAT site role name" $i) -}}
 {{- end -}}
 {{- range $flag := list "dry_run" "retire" -}}

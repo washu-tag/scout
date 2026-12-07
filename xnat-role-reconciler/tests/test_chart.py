@@ -65,6 +65,7 @@ def test_defaults_render_the_hardened_pod():
     docs = {d["kind"]: d for d in yaml.safe_load_all(result.stdout) if d}
     pod = docs["Deployment"]["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
+    assert pod["enableServiceLinks"] is False
     assert docs["ServiceAccount"]["automountServiceAccountToken"] is False
     assert pod["securityContext"] == {
         "runAsNonRoot": True,
