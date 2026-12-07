@@ -315,7 +315,8 @@ Squid is installed as a system service on the staging node to provide outbound H
 
 1. Squid listens on port 3128 on the staging node with a strict domain allowlist
 2. Keycloak on the production cluster is configured to route IdP traffic through the proxy
-3. Squid permits HTTPS CONNECT requests only to allowed domains, denying all other traffic
+3. Squid permits HTTPS CONNECT requests only to allowed domains, and only from the production cluster's nodes, denying all other traffic
+4. Domains are matched by name only, so a request to a bare IP address is denied even if the address's reverse DNS name is an allowed domain
 
 **Allowed domains** are computed automatically from your IdP configuration:
 
@@ -337,6 +338,20 @@ staging:
   vars:
     squid_extra_allowed_domains:
       - api.openai.com
+```
+
+**Allowed clients:**
+
+Squid serves only the production cluster's nodes; pods reach Squid from their node's IP. `make install-staging` finds each `k3s_cluster` node's address by running `ip route get` on it towards the staging node, so the cluster's machines must be reachable over SSH, though k3s needn't be installed yet. If a node can't be reached, the deploy stops and names it. After adding a node or changing a node's IP, rerun `make install-staging`; until then Squid refuses that node, and its log shows `TCP_DENIED` from the node's new address.
+
+Where the staging node sees a different address, for example behind NAT, list the addresses yourself. Squid can't match hostnames here:
+
+```yaml
+staging:
+  vars:
+    squid_client_cidrs:
+      - 10.27.107.11/32
+      - 10.27.107.12/32
 ```
 
 **Network requirements:**

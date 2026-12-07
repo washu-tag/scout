@@ -5,3 +5,8 @@
 
 # Additional domains to allow through the proxy (user-configurable)
 squid_extra_allowed_domains: []
+
+# IPs or subnets Squid serves. Empty: each k3s_cluster node's address on its route to
+# the staging node, which pods reach Squid from. Set it where that's wrong, e.g. behind
+# NAT. Addresses only; Squid's src ACL takes no hostnames.
+squid_client_cidrs: []

@@ -33,6 +33,74 @@
   ansible.builtin.debug:
     msg: 'No IdP domains configured and no extra domains specified — skipping Squid deployment'
 
+- name: Check squid_client_cidrs holds only addresses
+  when:
+    - _squid_allowed_domains | length > 0
+    - squid_client_cidrs | length > 0
+  ansible.builtin.assert:
+    that:
+      - squid_client_cidrs | reject('match', '^[0-9a-fA-F:.]+(/[0-9]{1,3})?$') | list | length == 0
+    fail_msg: >-
+      squid_client_cidrs takes IPs or subnets, e.g. ['10.27.107.11/32'], not hostnames.
+    quiet: true
+
+# Each node's source address on its route to the staging node, by the name clients use
+# for Squid. Needs only the machines, not k3s, so it works on a first install.
+- name: Find each cluster node's address towards the staging node
+  when:
+    - _squid_allowed_domains | length > 0
+    - squid_client_cidrs | length == 0
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    ip -o route get "$(getent ahostsv4 {{ (external_url | default(inventory_hostname)) | quote }} | awk 'NR==1{print $1}')"
+  args:
+    executable: /bin/bash
+  delegate_to: '{{ item }}'
+  become: false
+  loop: "{{ groups['k3s_cluster'] | default([]) }}"
+  register: _squid_node_routes
+  changed_when: false
+  failed_when: false
+  ignore_unreachable: true
+
+- name: Collect the cluster nodes' addresses
+  when:
+    - _squid_allowed_domains | length > 0
+    - squid_client_cidrs | length == 0
+  ansible.builtin.set_fact:
+    _squid_node_addresses: >-
+      {{ _squid_node_addresses | default({}) | combine({item.item:
+         ((item.stdout | default('') | regex_findall(' src ([0-9a-fA-F:.]+)')) + ['']) | first}) }}
+  loop: '{{ _squid_node_routes.results | default([]) }}'
+  loop_control:
+    label: '{{ item.item }}'
+
+- name: Require an address for every cluster node
+  when:
+    - _squid_allowed_domains | length > 0
+    - squid_client_cidrs | length == 0
+  ansible.builtin.assert:
+    that:
+      - _squid_node_addresses | default({}) | length > 0
+      - _squid_missing | length == 0
+    fail_msg: >-
+      Couldn't find the address Squid would see from
+      {{ _squid_missing | join(', ') if _squid_missing else 'any k3s_cluster node' }}. Make
+      sure every k3s_cluster node is reachable over SSH, or set squid_client_cidrs in the
+      staging vars to the nodes' IPs.
+    quiet: true
+  vars:
+    _squid_missing: >-
+      {{ _squid_node_addresses | default({}) | dict2items | selectattr('value', 'equalto', '')
+         | map(attribute='key') | list }}
+
+- name: Set the addresses Squid serves
+  when: _squid_allowed_domains | length > 0
+  ansible.builtin.set_fact:
+    _squid_client_addresses: >-
+      {{ squid_client_cidrs if squid_client_cidrs | length > 0
+         else (_squid_node_addresses.values() | unique | sort | list) }}
+
 - name: Install and configure Squid
   when: _squid_allowed_domains | length > 0
   block:
