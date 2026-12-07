@@ -23,6 +23,7 @@ import pytest
 
 from scout_xnat_role_reconciler import shutdown
 from scout_xnat_role_reconciler.keycloak import Keycloak
+from scout_xnat_role_reconciler.metrics import Metrics
 from scout_xnat_role_reconciler.model import (
     SCOUT_ADMIN,
     SCOUT_USER,
@@ -33,6 +34,7 @@ from scout_xnat_role_reconciler.model import (
 )
 from scout_xnat_role_reconciler.state import InMemoryCopy
 from scout_xnat_role_reconciler.tuning import Tuning
+from scout_xnat_role_reconciler.worker import Worker
 from scout_xnat_role_reconciler.xnat import Xnat
 
 OWN = "xnat-role-reconciler"
@@ -96,6 +98,9 @@ def grant(login: str, m: RoleMapping = ADMIN) -> Change:
 
 
 # --- clock --------------------------------------------------------------
+
+
+CORE_ROLES = {"Administrator", "non_expiring", "CustomFormManager", "Privileged"}
 
 
 class FakeClock:
@@ -535,6 +540,8 @@ class World:
     tmp: object
     mappings: tuple[RoleMapping, ...] = (ADMIN,)
     dry_run: bool = False
+    _worker: Worker | None = None
+    metrics: Metrics | None = None
 
     def xnat_client(self) -> Xnat:
         path = self.tmp / "xnat-password"
@@ -560,6 +567,50 @@ class World:
             self.clock,
             httpx.MockTransport(self.kc),
         )
+
+    @property
+    def worker(self) -> Worker:
+        if self._worker is None:
+            if self.xnat.defined is None:
+                self.xnat.defined = CORE_ROLES | {m.role for m in self.mappings}
+            self.metrics = Metrics([m.role for m in self.mappings])
+            self._worker = Worker(
+                self.mappings,
+                self.dry_run,
+                self.xnat_client(),
+                self.kc_client(),
+                self.tuning,
+                self.clock,
+                self.metrics,
+            )
+        return self._worker
+
+    def settle(self, max_steps: int = 500) -> None:
+        """Run steps until nothing is due before the next Keycloak check."""
+        for _ in range(max_steps):
+            wait = self.worker.step()
+            if wait > 0:
+                return
+        raise AssertionError("worker did not settle")
+
+    def tick(self, seconds: float | None = None) -> None:
+        """Advance to the next Keycloak check and settle."""
+        self.clock.advance(self.tuning.check_interval if seconds is None else seconds)
+        self.settle()
+
+    def metric(self, name: str, **labels: str) -> float | None:
+        text = self.metrics.render().decode()
+        for line in text.splitlines():
+            if line.startswith("#"):
+                continue
+            series, _, value = line.rpartition(" ")
+            metric_name, _, label_text = series.partition("{")
+            if metric_name != f"scout_xnat_role_reconciler_{name}":
+                continue
+            found = dict(re.findall(r'(\w+)="([^"]*)"', label_text))
+            if all(found.get(k) == v for k, v in labels.items()):
+                return float(value)
+        return None
 
 
 def no_unexpected_calls(world: World) -> None:
