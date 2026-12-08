@@ -6,7 +6,8 @@ from ansible_collections.kubernetes.core.plugins.module_utils import fake_cluste
 
 def main():
     module = AnsibleModule(
-        argument_spec={"api_version": {}, "kind": {}, "name": {}, "namespace": {}}
+        argument_spec={"api_version": {}, "kind": {}, "name": {}, "namespace": {}},
+        supports_check_mode=True,
     )
     p = module.params
     state = fake_cluster.load()

@@ -1,5 +1,7 @@
 """A stand-in for kubernetes.core.k8s_exec; see module_utils/fake_cluster.py.
 
+Like the real module, it runs the command in check mode too.
+
 A rule's regex is matched against the command followed by " body=" and the
 request body that the xnat role's tasks/xnat_api.yaml passes base64-encoded.
 """
@@ -18,7 +20,8 @@ def main():
             "pod": {},
             "container": {},
             "command": {},
-        }
+        },
+        supports_check_mode=True,
     )
     state = fake_cluster.load()
     command = module.params["command"]

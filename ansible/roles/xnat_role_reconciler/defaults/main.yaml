@@ -15,12 +15,8 @@ xnat_role_reconciler_mappings:
 # planned removals, then set false again.
 xnat_role_reconciler_dry_run: false
 
-# Alongside XNAT, whose pods it reaches inside the namespace.
-xnat_role_reconciler_namespace: '{{ xnat_namespace }}'
-
 # Helm
 xnat_role_reconciler_helm_chart_ref: '{{ scout_repo_dir }}/helm/xnat-role-reconciler'
-xnat_role_reconciler_helm_release_name: xnat-role-reconciler
 
 # Image
 xnat_role_reconciler_image_repository: ghcr.io/washu-tag/xnat-role-reconciler

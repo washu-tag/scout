@@ -459,7 +459,7 @@ logins: "{{ {'name': app.name, 'chart': app.chart, 'registry': app.registry | de
 chart_login: "{{ logins | pluggable_app_login_for(app.chart) }}"  # None when no login covers it
 ```
 
-#### `xnat_role_reconciler_needed_repairs`, `xnat_role_reconciler_account_state`
+#### `xnat_role_reconciler_needed_repairs`, `xnat_role_reconciler_account_state`, `xnat_role_reconciler_sso_linked`
 
 Used by the xnat_role_reconciler role (ADR 0044). `xnat_role_reconciler_needed_repairs`
 keeps the repair requests for the reconciler's XNAT account that XNAT's answers show are
@@ -468,10 +468,14 @@ needed: the "enabled and verified" `PUT` when the account is not both, the passw
 role `PUT` per missing XNAT site role. A request whose need cannot be read from the
 answers is kept. `xnat_role_reconciler_account_state` reads `absent`, `disabled`,
 `enabled` or `unknown` from XNAT's login list and the account's enabled flag.
+`xnat_role_reconciler_sso_linked` is true when the account's auth details hold any
+method other than XNAT's own password (`localdb`), and raises on an answer that is not
+a JSON list.
 
 ```yaml
 repairs: "{{ requests | xnat_role_reconciler_needed_repairs(account_stdout, roles_stdout, signin_stdout) }}"
 state: "{{ login | xnat_role_reconciler_account_state(logins_stdout, enabled_stdout) }}"
+linked: "{{ auth_details_stdout | xnat_role_reconciler_sso_linked }}"
 ```
 
 #### `xnat_api_responses`

@@ -71,6 +71,15 @@
         quiet: true
         that: "'reconciler-password-marker' not in _verbose_account.stdout"
 
+    # The run's own asserts require that XNAT got no write request.
+    - name: Create, repair and disable the reconciler's XNAT account with --check
+      ansible.builtin.command:
+        cmd: ansible-playbook --check -i localhost, tests/unit/roles/xnat-role-reconciler-check-mode.yaml
+        chdir: '{{ playbook_dir }}/../../..'
+      environment:
+        ANSIBLE_COLLECTIONS_PATH: tests/unit/collections
+      changed_when: false
+
     - name: Set up the stand-ins with a Helm step that fails
       ansible.builtin.include_tasks: fake-cluster.yaml
       vars:
@@ -105,13 +114,14 @@
       vars:
         _state: "{{ lookup('file', _fake_k8s.path) | from_json }}"
 
-    - name: Let the Helm step pass
+    - name: Let the Helm step pass, with the chart's Deployment in place
       ansible.builtin.copy:
         dest: '{{ _fake_k8s.path }}'
-        content: '{{ _state | combine({"fail": {}, "calls": []}) | to_json }}'
+        content: '{{ _state | combine({"fail": {}, "calls": []}) | combine({"objects": _objects}, recursive=true) | to_json }}'
         mode: '0600'
       vars:
         _state: "{{ lookup('file', _fake_k8s.path) | from_json }}"
+        _objects: { 'Deployment/xnat/xnat-role-reconciler': { kind: Deployment } }
 
     - name: Note the account verdict (deploy again with no change to the account)
       ansible.builtin.set_fact:
@@ -136,6 +146,7 @@
             'k8s patched Deployment/xnat-role-reconciler',
             'k8s patched Secret/xnat-role-reconciler-xnat']
           - _marker not in _state.objects['Secret/xnat/xnat-role-reconciler-xnat'].metadata.annotations | default({})
+          - "'kubectl.kubernetes.io/restartedAt' in _state.objects['Deployment/xnat/xnat-role-reconciler'].spec.template.metadata.annotations"
       vars:
         _state: "{{ lookup('file', _fake_k8s.path) | from_json }}"
 

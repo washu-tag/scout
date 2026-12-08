@@ -1,0 +1,46 @@
+---
+# Run by xnat-role-reconciler-tasks.yaml with --check, as an operator's dry-run
+# of `make install-xnat` runs: k8s_exec runs its command in check mode too, so
+# each case lists every request XNAT gets, and none of them may write.
+- name: Create, repair and disable the reconciler's XNAT account with --check
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    _roles: '{{ playbook_dir }}/../../../roles'
+    xnat_namespace: xnat
+    xnat_helm_release_name: xnat
+    xnat_admin_password: test-password
+    xnat_role_reconciler_xnat_password: pw
+    keycloak_xnat_role_reconciler_svc_client_secret: kc
+    server_hostname: scout.test
+  tasks:
+    - name: Require a --check run
+      ansible.builtin.assert:
+        quiet: true
+        that: ansible_check_mode
+
+    - name: Create or repair the reconciler's XNAT account
+      ansible.builtin.include_tasks: xnat-role-reconciler-account-case.yaml
+      loop:
+        - name: a new account
+          answers: { logins: "200\n[\"admin\"]", account: "404\n", roles: "404\n" }
+          calls: [logins, account, roles]
+          changed: true
+        - name: a password that XNAT refuses
+          answers: { probe: '401' }
+          calls: [logins, auth, probe, account, roles]
+          changed: true
+      loop_control:
+        loop_var: case
+        label: '{{ case.name }}'
+
+    - name: Remove the reconciler with enable_xnat false
+      ansible.builtin.include_tasks: xnat-role-reconciler-remove-case.yaml
+      loop:
+        - name: an enabled account
+          calls: [buildInfo, logins, enabled]
+          disabled: true
+      loop_control:
+        loop_var: case
+        label: '{{ case.name }}'
