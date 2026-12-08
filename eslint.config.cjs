@@ -18,6 +18,8 @@ module.exports = tseslint.config(
       "**/dist/**",
       "**/build/**",
       "**/node_modules/**",
+      // Linted by its own config (npm run lint), which CI runs.
+      "data-explorer/frontend/**",
     ],
   },
   eslint.configs.recommended,

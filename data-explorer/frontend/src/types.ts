@@ -1,0 +1,468 @@
+export type Tone =
+  | 'indigo'
+  | 'violet'
+  | 'cyan'
+  | 'emerald'
+  | 'amber'
+  | 'rose'
+  | 'slate'
+  | 'sky'
+  | 'orange';
+export type ProjectRole = 'owner' | 'member' | 'collaborator' | 'viewer' | 'none';
+
+export interface Me {
+  username: string;
+  name: string;
+  site?: string;
+  xnatUrl: string;
+  launchpadUrl: string;
+  canLaunch: boolean;
+  showDownloads: boolean;
+  sharedWorklists?: boolean;
+  /** Scout's reports can be searched here. */
+  reports?: boolean;
+  /** Subjects that share a label across inactive projects are one subject. */
+  mergeInactiveSubjects?: boolean;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description?: string;
+  role: ProjectRole;
+  access?: string | null;
+  pi?: string;
+  subjects: number | null;
+  sessions: number | null;
+  months?: number[] | null;
+  modalities?: string[];
+  lastAdded?: string | null;
+  /** Marked inactive in XNAT, so shown inside Inactive projects. */
+  inactive?: boolean;
+  /** For Inactive projects: the XNAT projects it shows, with their session counts. */
+  parts?: { id: string; sessions: number; role: ProjectRole }[];
+}
+
+export interface Session {
+  id: string;
+  label: string;
+  project: string;
+  subjectId: string;
+  subjectLabel: string;
+  date: string;
+  modality: string;
+  accession: string;
+  type: string;
+  inserted: string;
+  xsiType: string;
+  scanner?: string;
+  /** In Inactive projects: the XNAT project and subject the session is filed under. */
+  xnatProject?: string;
+  xnatSubject?: string;
+}
+
+export interface Index {
+  projects: Project[];
+  sessions: Session[] | null;
+}
+
+export interface Subject {
+  id: string;
+  label: string;
+  sex?: string;
+  age?: number | null;
+  yob?: string | null;
+  sessions: string[];
+  /** In Inactive projects: the XNAT projects the subject's sessions are filed under. */
+  projects?: string[];
+}
+
+export interface Scan {
+  id: string;
+  desc: string;
+  type: string;
+  quality: string;
+  frames: number | null;
+  modality: string;
+  note: string;
+  uid: string;
+  live?: boolean;
+  kind?: string;
+  seed?: number;
+  files?: number;
+  size?: number;
+  seg?: boolean;
+}
+
+/** One element of a DICOM header; `parent` is the sequence an item element sits in. */
+export interface DicomTag {
+  tag: string;
+  parent: string;
+  vr: string;
+  value: string;
+  name: string;
+}
+
+export interface Resource {
+  label: string;
+  format: string;
+  count: number | null;
+  size: number | null;
+}
+
+export interface Assessor {
+  id: string;
+  label: string;
+  type: string;
+  detail: string;
+  by?: string;
+  date: string;
+  tone: Tone;
+  roi?: boolean;
+}
+
+export interface Extras {
+  assessors: Assessor[];
+  resources: Resource[];
+}
+
+export interface ProjectPerson {
+  login: string;
+  name: string;
+  email: string;
+  role: string;
+  group?: string;
+  since?: string;
+}
+
+export interface AccessRequest {
+  login: string;
+  name: string;
+  email: string;
+  asked: string;
+  when: string;
+  note: string;
+}
+
+export interface Prearchived {
+  project: string;
+  name: string;
+  subject: string;
+  status: string;
+  uploaded: string;
+  scanDate: string;
+  timestamp: string;
+  scans: number | null;
+  message: string;
+  /** The prearchive folder, when it differs from the session's name. */
+  folder?: string;
+}
+
+export interface Report {
+  text: string;
+  findings: string;
+  impression: string;
+  followUp?: boolean;
+}
+
+export interface FileEntry {
+  name: string;
+  size: number;
+  path: string;
+}
+
+export interface FileGroup {
+  key: string;
+  kind: string;
+  owner: string;
+  label: string;
+  base: string;
+  size: number;
+  files: FileEntry[];
+}
+
+export interface Command {
+  wrapperId: number;
+  name: string;
+  label: string;
+  description: string;
+  image: string;
+  root: string;
+  enabled: boolean;
+}
+
+export interface Run {
+  id: number | string;
+  session: string;
+  wrapperId: number;
+  at: number | string;
+  status: string;
+}
+
+export interface Launched {
+  launched: number;
+  failed: number;
+  messages: string[];
+}
+
+export interface Filter {
+  projects: string[];
+  roles: string[];
+  modalities: string[];
+  yearFrom: number | null;
+  yearTo: number | null;
+  addedWithinDays: number | null;
+  accession: 'with' | 'without' | null;
+  scanTerms: string[];
+  unmapped?: string[];
+}
+
+export interface Vocabulary {
+  projects: [string, string][];
+  modalities: string[];
+}
+
+export interface Interpreted {
+  filter: Partial<Filter>;
+  model: string | null;
+}
+
+export interface Recent {
+  id: string;
+  at: string;
+}
+
+/* ---------- worklists ---------- */
+
+export type WorklistKind = 'review' | 'qc' | 'annotate' | 'process';
+export type ItemState = 'todo' | 'done' | 'skipped';
+
+export interface WorklistCommand {
+  wrapperId: number;
+  label: string;
+  root: string;
+  name?: string;
+  description?: string;
+  image?: string;
+}
+
+export interface Counts {
+  total: number;
+  todo: number;
+  done: number;
+  skipped: number;
+  mine: number;
+}
+
+export interface WorklistSummary {
+  id: string;
+  name: string;
+  kind: WorklistKind;
+  command: WorklistCommand | null;
+  role: 'owner' | 'reader';
+  createdBy: string;
+  createdByName: string;
+  created: string;
+  launchedAt: string | null;
+  people: number;
+  counts: Counts;
+}
+
+export interface QcResult {
+  verdict?: 'pass' | 'fail';
+  scans?: Record<string, string>;
+  note?: string;
+  at?: string;
+}
+
+export type ItemResult = (QcResult & { found?: unknown }) | null;
+
+export interface WorklistItem {
+  id: string;
+  project?: string;
+  state: ItemState;
+  assignee: string | null;
+  doneBy: string | null;
+  doneAt: string | null;
+  result: ItemResult;
+}
+
+export interface Member {
+  username: string;
+  name: string;
+  role: 'owner' | 'reader';
+}
+
+export interface Activity {
+  actor: string;
+  action: string;
+  session: string | null;
+  detail: Record<string, unknown> | null;
+  at: string;
+}
+
+export interface Worklist {
+  id: string;
+  name: string;
+  kind: WorklistKind;
+  command: WorklistCommand | null;
+  ask: string;
+  filter: Partial<Filter>;
+  createdBy: string;
+  created: string;
+  launchedAt: string | null;
+  role: 'owner' | 'reader';
+  members: Member[];
+  hidden: number;
+  counts: Counts;
+  items: WorklistItem[];
+  activity: Activity[];
+}
+
+export interface NewWorklist {
+  name: string;
+  kind?: WorklistKind;
+  command?: WorklistCommand | null;
+  ask?: string;
+  filter?: Partial<Filter>;
+  items: { session: string; state?: ItemState; result?: ItemResult }[];
+}
+
+export interface WorklistPatch {
+  launched?: boolean;
+  count?: number;
+  name?: string;
+  kind?: WorklistKind;
+  command?: WorklistCommand | null;
+}
+
+export interface Person {
+  username: string;
+  name: string;
+  /** XNAT has answered as them, so they have an account a project owner can add. */
+  xnat?: boolean;
+}
+
+export interface ListStore {
+  lists(): Promise<WorklistSummary[]>;
+  list(id: string): Promise<Worklist>;
+  createList(body: NewWorklist): Promise<{ id: string }>;
+  updateList(id: string, patch: WorklistPatch): Promise<unknown>;
+  deleteList(id: string): Promise<unknown>;
+  addItems(id: string, sessions: string[]): Promise<{ added: number }>;
+  setItem(
+    id: string,
+    session: string,
+    body: { state: ItemState; result?: ItemResult },
+  ): Promise<{ assignee: string | null; doneBy: string | null; doneAt: string | null }>;
+  next(id: string, after?: string | null): Promise<string | null>;
+  assign(
+    id: string,
+    body: { split: true } | { sessions: string[]; assignee: string | null },
+  ): Promise<{ assigned: number }>;
+  share(id: string, who: string, role: Member['role']): Promise<unknown>;
+  unshare(id: string, who: string): Promise<unknown>;
+  findPeople(q: string): Promise<Person[]>;
+}
+
+/* ---------- downloads ---------- */
+
+export type DownloadMode = 'folder' | 'parts' | 'zip' | 'part';
+export type DownloadStatus =
+  | 'started'
+  | 'listing'
+  | 'ready'
+  | 'running'
+  | 'paused'
+  | 'done'
+  | 'cancelled'
+  | 'failed';
+
+export interface DownloadPlan {
+  sessions: string[];
+  scanTypes: string[];
+  formats: string[];
+  layout: string;
+  simplified: boolean;
+}
+
+export interface DownloadProgress {
+  status?: DownloadStatus;
+  filesTotal?: number | null;
+  filesDone?: number | null;
+  bytesTotal?: number | null;
+  bytesDone?: number | null;
+  failed?: number | null;
+}
+
+export interface DownloadRecord extends DownloadPlan, DownloadProgress {
+  id: string;
+  mode: DownloadMode;
+  size?: number | null;
+  created: string;
+  updated?: string;
+}
+
+export interface Archive {
+  id: string;
+  size: number;
+}
+
+/* ---------- the API every view reads through ---------- */
+
+export interface Api extends ListStore {
+  mode: 'live' | 'sample';
+  me(): Promise<Me>;
+  projects(): Promise<Project[]>;
+  index(): Promise<Index & { sessions: Session[] }>;
+  subjects(project: string): Promise<Subject[]>;
+  scans(session: string): Promise<Scan[]>;
+  scanResources(session: string, scan: string): Promise<Resource[]>;
+  dicomHeader(session: Session, scan: Scan): Promise<DicomTag[]>;
+  setScanQuality(session: string, scan: string, quality: string): Promise<unknown>;
+  prepareViewer(session: Session): Promise<{ viewable: boolean }>;
+  extras(session: string): Promise<Extras>;
+  people(project: string): Promise<ProjectPerson[]>;
+  requests(project: string): Promise<AccessRequest[]>;
+  setMember(project: string, login: string, role: ProjectRole): Promise<unknown>;
+  removeMember(project: string, login: string): Promise<unknown>;
+  requestAccess(project: string, role: ProjectRole, note: string): Promise<unknown>;
+  answerRequest(
+    project: string,
+    login: string,
+    approve: boolean,
+    role?: ProjectRole,
+  ): Promise<unknown>;
+  prearchive(): Promise<Prearchived[]>;
+  /** XNAT's last log entry for a waiting session: why it is in conflict or failed. */
+  incomingReason(row: Prearchived): Promise<string>;
+  archiveIncoming(row: Prearchived, how: { merge: boolean; subject?: string }): Promise<unknown>;
+  deleteIncoming(row: Prearchived): Promise<unknown>;
+  report(session: string): Promise<Report | null>;
+  files(session: string): Promise<FileGroup[]>;
+  refresh(session: string): void;
+  commands(project: string, xsiType: string): Promise<Command[]>;
+  runs(project: string): Promise<Run[]>;
+  launch(wrapperId: number, root: string, sessions: string[]): Promise<Launched>;
+  annotated?(session: string): void;
+  listsWhere(): 'server' | 'browser' | 'sample';
+  downloadUrl(path: string, zip?: boolean): string | null;
+  prepareArchive(plan: DownloadPlan & { part?: boolean }): Promise<Archive>;
+  archiveSize?(plan: DownloadPlan): Promise<{ size: number }>;
+  archiveUrl(id: string, name: string): string | null;
+  downloadId(): string;
+  createDownload(
+    plan: DownloadPlan & { mode: DownloadMode; id?: string; size?: number | null },
+  ): Promise<{ id: string }>;
+  getDownload(id: string): Promise<DownloadRecord>;
+  listDownloads(): Promise<DownloadRecord[]>;
+  updateDownload(id: string, patch: DownloadProgress): Promise<unknown>;
+  recordsZips(): boolean;
+  interpret(q: string): Promise<Interpreted>;
+  /** The sessions with, for every term, a scan whose type contains it. */
+  scanMatches(terms: string[]): Promise<Set<string>>;
+  thumb(session: string, scan: Scan): string | null;
+  montage(session: string, scan: Scan): string | null;
+  recent(): Recent[];
+  xnatUrl(): string;
+}

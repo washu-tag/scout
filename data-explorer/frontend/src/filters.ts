@@ -1,0 +1,101 @@
+import type { Filter, Index, Vocabulary } from './types';
+
+export const EMPTY_FILTER: Filter = {
+  projects: [],
+  roles: [],
+  modalities: [],
+  yearFrom: null,
+  yearTo: null,
+  addedWithinDays: null,
+  accession: null,
+  scanTerms: [],
+};
+
+export const vocabulary = (index: Index): Vocabulary => ({
+  projects: index.projects.filter((p) => p.role !== 'none').map((p) => [p.id, p.name]),
+  modalities: [...new Set((index.sessions || []).map((s) => s.modality).filter(Boolean))],
+});
+
+const MOD_WORDS: [string, RegExp][] = [
+  ['CT', /\b(ct|cts|cat scans?)\b/],
+  ['MR', /\b(mr|mri|mris|mrs)\b/],
+  ['PT', /\b(pet|pt)\b/],
+  ['US', /\b(ultrasounds?|us)\b/],
+  ['XA', /\b(xa|angiograms?)\b/],
+  ['CR', /\b(cr|x-?rays?|radiographs?)\b/],
+];
+const STOP = new Set([
+  'contrast',
+  'accession',
+  'report',
+  'reports',
+  'the',
+  'and',
+  'any',
+  'some',
+  'their',
+  'that',
+  'those',
+  'these',
+  'without',
+  'follow',
+  'prior',
+]);
+const UNITS: Record<string, number> = { day: 1, week: 7, month: 30, year: 365 };
+
+/** Reads a request by keywords, for sample mode and sites without a language model. */
+export function parseAsk(q: string, vocab: Vocabulary): Filter {
+  const text = ` ${q.toLowerCase().replace(/[“”]/g, '"')} `;
+  const f: Filter = {
+    ...EMPTY_FILTER,
+    projects: [],
+    roles: [],
+    modalities: [],
+    scanTerms: [],
+    unmapped: [],
+  };
+  const year = new Date().getFullYear();
+  let m: RegExpMatchArray | null;
+  for (const [mod, re] of MOD_WORDS)
+    if (re.test(text) && vocab.modalities.includes(mod)) f.modalities.push(mod);
+  if (/\b(i own|i'm an owner|projects i own|my own projects|as owner)\b/.test(text))
+    f.roles.push('owner');
+  if (/\b(i'm a member|i am a member|member of)\b/.test(text)) f.roles.push('member');
+  if (
+    (m = text.match(
+      /\b(?:from|between)\s+((?:19|20)\d\d)\s*(?:to|and|-|through|until)\s*((?:19|20)\d\d)\b/,
+    ))
+  ) {
+    f.yearFrom = +m[1];
+    f.yearTo = +m[2];
+  } else if ((m = text.match(/\b(since|after|before)\s+((?:19|20)\d\d)\b/))) {
+    if (m[1] === 'before') f.yearTo = +m[2] - 1;
+    else f.yearFrom = +m[2] + (m[1] === 'after' ? 1 : 0);
+  } else if ((m = text.match(/\b((?:19|20)\d\d)\b/))) {
+    f.yearFrom = f.yearTo = +m[1];
+  } else if (/\blast year\b/.test(text)) {
+    f.yearFrom = f.yearTo = year - 1;
+  } else if (/\bthis year\b/.test(text)) {
+    f.yearFrom = f.yearTo = year;
+  }
+  if ((m = text.match(/\badded (?:in )?(?:the )?(?:last|past) (\d+ )?(day|week|month|year)s?\b/)))
+    f.addedWithinDays = (+m[1] || 1) * UNITS[m[2]];
+  else if (/\b(newly added|recently added|new sessions)\b/.test(text)) f.addedWithinDays = 30;
+  if (/\b(without|no|missing) (an )?accession/.test(text)) f.accession = 'without';
+  else if (/\bwith (an )?accession/.test(text)) f.accession = 'with';
+  for (const [id, name] of vocab.projects)
+    if (
+      text.includes(` ${id.toLowerCase()} `) ||
+      (name.length > 5 && text.includes(name.toLowerCase()))
+    )
+      f.projects.push(id);
+  for (const mm of text.matchAll(/"([^"]{2,40})"/g)) f.scanTerms.push(mm[1].trim());
+  for (const mm of text.matchAll(
+    /\b(?:with|showing)\s+(?:an?\s+|the\s+)?([a-z0-9][a-z0-9-]{1,30})/g,
+  )) {
+    const w = mm[1];
+    if (!STOP.has(w) && !MOD_WORDS.some(([, re]) => re.test(` ${w} `))) f.scanTerms.push(w);
+  }
+  f.scanTerms = [...new Set(f.scanTerms)].slice(0, 3);
+  return f;
+}

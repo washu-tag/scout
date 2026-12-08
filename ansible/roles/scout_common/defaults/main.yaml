@@ -344,6 +344,11 @@ enable_notifications: false
 # in Keycloak (keycloak-config-cli runs in no-delete mode); delete them by hand.
 enable_xnat: false
 
+# Data Explorer: browse XNAT projects, subjects, sessions and scans, find sessions
+# and work through them in worklists. Needs enable_xnat, and
+# data_explorer_db_password when true.
+enable_data_explorer: false
+
 # --- XNAT plugins (shared) -------------------------------------------------
 # Defined here in scout_common, NOT the xnat role, because the staging Nexus
 # role derives its Maven proxy members from these (air-gapped resolution) and
