@@ -47,7 +47,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             code, body, content_type = self.response_for(path)
         except Exception:
-            log.exception("GET %s failed", path)
+            log.exception("GET %s failed", path.replace("\r", "").replace("\n", ""))
             code, body, content_type = 500, b"internal error", "text/plain"
         self.reply(code, body, content_type)
 

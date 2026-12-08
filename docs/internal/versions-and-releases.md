@@ -470,7 +470,7 @@ This section documents all files containing version strings. The Release Workflo
 | `helm/keycloak-fragment-reconciler/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 | `helm/keycloak-fragment-reconciler/values.yaml` | `image.tag` | `latest` |
 | `helm/xnat-role-reconciler/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
-| `helm/xnat-role-reconciler/values.yaml` | `image.tag` | `latest` |
+| `helm/xnat-role-reconciler/values.yaml` | `image.tag` | `''` (falls back to `appVersion`) |
 | `helm/extractor/hl7-transformer/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 | `helm/extractor/hl7log-extractor/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 | `helm/hl7-listener/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |

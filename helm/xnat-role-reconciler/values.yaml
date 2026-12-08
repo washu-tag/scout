@@ -14,7 +14,7 @@ serviceAccount:
 
 keycloak:
   # In-cluster, so plain http. Not the browser-facing URL.
-  url: http://keycloak-service:8080
+  url: http://keycloak-service.scout-core:8080
   realm: scout
   clientId: xnat_role_reconciler_svc
   # One key of one Secret, mounted read-only and re-read on every token
@@ -71,7 +71,7 @@ securityContext:
 networkPolicy:
   enabled: true
   # Namespace whose pods may scrape /metrics.
-  prometheusNamespace: monitoring
+  prometheusNamespace: scout-monitoring
   # Keycloak runs in another namespace; its pods are selected by label too, so
   # nothing else in that namespace is reachable.
   keycloakNamespace: scout-core

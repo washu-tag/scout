@@ -2183,6 +2183,844 @@ class TestOutages:
         realm.worker.step()
         assert len(calls) == 1
 
+    def test_backoff_starts_after_three_timeouts_in_the_fill(self, world):
+        """Fill steps of holders whose links were already read send no request."""
+        for i in range(20):
+            world.kc.add_user(f"h{i:02}", SCOUT_USER, SCOUT_ADMIN)
+            world.xnat.add(f"h{i:02}_x", "Administrator", user=f"h{i:02}")
+        world.xnat.faults.add("GET", r"authDetails/h\d[13579]_x", 500, times=10)
+        worker = world.worker
+        while not (worker.full_read and worker.full_read.stage == 2):
+            world.clock.advance(worker.step())
+        world.xnat.faults.rules.clear()
+        world.xnat.faults.add("GET", "", httpx.ReadTimeout("down"), times=10**6)
+        sent = len(world.xnat.log)
+        while not worker.waits["xnat"].active(world.clock.now()):
+            world.clock.advance(worker.step())
+        assert len(world.xnat.log) - sent == 3
+
+    @pytest.mark.parametrize("answer", [500, None], ids=["500", "200"])
+    def test_fill_step_after_a_backoff_ends_it(self, realm, caplog, answer):
+        worker = realm.worker
+        if answer:
+            realm.xnat.faults.add("GET", "/data/services/features", answer)
+        worker.waits["xnat"] = Wait(realm.clock.now(), realm.tuning.check_interval)
+        worker.streak["xnat"] = 2
+        worker.step()
+        assert realm.metric("read_failures_total", call="roles") == (1 if answer else 0)
+        assert events(caplog, "backoff_end") == ["event=backoff_end service=xnat"]
+        assert worker.streak["xnat"] == 0
+
+    def test_password_file_not_read_without_a_refusal(self, realm, monkeypatch):
+        client = realm.worker.xnat
+        reads = []
+        real = client.password_fingerprint
+        monkeypatch.setattr(
+            client, "password_fingerprint", lambda: reads.append(1) or real()
+        )
+        started(realm)
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        realm.tick()
+        assert "Administrator" not in realm.xnat.roles_of("ann_x")
+        assert reads == []
+
+    @pytest.mark.parametrize("cause", ["500", "empty_password"])
+    def test_failed_signin_is_no_auth_failure(self, realm, caplog, cause):
+        started(realm)
+        realm.xnat.expire_sessions()
+        if cause == "500":
+            realm.xnat.faults.add("GET", "buildInfo", 500)
+        else:
+            (realm.tmp / "xnat-password").write_text("")
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        realm.tick()
+        assert events(caplog, "xnat_signin_failed")
+        assert realm.metric("auth_failures_total", service="xnat") is None
+
+    def test_failed_signin_then_success_logs_no_backoff_end(self, realm, caplog):
+        started(realm)
+        realm.xnat.expire_sessions()
+        realm.xnat.faults.add("GET", "buildInfo", 500)
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        realm.tick()
+        realm.tick()
+        assert "Administrator" not in realm.xnat.roles_of("ann_x")
+        assert events(caplog, "backoff") == []
+        assert events(caplog, "backoff_end") == []
+
+    def test_backoff_then_failed_signin_then_success_logs_one_pair(self, realm, caplog):
+        started(realm)
+        realm.xnat.faults.add("GET", "", httpx.ReadTimeout("down"), times=10**6)
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        while not events(caplog, "backoff"):
+            realm.tick()
+        realm.xnat.faults.rules.clear()
+        realm.xnat.expire_sessions()
+        realm.xnat.faults.add("GET", "buildInfo", 500)
+        for _ in range(4):
+            realm.tick()
+        assert events(caplog, "xnat_signin_failed")
+        assert "Administrator" not in realm.xnat.roles_of("ann_x")
+        assert len(events(caplog, "backoff")) == 1
+        assert len(events(caplog, "backoff_end")) == 1
+
+
+PRIV = mapping("/privileged", "Privileged")
+
+
+def slow(world, monkeypatch, holders=0.0, check=0.0):
+    """Each holder read, and each Keycloak check, takes this long."""
+    client, kc = world.worker.xnat, world.worker.kc
+    real_holders, real_groups = client.holders, kc.top_level_groups
+
+    def slow_holders(role):
+        world.clock.advance(holders)
+        return real_holders(role)
+
+    def slow_groups():
+        world.clock.advance(check)
+        return real_groups()
+
+    monkeypatch.setattr(client, "holders", slow_holders)
+    monkeypatch.setattr(kc, "top_level_groups", slow_groups)
+
+
+def queued(world, kind):
+    return [i.key for i in world.worker.queue if i.key[0] == kind]
+
+
+def run_holder_reads(world):
+    """Run the due check and every holder read it queued."""
+    world.worker.step()
+    while queued(world, "holders"):
+        world.worker.step()
+
+
+def holder_reads(world, role, since=0):
+    return sum(
+        1
+        for m, p in world.xnat.log[since:]
+        if m == "GET" and p == f"/xapi/users/roles/{role}"
+    )
+
+
+class TestQueuedWork:
+    """Holder reads and changes still queued when the next Keycloak check
+    succeeds."""
+
+    @pytest.fixture
+    def three(self, realm):
+        realm.mappings = (ADMIN, FORMS, PRIV)
+        for group in (FORMS.group, PRIV.group):
+            realm.kc.add_group(group)
+        return started(realm)
+
+    def changes_queued(self, world):
+        """Run the due check and its holder reads, then stop at the next check
+        time."""
+        run_holder_reads(world)
+        world.clock.t = world.worker.next_check
+
+    @pytest.mark.parametrize(
+        ("holder_seconds", "check_seconds"),
+        [(19.5, 0), (19.9, 0), (20, 0), (21, 0), (45, 0), (70, 0), (21, 25)],
+    )
+    def test_slow_holder_reads_still_remove_and_grant(
+        self, three, monkeypatch, holder_seconds, check_seconds
+    ):
+        slow(three, monkeypatch, holder_seconds, check_seconds)
+        three.kc.leave("ann", SCOUT_ADMIN)
+        three.kc.add_user("bob", SCOUT_ADMIN)
+        run_for(three, 1800)
+        assert "Administrator" not in three.xnat.roles_of("ann_x")
+        assert "Administrator" in three.xnat.roles_of("bob_x")
+
+    def test_grant_made_when_the_holder_reads_outlast_the_check(
+        self, three, monkeypatch
+    ):
+        slow(three, monkeypatch, holders=21)
+        three.kc.add_user("bob", SCOUT_ADMIN)
+        run_for(three, 1800)
+        assert "Administrator" in three.xnat.roles_of("bob_x")
+
+    @pytest.mark.parametrize("seconds", [21, 25, 61, 70])
+    def test_holder_with_unknown_links_removed_after_a_slow_start(
+        self, realm, monkeypatch, seconds
+    ):
+        realm.mappings = (ADMIN, FORMS, PRIV)
+        for group in (FORMS.group, PRIV.group):
+            realm.kc.add_group(group)
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        slow(realm, monkeypatch, holders=seconds)
+        run_for(realm, 3600)
+        assert "Administrator" not in realm.xnat.roles_of("ann_x")
+
+    @pytest.mark.parametrize("seconds", [21, 25, 61, 70])
+    def test_hand_granted_holder_removed_with_slow_holder_reads(
+        self, three, monkeypatch, seconds
+    ):
+        slow(three, monkeypatch, holders=seconds)
+        three.kc.add_user("eve", SCOUT_USER)
+        three.xnat.add("eve_x", "Administrator", user="eve")
+        run_for(three, 3600)
+        assert "Administrator" not in three.xnat.roles_of("eve_x")
+
+    def test_kept_removal_of_a_skipped_mapping_is_made(self, three):
+        three.kc.add_user("ann", FORMS.group)
+        three.xnat.accounts["ann_x"].roles.add(FORMS.role)
+        three.tick()
+        three.kc.leave("ann", FORMS.group)
+        three.kc.add_user("bob", FORMS.group)
+        three.clock.advance(three.tuning.check_interval)
+        self.changes_queued(three)
+        assert queued(three, "change") == [
+            ("change", "ann_x", FORMS.role),
+            ("change", "bob_x", FORMS.role),
+        ]
+        group = three.kc.groups[SCOUT_USER]
+        three.kc.faults.add("GET", f"/groups/{group}/members", 500)
+        three.settle()
+        assert FORMS.role not in three.xnat.roles_of("ann_x")
+        assert FORMS.role not in three.xnat.roles_of("bob_x")
+
+    def test_undefined_role_drops_its_kept_removal(self, three):
+        three.xnat.accounts["bob_x"].roles.add(FORMS.role)
+        three.kc.leave("ann", SCOUT_ADMIN)
+        three.clock.advance(three.tuning.check_interval)
+        self.changes_queued(three)
+        assert queued(three, "change") == [
+            ("change", "ann_x", ADMIN.role),
+            ("change", "bob_x", FORMS.role),
+        ]
+        three.xnat.defined.discard(FORMS.role)
+        three.worker.copy.defined_roles = frozenset(three.xnat.defined)
+        run_for(three, 120)
+        assert "Administrator" not in three.xnat.roles_of("ann_x")
+        assert FORMS.role in three.xnat.roles_of("bob_x")
+
+    def test_unreadable_settings_at_a_kept_change_drop_it(self, three, caplog):
+        three.kc.add_user("cat", SCOUT_USER, SCOUT_ADMIN)
+        three.xnat.add("cat_x", "Administrator", user="cat")
+        three.tick()
+        three.kc.leave("ann", SCOUT_ADMIN)
+        three.kc.leave("cat", SCOUT_ADMIN)
+        three.clock.advance(three.tuning.check_interval)
+        self.changes_queued(three)
+        assert len(queued(three, "change")) == 2
+        three.xnat.faults.add("GET", "siteConfig/primaryAdminUsername", 500)
+        three.settle()
+        assert "dropped=2" in events(caplog, "protected_settings_unreadable")[0]
+        assert (
+            three.metric(
+                "change_failures_total",
+                action="remove",
+                role="Administrator",
+                reason="protected_unreadable",
+            )
+            == 1
+        )
+        assert three.xnat.writes() == []
+        three.tick()
+        assert "Administrator" not in three.xnat.roles_of("ann_x")
+        assert "Administrator" not in three.xnat.roles_of("cat_x")
+
+    def test_queued_grants_delay_a_removal_by_at_most_one_check(self, realm):
+        users = [f"u{i:04}" for i in range(900)]
+        for user in users:
+            realm.kc.add_user(user, SCOUT_USER)
+            realm.xnat.add(f"{user}_x", user=user)
+        realm.settle(max_steps=5000)
+        realm.tick()
+        for user in users:
+            realm.kc.add_user(user, SCOUT_ADMIN)
+        realm.clock.advance(realm.tuning.check_interval)
+        run_for(realm, 20)
+        granted = sum("Administrator" in realm.xnat.roles_of(f"{u}_x") for u in users)
+        assert 0 < granted < len(users)
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        left = realm.clock.now()
+        while "Administrator" in realm.xnat.roles_of("ann_x"):
+            realm.clock.advance(realm.worker.step())
+            assert realm.clock.now() - left <= 2 * realm.tuning.check_interval + 5
+
+    def test_kept_grant_not_sent_for_a_skipped_mapping(
+        self, world, caplog, monkeypatch
+    ):
+        world.mappings = (ADMIN, FORMS)
+        world.kc.add_group(FORMS.group)
+        world.kc.add_user("bob", SCOUT_ADMIN)
+        world.xnat.add("bob_x", "Administrator", user="bob")
+        started(world)
+        slow(world, monkeypatch, holders=35)
+        world.kc.add_user("bob", FORMS.group)
+        world.clock.advance(world.tuning.check_interval)
+        world.worker.step()
+        group = world.kc.groups[SCOUT_USER]
+        world.kc.faults.add("GET", f"/groups/{group}/members", 500, times=10**6)
+        run_for(world, 200)
+        assert any(
+            "reason=approval_group_unavailable" in m
+            for m in events(caplog, "mapping_skipped")
+        )
+        assert FORMS.role not in world.xnat.roles_of("bob_x")
+        assert world.xnat.writes() == []
+
+    def test_undefined_role_drops_its_kept_holder_read(self, three, monkeypatch):
+        slow(three, monkeypatch, holders=25)
+        three.kc.add_user("bob", FORMS.group)
+        worker = three.worker
+        three.clock.advance(three.tuning.check_interval)
+        worker.step()
+        assert ("holders", FORMS.role) in queued(three, "holders")
+        three.xnat.defined.discard(FORMS.role)
+        worker.copy.defined_roles = frozenset(three.xnat.defined)
+        three.clock.t = worker.next_check
+        sent = len(three.xnat.log)
+        worker.step()
+        assert FORMS.role not in worker.awaiting
+        run_for(three, 300)
+        assert not [p for _, p in three.xnat.log[sent:] if p.endswith(FORMS.role)]
+        assert three.metric("step_errors_total") == 0
+
+    def test_undefined_role_drops_its_kept_grant(self, three):
+        three.kc.add_user("bob", FORMS.group)
+        three.kc.leave("ann", SCOUT_ADMIN)
+        three.clock.advance(three.tuning.check_interval)
+        self.changes_queued(three)
+        assert queued(three, "change") == [
+            ("change", "ann_x", ADMIN.role),
+            ("change", "bob_x", FORMS.role),
+        ]
+        three.xnat.defined.discard(FORMS.role)
+        three.worker.copy.defined_roles = frozenset(three.xnat.defined)
+        sent = len(three.xnat.log)
+        run_for(three, 120)
+        assert "Administrator" not in three.xnat.roles_of("ann_x")
+        assert not [p for _, p in three.xnat.log[sent:] if p.endswith(FORMS.role)]
+        assert three.metric("step_errors_total") == 0
+
+    def test_kept_change_reads_the_settings_again_first(self, three):
+        three.kc.add_user("cat", SCOUT_USER, SCOUT_ADMIN)
+        three.xnat.add("cat_x", "Administrator", user="cat")
+        three.tick()
+        three.kc.leave("ann", SCOUT_ADMIN)
+        three.kc.leave("cat", SCOUT_ADMIN)
+        three.clock.advance(three.tuning.check_interval)
+        run_holder_reads(three)
+        three.worker.step()
+        assert "Administrator" not in three.xnat.roles_of("ann_x")
+        three.clock.t = three.worker.next_check
+        sent = len(three.xnat.log)
+        three.worker.step()
+        requests = [p for _, p in three.xnat.log[sent:]]
+        assert requests[:2] == [
+            "/xapi/siteConfig/primaryAdminUsername",
+            "/xapi/siteConfig/receivedFileUser",
+        ]
+        assert ("DELETE", "/xapi/users/cat_x/roles/Administrator") in three.xnat.log[
+            sent:
+        ]
+        assert not [p for p in requests if p.startswith("/xapi/users/roles/")]
+
+    @pytest.mark.parametrize(
+        "answer", [500, httpx.ReadTimeout("slow")], ids=["500", "timeout"]
+    )
+    def test_failed_check_drops_the_kept_work(self, three, answer):
+        three.kc.leave("ann", SCOUT_ADMIN)
+        three.clock.advance(three.tuning.check_interval)
+        self.changes_queued(three)
+        three.kc.faults.add("GET", "/groups$", answer)
+        sent = len(three.xnat.log)
+        three.settle()
+        assert three.worker.queue == []
+        assert three.xnat.log[sent:] == []
+        three.tick()
+        assert "Administrator" not in three.xnat.roles_of("ann_x")
+
+    def test_holder_read_lost_to_a_failed_signin_is_sent_again(
+        self, three, monkeypatch
+    ):
+        slow(three, monkeypatch, holders=25)
+        client = three.worker.xnat
+        timed = client.holders
+        failed = []
+
+        def holders(role):
+            if role == FORMS.role and not failed:
+                failed.append(role)
+                three.xnat.expire_sessions()
+                three.xnat.faults.add("GET", "buildInfo", 500)
+            return timed(role)
+
+        monkeypatch.setattr(client, "holders", holders)
+        three.clock.advance(three.tuning.check_interval)
+        sent = len(three.xnat.log)
+        run_for(three, 170)
+        assert failed
+        assert [
+            p.rpartition("/")[2]
+            for _, p in three.xnat.log[sent:]
+            if p.startswith("/xapi/users/roles/")
+        ] == [ADMIN.role, FORMS.role, PRIV.role, FORMS.role]
+        assert FORMS.role in three.worker.holders_ok
+
+    def test_dry_run_plan_logged_once_with_slow_holder_reads(
+        self, realm, caplog, monkeypatch
+    ):
+        realm.dry_run = True
+        realm.mappings = (ADMIN, FORMS, PRIV)
+        for group in (FORMS.group, PRIV.group):
+            realm.kc.add_group(group)
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        started(realm)
+        slow(realm, monkeypatch, holders=35)
+        worker, kept = realm.worker, []
+        keep_queue = worker._keep_queue
+        monkeypatch.setattr(
+            worker, "_keep_queue", lambda: kept.append(keep_queue()) or kept[-1]
+        )
+        run_for(realm, 3 * realm.tuning.check_interval)
+        assert True in kept
+        lines = [m for m in events(caplog, "role_removed") if "login=ann_x" in m]
+        assert len(lines) == 1 and "dry_run=true" in lines[0]
+        assert realm.xnat.writes() == []
+
+    def test_no_second_holder_read_for_a_mapping_already_read(self, three, monkeypatch):
+        slow(three, monkeypatch, holders=25)
+        worker = three.worker
+        three.clock.advance(three.tuning.check_interval)
+        sent = len(three.xnat.log)
+        worker.step()
+        three.clock.t = worker.next_check
+        worker.step()
+        while queued(three, "holders"):
+            worker.step()
+        assert [holder_reads(three, m.role, sent) for m in three.mappings] == [1, 1, 1]
+
+    def test_retiring_mapping_removes_with_kept_work(self, realm):
+        retiring = mapping(FORMS.group, FORMS.role, retire=True)
+        realm.mappings = (ADMIN, retiring)
+        realm.kc.add_group(FORMS.group)
+        realm.kc.add_user("cat", SCOUT_USER, SCOUT_ADMIN)
+        realm.xnat.add("cat_x", "Administrator", user="cat")
+        started(realm)
+        realm.xnat.accounts["bob_x"].roles.add(FORMS.role)
+        realm.kc.leave("cat", SCOUT_ADMIN)
+        realm.clock.advance(realm.tuning.check_interval)
+        run_holder_reads(realm)
+        assert len(queued(realm, "change")) == 2
+        realm.clock.t = realm.worker.next_check
+        realm.settle()
+        assert FORMS.role not in realm.xnat.roles_of("bob_x")
+        assert "Administrator" not in realm.xnat.roles_of("cat_x")
+
+
+class TestStaleCheck:
+    """No change is planned from a Keycloak check older than the last one
+    that failed, nor for a role that XNAT no longer defines."""
+
+    @pytest.mark.parametrize(
+        ("answer", "times"),
+        [(500, 10**6), (httpx.ReadTimeout("slow"), 2)],
+        ids=["500", "timeout"],
+    )
+    def test_link_read_after_a_failed_check_removes_nothing(
+        self, world, caplog, answer, times
+    ):
+        world.mappings = (ADMIN, FORMS)
+        world.kc.add_group(FORMS.group)
+        world.kc.add_user("cat", SCOUT_USER)
+        world.xnat.add("cat_x", FORMS.role, user="cat")
+        world.xnat.faults.add("GET", "authDetails/cat_x", 500, times=10**6)
+        started(world)
+        assert FORMS.role in world.xnat.roles_of("cat_x")
+        world.kc.drop_group(FORMS.group)
+        world.kc.faults.add("GET", "/admin/realms/scout/groups$", answer, times=times)
+        world.xnat.faults.rules.clear()
+        reads = world.xnat.reads("authDetails/cat_x")
+        for _ in range(times if times < 3 else 3):
+            world.tick()
+        assert world.xnat.reads("authDetails/cat_x") > reads
+        assert FORMS.role in world.xnat.roles_of("cat_x")
+        assert world.xnat.writes() == []
+
+    def test_first_roles_read_after_a_failed_check_removes_nothing(self, world, caplog):
+        world.mappings = (ADMIN, FORMS)
+        world.kc.add_group(FORMS.group)
+        world.kc.add_user("cat", SCOUT_USER)
+        world.xnat.add("cat_x", FORMS.role, user="cat")
+        world.xnat.faults.add("GET", "buildInfo", 500, times=10**6)
+        started(world)
+        assert world.worker.result is not None and not world.worker.roles_tried
+        world.kc.drop_group(FORMS.group)
+        world.kc.faults.add("GET", "/admin/realms/scout/groups$", 500, times=10**6)
+        world.tick()
+        assert events(caplog, "check_failed")
+        world.xnat.faults.rules.clear()
+        for _ in range(3):
+            world.tick()
+        assert world.worker.roles_tried
+        assert FORMS.role in world.xnat.roles_of("cat_x")
+        assert world.xnat.writes() == []
+
+    def test_failed_check_does_not_log_the_dry_run_plan_again(self, world, caplog):
+        world.dry_run = True
+        world.kc.add_user("ann", SCOUT_USER)
+        world.xnat.add("ann_x", "Administrator", user="ann")
+        world.xnat.add("loc", "Administrator")
+        started(world)
+        worker = world.worker
+        assert len(events(caplog, "role_removed")) == 1
+        world.kc.faults.add("GET", "/groups$", 500)
+        world.clock.t = worker.next_check
+        worker.links_read_at["loc"] = world.clock.now() - 900
+        check_at = worker.next_check
+        while world.clock.now() < check_at + world.tuning.check_interval:
+            world.clock.advance(worker.step())
+        assert events(caplog, "check_failed")
+        assert world.xnat.reads("authDetails/loc") >= 2
+        world.tick()
+        assert len(events(caplog, "role_removed")) == 1
+
+    def test_link_read_sends_no_change_for_a_role_found_undefined(self, world, caplog):
+        world.mappings = (ADMIN, FORMS)
+        world.kc.add_group(FORMS.group)
+        world.kc.add_user("ann", SCOUT_USER, FORMS.group)
+        world.xnat.add("ann_x", user="ann")
+        for i in range(30):
+            world.xnat.add(f"a{i:02}_x")
+        world.xnat.faults.add("GET", "authDetails/ann_x", 500)
+        started(world)
+        worker = world.worker
+        assert "ann_x" in worker.copy.link_retry
+        world.xnat.defined.discard(FORMS.role)
+        world.clock.t = worker.next_check
+        worker.step()
+        worker.next_refresh = world.clock.now()
+        worker.last_attempt[("links", "ann_x")] = world.clock.now() - 900
+        sent = len(world.xnat.log)
+        while world.clock.now() < worker.next_check:
+            world.clock.advance(worker.step())
+        requests = [
+            (m, p)
+            for m, p in world.xnat.log[sent:]
+            if "features" in p or m == "PUT" or "authDetails/ann_x" in p
+        ]
+        assert requests[0] == ("GET", "/data/services/features")
+        assert any("authDetails/ann_x" in p for _, p in requests[1:])
+        assert FORMS.role not in world.xnat.roles_of("ann_x")
+        assert world.xnat.writes() == []
+
+
+class TestLostWriteAnswer:
+    """A write whose answer never arrived: XNAT may or may not have applied it."""
+
+    @pytest.mark.parametrize(
+        ("action", "method", "login", "known"),
+        [
+            (
+                "remove",
+                "DELETE",
+                "ann_x",
+                "keycloak_user=ann removal_reason=not_member",
+            ),
+            ("grant", "PUT", "bob_x", "keycloak_user=bob"),
+        ],
+    )
+    def test_write_timeout_logged_and_counted(
+        self, realm, caplog, action, method, login, known
+    ):
+        started(realm)
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        realm.kc.add_user("bob", SCOUT_ADMIN)
+        realm.xnat.faults.add(
+            method, f"{login}/roles/Administrator", httpx.ReadTimeout("slow")
+        )
+        caplog.clear()
+        realm.tick()
+        [line] = events(caplog, "change_failed")
+        assert line == (
+            f"event=change_failed action={action} login={login} role=Administrator"
+            f" reason=outcome_unknown status=0 {known}"
+        )
+        assert levels(caplog, "change_failed") == [logging.ERROR]
+        assert (
+            realm.metric(
+                "change_failures_total",
+                action=action,
+                role="Administrator",
+                reason="outcome_unknown",
+            )
+            == 1
+        )
+        assert "call=" + action in events(caplog, "request_unavailable")[0]
+
+    def test_removal_applied_behind_a_504_is_logged_once(self, realm, caplog):
+        started(realm)
+        route = realm.xnat._route
+
+        def applied_then_504(method, path):
+            response = route(method, path)
+            return httpx.Response(504) if method == "DELETE" else response
+
+        realm.xnat._route = applied_then_504
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        caplog.clear()
+        realm.tick()
+        assert "Administrator" not in realm.xnat.roles_of("ann_x")
+        [line] = events(caplog, "change_failed")
+        assert "login=ann_x" in line and "reason=outcome_unknown status=504" in line
+        realm.xnat._route = route
+        realm.tick()
+        assert events(caplog, "role_removed") == []
+        assert len(events(caplog, "change_failed")) == 1
+
+    def test_write_refused_then_signin_timeout_logs_no_lost_answer(
+        self, realm, caplog, monkeypatch
+    ):
+        started(realm)
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        client = realm.worker.xnat
+        real = client.remove
+
+        def remove(login, role):
+            realm.xnat.expire_sessions()
+            realm.xnat.faults.add("GET", "buildInfo", httpx.ReadTimeout("slow"))
+            return real(login, role)
+
+        monkeypatch.setattr(client, "remove", remove)
+        realm.tick()
+        assert "call=signin" in events(caplog, "request_unavailable")[0]
+        assert events(caplog, "change_failed") == []
+        assert change_failures(realm) == 0
+
+    def test_keycloak_timeout_in_the_live_read_logs_no_lost_answer(self, realm, caplog):
+        started(realm)
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        realm.kc.add_user("bob", SCOUT_ADMIN)
+        realm.kc.faults.add("GET", "/users/[^/]+/groups$", httpx.ReadTimeout("slow"))
+        realm.tick()
+        assert "service=keycloak" in events(caplog, "request_unavailable")[0]
+        assert events(caplog, "change_failed") == []
+        assert change_failures(realm) == 0
+
+    def test_same_write_timing_out_twice_counts_twice_logs_once(self, realm, caplog):
+        started(realm)
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        realm.xnat.faults.add(
+            "DELETE", "ann_x/roles/Administrator", httpx.ReadTimeout("slow"), times=2
+        )
+        caplog.set_level(logging.DEBUG, logger="xnat-role-reconciler")
+        realm.tick()
+        realm.tick()
+        assert levels(caplog, "change_failed") == [logging.ERROR, logging.DEBUG]
+        assert (
+            realm.metric(
+                "change_failures_total",
+                action="remove",
+                role="Administrator",
+                reason="outcome_unknown",
+            )
+            == 2
+        )
+        assert realm.worker.due_since
+        realm.tick()
+        assert "Administrator" not in realm.xnat.roles_of("ann_x")
+
+
+class TestStepErrorInAFullRead:
+    def test_error_in_a_links_step_lets_the_fill_complete(
+        self, world, caplog, monkeypatch
+    ):
+        world.kc.add_user("ann", SCOUT_USER, SCOUT_ADMIN)
+        world.xnat.add("ann_x", "Administrator", user="ann")
+        world.xnat.add("zed_x", user="zed")
+        world.xnat.add("zoe_x", user="zoe")
+        worker = world.worker
+        real = worker.executor.links
+
+        def links(login):
+            if login == "zed_x":
+                raise KeyError("bug")
+            return real(login)
+
+        monkeypatch.setattr(worker.executor, "links", links)
+        run_for(world, 2 * world.tuning.check_interval)
+        assert world.metric("step_errors_total") == 1
+        assert worker.copy.full_read_done
+        assert worker.copy.link_retry == {"zed_x"}
+        assert "zoe_x" in worker.copy.links
+
+    def test_error_in_the_last_links_step_completes_the_fill(
+        self, world, caplog, monkeypatch
+    ):
+        world.kc.add_user("ann", SCOUT_USER, SCOUT_ADMIN)
+        world.xnat.add("ann_x", "Administrator", user="ann")
+        world.xnat.add("zed_x", user="zed")
+        worker = world.worker
+        real = worker.executor.links
+
+        def links(login):
+            if login == "zed_x":
+                raise KeyError("bug")
+            return real(login)
+
+        monkeypatch.setattr(worker.executor, "links", links)
+        run_for(world, world.tuning.check_interval)
+        assert world.metric("step_errors_total") == 1
+        assert worker.full_read is None and worker.copy.full_read_done
+        assert len(events(caplog, "full_read_complete")) == 1
+
+    def test_error_in_the_roles_step_lets_removals_start(self, realm, monkeypatch):
+        worker = realm.worker
+        real, calls = worker.executor.defined_roles, []
+
+        def defined_roles():
+            calls.append(1)
+            if len(calls) == 1:
+                raise KeyError("bug")
+            return real()
+
+        monkeypatch.setattr(worker.executor, "defined_roles", defined_roles)
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        realm.settle()
+        assert realm.metric("step_errors_total") == 1
+        assert worker.roles_tried
+        assert queued(realm, "holders") == [("holders", ADMIN.role)]
+        realm.tick()
+        assert "Administrator" not in realm.xnat.roles_of("ann_x")
+
+    def test_error_after_the_step_was_done_fails_no_other_step(
+        self, world, monkeypatch
+    ):
+        world.kc.add_user("ann", SCOUT_USER, SCOUT_ADMIN)
+        world.xnat.add("ann_x", "Administrator", user="ann")
+        world.xnat.add("yan_x", user="yan")
+        world.xnat.add("zed_x", user="zed")
+        worker = world.worker
+        real, raised = worker._try_complete, []
+
+        def try_complete():
+            read = worker.full_read
+            if not raised and read.queue and read.queue[0].name == "zed_x":
+                raised.append(1)
+                raise KeyError("bug")
+            real()
+
+        monkeypatch.setattr(worker, "_try_complete", try_complete)
+        while not raised:
+            world.clock.advance(worker.step())
+        assert [step.name for step in worker.full_read.queue] == ["zed_x"]
+        assert worker.full_read.failed == []
+        assert worker.copy.link_retry == set()
+        run_for(world, 1)
+        assert worker.copy.full_read_done
+        assert "zed_x" in worker.copy.links
+
+
+class TestStepErrorAfterTheStep:
+    """An unexpected error after the step's request, in the step's own
+    bookkeeping."""
+
+    def fail_once(self, world, monkeypatch, when):
+        worker, failed = world.worker, []
+        succeeded = worker._succeeded
+
+        def fail(service):
+            succeeded(service)
+            if not failed and when(worker):
+                failed.append(1)
+                raise KeyError("bug")
+
+        monkeypatch.setattr(worker, "_succeeded", fail)
+        return failed
+
+    def test_error_after_the_full_read_closed(self, realm, monkeypatch):
+        failed = self.fail_once(realm, monkeypatch, lambda w: w.full_read is None)
+        realm.settle()
+        assert failed and realm.metric("step_errors_total") == 1
+        assert realm.worker.copy.full_read_done
+        realm.tick()
+        assert realm.metric("step_errors_total") == 1
+
+    def test_error_after_the_last_queued_step_failed(self, realm, monkeypatch):
+        realm.xnat.faults.add("GET", "/xapi/users$", 500)
+        failed = self.fail_once(
+            realm,
+            monkeypatch,
+            lambda w: w.full_read is not None and w.full_read.failed,
+        )
+        realm.settle()
+        assert failed and realm.metric("step_errors_total") == 1
+        run_for(realm, realm.tuning.list_retry)
+        assert realm.worker.copy.full_read_done
+
+
+def test_outcome_unknown_counted_from_zero(realm):
+    realm.worker.step()
+    for action in ("grant", "remove"):
+        assert (
+            realm.metric(
+                "change_failures_total",
+                action=action,
+                role="Administrator",
+                reason="outcome_unknown",
+            )
+            == 0
+        )
+
+
+class TestReportedStates:
+    PLUGIN = mapping("/plugin-users", "PluginRole")
+
+    def test_pending_user_logged_again_when_the_role_returns(self, realm, caplog):
+        realm.mappings = (ADMIN, self.PLUGIN)
+        realm.kc.add_group(self.PLUGIN.group)
+        realm.kc.add_user("dan", SCOUT_USER, self.PLUGIN.group)
+        started(realm)
+        assert len(events(caplog, "pending_user")) == 1
+        realm.xnat.defined = {"Administrator", "non_expiring"}
+        realm.tick(realm.tuning.daily_refresh_interval)
+        realm.tick()
+        assert "reason=role_undefined" in events(caplog, "mapping_skipped")[0]
+        assert not [k for k in realm.worker.states.current if k[0] == "pending"]
+        realm.xnat.defined = {"Administrator", "non_expiring", "PluginRole"}
+        realm.tick(realm.tuning.daily_refresh_interval)
+        realm.tick()
+        assert len(events(caplog, "pending_user")) == 2
+        assert (
+            realm.metric("pending_users", role="PluginRole", reason="no_account") == 1
+        )
+
+    def test_approval_group_unavailable_shows_its_status(self, realm, caplog):
+        realm.mappings = (ADMIN, FORMS)
+        realm.kc.add_group(FORMS.group)
+        started(realm)
+        group = realm.kc.groups[SCOUT_USER]
+        realm.kc.faults.add("GET", f"/groups/{group}/members", 503, times=10**6)
+        realm.tick()
+        [line] = events(caplog, "mapping_skipped")
+        assert f"role={FORMS.role}" in line
+        assert "reason=approval_group_unavailable status=503" in line
+
+    def test_missing_group_shows_no_approval_group_status(self, realm, caplog):
+        realm.mappings = (ADMIN, mapping("/nope", "Privileged"))
+        group = realm.kc.groups[SCOUT_USER]
+        realm.kc.faults.add("GET", f"/groups/{group}/members", 500, times=10**6)
+        started(realm)
+        [line] = [m for m in events(caplog, "mapping_skipped") if "group_missing" in m]
+        assert line.endswith("reason=group_missing status=0")
+
+    def test_failed_group_read_shows_its_own_status(self, realm, caplog):
+        realm.mappings = (ADMIN, FORMS)
+        realm.kc.add_group(FORMS.group)
+        started(realm)
+        group = realm.kc.groups[FORMS.group]
+        realm.kc.faults.add("GET", f"/groups/{group}/members", 502)
+        realm.tick()
+        [line] = events(caplog, "mapping_skipped")
+        assert line.endswith("reason=group_read_failed status=502")
+
 
 def test_change_lines_carry_no_secret(realm, caplog):
     started(realm)

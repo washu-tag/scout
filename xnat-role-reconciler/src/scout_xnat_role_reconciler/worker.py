@@ -27,7 +27,7 @@ from .executor import ChangeResult, Executor, XnatApi
 from .httpio import Clock
 from .keycloak_check import KeycloakReader, run_check
 from .logfmt import event
-from .metrics import Metrics, Snapshot
+from .metrics import OUTCOME_UNKNOWN, Metrics, Snapshot
 from .model import (
     Action,
     Change,
@@ -46,7 +46,7 @@ from .rules import (
     protected_logins,
 )
 from .shutdown import requested
-from .state import FullRead, FullReadKind, InMemoryCopy, StepKind
+from .state import FullRead, FullReadKind, InMemoryCopy, Step, StepKind
 from .tuning import Tuning
 
 log = logging.getLogger("xnat-role-reconciler")
@@ -130,6 +130,7 @@ class Worker:
         self.waits = {XNAT: Wait(), KEYCLOAK: Wait()}
         self.streak = {XNAT: 0, KEYCLOAK: 0}
         self.result: CheckResult | None = None
+        self.result_current = False
         self.next_check = now
         self.check_started = now
         self.next_pending_read = now
@@ -155,7 +156,7 @@ class Worker:
 
     def step(self) -> float:
         """Run what is due; return how long to wait before the next step."""
-        item: Item | StepKind | None = None
+        head: Step | None = None
         try:
             self._resume_if_password_changed()
             if self.clock.now() >= self.next_check and not self.waits[KEYCLOAK].active(
@@ -163,10 +164,13 @@ class Worker:
             ):
                 self._check()
             item = self._next_item()
+            if isinstance(item, StepKind):
+                assert self.full_read is not None
+                head = self.full_read.queue[0]
             if item is not None:
                 self._run(item)
         except Exception:
-            self._step_error(item)
+            self._step_error(head)
             self._publish()
             return self.tuning.check_interval
         self._publish()
@@ -196,7 +200,9 @@ class Worker:
             due.append(max(background[0], free))
         return max(0.0, min(min(due) - self.clock.now(), self.tuning.check_interval))
 
-    def _step_error(self, item: Item | StepKind | None) -> None:
+    def _step_error(self, head: Step | None) -> None:
+        """`head` is the full-read step that the failed step ran; the full read
+        moves on only while that step is still at its front."""
         log.exception("event=step_error")
         self.metrics.step_errors.inc()
         self.queue.clear()
@@ -205,10 +211,18 @@ class Worker:
         if now >= self.next_check:
             self.next_check = now + self.tuning.check_interval
         read = self.full_read
-        if isinstance(item, StepKind) and read is not None and read.queue:
-            read.list_failed(
-                now, self.tuning.check_interval, self.tuning.list_retry, self.copy
-            )
+        if head is None or read is None or not read.queue or read.queue[0] is not head:
+            return
+        if head.kind is StepKind.LINKS:
+            self._link_read_failed(head.name, 0)
+            read.done(self.copy)
+            self._try_complete()
+            return
+        if head.kind is StepKind.ROLES:
+            self._roles_tried()
+        read.list_failed(
+            now, self.tuning.check_interval, self.tuning.list_retry, self.copy
+        )
 
     # --- the Keycloak check ---------------------------------------------
 
@@ -219,14 +233,10 @@ class Worker:
         )
 
     def _check(self) -> None:
+        keep = self._keep_queue()
         started = self.check_started = self.clock.now()
         self.protected_read = False
-        self.queue = [
-            item
-            for item in self.queue
-            if item.change is None and item.order is not Order.REMOVAL_WORK
-        ]
-        self.awaiting.clear()
+        self.result_current = False
         try:
             limit = self.clock.now() + self.tuning.keycloak_check_limit
             result = run_check(
@@ -237,28 +247,71 @@ class Worker:
                 self.lookup_resume,
             )
         except Unavailable as exc:
+            self._drop_round()
             self._unavailable(exc)
         except (RequestFailed, BadResponse) as exc:
+            self._drop_round()
             self._succeeded(KEYCLOAK)
             event(logging.ERROR, "check_failed", call=exc.call, status=exc.status)
         else:
             self._succeeded(KEYCLOAK)
+            if not keep:
+                self._drop_round()
             result = replace(
                 result, checks=tuple(self._role_check(c) for c in result.checks)
             )
             self.result = result
+            self.result_current = True
             self.lookup_resume = result.lookup_resume
             self.last_check_success = self.clock.wall()
             report_check(self.states, result)
             if self.roles_tried:
                 for check in result.checks:
-                    self._plan(check)
+                    if (
+                        not keep
+                        or check.skip is SkipReason.ROLE_UNDEFINED
+                        or check.mapping.role in self.awaiting
+                    ):
+                        self._plan(check)
+            if keep:
+                skipped = {c.mapping.role for c in result.checks if c.skip}
+                self.queue = [
+                    i
+                    for i in self.queue
+                    if i.change is None
+                    or i.order is not Order.GRANT
+                    or i.change.role not in skipped
+                ]
             if any(c.skip is SkipReason.ROLE_UNDEFINED for c in result.checks):
                 self._enqueue(Item(Order.PENDING, ROLES_READ))
             if any(self._dry(c.mapping) for c in result.checks):
                 self._enqueue(Item(Order.REMOVAL_WORK, SETTINGS_READ))
             self.metrics.check_duration.observe(self.clock.now() - started)
         self.next_check = self.clock.now() + self.tuning.check_interval
+
+    def _keep_queue(self) -> bool:
+        """Keep the queued work of the last check while its holder reads,
+        removals or auth-link reads of unread holders are unfinished, and for
+        one check interval after a holder read while its grants are queued."""
+        removal_work = any(
+            i.order is Order.REMOVAL_WORK
+            and (i.change is not None or i.key[0] in ("holders", "links"))
+            for i in self.queue
+        )
+        grants = any(i.order is Order.GRANT for i in self.queue)
+        read_since = any(
+            self.last_attempt.get(("holders", role), -inf) >= self.check_started
+            for role in self._roles()
+        )
+        return removal_work or (grants and read_since)
+
+    def _drop_round(self) -> None:
+        self.queue = [
+            item
+            for item in self.queue
+            if item.change is None and item.order is not Order.REMOVAL_WORK
+        ]
+        self.awaiting.clear()
 
     def _role_check(self, check: MappingCheck) -> MappingCheck:
         """Skip a mapping whose XNAT site role XNAT does not define, whatever
@@ -275,6 +328,13 @@ class Worker:
         role = check.mapping.role
         if check.skip is SkipReason.ROLE_UNDEFINED:
             self.plans[role] = MappingPlan()
+            report_plan(self.states, role, MappingPlan(), self._dry(check.mapping))
+            self.awaiting.pop(role, None)
+            self.queue = [
+                i
+                for i in self.queue
+                if i.role != role and (i.change is None or i.change.role != role)
+            ]
             for key in [k for k in self.due_since if k[1] == role]:
                 del self.due_since[key]
             return
@@ -317,9 +377,10 @@ class Worker:
 
     def _replan(self, login: str) -> None:
         """Queue the changes of a login whose auth links were just read."""
-        if self.result is None:
+        if self.result is None or not self.result_current:
             return
         for check in self.result.checks:
+            check = self._role_check(check)
             if check.skip is not SkipReason.ROLE_UNDEFINED:
                 self._enqueue_plan(check, login)
 
@@ -371,7 +432,8 @@ class Worker:
         try:
             if isinstance(item, StepKind):
                 self.background_turn = True
-                self._fill_step()
+                if not self._fill_step():
+                    return
             else:
                 self.background_turn = False
                 self.queue = [i for i in self.queue if i.key != item.key]
@@ -559,7 +621,21 @@ class Worker:
             return
         assert self.result is not None
         check = next(c for c in self.result.checks if c.mapping.role == change.role)
-        result = self.executor.apply(change, check, self._protected())
+        try:
+            result = self.executor.apply(change, check, self._protected())
+        except Unavailable as exc:
+            if exc.service == XNAT and exc.call == change.action.value:
+                self._report_change(
+                    change,
+                    ChangeResult(
+                        Outcome.FAILED,
+                        reason=change.reason,
+                        status=exc.status,
+                        keycloak_users=self.copy.links.get(change.login, frozenset()),
+                        failure=OUTCOME_UNKNOWN,
+                    ),
+                )
+            raise
         if result.keycloak_users and not change.mapping.retire:
             self.streak[KEYCLOAK] = 0
         self._report_change(change, result)
@@ -607,19 +683,22 @@ class Worker:
     def _drop_changes(self) -> None:
         self.queue = [i for i in self.queue if i.change is None]
 
-    def _fill_step(self) -> None:
+    def _fill_step(self) -> bool:
+        """Run one full-read step; return whether it sent a request."""
         read = self.full_read
         assert read is not None
         step = read.current(self.clock.now())
         assert step is not None
         if step.kind is StepKind.LINKS:
             # The in-memory copy starts empty, so a login in it was read during this fill.
-            if not (
+            sent = not (
                 read.kind is FullReadKind.STARTUP_FILL and step.name in self.copy.links
-            ):
+            )
+            if sent:
                 self._read_links(step.name)
             read.done(self.copy)
-            return self._try_complete()
+            self._try_complete()
+            return sent
         if step.kind is StepKind.PROTECTED:
             result = self.executor.protected()
         elif step.kind is StepKind.ROLES:
@@ -633,9 +712,11 @@ class Worker:
             self.copy.start_login_read()
             result = self.executor.logins()
         if not result.ok:
-            return self._list_step_failed(read, step.kind, result.status)
+            self._list_step_failed(read, step.kind, result.status)
+            return True
         read.done(self.copy, result.value)
         self._try_complete()
+        return True
 
     def _roles_tried(self) -> None:
         """Plan the waiting check once the first defined-roles read was tried,
@@ -739,8 +820,8 @@ class Worker:
         rejected sign-in toward its lockout, however far apart. A sign-in that
         failed for another cause never reached XNAT's password check and takes
         the normal back-off."""
-        self.metrics.auth_failures.labels(XNAT, str(exc.status)).inc()
         if isinstance(exc, SigninRejected):
+            self.metrics.auth_failures.labels(XNAT, str(exc.status)).inc()
             until = self.clock.now() + self.tuning.credentials_stop
             self.waits[XNAT] = Wait(
                 until, refused=self.xnat.password_fingerprint() or UNREAD
@@ -760,7 +841,7 @@ class Worker:
                 )
             return
         delay = self.tuning.check_interval
-        self.waits[XNAT] = Wait(self.clock.now() + delay, delay)
+        self.waits[XNAT] = Wait(self.clock.now() + delay, self.waits[XNAT].delay)
         event(
             logging.ERROR,
             "xnat_signin_failed",
@@ -770,8 +851,10 @@ class Worker:
 
     def _resume_if_password_changed(self) -> None:
         refused = self.waits[XNAT].refused
+        if refused is None:
+            return
         current = self.xnat.password_fingerprint()
-        if refused is None or current is None:
+        if current is None:
             return
         if refused == UNREAD:
             self.waits[XNAT] = replace(self.waits[XNAT], refused=current)
