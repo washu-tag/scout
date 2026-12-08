@@ -82,11 +82,15 @@ it**. The realm import does remove the grant of `xnat-access` from the Keycloak
 groups `/scout-user` and `/scout-admin`, so Keycloak sign-in to an XNAT that still
 runs is refused. The Keycloak client `xnat_role_reconciler_svc`, the service
 account of the XNAT role reconciler (ADR 0044), also stays, with its secret and the
-realm-management role `view-users`, until an operator deletes it by hand. We accept this consequence: XNAT is an optional feature, and turning it
-off is a deliberate teardown action, not a routine toggle.
+realm-management role `view-users`, until an operator deletes it by hand. We
+accept this consequence: XNAT is an optional feature, and turning it off is a
+deliberate teardown action, not a routine toggle.
 
-As shipped, `enable_xnat: false` *skips* the play — an already-deployed XNAT
-keeps running until manually removed. Active teardown is a deliberate
+As shipped, `enable_xnat: false` removes only the XNAT role reconciler and then
+ends the play. The play deletes the reconciler's Helm release and its two
+Secrets, and disables the reconciler's XNAT account `xnat-role-reconciler` when
+XNAT answers; XNAT accounts keep their XNAT site roles (ADR 0044). An
+already-deployed XNAT keeps running until manually removed. Active teardown is a deliberate
 follow-up: `enable_xnat: false` would tear down the XNAT workload (deployment /
 service) while **preserving the namespace and its PVCs** so imaging data and
 its backing PVs survive. (Deleting the namespace would take the PVCs — and the

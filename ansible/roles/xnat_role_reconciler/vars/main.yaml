@@ -7,6 +7,10 @@
 _xnat_role_reconciler_xnat_password: '{{ xnat_role_reconciler_xnat_password | default("") | string | trim }}'
 _xnat_role_reconciler_keycloak_client_secret: '{{ keycloak_xnat_role_reconciler_svc_client_secret | default("") | string | trim }}'
 
+# The Helm release and the chart's Deployment, in XNAT's namespace (the chart
+# names its objects after itself, whatever the release is called).
+_xnat_role_reconciler_name: xnat-role-reconciler
+
 _xnat_role_reconciler_login_path: '/xapi/users/{{ xnat_role_reconciler_xnat_username | urlencode }}'
 
 # The JSON body of the first response in _xnat_api_responses: its stdout after

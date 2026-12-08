@@ -29,6 +29,7 @@
       - _container.image == _v.xnat_role_reconciler_image_repository ~ ':' ~ _v.xnat_role_reconciler_image_tag
       - _container.resources == case.resources
       - _secrets == [_v.xnat_role_reconciler_keycloak_secret_name, _v.xnat_role_reconciler_xnat_secret_name] | sort
+      - _deployment.metadata.name == (lookup('file', _roles ~ '/xnat_role_reconciler/vars/main.yaml') | from_yaml)._xnat_role_reconciler_name
   vars:
     _v:
       xnat_helm_release_name: '{{ case.vars.xnat_helm_release_name | default(xnat_helm_release_name) }}'

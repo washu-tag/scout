@@ -2,7 +2,8 @@
 
 Like the real module without apply, state present creates an object or merges
 the definition into it, state patched merges into an existing object and does
-nothing to a missing one, and a null value in a merge deletes the key.
+nothing to a missing one, and a null value in a merge deletes the key. In check
+mode it reports the change and keeps the stored object.
 """
 
 import copy
@@ -30,7 +31,8 @@ def main():
             "kind": {},
             "name": {},
             "namespace": {},
-        }
+        },
+        supports_check_mode=True,
     )
     p = module.params
     definition = p["definition"] or {}
@@ -42,15 +44,16 @@ def main():
     state = fake_cluster.load()
     objects = state.setdefault("objects", {})
     before = copy.deepcopy(objects.get(key))
-    if p["state"] == "absent":
-        objects.pop(key, None)
-        after = None
-    elif before is None and p["state"] == "patched":
+    if p["state"] == "absent" or (before is None and p["state"] == "patched"):
         after = None
     else:
         after = copy.deepcopy(before) if before is not None else {}
         merge(after, definition)
-        objects[key] = after
+    if not module.check_mode:
+        if after is None:
+            objects.pop(key, None)
+        else:
+            objects[key] = after
     fake_cluster.record(state, f"k8s {p['state']} {kind}/{name}")
     module.exit_json(changed=before != after, result=after or {})
 
