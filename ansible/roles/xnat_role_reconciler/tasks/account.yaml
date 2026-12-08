@@ -11,6 +11,15 @@
         path: /xapi/users
         label: list logins
 
+# XNAT answers an empty list when its query fails; the list always holds admin.
+- name: Stop when XNAT's login list is empty
+  ansible.builtin.assert:
+    that: _xnat_role_reconciler_response_body | length > 0
+    fail_msg: >-
+      XNAT answered its list of logins with an empty list, which XNAT does when
+      its query fails. No change was made to XNAT; run make install-xnat again.
+    quiet: true
+
 - name: Note whether the reconciler's XNAT account exists
   ansible.builtin.set_fact:
     _xnat_role_reconciler_account_exists: >-

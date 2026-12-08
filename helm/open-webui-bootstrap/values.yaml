@@ -86,9 +86,10 @@ toolFunctions: []
 
 # Scout custom models, raw inventory shape: name, base, num_ctx, num_keep,
 # num_predict, preload (default true), ui: {id?, name, description?, ...}.
-# Without `ui:`, an entry is left as a plain Ollama tag. The chart emits one
-# Scout Explorer entry per ui block and a hide-base override per raw Ollama
-# tag (unless scoutDefaults.hideBaseModels is false or base == id).
+# Without `ui:`, an entry is a plain Ollama tag. The chart emits one Scout
+# Explorer entry per ui block and a plain override with file_context: false
+# for each other tag; raw base tags are inactive unless
+# scoutDefaults.hideBaseModels is false.
 scoutModels: []
 
 # Defaults applied to every Scout Explorer model. Per-entry `ui:` overrides
@@ -99,7 +100,11 @@ scoutDefaults:
   profileImageFile: scout-avatar-256.png.b64
   toolIds: []
   suggestionPrompts: []
-  capabilities: {}
+  # file_context must stay false: bootstrap.py forces
+  # rag.bypass_embedding_and_retrieval on, which would otherwise paste each
+  # attachment's full text into the prompt.
+  capabilities:
+    file_context: false
   builtinTools: {}
   functionCalling: native
   reasoningEffort: high
@@ -120,8 +125,8 @@ connectionSecretName: open-webui-connection-secrets
 # OpenAI-compatible connections. When non-empty, bootstrap replaces OWUI's
 # OpenAI connection list with these. Models with `ui:` become Scout Explorer
 # models (same ui fields as scoutModels) and `params` become OWUI custom
-# params; models without `ui:` are hidden unless scoutDefaults.hideBaseModels
-# is false.
+# params; models without `ui:` get file_context: false and are hidden unless
+# scoutDefaults.hideBaseModels is false.
 #
 # - url: https://llm.example.org/v1
 #   apiType: responses            # or chat_completions (default)

@@ -142,7 +142,7 @@ kubectl logs -n scout-analytics -l app.kubernetes.io/name=open-webui-bootstrap -
 
 ### What gets configured automatically
 
-**Scout Explorer models** — per `scout_models` entry with a `ui:` block: display name, description, system prompt (from `scout-knowledge/`, ADR 0047), Scout report-viewer tool reference (`scout_report_viewer_tool`), suggestion prompts, profile image, capability flags (`web_search` / `code_interpreter` / `terminal` / `image_generation` / `citations` disabled), and advanced params (`function_calling: native`, `reasoning_effort: high`, `keep_alive` derived from `preload`). The raw Ollama tag (e.g. `gemma4:31b`) is hidden from the picker.
+**Scout Explorer models** — per `scout_models` entry with a `ui:` block: display name, description, system prompt (from `scout-knowledge/`, ADR 0047), Scout report-viewer tool reference (`scout_report_viewer_tool`), suggestion prompts, profile image, capability flags (`vision` / `web_search` / `code_interpreter` / `terminal` / `image_generation` / `file_context` / `citations` disabled), and advanced params (`function_calling: native`, `reasoning_effort: high`, `keep_alive` derived from `preload`). The raw Ollama tag (e.g. `gemma4:31b`) is hidden from the picker.
 
 **Filter Functions** — installed, configured with valves, and toggled global on every deploy:
 - **Link Sanitizer** ([ADR 0010](../../../docs/internal/adr/0010-open-webui-link-exfiltration-filter.md))
@@ -150,7 +150,7 @@ kubectl logs -n scout-analytics -l app.kubernetes.io/name=open-webui-bootstrap -
 **Event Functions** — installed and enabled on every deploy:
 - **Scout UI Defaults** — pins per-user OWUI interface settings on account creation and as a deploy-time backfill. **Required**, no opt-out: the report-viewer iframe-sandbox flags ([ADR 0029](../../../docs/internal/adr/0029-report-viewer.md)), which the viewer breaks without. **Optional**, opt out per cluster: `showChangelog` (`open_webui_show_release_notes`) and `showUpdateToast` (`open_webui_enable_version_update_check`).
 
-**PersistentConfig** — re-POSTed on every deploy: `tool_server_connections`, `DEFAULT_MODELS` (from `open_webui_default_model_id`), `TASK_MODEL` (from `open_webui_task_model_id`), `TASK_MODEL_EXTERNAL` (from `open_webui_task_model_external_id`, when set), `ENABLE_TAGS_GENERATION` and `ENABLE_FOLLOW_UP_GENERATION` (off by default), `JWT_EXPIRES_IN` (capped to `keycloak_token_lifespan`).
+**PersistentConfig** — re-POSTed on every deploy: `tool_server_connections`, `DEFAULT_MODELS` (from `open_webui_default_model_id`), `TASK_MODEL` (from `open_webui_task_model_id`), `TASK_MODEL_EXTERNAL` (from `open_webui_task_model_external_id`, when set), `ENABLE_TAGS_GENERATION` and `ENABLE_FOLLOW_UP_GENERATION` (off by default), `JWT_EXPIRES_IN` (capped to `keycloak_token_lifespan`). Chat sharing off (`user.permissions.chat.share`, issue #506) is also re-asserted as a fixed policy. `rag.bypass_embedding_and_retrieval` is turned on later, after the models (see [File attachments and RAG](#file-attachments-and-rag)).
 
 **Other** — Arena Model evaluation off (`ENABLE_EVALUATION_ARENA_MODELS=false`); native context compaction on (`ENABLE_CONTEXT_COMPACTION`, replacing the former context_summarization filter); OWUI's own release notes off (`open_webui_show_release_notes`, `open_webui_enable_version_update_check`); admins follow item sharing like other users (`open_webui_bypass_admin_access_control: false`), so an admin's chat can't edit Scout's site-wide skills inadvertently.
 
@@ -185,7 +185,20 @@ The system prompt and skills come from `scout_knowledge_dir` (default `scout-kno
 
 ### PersistentConfig — note for the curious
 
-OWUI stores tool servers, default/task model IDs, etc. in its Postgres `config` table as PersistentConfig — env-var changes after first launch are silent no-ops. The bootstrap Job side-steps this by re-POSTing the declarative fields via REST on every deploy. `RAG_TEMPLATE` is intentionally not pushed (Scout Explorer's `function_calling: native` bypasses OWUI's RAG auto-injection — schema docs are inlined into the system prompt instead).
+OWUI stores tool servers, default/task model IDs, etc. in its Postgres `config` table as PersistentConfig — env-var changes after first launch are silent no-ops. The bootstrap Job side-steps this by re-POSTing the declarative fields via REST on every deploy. `RAG_TEMPLATE` is intentionally not pushed, because Scout Explorer models inject no RAG context and schema docs are inlined into the system prompt instead.
+
+### File attachments and RAG
+
+Native function calling skips OWUI's knowledge injection but **not** its attachment handling: the files handler runs whenever a model's `file_context` capability is on. Scout Explorer models therefore set `file_context: false`: the model passes an uploaded file's id (for example an ID list for a cohort search) to the report-viewer tool, which reads the file itself, so its text never enters the prompt. The bootstrap Job also turns on `rag.bypass_embedding_and_retrieval`, so an upload is stored as extracted text and never embedded.
+
+The two settings only work together. Bypass alone would put each attachment's full text into the prompt, and `file_context: false` alone still makes a failing embedding call on every upload. A per-model `ui.capabilities` override changes only the keys it lists, so `file_context: false` still applies unless the override sets it.
+
+Bypass applies to every model on the instance, so the Job turns `file_context` off on all of them, and turns bypass on only once that has succeeded:
+
+- **Models the chart knows of** but doesn't configure (the base tags of Scout Explorer models, `scout_models` entries without `ui:`, connection models without `ui:`) get a row with `file_context: false`. A new row has no access grants, so users still don't see the model in the picker. If the row already exists, the Job changes only `file_context` and whether the model is hidden, and keeps any other edits and its access settings.
+- **Every other stored model**, including workspace models users create, is swept on each deploy: the Job turns `file_context` off wherever it's on, overriding whoever set it. A model created after the deploy stays as its creator set it until the next one.
+
+Models with no stored row at all, such as an Ollama model pulled outside `scout_models`, use OWUI's default (`file_context` on), so an attachment's full text goes into their prompt. Untick **File Context** on them in the admin UI; that creates a row, which later sweeps keep off.
 
 The Job likewise re-asserts `chat.share=false` in the default user permissions on every deploy, keeping per-chat sharing disabled platform-wide (issue #506 — a shared chat's report-viewer iframe re-runs its saved search under the recipient's identity, but searches are owner-scoped). Unlike the fields above this is a fixed safety policy, not an inventory knob. It only gates non-admins: OWUI exempts admins from the `chat.share` check, so an admin can still create a share link.
 

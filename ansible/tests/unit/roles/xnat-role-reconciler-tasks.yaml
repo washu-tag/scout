@@ -52,6 +52,11 @@
           calls: [logins, auth]
           changed: failed
           message: is linked to an SSO identity
+        - name: an empty login list from a failed query
+          answers: { logins: "200\n[]" }
+          calls: [logins]
+          changed: failed
+          message: answered its list of logins with an empty list
       loop_control:
         loop_var: case
         label: '{{ case.name }}'
@@ -79,6 +84,38 @@
       environment:
         ANSIBLE_COLLECTIONS_PATH: tests/unit/collections
       changed_when: false
+
+    - name: Set up the stand-ins for a first install
+      ansible.builtin.include_tasks: fake-cluster.yaml
+      vars:
+        _cluster: {}
+
+    - name: Note the account verdict (first install, account created)
+      ansible.builtin.set_fact:
+        _xnat_role_reconciler_account_changed: true
+
+    - name: Deploy for the first time
+      environment:
+        FAKE_K8S: '{{ _fake_k8s.path }}'
+      block:
+        - name: Run deploy.yaml (first install)
+          ansible.builtin.include_role:
+            name: '{{ _roles }}/xnat_role_reconciler'
+            tasks_from: deploy
+
+    - name: Require no restart of the Deployment that Helm just installed
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _xnat_role_reconciler_restart | bool
+          - _state.calls == ['k8s present Secret/xnat-role-reconciler-keycloak',
+            'k8s present Secret/xnat-role-reconciler-xnat',
+            'k8s_info Deployment/xnat-role-reconciler',
+            'helm present xnat-role-reconciler',
+            'k8s patched Secret/xnat-role-reconciler-xnat']
+          - _marker not in _state.objects['Secret/xnat/xnat-role-reconciler-xnat'].metadata.annotations | default({})
+      vars:
+        _state: "{{ lookup('file', _fake_k8s.path) | from_json }}"
 
     - name: Set up the stand-ins with a Helm step that fails
       ansible.builtin.include_tasks: fake-cluster.yaml
@@ -110,6 +147,7 @@
           - _state.objects['Secret/xnat/xnat-role-reconciler-xnat'].metadata.annotations[_marker] == 'true'
           - _state.calls == ['k8s present Secret/xnat-role-reconciler-keycloak',
             'k8s present Secret/xnat-role-reconciler-xnat',
+            'k8s_info Deployment/xnat-role-reconciler',
             'helm present xnat-role-reconciler']
       vars:
         _state: "{{ lookup('file', _fake_k8s.path) | from_json }}"
@@ -142,6 +180,7 @@
         that:
           - _state.calls == ['k8s present Secret/xnat-role-reconciler-keycloak',
             'k8s present Secret/xnat-role-reconciler-xnat',
+            'k8s_info Deployment/xnat-role-reconciler',
             'helm present xnat-role-reconciler',
             'k8s patched Deployment/xnat-role-reconciler',
             'k8s patched Secret/xnat-role-reconciler-xnat']
@@ -180,6 +219,7 @@
           - (lookup('file', _fake_k8s.path) | from_json).calls ==
             ['k8s present Secret/xnat-role-reconciler-keycloak',
             'k8s present Secret/xnat-role-reconciler-xnat',
+            'k8s_info Deployment/xnat-role-reconciler',
             'helm present xnat-role-reconciler']
 
     - name: Remove the reconciler with enable_xnat false
@@ -193,9 +233,21 @@
           calls: [buildInfo, logins, enabled]
           disabled: true
         - name: no reconciler account in XNAT
-          answers: { logins: "200\n[\"admin\"]" }
+          answers:
+            {
+              logins: "200\n[\"admin\"]",
+              enabled: "404\nThere was an error in the request : Invalid username and/or password",
+            }
           calls: [buildInfo, logins, enabled]
           disabled: true
+        - name: an enabled account and an empty login list from a failed query
+          answers: { logins: "200\n[]" }
+          calls: [buildInfo, logins, enabled, disable]
+          disabled: true
+        - name: an empty login list and an unreadable enabled flag
+          answers: { logins: "200\n[]", enabled: "500\nerror" }
+          calls: [buildInfo, logins, enabled]
+          disabled: false
         - name: XNAT refuses admin
           answers: { logins: "401\n", enabled: "401\n" }
           calls: [buildInfo, logins, enabled]
