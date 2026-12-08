@@ -1,0 +1,270 @@
+---
+name: xnat-notebook-to-container
+description: Convert a Jupyter notebook, in this Jupyter server or from XNAT's JupyterHub, into an XNAT Container Service docker image and command.json. Interviews the builder about launch context, inputs, and outputs; rebuilds the notebook's environment from its Jupyter image or custom kernel; keeps XNAT REST use to one HTTP session per container. Use when someone wants to run a notebook as a container, batch a notebook over XNAT scans, sessions, subjects, or projects, or write a command.json for notebook code (for example TRIDENT whole-slide pipelines).
+---
+
+# XNAT notebook to Container Service
+
+The result is a build directory the builder owns:
+
+```
+<build-dir>/
+  README.md          the contract: inputs, outputs, environment, decisions
+  Dockerfile
+  command.json       one command, one or more wrappers
+  build.sh           builds the image with command.json as its org.nrg.commands label
+  requirements.txt   pinned from the builder's environment
+  app/               copied to /app in the image
+    notebook.ipynb   notebook mode, run with papermill    } one of
+    run.py           script mode                          }
+    xnat_xml.py      only if results become an assessor or a scan
+    xnat_client.py   only if the container calls the XNAT REST API
+    fetch_weights.py only if model weights are baked in
+```
+
+Paths to `scripts/`, `templates/`, and `references/` are relative to this skill's
+directory. The scripts need only the Python standard library: run them with
+`uv run <skill-dir>/scripts/<name>.py`, or `python3` where uv is missing.
+
+## Safety rules
+
+- Notebook outputs and attachments can hold patient data. Never read the `.ipynb` file
+  directly (no `cat`, `Read`, or `jq` on it). Read it only through
+  `scripts/notebook_digest.py`, which drops outputs and attachments but prints code and
+  markdown as written. Add `--code-only` when the XNAT holds real patient data: markdown
+  notes can hold case lists.
+- Never list, open, or copy files under `/data`, `/workspace`, or an XNAT archive, except
+  the notebook (through the digest) and `env-report.json`. Never print the values of
+  environment variables. Names are fine; values of `XNAT_PASS`,
+  `HF_TOKEN`, and similar are not.
+- Hardcoded subject or session labels in the code can be identifiers. Turn them into
+  inputs; don't copy them into `README.md`, defaults, or examples.
+- Test runs use synthetic or public sample files and a development XNAT only. If the
+  target XNAT holds real patient data, or you can't tell, give the builder the commands
+  to run and ask for scrubbed output.
+- Ask before pushing an image, or installing or enabling a command on any XNAT. Never
+  create data types or custom forms; a site admin does that.
+
+## Workflow
+
+### 1. Collect
+
+If the notebook is in this Jupyter server, collect everything yourself: use the notebook
+where it is, through the digest; write the environment report from the notebook's
+folder, in a fresh kernel of its kernelspec (named in the digest); and for item 3 below,
+check each editable install's clone. The safety rules still apply.
+
+```bash
+cd <notebook-folder> && jupyter run --kernel <kernelspec> <skill-dir>/scripts/capture_env.py
+```
+
+Delete `env-report.json` from that folder when you're done with it.
+
+Otherwise, for example for a notebook in XNAT's JupyterHub, ask the builder for:
+
+1. The notebook, downloaded from JupyterLab (right-click > Download).
+2. An environment report, which must come from the notebook's own kernel in their
+   Jupyter server. You can't reach that kernel from here, so copy
+   `scripts/capture_env.py` into the working directory and give the builder these steps:
+   1. In JupyterLab's file browser, open the folder that holds the notebook and drag
+      `capture_env.py` into it (or use the Upload button).
+   2. Open the notebook, add a cell at the end, and run `%run capture_env.py`.
+   3. Right-click the new `env-report.json` > Download, and send it.
+   4. Delete the cell, `capture_env.py`, and `env-report.json` from Jupyter.
+
+   If uploads are blocked, they can paste the script's contents into a cell instead.
+   The report holds package versions, the image name, and environment variable names,
+   never values. If its `kernel_name` differs from the notebook's kernelspec (in the
+   digest), it came from another kernel: ask for a rerun.
+3. For each editable install that is `dirty` or has empty `on_remote_branches`: the
+   source, as a commit pushed to a fork or branch, or `git diff` output from the clone.
+
+### 2. Analyze
+
+```bash
+uv run <skill-dir>/scripts/notebook_digest.py notebook.ipynb > digest.md
+```
+
+Read `digest.md` and `env-report.json`. Work out, with cell references:
+
+- Inputs: files it reads (Jupyter mount paths under `/data/projects/...`, REST downloads),
+  tunable constants, and XNAT identifiers.
+- Outputs: files it writes, REST uploads, figures worth keeping.
+- Environment: kernel, base image, `%pip` lines, editable installs, GPU use, model
+  downloads, and gated models.
+- Session hazards: every finding in the digest's auth section.
+  See `references/xnat-sessions.md`.
+- Interactive-only cells: widgets, `input()`, plots shown but not saved.
+- Dead code: cells or helpers whose results nothing uses. Leave them out of the
+  container, and say so in the contract.
+
+If the notebook imports `trident`, read `references/trident.md` now: it adds interview
+questions and facts about gated models.
+
+### 3. Interview the builder
+
+Ask every question the analysis didn't settle, and no others. For each, put your
+proposed answer first, with the reason from the analysis. Go in the order below, since
+early answers change later questions (the unit of work decides the inputs, the backend
+decides the GPU fields); requests left over from step 1 come first. Use a structured
+question tool if you have one, over several calls if it caps how many fit in one;
+otherwise ask numbered questions in plain text and wait for answers. Don't generate
+files while an answer that changes `command.json` is open, unless the builder tells you
+to go ahead; then take the smallest option and list it in the contract as a decision
+they still owe.
+
+1. **Unit of work.** One container processes one scan, session, subject, or project? Where
+   do the input files live (resource label, on which object type, and which scans, by
+   type or other matcher)? If the layout is uncertain, the builder can launch NRG's
+   debug command with `ls -laR /input` on one item (see `references/command-json.md`). Will they bulk-launch it? GPU models with a slow load favor
+   a session or project per container over a scan per container.
+2. **Inputs.** Show a table of proposed launch-time inputs (name, type, default, choices)
+   and the values you plan to fix in the image. XNAT IDs and labels come from derived
+   inputs, never from the user typing them.
+3. **Outputs and failures.** What goes back to XNAT, and as what: files as a resource
+   (on which object, with what label), values as an assessor, or a derived scan? See
+   `references/assessor-and-scan-xml.md`. An assessor needs its data type on the site
+   first: does one exist, or will a site admin create a dynamic data type (XNAT 1.10+)
+   with a custom form for the values? Should a rerun update the assessor or add one?
+   What is dropped? On a rerun, Container
+   Service reuses the resource with the same label: files at the same path are
+   replaced, other old files stay. Is that acceptable, or do outputs need a
+   run-specific subfolder? Container Service uploads
+   outputs only when the container succeeds, so a non-zero exit discards every item's
+   results. Should one bad item fail the container, or be skipped, logged, and listed in
+   a failures file while the container exits 0?
+4. **Mode.** Notebook mode runs the notebook with papermill and saves the executed copy
+   as a report; the notebook stays the source of truth. Script mode extracts `run.py`.
+   Recommend notebook mode if the builder will keep editing the notebook. Recommend script
+   mode if it is stable, or if much of it is exploration, plotting, or dead code that the
+   container shouldn't run.
+5. **Environment.** Build from the same Jupyter image (recommended: exact match), or a
+   slimmer runtime image? A custom kernel (conda or venv in `/workspace`) is rebuilt from
+   the report. Local changes to an editable install are vendored at a pinned commit.
+   See `references/jupyter-to-container.md`.
+6. **Compute.** GPU required? Which Container Service backend: standalone Docker, Swarm,
+   or Kubernetes (it decides the GPU fields and the install step)? Memory reserve and
+   limit? PyTorch data loaders with workers need `shm-size` above the 64 MB default; on
+   Kubernetes `/dev/shm` is memory-backed and counts toward the memory limit.
+7. **Models and network.** Do compute nodes reach the internet? Which models are gated
+   (need `HF_TOKEN`)? Bake weights in at build time (recommended) or download at run time
+   with a Container Service secret?
+8. **REST.** Does the container need the XNAT REST API at all? Inputs come from mounts;
+   files, assessors, and derived scans go out through output handlers. If it still
+   does, which calls?
+9. **Naming.** Image repository and tag, command name and label, and registry. Use a
+   new tag for every build: nodes cache images by tag, so a rebuilt tag can keep
+   running the old image. Record the git commit each tag was built from. A private
+   registry is required if gated model weights are baked in. Container Service passes no
+   pull credentials: on Kubernetes the nodes or the namespace's default service account
+   must be able to pull from it; on Docker and Swarm, the server's configured hub.
+
+### 4. Write the contract
+
+Fill `README.md` from `templates/README.md`: the interface tables, environment, and
+decisions with their reasons. Show it to the builder and get a yes before generating
+anything else. On a later iteration (a new notebook version), read the existing
+`README.md` first and ask only about what changed.
+
+### 5. Generate
+
+Start from `templates/` and `references/command-json.md`. Rules:
+
+- **Mounts.** Input mounts are read-only at `/input` (or `/input/<name>` for several);
+  output mounts are at `/output` (or `/output/<name>`). Mounted resource directories also
+  hold XNAT's `*_catalog.xml`, so select input files by extension, not `*`.
+- **Inputs as environment variables.** Every command input reaches the code through
+  `environment-variables` (`"PATCH_ENCODER": "#patch_encoder#"`) and the command line
+  stays fixed. Container Service substitutes values into the command line unquoted, so
+  a label with a space or a quote breaks it. An optional input that resolves to nothing
+  arrives as its literal replacement key (`#prior_id#`), so the code treats `#...#` as
+  unset. Defaults: in notebook mode, the value the
+  builder used in Jupyter, so the notebook still runs there (with subject or session
+  labels replaced by a neutral value); in script mode, the container paths and launch
+  defaults.
+- **Entry point.** Set `"override-entrypoint": true` (Container Service then runs
+  `/bin/sh -c "<command-line>"` on every backend) and `ENTRYPOINT []` in the Dockerfile so
+  a local `docker run` behaves the same.
+- **Notebook mode.** The first code cell reads every setting from the environment. The
+  command line is
+  `mkdir -p /output/report && papermill /app/notebook.ipynb /output/report/<name>.ipynb --log-output -k python3 --cwd /tmp`
+  (papermill doesn't create the output folder). Pass `-k` with a kernel that exists in
+  the image; a custom kernel name from Jupyter usually doesn't. Add `papermill` to the
+  requirements.
+- **Script mode.** `run.py` from the template: settings from the environment, and the
+  contract's failure policy. The template skips a failed item and lists it in
+  `failures.txt`, and exits non-zero only when every item failed. Remove the `try` if the
+  builder chose to fail on any error. Drop display-only cells; save figures worth keeping
+  to the output mount.
+- **Auth.** Follow `references/xnat-sessions.md`: no REST if mounts and output handlers
+  (resources, assessors, scans) are enough; otherwise one session per container
+  through `templates/xnat_client.py`, opened in a `with` block when first needed. Never put `XNAT_USER`, `XNAT_PASS`, or
+  any token on the command line, in `command.json`, or in the image.
+- **Assessors and scans.** Write their XML with `templates/xnat_xml.py` and follow
+  `references/assessor-and-scan-xml.md`: `ID=""` so XNAT assigns the assessor ID (or
+  the existing assessor's ID from an optional derived input, to update it on a rerun),
+  values in the type's custom form fields, a derived-scan ID that can't collide with
+  acquired scans, and session and project from derived inputs only.
+- **Users and caches.** The container may run as an arbitrary UID (the server's container
+  user setting, or Kubernetes `runAsUser`). The Dockerfile template sets `WORKDIR`,
+  `HOME`, and caches to `/tmp`. Bake model weights into a world-readable path and set
+  `HF_HUB_OFFLINE=1` (TRIDENT also needs `local_ckpts.json` entries; see
+  `references/trident.md`).
+- **Pins.** Follow "Requirements" in `references/jupyter-to-container.md`: list only what
+  the base image lacks, pin to the report's versions, resolve the set before building, and
+  install editable or git packages from git at a commit, never by name.
+- **GPU.** Use the fields for the builder's backend (see `references/command-json.md`).
+
+For TRIDENT, bake weights with `templates/trident_fetch_weights.py` as
+`references/trident.md` describes.
+
+### 6. Check, build, and test locally
+
+```bash
+uv run <skill-dir>/scripts/check_command.py command.json     # fix every ERROR
+./build.sh <repo/name:tag> [--secret id=hf_token,env=HF_TOKEN]  # builds, checks the label
+uv run <skill-dir>/scripts/check_command.py command.json --docker <repo/name:tag> \
+    --mount <input-mount>=./sample --mount <output-mount>=./out \
+    --set <input>=<value> ...                                 # prints a docker run line
+```
+
+`check_command.py` needs no Docker. If there is no Docker here (Scout notebook servers
+have none), run its two lines and give the builder the `build.sh` and `docker run` steps
+to run on a machine with Docker.
+
+Run the printed `docker run` line on synthetic or public sample data. It runs as your own
+UID to catch writes an arbitrary UID can't make. It includes `--gpus all` when the
+command requests a GPU; on a host without one, test on a GPU host or with the code's CPU
+path. Confirm the outputs land where the output handlers expect them, and that a
+run with `XNAT_HOST` unset never touches XNAT when the contract says no REST.
+
+If the container uses REST, test against a development XNAT with a fresh alias token
+(`GET /data/services/tokens/issue`) and count the user's HTTP sessions before, during,
+and after the run with `GET /xapi/users/active` (admin). The count may rise by one during
+the run and must drop back after it. Steps are in `references/xnat-sessions.md`.
+
+### 7. Install and launch once
+
+With the builder's go-ahead, and on a development XNAT first:
+
+1. Push the image. On standalone Docker or Swarm, install it with
+   `POST /xapi/docker/pull?image=<repo/name:tag>` (pulls, reads the label, and saves the
+   command) or Administer > Plugin Settings > Container Service > Images & Commands. On
+   Kubernetes the server has no Docker daemon to pull with: add the command with
+   `POST /xapi/commands` and `command.json` as the body; the cluster pulls the image at
+   launch.
+2. Enable the wrapper for the site
+   (`PUT /xapi/commands/{id}/wrappers/{name}/enabled`) and the project
+   (`PUT /xapi/projects/{project}/commands/{id}/wrappers/{name}/enabled`).
+3. Preview resolution without launching:
+   `GET /xapi/projects/{project}/wrappers/{wrapperId}/launch?<external-input>=<uri>`.
+4. Launch on one item, read the container's stdout and stderr in the UI, and check the
+   output resource. Then bulk-launch.
+
+On an XNAT with real patient data, give the builder these steps instead of running them.
+
+## Report back
+
+Tell the builder what was generated, what was tested and how, what wasn't tested, and
+every decision they still owe (for example the registry, how the server gets
+`HF_TOKEN`, or a data type and custom form a site admin must create).

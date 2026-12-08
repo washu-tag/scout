@@ -1,0 +1,51 @@
+# syntax=docker/dockerfile:1
+# Built by build.sh, which adds command.json as the org.nrg.commands label.
+# Base: the builder's Jupyter image, pinned by digest. For a base that isn't a
+# Jupyter docker-stacks image, replace ${NB_UID}/${NB_GID} with a fixed non-root UID/GID.
+FROM quay.io/jupyter/pytorch-notebook:cuda12-hub-4.0.2@sha256:REPLACE_WITH_DIGEST
+
+# System libraries the base lacks (libgl1 and libglib2.0-0 are for opencv-python), and the
+# weights directory: /opt belongs to root. Delete what isn't needed.
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /opt/models && chown ${NB_UID}:${NB_GID} /opt/models
+USER ${NB_UID}
+
+# Packages the code needs beyond the base, pinned (see references/jupyter-to-container.md).
+COPY --chown=${NB_UID}:${NB_GID} requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt
+
+# Model weights, if any. Copy the fetch script on its own so a code change doesn't
+# download the weights again. Tokens only through BuildKit secrets, never ARG or ENV.
+# chmod in the same RUN: a later chmod layer copies every weight file again.
+# For TRIDENT, start from templates/trident_fetch_weights.py.
+# ENV TORCH_HOME=/opt/models/torch HF_HOME=/opt/models/hf
+# COPY app/fetch_weights.py /app/fetch_weights.py
+# RUN --mount=type=secret,id=hf_token,uid=${NB_UID},required=true \
+#     HF_TOKEN="$(cat /run/secrets/hf_token)" python /app/fetch_weights.py /opt/models \
+#     && chmod -R a+rX /opt/models
+# RUN --network=none python /app/fetch_weights.py --verify
+# ENV HF_HUB_OFFLINE=1
+
+COPY app/ /app/
+
+# Code must be readable by whatever UID the server runs containers as.
+USER root
+RUN chmod -R a+rX /app
+USER ${NB_UID}
+
+# The container may run as a UID with no home directory: keep every write under /tmp.
+# docker-stacks images set WORKDIR /home/jovyan, which another UID can't enter.
+WORKDIR /tmp
+ENV HOME=/tmp \
+    XDG_CACHE_HOME=/tmp/.cache \
+    MPLCONFIGDIR=/tmp/matplotlib \
+    MPLBACKEND=Agg \
+    NUMBA_CACHE_DIR=/tmp/numba \
+    PYTHONUNBUFFERED=1
+
+# Container Service runs `/bin/sh -c "<command-line>"` (override-entrypoint: true).
+ENTRYPOINT []
+CMD []
