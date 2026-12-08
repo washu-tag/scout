@@ -16,6 +16,7 @@ ghcr.io/washu-tag/keycloak
 ghcr.io/washu-tag/report-viewer
 ghcr.io/washu-tag/xnat-explore-poc
 ghcr.io/washu-tag/keycloak-fragment-reconciler
+ghcr.io/washu-tag/xnat-role-reconciler
 
 # --- charts: repo = ghcr.io/washu-tag/charts/<name> ---
 # Map CONFIRMED: <name> is the Chart.yaml name == chart dir basename ==
@@ -38,6 +39,7 @@ ghcr.io/washu-tag/charts/hl7-listener
 ghcr.io/washu-tag/charts/hl7log-extractor
 ghcr.io/washu-tag/charts/keycloak-config-cli
 ghcr.io/washu-tag/charts/keycloak-fragment-reconciler
+ghcr.io/washu-tag/charts/xnat-role-reconciler
 ghcr.io/washu-tag/charts/launchpad
 ghcr.io/washu-tag/charts/open-webui-bootstrap
 ghcr.io/washu-tag/charts/orthanc

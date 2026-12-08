@@ -434,6 +434,8 @@ This section documents all files containing version strings. The Release Workflo
 | `report-viewer/VERSION` | entire file | `latest` |
 | `keycloak-fragment-reconciler/pyproject.toml` | `version` | `0.0.dev0` |
 | `keycloak-fragment-reconciler/VERSION` | entire file | `latest` |
+| `xnat-role-reconciler/pyproject.toml` | `version` | `0.0.dev0` |
+| `xnat-role-reconciler/VERSION` | entire file | `latest` |
 | `examples/xnat-explore-poc/pyproject.toml` | `version` | `0.0.dev0` |
 | `examples/xnat-explore-poc/VERSION` | entire file | `latest` |
 
@@ -467,6 +469,8 @@ This section documents all files containing version strings. The Release Workflo
 | `helm/report-viewer/values.yaml` | `image.tag` | `latest` |
 | `helm/keycloak-fragment-reconciler/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 | `helm/keycloak-fragment-reconciler/values.yaml` | `image.tag` | `latest` |
+| `helm/xnat-role-reconciler/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
+| `helm/xnat-role-reconciler/values.yaml` | `image.tag` | `''` (falls back to `appVersion`) |
 | `helm/extractor/hl7-transformer/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 | `helm/extractor/hl7log-extractor/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 | `helm/hl7-listener/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |

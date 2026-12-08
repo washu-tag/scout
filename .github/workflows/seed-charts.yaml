@@ -90,6 +90,7 @@ jobs:
           hl7log-extractor helm/extractor/hl7log-extractor
           keycloak-config-cli helm/keycloak-config-cli
           keycloak-fragment-reconciler helm/keycloak-fragment-reconciler
+          xnat-role-reconciler helm/xnat-role-reconciler
           launchpad helm/launchpad
           open-webui-bootstrap helm/open-webui-bootstrap
           orthanc helm/orthanc

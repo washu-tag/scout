@@ -1,0 +1,93 @@
+---
+nameOverride: ''
+fullnameOverride: ''
+
+image:
+  repository: ghcr.io/washu-tag/xnat-role-reconciler
+  tag: ''
+  pullPolicy: IfNotPresent
+
+# The pod calls no Kubernetes API, so the ServiceAccount carries no token and
+# no RBAC object exists.
+serviceAccount:
+  annotations: {}
+
+keycloak:
+  # In-cluster, so plain http. Not the browser-facing URL.
+  url: http://keycloak-service.scout-core:8080
+  realm: scout
+  clientId: xnat_role_reconciler_svc
+  # One key of one Secret, mounted read-only and re-read on every token
+  # request, so a rotation lands without a pod roll.
+  existingSecret: xnat-role-reconciler-keycloak
+  existingSecretKey: client-secret
+
+xnat:
+  # XNAT's Service in the same namespace (port 80 -> container 8080).
+  url: http://xnat
+  username: xnat-role-reconciler
+  existingSecret: xnat-role-reconciler-xnat
+  existingSecretKey: password
+
+# Required list of {keycloak_group, xnat_role, dry_run?, retire?}. Checked at
+# render time (templates/_mappings.tpl) and again by the reconciler at start.
+# A changed list changes the pod template, so the pod restarts with it.
+mappings:
+  - keycloak_group: /scout-admin
+    xnat_role: Administrator
+
+# Plan and log every change, apply none. A mapping applies changes only when
+# this and its own dry_run are both false. Set true before adding the
+# reconciler to an XNAT with XNAT site roles granted by hand.
+dryRun: false
+
+logLevel: INFO
+
+# Serves /healthz, /readyz and /metrics; also the port the scrape annotations
+# advertise.
+port: 8080
+
+# Merged over the prometheus.io scrape annotations the Deployment always sets.
+podAnnotations: {}
+
+# replicas is deliberately absent: one process owns the in-memory copy of XNAT,
+# so the Deployment is fixed at one replica with strategy Recreate.
+
+resources:
+  requests: { cpu: 10m, memory: 64Mi }
+  limits: { memory: 256Mi }
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  fsGroup: 65532
+  seccompProfile: { type: RuntimeDefault }
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: ['ALL'] }
+
+networkPolicy:
+  enabled: true
+  # Namespace whose pods may scrape /metrics.
+  prometheusNamespace: scout-monitoring
+  # Keycloak runs in another namespace; its pods are selected by label too, so
+  # nothing else in that namespace is reachable.
+  keycloakNamespace: scout-core
+  keycloakPodLabels:
+    app: keycloak
+  keycloakPort: 8080
+  # XNAT runs in the release namespace.
+  xnatPodLabels:
+    app.kubernetes.io/name: xnat
+    app.kubernetes.io/instance: xnat
+  xnatPort: 8080
+
+dashboard:
+  # A ConfigMap the Grafana dashboard sidecar loads into the folder "Scout".
+  enabled: true
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
