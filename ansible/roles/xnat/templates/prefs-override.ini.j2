@@ -12,11 +12,12 @@
 {% set prefs = ([{'siteConfig': site_config}, xnat_prefs]
                 + (xnat_plugins_all | map(attribute='prefs', default={}) | list))
                | combine(recursive=True) %}
-{# A list is written one item per line, joined by the INI line continuation " \". #}
+{# A list is written as a JSON array, as XNAT's own list preferences expect. For a
+   preference that holds one item per line, use a multi-line string (`|`). #}
 {% macro pref_value(v) -%}
 {%- if v is boolean -%}{{ v | string | lower }}
 {%- elif v is string -%}{{ v.splitlines() | join(' \\\n  ') }}
-{%- elif v is iterable and v is not mapping -%}{{ v | join(' \\\n  ') }}
+{%- elif v is iterable and v is not mapping -%}{{ v | to_json }}
 {%- else -%}{{ v }}
 {%- endif -%}
 {%- endmacro %}
