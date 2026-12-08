@@ -418,9 +418,9 @@ xnat_plugins_default:
           openid.keycloak.givenNameProperty: given_name
           openid.keycloak.familyNameProperty: family_name
           openid.keycloak.pkceEnabled: 'true'
-          # Our realm and its published signing keys. The bearer path checks access tokens
-          # against them (issuer, signature, expiry); plugin 2.0.0 and later check the
-          # browser path's ID token against them too.
+          # Our realm and its published signing keys. Both the bearer path's access tokens
+          # and the browser path's ID token are checked against them (issuer, signature,
+          # expiry).
           openid.keycloak.issuer: '{{ keycloak_realm_url }}'
           openid.keycloak.jwksUri: '{{ keycloak_oidc_certs_url }}'
           # Reject a token of the wrong type, such as an access token presented as an ID token.
@@ -452,9 +452,9 @@ xnat_plugins_default:
           # someone with no XNAT account is refused rather than silently provisioning
           # one; they sign in through the browser once first.
           openid.keycloak.bearer.forceUserCreate: 'false'
-          # Publish /.well-known/oauth-protected-resource (plugin 2.0.0 and later), which
-          # tells a desktop tool which realm and client to sign in with. Tools without an
-          # entry of their own use the default one.
+          # Publish /.well-known/oauth-protected-resource, which tells a desktop tool which
+          # realm and client to sign in with. Tools without an entry of their own use the
+          # default one.
           openid.discovery.enabled: 'true'
           openid.discovery.provider: keycloak
           openid.discovery.clients.default.clientId: xnat-tools
@@ -464,7 +464,7 @@ xnat_plugins_default:
           # session and ends the Keycloak one.
           openid.keycloak.logoutUri: '{{ oauth2_proxy_signout_url }}'
           # An expired XNAT session (idle timeout included) signs in again through Keycloak
-          # rather than signing out of Scout. Needs openid plugin 2.0.0 or later.
+          # rather than signing out of Scout.
           openid.keycloak.session.onInvalid: reauth
 
 # Combined list the xnat role's templates/tasks iterate. xnat_plugins is
