@@ -1,0 +1,58 @@
+# <Command label>
+
+Runs `<notebook file>` in XNAT Container Service. Generated with the
+xnat-notebook-to-container skill on <date>; edit this file when the contract changes.
+
+<One paragraph: what the container does to each unit of work.>
+
+## Launch
+
+| | |
+|---|---|
+| Wrapper context | `<xnat:imageSessionData>` |
+| One container per | <session> |
+| Input files | <resource `SVS` on the session, `*.svs`> |
+| Bulk launch | <yes/no> |
+
+## Inputs
+
+| Input | Type | Default | Choices | Env var | Set by |
+|---|---|---|---|---|---|
+| <patch_encoder> | string | <conch_v15> | <conch_v15, uni_v2> | `PATCH_ENCODER` | user |
+| <session_label> | string | | | `SESSION_LABEL` | derived from the session |
+
+## Outputs
+
+| Output | Path in container | Saved to XNAT as | On rerun |
+|---|---|---|---|
+| <features> | `/output/trident` | resource `<TRIDENT>` on the session | <same paths replaced; other old files stay> |
+
+On a failed item: <skip it, list it in `failures.txt`, exit 0 / fail the container (Container Service then uploads nothing)>.
+
+## Environment
+
+| | |
+|---|---|
+| Mode | <notebook (papermill) / script> |
+| Base image | `<image@sha256:...>` |
+| Extra packages | `requirements.txt` |
+| Source code from | <git URL at commit> |
+| GPU | <1, backend> |
+| Model weights | <baked at build / downloaded at run time> |
+| XNAT REST | <none / what and why> |
+
+## Decisions
+
+- <Decision, with its reason.>
+
+## Still owed by the builder
+
+- <Open item, and the default used until it's settled.>
+
+## Build, test, install
+
+```bash
+./build.sh <repo/name:tag>
+```
+
+<The local test command and the data it used. The install and enable steps.>
