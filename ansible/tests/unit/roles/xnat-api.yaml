@@ -56,6 +56,9 @@
         loop_var: case
         label: '{{ case.name }}'
 
+    - name: Configure a site-wide anonymization that XNAT refuses
+      ansible.builtin.include_tasks: xnat-site-anon-case.yaml
+
     - name: Set up the stand-ins for accepted requests
       ansible.builtin.include_tasks: fake-cluster.yaml
       vars:

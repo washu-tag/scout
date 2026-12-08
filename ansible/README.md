@@ -457,6 +457,8 @@ Harbor project, for the admission policy). See ADR 0041.
 ```yaml
 logins: "{{ {'name': app.name, 'chart': app.chart, 'registry': app.registry | default(none), 'registries': app.registries | default(none)} | pluggable_app_logins }}"
 chart_login: "{{ logins | pluggable_app_login_for(app.chart) }}"  # None when no login covers it
+```
+
 #### `xnat_api_responses`
 
 Removes the secrets from the registered results of the xnat role's
@@ -464,10 +466,11 @@ Removes the secrets from the registered results of the xnat role's
 results whose status the request does not accept, which is all the role's status
 check prints. Each registered result holds the request, whose body can carry a
 password, and a failed call's message, which can quote the command with the admin
-password. Each result the filter returns holds the request's method, path, label
-and accepted-status regex, and `stdout`: the HTTP status line, then the response
-body only for a request sent without a body or marked `show_response`. A failed call's message comes back
-with the admin password masked.
+password and the base64 request body. Each result the filter returns holds the
+request's method, path, label and accepted-status regex, and `stdout`: the HTTP
+status line, then the response body only for a request sent without a body or
+marked `show_response`. A failed call's message comes back with the admin password
+and the request body masked.
 
 ```yaml
 _xnat_api_responses: "{{ _xnat_api_calls | xnat_api_responses(xnat_admin_password) }}"
