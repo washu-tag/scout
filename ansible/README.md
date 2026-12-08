@@ -467,7 +467,10 @@ needed: the "enabled and verified" `PUT` when the account is not both, the passw
 `PUT` when the sign-in with the reconciler's credentials did not answer 200, and one
 role `PUT` per missing XNAT site role. A request whose need cannot be read from the
 answers is kept. `xnat_role_reconciler_account_state` reads `absent`, `disabled`,
-`enabled` or `unknown` from XNAT's login list and the account's enabled flag.
+`enabled` or `unknown` from the account's enabled flag and XNAT's login list: the
+enabled flag decides when XNAT answers it with a boolean, and the account is `absent`
+only when a non-empty login list lacks it (XNAT answers an empty list when its query
+fails).
 `xnat_role_reconciler_sso_linked` is true when the account's auth details hold any
 method other than XNAT's own password (`localdb`), and raises on an answer that is not
 a JSON list.

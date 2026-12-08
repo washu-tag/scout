@@ -26,6 +26,10 @@ REQUESTS = [
     {"label": "Administrator", "repairs": "role", "role": "Administrator"},
     {"label": "non_expiring", "repairs": "role", "role": "non_expiring"},
 ]
+# XNAT 1.9's answer to GET /xapi/users/{login}/enabled for an unknown login.
+UNKNOWN_LOGIN = (
+    "404\nThere was an error in the request : Invalid username and/or password"
+)
 HEALTHY = {
     "account_stdout": '200\n{"username": "r", "enabled": true, "verified": true}',
     "roles_stdout": '200\n["Administrator", "non_expiring", "CustomFormManager"]',
@@ -109,11 +113,15 @@ def test_an_unknown_repair_kind_raises():
 @pytest.mark.parametrize(
     ("logins", "enabled", "state"),
     [
-        pytest.param('200\n["admin"]', "200\ntrue", "absent", id="absent"),
+        pytest.param('200\n["admin"]', UNKNOWN_LOGIN, "absent", id="absent"),
         pytest.param('200\n["admin", "r"]', "200\nfalse", "disabled", id="disabled"),
         pytest.param('200\n["admin", "r"]', "200\ntrue", "enabled", id="enabled"),
         pytest.param("401\n", "401\n", "unknown", id="admin-refused"),
         pytest.param("401\n", "200\ntrue", "enabled", id="list-unread"),
+        pytest.param("200\n[]", "200\ntrue", "enabled", id="list-failed-enabled"),
+        pytest.param("200\n[]", "200\nfalse", "disabled", id="list-failed-disabled"),
+        pytest.param("200\n[]", UNKNOWN_LOGIN, "unknown", id="list-failed-no-account"),
+        pytest.param('200\n["admin"]', "200\ntrue", "enabled", id="enabled-decides"),
         pytest.param('200\n["r"]', "500\nerror", "unknown", id="enabled-unread"),
         pytest.param(
             '200\n["r"]', '200\n"true"', "unknown", id="enabled-not-a-boolean"

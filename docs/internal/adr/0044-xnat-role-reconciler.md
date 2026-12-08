@@ -327,8 +327,10 @@ sets them.
   XNAT account `xnat-role-reconciler` (password, enabled and verified state, the two XNAT
   site roles; because that account is an enabled, verified `Administrator`, XNAT's
   refusal to remove the last such `Administrator` never blocks a removal), writes the two
-  Secrets and the NetworkPolicies, and deploys the reconciler, restarting it when the
-  repair changed the XNAT account. The reconciler's Helm chart ships the Grafana
+  Secrets and the NetworkPolicies, and deploys the reconciler, restarting a reconciler
+  that was already running when the repair changed the XNAT account. An empty login
+  list from XNAT stops the deploy before any change, because XNAT answers its login list
+  with an empty list when the query fails. The reconciler's Helm chart ships the Grafana
   dashboard as a ConfigMap for Grafana's dashboard sidecar (ADR 0038).
 - `make install-monitor` renders the reconciler's Grafana alert rules while `enable_xnat`
   is true and deletes them when `enable_xnat` is false.

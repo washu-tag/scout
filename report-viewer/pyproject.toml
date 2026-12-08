@@ -17,8 +17,6 @@ classifiers = [
 requires-python = ">= 3.11"
 dependencies = [
     "fastapi<0.163",
-    # 1.46 changed get_logger(), which fastapi 0.162's telemetry still calls the old way.
-    "opentelemetry-api<1.46",
     "uvicorn[standard]",
     "httpx",
     "psycopg[binary,pool]",
