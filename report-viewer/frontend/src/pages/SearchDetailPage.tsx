@@ -39,7 +39,7 @@ import { ExplainSqlModal } from './searchDetail/ExplainSqlModal';
 import { ActionsToolbar } from './searchDetail/ActionsToolbar';
 import { ContractIcon, ExpandIcon } from './searchDetail/icons';
 import { fmtCell, fmtDate, fmtHeader } from './searchDetail/format';
-import { columnKind, type ColumnKind } from './searchDetail/columnKind';
+import { columnFilterSpec, columnKind, type ColumnKind } from './searchDetail/columnKind';
 import { toNumber, toTimestamp } from '../values';
 import { ColumnProfileRow } from './searchDetail/ColumnProfileRow';
 import { EvidenceCell } from './searchDetail/EvidenceCell';
@@ -108,7 +108,7 @@ const CONFIGURED_FIELDS = new Set(COLUMNS_CONFIG.map((c) => c.field));
 const INTERNAL_FIELDS = new Set(['primary_report_identifier', ...EVIDENCE_EXPORT]);
 const EXTRA_COLUMN_WIDTH = 110;
 // Pinned while the table scrolls sideways, when one leads the visible columns.
-const IDENTIFIER_FIELDS = new Set([
+const PINNABLE_FIELDS = new Set([
   'epic_mrn',
   'patient_mpi',
   'accession_number',
@@ -141,16 +141,26 @@ function columnLabel(col: Column<Row, unknown>): string {
 const FIT_MIN_WIDTH = 40;
 const FIT_MAX_WIDTH = 600;
 
-/** Width of `content`'s laid-out text plus `cell`'s horizontal padding. */
+const TOOLTIP_MAX_CHARS = 500;
+
+/** On hover, a cell its column cuts off shows its full text as a tooltip. */
+function titleIfTruncated(td: HTMLElement) {
+  const text = td.textContent ?? '';
+  if (td.scrollWidth <= td.clientWidth) td.title = '';
+  else td.title = text.length > TOOLTIP_MAX_CHARS ? `${text.slice(0, TOOLTIP_MAX_CHARS)}…` : text;
+}
+
+/** Natural width of `content` plus `cell`'s horizontal padding. Measured on a
+ *  hidden copy, since a full-width child would report the column's width. */
 function fittedWidth(content: HTMLElement, cell: HTMLElement): number {
-  const range = document.createRange();
-  range.selectNodeContents(content);
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:absolute;visibility:hidden;width:max-content;white-space:nowrap';
+  for (const node of Array.from(content.childNodes)) probe.appendChild(node.cloneNode(true));
+  cell.appendChild(probe);
+  const width = probe.getBoundingClientRect().width;
+  probe.remove();
   const style = getComputedStyle(cell);
-  return (
-    range.getBoundingClientRect().width +
-    parseFloat(style.paddingLeft) +
-    parseFloat(style.paddingRight)
-  );
+  return width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
 }
 
 type SortKey = (v: unknown) => number | undefined;
@@ -210,6 +220,16 @@ export default function SearchDetailPage() {
   const [colPickerMaxHeight, setColPickerMaxHeight] = useState<number>();
   const [colQuery, setColQuery] = useState('');
   const [scrolledX, setScrolledX] = useState(false);
+  const [scrollBoxWidth, setScrollBoxWidth] = useState<number>();
+  const scrollBoxObserver = useRef<ResizeObserver | null>(null);
+  const scrollBoxRef = useCallback((el: HTMLDivElement | null) => {
+    scrollBoxObserver.current?.disconnect();
+    if (!el) return;
+    const measure = () => setScrollBoxWidth(el.clientWidth);
+    measure();
+    scrollBoxObserver.current = new ResizeObserver(measure);
+    scrollBoxObserver.current.observe(el);
+  }, []);
   const colPickerRef = useRef<HTMLDivElement>(null);
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(INITIAL_VISIBILITY);
   const [iframeExpanded, setIframeExpanded] = useState(false);
@@ -367,6 +387,22 @@ export default function SearchDetailPage() {
     [],
   );
 
+  const extraFields = useMemo(
+    () => available.filter((f) => !CONFIGURED_FIELDS.has(f) && !INTERNAL_FIELDS.has(f)),
+    [available],
+  );
+  const extraFilterSpecs = useMemo(
+    () => extraFields.map((f) => columnFilterSpec(f, rowsQ.data?.rows ?? [])),
+    [extraFields, rowsQ.data],
+  );
+  // Extra columns belong to one search's SQL, so their filters don't carry to
+  // the next. Reset during render, so no frame filters by a stale column.
+  const [columnFiltersFor, setColumnFiltersFor] = useState(searchId);
+  if (columnFiltersFor !== searchId) {
+    setColumnFiltersFor(searchId);
+    if (appliedFilters.columns) setAppliedFilters((f) => ({ ...f, columns: undefined }));
+  }
+
   const columns = useMemo(() => {
     const rows = rowsQ.data?.rows ?? [];
     return [
@@ -393,24 +429,22 @@ export default function SearchDetailPage() {
           meta: { align: c.align, mono: c.mono },
         }),
       ),
-      ...available
-        .filter((f) => !CONFIGURED_FIELDS.has(f) && !INTERNAL_FIELDS.has(f))
-        .map((field) => {
-          const kind = columnKind(field, rows);
-          const key = SORT_KEYS[kind];
-          const format = kind === 'temporal' ? fmtDate : fmtCell;
-          return columnHelper.accessor((row: Row) => row[field] ?? undefined, {
-            id: field,
-            header: fmtHeader(field),
-            size: EXTRA_COLUMN_WIDTH,
-            cell: (info) => format(info.getValue()),
-            sortingFn: key ? sortBy(key) : 'auto',
-            sortUndefined: 'last',
-            meta: { align: kind === 'numeric' ? 'right' : undefined },
-          });
-        }),
+      ...extraFields.map((field) => {
+        const kind = columnKind(field, rows);
+        const key = SORT_KEYS[kind];
+        const format = kind === 'temporal' ? fmtDate : fmtCell;
+        return columnHelper.accessor((row: Row) => row[field] ?? undefined, {
+          id: field,
+          header: fmtHeader(field),
+          size: EXTRA_COLUMN_WIDTH,
+          cell: (info) => format(info.getValue()),
+          sortingFn: key ? sortBy(key) : 'auto',
+          sortUndefined: 'last',
+          meta: { align: kind === 'numeric' ? 'right' : undefined },
+        });
+      }),
     ];
-  }, [available, rowsQ.data]);
+  }, [available, extraFields, rowsQ.data]);
 
   // Filter the full in-memory cohort in fetch order (the order the search SQL
   // returned) so the initial view preserves the LLM's ORDER BY; TanStack then
@@ -442,7 +476,7 @@ export default function SearchDetailPage() {
 
   const firstVisible = table.getVisibleLeafColumns()[0];
   const pinnedId =
-    firstVisible && IDENTIFIER_FIELDS.has(firstVisible.id) ? firstVisible.id : undefined;
+    firstVisible && PINNABLE_FIELDS.has(firstVisible.id) ? firstVisible.id : undefined;
 
   const allColumns = table.getAllLeafColumns();
   const visibleCount = allColumns.filter((c) => c.getIsVisible()).length;
@@ -627,6 +661,7 @@ export default function SearchDetailPage() {
               so anchoring to it would scroll the panel away with the rows. */}
           <div style={{ position: 'relative', flex: '1 1 auto', minHeight: 0 }}>
             <div
+              ref={scrollBoxRef}
               onScroll={(e) => setScrolledX(e.currentTarget.scrollLeft > 0)}
               style={{
                 position: 'absolute',
@@ -643,8 +678,8 @@ export default function SearchDetailPage() {
                   borderCollapse: 'collapse',
                   fontSize: '0.85rem',
                   width: '100%',
-                  // Columns keep their sizes, the last takes any spare width,
-                  // and the box scrolls sideways when they don't fit.
+                  // Columns keep their sizes, a trailing filler takes any spare
+                  // width, and the box scrolls sideways when they don't fit.
                   minWidth: table.getTotalSize(),
                   // Fixed layout so column-resize widths actually render.
                   tableLayout: 'fixed',
@@ -653,11 +688,10 @@ export default function SearchDetailPage() {
                 <thead>
                   {table.getHeaderGroups().map((hg, hgIndex) => (
                     <tr key={hg.id} ref={hgIndex === 0 ? headerRowRef : undefined}>
-                      {hg.headers.map((header, i) => {
+                      {hg.headers.map((header) => {
                         const colMeta = header.column.columnDef.meta as
                           | { align?: 'right' | 'center' }
                           | undefined;
-                        const last = i === hg.headers.length - 1;
                         const sorted = header.column.getIsSorted();
                         const isResizing = header.column.getIsResizing();
                         const label = columnLabel(header.column);
@@ -683,7 +717,9 @@ export default function SearchDetailPage() {
                               whiteSpace: 'nowrap',
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
-                              width: last ? undefined : header.getSize(),
+                              width: header.getSize(),
+                              // So a column's size is its whole width, padding included.
+                              boxSizing: 'border-box',
                               cursor: 'pointer',
                               userSelect: 'none',
                               position: 'sticky',
@@ -723,6 +759,17 @@ export default function SearchDetailPage() {
                           </th>
                         );
                       })}
+                      <th
+                        aria-hidden
+                        style={{
+                          padding: 0,
+                          background: 'var(--rv-surface-2)',
+                          boxShadow: 'inset 0 -1px 0 var(--rv-border)',
+                          position: 'sticky',
+                          top: 0,
+                          zIndex: 1,
+                        }}
+                      />
                     </tr>
                   ))}
                   {!!rowsQ.data && (
@@ -770,6 +817,12 @@ export default function SearchDetailPage() {
                                 key={cell.id}
                                 data-col={cell.column.id}
                                 className={pinned ? 'scout-pinned' : undefined}
+                                // Matched on's chips carry their own tooltips.
+                                onMouseEnter={
+                                  cell.column.id === 'ev_source'
+                                    ? undefined
+                                    : (e) => titleIfTruncated(e.currentTarget)
+                                }
                                 style={{
                                   padding: '0.3rem 0.45rem',
                                   fontSize: '0.78rem',
@@ -796,6 +849,7 @@ export default function SearchDetailPage() {
                               </td>
                             );
                           })}
+                          <td aria-hidden />
                         </tr>
                       </React.Fragment>
                     );
@@ -803,12 +857,23 @@ export default function SearchDetailPage() {
                   {visibleCount > 0 && table.getRowModel().rows.length === 0 && !!rowsQ.data && (
                     <tr>
                       <td
-                        colSpan={table.getVisibleFlatColumns().length}
-                        style={{ padding: '1rem', textAlign: 'center', color: 'var(--rv-muted)' }}
+                        colSpan={table.getVisibleFlatColumns().length + 1}
+                        style={{ padding: 0, textAlign: 'center', color: 'var(--rv-muted)' }}
                       >
-                        {anyFilterActive(appliedFilters)
-                          ? 'No rows match your filters.'
-                          : 'No reports in this search.'}
+                        {/* Sized to the visible box, so it stays in view on a wide table. */}
+                        <div
+                          style={{
+                            position: 'sticky',
+                            left: 0,
+                            width: scrollBoxWidth,
+                            padding: '1rem',
+                            boxSizing: 'border-box',
+                          }}
+                        >
+                          {anyFilterActive(appliedFilters)
+                            ? 'No rows match your filters.'
+                            : 'No reports in this search.'}
+                        </div>
                       </td>
                     </tr>
                   )}
@@ -1196,6 +1261,7 @@ export default function SearchDetailPage() {
           initial={appliedFilters}
           availableColumns={available}
           modalityOptions={modalityOptions}
+          extraColumns={extraFilterSpecs}
           onApply={(next) => {
             setAppliedFilters(next);
             setFiltersModalOpen(false);

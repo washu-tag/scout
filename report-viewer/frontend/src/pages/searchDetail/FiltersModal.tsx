@@ -1,6 +1,13 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
-import { activeFilterCount, type FilterState } from '../../api/client';
+import { useCallback, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  activeFilterCount,
+  pruneColumnFilters,
+  type ColumnFilter,
+  type FilterState,
+} from '../../api/client';
 import { Modal } from '../../Modal';
+import type { ColumnFilterSpec } from './columnKind';
+import { fmtHeader } from './format';
 import { paginationBtn } from './styles';
 
 const SEX_OPTIONS = ['M', 'F', 'U'] as const;
@@ -9,6 +16,7 @@ export function FiltersModal(props: {
   initial: FilterState;
   availableColumns: string[];
   modalityOptions?: string[];
+  extraColumns?: ColumnFilterSpec[];
   onApply: (next: FilterState) => void;
   onRefineInChat: (next: FilterState) => void;
   onClose: () => void;
@@ -46,6 +54,17 @@ export function FiltersModal(props: {
     col: 'service_name' | 'epic_mrn' | 'patient_mpi' | 'accession_number' | 'sending_facility',
     value: string,
   ) => setStaged((s) => ({ ...s, [col]: value || undefined }));
+
+  const specs = new Map((props.extraColumns ?? []).map((s) => [s.field, s]));
+  const added = Object.keys(staged.columns ?? {}).filter((f) => specs.has(f));
+  const addable = (props.extraColumns ?? []).filter((s) => !staged.columns?.[s.field]);
+  const setColumn = (field: string, next: ColumnFilter | undefined) =>
+    setStaged((s) => {
+      const columns = { ...s.columns };
+      if (next) columns[field] = next;
+      else delete columns[field];
+      return { ...s, columns: Object.keys(columns).length ? columns : undefined };
+    });
 
   return (
     <Modal
@@ -148,6 +167,30 @@ export function FiltersModal(props: {
           </FieldRow>
         )}
 
+        {added.map((field) => (
+          <FieldRow
+            key={field}
+            label={fmtHeader(field)}
+            title={field}
+            onRemove={() => setColumn(field, undefined)}
+          >
+            <ColumnFilterInput
+              filter={staged.columns![field]}
+              options={specs.get(field)?.options ?? []}
+              onChange={(next) => setColumn(field, next)}
+            />
+          </FieldRow>
+        ))}
+
+        {addable.length > 0 && (
+          <FieldRow label="">
+            <AddFilterPicker
+              columns={addable}
+              onPick={(spec) => setColumn(spec.field, { kind: spec.kind } as ColumnFilter)}
+            />
+          </FieldRow>
+        )}
+
         <div style={{ marginTop: '1rem' }}>
           <div style={{ fontSize: '0.72rem', color: 'var(--rv-danger)', margin: '0 0 0.5rem' }}>
             {needFilters && activeFilterCount(staged) === 0
@@ -176,7 +219,7 @@ export function FiltersModal(props: {
               type="button"
               onClick={() => {
                 if (activeFilterCount(staged) === 0) setNeedFilters(true);
-                else props.onRefineInChat(staged);
+                else props.onRefineInChat(pruneColumnFilters(staged));
               }}
               className="scout-toolbar-btn"
               style={paginationBtn}
@@ -185,7 +228,7 @@ export function FiltersModal(props: {
             </button>
             <button
               type="button"
-              onClick={() => props.onApply(staged)}
+              onClick={() => props.onApply(pruneColumnFilters(staged))}
               // Keeps paginationBtn's own border (a real outline against
               // the blue fill, not accent-on-accent) and only changes
               // border/brightness on hover - see .scout-toolbar-btn-accent.
@@ -205,7 +248,12 @@ export function FiltersModal(props: {
   );
 }
 
-function FieldRow(props: { label: string; children: ReactNode }) {
+function FieldRow(props: {
+  label: string;
+  title?: string;
+  onRemove?: () => void;
+  children: ReactNode;
+}) {
   return (
     <div
       style={{
@@ -215,12 +263,195 @@ function FieldRow(props: { label: string; children: ReactNode }) {
         padding: '0.4rem 0',
       }}
     >
-      <div style={{ width: 80, color: 'var(--rv-muted)', fontWeight: 600, paddingTop: '0.25rem' }}>
+      <div
+        title={props.title}
+        style={{
+          width: 100,
+          flexShrink: 0,
+          color: 'var(--rv-muted)',
+          fontWeight: 600,
+          paddingTop: '0.25rem',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}
+      >
         {props.label}
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>{props.children}</div>
+      {props.onRemove && (
+        <button
+          type="button"
+          onClick={props.onRemove}
+          aria-label={`Remove the ${props.label} filter`}
+          title="Remove filter"
+          className="scout-toolbar-btn"
+          style={{ ...paginationBtn, padding: '0.2rem 0.45rem' }}
+        >
+          ×
+        </button>
+      )}
     </div>
   );
+}
+
+function AddFilterPicker(props: {
+  columns: ColumnFilterSpec[];
+  onPick: (spec: ColumnFilterSpec) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  // Once, on open: the dialog body scrolls, so bring the whole list into view.
+  const panelRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    el.querySelector('input')?.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, []);
+  const q = query.trim().toLowerCase();
+  const matches = q
+    ? props.columns.filter(
+        (s) => fmtHeader(s.field).toLowerCase().includes(q) || s.field.toLowerCase().includes(q),
+      )
+    : props.columns;
+  const pick = (spec: ColumnFilterSpec) => {
+    props.onPick(spec);
+    setOpen(false);
+    setQuery('');
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen((o) => !o);
+          setQuery('');
+        }}
+        className="scout-toolbar-btn"
+        style={{ ...paginationBtn, alignSelf: 'flex-start' }}
+      >
+        + Add additional filter
+      </button>
+      {open && (
+        <div
+          ref={panelRef}
+          style={{
+            border: '1px solid var(--rv-border)',
+            borderRadius: 4,
+            padding: '0.4rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.3rem',
+          }}
+        >
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && matches.length > 0) {
+                e.preventDefault();
+                pick(matches[0]);
+              } else if (e.key === 'Escape') {
+                // Closes the picker, not the whole dialog.
+                e.stopPropagation();
+                setOpen(false);
+              }
+            }}
+            placeholder="Find a column"
+            aria-label="Find a column"
+            style={{
+              fontSize: '0.8rem',
+              padding: '0.25rem 0.4rem',
+              border: '1px solid var(--rv-border)',
+              borderRadius: 3,
+              background: 'var(--rv-surface)',
+              color: 'var(--rv-fg)',
+            }}
+          />
+          <div style={{ maxHeight: 200, overflowY: 'auto' }}>
+            {matches.map((s) => (
+              <button
+                key={s.field}
+                type="button"
+                title={s.field}
+                onClick={() => pick(s)}
+                className="scout-toolbar-btn"
+                style={{
+                  display: 'block',
+                  width: '100%',
+                  textAlign: 'left',
+                  padding: '0.2rem 0.35rem',
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--rv-fg)',
+                  fontSize: '0.8rem',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {fmtHeader(s.field)}
+              </button>
+            ))}
+            {matches.length === 0 && (
+              <div style={{ color: 'var(--rv-muted)', padding: '0.2rem 0.35rem' }}>
+                No matching columns
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ColumnFilterInput(props: {
+  filter: ColumnFilter;
+  options: string[];
+  onChange: (next: ColumnFilter) => void;
+}) {
+  const { filter, onChange } = props;
+  switch (filter.kind) {
+    case 'range':
+    case 'date':
+      return (
+        <RangeInputs
+          min={filter.min ?? ''}
+          max={filter.max ?? ''}
+          inputType={filter.kind === 'range' ? 'number' : 'date'}
+          placeholder={
+            filter.kind === 'range' ? { min: 'min', max: 'max' } : { min: 'from', max: 'to' }
+          }
+          onChange={(which, value) => onChange({ ...filter, [which]: value || undefined })}
+        />
+      );
+    case 'values': {
+      const selected = filter.values ?? [];
+      // A checked value stays listed even if no loaded row has it anymore.
+      const options = Array.from(new Set([...props.options, ...selected])).sort();
+      return (
+        <CheckboxRow
+          options={options}
+          selected={selected}
+          onToggle={(v) =>
+            onChange({
+              kind: 'values',
+              values: selected.includes(v) ? selected.filter((s) => s !== v) : [...selected, v],
+            })
+          }
+        />
+      );
+    }
+    case 'text':
+      return (
+        <TextInput
+          value={filter.value ?? ''}
+          onChange={(value) => onChange({ kind: 'text', value: value || undefined })}
+        />
+      );
+  }
 }
 
 function RangeInputs(props: {

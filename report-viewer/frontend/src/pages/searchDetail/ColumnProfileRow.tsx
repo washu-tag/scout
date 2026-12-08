@@ -538,6 +538,17 @@ export function ColumnProfileRow({
           </td>
         );
       })}
+      <td
+        aria-hidden
+        style={{
+          padding: 0,
+          background: 'var(--rv-surface-2)',
+          boxShadow: 'inset 0 -1px 0 var(--rv-border)',
+          position: 'sticky',
+          top: stickyTop,
+          zIndex: 1,
+        }}
+      />
     </tr>
   );
 }
