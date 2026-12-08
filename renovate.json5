@@ -67,6 +67,12 @@
       "matchFileNames": ["extractor/hl7-transformer/pyproject.toml"],
       "rangeStrategy": "bump"
     },
+    // temporalio 1.36+ needs Python 3.11; the transformer image has 3.10 (#1135).
+    {
+      "matchFileNames": ["extractor/hl7-transformer/pyproject.toml"],
+      "matchPackageNames": ["temporalio"],
+      "allowedVersions": "<1.36"
+    },
     // k3s uses non-standard versioning (v1.34.1+k3s1); regex versioning
     // keeps the +k3s suffix locked and tracks the build number
     {
