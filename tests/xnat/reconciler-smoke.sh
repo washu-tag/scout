@@ -111,6 +111,9 @@ metrics() {
 first_reads_done() {
   local m
   m=$(metrics) || return 1
+  # A refused XNAT sign-in stops the reconciler's XNAT requests for hours.
+  ! grep -q "^${METRIC}_credentials_rejected{service=\"xnat\"} 1" <<<"$m" ||
+    fail "xnat refused the reconciler's credentials"
   grep -q "^${METRIC}_last_check_success_timestamp_seconds " <<<"$m" &&
     grep -q "^${METRIC}_full_read_complete_timestamp_seconds{" <<<"$m"
 }
