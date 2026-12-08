@@ -29,6 +29,8 @@ CALLS = {
     ),
     "keycloak": ("token", "groups", "members", "user", "user_groups"),
 }
+# A write whose answer was lost: XNAT may or may not have applied it.
+OUTCOME_UNKNOWN = "outcome_unknown"
 FAILURE_REASONS = (
     "not_confirmed",
     "confirm_read_failed",
@@ -36,6 +38,7 @@ FAILURE_REASONS = (
     "keycloak_failed",
     "bad_response",
     "protected_unreadable",
+    OUTCOME_UNKNOWN,
 )
 READS = ("holders", "logins", "links", "settings", "roles")
 
@@ -166,7 +169,7 @@ class Metrics:
         )
         self.change_failures = Counter(
             f"{PREFIX}_change_failures",
-            "Changes XNAT refused or a read did not confirm.",
+            "Changes XNAT refused, a read did not confirm, or whose answer was lost.",
             ["action", "role", "reason"],
             registry=self.registry,
         )

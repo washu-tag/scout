@@ -116,8 +116,8 @@ class FullRead:
     holders; stage 2 the holders' auth links; stage 3 the logins and theirs.
 
     A failed list request leaves the queue, so one failing list never blocks
-    the others. A failed holder list stays out: the worker's holder read at
-    each Keycloak check reads it. Any other failed list (defined roles,
+    the others. A failed holder list stays out: the worker's next holder
+    read after a Keycloak check reads it. Any other failed list (defined roles,
     protected settings, logins) returns to the front after a retry delay that
     starts at `first_retry` and doubles with each round of failures up to
     `list_retry` (each full read starts again at `first_retry`), and the full
