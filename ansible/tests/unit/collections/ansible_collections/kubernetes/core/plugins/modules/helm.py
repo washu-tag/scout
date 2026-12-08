@@ -19,7 +19,8 @@ def main():
             "atomic": {"type": "bool"},
             "values": {"type": "dict"},
             "values_files": {"type": "list", "elements": "str"},
-        }
+        },
+        supports_check_mode=True,
     )
     p = module.params
     state = fake_cluster.load()

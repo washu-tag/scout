@@ -40,8 +40,11 @@
       xnat_role_reconciler_xnat_username to an unused login, then deploy again.
     quiet: true
 
+# k8s_exec runs its command in check mode too, so the writes skip themselves.
 - name: Create the reconciler's XNAT account
-  when: not _xnat_role_reconciler_account_exists | bool
+  when:
+    - not _xnat_role_reconciler_account_exists | bool
+    - not ansible_check_mode
   ansible.builtin.include_role:
     name: xnat
     tasks_from: xnat_api
@@ -83,7 +86,9 @@
            _xnat_role_reconciler_signin_probe.stdout | default('')) }}
 
 - name: Repair the reconciler's XNAT account
-  when: _xnat_role_reconciler_needed_repairs | length > 0
+  when:
+    - _xnat_role_reconciler_needed_repairs | length > 0
+    - not ansible_check_mode
   ansible.builtin.include_role:
     name: xnat
     tasks_from: xnat_api

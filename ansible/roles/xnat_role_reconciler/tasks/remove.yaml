@@ -6,8 +6,8 @@
     name: scout_common
     tasks_from: deploy_helm_chart
   vars:
-    helm_chart_name: '{{ xnat_role_reconciler_helm_release_name }}'
-    helm_chart_namespace: '{{ xnat_role_reconciler_namespace }}'
+    helm_chart_name: '{{ _xnat_role_reconciler_name }}'
+    helm_chart_namespace: '{{ xnat_namespace }}'
     helm_chart_state: absent
 
 - name: Remove the reconciler's Secrets
@@ -19,7 +19,7 @@
     api_version: v1
     kind: Secret
     name: '{{ item }}'
-    namespace: '{{ xnat_role_reconciler_namespace }}'
+    namespace: '{{ xnat_namespace }}'
 
 # The StatefulSet, not its pod: the pod is missing while XNAT is scaled to zero
 # or being replaced.
@@ -66,8 +66,11 @@
                 _xnat_api_responses.results[0].stdout, _xnat_api_responses.results[1].stdout))
              if _xnat_role_reconciler_admin_can_ask | bool else 'unknown' }}
 
+    # k8s_exec runs its command in check mode too.
     - name: Disable the account as admin
-      when: _xnat_role_reconciler_account_state == 'enabled'
+      when:
+        - _xnat_role_reconciler_account_state == 'enabled'
+        - not ansible_check_mode
       ansible.builtin.include_role:
         name: xnat
         tasks_from: xnat_api
@@ -79,8 +82,9 @@
         _xnat_role_reconciler_account_disabled: >-
           {{ _xnat_role_reconciler_account_state in ['absent', 'disabled']
              or (_xnat_role_reconciler_account_state == 'enabled'
-                 and _xnat_api_responses.results[0].stdout.split('\n') | first
-                     is match('(2[0-9][0-9]|304|404)$')) }}
+                 and (ansible_check_mode
+                      or _xnat_api_responses.results[0].stdout.split('\n') | first
+                         is match('(2[0-9][0-9]|304|404)$'))) }}
 
     - name: Warn that the reconciler's XNAT account may still be enabled
       when: not _xnat_role_reconciler_account_disabled | bool
