@@ -14,6 +14,8 @@ class Tuning:
     # failed auth-link read of a login that holds no mapped role.
     pending_read_interval: float = 900.0
     daily_refresh_interval: float = 86400.0
+    # Fraction of XNAT time that background work takes while check work waits.
+    background_share: float = 0.25
     xnat_request_delay: float = 0.1
     credentials_stop: float = 21600.0
     list_retry: float = 900.0

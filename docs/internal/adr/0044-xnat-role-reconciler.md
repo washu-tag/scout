@@ -159,10 +159,17 @@ links and XNAT site roles from XNAT, and the Keycloak users that those auth link
 from Keycloak; the reconciler makes the change only when the reason for the change still
 holds. The reconciler writes the auth links and XNAT site roles that the live read found
 into the in-memory copy, whether it makes the change or not, so a change that the live
-read stopped is not planned again from a stale in-memory copy. Removals go before grants, and before requests of the daily refresh and the
-start-up fill. Each removal is one request, followed by a read of the account's XNAT site
-roles. XNAT keeps XNAT site roles in two tables and XNAT 1.10.2.1 removes from only one
-of the two tables per request, so an older account can still hold the XNAT site role
+read stopped is not planned again from a stale in-memory copy. Removals go before grants.
+The reads, removals and grants of a Keycloak check go before the requests of the start-up
+fill, the daily refresh, the pending-user read and the repeated auth-link reads, except
+that those other requests take up to a quarter of XNAT's time while both kinds wait, so a
+slow XNAT delays those other requests instead of stopping them for good. After three XNAT
+requests in a row fail, the reconciler sends no XNAT request for 60 seconds (the *XNAT
+back-off*); a Keycloak check request that XNAT did not answer earns the other requests no
+XNAT time, so holder reads that time out start the XNAT back-off. Each removal is one
+request, followed by a read of the account's XNAT site roles. XNAT keeps XNAT site roles
+in two tables and XNAT 1.10.2.1 removes from only one of the two tables per request, so
+an older account can still hold the XNAT site role
 after a successful removal; the removal then stays due, the next Keycloak check sends the
 next request, and a removal that stays due raises the delayed-removal alert. Before the
 first change after a Keycloak check, the reconciler reads the two XNAT site settings that

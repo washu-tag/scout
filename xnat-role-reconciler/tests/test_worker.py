@@ -11,7 +11,7 @@ from conftest import no_unexpected_calls, ADMIN, FORMS, OWN, mapping, remove
 from scout_xnat_role_reconciler import shutdown
 from scout_xnat_role_reconciler.errors import Unavailable
 from scout_xnat_role_reconciler.model import SCOUT_ADMIN, SCOUT_USER
-from scout_xnat_role_reconciler.state import StepKind
+from scout_xnat_role_reconciler.state import FullReadKind, StepKind
 from scout_xnat_role_reconciler.worker import Item, Order, Wait
 
 
@@ -3065,3 +3065,219 @@ def test_run_forever_exits_when_already_requested(realm):
 
 def test_own_login_constant():
     assert OWN == "xnat-role-reconciler"
+
+
+class TestBackgroundShare:
+    """While holder reads outlast the Keycloak check, background work takes a
+    quarter of XNAT time."""
+
+    @pytest.fixture
+    def three(self, realm):
+        realm.mappings = (ADMIN, FORMS, PRIV)
+        for group in (FORMS.group, PRIV.group):
+            realm.kc.add_group(group)
+        return realm
+
+    def local_holders(self, world, count):
+        for i in range(count):
+            world.xnat.add(f"l{i:03}", "Administrator")
+
+    def timed(self, world, monkeypatch):
+        """Record (background, contended, seconds) for every item run."""
+        worker, runs = world.worker, []
+        run = worker._run
+
+        def timed_run(item):
+            contended, started = worker._contended(), world.clock.now()
+            run(item)
+            background = not isinstance(item, Item) or item.order is Order.PENDING
+            runs.append((background, contended, world.clock.now() - started))
+
+        monkeypatch.setattr(worker, "_run", timed_run)
+        return runs
+
+    @pytest.mark.parametrize("dry_mapping", [False, True], ids=["live", "dry"])
+    @pytest.mark.parametrize("check_seconds", [0, 25])
+    @pytest.mark.parametrize("holder_seconds", [21, 25, 61, 70])
+    def test_background_work_runs_while_holder_reads_outlast_the_check(
+        self, three, monkeypatch, holder_seconds, check_seconds, dry_mapping
+    ):
+        if dry_mapping:
+            three.mappings = (ADMIN, FORMS, replace(PRIV, dry_run=True))
+        three.kc.add_user("bob", SCOUT_ADMIN)
+        three.kc.add_user("lin", SCOUT_USER)
+        three.kc.add_user("neo", SCOUT_USER, SCOUT_ADMIN)
+        three.xnat.add("loc", "Administrator")
+        slow(three, monkeypatch, holder_seconds, check_seconds)
+        worker, end = three.worker, three.clock.now() + 4 * 3600
+        while not worker.copy.full_read_done and three.clock.now() < end:
+            three.clock.advance(worker.step())
+        assert worker.copy.full_read_done
+        three.xnat.add("neo_x", user="neo")
+        three.xnat.accounts["loc"].links.append(("openid", "keycloak", "lin"))
+        three.kc.leave("ann", SCOUT_ADMIN)
+        run_for(three, end - three.clock.now())
+        assert "Administrator" in three.xnat.roles_of("bob_x")
+        assert "Administrator" in three.xnat.roles_of("neo_x")
+        assert "Administrator" not in three.xnat.roles_of("loc")
+        assert "Administrator" not in three.xnat.roles_of("ann_x")
+
+    def test_background_work_takes_at_most_a_quarter(self, three, monkeypatch):
+        for i in range(300):
+            three.xnat.add(f"a{i:03}", user=f"u{i:03}")
+        self.local_holders(three, 100)
+        client = three.worker.xnat
+        links = client.auth_links
+
+        def slow_links(login):
+            if login == "l000":
+                three.clock.advance(30)
+            return links(login)
+
+        monkeypatch.setattr(client, "auth_links", slow_links)
+        slow(three, monkeypatch, holders=25)
+        runs = self.timed(three, monkeypatch)
+        run_for(three, 3600)
+        contended = [(bg, s) for bg, c, s in runs if c]
+        background = sum(s for bg, s in contended if bg)
+        check = sum(s for bg, s in contended if not bg)
+        longest = max(s for bg, s in contended if bg)
+        assert longest >= 30
+        assert background > 0
+        share = three.tuning.background_share
+        ratio = share / (1 - share)
+        assert background <= check * ratio + longest
+        long_items = [i for i, (bg, s) in enumerate(contended) if bg and s >= 30]
+        assert long_items
+        for i in long_items:
+            later = [j for j in range(i + 1, len(contended)) if contended[j][0]]
+            if later:
+                between = sum(s for _, s in contended[i + 1 : later[0]])
+                assert between >= (30 - 25 * ratio) / ratio
+
+    def test_dry_run_settings_read_goes_before_background_work(
+        self, three, monkeypatch
+    ):
+        three.dry_run = True
+        self.local_holders(three, 100)
+        three.kc.add_user("zed", SCOUT_USER, SCOUT_ADMIN)
+        three.xnat.add("zed_x", "Administrator", user="zed")
+        run_for(three, 1800)
+        three.kc.leave("zed", SCOUT_ADMIN)
+        slow(three, monkeypatch, holders=21)
+        worker = three.worker
+        run_for(three, 300)
+        end = three.clock.now() + 3600
+        while three.clock.now() < end:
+            checked = worker.next_check
+            sent = len(three.xnat.log)
+            three.clock.advance(worker.step())
+            if worker.check_started >= checked and len(three.xnat.log) > sent:
+                assert three.xnat.log[sent][1].startswith("/xapi/siteConfig/")
+            assert len(worker.plans[ADMIN.role].removals) == 1
+
+    def test_malformed_holder_is_marked_unreadable_without_a_request(
+        self, realm, caplog
+    ):
+        realm.mappings = (ADMIN, FORMS)
+        realm.kc.add_group(FORMS.group)
+        started(realm)
+        realm.xnat.add("9bad", "Administrator")
+        realm.xnat.faults.add(
+            "GET", f"/xapi/users/roles/{FORMS.role}$", httpx.ReadTimeout("slow")
+        )
+        realm.tick()
+        worker = realm.worker
+        assert "9bad" in worker.copy.unreadable
+        assert realm.xnat.reads("authDetails/9bad") == 0
+        assert worker.streak["xnat"] == 1
+        assert events(caplog, "account_unreadable")
+
+    def test_xnat_wait_clears_the_credit(self, three, monkeypatch):
+        self.local_holders(three, 300)
+        run_for(three, 1800)
+        worker = three.worker
+
+        def timeout(role):
+            three.clock.advance(30)
+            raise Unavailable("xnat", "holders", 0)
+
+        monkeypatch.setattr(worker.xnat, "holders", timeout)
+        sent, waits = None, 0
+        end = three.clock.now() + 3600
+        while three.clock.now() < end:
+            three.clock.advance(worker.step())
+            if worker.waits["xnat"].active(three.clock.now()):
+                waits += 1
+                sent = len(three.xnat.log) if sent is None else sent
+                assert worker.background_credit == 0
+        assert waits
+        assert not any("authDetails/l" in p for _, p in three.xnat.log[sent:])
+        assert three.metric("read_failures_total", call="holders") > 0
+
+    def test_holder_timeouts_start_the_back_off_while_background_work_is_due(
+        self, three, monkeypatch
+    ):
+        for i in range(300):
+            three.xnat.add(f"a{i:03}")
+        run_for(three, 1800)
+        worker = three.worker
+        worker.next_refresh = three.clock.now()
+        while worker.full_read is None or (
+            worker.full_read.current(three.clock.now()).kind is not StepKind.LINKS
+        ):
+            three.clock.advance(worker.step())
+        links = worker.xnat.auth_links
+
+        def slow_links(login):
+            three.clock.advance(1)
+            return links(login)
+
+        def timeout(role):
+            three.clock.advance(30)
+            raise Unavailable("xnat", "holders", 0)
+
+        monkeypatch.setattr(worker.xnat, "auth_links", slow_links)
+        monkeypatch.setattr(worker.xnat, "holders", timeout)
+        while worker.full_read is not None:
+            three.clock.advance(worker.step())
+            if worker.waits["xnat"].active(three.clock.now()):
+                break
+        assert worker.full_read is not None
+        assert worker.waits["xnat"].active(three.clock.now())
+
+    def test_daily_refresh_starts_and_completes_while_check_work_is_queued(
+        self, three, monkeypatch
+    ):
+        self.local_holders(three, 50)
+        run_for(three, 1800)
+        worker = three.worker
+        slow(three, monkeypatch, holders=25)
+        worker.next_refresh = three.clock.now() + 10
+        for _ in range(1000):
+            queued_check = any(i.order is not Order.PENDING for i in worker.queue)
+            three.clock.advance(worker.step())
+            if worker.full_read is not None:
+                break
+        assert worker.full_read is not None
+        assert queued_check
+        run_for(three, 3600)
+        assert worker.full_read is None
+        assert FullReadKind.DAILY_REFRESH in worker.full_read_complete
+
+    def test_holder_read_made_by_the_fill_plans_without_a_request(self, realm):
+        started(realm)
+        realm.kc.add_user("zed", SCOUT_USER)
+        realm.xnat.add("hx", "Administrator", user="zed")
+        worker = realm.worker
+        worker.copy.set_holders(ADMIN.role, worker.copy.holders[ADMIN.role] | {"hx"})
+        worker.copy.set_links("hx", frozenset({"zed"}))
+        worker.queue.append(Item(Order.REMOVAL_WORK, ("links", "hx"), login="hx"))
+        worker.streak["xnat"] = 2
+        sent = len(realm.xnat.log)
+        worker.step()
+        assert realm.xnat.log[sent:] == []
+        assert worker.streak["xnat"] == 2
+        assert ("change", "hx", ADMIN.role) in [i.key for i in worker.queue]
+        realm.settle()
+        assert "Administrator" not in realm.xnat.roles_of("hx")
