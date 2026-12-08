@@ -3,9 +3,19 @@
   hosts: server
   gather_facts: false
   pre_tasks:
+    - name: Remove the XNAT role reconciler when XNAT is not enabled
+      ansible.builtin.include_role:
+        name: xnat_role_reconciler
+        tasks_from: remove
+      when: not (enable_xnat | default(false) | bool)
     - name: Skip if XNAT not enabled
       ansible.builtin.meta: end_play
       when: not (enable_xnat | default(false) | bool)
+    - name: Validate the XNAT role reconciler's settings before XNAT changes
+      ansible.builtin.include_role:
+        name: xnat_role_reconciler
+        tasks_from: validate
   environment: '{{ cluster_k8s_environment }}'
   roles:
     - role: xnat
+    - role: xnat_role_reconciler

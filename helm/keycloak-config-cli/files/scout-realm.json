@@ -303,7 +303,12 @@
               an admin likely needs) to a finer-grained set of roles. */}}
           "realm-management": [
             "realm-admin"
-          ]
+          ]{{- if eq (.Values.enableXnat | toString) "true" }},
+          {{- /* So a member of scout-admin who is not in scout-user still passes
+              XNAT's access check. */}}
+          "xnat": [
+            "xnat-access"
+          ]{{- end }}
         }
       },
       {
@@ -956,16 +961,44 @@
           "xnat-audience"
         ],
         "optionalClientScopes": []
+      },
+      {{- /* The XNAT role reconciler's principal: reads users and
+          groups, writes nothing. Like fragment_reconciler_svc, its admin role
+          must be in the token, so it is also in clientScopeMappings below. */}}
+      {
+        "name": "xnat_role_reconciler_svc",
+        "description": "Service principal for the XNAT role reconciler (ADR 0044)",
+        "enabled": true,
+        "fullScopeAllowed": false,
+        "clientId": "xnat_role_reconciler_svc",
+        "clientAuthenticatorType": "client-secret",
+        "secret": "$(env:xnat_role_reconciler_svc)",
+        "serviceAccountsEnabled": true,
+        "standardFlowEnabled": false,
+        "directAccessGrantsEnabled": false,
+        "publicClient": false,
+        "protocol": "openid-connect",
+        "defaultClientScopes": [
+          "web-origins",
+          "acr",
+          "profile",
+          "roles",
+          "basic",
+          "email",
+          "kc-admin-api"
+        ]
       }{{- end }}
     ],
-    {{- /* The only `users` entry this realm has, and the only one it should
-        grow: Scout's people come from the approval workflow (ADR 0025), not
-        from here. A service account's roles are not expressible on a client, so
-        the grant has to go on the auto-created service-account user.
+    {{- /* The only `users` entries this realm has, and the only kind it should
+        grow: the service-account users of fragment_reconciler_svc and, with
+        XNAT on, xnat_role_reconciler_svc. Scout's people come from the approval
+        workflow (ADR 0025), not from here. A service account's roles are not
+        expressible on a client, so the grant has to go on the auto-created
+        service-account user.
 
         This does not endanger the workflow's users. keycloak-config-cli has no
         `import.managed.user` setting and no delete path for users at all, so
-        only the user named here is ever touched.
+        only the users named here are ever touched.
 
         Three details that are easy to get wrong:
 
@@ -990,7 +1023,17 @@
             "manage-realm"
           ]
         }
-      }
+      }{{- if eq (.Values.enableXnat | toString) "true" }},
+      {
+        "username": "service-account-xnat_role_reconciler_svc",
+        "enabled": true,
+        "serviceAccountClientId": "xnat_role_reconciler_svc",
+        "clientRoles": {
+          "realm-management": [
+            "view-users"
+          ]
+        }
+      }{{- end }}
     ],
     "identityProviders": [
         {{- if eq (.Values.github.enabled | toString) "true" }}
@@ -1376,7 +1419,11 @@
         {
           "client": "fragment_reconciler_svc",
           "roles": ["manage-clients", "view-realm", "manage-realm"]
-        }
+        }{{- if eq (.Values.enableXnat | toString) "true" }},
+        {
+          "client": "xnat_role_reconciler_svc",
+          "roles": ["view-users"]
+        }{{- end }}
       ]{{- if eq (.Values.enableXnat | toString) "true" }},
       {{- /* The clientScope entry brings xnat-access along with aud=xnat. A
           fullScopeAllowed: false client (jupyterhub, every fragment client)

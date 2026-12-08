@@ -8,6 +8,9 @@
 #                   to the trino-analytics coordinator and Report Viewer on
 #                   port 8181.
 #   - trino         (scout-analytics): user-facing Trino.
+#   - xnat-role-reconciler (xnat): holds an XNAT Administrator credential, so
+#                   it may reach only Keycloak and XNAT, and only Prometheus's
+#                   namespace may reach its metrics port.
 #
 # Spins up short-lived pods in different namespaces / with different labels
 # and confirms each can or can't reach its target. Runs all test pods in
@@ -46,6 +49,17 @@ REPORT_VIEWER_PATH=/healthz
 TRINO_HOST=trino.scout-analytics
 TRINO_PATH=/v1/info
 TRINO_CLIENT_LABEL='trino.scout.xnat.org/client=true'
+KEYCLOAK_HOST=keycloak-service.scout-core
+KEYCLOAK_PORT=8080
+KEYCLOAK_PATH=/realms/scout
+XNAT_HOST=xnat.xnat
+XNAT_PORT=80
+XNAT_PATH=/xapi/siteConfig/buildInfo
+OAUTH2_PROXY_HOST=oauth2-proxy.kube-system
+OAUTH2_PROXY_PORT=80
+OAUTH2_PROXY_PATH=/ping
+XNAT_ROLE_RECONCILER_LABELS='app.kubernetes.io/name=xnat-role-reconciler,app.kubernetes.io/instance=xnat-role-reconciler'
+XNAT_ROLE_RECONCILER=deployment/xnat-role-reconciler
 
 # Test groups can be filtered via --include for split CI runs where not
 # every target service is deployed. Empty = run all groups.
@@ -56,6 +70,9 @@ TRINO_CLIENT_LABEL='trino.scout.xnat.org/client=true'
 #   report-viewer-ingress — needs the report-viewer Service. Analytics side.
 #   trino-https       — needs trino-analytics.
 #   trino-apps        — needs trino-analytics.
+#   xnat-role-reconciler — needs XNAT, Keycloak, oauth2-proxy, the running
+#                       reconciler and a scout-monitoring namespace, so it runs
+#                       only when --include names it. smoke-test-xnat.
 INCLUDE_GROUPS=""
 
 while [[ $# -gt 0 ]]; do
@@ -70,7 +87,8 @@ Usage: $(basename "$0") [--include <groups>]
 
   --include <groups>   Comma-separated test groups to run (default: all).
                        Available: trino-rw, opa-trino, report-viewer-ingress,
-                       trino-https, trino-apps.
+                       trino-https, trino-apps, xnat-role-reconciler (only
+                       when named).
 
 Examples:
   $(basename "$0")
@@ -113,9 +131,27 @@ done
 echo "RESULT=$code"
 exit 1'
 
+# The same loop in Python, for a test that runs in an existing pod (labels
+# "exec:<resource>"): a new pod can reach any address until kube-router applies
+# its egress rules, so a denied egress is checked from the running pod.
+PY_RETRY_LOOP='import sys, time, urllib.error, urllib.request
+code = "000"
+for _ in range(20):
+    try:
+        code = str(urllib.request.urlopen(sys.argv[1], timeout=2).status)
+    except urllib.error.HTTPError as e:
+        code = str(e.code)
+    except Exception:
+        code = "000"
+    if code == "200":
+        break
+    time.sleep(1)
+print("RESULT=" + code)'
+
 # ── Test queue ────────────────────────────────────────────────────────────────
 # Parallel arrays. queue_test args: name namespace expected [labels] [host] [port] [path] [scheme]
-# host/port/path default to the trino-rw target, and scheme to http, when omitted.
+# host/port/path default to the trino-rw target, and scheme to http, when omitted. labels
+# "exec:<resource>" runs the test in that existing pod, which needs python3.
 NAMES=()
 NAMESPACES=()
 EXPECTED=()
@@ -178,6 +214,24 @@ if include_group "trino-apps"; then
   queue_test trino-apps-unlabelled scout-extractor 000 ''                    "$TRINO_HOST" 8443 "$TRINO_PATH" https
 fi
 
+# xnat-role-reconciler: egress only to Keycloak and XNAT; ingress only from
+# Prometheus's namespace. The label-less pod shows oauth2-proxy answers, so the
+# reconciler's denial comes from its own policy.
+if [[ ",$INCLUDE_GROUPS," == *",xnat-role-reconciler,"* ]]; then
+  XRR_IP=$($KUBECTL get pod -n xnat -l "$XNAT_ROLE_RECONCILER_LABELS" \
+    -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)
+  if [ -z "$XRR_IP" ]; then
+    echo "xnat-role-reconciler: no running reconciler pod in namespace xnat" >&2
+    exit 2
+  fi
+  queue_test xrr-to-keycloak        xnat 200 "exec:$XNAT_ROLE_RECONCILER" "$KEYCLOAK_HOST" "$KEYCLOAK_PORT" "$KEYCLOAK_PATH"
+  queue_test xrr-to-xnat            xnat 200 "exec:$XNAT_ROLE_RECONCILER" "$XNAT_HOST" "$XNAT_PORT" "$XNAT_PATH"
+  queue_test xrr-to-oauth2-proxy    xnat 000 "exec:$XNAT_ROLE_RECONCILER" "$OAUTH2_PROXY_HOST" "$OAUTH2_PROXY_PORT" "$OAUTH2_PROXY_PATH"
+  queue_test xnat-rando-to-oauth2-proxy xnat 200 ''                       "$OAUTH2_PROXY_HOST" "$OAUTH2_PROXY_PORT" "$OAUTH2_PROXY_PATH"
+  queue_test xrr-metrics-from-xnat  xnat 000 ''                             "$XRR_IP" 8080 /metrics
+  queue_test xrr-metrics-from-monitoring scout-monitoring 200 ''            "$XRR_IP" 8080 /metrics
+fi
+
 if [ "${#NAMES[@]}" -eq 0 ]; then
   echo "No tests selected (--include=$INCLUDE_GROUPS); nothing to run." >&2
   exit 2
@@ -207,6 +261,14 @@ for i in "${!NAMES[@]}"; do
   labels=${LABELS[$i]}
 
   echo "  launching $name (namespace=$namespace labels=${labels:-<none>} target=${SCHEMES[$i]}://${HOSTS[$i]}:${PORTS[$i]}${PATHS[$i]})"
+
+  if [[ $labels == exec:* ]]; then
+    (
+      $KUBECTL exec -n "$namespace" "${labels#exec:}" -- python3 -c "$PY_RETRY_LOOP" \
+        "http://${HOSTS[$i]}:${PORTS[$i]}${PATHS[$i]}" >"$RESULTS_DIR/$name.out" 2>&1 || true
+    ) &
+    continue
+  fi
 
   label_arg=()
   [ -n "$labels" ] && label_arg=(--labels="$labels")

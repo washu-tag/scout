@@ -51,11 +51,13 @@
           - _xnat_role_reconciler_repair[1].body.password == 'pw "$x'
           - _xnat_role_reconciler_xnat_password == 'pw "$x'
           - _xnat_role_reconciler_keycloak_client_secret == 'kc'
+          - _keycloak_secrets.xnat_role_reconciler_svc | b64decode == 'kc'
       vars:
         xnat_role_reconciler_xnat_password: "pw \"$x\n"
         keycloak_xnat_role_reconciler_svc_client_secret: "kc\n"
         enable_xnat: true
         server_hostname: scout.test
+        _keycloak_secrets: "{{ lookup('template', _roles ~ '/keycloak/templates/keycloak-client-secrets.yaml.j2') | from_yaml }}"
 
     - name: Check the reconciler's settings
       ansible.builtin.include_tasks: xnat-role-reconciler-validate.yaml
@@ -104,12 +106,26 @@
           ansible.builtin.set_fact:
             _missing_secrets_message: '{{ ansible_failed_result.msg }}'
 
+    - name: Run the Keycloak role's checks without the reconciler's client secret
+      block:
+        - name: Run the Keycloak role's configure.yaml without the secret
+          ansible.builtin.include_tasks: '{{ _roles }}/keycloak/tasks/configure.yaml'
+          vars:
+            enable_xnat: true
+            keycloak_xnat_client_secret: xnat-secret
+      rescue:
+        - name: Note the Keycloak failure message
+          ansible.builtin.set_fact:
+            _keycloak_missing_secret_message: '{{ ansible_failed_result.msg }}'
+
     - name: Require the instructions and the dry-run note, not an undefined-variable error
       ansible.builtin.assert:
         quiet: true
         that:
           - "'are required when enable_xnat is true' in (_missing_secrets_message | default(''))"
           - "'xnat_role_reconciler_dry_run: true' in (_missing_secrets_message | default(''))"
+          - "'is required when enable_xnat is true' in (_keycloak_missing_secret_message | default(''))"
+          - "'xnat_role_reconciler_dry_run: true' in (_keycloak_missing_secret_message | default(''))"
 
     - name: Render the chart from the role's values
       ansible.builtin.include_tasks: xnat-role-reconciler-values.yaml
