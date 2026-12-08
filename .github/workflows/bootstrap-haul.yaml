@@ -65,7 +65,7 @@ jobs:
           # images are versioned "latest" in-repo, so seed the newest build-lane tag
           # (0.YYYYMMDD.N), not :latest, or stamp_config fail-closes downstream.
           for name in hl7log-extractor hl7-transformer hl7-listener scout-notebook \
-                      launchpad report-viewer keycloak-fragment-reconciler xnat-role-reconciler \
+                      launchpad report-viewer keycloak-fragment-reconciler xnat-role-reconciler data-explorer \
                       superset keycloak; do
             case "${name}" in
               superset) src="${SUPERSET_TAG:-$(cat helm/superset/VERSION)}" ;;

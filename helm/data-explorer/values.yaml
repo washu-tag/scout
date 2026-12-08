@@ -1,0 +1,75 @@
+# The site's domain; the app answers at https://<subdomain>.<domain>.
+domain: ''
+subdomain: data-explorer
+image:
+  repository: ghcr.io/washu-tag/data-explorer
+  tag: ''
+  pullPolicy: IfNotPresent
+settings:
+  # Keycloak realm URL. Empty means https://keycloak.<domain>/realms/scout.
+  oidcIssuer: ''
+  # Where the app fetches the realm's signing keys. Empty means <oidcIssuer>/protocol/openid-connect/certs.
+  jwksUrl: ''
+  # Browser-facing XNAT. Empty means https://xnat.<domain>.
+  xnatUrl: ''
+  # In-cluster XNAT for API calls.
+  xnatApiUrl: http://xnat.xnat
+  # Shown on the mock rail only in sample mode; the launchpad draws the real one.
+  siteName: ''
+client:
+  id: data-explorer
+  secretName: data-explorer-keycloak-client
+# Reports from Scout, read in Trino as the signed-in user and shown beside the session only when
+# the user asks, since report text isn't de-identified. The pods carry Trino's client label,
+# trust Scout's internal CA from the scout-internal-ca ConfigMap that Scout publishes in every
+# namespace, and exchange the user's token for one with the trino-audience scope, which the
+# fragment asks for.
+trino:
+  enabled: false
+  host: trino.scout-analytics.svc
+  port: 8443
+# The language model that reads Find requests: an Ollama API (api: ollama, url without a path) or
+# an OpenAI-style one such as LiteLLM (api: openai, url ending in /v1, optional key from a Secret).
+# Empty url means Find reads requests by keyword matching.
+llm:
+  url: ''
+  model: ''
+  api: ollama
+  apiKeySecret:
+    name: ''
+    key: ''
+# Processing worklists can launch XNAT Container Service commands as the signed-in user. This is
+# the app's only write to XNAT, so it is off unless a site turns it on.
+processing:
+  launch: false
+# false hides every download option from the app's pages: the Download buttons, the file links,
+# and the Downloads page and its top-bar button. It isn't access control: the app's download
+# routes stay, and users can still get data through XNAT, its viewer, notebooks or scripts.
+downloads:
+  show: true
+# The projects marked inactive in XNAT are shown together as "Inactive projects". true makes
+# subjects that share a label across them one subject; turn it on only where those labels name
+# the patient, as in projects that hold studies filed by patient ID.
+inactiveProjects:
+  mergeSubjectsByLabel: false
+# Shared worklists live in Postgres: name a Secret holding the database URL
+# (postgresql://user:password@host:5432/db?sslmode=require). Without one, worklists stay in each
+# browser and cannot be shared.
+database:
+  secretName: ''
+  secretKey: database-url
+reconciler:
+  serviceAccount: scout-keycloak-fragment-reconciler
+  namespace: scout-core
+launchpad:
+  # true where the launchpad frames apps (/app/<id>); false runs the app on its own host, with
+  # the chip linking there.
+  shell: true
+  group: apps
+  weight: 15
+edge:
+  ingressClassName: traefik
+  annotations: {}
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 384Mi }

@@ -497,6 +497,24 @@ k3s_cluster:
     # a different version, like every other Scout component.)
 
     #---------------------------------------------------------------------------
+    # Data Explorer (optional — disabled by default)
+    #---------------------------------------------------------------------------
+    # Browse XNAT projects, subjects, sessions and scans, find sessions and work
+    # through them in worklists (`make install-data-explorer`, or part of `make
+    # all`). Needs enable_xnat. Enabling it also lets Data Explorer frame XNAT's
+    # viewer, so run `make install-xnat` too (roles/data_explorer/README.md).
+    # enable_data_explorer: true
+    # data_explorer_db_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+    #
+    # Show a session's report from the lake, read in Trino as the signed-in user:
+    # data_explorer_reports: true
+    # Read Find requests with a language model, here Scout's Ollama (enable_chat):
+    # data_explorer_llm_url: http://ollama.scout-analytics:11434
+    # data_explorer_llm_model: <a model your Ollama serves>
+    # Let processing worklists launch XNAT Container Service commands:
+    # data_explorer_processing_launch: true
+
+    #---------------------------------------------------------------------------
     # PostgreSQL
     #---------------------------------------------------------------------------
     postgres_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)

@@ -1,0 +1,89 @@
+# Data Explorer
+
+Browse XNAT projects, subjects, sessions and scans inside the Scout launchpad shell. The app is
+called Data Explorer and served at `data-explorer.<domain>`; its chart, image, Keycloak client
+and namespace use the `data-explorer` id too.
+
+- `frontend/` is the UI: React 19 and TypeScript, built with Vite.
+  `npm run build` writes it into `backend/data_explorer_app/static`, which the backend serves; the
+  hashed bundles under `assets/` are cached for a year and the page itself on every load.
+- `frontend/src/api.ts` picks one of two sources behind the same `Api`: **live** (XNAT through
+  the backend, `live.ts`) when the backend answers `/api/me`, otherwise **sample** (a synthetic
+  site, `sample.ts`, loaded only then), so the same build runs as the sample-data artifact.
+- `backend/data_explorer_app/` is a FastAPI app: its own Keycloak sign-in,
+  and a read-only, allowlisted GET proxy to XNAT that sends only the signed-in user's token
+  (`xnat-audience`). No service account, no writes: edits in the UI are local to the page.
+  Downloads stream through the same proxy as attachments, so they need no separate XNAT sign-in.
+- **Find** searches every session the user can open. A request in plain words goes to the
+  site's language model (an Ollama API), which only picks among the user's own projects,
+  modalities and years, and returns ordinary facet filters; without a model, the
+  page reads requests by keyword matching. "Scan type contains" asks XNAT, as the user, for the
+  sessions with a scan whose type (usually its series description) contains each word; XNAT
+  does the matching when the search runs, so the index holds no scan lists.
+- **Reports** are off unless `trino.enabled=true`. A session's report is fetched only when the
+  user clicks Show report, since report text isn't de-identified while the images are; the app
+  reads only the report text and its findings and impression sections, nothing else from the
+  report row. Find doesn't search report text, so a search can't turn identifying words into
+  the de-identified sessions they belong to.
+- Worklists made from Find results are kept in Postgres when `database.secretName` names a
+  Secret with the database URL; otherwise in each browser, unshared. Owners share a worklist
+  with other Data Explorer users, assign or split its sessions, and change its task; readers take the
+  next session (their own first, then unassigned, claimed so two readers never get the same one)
+  and work it. A worklist stores session references only, and every read is narrowed to the
+  sessions the reader's own XNAT access shows, so sharing a worklist never shares images. Each
+  has a kind: **Review**, **Scan QC** (ratings and pass/fail kept in the worklist, exported as
+  CSV, not written to XNAT), **Annotate** (opens the XNAT viewer and reads ROI collections back from
+  XNAT), or **Process** (an XNAT Container Service command run on every session; run status is
+  read from the user's own containers). Launching is the app's one write to XNAT: a same-origin
+  JSON POST, sent with the user's token, off unless `processing.launch=true`.
+- Downloads: up to about 2 GB, one zip that XNAT builds from a download catalog
+  (`/xapi/archive/downloadwithsize`, then `/xapi/archive/download/{id}/zip`). Larger ones open a
+  download tab (`/downloads/<id>`, outside the launchpad's frame): in Chrome or Edge it writes
+  each file to a folder the user picks, with progress, retries, and a resume that skips files
+  already saved; other browsers get zips of about 2 GB each. Each download is logged in the
+  `downloads` table with the user, the sessions and how far it got; the Downloads page lists them,
+  and a running download tab reports its progress to the app's other pages in the browser
+  (BroadcastChannel). The download dialog checks every selected session up to 300, and above
+  that asks XNAT for the exact size. `downloads.show=false` hides every download option from the
+  UI; the download routes stay, so it isn't access control.
+- Projects marked inactive in XNAT appear together as one entry, **Inactive projects**, and each
+  session keeps its own project for calls to XNAT. Subjects stay apart unless
+  `inactiveProjects.mergeSubjectsByLabel=true`, for sites where the subject labels in those
+  projects name the patient.
+- `helm/data-explorer` installs the app with a Keycloak realm fragment, a launchpad catalog chip (Apps
+  menu) and a deep-link ingress.
+
+## Develop
+
+    uv sync
+    uv run ruff check .
+    uv run pytest      # worklist tests also need a scratch Postgres:
+    docker run -d --rm --name data-explorer-test-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=data_explorer \
+      -p 127.0.0.1:55432:5432 postgres:16-alpine
+    DATA_EXPLORER_TEST_DATABASE_URL=postgresql://postgres:test@127.0.0.1:55432/data_explorer uv run pytest
+
+    cd frontend
+    npm ci
+    npm run dev        # sample data at http://127.0.0.1:5173
+    npm run lint && npm test && npm run build
+
+Scout's CI (`.github/workflows/ci.yaml`) runs the backend tests and the frontend lint, tests and
+build, and pre-commit formats both.
+
+## Deploy
+
+Ansible deploys the app when `enable_data_explorer` is true, with `make install-data-explorer` or
+as part of `make all`; see `ansible/roles/data_explorer/README.md`.
+
+Reports (`trino.enabled=true`) follow Scout's guide for apps that query Trino
+(`docs/source/customize/trino.md`). A site whose launchpad has no shell sets
+`launchpad.shell=false` to run the app on its own host.
+
+## Remove
+
+Set `enable_data_explorer` to false, then:
+
+    helm uninstall data-explorer -n data-explorer
+    kubectl delete namespace data-explorer
+
+The client secret is kept on uninstall (`helm.sh/resource-policy: keep`) until the namespace goes.

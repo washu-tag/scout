@@ -49,9 +49,12 @@ xnat_site_name: ''
 xnat_launchpad_description: Store, organize, and process imaging studies
 
 # --- Framing ---------------------------------------------------------------
-# Who may frame XNAT's pages: XNAT itself and the launchpad, plus any app a site
-# adds that shows XNAT pages in a frame.
-traefik_sameorigin_frame_ancestors: "'self' https://{{ server_hostname }}"
+# Who may frame XNAT's pages: XNAT itself, the launchpad and Data Explorer (its
+# viewer), plus any app a site adds that shows XNAT pages in a frame.
+traefik_sameorigin_frame_ancestors: >-
+  'self' https://{{ server_hostname }}{{
+  ' https://' ~ (data_explorer_subdomain | default('data-explorer')) ~ '.' ~ server_hostname
+  if enable_data_explorer | default(false) | bool else '' }}
 
 # --- First-boot site config (prefs-init.ini) ------------------------------
 # siteId prefixes XNAT-generated IDs: a letter, then letters, digits and

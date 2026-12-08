@@ -1292,6 +1292,17 @@ xnat_smtp_port: '1025'
 
 `xnat_namespace` is independent of the six consolidated `scout_*_namespace` variables — XNAT runs in its own namespace.
 
+#### Data Explorer (optional)
+
+Data Explorer browses XNAT projects, subjects, sessions and scans, finds sessions, and works through them in worklists. It is gated by `enable_data_explorer` (default `false`), needs `enable_xnat`, and is deployed with `make install-data-explorer` (or as part of `make all`). Shared worklists live in a database on the platform Postgres, which needs a password:
+
+```yaml
+enable_data_explorer: true
+data_explorer_db_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+```
+
+Turning it on also lets Data Explorer show XNAT's viewer in a frame, a setting XNAT's deploy applies, so run `make install-xnat` too. The `data_explorer` role README lists the other settings: reports from the lake, a language model for Find, and launching XNAT Container Service commands.
+
 ### Namespace Customization
 
 Scout uses 6 consolidated namespaces to organize services by function. Default namespaces are defined in `roles/scout_common/defaults/main.yaml`. Override them if needed:

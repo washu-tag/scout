@@ -70,6 +70,11 @@
 - name: Install XNAT
   import_playbook: xnat.yaml
 
+# Optional, self-gated on enable_data_explorer. After XNAT and the launchpad,
+# which it browses and opens in.
+- name: Install Data Explorer
+  import_playbook: data-explorer.yaml
+
 - name: Install data-generator
   import_playbook: data_generator.yaml
 

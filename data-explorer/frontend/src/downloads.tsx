@@ -1,0 +1,1168 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
+import type { Ctx } from './ctx';
+import { fmt } from './format';
+import { xnatProject } from './inactive';
+import type {
+  DownloadMode,
+  DownloadProgress,
+  DownloadRecord,
+  DownloadStatus,
+  Session,
+  Tone,
+} from './types';
+import { Failed, Icon, Loading, Pill, Tile, useLoad } from './ui';
+
+/* The download tab: large downloads run here, at the top level of their own tab, because a file
+ picker can't open inside the launchpad's frame and a transfer there would end when the user
+ moves to another app. Folder mode writes each file straight to a folder the user picks: real
+ progress, retries per file, and a second run in the same folder skips what is already there.
+ Browsers without folder access get zip parts of about 2 GB each, one XNAT catalog per part. */
+
+type DirectoryPicker = (options?: {
+  id?: string;
+  mode?: 'read' | 'readwrite';
+}) => Promise<FileSystemDirectoryHandle>;
+const directoryPicker = () =>
+  (window as Window & { showDirectoryPicker?: DirectoryPicker }).showDirectoryPicker;
+
+const PART_BYTES = 2e9;
+const WORKERS = 6;
+const RETRIES = [1000, 3000, 8000];
+export const canPickFolder = () => typeof directoryPicker() === 'function';
+export const ZIP_LIMIT = PART_BYTES;
+
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+const safe = (s: string | null | undefined) => {
+  const v = String(s || '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/[. ]+$/, '');
+  return !v || v === '.' || v === '..' ? '_' : v;
+};
+const jobName = (sessions: Session[]) =>
+  sessions.length === 1
+    ? safe(sessions[0].label)
+    : `data-explorer-${sessions.length}-sessions-${new Date().toISOString().slice(0, 10)}`;
+async function pool<T>(
+  items: T[],
+  n: number,
+  fn: (item: T, k: number) => Promise<void>,
+  onEach?: () => void,
+) {
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (next < items.length) {
+        const k = next++;
+        await fn(items[k], k);
+        if (onEach) onEach();
+      }
+    }),
+  );
+}
+
+interface Entry {
+  sid: string;
+  url: string | null;
+  path: string[];
+  size: number;
+}
+
+interface Plan {
+  entries: Entry[];
+  perSession: Map<string, number>;
+}
+
+// Every file the plan covers, from each session's file listing: scan resources whose scan type
+// and resource label were chosen, laid out the way XNAT lays out its zips.
+async function listFiles(
+  ctx: Ctx,
+  job: DownloadRecord,
+  sessions: Session[],
+  onProgress: (n: number) => void,
+) {
+  const types = new Set(job.scanTypes);
+  const formats = new Set(job.formats);
+  const entries: Entry[] = [];
+  const perSession = new Map<string, number>();
+  let listed = 0;
+  await pool(
+    sessions,
+    WORKERS,
+    async (s) => {
+      const [scans, groups] = await Promise.all([ctx.api.scans(s.id), ctx.api.files(s.id)]);
+      const scanOf = new Map(scans.map((x) => [x.id, x]));
+      let bytes = 0;
+      for (const g of groups) {
+        const scan = g.kind === 'scan' && scanOf.get(g.owner);
+        const type = scan && (scan.type || scan.desc);
+        if (!scan || !type || !types.has(type) || !formats.has(g.label)) continue;
+        const head = [
+          ...(job.layout === 'project' ? [xnatProject(s), s.subjectLabel] : []),
+          s.label,
+          'scans',
+        ].map(safe);
+        const folder = job.simplified
+          ? [safe(`${scan.id}-${type}`), safe(g.label)]
+          : [safe(scan.id), 'resources', safe(g.label), 'files'];
+        for (const f of g.files) {
+          entries.push({
+            sid: s.id,
+            url: ctx.api.downloadUrl(f.path),
+            path: [...head, ...folder, ...f.name.split('/').map(safe)],
+            size: f.size,
+          });
+          bytes += f.size;
+        }
+      }
+      perSession.set(s.id, bytes);
+    },
+    () => onProgress(++listed),
+  );
+  return { entries, perSession };
+}
+
+function useWakeLock(on: boolean) {
+  useEffect(() => {
+    if (!on || !navigator.wakeLock) return undefined;
+    let lock: WakeLockSentinel | null = null;
+    let gone = false;
+    const take = () =>
+      navigator.wakeLock.request('screen').then(
+        (l) => {
+          if (gone) l.release();
+          else lock = l;
+        },
+        () => {},
+      );
+    const back = () => {
+      if (document.visibilityState === 'visible') take();
+    };
+    take();
+    document.addEventListener('visibilitychange', back);
+    return () => {
+      gone = true;
+      document.removeEventListener('visibilitychange', back);
+      if (lock) lock.release();
+    };
+  }, [on]);
+}
+function useLeaveGuard(on: boolean) {
+  useEffect(() => {
+    if (!on) return undefined;
+    const f = (ev: BeforeUnloadEvent) => {
+      ev.preventDefault();
+      ev.returnValue = '';
+    };
+    window.addEventListener('beforeunload', f);
+    return () => window.removeEventListener('beforeunload', f);
+  }, [on]);
+}
+
+/* ---------- progress, shared across this browser's Data Explorer pages ---------- */
+// A download tab tells every other Data Explorer page in this browser how it is going, so the page that
+// opened it and the Downloads button can show progress; it also saves where it got to on the
+// server, for the list of downloads.
+export interface Progress extends Omit<DownloadProgress, 'status'> {
+  status: DownloadStatus;
+  speed?: number;
+  left?: number | null;
+  parts?: boolean;
+}
+export interface FeedMessage extends Progress {
+  id: string;
+  heard: number;
+}
+type Report = (m: Progress, save?: boolean) => void;
+
+const FEED = 'data-explorer-downloads';
+const FINAL = new Set<DownloadStatus>(['done', 'cancelled']);
+const openFeed = () => {
+  try {
+    return new BroadcastChannel(FEED);
+  } catch {
+    return null;
+  }
+};
+export function useDownloadFeed() {
+  const [feed, setFeed] = useState<Map<string, FeedMessage>>(() => new Map());
+  useEffect(() => {
+    const ch = openFeed();
+    if (!ch) return undefined;
+    ch.onmessage = (ev: MessageEvent<Omit<FeedMessage, 'heard'> | null>) => {
+      const m = ev.data;
+      if (m && m.id) setFeed((f) => new Map(f).set(m.id, { ...m, heard: Date.now() }));
+    };
+    const t = setInterval(
+      () =>
+        setFeed((f) => {
+          const n = new Map([...f].filter(([, m]) => Date.now() - m.heard < 15000));
+          return n.size === f.size ? f : n;
+        }),
+      5000,
+    );
+    return () => {
+      ch.close();
+      clearInterval(t);
+    };
+  }, []);
+  return feed;
+}
+export const isLive = (m: FeedMessage | undefined): m is FeedMessage =>
+  !!m && Date.now() - m.heard < 6000;
+function useReporter(ctx: Ctx, id: string): Report {
+  const ch = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    ch.current = openFeed();
+    return () => {
+      if (ch.current) ch.current.close();
+    };
+  }, []);
+  const { api } = ctx;
+  return useCallback(
+    (m, save) => {
+      if (ch.current) ch.current.postMessage({ id, ...m });
+      if (save && api.updateDownload)
+        api
+          .updateDownload(id, {
+            status: m.status,
+            filesTotal: m.filesTotal,
+            filesDone: m.filesDone,
+            bytesTotal: m.bytesTotal,
+            bytesDone: m.bytesDone,
+            failed: m.failed,
+          })
+          .catch(() => {});
+    },
+    [api, id],
+  );
+}
+const leftText = (sec: number | null | undefined) =>
+  sec == null
+    ? ''
+    : sec < 90
+      ? 'under 2 minutes left'
+      : sec < 5400
+        ? `about ${Math.round(sec / 60)} minutes left`
+        : `about ${(sec / 3600).toFixed(1)} hours left`;
+// Opens a download where it runs: its own tab, or this page with sample data.
+export const openDownloadTab = (ctx: Ctx, id: string) => {
+  if (ctx.api.mode === 'sample') ctx.nav({ view: 'download', download: id });
+  else window.open(`/downloads/${encodeURIComponent(id)}`, '_blank', 'noopener');
+};
+
+interface RunProps {
+  ctx: Ctx;
+  job: DownloadRecord;
+  sessions: Session[];
+  plan: Plan;
+  name: string;
+  report: Report;
+}
+
+/* ---------- folder mode ---------- */
+type RunState = 'ready' | 'running' | 'paused' | 'done' | 'stopped';
+
+interface Transfer {
+  done: Set<number>;
+  skipped: number;
+  bytes: number;
+  inflight: Map<number, number>;
+  failed: Map<number, string>;
+  speed: number;
+  abort: AbortController | null;
+  auth: boolean;
+  stopping: 'pause' | 'cancel' | null;
+}
+
+// What the page shows of a transfer, copied out of it as it runs.
+interface Seen {
+  moved: number;
+  done: number;
+  skipped: number;
+  inflight: [number, number][];
+  failed: [number, string][];
+  speed: number;
+  auth: boolean;
+}
+const UNSEEN: Seen = {
+  moved: 0,
+  done: 0,
+  skipped: 0,
+  inflight: [],
+  failed: [],
+  speed: 0,
+  auth: false,
+};
+const inFlight = (s: Transfer) => [...s.inflight.values()].reduce((a, b) => a + b, 0);
+const see = (s: Transfer): Seen => ({
+  moved: s.bytes + inFlight(s),
+  done: s.done.size,
+  skipped: s.skipped,
+  inflight: [...s.inflight],
+  failed: [...s.failed],
+  speed: s.speed,
+  auth: s.auth,
+});
+
+function FolderRun({ ctx, sessions, plan, name, report }: RunProps) {
+  const sample = ctx.api.mode === 'sample';
+  const total = plan.entries.reduce((a, e) => a + e.size, 0);
+  const [state, setState] = useState<RunState>('ready');
+  const [folder, setFolder] = useState<{
+    dir: FileSystemDirectoryHandle;
+    root: FileSystemDirectoryHandle;
+    label: string;
+  } | null>(null);
+  const [removed, setRemoved] = useState(false);
+  const [seen, setSeen] = useState<Seen>(UNSEEN);
+  const st = useRef<Transfer>({
+    done: new Set(),
+    skipped: 0,
+    bytes: 0,
+    inflight: new Map(),
+    failed: new Map(),
+    speed: 0,
+    abort: null,
+    auth: false,
+    stopping: null,
+  });
+  useWakeLock(state === 'running');
+  useLeaveGuard(state === 'running');
+  useEffect(() => {
+    if (state !== 'running') return undefined;
+    const t = setInterval(() => setSeen(see(st.current)), 500);
+    return () => clearInterval(t);
+  }, [state]);
+  // Bytes per second, smoothed over the last few seconds.
+  useEffect(() => {
+    if (state !== 'running') return undefined;
+    const s = st.current;
+    let last = s.bytes + inFlight(s);
+    let at = Date.now();
+    const t = setInterval(() => {
+      const now = s.bytes + inFlight(s);
+      const rate = ((now - last) * 1000) / Math.max(1, Date.now() - at);
+      s.speed = s.speed ? s.speed * 0.7 + rate * 0.3 : rate;
+      last = now;
+      at = Date.now();
+    }, 1000);
+    return () => clearInterval(t);
+  }, [state]);
+
+  const status: DownloadStatus = state === 'stopped' ? 'cancelled' : state;
+  const snapshot = (): Progress => {
+    const s = st.current;
+    const moved = s.bytes + inFlight(s);
+    return {
+      status,
+      filesTotal: plan.entries.length,
+      filesDone: s.done.size,
+      bytesTotal: total,
+      bytesDone: Math.round(moved),
+      failed: s.failed.size,
+      speed: s.speed,
+      left: s.speed > 0 ? (total - moved) / s.speed : null,
+    };
+  };
+  const snap = useRef(snapshot);
+  useEffect(() => {
+    snap.current = snapshot;
+  });
+  useEffect(() => {
+    report(snap.current(), true);
+  }, [status, report]);
+  useEffect(() => {
+    let n = 0;
+    const t = setInterval(() => {
+      n++;
+      report(snap.current(), status === 'running' && n % 10 === 0);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [status, report]);
+
+  const pick = async () => {
+    try {
+      const dir = await directoryPicker()!({ id: 'data-explorer-downloads', mode: 'readwrite' });
+      setFolder({
+        dir,
+        root: await dir.getDirectoryHandle(name, { create: true }),
+        label: dir.name,
+      });
+    } catch (e) {
+      if (!(e instanceof Error && e.name === 'AbortError')) ctx.toast(why(e));
+    }
+  };
+  type Dirs = Map<string, Promise<FileSystemDirectoryHandle>>;
+  const dirOf = async (dirs: Dirs, root: FileSystemDirectoryHandle, parts: string[]) => {
+    let h = root;
+    let key = '';
+    for (const p of parts) {
+      key += '/' + p;
+      if (!dirs.has(key)) dirs.set(key, h.getDirectoryHandle(p, { create: true }));
+      h = await dirs.get(key)!;
+    }
+    return h;
+  };
+  const fetchOne = async (dirs: Dirs, e: Entry, k: number, signal: AbortSignal) => {
+    const s = st.current;
+    const dir = await dirOf(dirs, folder!.root, e.path.slice(0, -1));
+    const leaf = e.path[e.path.length - 1];
+    const have = await dir.getFileHandle(leaf).then(
+      (h) => h.getFile(),
+      () => null,
+    );
+    if (have && have.size === e.size) {
+      s.skipped++;
+      return;
+    }
+    const res = await fetch(e.url!, { credentials: 'same-origin', signal });
+    if (res.status === 401) {
+      s.auth = true;
+      throw new Error('Your session ended.');
+    }
+    if (!res.ok) throw new Error(`XNAT answered ${res.status}.`);
+    const out = await (await dir.getFileHandle(leaf, { create: true })).createWritable();
+    let got = 0;
+    const count = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, c) {
+        got += chunk.byteLength;
+        s.inflight.set(k, got);
+        c.enqueue(chunk);
+      },
+    });
+    try {
+      await res.body!.pipeThrough(count).pipeTo(out);
+    } finally {
+      s.inflight.delete(k);
+    }
+  };
+  // Sample data has no files: each one "arrives" after a moment.
+  const simulate = async (e: Entry, k: number, signal: AbortSignal) => {
+    const s = st.current;
+    s.inflight.set(k, e.size / 2);
+    await new Promise((r) => setTimeout(r, 4));
+    s.inflight.delete(k);
+    if (signal.aborted) throw new DOMException('stopped', 'AbortError');
+  };
+  const run = async (only?: Set<number>) => {
+    const s = st.current;
+    const abort = new AbortController();
+    const dirs: Dirs = new Map();
+    const one = sample
+      ? simulate
+      : (e: Entry, k: number, signal: AbortSignal) => fetchOne(dirs, e, k, signal);
+    s.abort = abort;
+    s.auth = false;
+    setSeen(see(s));
+    setState('running');
+    const todo = plan.entries
+      .map((e, k) => [e, k] as const)
+      .filter(([, k]) => !s.done.has(k) && (!only || only.has(k)));
+    await pool(todo, sample ? 64 : WORKERS, async ([e, k]) => {
+      if (abort.signal.aborted) return;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await one(e, k, abort.signal);
+          s.done.add(k);
+          s.failed.delete(k);
+          s.bytes += e.size;
+          return;
+        } catch (err) {
+          if (abort.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+          if (s.auth || attempt >= RETRIES.length) {
+            s.failed.set(k, why(err));
+            if (s.auth) abort.abort();
+            return;
+          }
+          await new Promise((r) => setTimeout(r, RETRIES[attempt]));
+        }
+      }
+    });
+    s.abort = null;
+    setSeen(see(s));
+    setState(
+      abort.signal.aborted && !s.auth
+        ? s.stopping === 'cancel'
+          ? 'stopped'
+          : 'paused'
+        : s.done.size === plan.entries.length
+          ? 'done'
+          : 'paused',
+    );
+    s.stopping = null;
+  };
+  const stop = (how: 'pause' | 'cancel') => {
+    const s = st.current;
+    s.stopping = how;
+    if (s.abort) s.abort.abort();
+  };
+
+  const moved = seen.moved;
+  const pct = total
+    ? Math.min(100, (moved / total) * 100)
+    : (seen.done / Math.max(1, plan.entries.length)) * 100;
+  const eta = leftText(seen.speed > 0 ? (total - moved) / seen.speed : null);
+  const failed = seen.failed;
+  const needFolder = !folder && !sample;
+  const busy = state === 'running' || state === 'paused';
+  // The buttons sit in the header row and keep their place; everything that comes and goes is below.
+  const actions = needFolder ? (
+    <button className="btn primary" onClick={pick}>
+      <Icon name="folder" />
+      Choose a folder
+    </button>
+  ) : state === 'ready' ? (
+    <button className="btn primary" onClick={() => run()}>
+      <Icon name="download" />
+      Start download
+    </button>
+  ) : state === 'running' ? (
+    <>
+      <button className="btn" onClick={() => stop('pause')} title="Stop for now; Resume carries on">
+        Pause
+      </button>
+      <button
+        className="btn"
+        onClick={() => {
+          if (confirm('Cancel this download? It ends here; you can delete the files saved so far.'))
+            stop('cancel');
+        }}
+      >
+        Cancel
+      </button>
+    </>
+  ) : state === 'paused' ? (
+    <>
+      <button
+        className="btn"
+        onClick={() => {
+          if (confirm('Cancel this download? It ends here; you can delete the files saved so far.'))
+            setState('stopped');
+        }}
+      >
+        Cancel
+      </button>
+      <button className="btn primary" onClick={() => run()}>
+        <Icon name="download" />
+        Resume
+      </button>
+    </>
+  ) : null;
+  // Cancelling ends the download; the folder Data Explorer made can go with it.
+  const removeSaved = async () => {
+    if (!confirm(`Delete the folder ${name} and everything Data Explorer saved in it?`)) return;
+    try {
+      await folder!.dir.removeEntry(name, { recursive: true });
+      setRemoved(true);
+    } catch (e) {
+      ctx.toast(`The folder could not be deleted: ${why(e)}`);
+    }
+  };
+  return (
+    <div className="dm-run">
+      <div className="dm-head">
+        <div className="dm-amount">
+          <b className="num dm-big">{fmt.bytes(moved)}</b>
+          <span className="muted num">
+            {'of '}
+            {fmt.bytes(total)}
+          </span>
+        </div>
+        <div className="actions dm-actions">{actions}</div>
+      </div>
+      <span
+        className="progress dm-bar"
+        role="progressbar"
+        aria-valuenow={Math.floor(pct)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label="Download progress"
+      >
+        <i style={{ width: pct + '%' }} />
+      </span>
+      <div className="dm-row muted num">
+        <span>
+          {fmt.num(seen.done)}
+          {' of '}
+          {fmt.num(plan.entries.length)}
+          {' files'}
+          {seen.skipped ? ` · ${fmt.num(seen.skipped)} already there` : ''}
+          {failed.length ? ` · ${failed.length} failed` : ''}
+        </span>
+        <span>
+          <b className="dm-pct">{Math.floor(pct)}%</b>
+          {state === 'running'
+            ? ` · ${seen.speed ? fmt.bytes(seen.speed) + '/s' : 'starting…'}${eta ? ' · ' + eta : ''}`
+            : state === 'paused'
+              ? ' · Paused'
+              : state === 'stopped'
+                ? ' · Cancelled'
+                : state === 'done'
+                  ? ' · Finished'
+                  : ''}
+        </span>
+      </div>
+      {busy && (
+        <div className="dm-active">
+          {Array.from({ length: WORKERS }, (_, i) => {
+            const it = seen.inflight[i];
+            if (!it || state !== 'running')
+              return (
+                <div key={'e' + i} className="dm-file">
+                  <span />
+                </div>
+              );
+            const [k, got] = it;
+            const e = plan.entries[k];
+            return (
+              <div key={k} className="dm-file">
+                <span className="mono trunc">{e.path.slice(-3).join('/')}</span>
+                <span className="progress">
+                  <i style={{ width: Math.min(100, (got / Math.max(1, e.size)) * 100) + '%' }} />
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {needFolder && (
+        <p className="muted dm-where">
+          {'Data Explorer writes a folder named '}
+          <span className="mono">{name}</span>
+          {
+            ' inside the folder you choose, with one subfolder per session. If a download stops, choose the same folder again: files already there are skipped.'
+          }
+        </p>
+      )}
+      {folder && (
+        <p className="muted dm-where">
+          <Icon name="folder" size={14} />
+          {' Saving to '}
+          <span className="mono">
+            {folder.label}/{name}
+          </span>
+        </p>
+      )}
+      {state === 'running' && (
+        <div className="note t-slate">
+          <Icon name="lock" />
+          Keep this tab open until it finishes. Data Explorer keeps your computer awake meanwhile,
+          and asks before the tab closes. Progress also shows under Downloads in Data Explorer.
+        </div>
+      )}
+      {seen.auth && (
+        <div className="note t-amber">
+          <Icon name="alert" />
+          <span>
+            {'Your Scout session ended. '}
+            <a href={`/auth/login?rd=${encodeURIComponent(location.pathname)}`}>Sign in again</a>,
+            then choose the same folder: files already saved are skipped.
+          </span>
+        </div>
+      )}
+      {state === 'stopped' && (
+        <div className="dm-ended">
+          <div className="dm-ended-text">
+            <h2>Download cancelled</h2>
+            <p className="muted">
+              {removed ? (
+                `The folder ${name} was deleted.`
+              ) : seen.done && folder ? (
+                <>
+                  {fmt.plural(seen.done, 'file')}
+                  {' saved so far '}
+                  {seen.done === 1 ? 'is' : 'are'}
+                  {' in '}
+                  <span className="mono">
+                    {folder.label}/{name}
+                  </span>
+                  .
+                </>
+              ) : seen.done ? (
+                `${fmt.plural(seen.done, 'file')} were saved before you cancelled.`
+              ) : (
+                'Nothing was saved.'
+              )}
+              {
+                ' To download these sessions again, start over from Data Explorer or from Downloads.'
+              }
+            </p>
+          </div>
+          {folder && seen.done > 0 && !removed && (
+            <button className="btn danger" onClick={removeSaved}>
+              <Icon name="trash" />
+              Delete saved files
+            </button>
+          )}
+        </div>
+      )}
+      {state === 'done' && !failed.length && (
+        <div className="dm-done">
+          <Tile tone="emerald" icon="check" />
+          <div>
+            <h2>
+              {'All '}
+              {fmt.plural(plan.entries.length, 'file')}
+              {' saved'}
+            </h2>
+            <p className="muted">
+              {fmt.plural(sessions.length, 'session')}
+              {', '}
+              {fmt.bytes(total)}
+              {seen.skipped ? `, of which ${fmt.num(seen.skipped)} files were already there` : ''}.
+              You can close this tab.
+            </p>
+          </div>
+        </div>
+      )}
+      {failed.length > 0 && (state === 'paused' || state === 'done') && (
+        <div className="panel dm-failed">
+          <div className="p-row">
+            <b>
+              {fmt.plural(failed.length, 'file')}
+              {' could not be saved'}
+            </b>
+            <button className="btn sm" onClick={() => run(new Set(failed.map(([k]) => k)))}>
+              {'Retry '}
+              {failed.length === 1 ? 'it' : 'them'}
+            </button>
+          </div>
+          <div className="list">
+            {failed.slice(0, 8).map(([k, reason]) => (
+              <div key={k} className="li">
+                <span className="row-main">
+                  <span className="mono trunc">{plan.entries[k].path.slice(-3).join('/')}</span>
+                  <span className="row-l2">{reason}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------- zip parts ---------- */
+type PartStatus = 'preparing' | 'started' | 'failed';
+
+function PartsRun({ ctx, job, sessions, plan, name, report }: RunProps) {
+  const parts: { ids: string[]; bytes: number }[] = [];
+  let cur: { ids: string[]; bytes: number } | null = null;
+  for (const s of sessions) {
+    const b = plan.perSession.get(s.id) || 0;
+    if (!b) continue;
+    if (!cur || (cur.bytes + b > PART_BYTES && cur.ids.length)) {
+      cur = { ids: [], bytes: 0 };
+      parts.push(cur);
+    }
+    cur.ids.push(s.id);
+    cur.bytes += b;
+  }
+  const [status, setStatus] = useState<Record<number, PartStatus>>({});
+  const get = async (i: number) => {
+    const fileName = `${name}-part-${String(i + 1).padStart(2, '0')}-of-${String(parts.length).padStart(2, '0')}.zip`;
+    setStatus((x) => ({ ...x, [i]: 'preparing' }));
+    try {
+      const r = await ctx.api.prepareArchive({
+        sessions: parts[i].ids,
+        scanTypes: job.scanTypes,
+        formats: job.formats,
+        layout: job.layout,
+        simplified: job.simplified,
+        part: true,
+      });
+      const href = ctx.api.archiveUrl(r.id, fileName);
+      if (href) {
+        const a = document.createElement('a');
+        a.href = href;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      setStatus((x) => ({ ...x, [i]: 'started' }));
+    } catch (e) {
+      setStatus((x) => ({ ...x, [i]: 'failed' }));
+      ctx.toast(why(e));
+    }
+  };
+  const next = parts.findIndex((_, i) => !status[i]);
+  const started = Object.values(status).filter((x) => x === 'started').length;
+  const bytes = parts.reduce((a, p) => a + p.bytes, 0);
+  const state: DownloadStatus = started === parts.length ? 'done' : started ? 'running' : 'ready';
+  const snapshot = (): Progress => ({
+    status: state,
+    filesTotal: parts.length,
+    filesDone: started,
+    bytesTotal: bytes,
+    bytesDone: parts.filter((_, i) => status[i] === 'started').reduce((a, p) => a + p.bytes, 0),
+    failed: Object.values(status).filter((x) => x === 'failed').length,
+    parts: true,
+  });
+  const snap = useRef(snapshot);
+  useEffect(() => {
+    snap.current = snapshot;
+  });
+  useEffect(() => {
+    report(snap.current(), true);
+  }, [started, state, report]);
+  useEffect(() => {
+    const t = setInterval(() => report(snap.current()), 1000);
+    return () => clearInterval(t);
+  }, [report]);
+  return (
+    <div className="dm-run">
+      <p className="muted" style={{ margin: 0 }}>
+        {"This browser can't save into a folder, so the download is split into "}
+        {fmt.plural(parts.length, 'zip')}
+        {
+          ' of about 2 GB. Each one downloads on its own and can be fetched again if it fails. Chrome or Edge can save straight to a folder instead, with progress across the whole download.'
+        }
+      </p>
+      <div className="dm-parts">
+        {parts.map((p, i) => (
+          <div key={i} className="dm-part">
+            <span className="num dm-part-n">{i + 1}</span>
+            <span className="row-main">
+              <span>{fmt.plural(p.ids.length, 'session')}</span>
+              <span className="row-l2 num">{fmt.bytes(p.bytes)}</span>
+            </span>
+            <span className="muted">
+              {status[i] === 'preparing'
+                ? 'Preparing…'
+                : status[i] === 'started'
+                  ? 'Downloading in your browser'
+                  : status[i] === 'failed'
+                    ? 'Could not start'
+                    : ''}
+            </span>
+            <button
+              className={`btn sm${i === next ? ' primary' : ''}`}
+              disabled={status[i] === 'preparing'}
+              onClick={() => get(i)}
+            >
+              {status[i] ? 'Again' : 'Download'}
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- the page ---------- */
+export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
+  const job = useLoad(() => ctx.api.getDownload(id), [id]);
+  const report = useReporter(ctx, id);
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [listed, setListed] = useState(0);
+  const [error, setError] = useState<unknown>(null);
+  const sessions = job.data
+    ? job.data.sessions.map((sid) => ctx.byId.get(sid)).filter((s): s is Session => !!s)
+    : [];
+  useEffect(() => {
+    if (!job.data || !ctx.index || plan || (ctx.api.mode === 'live' && window.parent !== window))
+      return;
+    report({ status: 'listing', filesDone: 0, filesTotal: sessions.length }, true);
+    listFiles(ctx, job.data, sessions, (n) => {
+      setListed(n);
+      report({ status: 'listing', filesDone: n, filesTotal: sessions.length });
+    }).then(setPlan, setError);
+    // Lists once, when the plan and the session index are both in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job.data, ctx.index]);
+  const folderMode =
+    job.data && job.data.mode !== 'parts' && (canPickFolder() || ctx.api.mode === 'sample');
+  // A reload or pasted link can land this page in the launchpad's frame, where the browser won't
+  // open a folder picker and switching apps would end the transfer.
+  if (ctx.api.mode === 'live' && window.parent !== window) {
+    return (
+      <div className="wrap dm">
+        <div className="panel dm-step">
+          <Tile tone="indigo" icon="download" />
+          <div>
+            <h2>Downloads run in their own tab</h2>
+            <p className="muted">
+              That way the browser lets Data Explorer save to a folder, and the download keeps going
+              while you use the rest of Scout.
+            </p>
+            <a className="btn primary" href={location.pathname} target="_blank" rel="noopener">
+              <Icon name="external" />
+              Open in its own tab
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  const name = jobName(sessions);
+  return (
+    <div className="wrap dm">
+      {job.data && (
+        <p className="muted" style={{ margin: 0 }}>
+          {fmt.plural(job.data.sessions.length, 'session')}
+          {' · '}
+          {job.data.scanTypes.length > 3
+            ? fmt.plural(job.data.scanTypes.length, 'scan type')
+            : job.data.scanTypes.join(', ')}
+          {' · '}
+          {job.data.formats.join(', ')}
+          {' · '}
+          {job.data.layout === 'project'
+            ? 'folders by project and subject'
+            : 'a folder per session'}
+        </p>
+      )}
+      {job.loading && <Loading what="the download" />}
+      {job.error && <Failed error={job.error} />}
+      {job.data && !plan && !error && (
+        <div className="panel dm-step">
+          <span className="spin" aria-hidden="true" />
+          <div>
+            <h2>Listing files</h2>
+            <p className="muted num">
+              {fmt.num(listed)}
+              {' of '}
+              {fmt.num(sessions.length)}
+              {' sessions'}
+            </p>
+          </div>
+        </div>
+      )}
+      {!!error && <Failed error={error} />}
+      {job.data && sessions.length < job.data.sessions.length && (
+        <div className="note t-amber">
+          <Icon name="alert" />
+          {fmt.plural(job.data.sessions.length - sessions.length, 'session')}
+          {' in this download '}
+          {job.data.sessions.length - sessions.length === 1 ? 'is' : 'are'}
+          {' no longer in your XNAT projects and will be left out.'}
+        </div>
+      )}
+      {plan &&
+        job.data &&
+        (plan.entries.length ? (
+          <div className="panel">
+            {folderMode ? (
+              <FolderRun
+                ctx={ctx}
+                job={job.data}
+                sessions={sessions}
+                plan={plan}
+                name={name}
+                report={report}
+              />
+            ) : (
+              <PartsRun
+                ctx={ctx}
+                job={job.data}
+                sessions={sessions}
+                plan={plan}
+                name={name}
+                report={report}
+              />
+            )}
+          </div>
+        ) : (
+          <div className="panel empty">
+            <span>None of these sessions has files of the chosen scan types and formats.</span>
+          </div>
+        ))}
+    </div>
+  );
+}
+
+/* ---------- the user's downloads ---------- */
+const MODES: Record<DownloadMode, [string, string, Tone]> = {
+  folder: ['To a folder', 'folder', 'indigo'],
+  parts: ['Zip parts', 'download', 'cyan'],
+  zip: ['One zip', 'download', 'cyan'],
+  part: ['Zip part', 'download', 'cyan'],
+};
+const STATES: Record<DownloadStatus, [string, Tone]> = {
+  started: ['Started', 'slate'],
+  listing: ['Listing files', 'indigo'],
+  ready: ['Waiting to start', 'amber'],
+  running: ['Downloading', 'indigo'],
+  paused: ['Paused', 'amber'],
+  done: ['Finished', 'emerald'],
+  cancelled: ['Cancelled', 'slate'],
+  failed: ['Failed', 'rose'],
+};
+type Row = DownloadRecord & Partial<FeedMessage> & { live?: boolean };
+
+export function DownloadsPage({ ctx }: { ctx: Ctx }) {
+  const feed = useDownloadFeed();
+  const [rev, setRev] = useState(0);
+  const list = useLoad(() => ctx.api.listDownloads(), [rev]);
+  useEffect(() => {
+    const t = setInterval(() => setRev((n) => n + 1), 15000);
+    return () => clearInterval(t);
+  }, []);
+  const again = async (d: Row) => {
+    const name = `data-explorer-${d.sessions.length}-sessions.zip`;
+    try {
+      const r = await ctx.api.prepareArchive({
+        sessions: d.sessions,
+        scanTypes: d.scanTypes,
+        formats: d.formats,
+        layout: d.layout,
+        simplified: d.simplified,
+      });
+      const href = ctx.api.archiveUrl(r.id, name);
+      if (href) {
+        const a = document.createElement('a');
+        a.href = href;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      ctx.toast(href ? 'The zip is downloading.' : 'Sample data has no files.');
+      setRev((n) => n + 1);
+    } catch (e) {
+      ctx.toast(why(e));
+    }
+  };
+  const rows = (list.data || []).map((d): Row => {
+    const m = feed.get(d.id);
+    return isLive(m) ? { ...d, ...m, live: true } : d;
+  });
+  return (
+    <div className="wrap dm-list">
+      {list.loading && !list.data && <Loading what="your downloads" />}
+      {list.error && <Failed error={list.error} />}
+      {list.data &&
+        (rows.length ? (
+          <div className="panel dlr-list">
+            {rows.map((d) => {
+              const [modeLabel, icon, tone] = MODES[d.mode] || MODES.zip;
+              const [label, stTone] = (d.status && STATES[d.status]) || STATES.started;
+              const pct = d.bytesTotal
+                ? Math.min(100, Math.floor((100 * (d.bytesDone || 0)) / d.bytesTotal))
+                : null;
+              const n = (d.sessions || []).length;
+              return (
+                <div key={d.id} className="dlr">
+                  <Tile tone={tone} icon={icon} />
+                  <span className="row-main">
+                    <span className="dlr-title">
+                      {fmt.plural(n, 'session')}
+                      <span className="muted">
+                        {' · '}
+                        {(d.formats || []).join(', ')}
+                        {' · '}
+                        {(d.scanTypes || []).length > 2
+                          ? fmt.plural(d.scanTypes.length, 'scan type')
+                          : (d.scanTypes || []).join(', ')}
+                      </span>
+                    </span>
+                    <span className="row-l2">
+                      {modeLabel}
+                      {' · '}
+                      {fmt.rel(d.created)}
+                      {d.size
+                        ? ` · ${fmt.bytes(d.size)}`
+                        : d.bytesTotal
+                          ? ` · ${fmt.bytes(d.bytesTotal)}`
+                          : ''}
+                    </span>
+                  </span>
+                  <span className="dlr-state">
+                    <Pill tone={stTone} dot>
+                      {label}
+                      {d.live && d.status === 'listing'
+                        ? ` ${d.filesDone || 0} of ${d.filesTotal || 0}`
+                        : ''}
+                    </Pill>
+                    {pct != null && d.status !== 'done' && (
+                      <span className="dlr-progress">
+                        <span className="progress">
+                          <i style={{ width: pct + '%' }} />
+                        </span>
+                        <span className="muted num">
+                          {pct}%{d.live && d.status === 'running' ? ` · ${leftText(d.left)}` : ''}
+                        </span>
+                      </span>
+                    )}
+                  </span>
+                  <span className="actions">
+                    {d.mode === 'folder' || d.mode === 'parts' ? (
+                      d.live ? (
+                        <span className="muted dlr-note">Open in another tab</span>
+                      ) : (
+                        <button className="btn sm" onClick={() => openDownloadTab(ctx, d.id)}>
+                          {d.status === 'done'
+                            ? 'Open'
+                            : d.status === 'cancelled'
+                              ? 'Start again'
+                              : 'Resume'}
+                        </button>
+                      )
+                    ) : (
+                      <button className="btn sm" onClick={() => again(d)}>
+                        Download again
+                      </button>
+                    )}
+                    <button
+                      className="btn sm ghost"
+                      title="Select these sessions"
+                      onClick={() => {
+                        ctx.toggleSel(d.sessions, true);
+                        ctx.toast(`Selected ${fmt.plural(n, 'session')}.`);
+                      }}
+                    >
+                      Select
+                    </button>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="panel empty">
+            <Tile tone="slate" icon="download" />
+            <span>
+              No downloads yet. Select sessions anywhere in Data Explorer and choose Download.
+            </span>
+          </div>
+        ))}
+    </div>
+  );
+}
+
+// In the top bar: shows progress while a download runs in another tab, and opens the list.
+export function DownloadsButton({ ctx }: { ctx: Ctx }) {
+  const feed = useDownloadFeed();
+  const active = [...feed.values()].filter((m) => isLive(m) && !FINAL.has(m.status));
+  const running = active.filter((m) => m.status === 'running' && m.bytesTotal);
+  const pct = running.length
+    ? Math.floor(
+        (100 * running.reduce((a, m) => a + (m.bytesDone || 0), 0)) /
+          running.reduce((a, m) => a + (m.bytesTotal || 0), 0),
+      )
+    : null;
+  return (
+    <button
+      className={`btn dlbtn${active.length ? ' on' : ''}`}
+      onClick={() => ctx.nav({ view: 'downloads' })}
+      aria-label={pct != null ? `Downloads, ${pct}% done` : 'Downloads'}
+      title="Downloads"
+    >
+      {pct != null ? (
+        <>
+          <span className="dl-ring" style={{ '--p': pct } as CSSProperties} aria-hidden="true" />
+          <span className="num">{pct}%</span>
+        </>
+      ) : (
+        <>
+          <Icon name="download" />
+          <span className="tl">Downloads</span>
+        </>
+      )}
+    </button>
+  );
+}

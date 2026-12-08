@@ -1,0 +1,259 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it } from 'vitest';
+import App from './App';
+import { sampleApi } from './sample';
+
+beforeEach(() => {
+  localStorage.clear();
+  window.matchMedia ??= (() => ({ matches: false })) as unknown as typeof window.matchMedia;
+});
+
+async function open() {
+  const api = sampleApi();
+  const me = await api.me();
+  render(<App api={api} me={me} />);
+  return api;
+}
+
+describe('the sample site', () => {
+  it('lists projects and opens one', async () => {
+    await open();
+    const row = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    expect(screen.getByText('Sample data')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Data Explorer' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Find sessions' })).toBeInTheDocument();
+    await act(async () => fireEvent.click(row));
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(crumbs).getByText('Pulmonary Nodule Cohort')).toBeInTheDocument();
+  });
+
+  it('keeps the project header and description at every level of a project', async () => {
+    await open();
+    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(project));
+    const about = /^Chest CTs with a pulmonary nodule/;
+    expect(await screen.findByText(about, { selector: '.p-about' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Recently added' })).toBeInTheDocument();
+    expect(screen.queryByRole('listbox', { name: 'Sessions' })).not.toBeInTheDocument();
+
+    const subjects = screen.getByRole('listbox', { name: 'Subjects' });
+    await within(subjects).findByText('PN-0026', {}, { timeout: 3000 });
+    fireEvent.click(screen.getByRole('button', { name: /^One session/ }));
+    expect(within(subjects).getAllByRole('option')).toHaveLength(15);
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Show subjects' })).getByRole('button', {
+        name: /^All/,
+      }),
+    );
+
+    await act(async () => fireEvent.click(within(subjects).getByText('PN-0026')));
+    expect(await screen.findByText('Sessions over time')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('list', { name: 'Sessions over time' })).getAllByText('CT').length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByText(about, { selector: '.p-about' })).toBeInTheDocument();
+
+    const sessions = screen.getByRole('listbox', { name: 'Sessions' });
+    await act(async () => fireEvent.click(within(sessions).getAllByRole('option')[0]));
+    expect(
+      await screen.findByRole('list', { name: 'Scans' }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(about, { selector: '.p-about' })).toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: /^Files/ })));
+    expect(
+      await screen.findByRole('region', { name: 'Files' }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+  });
+
+  it("finds sessions from any page, in the open project's sessions on a project page", async () => {
+    await open();
+    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(project));
+    const find = await screen.findByRole('button', {
+      name: 'Find sessions in Pulmonary Nodule Cohort',
+    });
+    await act(async () => fireEvent.click(find));
+    const inUse = await screen.findByLabelText('Filters in use', {}, { timeout: 3000 });
+    expect(
+      within(inUse).getByRole('button', { name: 'Remove Project: Pulmonary Nodule Cohort' }),
+    ).toBeInTheDocument();
+    expect(document.querySelector('.topbar .btn.primary')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Describe the sessions you need'), {
+      target: { value: 'CT exams from 2025' },
+    });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Find' })));
+    const read = await screen.findByLabelText('Filters in use', {}, { timeout: 3000 });
+    await within(read).findByRole('button', { name: 'Remove CT' }, { timeout: 3000 });
+    expect(
+      within(read).getByRole('button', { name: 'Remove Project: Pulmonary Nodule Cohort' }),
+    ).toBeInTheDocument();
+  });
+
+  it('searches from the palette', async () => {
+    await open();
+    await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    const input = await screen.findByRole('combobox');
+    fireEvent.change(input, { target: { value: 'liver' } });
+    expect(
+      await screen.findByRole('option', { name: /Liver Mets Segmentation/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('option', { name: /Find sessions matching “liver”/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('names a new worklist after its owner and the date', async () => {
+    const api = await open();
+    const me = await api.me();
+    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(project));
+    const subjects = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
+    const subject = await within(subjects).findByText('PN-0026', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(subject));
+    const sessions = await screen.findByRole('listbox', { name: 'Sessions' }, { timeout: 3000 });
+    fireEvent.click(within(sessions).getAllByRole('checkbox')[0]);
+    fireEvent.click(
+      within(screen.getByRole('region', { name: 'Selected sessions' })).getByText(
+        'Add to worklist',
+      ),
+    );
+
+    const d = new Date();
+    const day = [d.getFullYear() % 100, d.getMonth() + 1, d.getDate()]
+      .map((n) => String(n).padStart(2, '0'))
+      .join('');
+    expect(await screen.findByLabelText('Name')).toHaveValue(`${me.username}_${day}`);
+  });
+
+  it('keeps a way back to every session after unassigning your last one', async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    const { sessions } = await api.index();
+    await api.createList({
+      name: 'Solo review',
+      items: sessions.slice(0, 2).map((s) => ({ session: s.id })),
+    });
+    render(<App api={api} me={me} />);
+    const card = await screen.findByText('Solo review', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(card));
+
+    const pick = await screen.findByRole('checkbox', { name: `Select ${sessions[0].label}` });
+    fireEvent.click(pick);
+    await act(async () =>
+      fireEvent.change(screen.getByRole('combobox', { name: 'Assign to' }), {
+        target: { value: me.username },
+      }),
+    );
+    const yours = await screen.findByRole('tab', { name: /^Yours/ });
+    await act(async () => fireEvent.click(yours));
+    fireEvent.click(screen.getByRole('checkbox', { name: `Select ${sessions[0].label}` }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Unassign' })));
+
+    expect(await screen.findByText('Nothing is assigned to you here.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /^All/ }));
+    expect(
+      screen.getByRole('checkbox', { name: `Select ${sessions[1].label}` }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('download options', () => {
+  const downloads = () => [
+    ...screen.queryAllByRole('button', { name: /download/i }),
+    ...screen.queryAllByRole('link', { name: /download/i }),
+  ];
+
+  it.each([true, false])('show on every page only when the site shows them (%s)', async (show) => {
+    const api = sampleApi();
+    const me = { ...(await api.me()), showDownloads: show };
+    render(<App api={api} me={me} />);
+    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    expect(downloads().length > 0).toBe(show);
+
+    await act(async () => fireEvent.click(project));
+    const subjects = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
+    const subject = await within(subjects).findByText('PN-0026', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(subject));
+    const sessions = await screen.findByRole('listbox', { name: 'Sessions' }, { timeout: 3000 });
+    fireEvent.click(within(sessions).getAllByRole('checkbox')[0]);
+    expect(
+      within(screen.getByRole('region', { name: 'Selected sessions' })).queryAllByRole('button'),
+    ).toHaveLength(show ? 3 : 2);
+    await act(async () => fireEvent.click(within(sessions).getAllByRole('option')[0]));
+    await screen.findByRole('list', { name: 'Scans' }, { timeout: 3000 });
+    expect(downloads().length > 0).toBe(show);
+
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: /^Files/ })));
+    await screen.findByRole('region', { name: 'Files' }, { timeout: 3000 });
+    const group = (
+      await screen.findAllByRole('button', { name: /^Show the files in/ }, { timeout: 3000 })
+    )[0];
+    fireEvent.click(group);
+    expect(downloads().length > 0).toBe(show);
+  });
+
+  it.each([
+    ['CT', 'CT exams', false],
+    ['MR', 'MRI exams', true],
+  ])('offer "Without localizers" only for MR sessions (%s)', async (modality, ask, shown) => {
+    const api = sampleApi();
+    const me = { ...(await api.me()), showDownloads: true };
+    render(<App api={api} me={me} />);
+    const find = await screen.findByRole('button', { name: 'Find sessions' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(find));
+    const box = await screen.findByLabelText(
+      'Describe the sessions you need',
+      {},
+      { timeout: 3000 },
+    );
+    fireEvent.change(box, { target: { value: ask } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Find' })));
+    const inUse = await screen.findByLabelText('Filters in use', {}, { timeout: 3000 });
+    await within(inUse).findByRole('button', { name: `Remove ${modality}` }, { timeout: 3000 });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select the sessions shown' }));
+    const tray = screen.getByRole('region', { name: 'Selected sessions' });
+    await act(async () => fireEvent.click(within(tray).getByRole('button', { name: 'Download' })));
+
+    const types = await screen.findByRole('group', { name: 'Scan types' }, { timeout: 3000 });
+    expect(within(types).getByText('LOCALIZER')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Without localizers' }) !== null).toBe(shown);
+  });
+
+  it.each([true, false])('show on a worklist only when the site shows them (%s)', async (show) => {
+    const api = sampleApi();
+    const me = { ...(await api.me()), showDownloads: show };
+    const { sessions } = await api.index();
+    await api.createList({
+      name: 'Solo review',
+      items: sessions.slice(0, 2).map((s) => ({ session: s.id })),
+    });
+    render(<App api={api} me={me} />);
+    const card = await screen.findByText('Solo review', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(card));
+    await screen.findByRole('heading', { name: 'Solo review' });
+    expect(downloads().length > 0).toBe(show);
+  });
+
+  it.each([true, false])(
+    'open from the address only when the site shows them (%s)',
+    async (show) => {
+      history.pushState(null, '', '/downloads/650ceba8-4545-4713-a8a8-ae607ded38a0');
+      try {
+        const api = { ...sampleApi(), mode: 'live' as const };
+        const me = { ...(await api.me()), showDownloads: show };
+        render(<App api={api} me={me} />);
+        const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+        expect(within(crumbs).queryByText('Download') !== null).toBe(show);
+        if (!show)
+          expect(
+            await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 }),
+          ).toBeInTheDocument();
+      } finally {
+        history.replaceState(null, '', '/');
+      }
+    },
+  );
+});
