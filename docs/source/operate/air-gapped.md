@@ -73,7 +73,7 @@ This requirement exists because air-gapped installations download SELinux packag
 ### Network Connectivity
 
 - Production nodes → Staging Harbor (HTTPS, typically port 443 but configurable in the inventory)
-- Production nodes → Staging Squid proxy (TCP port 3128, for IdP authentication)
+- Production nodes → Staging Squid proxy (TCP port 3128 for IdP authentication; 3129 for ACME certificates when cert-manager uses ACME; 3131 for model gateways when `squid_llm_domains` is set)
 - Ansible control → Staging K8s API (port 6443)
 - Ansible control → Production K8s API (port 6443)
 - Ansible control → All nodes (SSH, port 22)
@@ -309,36 +309,41 @@ Harbor acts as a transparent caching proxy for container registries:
 
 ### Squid Forward Proxy
 
-Squid is installed as a system service on the staging node to provide outbound HTTPS access for services on the air-gapped production cluster that need to reach external APIs — specifically, Keycloak's server-to-server calls to external identity provider (IdP) OAuth endpoints.
+Squid is installed as a system service on the staging node to provide outbound HTTPS access for services on the air-gapped production cluster that need to reach external APIs: Keycloak's calls to external identity providers (IdPs), cert-manager's ACME certificate requests, and notebooks' and Open WebUI's calls to model gateways.
 
 **How it works:**
 
-1. Squid listens on port 3128 on the staging node with a strict domain allowlist
-2. Keycloak on the production cluster is configured to route IdP traffic through the proxy
+1. Squid listens on a separate port for each kind of client, each with its own strict domain allowlist, so a client can reach only the domains its port allows
+2. Each client on the production cluster is configured to use its own port
 3. Squid permits HTTPS CONNECT requests only to allowed domains, and only from the production cluster's nodes, denying all other traffic
 4. Domains are matched by name only, so a request to a bare IP address is denied even if the address's reverse DNS name is an allowed domain
 
-**Allowed domains** are computed automatically from your IdP configuration:
+**Ports and allowed domains:**
 
-| IdP configured | Domains allowed |
-|----------------|-----------------|
-| `keycloak_microsoft_client_id` | `login.microsoftonline.com`, `graph.microsoft.com` |
-| `keycloak_gh_client_id` | `github.com`, `api.github.com` |
+| Port | Clients | Domains allowed |
+|------|---------|-----------------|
+| 3128 (`squid_port`) | Keycloak | `login.microsoftonline.com` and `graph.microsoft.com` when `keycloak_microsoft_client_id` is set; `github.com` and `api.github.com` when `keycloak_gh_client_id` is set; plus `squid_extra_allowed_domains` |
+| 3129 (`squid_acme_port`) | cert-manager | The Let's Encrypt ACME hosts and your acme-dns host, when `tls_mode: cert_manager` |
+| 3131 (`squid_llm_port`) | Notebooks, Open WebUI | `squid_llm_domains` |
+
+Squid opens a port only when its allowlist has domains.
 
 **Keycloak integration:**
 
 When `air_gapped: true` and an external IdP is configured, the Keycloak Ansible role automatically configures Keycloak's `spi-connections-http-client-default-proxy-mappings` SPI to route IdP traffic through Squid. No manual configuration is needed.
 
-**Adding extra domains:**
+**Model gateways and extra domains:**
 
-To allow additional outbound access through the proxy (e.g., for Azure OpenAI API), set `squid_extra_allowed_domains` in your staging inventory vars:
+List the model gateways that notebooks and Open WebUI call, such as a coding-agent gateway or an external OpenAI-compatible API, in `squid_llm_domains` in your staging inventory vars. `squid_extra_allowed_domains` adds domains to Keycloak's port only:
 
 ```yaml
 staging:
   vars:
-    squid_extra_allowed_domains:
-      - api.openai.com
+    squid_llm_domains:
+      - aiapi.wustl.edu
 ```
+
+A model gateway listed in `squid_extra_allowed_domains` before Squid had separate ports must move to `squid_llm_domains`; `make install-staging` warns when `squid_extra_allowed_domains` is set and `squid_llm_domains` isn't.
 
 **Allowed clients:**
 
@@ -356,7 +361,11 @@ staging:
 
 **Network requirements:**
 
-Production cluster nodes must be able to reach the staging node on port 3128 (TCP). Add this to the network connectivity requirements alongside the existing Harbor registry access.
+Production cluster nodes must be able to reach the staging node on each port Squid opens (TCP): 3128, plus 3129 when cert-manager uses ACME and 3131 when `squid_llm_domains` is set. Add these to the network connectivity requirements alongside the existing Harbor registry access.
+
+**Notebook egress:**
+
+JupyterHub's network policy blocks notebook pods from private addresses, so `jupyter_egress_allow_cidr` opens the staging node to them. Air-gapped, it opens only the ports notebooks use there (`jupyter_egress_allow_ports`): Squid's LLM port when notebook HTTPS goes through it, and Nexus's HTTPS port when packages come from it.
 
 ### K3s Artifact Distribution
 

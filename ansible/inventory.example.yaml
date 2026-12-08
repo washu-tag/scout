@@ -117,6 +117,9 @@ staging:
     # harbor_dockerhub_proxy_username: <account>
     # harbor_dockerhub_proxy_password: $(echo $DOCKERHUB_TOKEN | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
 
+    # Model gateways that notebooks and Open WebUI call through Squid's LLM port:
+    # squid_llm_domains:
+    #   - aiapi.wustl.edu
     # Squid serves only the production cluster nodes, found from each node's route to the
     # staging node. Set this to override them, e.g. behind NAT:
     # squid_client_cidrs:

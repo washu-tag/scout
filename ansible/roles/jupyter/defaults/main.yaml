@@ -129,7 +129,7 @@ jupyter_singleuser_environment: {}
 # Outbound HTTPS from notebook pods goes through Squid, which limits it to the allowlist.
 # Only on when a coding-agent gateway is configured; otherwise air-gapped pods get none.
 jupyter_singleuser_https_proxy: >-
-  {{ squid_proxy_url
+  {{ squid_llm_proxy_url
      if (jupyter_claude_available_models
          or jupyter_codex_requirements
          or jupyter_vscode_chat_models
@@ -169,6 +169,15 @@ jupyter_interfaces:
 # Must be in CIDR notation — use /32 for a single IP (a bare IP is not valid).
 # Leave empty to use the default policy (no extra private-IP egress).
 jupyter_egress_allow_cidr: ''
+# Ports that CIDR is open on. Air-gapped, these are the staging node's ports notebooks use:
+# Squid's LLM port when notebook HTTPS goes through it, and Nexus's when packages come
+# from it. Empty opens every port.
+jupyter_egress_allow_ports: >-
+  {{ (([jupyter_singleuser_https_proxy | urlsplit('port') | int] if jupyter_singleuser_https_proxy | length > 0 else [])
+      + ([pip_proxy_url | urlsplit('port') | default(443, true) | int]
+         if package_proxy_mode == 'nexus' and pip_proxy_url | length > 0 else []))
+     | unique
+     if air_gapped | default(false) | bool else [] }}
 
 # jupyterhub-idle-culler settings
 jupyter_cull_enabled: true

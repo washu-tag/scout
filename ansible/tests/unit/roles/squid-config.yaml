@@ -1,6 +1,6 @@
 ---
-# Squid's allowlist matches names only (dstdomain -n) and serves only the cluster
-# nodes, whose addresses the role finds with ip route get. The staging host and a
+# Each Squid port has its own name-only allowlist (dstdomain -n) and serves only the
+# cluster nodes, whose addresses the role finds with ip route get. The staging host and a
 # cluster node are this machine; Squid itself isn't installed.
 - name: Stand in for the staging host and a cluster node
   hosts: localhost
@@ -29,20 +29,31 @@
     - name: Render squid.conf
       ansible.builtin.set_fact:
         squid_conf: '{{ lookup("template", "../../../roles/squid/templates/squid.conf.j2") }}'
+        squid_conf_lines: '{{ lookup("template", "../../../roles/squid/templates/squid.conf.j2").splitlines() }}'
       vars:
         ansible_managed: test
-        squid_port: 3128
-        _squid_allowed_domains: [example.org, example.net]
         _squid_client_addresses: [10.0.0.1, 10.0.0.2/32]
+        _squid_ports:
+          - { name: idp, port: 3128, domains: [example.org, example.net] }
+          - { name: acme, port: 3129, domains: [] }
+          - { name: llm, port: 3131, domains: [llm.example.org] }
 
-    - name: Require name-only matching and the client check on the only allow rule
+    - name: Require a port, name-only allowlist and client check per kind of client
       ansible.builtin.assert:
         quiet: true
         that:
-          - "'acl allowed_domains dstdomain -n example.org example.net' in squid_conf.splitlines()"
-          - "'acl scout_clients src 10.0.0.1 10.0.0.2/32' in squid_conf.splitlines()"
-          - "squid_conf | regex_findall('(?m)^http_access allow.*$') == ['http_access allow CONNECT allowed_domains scout_clients']"
-          - "squid_conf.splitlines() | select('match', '^http_access ') | list | last == 'http_access deny all'"
+          - "'acl scout_clients src 10.0.0.1 10.0.0.2/32' in squid_conf_lines"
+          - "'http_port 3128 name=idp' in squid_conf_lines"
+          - "'http_port 3131 name=llm' in squid_conf_lines"
+          - "squid_conf_lines | select('match', '^http_port ') | list | length == 2"
+          - "'acl idp_domains dstdomain -n example.org example.net' in squid_conf_lines"
+          - "'acl llm_domains dstdomain -n llm.example.org' in squid_conf_lines"
+          - "squid_conf_lines | select('search', ' dstdomain ') | reject('search', ' dstdomain -n ') | list | length == 0"
+          - >-
+            squid_conf | regex_findall('(?m)^http_access allow.*$') == [
+              'http_access allow CONNECT idp_domains idp_port scout_clients',
+              'http_access allow CONNECT llm_domains llm_port scout_clients']
+          - "squid_conf_lines | select('match', '^http_access ') | list | last == 'http_access deny all'"
 
     - name: Read this machine's source address towards localhost
       ansible.builtin.command: ip -o route get 127.0.0.1

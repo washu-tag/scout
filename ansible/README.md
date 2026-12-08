@@ -714,9 +714,9 @@ instructions file. The skills in `skills/` and `notebook/skills/` go under
 and VS Code chat reads `/opt/scout/vscode` through a `~/.scout-vscode` link, since it
 only accepts folders under home.
 
-On air-gapped clusters, add the gateway domain to `squid_extra_allowed_domains` and
-make sure `jupyter_egress_allow_cidr` covers the staging node. Notebook pods reach it
-through Squid.
+On air-gapped clusters, add the gateway domain to `squid_llm_domains` and make sure
+`jupyter_egress_allow_cidr` covers the staging node. Notebook pods reach it through
+Squid's LLM port.
 
 VS Code needs a slightly looser Content Security Policy than the rest of Scout, so
 JupyterHub uses its own `jupyter-security-headers` middleware.

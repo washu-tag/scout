@@ -603,4 +603,11 @@ singleuser:
       - to:
           - ipBlock:
               cidr: '{{ jupyter_egress_allow_cidr }}'
+{% if jupyter_egress_allow_ports | length > 0 %}
+        ports:
+{% for port in jupyter_egress_allow_ports %}
+          - port: {{ port }}
+            protocol: TCP
+{% endfor %}
+{% endif %}
 {% endif %}
