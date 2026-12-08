@@ -989,14 +989,16 @@
         ]
       }{{- end }}
     ],
-    {{- /* The only `users` entry this realm has, and the only one it should
-        grow: Scout's people come from the approval workflow (ADR 0025), not
-        from here. A service account's roles are not expressible on a client, so
-        the grant has to go on the auto-created service-account user.
+    {{- /* The only `users` entries this realm has, and the only kind it should
+        grow: the service-account users of fragment_reconciler_svc and, with
+        XNAT on, xnat_role_reconciler_svc. Scout's people come from the approval
+        workflow (ADR 0025), not from here. A service account's roles are not
+        expressible on a client, so the grant has to go on the auto-created
+        service-account user.
 
         This does not endanger the workflow's users. keycloak-config-cli has no
         `import.managed.user` setting and no delete path for users at all, so
-        only the user named here is ever touched.
+        only the users named here are ever touched.
 
         Three details that are easy to get wrong:
 
