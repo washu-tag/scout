@@ -63,16 +63,18 @@ def xnat_role_reconciler_needed_repairs(
 def xnat_role_reconciler_account_state(login, logins_stdout, enabled_stdout):
     """absent, disabled, enabled, or unknown when XNAT's answers do not tell.
 
-    logins_stdout: the response to GET /xapi/users.
-    enabled_stdout: the response to GET /xapi/users/{login}/enabled.
+    logins_stdout: the response to GET /xapi/users. XNAT answers an empty list
+      when its query fails, so an empty list shows nothing.
+    enabled_stdout: the response to GET /xapi/users/{login}/enabled, which
+      decides whenever it is a boolean.
     """
-    logins = _body(logins_stdout, list)
-    if logins is not None and login not in logins:
-        return "absent"
     enabled = _body(enabled_stdout, bool)
-    if enabled is None:
-        return "unknown"
-    return "enabled" if enabled else "disabled"
+    if enabled is not None:
+        return "enabled" if enabled else "disabled"
+    logins = _body(logins_stdout, list)
+    if logins and login not in logins:
+        return "absent"
+    return "unknown"
 
 
 def xnat_role_reconciler_sso_linked(response_stdout):

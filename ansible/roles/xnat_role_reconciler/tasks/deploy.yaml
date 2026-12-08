@@ -38,6 +38,15 @@
          or _xnat_role_reconciler_restart_marker in
             (_xnat_role_reconciler_password_secret.result.metadata.annotations | default({}, true)) }}
 
+# A Deployment that this run installs starts with the current Secrets.
+- name: Look for a running reconciler
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: '{{ _xnat_role_reconciler_name }}'
+    namespace: '{{ xnat_namespace }}'
+  register: _xnat_role_reconciler_deployment
+
 - name: Parse Helm values
   ansible.builtin.set_fact:
     xnat_role_reconciler_helm_values: "{{ lookup('template', 'values.yaml.j2') | from_yaml }}"
@@ -59,7 +68,9 @@
     helm_chart_timeout: 5m
 
 - name: Restart the reconciler after a change to its XNAT account or password
-  when: _xnat_role_reconciler_restart | bool
+  when:
+    - _xnat_role_reconciler_restart | bool
+    - _xnat_role_reconciler_deployment.resources | length > 0
   kubernetes.core.k8s:
     state: patched
     kind: Deployment
