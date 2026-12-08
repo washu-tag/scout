@@ -1,0 +1,96 @@
+---
+# Runs when enable_xnat is false, before the XNAT play ends. XNAT itself is left
+# as it is, and XNAT accounts keep their XNAT site roles.
+- name: Remove the XNAT role reconciler's Helm release
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: deploy_helm_chart
+  vars:
+    helm_chart_name: '{{ _xnat_role_reconciler_name }}'
+    helm_chart_namespace: '{{ xnat_namespace }}'
+    helm_chart_state: absent
+
+- name: Remove the reconciler's Secrets
+  loop:
+    - '{{ xnat_role_reconciler_keycloak_secret_name }}'
+    - '{{ xnat_role_reconciler_xnat_secret_name }}'
+  kubernetes.core.k8s:
+    state: absent
+    api_version: v1
+    kind: Secret
+    name: '{{ item }}'
+    namespace: '{{ xnat_namespace }}'
+
+# The StatefulSet, not its pod: the pod is missing while XNAT is scaled to zero
+# or being replaced.
+- name: Look for an installed XNAT
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: StatefulSet
+    name: "{{ xnat_helm_release_name | default('xnat') }}"
+    namespace: '{{ xnat_namespace }}'
+  register: _xnat_role_reconciler_xnat_statefulset
+
+# XNAT was never installed: nothing more to do.
+- name: Disable the reconciler's XNAT account in an installed XNAT
+  when: _xnat_role_reconciler_xnat_statefulset.resources | length > 0
+  vars:
+    _xnat_role_reconciler_admin_can_ask: >-
+      {{ _xnat_role_reconciler_xnat_api.stdout | default('') == '200'
+         and xnat_admin_password | default('') | length > 0 }}
+  block:
+    - name: Ask whether XNAT's REST API answers
+      kubernetes.core.k8s_exec:
+        namespace: '{{ xnat_namespace }}'
+        pod: "{{ xnat_helm_release_name | default('xnat') }}-0"
+        container: xnat
+        command: >-
+          sh -c "curl -s -o /dev/null -w '%{http_code}' --max-time 10
+          http://localhost:8080/xapi/siteConfig/buildInfo"
+      register: _xnat_role_reconciler_xnat_api
+      changed_when: false
+      failed_when: false
+
+    - name: Read whether the reconciler's XNAT account is enabled
+      when: _xnat_role_reconciler_admin_can_ask | bool
+      ansible.builtin.include_role:
+        name: xnat
+        tasks_from: xnat_api
+      vars:
+        _xnat_api_requests: '{{ _xnat_role_reconciler_enabled_read }}'
+
+    - name: Note whether the reconciler's XNAT account is enabled
+      ansible.builtin.set_fact:
+        _xnat_role_reconciler_account_state: >-
+          {{ (xnat_role_reconciler_xnat_username | xnat_role_reconciler_account_state(
+                _xnat_api_responses.results[0].stdout, _xnat_api_responses.results[1].stdout))
+             if _xnat_role_reconciler_admin_can_ask | bool else 'unknown' }}
+
+    # k8s_exec runs its command in check mode too.
+    - name: Disable the account as admin
+      when:
+        - _xnat_role_reconciler_account_state == 'enabled'
+        - not ansible_check_mode
+      ansible.builtin.include_role:
+        name: xnat
+        tasks_from: xnat_api
+      vars:
+        _xnat_api_requests: '{{ _xnat_role_reconciler_disable }}'
+
+    - name: Note whether the reconciler's XNAT account is disabled
+      ansible.builtin.set_fact:
+        _xnat_role_reconciler_account_disabled: >-
+          {{ _xnat_role_reconciler_account_state in ['absent', 'disabled']
+             or (_xnat_role_reconciler_account_state == 'enabled'
+                 and (ansible_check_mode
+                      or _xnat_api_responses.results[0].stdout.split('\n') | first
+                         is match('(2[0-9][0-9]|304|404)$'))) }}
+
+    - name: Warn that the reconciler's XNAT account may still be enabled
+      when: not _xnat_role_reconciler_account_disabled | bool
+      ansible.builtin.debug:
+        msg: >-
+          XNAT did not answer, refused admin or the disable request, or
+          xnat_admin_password is unset, so the local XNAT account
+          {{ xnat_role_reconciler_xnat_username }} may still be enabled with
+          Administrator. Disable it in XNAT's user administration.

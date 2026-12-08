@@ -1,0 +1,144 @@
+---
+- name: Verify the XNAT role reconciler's Ansible files
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../../../roles/scout_common/defaults/main.yaml
+    - ../../../roles/xnat/defaults/main.yaml
+    - ../../../roles/xnat_role_reconciler/defaults/main.yaml
+    - ../../../roles/xnat_role_reconciler/vars/main.yaml
+  vars:
+    _roles: '{{ playbook_dir }}/../../../roles'
+    _chart: '{{ playbook_dir }}/../../../../helm/xnat-role-reconciler'
+  tasks:
+    - name: Require the login to be URL-encoded in the account request paths
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _xnat_role_reconciler_login_path == '/xapi/users/svc%40x%20y'
+          - _xnat_role_reconciler_repair[2].path == '/xapi/users/svc%40x%20y/roles/Administrator'
+      vars:
+        xnat_role_reconciler_xnat_username: svc@x y
+
+    - name: Parse the body after the status line of an XNAT REST API response
+      ansible.builtin.set_fact:
+        _parsed_logins: >-
+          {{ _xnat_role_reconciler_response_body }}
+      vars:
+        _xnat_api_responses: { results: [{ stdout: "200\n[\"admin\",\"svc-roles\"]" }] }
+
+    - name: Parse a body that spans lines
+      ansible.builtin.set_fact:
+        _parsed_roles: >-
+          {{ _xnat_role_reconciler_response_body }}
+      vars:
+        _xnat_api_responses:
+          { results: [{ stdout: "200\n[\n  \"Administrator\",\n  \"non_expiring\"\n]\n" }] }
+
+    - name: Require the parsed bodies
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _parsed_logins == ['admin', 'svc-roles']
+          - _parsed_roles == ['Administrator', 'non_expiring']
+
+    - name: Require the deploy to trim the reconciler's secrets
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _xnat_role_reconciler_create[0].body.password == 'pw "$x'
+          - _xnat_role_reconciler_repair[1].body.password == 'pw "$x'
+          - _xnat_role_reconciler_xnat_password == 'pw "$x'
+          - _xnat_role_reconciler_keycloak_client_secret == 'kc'
+      vars:
+        xnat_role_reconciler_xnat_password: "pw \"$x\n"
+        keycloak_xnat_role_reconciler_svc_client_secret: "kc\n"
+        enable_xnat: true
+        server_hostname: scout.test
+
+    - name: Check the reconciler's settings
+      ansible.builtin.include_tasks: xnat-role-reconciler-validate.yaml
+      loop:
+        - { name: valid settings, ok: true }
+        - { name: secrets that end in a newline, ok: true, secret: "kc\n", password: "pw\n" }
+        - { name: dry-run as a boolean, ok: true, dry_run: true }
+        - { name: dry-run as an inventory string, ok: true, dry_run: 'true' }
+        - { name: dry-run as yes, ok: true, dry_run: 'yes' }
+        - { name: an empty password, ok: false, password: '' }
+        - { name: a secret of whitespace only, ok: false, secret: " \n" }
+        - { name: a mistyped dry-run, ok: false, dry_run: ture }
+        - { name: dry-run with a trailing space, ok: false, dry_run: 'true ' }
+        - { name: an empty dry-run, ok: false, dry_run: '' }
+        - { name: the login admin, ok: false, username: admin }
+        - { name: the login Admin with spaces, ok: false, username: ' Admin ' }
+        - name: two mappings, one in dry-run
+          ok: true
+          mappings:
+            - { keycloak_group: /scout-admin, xnat_role: Administrator }
+            - { keycloak_group: /forms, xnat_role: CustomFormManager, dry_run: true }
+        - name: a nested Keycloak group
+          ok: false
+          mappings: [{ keycloak_group: /scout-admin/sub, xnat_role: Administrator }]
+          message: 'mappings entry 0: keycloak_group must be a top-level group path'
+        - name: one XNAT site role in two mappings
+          ok: false
+          mappings:
+            - { keycloak_group: /scout-admin, xnat_role: Administrator }
+            - { keycloak_group: /forms, xnat_role: Administrator }
+          message: 'xnat_role Administrator appears in more than one entry'
+        - name: a mapping flag that is not a boolean
+          ok: false
+          mappings: [{ keycloak_group: /scout-admin, xnat_role: Administrator, retire: 'yes' }]
+          message: 'mappings entry 0: retire must be true or false'
+      loop_control:
+        loop_var: case
+        label: '{{ case.name }}'
+
+    - name: Run the reconciler's checks with neither secret defined
+      block:
+        - name: Run validate.yaml without the secrets
+          ansible.builtin.include_tasks: '{{ _roles }}/xnat_role_reconciler/tasks/validate.yaml'
+      rescue:
+        - name: Note the failure message
+          ansible.builtin.set_fact:
+            _missing_secrets_message: '{{ ansible_failed_result.msg }}'
+
+    - name: Require the instructions and the dry-run note, not an undefined-variable error
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - "'are required when enable_xnat is true' in (_missing_secrets_message | default(''))"
+          - "'xnat_role_reconciler_dry_run: true' in (_missing_secrets_message | default(''))"
+
+    - name: Render the chart from the role's values
+      ansible.builtin.include_tasks: xnat-role-reconciler-values.yaml
+      loop:
+        - name: defaults
+          vars: {}
+          dry_run: 'false'
+          mappings: [{ keycloak_group: /scout-admin, xnat_role: Administrator }]
+          resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 256Mi } }
+        - name: dry-run as an inventory string, a second mapping, a memory override
+          vars:
+            xnat_role_reconciler_dry_run: 'true'
+            xnat_role_reconciler_mappings:
+              - { keycloak_group: /scout-admin, xnat_role: Administrator }
+              - { keycloak_group: /forms, xnat_role: CustomFormManager, dry_run: true }
+            xnat_role_reconciler_resources: { limits: { memory: 512Mi } }
+            xnat_role_reconciler_image_repository: registry.test/reconciler
+            xnat_role_reconciler_image_tag: '1.2.3'
+            xnat_role_reconciler_xnat_username: svc-roles
+            xnat_role_reconciler_keycloak_secret_name: kc-secret
+            xnat_role_reconciler_xnat_secret_name: xnat-secret
+            keycloak_internal_url: http://kc.test:8080
+            keycloak_realm_name: other
+            xnat_helm_release_name: xnat-site
+          dry_run: 'true'
+          mappings:
+            - { keycloak_group: /scout-admin, xnat_role: Administrator }
+            - { keycloak_group: /forms, xnat_role: CustomFormManager, dry_run: true }
+          resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 512Mi } }
+      loop_control:
+        loop_var: case
+        label: '{{ case.name }}'

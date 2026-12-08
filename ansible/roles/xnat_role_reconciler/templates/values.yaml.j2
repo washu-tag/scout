@@ -1,0 +1,29 @@
+# XNAT role reconciler Helm values - rendered from Ansible.
+# Only what the site decides; the rest is left to the chart's own values.yaml.
+image:
+  repository: '{{ xnat_role_reconciler_image_repository }}'
+  tag: '{{ xnat_role_reconciler_image_tag }}'
+  pullPolicy: '{{ xnat_role_reconciler_image_pull_policy }}'
+
+keycloak:
+  url: '{{ keycloak_internal_url }}'
+  realm: '{{ keycloak_realm_name }}'
+  existingSecret: '{{ xnat_role_reconciler_keycloak_secret_name }}'
+
+xnat:
+  url: 'http://{{ xnat_helm_release_name }}'
+  username: '{{ xnat_role_reconciler_xnat_username }}'
+  existingSecret: '{{ xnat_role_reconciler_xnat_secret_name }}'
+
+mappings: {{ xnat_role_reconciler_mappings | to_json }}
+
+dryRun: {{ xnat_role_reconciler_dry_run | bool | to_json }}
+
+networkPolicy:
+  prometheusNamespace: '{{ prometheus_namespace }}'
+  keycloakNamespace: '{{ keycloak_namespace }}'
+  xnatPodLabels:
+    app.kubernetes.io/name: xnat
+    app.kubernetes.io/instance: '{{ xnat_helm_release_name }}'
+
+resources: {{ xnat_role_reconciler_resources_default | combine(xnat_role_reconciler_resources | default({}), recursive=true) | to_json }}

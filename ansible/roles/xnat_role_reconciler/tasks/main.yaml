@@ -1,0 +1,10 @@
+---
+# Runs after the xnat role, with XNAT's REST API answering.
+- name: Validate the reconciler's settings
+  ansible.builtin.import_tasks: validate.yaml
+
+- name: Create or repair the reconciler's XNAT account
+  ansible.builtin.import_tasks: account.yaml
+
+- name: Deploy the XNAT role reconciler
+  ansible.builtin.import_tasks: deploy.yaml
