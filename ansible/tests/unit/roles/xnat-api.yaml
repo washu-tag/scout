@@ -1,0 +1,89 @@
+---
+# Run from ansible/ with ANSIBLE_COLLECTIONS_PATH=tests/unit/collections, so that
+# kubernetes.core is the stand-in collection.
+- name: Verify the xnat role's calls to its REST API
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    _roles: '{{ playbook_dir }}/../../../roles'
+    xnat_namespace: xnat
+    xnat_helm_release_name: xnat
+    xnat_admin_password: test-password
+    _xnat_api_wait_delay: 0
+  tasks:
+    - name: Run the wait against each script of answers
+      ansible.builtin.include_tasks: xnat-wait-for-api-case.yaml
+      loop:
+        - name: XNAT ready at once
+          anonymous: ['200']
+          admin: ['200']
+          ok: true
+          calls: { anonymous: 1, admin: 1 }
+        - name: XNAT starting, then answering
+          anonymous: ['000', '503', '200']
+          admin: ['200']
+          ok: true
+          calls: { anonymous: 3, admin: 1 }
+        - name: admin created shortly after XNAT answers
+          anonymous: ['200']
+          admin: ['401', '401', '200']
+          ok: true
+          calls: { anonymous: 1, admin: 3 }
+        - name: a wrong xnat_admin_password stops after six sign-ins
+          anonymous: ['200']
+          admin: ['401']
+          ok: false
+          calls: { anonymous: 1, admin: 6 }
+      loop_control:
+        loop_var: case
+        label: '{{ case.name }}'
+
+    - name: Configure a DICOM receiver that XNAT refuses
+      ansible.builtin.include_tasks: xnat-dicom-case.yaml
+      loop:
+        - name: a new receiver
+          receivers: "200\n[]"
+          change: '-X POST .*8080/xapi/dicomscp;'
+          reply: "400\nport 8104 is in use"
+          message: "XNAT:8104: POST /xapi/dicomscp failed: 400\nport 8104 is in use"
+        - name: a receiver with one field that differs
+          receivers: "200\n[{\"id\": 7, \"aeTitle\": \"XNAT\", \"port\": 8104, \"enabled\": false}]"
+          change: '-X PUT .*8080/xapi/dicomscp/7;'
+          reply: "409\nreceiver 7 is busy"
+          message: "XNAT:8104: PUT /xapi/dicomscp/7 failed: 409\nreceiver 7 is busy"
+      loop_control:
+        loop_var: case
+        label: '{{ case.name }}'
+
+    - name: Configure a site-wide anonymization that XNAT refuses
+      ansible.builtin.include_tasks: xnat-site-anon-case.yaml
+
+    - name: Set up the stand-ins for accepted requests
+      ansible.builtin.include_tasks: fake-cluster.yaml
+      vars:
+        _cluster:
+          exec:
+            - name: logins
+              match: '-X GET http://localhost:8080/xapi/users;'
+              answers: ["200\n[\"login-list-marker\"]"]
+            - name: receiver
+              match: '-X POST .*8080/xapi/dicomscp;'
+              answers: ["200\n{\"reply\": \"receiver-reply-marker\"}"]
+
+    - name: Call XNAT's REST API with -v
+      ansible.builtin.command:
+        cmd: ansible-playbook -v -i localhost, tests/unit/roles/xnat-api-output.yaml
+        chdir: '{{ playbook_dir }}/../../..'
+      environment:
+        FAKE_K8S: '{{ _fake_k8s.path }}'
+      register: _verbose_run
+      changed_when: false
+
+    - name: Require no response in the output of accepted calls
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - "'login-list-marker' not in _verbose_run.stdout"
+          - "'receiver-reply-marker' not in _verbose_run.stdout"
+          - (lookup('file', _fake_k8s.path) | from_json).calls == ['logins', 'receiver']

@@ -1,0 +1,14 @@
+---
+# Write _cluster, the state of the kubernetes.core stand-ins (see
+# tests/unit/collections/.../module_utils/fake_cluster.py), to a new file whose
+# path lands in _fake_k8s.path. Callers pass it in the environment as FAKE_K8S.
+- name: Create the stand-ins' state file
+  ansible.builtin.tempfile:
+    suffix: .json
+  register: _fake_k8s
+
+- name: Write the stand-ins' state
+  ansible.builtin.copy:
+    dest: '{{ _fake_k8s.path }}'
+    content: '{{ _cluster | to_json }}'
+    mode: '0600'
