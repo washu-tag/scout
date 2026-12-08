@@ -95,12 +95,38 @@ def test_masks_the_admin_password_in_its_authorization_header():
     assert result["msg"] == "Basic ********"
 
 
+def test_masks_the_request_body_in_a_failed_call_message():
+    body = base64.b64encode(b'{"password": "body-secret"}').decode()
+    calls = {
+        "results": [
+            call(
+                {"method": "PUT", "path": "/x", "body": {"password": "body-secret"}},
+                msg=f'Failed: sh -c "echo {body} | base64 -d > /tmp/xnat-api.json"',
+            )
+        ]
+    }
+    (result,) = xnat_api_responses(calls, ADMIN)["results"]
+    assert (
+        result["msg"]
+        == 'Failed: sh -c "echo ******** | base64 -d > /tmp/xnat-api.json"'
+    )
+
+
 def test_no_calls_and_no_admin_password():
     assert xnat_api_responses({}, "") == {"results": []}
     (result,) = xnat_api_responses(
         {"results": [call({"method": "GET", "path": "/x"}, msg="down")]}, ""
     )["results"]
     assert result["msg"] == "down"
+    (result,) = xnat_api_responses(
+        {
+            "results": [
+                call({"method": "GET", "path": "/x"}, msg="echo e30= | base64 -d")
+            ]
+        },
+        "",
+    )["results"]
+    assert result["msg"] == "echo ******** | base64 -d"
 
 
 def result(stdout, ok="2[0-9][0-9]", msg="", label="/x"):
