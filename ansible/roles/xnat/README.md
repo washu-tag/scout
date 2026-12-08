@@ -42,7 +42,7 @@ XNAT site roles (`Administrator`, plugin roles) follow Keycloak groups through t
 > grants `xnat-access`, and it also grants the edge's `oauth2-proxy-user`, so a
 > bearer request meets at least the edge's bar. The same route also serves the public
 > `/.well-known/oauth-protected-resource` document, from which the Workstation learns
-> the realm and its client ID; the openid plugin publishes it from 2.0.0.
+> the realm and its client ID; the openid plugin publishes it.
 
 ## How it deploys
 

@@ -5,8 +5,16 @@ from dataclasses import dataclass, field
 
 from .executor import ChangeResult
 from .logfmt import event
-from .metrics import Metrics
-from .model import Action, Change, CheckResult, MappingPlan, Outcome
+from .metrics import OUTCOME_UNKNOWN, Metrics
+from .model import (
+    APPROVAL_GROUPS,
+    Action,
+    Change,
+    CheckResult,
+    MappingPlan,
+    Outcome,
+    SkipReason,
+)
 
 
 @dataclass
@@ -107,6 +115,11 @@ def report_change(
     else:
         failure = result.failure or "not_confirmed"
         metrics.change_failures.labels(change.action.value, change.role, failure).inc()
+        known: dict[str, object] = {}
+        if failure == OUTCOME_UNKNOWN:
+            known["keycloak_user"] = ",".join(sorted(result.keycloak_users))
+            if result.reason is not None:
+                known["removal_reason"] = result.reason
         states.report(
             key,
             (failure, result.status),
@@ -118,6 +131,7 @@ def report_change(
             role=change.role,
             reason=failure,
             status=result.status,
+            **known,
         )
 
 
@@ -126,6 +140,11 @@ def report_check(states: States, result: CheckResult) -> None:
     for check in result.checks:
         if check.skip is None:
             continue
+        groups = (
+            APPROVAL_GROUPS
+            if check.skip is SkipReason.APPROVAL_GROUP_UNAVAILABLE
+            else (check.mapping.group,)
+        )
         key = ("skip", check.mapping.role)
         active.add(key)
         states.report(
@@ -136,7 +155,10 @@ def report_check(states: States, result: CheckResult) -> None:
             role=check.mapping.role,
             group=check.mapping.group,
             reason=check.skip,
-            status=result.read_failures.get(check.mapping.group, 0),
+            status=next(
+                (result.read_failures[g] for g in groups if g in result.read_failures),
+                0,
+            ),
         )
     states.retain("skip", active)
     states.report_each(
