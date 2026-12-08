@@ -84,6 +84,22 @@ def test_alerts_and_dashboard_filter_and_group_only_by_exported_labels():
                         assert name in labels[metric], (path.name, metric, name)
 
 
+def test_backoff_and_credentials_rejected_export_both_services_when_clear():
+    metrics = Metrics(["Administrator"])
+    metrics.snapshot = Snapshot()
+    series = {
+        (sample.name, sample.labels.get("service"), sample.value)
+        for family in metrics.registry.collect()
+        for sample in family.samples
+        if sample.name in (f"{PREFIX}_backoff", f"{PREFIX}_credentials_rejected")
+    }
+    assert series == {
+        (f"{PREFIX}_{name}", service, 0.0)
+        for name in ("backoff", "credentials_rejected")
+        for service in ("keycloak", "xnat")
+    }
+
+
 def test_twelve_alert_files():
     assert len(ALERTS) == 12
 
