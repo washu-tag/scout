@@ -738,6 +738,10 @@ jobs:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
         run: |
           set -euo pipefail
+          # The playbook removes registries.yaml, and k3s reads mirrors only when it starts.
+          sudo mkdir -p /etc/rancher/k3s/config.yaml.d
+          printf 'mirrors:\n  "ghcr.io":\n    endpoint: ["http://%s"]\n' "$CI_REGISTRY" | sudo tee /etc/rancher/k3s/ci-registries.yaml >/dev/null
+          echo 'private-registry: /etc/rancher/k3s/ci-registries.yaml' | sudo tee /etc/rancher/k3s/config.yaml.d/ci-registry.yaml >/dev/null
           (cd ansible && sudo -E /opt/pipx_bin/ansible-playbook -v -i inventory.yaml --diff playbooks/k3s.yaml)
           # The playbook (run as root with the runner's HOME) leaves ~/.kube root-owned.
           sudo mkdir -p "$HOME/.kube"
@@ -745,12 +749,12 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" "$HOME/.kube"
           chmod 600 "$HOME/.kube/config"
           echo "KUBECONFIG=$HOME/.kube/config" >> "$GITHUB_ENV"
-          # The playbook removes registry mirrors when no staging node is configured.
-          printf 'mirrors:\n  "ghcr.io":\n    endpoint: ["http://%s"]\n' "$CI_REGISTRY" | sudo tee /etc/rancher/k3s/registries.yaml >/dev/null
-          sudo systemctl restart k3s
           export KUBECONFIG="$HOME/.kube/config"
-          timeout 120 bash -c 'until kubectl get nodes >/dev/null 2>&1; do sleep 2; done'
           kubectl wait --for=condition=Ready nodes --all --timeout=5m
+          if ! sudo grep -qF "$CI_REGISTRY" "$K3S_DATA_DIR/agent/etc/containerd/certs.d/ghcr.io/hosts.toml"; then
+            echo "::error::k3s did not load the ghcr.io mirror $CI_REGISTRY"
+            exit 1
+          fi
           KUBECONFIG="$HOME/.kube/config" kubectl get nodes -o wide
       - name: Bootstrap authentication TLS and ingress
         if: matrix.leg == 'auth'
