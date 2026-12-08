@@ -71,7 +71,12 @@ its credentials. A sign-in to XNAT that failed without a refusal (an error statu
 than 401 or 403, an answer without a session cookie, or an unreadable or empty password
 file) also starts the back-off and logs `event=xnat_signin_failed`. Check XNAT's or
 Keycloak's pod, logs and load. The reconciler resumes by itself once the service answers.
-Refused credentials raise A12 instead.
+Refused credentials raise A12 instead. When Keycloak's pod is healthy and the back-off
+lines name `service=keycloak` with `call=token` and status 400 or 0, or with
+`call=members` or `call=user` and status 403, look at the reconciler's Keycloak client
+instead: status 0 on `call=token` also means an empty or unreadable client-secret file,
+and 403 on `call=members` or `call=user` means the client lost its permission to read
+users. Run `make install-auth`, then `make install-xnat`.
 
 ### A3 Removal delayed
 
@@ -187,15 +192,27 @@ traceback.
 
 ### A12 Credentials refused
 
-XNAT refused the reconciler's sign-in (`event=xnat_signin_rejected`) or answered a request
-403 on a list or site-setting read (`event=xnat_access_refused`: the account lost `Administrator`), or Keycloak refused its
-token or group read (metric `auth_failures_total{service="keycloak"}`). The metric
-`credentials_rejected` names the service. After one XNAT refusal the reconciler sends XNAT
-nothing until its password file changes, the pod restarts, or 6 hours pass (then one
-sign-in), because XNAT locks an account at the 20th rejected sign-in however far apart. Run
-`make install-xnat`: it repairs the account and password and restarts the reconciler when
-either changed. For a refused Keycloak token run `make install-auth`, then
-`make install-xnat`.
+XNAT refused the reconciler's sign-in (`event=xnat_signin_rejected`, also logged when XNAT
+answers 401 to a request right after a new sign-in) or answered 403 on a list or
+site-setting read (`event=xnat_access_refused`: the account lost `Administrator`), or
+Keycloak answered 401 or 403 to the reconciler's token or group read (`service=keycloak`
+with `call=token` or `call=groups` in `event=request_unavailable` or `event=backoff`). The
+metric `credentials_rejected` names the service. The metric keeps its value until the next
+request to that service succeeds, so a later outage of the same service also shows here:
+an `event=backoff` line with a status other than 401 or 403 means the service is
+unreachable (see A2).
+
+After one XNAT refusal the reconciler sends XNAT nothing until its password file changes,
+the pod restarts, or 6 hours pass (then one sign-in), because XNAT locks an account at the
+20th rejected sign-in however far apart. Run `make install-xnat`: it repairs the account
+and password and restarts the reconciler when either changed. When the alert still fires
+a few minutes later, `make install-xnat` found nothing to repair (for example, an
+administrator already gave the account `Administrator` back, or the refusal was
+temporary): restart the reconciler with
+`kubectl rollout restart deployment/xnat-role-reconciler -n xnat` (the namespace is
+`xnat_namespace`, by default `xnat`). For a refused Keycloak token or group read run
+`make install-auth`, then `make install-xnat`; the reconciler tries Keycloak again at its
+next check, within a minute.
 
 ### Other situations
 
