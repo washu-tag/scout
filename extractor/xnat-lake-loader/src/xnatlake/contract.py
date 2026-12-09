@@ -9,6 +9,9 @@ XNAT_DB_PASSWORD. The reader role (CONTRACT_READER_ROLE, default scout_reader) m
 
 import os
 import sys
+
+# The package requires Python 3.12.
+# nosemgrep: python.lang.compatibility.python37.python37-compatibility-importlib2
 from importlib import resources
 
 import psycopg
@@ -25,7 +28,10 @@ def install(con: psycopg.Connection, reader: str) -> None:
     role = sql.Identifier(reader)
     with con.transaction():
         con.execute(views)
+        # psycopg quotes the role name as an identifier.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         con.execute(sql.SQL("GRANT USAGE ON SCHEMA scout TO {}").format(role))
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         con.execute(
             sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA scout TO {}").format(role)
         )

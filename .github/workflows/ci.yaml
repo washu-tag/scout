@@ -2157,6 +2157,7 @@ jobs:
       - hl7-transformer-unit
       - ansible-and-python-tests
       - chart-render
+      - xnat-lake-loader-integration
       - scan-images
       - prepare-flux-artifacts
       - deploy-and-test-flux
