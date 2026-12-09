@@ -88,10 +88,15 @@ def _refused(status: int, body: bytes) -> HTTPException:
     return HTTPException(502, f"XNAT answered {status}.")
 
 
+def no_dot_segments(path: str) -> str:
+    # httpx resolves . and .. segments, which would send the request to another resource.
+    if any(s in (".", "..") for s in path.split("?", 1)[0].split("/")):
+        raise HTTPException(404, "This XNAT path is not available here.")
+    return path
+
+
 def check_request(path: str, params: dict[str, str]) -> dict[str, str]:
-    if any(s in (".", "..") for s in path.split("/")) or not any(
-        p.match(path) for p in ALLOWED_PATHS
-    ):
+    if not any(p.match(no_dot_segments(path)) for p in ALLOWED_PATHS):
         raise HTTPException(404, "This XNAT path is not available here.")
     clean = {}
     for key, value in params.items():
@@ -118,7 +123,7 @@ async def fetch(
 ) -> tuple[bytes, str]:
     """GETs a checked path as the user. Returns the body and its content type, or raises the
     HTTP error the browser should see."""
-    url = path + ("?" + urlencode(query) if query else "")
+    url = no_dot_segments(path) + ("?" + urlencode(query) if query else "")
     async with _client(settings, token, settings.timeout_seconds) as client:
         try:
             async with client.stream("GET", url) as upstream:
@@ -141,6 +146,7 @@ async def fetch(
 async def post_json(settings: Settings, token: str, path: str, body: dict):
     """POSTs JSON as the user and returns XNAT's JSON answer. Callers build the path from
     checked values; nothing here takes a path from the browser."""
+    no_dot_segments(path)
     async with _client(settings, token, settings.timeout_seconds) as client:
         try:
             response = await client.post(path, json=body)
@@ -159,6 +165,7 @@ async def put_fields(
 ) -> None:
     """Sets fields on an existing XNAT item as the user, leaving its other fields as they are.
     Callers build the path and fields from checked values."""
+    no_dot_segments(path)
     async with _client(settings, token, settings.timeout_seconds) as client:
         try:
             response = await client.put(path, params=fields)
@@ -187,6 +194,7 @@ async def _send(
     params: dict[str, str] | None = None,
     timeout: httpx.Timeout | float | None = None,
 ) -> None:
+    no_dot_segments(path)
     async with _client(settings, token, timeout or settings.timeout_seconds) as client:
         try:
             response = await client.request(method, path, params=params)
@@ -249,7 +257,9 @@ async def prepare_viewer(
     timeout = httpx.Timeout(
         settings.timeout_seconds, read=settings.download_read_timeout
     )
-    ids = f"/projects/{quote(project, safe='')}/experiments/{quote(session, safe='')}"
+    ids = no_dot_segments(
+        f"/projects/{quote(project, safe='')}/experiments/{quote(session, safe='')}"
+    )
     async with _client(settings, token, timeout) as client:
 
         async def ensure(path: str) -> None:
@@ -352,6 +362,7 @@ async def stream_zip(
 async def _stream(
     settings: Settings, token: str, url: str, name: str, media_type: str
 ) -> StreamingResponse:
+    no_dot_segments(url)
     client = _client(
         settings,
         token,

@@ -9,7 +9,7 @@ import pytest
 from data_explorer_app import index, process, report, spool, xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import XNAT_SCOPE, User, get_user
-from data_explorer_app.oidc import SESSION_COOKIE, OidcClient
+from data_explorer_app.oidc import LOGIN_COOKIE, SESSION_COOKIE, OidcClient
 from data_explorer_app.settings import Settings
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -228,3 +228,44 @@ def test_a_sign_in_state_of_the_wrong_shape_never_names_a_cookie():
     )
     assert response.status_code == 400
     assert "x=1" not in response.headers.get("set-cookie", "")
+
+
+SENDS = {
+    "fetch": lambda s: xnat.fetch(s, "t", "/data/experiments/E1/scans/..", {}, 100),
+    "put_fields": lambda s: xnat.put_fields(
+        s, "t", "/data/experiments/E1/scans/..", {"xsiType": "xnat:ctScanData"}
+    ),
+    "post_json": lambda s: xnat.post_json(s, "t", "/xapi/projects/./P1", {}),
+    "send": lambda s: xnat._send(s, "t", "DELETE", "/data/projects/P1/users/../x"),
+    "viewer": lambda s: xnat.prepare_viewer(s, "t", "P1", ".."),
+    "zip": lambda s: xnat.stream_zip(
+        s, "t", "/data/experiments/E1/resources/../files?format=zip", "x.zip"
+    ),
+}
+
+
+@pytest.mark.parametrize("send", SENDS.values(), ids=SENDS.keys())
+def test_no_request_to_xnat_has_a_dot_segment(xnat_calls, send):
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(send(Settings(session_secret="x" * 32)))
+    assert exc.value.status_code == 404
+    assert xnat_calls == []
+
+
+def test_a_browser_keeps_at_most_a_few_sign_ins_under_way():
+    app = create_app(Settings(session_secret="x" * 32, client_secret="c" * 32))
+    client = TestClient(app, follow_redirects=False)
+    sealed = [f"{LOGIN_COOKIE}_{i:016d}" for i in range(5)]
+    for i, name in enumerate(sealed):
+        value = app.state.cookies.fernet.encrypt_at_time(b"{}", 1_700_000_000 + i)
+        client.cookies.set(name, value.decode())
+    forged = f"{LOGIN_COOKIE}_forgedforgedforg"
+    client.cookies.set(forged, "not-sealed-here")
+    response = client.get("/auth/login")
+    assert response.status_code == 302
+    deleted = {
+        c.split("=", 1)[0]
+        for c in response.headers.get_list("set-cookie")
+        if "max-age=0" in c.lower()
+    }
+    assert deleted == {forged, sealed[0], sealed[1]}

@@ -14,6 +14,7 @@ from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddle
 from . import downloads, index, llm, members, process, report, worklists, xnat
 from .auth import CurrentUser, TokenVerifier, session_cookie
 from .oidc import (
+    LOGIN_COOKIE,
     LOGIN_MAX_AGE,
     SESSION_COOKIE,
     SIGN_IN_AGAIN,
@@ -44,6 +45,8 @@ FOLDER = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
 SUBJECT = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 # What /auth/login issues as the state: secrets.token_urlsafe(32).
 STATE = re.compile(r"^[A-Za-z0-9_\-]{43}$")
+# Sign-ins a browser may have under way at once, one per tab or frame.
+LOGIN_PENDING = 4
 QUALITIES = ("usable", "questionable", "unusable")
 SCAN_XSI = re.compile(r"^[a-z]+:[A-Za-z0-9]+ScanData$")
 STRICT_TRANSPORT_SECURITY = "max-age=31536000"
@@ -218,7 +221,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
     @app.get("/auth/login", include_in_schema=False)
-    def login(rd: str | None = None):
+    def login(request: Request, rd: str | None = None):
         if not app.state.settings.client_secret:
             raise HTTPException(503, "Sign-in is not configured.")
         state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
@@ -232,6 +235,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "rd": safe_return_path(rd),
         }
         login_cookie(response, state, app.state.cookies.seal(pending))
+        under_way = sorted(
+            (n for n in request.cookies if n.startswith(LOGIN_COOKIE + "_")),
+            key=lambda n: app.state.cookies.sealed_at(request.cookies[n]),
+        )
+        for name in under_way[: max(0, len(under_way) - (LOGIN_PENDING - 1))]:
+            response.delete_cookie(
+                name,
+                path="/auth/",
+                secure=app.state.settings.cookies_secure,
+                httponly=True,
+            )
         return response
 
     @app.get("/auth/callback", include_in_schema=False)

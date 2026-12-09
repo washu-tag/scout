@@ -73,6 +73,13 @@ class Cookies:
             json.dumps(data, separators=(",", ":")).encode()
         ).decode()
 
+    def sealed_at(self, value: str) -> int:
+        """When a cookie was sealed, or 0 for one this app didn't seal."""
+        try:
+            return self.fernet.extract_timestamp(value.encode())
+        except (InvalidToken, ValueError, UnicodeEncodeError):
+            return 0
+
     def open(self, value: str | None, max_age: int) -> dict[str, Any] | None:
         if not value:
             return None
