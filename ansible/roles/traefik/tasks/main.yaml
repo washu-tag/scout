@@ -8,6 +8,14 @@
       - tls_mode in ['file', 'cert_manager']
     fail_msg: "tls_mode must be 'file' or 'cert_manager' (got: {{ tls_mode | default('<unset>') }})"
 
+# k3s creates it; this adds what every Scout namespace gets.
+- name: Prepare namespace {{ traefik_namespace }}
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: namespace
+  vars:
+    ns: '{{ traefik_namespace }}'
+
 - name: Ensure cert-manager is installed
   ansible.builtin.include_role:
     name: cert_manager
