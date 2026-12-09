@@ -42,6 +42,8 @@ INCOMING_PATH = "/api/incoming"
 TIMESTAMP = re.compile(r"^[0-9_]{1,40}$")
 FOLDER = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
 SUBJECT = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
+# What /auth/login issues as the state: secrets.token_urlsafe(32).
+STATE = re.compile(r"^[A-Za-z0-9_\-]{43}$")
 QUALITIES = ("usable", "questionable", "unusable")
 SCAN_XSI = re.compile(r"^[a-z]+:[A-Za-z]+ScanData$")
 STRICT_TRANSPORT_SECURITY = "max-age=31536000"
@@ -239,7 +241,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         state: str | None = None,
         error: str | None = None,
     ):
-        state = state or ""
+        state = state if state and STATE.fullmatch(state) else ""
         pending = app.state.cookies.open(
             request.cookies.get(login_cookie_name(state)) if state else None,
             LOGIN_MAX_AGE,

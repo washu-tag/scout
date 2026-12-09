@@ -26,6 +26,9 @@ describe('formatting', () => {
   it('cleans up report text', () => {
     expect(stripLabel('IMPRESSION: Normal study.', 'impression')).toBe('Normal study.');
     expect(stripLabel('Normal study.', 'impression')).toBe('Normal study.');
+    expect(stripLabel('  Impression :\n Normal.', 'impression')).toBe('Normal.');
+    expect(stripLabel('Impressionistic.', 'impression')).toBe('Impressionistic.');
+    expect(stripLabel('a.b: c', 'a+b')).toBe('a.b: c');
     expect(
       reflow(
         'EXAMINATION: Thorax PET-CT focusing on metabolic\nactivity and anatomy.\n\nFINDINGS:\nThe lungs are clear\n(no nodules).',

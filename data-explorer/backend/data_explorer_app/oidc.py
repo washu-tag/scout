@@ -211,7 +211,7 @@ class OidcClient:
             raise SessionEnded(data["grant_type"])
         # Anything else (a wrong client secret, a misconfigured client, an upstream fault)
         # is this deployment's problem, not the user's, and must not sign anyone out.
-        log.error("Keycloak token endpoint answered %s %s", response.status_code, error)
+        log.error("Keycloak refused the request: %s %s", response.status_code, error)
         raise HTTPException(502, refused)
 
     def validate_id_token(self, id_token: str, nonce: str) -> dict[str, Any]:
