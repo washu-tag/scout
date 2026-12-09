@@ -20,6 +20,7 @@ describe('the sample site', () => {
     await open();
     const row = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
     expect(screen.getByText('Sample data')).toBeInTheDocument();
+    expect(screen.getByText('Early access')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Data Explorer' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Find sessions' })).toBeInTheDocument();
     await act(async () => fireEvent.click(row));
