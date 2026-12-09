@@ -363,9 +363,38 @@ staging:
 
 Production cluster nodes must be able to reach the staging node on each port Squid opens (TCP): 3128, plus 3129 when cert-manager uses ACME and 3131 when `squid_llm_domains` is set. Add these to the network connectivity requirements alongside the existing Harbor registry access.
 
-**Notebook egress:**
+(staging-guard)=
+### Staging Guard
 
-JupyterHub's network policy blocks notebook pods from private addresses, so `jupyter_egress_allow_cidr` opens the staging node to them. Air-gapped, it opens only the ports notebooks use there (`jupyter_egress_allow_ports`): Squid's LLM port when notebook HTTPS goes through it, and Nexus's HTTPS port when packages come from it.
+Every pod reaches Squid from its node's address, so Squid can't tell pods apart. NetworkPolicies decide which pods reach the staging node at all: each namespace the deploy creates gets a `staging-guard` policy that allows egress anywhere but the staging node, and each client gets its own ports on it back:
+
+| Pods | Staging node port |
+|------|-------------------|
+| Keycloak server, when an external IdP is set | Squid's IdP port (3128) |
+| cert-manager controller | Squid's ACME port (3129) |
+| Open WebUI | Squid's LLM port (3131) |
+| Notebooks | Squid's LLM port; Nexus (443), when `package_proxy_mode: nexus` |
+| XNAT, when plugins download from Nexus | Nexus (443) |
+| Grafana | Harbor (443), for its plugins |
+
+Squid keeps a port closed when its allowlist is empty. Image pulls are made by the nodes, not pods, so they need no port.
+
+**Staging node addresses:** the deploy blocks every IPv4 address the staging node's names resolve to on the first server node, which uses the same DNS as pods: the Squid host, `harbor.<staging host>` and `nexus.<staging host>`. Rerun the deploy after those addresses change. To list them yourself, set `staging_guard_addresses` in your `k3s_cluster` vars:
+
+```yaml
+k3s_cluster:
+  vars:
+    staging_guard_addresses:
+      - 10.27.107.145
+```
+
+**Pods with their own egress policy:** policies combine as a union, so the guard would widen a pod whose own egress policy is tighter. Such pods carry the label `scout.xnat.org/own-egress-policy` to leave the guard, and their own rules leave out the staging node: notebooks and the XNAT role reconciler do. JupyterHub's hub and proxy allow every address by default, so their rules leave out the staging node too. In a Pluggable App's namespace the guard selects every pod and ignores the label.
+
+**Notebook egress:** with the guard, notebooks reach the staging node's ports from their own rule, so `jupyter_egress_allow_cidr` is needed only for other private hosts. It never opens the staging node: a CIDR that covers it leaves it out.
+
+**Namespaces the deploy didn't create** have no guard. The Grafana alert *Namespace Without Staging Guard* fires for any namespace with running pods and no `staging-guard` policy, for example one created by hand or by an operator. Pods using the host's network aren't subject to NetworkPolicies and reach the staging node as their node.
+
+A Pluggable App whose chart includes its own broad egress policy (for example to `0.0.0.0/0`) widens its pods past the guard, since policies combine as a union.
 
 ### K3s Artifact Distribution
 
@@ -409,7 +438,7 @@ When upgrading k3s or other components:
 ### Network Isolation
 
 Air-gapped mode prevents production nodes from accessing the internet, but:
-- Production nodes still need access to staging Harbor
+- Production nodes still need access to staging Harbor, and pods reach the staging node only as described in {ref}`staging-guard`
 - Ansible control node needs access to K8s APIs
 - This is not a completely isolated environment (no external network access)
 
