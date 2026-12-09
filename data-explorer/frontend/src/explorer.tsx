@@ -380,13 +380,6 @@ const within = (t: DicomTag, s: string): boolean => tagText(t).includes(s) || in
 const inside = (t: DicomTag, s: string): boolean =>
   parts(t).some((p) => p.tags.some((c) => within(c, s)));
 
-const countTags = (tags: DicomTag[], s: string): number =>
-  tags.reduce(
-    (n, t) =>
-      n + (tagText(t).includes(s) ? 1 : 0) + parts(t).reduce((m, p) => m + countTags(p.tags, s), 0),
-    0,
-  );
-
 /** The header's rows as shown. A search keeps each match, the sequences on the way to it, and
     everything inside a matching sequence. */
 function headerLines(
@@ -449,8 +442,8 @@ export function DicomHeader({ ctx, session, scan }: { ctx: Ctx; session: Session
   const lines = headerLines(all, s, (key, found) =>
     s ? found !== flipped.has(key) : open.has(key),
   );
-  const total = countTags(all, '');
-  const matches = s ? countTags(all, s) : total;
+  const total = all.length;
+  const matches = s ? all.filter((t) => within(t, s)).length : total;
   const toggle = (key: string) =>
     s ? setFlips({ q: s, keys: toggled(flipped, key) }) : setOpen(toggled(open, key));
   const tsv = () =>
