@@ -169,3 +169,11 @@ vulnerabilities:
     paths: *tar-paths
     expired_at: 2027-01-31
     statement: *tar-statement
+  - id: CVE-2026-140118
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
+  - id: CVE-2026-140119
+    paths: *tar-paths
+    expired_at: 2027-01-31
+    statement: *tar-statement
