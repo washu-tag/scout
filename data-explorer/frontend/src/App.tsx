@@ -72,8 +72,13 @@ export default function App({ api, me }: { api: Api; me: Me }) {
 
   useEffect(() => {
     api.projects().then((ps) => setProjects(foldInactive(ps, []).projects), setError);
-    api.index().then(setFull, setIndexError);
   }, [api]);
+  useEffect(() => {
+    api.index().then((i) => {
+      setFull(i);
+      setIndexError(null);
+    }, setIndexError);
+  }, [api, route.view, route.project]);
   const index = useMemo<Index | null>(
     () => full || (projects && { projects, sessions: null }),
     [full, projects],

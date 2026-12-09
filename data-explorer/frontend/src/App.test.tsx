@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { INDEX_TTL, liveApi } from './live';
 import { sampleApi } from './sample';
 import type { Api, Me } from './types';
 
@@ -385,4 +386,54 @@ describe('download options', () => {
       }
     },
   );
+});
+
+describe('the live site', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    history.replaceState(null, '', '/');
+  });
+
+  it('shows a session added in XNAT after the page opened, once the index is a minute old', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const rows = [['E1', 'S1_MR', 'P1', 'S1', 'Alpha', '2020-01-01']];
+    const subjects = [{ ID: 'S1', label: 'Alpha' }];
+    const routes: Record<string, unknown> = {
+      '/api/projects': { projects: [{ id: 'P1', name: 'Project One', role: 'owner' }] },
+      '/api/sessions': {
+        fields: ['id', 'label', 'project', 'subjectId', 'subjectLabel', 'date'],
+        rows,
+      },
+      '/api/xnat/data/projects/P1/subjects': { ResultSet: { Result: subjects } },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const body = routes[url.split('?')[0]];
+        return new Response(JSON.stringify(body ?? { detail: 'Not found' }), {
+          status: body ? 200 : 404,
+        });
+      }),
+    );
+    const me = {
+      username: 'u',
+      name: 'U',
+      xnatUrl: '',
+      launchpadUrl: '',
+      canLaunch: false,
+      showDownloads: false,
+    };
+    render(<App api={liveApi()} me={me} />);
+    const project = await screen.findByText('Project One');
+    await waitFor(() => expect(screen.queryByText(/counting sessions/)).toBeNull());
+
+    rows.push(['E2', 'S2_MR', 'P1', 'S2', 'Beta', '2026-12-09']);
+    subjects.push({ ID: 'S2', label: 'Beta' });
+    vi.setSystemTime(Date.now() + INDEX_TTL);
+    await act(async () => fireEvent.click(project));
+    const list = screen.getByRole('listbox', { name: 'Subjects' });
+    await act(async () => fireEvent.click(await within(list).findByText('Beta')));
+    expect(await screen.findByText('Sessions over time')).toBeInTheDocument();
+  });
 });

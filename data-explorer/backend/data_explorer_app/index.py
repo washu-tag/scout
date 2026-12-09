@@ -1,6 +1,7 @@
 """The project list and session index the app opens with, built on the server: XNAT's calls run
-in parallel, sessions travel as compact rows, and each user's copy is kept briefly so a return
-visit opens at once. Everything is fetched as that user, so it holds only what XNAT shows them."""
+in parallel, sessions travel as compact rows, and each user's copy is reused briefly so moving
+between pages doesn't wait for a rebuild. Everything is fetched as that user, so it holds only what
+XNAT shows them."""
 
 import asyncio
 import logging
@@ -209,7 +210,7 @@ class Cache:
     """Per-user results: served as-is while fresh, served and refreshed in the background while
     stale, rebuilt before answering after that. One build per key at a time."""
 
-    def __init__(self, fresh: float = 60, stale: float = 600, size: int = 128):
+    def __init__(self, fresh: float = 60, stale: float = 180, size: int = 128):
         self.fresh, self.stale, self.size = fresh, stale, size
         self._entries: OrderedDict[tuple, _Entry] = OrderedDict()
 
