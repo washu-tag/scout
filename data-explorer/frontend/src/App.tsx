@@ -82,7 +82,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       setFull(i);
       setIndexError(null);
     }, setIndexError);
-  }, [api, route.view, route.project]);
+  }, [api, route]);
   const index = useMemo<Index | null>(
     () => full || (projects && { projects, sessions: null }),
     [full, projects],

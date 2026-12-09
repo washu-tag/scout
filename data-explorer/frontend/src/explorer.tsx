@@ -746,7 +746,7 @@ const FILTERS: [SubjectFilter, string, string][] = [
 
 function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
   const { route, nav, byId } = ctx;
-  const subjects = useLoad(() => ctx.api.subjects(project.id), [project.id]);
+  const subjects = useLoad(() => ctx.api.subjects(project.id), [project.id, ctx.index?.sessions]);
   const [q, setQ] = useState('');
   const [sort, setSort] = useState('recent');
   const [only, setOnly] = useState<SubjectFilter>('all');

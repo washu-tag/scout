@@ -468,4 +468,49 @@ describe('the live site', () => {
     await act(async () => fireEvent.click(await within(list).findByText('Beta')));
     expect(await screen.findByText('Sessions over time')).toBeInTheDocument();
   });
+
+  it('shows a new session under a subject without leaving the project', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const rows = [['E1', 'S1_MR', 'P1', 'S1', 'Alpha', '2020-01-01']];
+    const subjects = [{ ID: 'S1', label: 'Alpha' }];
+    const routes: Record<string, unknown> = {
+      '/api/projects': { projects: [{ id: 'P1', name: 'Project One', role: 'owner' }] },
+      '/api/sessions': {
+        fields: ['id', 'label', 'project', 'subjectId', 'subjectLabel', 'date'],
+        rows,
+      },
+      '/api/xnat/data/projects/P1/subjects': { ResultSet: { Result: subjects } },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const body = routes[url.split('?')[0]];
+        return new Response(JSON.stringify(body ?? { detail: 'Not found' }), {
+          status: body ? 200 : 404,
+        });
+      }),
+    );
+    const me = {
+      username: 'u',
+      name: 'U',
+      xnatUrl: '',
+      launchpadUrl: '',
+      canLaunch: false,
+      showDownloads: false,
+    };
+    render(<App api={liveApi()} me={me} />);
+    const project = await screen.findByText('Project One');
+    await act(async () => fireEvent.click(project));
+    let list = await screen.findByRole('listbox', { name: 'Subjects' });
+    const alpha = await within(list).findByText('Alpha');
+
+    rows.push(['E2', 'S2_MR', 'P1', 'S2', 'Beta', '2026-12-09']);
+    subjects.push({ ID: 'S2', label: 'Beta' });
+    vi.setSystemTime(Date.now() + INDEX_TTL);
+    await act(async () => fireEvent.click(alpha));
+    list = await screen.findByRole('listbox', { name: 'Subjects' });
+    const beta = await within(list).findByText('Beta');
+    await act(async () => fireEvent.click(beta));
+    expect((await screen.findAllByText('S2_MR')).length).toBeGreaterThan(0);
+  });
 });
