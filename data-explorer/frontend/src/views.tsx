@@ -1518,7 +1518,9 @@ export function DownloadModal({
         (() => {
           // The download tab reports here as it goes, so this dialog follows it.
           const m = feed.messages.get(phase.id);
-          const on = isLive(feed, phase.id);
+          const done = m?.status === 'done';
+          const cancelled = m?.status === 'cancelled';
+          const on = done || cancelled || isLive(feed, phase.id);
           const pct =
             m && m.bytesTotal
               ? Math.min(100, Math.floor((100 * (m.bytesDone || 0)) / m.bytesTotal))
@@ -1527,7 +1529,6 @@ export function DownloadModal({
             m && m.speed && m.speed > 0
               ? ((m.bytesTotal ?? 0) - (m.bytesDone ?? 0)) / m.speed
               : null;
-          const done = on && m?.status === 'done';
           const line =
             !on || !m
               ? ''
@@ -1543,13 +1544,20 @@ export function DownloadModal({
                       ? 'Paused in the download tab.'
                       : m.status === 'done'
                         ? `${fmt.plural(m.filesDone || 0, m.parts ? 'zip part' : 'file')} saved.`
-                        : m.status === 'cancelled'
-                          ? 'Cancelled.'
-                          : '';
+                        : '';
           return (
             <div className="dl-state">
-              <Tile tone={done ? 'emerald' : 'indigo'} icon={done ? 'check' : 'download'} />
-              <h3>{done ? 'Download finished' : 'Your download opened in a new tab'}</h3>
+              <Tile
+                tone={done ? 'emerald' : cancelled ? 'slate' : 'indigo'}
+                icon={done ? 'check' : 'download'}
+              />
+              <h3>
+                {done
+                  ? 'Download finished'
+                  : cancelled
+                    ? 'Download cancelled'
+                    : 'Your download opened in a new tab'}
+              </h3>
               {on && (m?.status === 'running' || m?.status === 'paused') && (
                 <span
                   className="progress dm-bar dl-mirror"
@@ -1563,7 +1571,7 @@ export function DownloadModal({
                 </span>
               )}
               {line && <p className="muted num">{line}</p>}
-              {!done && (
+              {!done && !cancelled && (
                 <p className="muted dl-note">
                   You can close this and keep working.
                   {!on && (
