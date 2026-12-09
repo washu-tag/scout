@@ -26,51 +26,74 @@ import type {
   Subject,
 } from './types';
 
-/** A plausible header for one image of a synthetic series. */
+const CPT: Record<string, string> = {
+  'CT CHEST WO CONTRAST': '71250',
+  'CT CHEST LOW DOSE': '71271',
+  'CT ABDOMEN PELVIS W CONTRAST': '74177',
+  'MRI ABDOMEN W WO CONTRAST LIVER': '74183',
+  'MRI BRAIN WO CONTRAST': '70551',
+};
+
+/** A plausible header for one image of a synthetic series, as XNAT lists it: one sequence deep.
+    MR is Siemens XA's enhanced multi-frame image, whose geometry sits in functional groups. */
 function sampleHeader(s: Session, scan: Scan, subject: Subject | undefined): DicomTag[] {
   const mr = (scan.modality || s.modality) === 'MR';
   const study = `1.2.826.0.1.3680043.8.498.${s.id.replace(/\D/g, '') || '1'}`;
+  const sopClass = mr ? '1.2.840.10008.5.1.4.1.1.4.1' : '1.2.840.10008.5.1.4.1.1.2';
   const [maker, ...model] = (
     s.scanner || (mr ? 'SIEMENS MAGNETOM Vida' : 'SIEMENS SOMATOM Force')
   ).split(' ');
-  const t = (
-    tag: string,
-    vr: string,
-    name: string,
-    value: string | number,
-    parent = '',
-  ): DicomTag => ({
+  const t = (tag: string, vr: string, name: string, value: string | number = ''): DicomTag => ({
     tag,
-    parent,
     vr,
     name,
     value: String(value),
   });
+  const sq = (tag: string, name: string, ...items: DicomTag[][]): DicomTag => ({
+    ...t(tag, 'SQ', name),
+    items,
+  });
+  const code = (value: string, scheme: string, meaning: string) => [
+    t('(0008,0100)', 'SH', 'CodeValue', value),
+    t('(0008,0102)', 'SH', 'CodingSchemeDesignator', scheme),
+    t('(0008,0104)', 'LO', 'CodeMeaning', meaning),
+  ];
+  const ref = (sopClassUid: string, uid: string) => [
+    t('(0008,1150)', 'UI', 'ReferencedSOPClassUID', sopClassUid),
+    t('(0008,1155)', 'UI', 'ReferencedSOPInstanceUID', uid),
+  ];
+  const frame = [
+    t('(0018,9114)', 'SQ', 'MREchoSequence'),
+    t('(0018,9226)', 'SQ', 'MRImageFrameTypeSequence'),
+    t('(0020,9111)', 'SQ', 'FrameContentSequence'),
+    t('(0020,9113)', 'SQ', 'PlanePositionSequence'),
+    t('(0028,9132)', 'SQ', 'FrameVOILUTSequence'),
+  ];
   return [
     t('(0008,0005)', 'CS', 'SpecificCharacterSet', 'ISO_IR 100'),
     t(
       '(0008,0008)',
       'CS',
       'ImageType',
-      mr ? 'ORIGINAL\\PRIMARY\\M\\ND' : 'ORIGINAL\\PRIMARY\\AXIAL',
+      mr ? 'ORIGINAL\\PRIMARY\\M\\NONE' : 'ORIGINAL\\PRIMARY\\AXIAL',
     ),
-    t(
-      '(0008,0016)',
-      'UI',
-      'SOPClassUID',
-      mr ? '1.2.840.10008.5.1.4.1.1.4' : '1.2.840.10008.5.1.4.1.1.2',
-    ),
+    t('(0008,0016)', 'UI', 'SOPClassUID', sopClass),
     t('(0008,0018)', 'UI', 'SOPInstanceUID', `${scan.uid || study}.1`),
     t('(0008,0020)', 'DA', 'StudyDate', s.date.slice(0, 10).replace(/-/g, '')),
     t('(0008,0050)', 'SH', 'AccessionNumber', s.accession),
     t('(0008,0060)', 'CS', 'Modality', scan.modality || s.modality),
     t('(0008,0070)', 'LO', 'Manufacturer', maker),
     t('(0008,1030)', 'LO', 'StudyDescription', s.type),
+    sq('(0008,1032)', 'ProcedureCodeSequence', code(CPT[s.type] || '', 'C4', s.type)),
     t('(0008,103E)', 'LO', 'SeriesDescription', scan.desc),
     t('(0008,1090)', 'LO', 'ManufacturerModelName', model.join(' ')),
-    t('(0008,1110)', 'SQ', 'ReferencedStudySequence', ''),
-    t('(0008,1150)', 'UI', 'ReferencedSOPClassUID', '1.2.840.10008.3.1.2.3.1', '(0008,1110)'),
-    t('(0008,1155)', 'UI', 'ReferencedSOPInstanceUID', study, '(0008,1110)'),
+    sq('(0008,1110)', 'ReferencedStudySequence', ref('1.2.840.10008.3.1.2.3.1', study)),
+    sq('(0008,1111)', 'ReferencedPerformedProcedureStepSequence'),
+    sq(
+      '(0008,1140)',
+      'ReferencedImageSequence',
+      ...(mr ? [1, 2, 3] : [1, 2]).map((n) => ref(sopClass, `${study}.1.${n}`)),
+    ),
     t('(0010,0010)', 'PN', 'PatientName', subject?.label || s.subjectLabel),
     t('(0010,0020)', 'LO', 'PatientID', s.subjectLabel),
     t('(0010,0040)', 'CS', 'PatientSex', subject?.sex || ''),
@@ -80,23 +103,57 @@ function sampleHeader(s: Session, scan: Scan, subject: Subject | undefined): Dic
       'PatientAge',
       subject?.age ? `${String(subject.age).padStart(3, '0')}Y` : '',
     ),
-    t('(0018,0050)', 'DS', 'SliceThickness', mr ? '1' : '1.25'),
     ...(mr
       ? [t('(0018,0087)', 'DS', 'MagneticFieldStrength', '3')]
-      : [t('(0018,0060)', 'DS', 'KVP', '120')]),
+      : [t('(0018,0050)', 'DS', 'SliceThickness', '1.25'), t('(0018,0060)', 'DS', 'KVP', '120')]),
     t('(0018,1030)', 'LO', 'ProtocolName', scan.type || scan.desc),
+    ...(mr
+      ? []
+      : [
+          sq(
+            '(0018,9346)',
+            'CTDIPhantomTypeCodeSequence',
+            code('113691', 'DCM', 'IEC Body Dosimetry Phantom'),
+          ),
+        ]),
     t('(0020,000D)', 'UI', 'StudyInstanceUID', study),
     t('(0020,000E)', 'UI', 'SeriesInstanceUID', scan.uid || `${study}.${scan.id}`),
     t('(0020,0011)', 'IS', 'SeriesNumber', scan.id),
     t('(0020,0013)', 'IS', 'InstanceNumber', '1'),
-    t('(0020,0037)', 'DS', 'ImageOrientationPatient', '1\\0\\0\\0\\1\\0'),
+    ...(mr
+      ? [t('(0028,0008)', 'IS', 'NumberOfFrames', scan.frames || 1)]
+      : [t('(0020,0037)', 'DS', 'ImageOrientationPatient', '1\\0\\0\\0\\1\\0')]),
     t('(0028,0010)', 'US', 'Rows', mr ? 256 : 512),
     t('(0028,0011)', 'US', 'Columns', mr ? 256 : 512),
-    t('(0028,0030)', 'DS', 'PixelSpacing', mr ? '0.9375\\0.9375' : '0.683\\0.683'),
+    ...(mr ? [] : [t('(0028,0030)', 'DS', 'PixelSpacing', '0.683\\0.683')]),
     t('(0028,0100)', 'US', 'BitsAllocated', 16),
     ...(mr
       ? []
       : [t('(0028,1050)', 'DS', 'WindowCenter', 40), t('(0028,1051)', 'DS', 'WindowWidth', 400)]),
+    sq('(0040,0275)', 'RequestAttributesSequence', [
+      t('(0040,0008)', 'SQ', 'ScheduledProtocolCodeSequence'),
+      t('(0040,0009)', 'SH', 'ScheduledProcedureStepID', s.accession),
+      t('(0040,1001)', 'SH', 'RequestedProcedureID', s.accession),
+    ]),
+    ...(mr
+      ? [
+          sq('(5200,9229)', 'SharedFunctionalGroupsSequence', [
+            t('(0018,9006)', 'SQ', 'MRImagingModifierSequence'),
+            t('(0018,9042)', 'SQ', 'MRReceiveCoilSequence'),
+            t('(0018,9049)', 'SQ', 'MRTransmitCoilSequence'),
+            t('(0018,9112)', 'SQ', 'MRTimingAndRelatedParametersSequence'),
+            t('(0018,9125)', 'SQ', 'MRFOVGeometrySequence'),
+            t('(0020,9071)', 'SQ', 'FrameAnatomySequence'),
+            t('(0020,9116)', 'SQ', 'PlaneOrientationSequence'),
+            t('(0028,9110)', 'SQ', 'PixelMeasuresSequence'),
+          ]),
+          sq(
+            '(5200,9230)',
+            'PerFrameFunctionalGroupsSequence',
+            ...Array.from({ length: scan.frames || 1 }, () => frame),
+          ),
+        ]
+      : []),
   ];
 }
 

@@ -96,13 +96,16 @@ export interface Scan {
   seg?: boolean;
 }
 
-/** One element of a DICOM header; `parent` is the sequence an item element sits in. */
+/** One element of a DICOM header. */
 export interface DicomTag {
   tag: string;
-  parent: string;
   vr: string;
   value: string;
   name: string;
+  /** A sequence's items, each the elements inside it; absent where the source did not list them. */
+  items?: DicomTag[][];
+  /** The named fields XNAT decodes from a Siemens CSA private header. */
+  fields?: DicomTag[];
 }
 
 export interface Resource {
