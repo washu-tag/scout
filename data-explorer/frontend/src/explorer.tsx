@@ -1,6 +1,6 @@
 /* A project: its header and tabs, and the explorer that keeps subjects, sessions and the
  selected item on one screen. */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CSSProperties,
   Dispatch,
@@ -10,7 +10,7 @@ import type {
   SetStateAction,
 } from 'react';
 import type { Ctx } from './ctx';
-import { fmt, parseDate, reflow, stripLabel } from './format';
+import { fmt, parseDate, reflow, sortedBy, stripLabel } from './format';
 import { isInactive, projectRoles, shownProject, xnatProject, xnatSubject } from './inactive';
 import { remember } from './lists';
 import type { Go, ProjectTab } from './route';
@@ -871,6 +871,7 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
   const { route, nav, byId } = ctx;
   const subjects = useLoad(() => ctx.api.subjects(project.id), [project.id, ctx.index?.sessions]);
   const [q, setQ] = useState('');
+  const typed = useDeferredValue(q);
   const [sort, setSort] = useState('recent');
   const [only, setOnly] = useState<SubjectFilter>('all');
   const manyMods = (project.modalities?.length ?? 0) > 1;
@@ -888,11 +889,16 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
     new: fresh.size,
     single: (subjects.data || []).filter((x) => x.sessions.length === 1).length,
   };
+  const sorted = useMemo(
+    () =>
+      sort === 'label'
+        ? sortedBy(subjects.data || [], (x) => x.label, 1)
+        : sortedBy(subjects.data || [], (x) => byId.get(x.sessions[0])?.date || '', -1),
+    [subjects.data, sort, byId],
+  );
   const list = useMemo(() => {
-    if (!subjects.data) return [];
-    const s = q.trim().toLowerCase();
-    const last = (x: Subject) => byId.get(x.sessions[0])?.date || '';
-    return subjects.data
+    const s = typed.trim().toLowerCase();
+    return sorted
       .filter((x) => only !== 'new' || fresh.has(x.id))
       .filter((x) => only !== 'single' || x.sessions.length === 1)
       .filter(
@@ -906,13 +912,8 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
               ((e.accession || '').toLowerCase().includes(s) || e.label.toLowerCase().includes(s))
             );
           }),
-      )
-      .sort((a, b) =>
-        sort === 'label'
-          ? a.label.localeCompare(b.label, undefined, { numeric: true })
-          : last(b).localeCompare(last(a)),
       );
-  }, [subjects.data, q, sort, byId, only, fresh]);
+  }, [sorted, typed, byId, only, fresh]);
   const subject = subjects.data && subjects.data.find((x) => x.id === route.subject);
   const session = route.session && byId.get(route.session);
   const show = route.session ? 'detail' : route.subject ? 'sessions' : 'subjects';

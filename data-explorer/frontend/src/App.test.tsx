@@ -632,6 +632,84 @@ describe('the live site', () => {
     expect(await screen.findByText('Sessions over time')).toBeInTheDocument();
   });
 
+  it('orders labels as people read them in Find, the sessions table and the subjects', async () => {
+    const routes: Record<string, unknown> = {
+      '/api/projects': { projects: [{ id: 'P1', name: 'Project One', role: 'owner' }] },
+      '/api/sessions': {
+        fields: ['id', 'label', 'project', 'subjectId', 'subjectLabel', 'date'],
+        rows: [
+          ['E1', 'S10', 'P1', 'X1', 'Sub10', '2020-01-03'],
+          ['E2', 'S2', 'P1', 'X2', 'Sub2', ''],
+          ['E3', 's3', 'P1', 'X3', 'sub3', '2020-01-01'],
+          ['E4', 'S3', 'P1', 'X4', 'Sub3', '2020-01-02'],
+        ],
+      },
+      '/api/xnat/data/projects/P1/subjects': { ResultSet: { Result: [] } },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const body = routes[url.split('?')[0]];
+        return new Response(JSON.stringify(body ?? { detail: 'Not found' }), {
+          status: body ? 200 : 404,
+        });
+      }),
+    );
+    const me = {
+      username: 'u',
+      name: 'U',
+      xnatUrl: '',
+      launchpadUrl: '',
+      canLaunch: false,
+      showDownloads: false,
+    };
+    const labels = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.querySelector('td:nth-child(2)')!.textContent);
+    const sortBy = (name: RegExp) =>
+      act(async () =>
+        fireEvent.click(within(screen.getByRole('columnheader', { name })).getByRole('button')),
+      );
+    render(<App api={liveApi()} me={me} />);
+    await screen.findByText('Project One');
+    await waitFor(() => expect(screen.queryByText(/counting sessions/)).toBeNull());
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Find sessions' })));
+    await screen.findByLabelText('Filter results');
+    expect(labels()).toEqual(['S10Sub10', 'S3Sub3', 's3sub3', 'S2Sub2']);
+    await sortBy(/^Session\b/);
+    expect(labels()).toEqual(['S2Sub2', 's3sub3', 'S3Sub3', 'S10Sub10']);
+    await sortBy(/^Session\b/);
+    expect(labels()).toEqual(['S10Sub10', 'S3Sub3', 's3sub3', 'S2Sub2']);
+    fireEvent.change(screen.getByLabelText('Filter results'), { target: { value: '3' } });
+    await waitFor(() => expect(labels()).toEqual(['S3Sub3', 's3sub3']));
+
+    const go = (path: string) =>
+      act(async () => {
+        history.pushState(null, '', path);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+    await go('/p/P1/sessions');
+    await screen.findByLabelText('Filter sessions');
+    expect(labels()).toEqual(['S10', 'S3', 's3', 'S2']);
+    await sortBy(/^Session\b/);
+    expect(labels()).toEqual(['S2', 's3', 'S3', 'S10']);
+    fireEvent.change(screen.getByLabelText('Filter sessions'), { target: { value: 's1' } });
+    await waitFor(() => expect(labels()).toEqual(['S10']));
+
+    await go('/p/P1');
+    const subjects = await screen.findByRole('listbox', { name: 'Subjects' });
+    const names = () =>
+      within(subjects)
+        .getAllByRole('option')
+        .map((o) => o.querySelector('.row-l1')?.textContent);
+    await waitFor(() => expect(names()).toEqual(['Sub10', 'Sub3', 'sub3', 'Sub2']));
+    fireEvent.change(screen.getByLabelText('Sort subjects'), { target: { value: 'label' } });
+    expect(names()).toEqual(['Sub2', 'sub3', 'Sub3', 'Sub10']);
+  });
+
   it('shows a new session under a subject without leaving the project', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const rows = [['E1', 'S1_MR', 'P1', 'S1', 'Alpha', '2020-01-01']];

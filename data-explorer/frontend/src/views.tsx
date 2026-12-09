@@ -1,11 +1,11 @@
 /* Data Explorer home, the project tables (sessions, people, incoming), downloads and the selection tray. */
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
 import { ZIP_LIMIT, canPickFolder, isLive, useDownloadFeed } from './downloads';
 import { OutLink, xnatHref } from './explorer';
-import { MOD_TONE, ROLE, fmt } from './format';
+import { MOD_TONE, ROLE, fmt, sortedBy } from './format';
 import { isInactive, projectRoles } from './inactive';
 import { isMr, isRoutine } from './scans';
 import type {
@@ -356,12 +356,17 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
   );
   const mods = [...new Set(all.map((s) => s.modality).filter(Boolean))];
   const [q, setQ] = useState('');
+  const typed = useDeferredValue(q);
   const [mod, setMod] = useState('');
   const [since, setSince] = useState('all');
   const [sort, setSort] = useState<Sort>(['date', -1]);
   const [limit, setLimit] = useState(200);
+  const sorted = useMemo(
+    () => sortedBy(all, (x) => String(x[sort[0] as keyof Session] || ''), sort[1]),
+    [all, sort],
+  );
   const rows = useMemo(() => {
-    const s = q.trim().toLowerCase();
+    const s = typed.trim().toLowerCase();
     const cut =
       since === 'all'
         ? ''
@@ -370,28 +375,17 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
             t.setFullYear(t.getFullYear() - (since === '1y' ? 1 : 3));
             return t.toISOString().slice(0, 10);
           })();
-    return all
-      .filter(
-        (x) =>
-          (!mod || x.modality === mod) &&
-          (!cut || (x.date || '') >= cut) &&
-          (!s ||
-            x.label.toLowerCase().includes(s) ||
-            (x.subjectLabel || '').toLowerCase().includes(s) ||
-            (x.accession || '').toLowerCase().includes(s) ||
-            (x.type || '').toLowerCase().includes(s)),
-      )
-      .sort(
-        (a, b) =>
-          String(a[sort[0] as keyof Session] || '').localeCompare(
-            String(b[sort[0] as keyof Session] || ''),
-            undefined,
-            {
-              numeric: true,
-            },
-          ) * sort[1],
-      );
-  }, [all, q, mod, since, sort]);
+    return sorted.filter(
+      (x) =>
+        (!mod || x.modality === mod) &&
+        (!cut || (x.date || '') >= cut) &&
+        (!s ||
+          x.label.toLowerCase().includes(s) ||
+          (x.subjectLabel || '').toLowerCase().includes(s) ||
+          (x.accession || '').toLowerCase().includes(s) ||
+          (x.type || '').toLowerCase().includes(s)),
+    );
+  }, [sorted, typed, mod, since]);
   const allSel = rows.length > 0 && rows.every((r) => ctx.sel.has(r.id));
   return (
     <div className="wrap" style={{ gap: '16px', paddingTop: '20px' }}>

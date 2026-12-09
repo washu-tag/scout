@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fmt, parseDate, reflow, stripLabel, summarize } from './format';
+import { fmt, parseDate, reflow, sortedBy, stripLabel, summarize } from './format';
 import type { Session } from './types';
 
 describe('formatting', () => {
@@ -73,5 +73,39 @@ describe('formatting', () => {
       modalities: ['CT', 'MR'],
     });
     expect(s.months[11]).toBe(2);
+  });
+});
+
+describe('sorting', () => {
+  const by = (list: string[], dir: number) => sortedBy(list, (x) => x, dir);
+
+  it('orders numbers by value, lower case first, and empty values first going up', () => {
+    const labels = ['S10', 'b', '', 'S2', 'B', 'S1', 'a', 'A'];
+    expect(by(labels, 1)).toEqual(['', 'a', 'A', 'b', 'B', 'S1', 'S2', 'S10']);
+    expect(by(labels, -1)).toEqual(['S10', 'S2', 'S1', 'B', 'b', 'A', 'a', '']);
+  });
+
+  it('keeps the list order among equal keys, either way', () => {
+    const list = [
+      { key: 'S1', n: 1 },
+      { key: 'S2', n: 2 },
+      { key: 'S01', n: 3 },
+      { key: 'S1', n: 4 },
+    ];
+    const order = (dir: number) => sortedBy(list, (x) => x.key, dir).map((x) => x.n);
+    expect(order(1)).toEqual([1, 3, 4, 2]);
+    expect(order(-1)).toEqual([2, 1, 3, 4]);
+  });
+
+  it('orders as comparing each pair with localeCompare did', () => {
+    let seed = 7;
+    const pick = (s: string) => s[(seed = (seed * 48271) % 2147483647) % s.length];
+    const list = Array.from({ length: 3000 }, () =>
+      Array.from({ length: 1 + (seed % 5) }, () => pick('aAbBéE019_- ')).join(''),
+    ).concat(['', '', 'S2', 'S10', 'S010']);
+    for (const dir of [1, -1])
+      expect(by(list, dir)).toEqual(
+        [...list].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }) * dir),
+      );
   });
 });
