@@ -900,7 +900,7 @@ export interface Loaded<T> {
 export function useLoad<T>(
   fn: () => Promise<T>,
   deps: DependencyList,
-  { refresh = 0 }: { refresh?: number } = {},
+  { refresh = 0 }: { refresh?: number | string } = {},
 ): Loaded<T> {
   const key = JSON.stringify(deps);
   const fnRef = useRef(fn);
