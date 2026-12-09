@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { Ctx } from './ctx';
 import { fmt } from './format';
@@ -14,11 +14,12 @@ import type {
 } from './types';
 import { Failed, Icon, Loading, Pill, Tile, useLoad } from './ui';
 
-/* The download tab: large downloads run here, at the top level of their own tab, because a file
- picker can't open inside the launchpad's frame and a transfer there would end when the user
- moves to another app. Folder mode writes each file straight to a folder the user picks: real
- progress, retries per file, and a second run in the same folder skips what is already there.
- Browsers without folder access get zip parts of about 2 GB each, one XNAT catalog per part. */
+/* The download tab: large downloads run here, at the top level of their own tab, because browsers
+ refuse a folder picker to a frame whose origin differs from the page around it, and the launchpad
+ unloads frames it no longer keeps. Folder mode writes each file straight to a folder the user
+ picks: real progress, retries per file, and a second run in the same folder skips what is
+ already there. Browsers without folder access get zip parts of about 2 GB each, one XNAT catalog
+ per part. */
 
 type DirectoryPicker = (options?: {
   id?: string;
@@ -26,6 +27,37 @@ type DirectoryPicker = (options?: {
 }) => Promise<FileSystemDirectoryHandle>;
 const directoryPicker = () =>
   (window as Window & { showDirectoryPicker?: DirectoryPicker }).showDirectoryPicker;
+type Grantable = FileSystemDirectoryHandle & {
+  queryPermission?(o: { mode: 'readwrite' }): Promise<PermissionState>;
+  requestPermission?(o: { mode: 'readwrite' }): Promise<PermissionState>;
+};
+
+// The folder each download saves into, kept in this origin's IndexedDB so a later tab for the same
+// download can ask to write there again instead of asking for a folder.
+function folderStore<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>) {
+  return new Promise<T>((resolve, reject) => {
+    const open = indexedDB.open('data-explorer-folders', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('folders');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('folders', mode);
+      const req = fn(tx.objectStore('folders'));
+      tx.oncomplete = () => {
+        db.close();
+        resolve(req.result);
+      };
+      tx.onerror = tx.onabort = () => {
+        db.close();
+        reject(tx.error);
+      };
+    };
+  });
+}
+const savedFolder = (id: string) =>
+  folderStore<Grantable | undefined>('readonly', (s) => s.get(id)).catch(() => undefined);
+const saveFolder = (id: string, dir: FileSystemDirectoryHandle) =>
+  folderStore('readwrite', (s) => s.put(dir, id)).catch(() => undefined);
 
 const PART_BYTES = 2e9;
 const WORKERS = 6;
@@ -41,10 +73,10 @@ const safe = (s: string | null | undefined) => {
     .replace(/[. ]+$/, '');
   return !v || v === '.' || v === '..' ? '_' : v;
 };
-const jobName = (sessions: Session[]) =>
-  sessions.length === 1
+export const jobName = (job: DownloadRecord, sessions: Session[]) =>
+  job.sessions.length === 1 && sessions.length === 1
     ? safe(sessions[0].label)
-    : `data-explorer-${sessions.length}-sessions-${new Date().toISOString().slice(0, 10)}`;
+    : `data-explorer-${job.sessions.length}-sessions-${String(job.created).slice(0, 10)}`;
 async function pool<T>(
   items: T[],
   n: number,
@@ -164,7 +196,8 @@ function useLeaveGuard(on: boolean) {
 /* ---------- progress, shared across this browser's Data Explorer pages ---------- */
 // A download tab tells every other Data Explorer page in this browser how it is going, so the page that
 // opened it and the Downloads button can show progress; it also saves where it got to on the
-// server, for the list of downloads.
+// server, for the list of downloads. While its page is open it holds a Web Lock, which says it is
+// alive even when the browser runs a hidden tab's timers only once a minute.
 export interface Progress extends Omit<DownloadProgress, 'status'> {
   status: DownloadStatus;
   speed?: number;
@@ -175,9 +208,14 @@ export interface FeedMessage extends Progress {
   id: string;
   heard: number;
 }
+export interface Feed {
+  messages: Map<string, FeedMessage>;
+  held: Set<string>;
+}
 type Report = (m: Progress, save?: boolean) => void;
 
 const FEED = 'data-explorer-downloads';
+const LOCK = 'data-explorer-download:';
 const FINAL = new Set<DownloadStatus>(['done', 'cancelled']);
 const openFeed = () => {
   try {
@@ -186,32 +224,98 @@ const openFeed = () => {
     return null;
   }
 };
-export function useDownloadFeed() {
-  const [feed, setFeed] = useState<Map<string, FeedMessage>>(() => new Map());
+// The downloads whose page is open in this tab.
+const here = new Set<string>();
+
+const heldNow = async () => {
+  if (!navigator.locks) return new Set<string>();
+  const { held = [] } = await navigator.locks.query();
+  return new Set(
+    held
+      .map((l) => l.name || '')
+      .filter((n) => n.startsWith(LOCK))
+      .map((n) => n.slice(LOCK.length)),
+  );
+};
+const same = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((x) => b.has(x));
+
+export function useDownloadFeed(): Feed {
+  const [messages, setMessages] = useState<Map<string, FeedMessage>>(() => new Map());
+  const [held, setHeld] = useState<Set<string>>(() => new Set());
   useEffect(() => {
     const ch = openFeed();
-    if (!ch) return undefined;
-    ch.onmessage = (ev: MessageEvent<Omit<FeedMessage, 'heard'> | null>) => {
-      const m = ev.data;
-      if (m && m.id) setFeed((f) => new Map(f).set(m.id, { ...m, heard: Date.now() }));
-    };
-    const t = setInterval(
-      () =>
-        setFeed((f) => {
-          const n = new Map([...f].filter(([, m]) => Date.now() - m.heard < 15000));
-          return n.size === f.size ? f : n;
-        }),
-      5000,
-    );
+    if (ch)
+      ch.onmessage = (ev: MessageEvent<Omit<FeedMessage, 'heard'> | null>) => {
+        const m = ev.data;
+        if (m && m.id) setMessages((f) => new Map(f).set(m.id, { ...m, heard: Date.now() }));
+      };
+    let gone = false;
+    const check = () =>
+      heldNow().then(
+        (h) => {
+          if (gone) return;
+          setHeld((prev) => (same(prev, h) ? prev : h));
+          setMessages((f) => {
+            const n = new Map(
+              [...f].filter(([id, m]) => h.has(id) || Date.now() - m.heard < 15000),
+            );
+            return n.size === f.size ? f : n;
+          });
+        },
+        () => {},
+      );
+    check();
+    const t = setInterval(check, 3000);
     return () => {
-      ch.close();
+      gone = true;
+      if (ch) ch.close();
       clearInterval(t);
     };
   }, []);
-  return feed;
+  return useMemo(() => ({ messages, held }), [messages, held]);
 }
-export const isLive = (m: FeedMessage | undefined): m is FeedMessage =>
-  !!m && Date.now() - m.heard < 6000;
+export const isLive = (feed: Feed, id: string, now = Date.now()) => {
+  const m = feed.messages.get(id);
+  return feed.held.has(id) || (!!m && now - m.heard < 6000);
+};
+
+// Held while a download's page is open here. A second tab for the same download waits for it,
+// and takes over when the first one closes, so two tabs never write the same files.
+function useDownloadLock(id: string, on: boolean) {
+  const [mine, setMine] = useState<boolean | null>(() => (navigator.locks ? null : true));
+  useEffect(() => {
+    if (!on) return undefined;
+    here.add(id);
+    const locks = navigator.locks;
+    if (!locks)
+      return () => {
+        here.delete(id);
+      };
+    let gone = false;
+    let release = () => {};
+    const stop = new AbortController();
+    const hold = () => {
+      if (gone) return Promise.resolve();
+      setMine(true);
+      return new Promise<void>((r) => (release = r));
+    };
+    locks
+      .request(LOCK + id, { ifAvailable: true }, (lock) => {
+        if (lock) return hold();
+        if (!gone) setMine(false);
+        locks.request(LOCK + id, { signal: stop.signal }, hold).catch(() => {});
+        return undefined;
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+      here.delete(id);
+      stop.abort();
+      release();
+    };
+  }, [id, on]);
+  return mine;
+}
 function useReporter(ctx: Ctx, id: string): Report {
   const ch = useRef<BroadcastChannel | null>(null);
   useEffect(() => {
@@ -307,7 +411,7 @@ const see = (s: Transfer): Seen => ({
   auth: s.auth,
 });
 
-function FolderRun({ ctx, sessions, plan, name, report }: RunProps) {
+function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
   const sample = ctx.api.mode === 'sample';
   const total = plan.entries.reduce((a, e) => a + e.size, 0);
   const [state, setState] = useState<RunState>('ready');
@@ -316,6 +420,7 @@ function FolderRun({ ctx, sessions, plan, name, report }: RunProps) {
     root: FileSystemDirectoryHandle;
     label: string;
   } | null>(null);
+  const [saved, setSaved] = useState<Grantable | null>(null);
   const [removed, setRemoved] = useState(false);
   const [seen, setSeen] = useState<Seen>(UNSEEN);
   const st = useRef<Transfer>({
@@ -368,31 +473,72 @@ function FolderRun({ ctx, sessions, plan, name, report }: RunProps) {
     };
   };
   const snap = useRef(snapshot);
+  const sent = useRef({ at: 0, saved: 0 });
+  // Reports at most once a second, from the timer and from each file that lands: a hidden tab's
+  // timers may run once a minute, but its transfers don't slow down.
+  const beat = useRef(() => {});
   useEffect(() => {
     snap.current = snapshot;
+    beat.current = () => {
+      const now = Date.now();
+      const s = sent.current;
+      if (now - s.at < 900) return;
+      const save = status === 'running' && now - s.saved >= 10000;
+      s.at = now;
+      if (save) s.saved = now;
+      report(snap.current(), save);
+    };
   });
   useEffect(() => {
     report(snap.current(), true);
   }, [status, report]);
   useEffect(() => {
-    let n = 0;
-    const t = setInterval(() => {
-      n++;
-      report(snap.current(), status === 'running' && n % 10 === 0);
-    }, 1000);
+    const t = setInterval(() => beat.current(), 1000);
     return () => clearInterval(t);
-  }, [status, report]);
+  }, []);
+  useEffect(() => {
+    if (sample) return undefined;
+    let on = true;
+    savedFolder(job.id)
+      .then(async (dir) => {
+        if (!dir) return;
+        const granted =
+          dir.queryPermission && (await dir.queryPermission({ mode: 'readwrite' })) === 'granted';
+        if (!on) return;
+        if (granted)
+          setFolder({
+            dir,
+            root: await dir.getDirectoryHandle(name, { create: true }),
+            label: dir.name,
+          });
+        else if (dir.requestPermission) setSaved(dir);
+      })
+      .catch(() => {});
+    return () => {
+      on = false;
+    };
+  }, [sample, job.id, name]);
 
+  const into = async (dir: FileSystemDirectoryHandle) => {
+    const f = { dir, root: await dir.getDirectoryHandle(name, { create: true }), label: dir.name };
+    setFolder(f);
+    saveFolder(job.id, dir);
+    return f;
+  };
   const pick = async () => {
     try {
-      const dir = await directoryPicker()!({ id: 'data-explorer-downloads', mode: 'readwrite' });
-      setFolder({
-        dir,
-        root: await dir.getDirectoryHandle(name, { create: true }),
-        label: dir.name,
-      });
+      await into(await directoryPicker()!({ id: 'data-explorer-downloads', mode: 'readwrite' }));
     } catch (e) {
       if (!(e instanceof Error && e.name === 'AbortError')) ctx.toast(why(e));
+    }
+  };
+  // Writing to the saved folder again needs the user's click when the browser asks.
+  const reuse = async () => {
+    try {
+      if (!saved || (await saved.requestPermission!({ mode: 'readwrite' })) !== 'granted') return;
+      run(undefined, (await into(saved)).root);
+    } catch (e) {
+      ctx.toast(why(e));
     }
   };
   type Dirs = Map<string, Promise<FileSystemDirectoryHandle>>;
@@ -406,9 +552,15 @@ function FolderRun({ ctx, sessions, plan, name, report }: RunProps) {
     }
     return h;
   };
-  const fetchOne = async (dirs: Dirs, e: Entry, k: number, signal: AbortSignal) => {
+  const fetchOne = async (
+    dirs: Dirs,
+    root: FileSystemDirectoryHandle,
+    e: Entry,
+    k: number,
+    signal: AbortSignal,
+  ) => {
     const s = st.current;
-    const dir = await dirOf(dirs, folder!.root, e.path.slice(0, -1));
+    const dir = await dirOf(dirs, root, e.path.slice(0, -1));
     const leaf = e.path[e.path.length - 1];
     const have = await dir.getFileHandle(leaf).then(
       (h) => h.getFile(),
@@ -447,13 +599,13 @@ function FolderRun({ ctx, sessions, plan, name, report }: RunProps) {
     s.inflight.delete(k);
     if (signal.aborted) throw new DOMException('stopped', 'AbortError');
   };
-  const run = async (only?: Set<number>) => {
+  const run = async (only?: Set<number>, root = folder?.root) => {
     const s = st.current;
     const abort = new AbortController();
     const dirs: Dirs = new Map();
     const one = sample
       ? simulate
-      : (e: Entry, k: number, signal: AbortSignal) => fetchOne(dirs, e, k, signal);
+      : (e: Entry, k: number, signal: AbortSignal) => fetchOne(dirs, root!, e, k, signal);
     s.abort = abort;
     s.auth = false;
     setSeen(see(s));
@@ -469,6 +621,7 @@ function FolderRun({ ctx, sessions, plan, name, report }: RunProps) {
           s.done.add(k);
           s.failed.delete(k);
           s.bytes += e.size;
+          beat.current();
           return;
         } catch (err) {
           if (abort.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
@@ -508,17 +661,39 @@ function FolderRun({ ctx, sessions, plan, name, report }: RunProps) {
   const failed = seen.failed;
   const needFolder = !folder && !sample;
   const busy = state === 'running' || state === 'paused';
+  const start = job.filesDone || job.bytesDone ? 'Resume' : 'Start download';
   // The buttons sit in the header row and keep their place; everything that comes and goes is below.
   const actions = needFolder ? (
-    <button className="btn primary" onClick={pick}>
-      <Icon name="folder" />
-      Choose a folder
-    </button>
+    saved ? (
+      <>
+        <button className="btn" onClick={pick}>
+          <Icon name="folder" />
+          Choose another folder
+        </button>
+        <button className="btn primary" onClick={reuse}>
+          <Icon name="download" />
+          {start}
+        </button>
+      </>
+    ) : (
+      <button className="btn primary" onClick={pick}>
+        <Icon name="folder" />
+        Choose a folder
+      </button>
+    )
   ) : state === 'ready' ? (
-    <button className="btn primary" onClick={() => run()}>
-      <Icon name="download" />
-      Start download
-    </button>
+    <>
+      {!sample && (
+        <button className="btn" onClick={pick}>
+          <Icon name="folder" />
+          Choose another folder
+        </button>
+      )}
+      <button className="btn primary" onClick={() => run()}>
+        <Icon name="download" />
+        {start}
+      </button>
+    </>
   ) : state === 'running' ? (
     <>
       <button className="btn" onClick={() => stop('pause')} title="Stop for now; Resume carries on">
@@ -628,21 +803,21 @@ function FolderRun({ ctx, sessions, plan, name, report }: RunProps) {
           })}
         </div>
       )}
-      {needFolder && (
+      {needFolder && !saved && (
         <p className="muted dm-where">
           {'Data Explorer writes a folder named '}
           <span className="mono">{name}</span>
           {
-            ' inside the folder you choose, with one subfolder per session. If a download stops, choose the same folder again: files already there are skipped.'
+            ' inside the folder you choose, with one subfolder per session. If the download stops, Resume carries on in the same folder and skips the files already there.'
           }
         </p>
       )}
-      {folder && (
+      {(folder || saved) && (
         <p className="muted dm-where">
           <Icon name="folder" size={14} />
           {' Saving to '}
           <span className="mono">
-            {folder.label}/{name}
+            {folder ? folder.label : saved!.name}/{name}
           </span>
         </p>
       )}
@@ -659,7 +834,7 @@ function FolderRun({ ctx, sessions, plan, name, report }: RunProps) {
           <span>
             {'Your Scout session ended. '}
             <a href={`/auth/login?rd=${encodeURIComponent(location.pathname)}`}>Sign in again</a>,
-            then choose the same folder: files already saved are skipped.
+            then Resume: files already saved are skipped.
           </span>
         </div>
       )}
@@ -856,6 +1031,8 @@ function PartsRun({ ctx, job, sessions, plan, name, report }: RunProps) {
 
 /* ---------- the page ---------- */
 export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
+  const framed = ctx.api.mode === 'live' && window.parent !== window;
+  const mine = useDownloadLock(id, !framed);
   const job = useLoad(() => ctx.api.getDownload(id), [id]);
   const report = useReporter(ctx, id);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -865,21 +1042,20 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
     ? job.data.sessions.map((sid) => ctx.byId.get(sid)).filter((s): s is Session => !!s)
     : [];
   useEffect(() => {
-    if (!job.data || !ctx.index || plan || (ctx.api.mode === 'live' && window.parent !== window))
-      return;
+    if (!job.data || !ctx.index || plan || framed || !mine) return;
     report({ status: 'listing', filesDone: 0, filesTotal: sessions.length }, true);
     listFiles(ctx, job.data, sessions, (n) => {
       setListed(n);
       report({ status: 'listing', filesDone: n, filesTotal: sessions.length });
     }).then(setPlan, setError);
-    // Lists once, when the plan and the session index are both in.
+    // Lists once, when the plan, the session index and the lock are all in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job.data, ctx.index]);
+  }, [job.data, ctx.index, mine]);
   const folderMode =
     job.data && job.data.mode !== 'parts' && (canPickFolder() || ctx.api.mode === 'sample');
   // A reload or pasted link can land this page in the launchpad's frame, where the browser won't
   // open a folder picker and switching apps would end the transfer.
-  if (ctx.api.mode === 'live' && window.parent !== window) {
+  if (framed) {
     return (
       <div className="wrap dm">
         <div className="panel dm-step">
@@ -887,8 +1063,9 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
           <div>
             <h2>Downloads run in their own tab</h2>
             <p className="muted">
-              That way the browser lets Data Explorer save to a folder, and the download keeps going
-              while you use the rest of Scout.
+              Your browser won't let a page inside Scout's frame choose a folder, so downloads open
+              in a tab of their own, without Scout's menu. They keep going there while you use the
+              rest of Scout.
             </p>
             <a className="btn primary" href={location.pathname} target="_blank" rel="noopener">
               <Icon name="external" />
@@ -899,7 +1076,19 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
       </div>
     );
   }
-  const name = jobName(sessions);
+  if (mine === false)
+    return (
+      <div className="wrap dm">
+        <div className="panel dm-step">
+          <Tile tone="indigo" icon="download" />
+          <div>
+            <h2>This download is open in another tab</h2>
+            <p className="muted">Use that tab, or close it and this one takes over.</p>
+          </div>
+        </div>
+      </div>
+    );
+  const name = job.data ? jobName(job.data, sessions) : '';
   return (
     <div className="wrap dm">
       {job.data && (
@@ -995,6 +1184,47 @@ const STATES: Record<DownloadStatus, [string, Tone]> = {
 };
 type Row = DownloadRecord & Partial<FeedMessage> & { live?: boolean };
 
+const isZip = (d: DownloadRecord) => d.mode === 'zip' || d.mode === 'part';
+// What is known of a download: a zip is the browser's once handed over, and a folder or parts
+// download with no page open has stopped, whatever it last reported.
+export function rowStatus(d: DownloadRecord, live: boolean): [string, Tone] {
+  if (isZip(d)) return ['Sent to your browser', 'slate'];
+  const s = d.status || 'started';
+  if (!live && (s === 'running' || s === 'listing')) return ['Stopped', 'amber'];
+  if (!live && (s === 'started' || s === 'ready')) return ['Not started', 'slate'];
+  return STATES[s] || STATES.started;
+}
+export const reopenLabel = (d: DownloadRecord) =>
+  d.status === 'done'
+    ? 'Open'
+    : d.status === 'cancelled'
+      ? 'Start again'
+      : d.filesDone || d.bytesDone
+        ? 'Resume'
+        : 'Start';
+// Downloads of the same sessions and choices, numbered oldest first, for those made more than once.
+export function attempts(list: DownloadRecord[]) {
+  const groups = new Map<string, DownloadRecord[]>();
+  for (const d of list) {
+    const k = JSON.stringify([
+      isZip(d) ? 'zip' : d.mode,
+      [...d.sessions].sort(),
+      [...d.scanTypes].sort(),
+      [...d.formats].sort(),
+      d.layout,
+      d.simplified,
+    ]);
+    groups.set(k, [...(groups.get(k) || []), d]);
+  }
+  const out = new Map<string, [number, number]>();
+  for (const g of groups.values())
+    if (g.length > 1)
+      [...g]
+        .sort((a, b) => String(a.created).localeCompare(String(b.created)))
+        .forEach((d, i) => out.set(d.id, [i + 1, g.length]));
+  return out;
+}
+
 export function DownloadsPage({ ctx }: { ctx: Ctx }) {
   const feed = useDownloadFeed();
   const [rev, setRev] = useState(0);
@@ -1028,10 +1258,10 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
       ctx.toast(why(e));
     }
   };
-  const rows = (list.data || []).map((d): Row => {
-    const m = feed.get(d.id);
-    return isLive(m) ? { ...d, ...m, live: true } : d;
-  });
+  const rows = (list.data || []).map(
+    (d): Row => (isLive(feed, d.id) ? { ...d, ...feed.messages.get(d.id), live: true } : d),
+  );
+  const tries = attempts(list.data || []);
   return (
     <div className="wrap dm-list">
       {list.loading && !list.data && <Loading what="your downloads" />}
@@ -1041,11 +1271,12 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
           <div className="panel dlr-list">
             {rows.map((d) => {
               const [modeLabel, icon, tone] = MODES[d.mode] || MODES.zip;
-              const [label, stTone] = (d.status && STATES[d.status]) || STATES.started;
+              const [label, stTone] = rowStatus(d, !!d.live);
               const pct = d.bytesTotal
                 ? Math.min(100, Math.floor((100 * (d.bytesDone || 0)) / d.bytesTotal))
                 : null;
               const n = (d.sessions || []).length;
+              const attempt = tries.get(d.id);
               return (
                 <div key={d.id} className="dlr">
                   <Tile tone={tone} icon={icon} />
@@ -1070,10 +1301,19 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
                         : d.bytesTotal
                           ? ` · ${fmt.bytes(d.bytesTotal)}`
                           : ''}
+                      {attempt ? ` · attempt ${attempt[0]} of ${attempt[1]}` : ''}
                     </span>
                   </span>
                   <span className="dlr-state">
-                    <Pill tone={stTone} dot>
+                    <Pill
+                      tone={stTone}
+                      dot
+                      title={
+                        isZip(d)
+                          ? 'Your browser saves the zip. Its own downloads list shows whether it finished.'
+                          : undefined
+                      }
+                    >
                       {label}
                       {d.live && d.status === 'listing'
                         ? ` ${d.filesDone || 0} of ${d.filesTotal || 0}`
@@ -1092,15 +1332,22 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
                   </span>
                   <span className="actions">
                     {d.mode === 'folder' || d.mode === 'parts' ? (
-                      d.live ? (
-                        <span className="muted dlr-note">Open in another tab</span>
+                      here.has(d.id) ? (
+                        <button
+                          className="btn sm"
+                          onClick={() => ctx.nav({ view: 'download', download: d.id })}
+                        >
+                          Show
+                        </button>
+                      ) : d.live ? (
+                        <span className="muted dlr-note">
+                          {d.status === 'running' || d.status === 'listing'
+                            ? 'Running in another tab'
+                            : 'Open in another tab'}
+                        </span>
                       ) : (
                         <button className="btn sm" onClick={() => openDownloadTab(ctx, d.id)}>
-                          {d.status === 'done'
-                            ? 'Open'
-                            : d.status === 'cancelled'
-                              ? 'Start again'
-                              : 'Resume'}
+                          {reopenLabel(d)}
                         </button>
                       )
                     ) : (
@@ -1138,7 +1385,9 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
 // In the top bar: shows progress while a download runs in another tab, and opens the list.
 export function DownloadsButton({ ctx }: { ctx: Ctx }) {
   const feed = useDownloadFeed();
-  const active = [...feed.values()].filter((m) => isLive(m) && !FINAL.has(m.status));
+  const active = [...feed.messages.values()].filter(
+    (m) => isLive(feed, m.id) && !FINAL.has(m.status),
+  );
   const running = active.filter((m) => m.status === 'running' && m.bytesTotal);
   const pct = running.length
     ? Math.floor(
