@@ -1965,6 +1965,9 @@ button.d-subject {
   font-size: inherit;
   color: var(--accent);
 }
+.d-meta .link {
+  font-size: inherit;
+}
 .s-body {
   display: grid;
   gap: 20px;
@@ -3011,16 +3014,26 @@ td.pick {
   gap: 8px;
   align-items: center;
 }
+.share-add .field {
+  min-height: 36px;
+}
 .select {
-  height: 38px;
-  padding: 0 10px;
+  appearance: none;
+  -webkit-appearance: none;
+  height: 36px;
+  padding: 0 30px 0 12px;
   border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--bar);
+  border-radius: 10px;
+  background: var(--bar)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='3'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E")
+    no-repeat right 12px center;
   font-size: 14px;
+  cursor: pointer;
 }
 .select.sm {
-  height: 32px;
+  height: 30px;
+  padding: 0 26px 0 10px;
+  background-position: right 10px center;
   font-size: 13px;
 }
 .suggest {
