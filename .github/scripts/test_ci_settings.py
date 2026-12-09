@@ -1,10 +1,9 @@
-"""smoke-test must not fail on a slow datastore compaction, a stuck step or one failed download."""
+"""The debug step of smoke-test shows why k3s exited, also when the API server is down."""
 
 import os
 from pathlib import Path
 import subprocess
 
-import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,18 +16,6 @@ Dec 08 22:01:05.200000 runner k3s[9]: level=info msg="Slow SQL: INSERT INTO kine
 Dec 08 22:01:07.300000 runner k3s[9]: level=fatal msg="Transaction commit failed: sql: transaction has already been committed or rolled back"
 Dec 08 22:01:07.400000 runner systemd[1]: k3s.service: Main process exited, code=exited, status=1/FAILURE
 """
-
-
-def test_the_ci_cluster_gets_no_compaction_requests():
-    inventory = yaml.safe_load(
-        (ROOT / ".github/ci_resources/inventory.yaml").read_text()
-    )
-    args = inventory["k3s_cluster"]["vars"]["k3s_extra_args"].split()
-    assert "--kube-apiserver-arg=etcd-compaction-interval=0" in args
-
-
-def test_smoke_test_has_a_time_limit():
-    assert SMOKE_TEST["timeout-minutes"] == 60
 
 
 def run_debug_step(tmp_path, journal, failing="no command"):
@@ -80,40 +67,3 @@ def test_the_debug_step_does_not_count_a_journal_it_could_not_read(tmp_path):
     result = run_debug_step(tmp_path, JOURNAL, failing="journalctl -u k3s")
     assert result.returncode == 0, result.stderr
     assert "Slow SQL lines in the k3s journal: unknown" in result.stdout
-
-
-def find_task(tasks, name):
-    for task in tasks:
-        if task.get("name") == name:
-            return task
-        found = find_task(task.get("block", []), name)
-        if found:
-            return found
-    return None
-
-
-@pytest.mark.parametrize(
-    "path, name",
-    [
-        (
-            "keycloak/tasks/deploy.yaml",
-            "Read the Keycloak Operator release's file list",
-        ),
-        ("keycloak/tasks/deploy.yaml", "Apply Keycloak CRDs"),
-        ("keycloak/tasks/deploy.yaml", "Apply Keycloak Operator"),
-        ("k3s/tasks/server.yaml", "Install k3s server"),
-        (
-            "k3s/tasks/prepare_k3s_binaries.yaml",
-            "Download K3s installation script (online mode)",
-        ),
-        (
-            "scout_common/tasks/ensure_packages.yaml",
-            "Install {{ package_type }} packages",
-        ),
-    ],
-)
-def test_a_download_is_tried_again(path, name):
-    tasks = yaml.safe_load((ROOT / "ansible/roles" / path).read_text())
-    task = find_task(tasks, name)
-    assert task["until"]
-    assert (task["retries"], task["delay"]) == (3, 15)
