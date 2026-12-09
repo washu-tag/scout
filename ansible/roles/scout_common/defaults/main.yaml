@@ -340,8 +340,8 @@ enable_notifications: false
 # When false, nothing XNAT is created (no namespace/deploy; the Keycloak realm
 # omits the xnat client + xnat-access role). keycloak_xnat_client_secret is only
 # required when true.
-# NOTE: toggling this off deletes the xnat client on the next auth deploy,
-# orphaning provisioned XNAT users.
+# NOTE: toggling this off leaves an existing xnat client and its xnat-access role
+# in Keycloak (keycloak-config-cli runs in no-delete mode); delete them by hand.
 enable_xnat: false
 
 # --- XNAT plugins (shared) -------------------------------------------------

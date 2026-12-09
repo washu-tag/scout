@@ -21,6 +21,19 @@
 > oauth2-proxy, and XNAT checks the token itself. The `security-headers-sameorigin`
 > middleware moved to XNAT's namespace (#1034); see the XNAT role README.
 
+> **Amended:** Section 1's account of `enable_xnat: false` no longer holds in two
+> ways (#1103). First, Scout runs keycloak-config-cli in no-delete mode, so the
+> next auth deploy does not delete the Keycloak clients `xnat` and
+> `xnat_role_reconciler_svc`: both clients stay in Keycloak until an operator
+> deletes them by hand, and deleting the `xnat` client is the step that orphans
+> XNAT users. The realm import does remove the grant of the `xnat` client role
+> `xnat-access` from the Keycloak groups `/scout-user` and `/scout-admin`, so
+> Keycloak sign-in to an XNAT that still runs is refused. Second, the XNAT play no
+> longer only skips: it removes the XNAT role reconciler (its Helm release and two
+> Secrets) and, when XNAT answers, disables the reconciler's XNAT account
+> `xnat-role-reconciler` (ADR 0044). XNAT itself still keeps running until removed
+> by hand.
+
 ## Context
 
 XNAT (the imaging informatics platform — repo

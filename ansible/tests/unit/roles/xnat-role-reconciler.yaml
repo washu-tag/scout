@@ -11,7 +11,52 @@
   vars:
     _roles: '{{ playbook_dir }}/../../../roles'
     _chart: '{{ playbook_dir }}/../../../../helm/xnat-role-reconciler'
+    _alert_files: >-
+      {{ query('fileglob', _roles ~ '/grafana/templates/alerts/xnat-role-reconciler-*-alert.json.j2') | sort }}
+    _alert_vars:
+      server_hostname: scout.test
+      grafana_alert_contact_point: test
   tasks:
+    - name: Render each alert with enable_xnat true and false
+      ansible.builtin.set_fact:
+        _alerts: >-
+          {{ _alerts | default([]) + [{
+               'file': item | basename,
+               'on': lookup('template', item, variable_start_string='[%', variable_end_string='%]',
+                            template_vars=_alert_vars | combine({'enable_xnat': true})) | from_json,
+               'off': lookup('template', item, variable_start_string='[%', variable_end_string='%]',
+                             template_vars=_alert_vars | combine({'enable_xnat': false})) | from_json }] }}
+      loop: '{{ _alert_files }}'
+      loop_control:
+        label: '{{ item | basename }}'
+
+    - name: Require one rule per alert, deleted by its own uid when XNAT is off
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - item.on.groups | length == 1
+          - item.on.groups[0].rules | length == 1
+          - item.off.groups is not defined
+          - item.off.deleteRules | map(attribute='uid') | list == [item.on.groups[0].rules[0].uid]
+          - not (_rule.execErrState == 'Alerting' and _rule.for == '0s')
+      vars:
+        _rule: '{{ item.on.groups[0].rules[0] }}'
+      loop: '{{ _alerts }}'
+      loop_control:
+        label: '{{ item.file }}'
+
+    - name: Require twelve alerts with unique uids and titles
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _alerts | length == 12
+          - _uids | unique | length == 12
+          - _titles | unique | length == 12
+      vars:
+        _rules: "{{ _alerts | map(attribute='on') | map(attribute='groups') | map('first') | map(attribute='rules') | map('first') | list }}"
+        _uids: "{{ _rules | map(attribute='uid') | list }}"
+        _titles: "{{ _rules | map(attribute='title') | list }}"
+
     - name: Require the login to be URL-encoded in the account request paths
       ansible.builtin.assert:
         quiet: true
@@ -51,11 +96,13 @@
           - _xnat_role_reconciler_repair[1].body.password == 'pw "$x'
           - _xnat_role_reconciler_xnat_password == 'pw "$x'
           - _xnat_role_reconciler_keycloak_client_secret == 'kc'
+          - _keycloak_secrets.xnat_role_reconciler_svc | b64decode == 'kc'
       vars:
         xnat_role_reconciler_xnat_password: "pw \"$x\n"
         keycloak_xnat_role_reconciler_svc_client_secret: "kc\n"
         enable_xnat: true
         server_hostname: scout.test
+        _keycloak_secrets: "{{ lookup('template', _roles ~ '/keycloak/templates/keycloak-client-secrets.yaml.j2') | from_yaml }}"
 
     - name: Check the reconciler's settings
       ansible.builtin.include_tasks: xnat-role-reconciler-validate.yaml
@@ -104,12 +151,26 @@
           ansible.builtin.set_fact:
             _missing_secrets_message: '{{ ansible_failed_result.msg }}'
 
+    - name: Run the Keycloak role's checks without the reconciler's client secret
+      block:
+        - name: Run the Keycloak role's configure.yaml without the secret
+          ansible.builtin.include_tasks: '{{ _roles }}/keycloak/tasks/configure.yaml'
+          vars:
+            enable_xnat: true
+            keycloak_xnat_client_secret: xnat-secret
+      rescue:
+        - name: Note the Keycloak failure message
+          ansible.builtin.set_fact:
+            _keycloak_missing_secret_message: '{{ ansible_failed_result.msg }}'
+
     - name: Require the instructions and the dry-run note, not an undefined-variable error
       ansible.builtin.assert:
         quiet: true
         that:
           - "'are required when enable_xnat is true' in (_missing_secrets_message | default(''))"
           - "'xnat_role_reconciler_dry_run: true' in (_missing_secrets_message | default(''))"
+          - "'is required when enable_xnat is true' in (_keycloak_missing_secret_message | default(''))"
+          - "'xnat_role_reconciler_dry_run: true' in (_keycloak_missing_secret_message | default(''))"
 
     - name: Render the chart from the role's values
       ansible.builtin.include_tasks: xnat-role-reconciler-values.yaml

@@ -1,0 +1,2 @@
+# The boolean form, which Flux passes after substituting the unquoted ${keycloak_enable_xnat}.
+enableXnat: true

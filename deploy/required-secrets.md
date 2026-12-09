@@ -27,7 +27,7 @@ the secret analog of `required-vars.txt`. Namespaces below are the base's logica
 | `cnpg-role-{hive,hive-readonly,keycloak,superset,extractor,temporal}` | `username`, `password` | CNPG managed roles (on-prem only; `username` equals the role name: `hive`, `hive_readonly`, `keycloak`, `superset`, `${postgres_user}`, `temporal`) |
 | `keycloak-db-secret` | `username`, `password` | Keycloak CR datasource (= the keycloak role) |
 | `keycloak-admin-secret` | `username`, `password` | Keycloak bootstrap admin + config-cli |
-| `keycloak-client-secrets` | `oauth2_proxy`, `superset`, `superset_svc`, `jupyterhub`, `grafana`, `temporal`, `launchpad_client`, `minio`, `open_webui`, `report_viewer_svc`, `fragment_reconciler_svc`; `github_client_id`/`github_client_secret` (when `github.enabled`); `microsoft_client_id`/`microsoft_client_secret`/`microsoft_tenant_id` (when `microsoft.enabled`); `xnat` (when `enableXnat`) | config-cli realm import (`envFrom`; keys are the `$(env:...)` var-substitution names). `fragment_reconciler_svc` is also read pod-side by the fragment reconciler, which is the one key with a second consumer |
+| `keycloak-client-secrets` | `oauth2_proxy`, `superset`, `superset_svc`, `jupyterhub`, `grafana`, `temporal`, `launchpad_client`, `minio`, `open_webui`, `report_viewer_svc`, `fragment_reconciler_svc`; `github_client_id`/`github_client_secret` (when `github.enabled`); `microsoft_client_id`/`microsoft_client_secret`/`microsoft_tenant_id` (when `microsoft.enabled`); `xnat` and `xnat_role_reconciler_svc` (when `enableXnat`) | config-cli realm import (`envFrom`; keys are the `$(env:...)` var-substitution names). `fragment_reconciler_svc` is also read pod-side by the fragment reconciler, which is the one key with a second consumer |
 | `keycloak-client-secrets-site` | any keys a site IdP document names (`deploy/README.md`) | config-cli realm import, **optional**. Read before `keycloak-client-secrets`, which wins on a name clash, so don't reuse its key names |
 | `valkey-auth` | `password`, `password-file` | Valkey chart + exporter |
 | `valkey-cache-auth` | `password`, `password-file`, `report-viewer-password`, `superset-password` | cache Valkey chart + exporter (`password`/`password-file` for the default ACL user, one key per other ACL user) |
@@ -113,7 +113,11 @@ the tool's validation on the values first is the simplest way.
 - `oauth2_proxy_cookie_secret` is 16, 24 or 32 bytes, raw or base64url-encoded;
 - a conditional key is set exactly while its flag is on. The templates default these
   keys to empty, so strict substitution can't catch a flag turned on without its
-  values: re-run the tool whenever a flag changes;
+  values: re-run the tool whenever a flag changes. For
+  `keycloak_xnat_role_reconciler_svc_client_secret` the realm import Job also stops
+  before the import when `enableXnat` is on and the value is empty, because Keycloak
+  issues a token for an empty `client_secret` to a client whose stored secret is
+  empty;
 - `hive_namespace` differs from `postgres_cluster_namespace` (each gets a
   `superuser-secret`).
 

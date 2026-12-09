@@ -90,8 +90,9 @@ and the role README is the authoritative list.
 - `enable_chat` — Open WebUI + Ollama. GPU node recommended; needs post-deployment setup
   (`ansible/roles/open-webui/README.md`).
 - `enable_xnat` — XNAT imaging platform (`ansible/roles/xnat/README.md`, ADR 0026). When
-  false, nothing XNAT is created, including its Keycloak client — so toggling back to
-  false orphans provisioned XNAT users.
+  false, nothing XNAT is created, including its Keycloak client. Switching an enabled
+  site back to false removes the XNAT role reconciler but leaves XNAT running and its
+  Keycloak client in place (keycloak-config-cli's no-delete mode).
 - `enable_hl7_listener` — real-time HL7 listener stack: Strimzi Kafka, MLLP listener,
   batcher (ADR 0028). Also gates `make install-hl7-listener`.
 

@@ -1,0 +1,101 @@
+{%- if enable_xnat | default(false) | bool %}
+{
+  "apiVersion": 1,
+  "groups": [
+    {
+      "orgId": 1,
+      "name": "1m-evaluations",
+      "folder": "Scout",
+      "interval": "1m",
+      "rules": [
+        {
+          "uid": "xnat_role_rec_change_failing_alert_01",
+          "title": "XNAT Role Reconciler: Change Keeps Failing",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus_datasource_01",
+              "model": {
+                "editorMode": "code",
+                "expr": "max(sum by (role) (increase(scout_xnat_role_reconciler_change_failures_total{namespace=\"[% xnat_namespace %]\"}[30m])))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "B",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [2.5],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": []
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "B",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "for": "0s",
+          "annotations": {
+            "summary": "XNAT refused or did not confirm the same kind of XNAT site role change at least 3 times in 30 minutes.",
+            "description": "See event=change_failed (status, reason). XNAT refused the change, the live read of a Keycloak user failed, or a grant was not confirmed; a removal still listed after XNAT answered it is not counted here (event=role_remains, see the removal-delayed alert). Runbook: ansible/roles/xnat_role_reconciler/README.md, section \"A4 Change keeps failing\".",
+            "URL": "[% server_hostname %]"
+          },
+          "labels": {},
+          "isPaused": [% alert_is_disabled | default(false) | bool | tojson %],
+          "notification_settings": {
+            "receiver": "[% grafana_alert_contact_point %]"
+          }
+        }
+      ]
+    }
+  ]
+}
+{%- else %}
+{
+  "apiVersion": 1,
+  "deleteRules": [
+    {
+      "orgId": 1,
+      "uid": "xnat_role_rec_change_failing_alert_01"
+    }
+  ]
+}
+{%- endif %}
