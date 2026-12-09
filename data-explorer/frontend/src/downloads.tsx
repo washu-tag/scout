@@ -277,7 +277,7 @@ export function useDownloadFeed(): Feed {
       if (ch) ch.close();
     };
   }, [check]);
-  const watching = held.size > 0 || [...messages.values()].some((m) => !FINAL.has(m.status));
+  const watching = going({ messages, held }).length > 0;
   useEffect(() => {
     if (!watching) return undefined;
     const t = setInterval(check, 2000);
@@ -285,6 +285,14 @@ export function useDownloadFeed(): Feed {
   }, [watching, check]);
   return useMemo(() => ({ messages, held }), [messages, held]);
 }
+// The downloads whose page holds its lock, or has reported and not ended.
+const going = (feed: Feed) =>
+  [
+    ...new Set([
+      ...feed.held,
+      ...[...feed.messages.values()].filter((m) => !FINAL.has(m.status)).map((m) => m.id),
+    ]),
+  ].sort();
 export const isLive = (feed: Feed, id: string, now = Date.now()) => {
   const m = feed.messages.get(id);
   return feed.held.has(id) || (!!m && now - m.heard < RECENT);
@@ -1386,7 +1394,8 @@ export function attempts(list: DownloadRecord[]) {
 export function DownloadsPage({ ctx }: { ctx: Ctx }) {
   const feed = useDownloadFeed();
   const [rev, setRev] = useState(0);
-  const list = useLoad(() => ctx.api.listDownloads(), [], { refresh: rev });
+  // Loaded again whenever a download starts or stops, for what its tab saved.
+  const list = useLoad(() => ctx.api.listDownloads(), [], { refresh: `${rev} ${going(feed)}` });
   useEffect(() => {
     const t = setInterval(() => setRev((n) => n + 1), 15000);
     return () => clearInterval(t);

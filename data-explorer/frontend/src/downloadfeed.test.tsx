@@ -116,6 +116,30 @@ describe('the downloads list', () => {
   });
 
   it.each([
+    ['', 2000],
+    [', though the list never saw its lock', 0],
+  ])('shows where a download stopped once its tab closes%s', async (_, runs) => {
+    let saved = record({ status: 'started', filesDone: 0, bytesDone: 0 });
+    const listDownloads = vi.fn(async () => [saved]);
+    render(<DownloadsPage ctx={ctxOf({ listDownloads })} />);
+    await tick(0);
+    expect(screen.getByText('Not started')).toBeInTheDocument();
+
+    held.add(LOCK + 'a');
+    saved = record({ status: 'running', bytesDone: 6000 });
+    tab.postMessage({ id: 'a', status: 'running', bytesDone: 7000, bytesTotal: 12000 });
+    await arrive();
+    expect(screen.getByText(/running in another tab/)).toBeInTheDocument();
+    await tick(runs);
+
+    held.delete(LOCK + 'a');
+    await tick(2000);
+    expect(screen.queryByText(/in another tab/)).toBeNull();
+    expect(screen.getByText('Stopped')).toBeInTheDocument();
+    expect(screen.getByText('50%')).toBeInTheDocument();
+  });
+
+  it.each([
     ['still loading', () => new Promise<DownloadRecord[]>(() => {})],
     ['failed', () => Promise.reject(new Error('The server did not answer.'))],
   ])('keeps its rows while a refresh is %s', async (_, later) => {
