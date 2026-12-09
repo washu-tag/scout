@@ -607,6 +607,9 @@ singleuser:
         mountPath: /etc/pki/staging
         readOnly: true
 {% endif %}
+  # The rules below limit notebooks' egress; keeps Scout's staging guard from widening them.
+  extraLabels:
+    '{{ staging_guard_opt_out_label }}': 'true'
   networkPolicy:
 {% if staging_guard_enabled | bool %}
     # The chart's nonPrivateIPs rule would allow a public staging address; the
