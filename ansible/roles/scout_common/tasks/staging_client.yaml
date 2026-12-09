@@ -1,0 +1,25 @@
+---
+# Lets one client's pods reach their ports on the staging node, past the
+# namespace's staging guard. Removed when staging_client_ports is empty.
+#
+# Usage:
+#   - include_role:
+#       name: scout_common
+#       tasks_from: staging_client
+#     vars:
+#       ns: '{{ keycloak_namespace }}'
+#       staging_client: keycloak
+#       staging_client_pod_labels: {app.kubernetes.io/instance: keycloak}
+#       staging_client_ports: [3128]
+- name: Staging client {{ staging_client }}
+  when:
+    - staging_guard_enabled | bool
+    - inventory_hostname not in groups['staging'] | default([])
+  block:
+    - name: Find the staging node's addresses
+      ansible.builtin.include_tasks: staging_addresses.yaml
+
+    - name: Apply the staging client policy for {{ staging_client }}
+      kubernetes.core.k8s:
+        state: "{{ 'present' if staging_client_ports | length > 0 else 'absent' }}"
+        definition: "{{ lookup('template', 'staging-client.yaml.j2') | from_yaml }}"

@@ -5,3 +5,18 @@
     api_version: v1
     kind: Namespace
     state: present
+
+# Air-gapped, pods may reach the staging node only through a client policy
+# (staging_client.yaml). Not on the staging node's own cluster.
+- name: Guard namespace {{ ns }} from the staging node
+  when:
+    - staging_guard_enabled | bool
+    - inventory_hostname not in groups['staging'] | default([])
+  block:
+    - name: Find the staging node's addresses
+      ansible.builtin.include_tasks: staging_addresses.yaml
+
+    - name: Apply the staging guard to {{ ns }}
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('template', 'staging-guard.yaml.j2') | from_yaml }}"

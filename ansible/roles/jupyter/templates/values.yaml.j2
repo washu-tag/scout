@@ -1,10 +1,35 @@
 proxy:
   service:
     type: ClusterIP
+{% if staging_guard_enabled | bool %}
+  chp:
+    # The chart's default rules allow every address, the staging node included.
+    networkPolicy:
+      egressAllowRules:
+        privateIPs: false
+        nonPrivateIPs: false
+      egress:
+        - to:
+            - ipBlock:
+                cidr: 0.0.0.0/0
+                except: {{ staging_guard_cidrs | to_json }}
+{% endif %}
 
 hub:
   resources: {{ jupyter_hub_resources_default | combine(jupyter_hub_resources | default({}), recursive=true) | to_json }}
   shutdownOnLogout: true
+{% if staging_guard_enabled | bool %}
+  # The chart's default rules allow every address, the staging node included.
+  networkPolicy:
+    egressAllowRules:
+      privateIPs: false
+      nonPrivateIPs: false
+    egress:
+      - to:
+          - ipBlock:
+              cidr: 0.0.0.0/0
+              except: {{ staging_guard_cidrs | to_json }}
+{% endif %}
   services:
     prometheus:
       admin: false
@@ -583,7 +608,33 @@ singleuser:
         readOnly: true
 {% endif %}
   networkPolicy:
+{% if staging_guard_enabled | bool %}
+    # The chart's nonPrivateIPs rule would allow a public staging address; the
+    # rule below replaces it.
+    egressAllowRules:
+      nonPrivateIPs: false
+{% endif %}
     egress:
+{% if staging_guard_enabled | bool %}
+      # Public addresses, except the cloud metadata server and the staging node
+      - to:
+          - ipBlock:
+              cidr: 0.0.0.0/0
+              except: {{ (['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.169.254/32'] + staging_guard_cidrs) | unique | to_json }}
+{% if jupyter_egress_allow_ports | length > 0 %}
+      # The staging node's ports notebooks use
+      - to:
+{% for cidr in staging_guard_cidrs %}
+          - ipBlock:
+              cidr: '{{ cidr }}'
+{% endfor %}
+        ports:
+{% for port in jupyter_egress_allow_ports %}
+          - port: {{ port }}
+            protocol: TCP
+{% endfor %}
+{% endif %}
+{% endif %}
       # Allow access to Ollama for AI model inference
       - to:
           - namespaceSelector:
@@ -598,11 +649,15 @@ singleuser:
                 kubernetes.io/metadata.name: '{{ trino_namespace }}'
         ports:
           - port: {{ trino_https_port }}
-{% if jupyter_egress_allow_cidr | default('') | length > 0 %}
+{% if jupyter_egress_allow_cidr | default('') | length > 0
+      and not (staging_guard_enabled | bool and jupyter_egress_allow_cidr | cidr_covered(staging_guard_cidrs)) %}
       # Allow access to additional private network CIDR (e.g. staging node / package proxy)
       - to:
           - ipBlock:
               cidr: '{{ jupyter_egress_allow_cidr }}'
+{% if staging_guard_enabled | bool and staging_guard_cidrs | cidrs_within(jupyter_egress_allow_cidr) | length > 0 %}
+              except: {{ staging_guard_cidrs | cidrs_within(jupyter_egress_allow_cidr) | to_json }}
+{% endif %}
 {% if jupyter_egress_allow_ports | length > 0 %}
         ports:
 {% for port in jupyter_egress_allow_ports %}

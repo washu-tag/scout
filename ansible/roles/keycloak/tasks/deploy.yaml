@@ -159,6 +159,18 @@
   ansible.builtin.set_fact:
     _keycloak_proxy_options: []
 
+- name: Let the Keycloak server reach Squid's identity provider port
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: staging_client
+  vars:
+    ns: '{{ keycloak_namespace }}'
+    staging_client: keycloak
+    staging_client_pod_labels:
+      app.kubernetes.io/instance: keycloak
+      app.kubernetes.io/component: server
+    staging_client_ports: "{{ [squid_proxy_url | urlsplit('port')] if _keycloak_proxy_options | length > 0 else [] }}"
+
 - name: Create OPA bundle writer Secret for Keycloak
   no_log: true
   kubernetes.core.k8s:

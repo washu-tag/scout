@@ -12,10 +12,13 @@
     quiet: true
 
 # JupyterHub's singleuser network policy blocks these ranges unless jupyter_egress_allow_cidr opens one.
+# With the staging guard, notebooks get the staging node's ports from their own rule instead.
 - name: Check whether notebook pods can reach the Squid proxy
   when:
     - jupyter_singleuser_https_proxy | length > 0
     - jupyter_egress_allow_cidr | default('') | length == 0
+    - not (staging_guard_enabled | bool
+      and jupyter_singleuser_https_proxy | urlsplit('hostname') in staging_guard_hostnames)
   ansible.builtin.command:
     argv:
       - python3

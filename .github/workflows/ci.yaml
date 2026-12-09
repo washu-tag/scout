@@ -461,7 +461,7 @@ jobs:
       - name: 'Unit tests: filter plugins'
         shell: bash
         run: cd ansible && pytest tests/unit/filter_plugins/ -v
-      - name: 'Ansible tests: staging CA, Ollama model storage, Squid config, XNAT role reconciler, XNAT REST API calls, Helm chart download retry'
+      - name: 'Ansible tests: staging CA, Ollama model storage, Squid config, staging guard, XNAT role reconciler, XNAT REST API calls, Helm chart download retry'
         shell: bash
         run: |
           cd ansible
@@ -469,6 +469,7 @@ jobs:
           ansible-playbook -i tests/unit/roles/grafana-ca-inventory.yaml tests/unit/roles/grafana-ca.yaml
           ansible-playbook -i localhost, tests/unit/roles/ollama-model-storage.yaml
           ansible-playbook -i localhost, tests/unit/roles/squid-config.yaml
+          ansible-playbook -i localhost, tests/unit/roles/staging-guard.yaml
           export ANSIBLE_COLLECTIONS_PATH=tests/unit/collections
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler-tasks.yaml

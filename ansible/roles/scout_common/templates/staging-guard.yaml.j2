@@ -1,0 +1,24 @@
+# Every pod may reach anything but the staging node; client policies
+# (staging-client.yaml.j2) add back each client's own ports on it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: staging-guard
+  namespace: '{{ ns }}'
+  labels:
+    app.kubernetes.io/managed-by: ansible
+spec:
+{% if staging_guard_all_pods | default(false) | bool %}
+  podSelector: {}
+{% else %}
+  podSelector:
+    matchExpressions:
+      - key: '{{ staging_guard_opt_out_label }}'
+        operator: DoesNotExist
+{% endif %}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{ staging_guard_cidrs | to_json }}

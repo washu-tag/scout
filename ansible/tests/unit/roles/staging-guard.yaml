@@ -1,0 +1,148 @@
+---
+# The staging guard blocks every address the staging node's names resolve to on the
+# first server node, or the addresses an operator lists instead. The staging host's name
+# is localhost, and the server node is this machine.
+- name: Stand in for the staging host and the cluster nodes
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Add a local staging host, reached by the name localhost
+      ansible.builtin.add_host:
+        name: guard-test-staging
+        groups: staging
+        ansible_connection: local
+        ansible_python_interpreter: '{{ ansible_playbook_python }}'
+        external_url: localhost
+
+    - name: Add local cluster nodes, one per case
+      ansible.builtin.add_host:
+        name: '{{ item }}'
+        groups: [server, k3s_cluster]
+        ansible_connection: local
+        ansible_python_interpreter: '{{ ansible_playbook_python }}'
+        air_gapped: true
+      loop: [guard-test-resolved, guard-test-override, guard-test-hostname, guard-test-unresolved]
+
+- name: Resolve the staging node and render its policies
+  hosts: guard-test-resolved
+  gather_facts: false
+  tasks:
+    - name: Resolve the staging node's names
+      ansible.builtin.include_role:
+        name: ../../../roles/scout_common
+        tasks_from: staging_addresses
+        public: true
+
+    - name: Require the names pods use, and their address
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - staging_guard_enabled | bool
+          - staging_guard_hostnames == ['localhost', 'harbor.localhost', 'nexus.localhost']
+          - "'127.0.0.1/32' in staging_guard_cidrs"
+          - staging_guard_cidrs | reject('match', '^127\\.') | list | length == 0
+
+    - name: Render the guard for a Scout namespace and a Pluggable App's
+      ansible.builtin.set_fact:
+        scout_guard: "{{ lookup('template', '../../../roles/scout_common/templates/staging-guard.yaml.j2') | from_yaml }}"
+        app_guard: "{{ lookup('template', '../../../roles/scout_common/templates/staging-guard.yaml.j2', template_vars={'staging_guard_all_pods': true}) | from_yaml }}"
+      vars:
+        ns: scout-core
+
+    - name: Require egress everywhere but the staging node, and the opt-out only in Scout's namespaces
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - scout_guard.metadata.name == 'staging-guard'
+          - scout_guard.metadata.namespace == 'scout-core'
+          - scout_guard.spec.policyTypes == ['Egress']
+          - >-
+            scout_guard.spec.egress == [{'to': [{'ipBlock': {'cidr': '0.0.0.0/0', 'except': staging_guard_cidrs}}]}]
+          - >-
+            scout_guard.spec.podSelector == {'matchExpressions': [
+              {'key': 'scout.xnat.org/own-egress-policy', 'operator': 'DoesNotExist'}]}
+          - app_guard.spec.podSelector == {}
+          - app_guard.spec.egress == scout_guard.spec.egress
+
+    - name: Render a client policy
+      ansible.builtin.set_fact:
+        client: "{{ lookup('template', '../../../roles/scout_common/templates/staging-client.yaml.j2') | from_yaml }}"
+      vars:
+        ns: scout-core
+        staging_client: keycloak
+        staging_client_pod_labels:
+          { app.kubernetes.io/instance: keycloak, app.kubernetes.io/component: server }
+        staging_client_ports: [3128]
+
+    - name: Require only the client's pods, the staging node and the client's port
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - client.metadata.name == 'staging-client-keycloak'
+          - "client.spec.podSelector.matchLabels == {'app.kubernetes.io/instance': 'keycloak', 'app.kubernetes.io/component': 'server'}"
+          - client.spec.egress | length == 1
+          - client.spec.egress[0].to | map(attribute='ipBlock.cidr') | list == staging_guard_cidrs
+          - "client.spec.egress[0].ports == [{'port': 3128, 'protocol': 'TCP'}]"
+
+- name: Use the operator's addresses instead
+  hosts: guard-test-override
+  gather_facts: false
+  tasks:
+    - name: Take the listed addresses
+      ansible.builtin.include_role:
+        name: ../../../roles/scout_common
+        tasks_from: staging_addresses
+      vars:
+        staging_guard_addresses: [10.27.107.145, 192.0.2.0/28]
+
+    - name: Require them as CIDRs
+      ansible.builtin.assert:
+        quiet: true
+        that: staging_guard_cidrs == ['10.27.107.145/32', '192.0.2.0/28']
+
+- name: Reject a hostname in the operator's addresses
+  hosts: guard-test-hostname
+  gather_facts: false
+  tasks:
+    - name: Try a hostname
+      block:
+        - name: Take the listed addresses
+          ansible.builtin.include_role:
+            name: ../../../roles/scout_common
+            tasks_from: staging_addresses
+          vars:
+            staging_guard_addresses: [staging.example.org]
+      rescue:
+        - name: Require the error to name it
+          ansible.builtin.assert:
+            quiet: true
+            that: "'staging.example.org' in ansible_failed_result.msg"
+      always:
+        - name: Require the run to have failed
+          ansible.builtin.assert:
+            quiet: true
+            that: ansible_failed_result is defined
+
+- name: Stop when the Squid host doesn't resolve
+  hosts: guard-test-unresolved
+  gather_facts: false
+  tasks:
+    - name: Try an unresolvable staging name
+      block:
+        - name: Resolve the staging node's names
+          ansible.builtin.include_role:
+            name: ../../../roles/scout_common
+            tasks_from: staging_addresses
+          vars:
+            squid_proxy_host: staging.invalid
+      rescue:
+        - name: Require the error to name it
+          ansible.builtin.assert:
+            quiet: true
+            that: "'staging.invalid does not resolve' in ansible_failed_result.msg"
+      always:
+        - name: Require the run to have failed
+          ansible.builtin.assert:
+            quiet: true
+            that: ansible_failed_result is defined

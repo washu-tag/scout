@@ -96,6 +96,18 @@
     frame_location_namespace: '{{ chatbot_namespace }}'
     frame_location_files: { loader.js: frame-location.js }
 
+- name: Let Open WebUI reach Squid's model gateway port
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: staging_client
+  vars:
+    ns: '{{ chatbot_namespace }}'
+    staging_client: open-webui
+    staging_client_pod_labels:
+      app.kubernetes.io/name: open-webui
+      app.kubernetes.io/component: open-webui
+    staging_client_ports: "{{ [open_webui_https_proxy | urlsplit('port')] if open_webui_https_proxy | length > 0 else [] }}"
+
 - name: Parse Helm values
   ansible.builtin.set_fact:
     owui_helm_chart_values: "{{ lookup('template', 'values.yaml.j2') | from_yaml }}"
