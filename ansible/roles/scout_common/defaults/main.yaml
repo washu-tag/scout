@@ -453,10 +453,6 @@ xnat_plugins_default:
           openid.keycloak.bearer.roleCheck.enabled: 'true'
           openid.keycloak.bearer.roleCheck.rolePath: resource_access.xnat.roles
           openid.keycloak.bearer.roleCheck.requiredRoles: xnat-access
-          # An API caller has no way to complete the first-login flow, so a token for
-          # someone with no XNAT account is refused rather than silently provisioning
-          # one; they sign in through the browser once first.
-          openid.keycloak.bearer.forceUserCreate: 'false'
           # Publish /.well-known/oauth-protected-resource, which tells a desktop tool which
           # realm and client to sign in with. Tools without an entry of their own use the
           # default one.

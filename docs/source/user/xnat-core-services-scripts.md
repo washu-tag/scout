@@ -12,8 +12,6 @@ This page covers imaging data only. For report data, query the data lake from a 
 ## Before You Start
 
 - **You need access to XNAT Core Services.** If you can open it from the launchpad, you have it.
-- **Open XNAT Core Services in your browser once first.** It creates your account the first time you
-  open it, and turns scripts away until then.
 - **Run the script on a computer with a web browser,** such as your laptop. Sign-in comes back to
   the computer the script runs on, so the script doesn't work in a Scout notebook.
 - **Python 3.10 or later, with `requests`** (`pip install requests`).
