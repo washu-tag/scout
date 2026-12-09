@@ -778,7 +778,10 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
           x.label.toLowerCase().includes(s) ||
           x.sessions.some((id) => {
             const e = byId.get(id);
-            return e && ((e.accession || '').includes(s) || e.label.toLowerCase().includes(s));
+            return (
+              e &&
+              ((e.accession || '').toLowerCase().includes(s) || e.label.toLowerCase().includes(s))
+            );
           }),
       )
       .sort((a, b) =>
@@ -1964,7 +1967,9 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
         />
       </div>
     );
-  const dicom = (res.data || []).find((r) => /dicom/i.test(r.label + r.format));
+  const dicom =
+    (res.data || []).find((r) => r.label === 'DICOM') ||
+    (res.data || []).find((r) => /^dicom$/i.test(r.format) && !/^secondary$/i.test(r.label));
   const filesPath = `/data/experiments/${session.id}/scans/${scan.id}/resources/${(dicom && dicom.label) || 'DICOM'}/files`;
   return (
     <div className="sv">
@@ -2174,7 +2179,7 @@ function Stage({ ctx, session, scan }: { ctx: Ctx; session: Session; scan: Scan 
     return () => el.removeEventListener('wheel', wheel);
   });
   const w = windowsFor(scan).find((x) => x.id === win);
-  const ct = !/^mr|loc|dose|stub/.test(scan.kind || '') && !live;
+  const ct = !/^(?:mr|loc|dose|stub)/.test(scan.kind || '') && !live;
   return (
     <div className={`stage-col${live ? '' : ' chips-on'}`}>
       <div

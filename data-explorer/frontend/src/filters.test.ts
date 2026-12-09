@@ -64,4 +64,22 @@ describe('reading a request without a language model', () => {
   it('ignores modalities the site does not have', () => {
     expect(parseAsk('ultrasounds', vocab).modalities).toEqual([]);
   });
+
+  it('reads US, PT and MR only in capitals, since they are words too', () => {
+    const wide = { ...vocab, modalities: ['CT', 'MR', 'PT', 'US', 'CR', 'DX'] };
+    expect(parseAsk('show us the brain MRIs from 2024', wide).modalities).toEqual(['MR']);
+    expect(parseAsk('pt with nodules on CT', wide).modalities).toEqual(['CT']);
+    expect(parseAsk('Mrs Smith CT', wide).modalities).toEqual(['CT']);
+    expect(parseAsk('US and PT exams', wide).modalities).toEqual(['PT', 'US']);
+    expect(parseAsk('chest x-rays', wide).modalities).toEqual(['CR', 'DX']);
+  });
+
+  it('reads a bare range of years and skips "no" and "follow-up" as scan words', () => {
+    const range = parseAsk('CT chest 2020-2023', vocab);
+    expect([range.yearFrom, range.yearTo]).toEqual([2020, 2023]);
+    const none = parseAsk('CTs with no accession number', vocab);
+    expect(none.scanTerms).toEqual([]);
+    expect(none.accession).toBe('without');
+    expect(parseAsk('CTs with follow-up', vocab).scanTerms).toEqual([]);
+  });
 });

@@ -86,6 +86,8 @@ export interface Scan {
   modality: string;
   note: string;
   uid: string;
+  // XNAT's scan type, such as xnat:mrScanData; the sample site leaves it out.
+  xsiType?: string;
   live?: boolean;
   kind?: string;
   seed?: number;

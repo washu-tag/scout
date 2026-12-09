@@ -7,6 +7,7 @@ import { ZIP_LIMIT, canPickFolder, isLive, useDownloadFeed } from './downloads';
 import { OutLink, xnatHref } from './explorer';
 import { MOD_TONE, ROLE, fmt } from './format';
 import { isInactive, projectRoles } from './inactive';
+import { isMr, isRoutine } from './scans';
 import type {
   DownloadPlan,
   FileGroup,
@@ -386,7 +387,7 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
           (!s ||
             x.label.toLowerCase().includes(s) ||
             (x.subjectLabel || '').toLowerCase().includes(s) ||
-            (x.accession || '').includes(s) ||
+            (x.accession || '').toLowerCase().includes(s) ||
             (x.type || '').toLowerCase().includes(s)),
       )
       .sort(
@@ -1154,7 +1155,7 @@ function IncomingDrawer({
               className="btn primary"
               disabled={
                 busy ||
-                row.status === 'RECEIVING' ||
+                !ARCHIVABLE.has(row.status) ||
                 (subject === NEW_SUBJECT && !SUBJECT_LABEL.test(chosen))
               }
               onClick={archive}
@@ -1240,6 +1241,8 @@ function IncomingDrawer({
 // CHECK_ALL; above that, CHECK_ALL picked at random stand in for the rest, and XNAT reports the
 // exact total for what is chosen.
 const CHECK_ALL = 300;
+// The prearchive states XNAT can archive from; it's still at work on a session in the others.
+const ARCHIVABLE = new Set(['READY', 'CONFLICT', 'ERROR']);
 const FORMAT_NAMES: Record<string, string> = {
   DICOM: 'DICOM',
   NIFTI: 'NIfTI',
@@ -1247,7 +1250,6 @@ const FORMAT_NAMES: Record<string, string> = {
   BIDS: 'BIDS',
   SECONDARY: 'Secondary',
 };
-const ROUTINE_SKIP = /LOCALI[ZS]ER|SCOUT|^SR$|DOSE|SCREEN ?SAVE|stub/i;
 const shuffled = <T,>(list: T[]) => {
   const a = [...list];
   for (let i = a.length - 1; i > 0; i--) {
@@ -1265,6 +1267,8 @@ interface TypeTally {
   sessions: Set<string>;
   scans: number;
   bytes: Record<string, number>;
+  // Every scan of this type is a localizer, a dose or protocol page, or holds no images.
+  routine: boolean;
 }
 
 function useSessionFiles(ctx: Ctx, sessions: Session[]) {
@@ -1314,9 +1318,10 @@ function useSessionFiles(ctx: Ctx, sessions: Session[]) {
       for (const x of scans) {
         const k = x.type || x.desc;
         if (!k) continue;
-        const t = types.get(k) || { sessions: new Set(), scans: 0, bytes: {} };
+        const t = types.get(k) || { sessions: new Set(), scans: 0, bytes: {}, routine: true };
         t.sessions.add(s.id);
         t.scans++;
+        t.routine &&= isRoutine(x);
         types.set(k, t);
       }
       for (const g of files) {
@@ -1378,15 +1383,15 @@ export function DownloadModal({
   const [measured, setMeasured] = useState<{ key: string; size: number } | null>(null);
   // Until the user changes them, the choices follow what has been found so far.
   const allTypes = plans.data ? plans.data.types.map(([k]) => k) : [];
+  const routine = new Set(
+    plans.data ? plans.data.types.filter(([, t]) => t.routine).map(([k]) => k) : [],
+  );
   const allFmts = plans.data ? plans.data.formats.map(([k]) => k) : [];
   const defaultTypes = new Set(
-    scanType && allTypes.includes(scanType)
-      ? [scanType]
-      : allTypes.filter((k) => !ROUTINE_SKIP.test(k)),
+    scanType && allTypes.includes(scanType) ? [scanType] : allTypes.filter((k) => !routine.has(k)),
   );
   const defaultFmts = new Set(allFmts.includes('DICOM') ? ['DICOM'] : allFmts.slice(0, 1));
-  const localizers =
-    sessions.some((s) => /\bMR\b/i.test(s.modality)) && allTypes.some((k) => ROUTINE_SKIP.test(k));
+  const localizers = sessions.some(isMr) && routine.size > 0;
   const chosen = types || defaultTypes;
   const chosenFmts = fmts || defaultFmts;
   const scale =
@@ -1773,7 +1778,7 @@ export function DownloadModal({
                 {localizers && (
                   <button
                     className="link"
-                    onClick={() => setTypes(new Set(allTypes.filter((k) => !ROUTINE_SKIP.test(k))))}
+                    onClick={() => setTypes(new Set(allTypes.filter((k) => !routine.has(k))))}
                   >
                     Without localizers
                   </button>

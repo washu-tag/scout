@@ -218,7 +218,9 @@ describe('download options', () => {
     await act(async () => fireEvent.click(within(tray).getByRole('button', { name: 'Download' })));
 
     const types = await screen.findByRole('group', { name: 'Scan types' }, { timeout: 3000 });
-    expect(within(types).getByText('LOCALIZER')).toBeInTheDocument();
+    expect(
+      within(types).queryAllByText(/Topogram|3-Plane Loc|AAHead_Scout/).length,
+    ).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Without localizers' }) !== null).toBe(shown);
   });

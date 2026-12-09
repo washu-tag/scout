@@ -360,7 +360,8 @@ export function Palette({
       seen = new Set<string>();
     if (s.length >= 2) {
       for (const x of index.sessions || []) {
-        const hitS = x.label.toLowerCase().includes(s) || (x.accession && x.accession.includes(s));
+        const hitS =
+          x.label.toLowerCase().includes(s) || (x.accession || '').toLowerCase().includes(s);
         if (hitS && sessions.length < 8)
           sessions.push({
             key: 'e' + x.id,

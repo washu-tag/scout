@@ -10,7 +10,8 @@ from trino.auth import JWTAuthentication
 
 from .settings import Settings
 
-ACCESSION = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+# Any text DICOM allows in an accession number (VR SH); the query binds it as a parameter.
+ACCESSION = re.compile(r"^[^\x00-\x1f\x7f\\]{1,64}$")
 # The client scope that makes a user's token one Trino accepts, by token exchange.
 SCOPE = "trino-audience"
 NOT_SET_UP = "Scout reports are not set up for Data Explorer."
@@ -41,7 +42,9 @@ def _run(settings: Settings, token: str, sql: str, params: list, many: bool = Fa
         cursor.execute(sql, params)
         return cursor.fetchall() if many else cursor.fetchone()
     except trino.exceptions.HttpError as exc:
-        status = 403 if "401" in str(exc) or "403" in str(exc) else 502
+        # trino's client words these "error <status>: <body>".
+        answered = re.match(r"error (\d{3})\b", str(exc))
+        status = 403 if answered and answered[1] in ("401", "403") else 502
         raise HTTPException(status, REFUSED) from None
     except trino.exceptions.TrinoQueryError as exc:
         raise HTTPException(

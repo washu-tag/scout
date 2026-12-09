@@ -29,12 +29,13 @@ export const WINDOWS = {
     { id: 'bright', label: 'Bright', w: 0.7, l: 0.38 },
   ],
 };
-export const windowsFor = (scan: Scan) =>
-  /^mr|loc-head/.test(scan.kind || '') ? WINDOWS.mr : WINDOWS.ct;
+// Sample kinds drawn with MR windows: every MR kind, and the head localizer.
+const mrWindows = (kind: string | undefined) => /^(?:mr|loc-head$)/.test(kind || '');
+export const windowsFor = (scan: Scan) => (mrWindows(scan.kind) ? WINDOWS.mr : WINDOWS.ct);
 export const defaultWindow = (scan: Scan) =>
   scan.kind === 'ct-chest' && !/MIP/.test(scan.desc)
     ? 'lung'
-    : /^mr|loc-head/.test(scan.kind || '')
+    : mrWindows(scan.kind)
       ? 'auto'
       : 'soft';
 
@@ -220,7 +221,7 @@ export const drawSlice = function (
   }
   const f = features(scan.seed || 7);
   const win = (opts && opts.win) || defaultWindow(scan);
-  const isMr = /^mr|loc/.test(kind);
+  const isMr = /^(?:mr|loc)/.test(kind);
   const w =
     (isMr ? WINDOWS.mr : WINDOWS.ct).find((x) => x.id === win) ||
     (isMr ? WINDOWS.mr[0] : WINDOWS.ct[0]);

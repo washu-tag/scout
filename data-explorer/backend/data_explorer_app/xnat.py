@@ -42,6 +42,8 @@ ALLOWED_PARAMS = {
     "limit",
     "all",
     "src",
+    "permissions",
+    "dataType",
 }
 # Find's scan-type words, as a wildcard match XNAT runs on its experiment listing.
 SCAN_TYPE_FILTER = "xnat:imageSessionData/scans/scan/type"
@@ -56,7 +58,8 @@ DICOM_DUMP_SRC = re.compile(rf"^/archive/projects/{_ID}/experiments/{_ID}/scans/
 _FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 _PARAM_VALUE = re.compile(r"^[A-Za-z0-9_:,./\-]{0,1024}$")
 IMAGE_TYPES = {"image/gif", "image/png", "image/jpeg"}
-NO_ACCOUNT = "no XNAT account is mapped"
+# From the openid plugin's error page, which has no structured field for it.
+NO_ACCOUNT = "no xnat account is mapped"
 
 
 def _client(
@@ -75,7 +78,7 @@ def _client(
 
 def _refused(status: int, body: bytes) -> HTTPException:
     if status in (401, 403):
-        if NO_ACCOUNT in body[:2048].decode("utf-8", "replace"):
+        if NO_ACCOUNT in body[:2048].decode("utf-8", "replace").lower():
             return HTTPException(
                 409, "Open XNAT once to create your account, then reload."
             )

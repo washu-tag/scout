@@ -16,14 +16,19 @@ export const vocabulary = (index: Index): Vocabulary => ({
   modalities: [...new Set((index.sessions || []).map((s) => s.modality).filter(Boolean))],
 });
 
-const MOD_WORDS: [string, RegExp][] = [
+// Words that name a modality in any case, then abbreviations that count only in capitals,
+// since "us", "pt", "mr" and "mrs" are ordinary words too.
+const MOD_WORDS: [string, RegExp, RegExp?][] = [
   ['CT', /\b(ct|cts|cat scans?)\b/],
-  ['MR', /\b(mr|mri|mris|mrs)\b/],
-  ['PT', /\b(pet|pt)\b/],
-  ['US', /\b(ultrasounds?|us)\b/],
+  ['MR', /\b(mri|mris)\b/, /\bMRs?\b/],
+  ['PT', /\bpet\b/, /\bPT\b/],
+  ['US', /\bultrasounds?\b/, /\bUS\b/],
   ['XA', /\b(xa|angiograms?)\b/],
-  ['CR', /\b(cr|x-?rays?|radiographs?)\b/],
+  ['CR', /\b(x-?rays?|radiographs?)\b/, /\bCR\b/],
+  ['DX', /\b(x-?rays?|radiographs?)\b/, /\bDX\b/],
 ];
+const named = ([, word, caps]: [string, RegExp, RegExp?], lower: string, original: string) =>
+  word.test(lower) || (!!caps && caps.test(original));
 const STOP = new Set([
   'contrast',
   'accession',
@@ -39,7 +44,11 @@ const STOP = new Set([
   'these',
   'without',
   'follow',
+  'follow-up',
+  'followup',
   'prior',
+  'no',
+  'not',
 ]);
 const UNITS: Record<string, number> = { day: 1, week: 7, month: 30, year: 365 };
 
@@ -56,18 +65,19 @@ export function parseAsk(q: string, vocab: Vocabulary): Filter {
   };
   const year = new Date().getFullYear();
   let m: RegExpMatchArray | null;
-  for (const [mod, re] of MOD_WORDS)
-    if (re.test(text) && vocab.modalities.includes(mod)) f.modalities.push(mod);
+  for (const entry of MOD_WORDS)
+    if (named(entry, text, ` ${q} `) && vocab.modalities.includes(entry[0]))
+      f.modalities.push(entry[0]);
   if (/\b(i own|i'm an owner|projects i own|my own projects|as owner)\b/.test(text))
     f.roles.push('owner');
   if (/\b(i'm a member|i am a member|member of)\b/.test(text)) f.roles.push('member');
   if (
     (m = text.match(
-      /\b(?:from|between)\s+((?:19|20)\d\d)\s*(?:to|and|-|through|until)\s*((?:19|20)\d\d)\b/,
+      /\b(?:(?:from|between)\s+((?:19|20)\d\d)\s*(?:to|and|-|–|through|until)|((?:19|20)\d\d)\s*(?:-|–|to))\s*((?:19|20)\d\d)\b/,
     ))
   ) {
-    f.yearFrom = +m[1];
-    f.yearTo = +m[2];
+    f.yearFrom = +(m[1] || m[2]);
+    f.yearTo = +m[3];
   } else if ((m = text.match(/\b(since|after|before)\s+((?:19|20)\d\d)\b/))) {
     if (m[1] === 'before') f.yearTo = +m[2] - 1;
     else f.yearFrom = +m[2] + (m[1] === 'after' ? 1 : 0);
@@ -94,7 +104,8 @@ export function parseAsk(q: string, vocab: Vocabulary): Filter {
     /\b(?:with|showing)\s+(?:an?\s+|the\s+)?([a-z0-9][a-z0-9-]{1,30})/g,
   )) {
     const w = mm[1];
-    if (!STOP.has(w) && !MOD_WORDS.some(([, re]) => re.test(` ${w} `))) f.scanTerms.push(w);
+    if (!STOP.has(w) && !MOD_WORDS.some((entry) => named(entry, ` ${w} `, ` ${w} `)))
+      f.scanTerms.push(w);
   }
   f.scanTerms = [...new Set(f.scanTerms)].slice(0, 3);
   return f;

@@ -45,7 +45,7 @@ SUBJECT = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 # What /auth/login issues as the state: secrets.token_urlsafe(32).
 STATE = re.compile(r"^[A-Za-z0-9_\-]{43}$")
 QUALITIES = ("usable", "questionable", "unusable")
-SCAN_XSI = re.compile(r"^[a-z]+:[A-Za-z]+ScanData$")
+SCAN_XSI = re.compile(r"^[a-z]+:[A-Za-z0-9]+ScanData$")
 STRICT_TRANSPORT_SECURITY = "max-age=31536000"
 
 log = logging.getLogger(__name__)
