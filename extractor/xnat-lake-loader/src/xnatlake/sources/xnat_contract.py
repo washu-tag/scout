@@ -53,6 +53,8 @@ class XnatContractSource:
         """
         self.con = scratch.connect()
         self.con.execute("INSTALL postgres; LOAD postgres")
+        # ATTACH takes no bound parameters; the connection string is the deployment's, quoted by _lit.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query
         self.con.execute(f"ATTACH {_lit(dsn)} AS x (TYPE postgres, READ_ONLY)")
         self.auth_method, self.auth_provider = auth_method, auth_provider
         version = (

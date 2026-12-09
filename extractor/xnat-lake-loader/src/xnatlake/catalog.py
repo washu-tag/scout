@@ -24,10 +24,14 @@ def register_missing(
     """
     done, known = [], set()
     for schema in sorted({s.schema for s in specs}):
+        # Schema names are constants in tables.py; DDL takes no bound parameters, so the
+        # location is quoted by _lit.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query
         cur.execute(
             f"CREATE SCHEMA IF NOT EXISTS {schema} WITH (location = {_lit(sink.root + '/' + schema)})"
         )
         cur.fetchall()
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query
         cur.execute(f"SHOW TABLES FROM {schema}")
         registered = {r[0] for r in cur.fetchall()}
         for spec in specs:
