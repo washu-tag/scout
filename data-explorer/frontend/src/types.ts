@@ -173,6 +173,11 @@ export interface FileEntry {
   path: string;
 }
 
+export interface FileText {
+  text: string;
+  tooLarge: boolean;
+}
+
 export interface FileGroup {
   key: string;
   kind: string;
@@ -449,6 +454,8 @@ export interface Api extends ListStore {
   annotated?(session: string): void;
   listsWhere(): 'server' | 'browser' | 'sample';
   downloadUrl(path: string, zip?: boolean): string | null;
+  /** A small file from the Files listing, decoded as UTF-8 text. */
+  text(path: string): Promise<FileText>;
   prepareArchive(plan: DownloadPlan & { part?: boolean }): Promise<Archive>;
   archiveSize?(plan: DownloadPlan): Promise<{ size: number }>;
   archiveUrl(id: string, name: string): string | null;

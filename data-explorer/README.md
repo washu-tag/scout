@@ -18,6 +18,8 @@ and namespace use the `data-explorer` id too.
   setting a scan's quality, and readying the viewer for a session, which XNAT's own session
   page also does.
   Downloads stream through the same proxy as attachments, so they need no separate XNAT sign-in.
+  A text file of up to 1 MiB (a log, a container's output) also opens in the page as plain text,
+  read through the same path checks.
 - **Find** searches every session the user can open. A request in plain words goes to the
   site's language model (an Ollama API), which only picks among the user's own projects,
   modalities and years, and returns ordinary facet filters; without a model, the

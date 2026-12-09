@@ -11,6 +11,7 @@ import type {
   DicomTag,
   DownloadRecord,
   FileGroup,
+  FileText,
   Interpreted,
   ListStore,
   Me,
@@ -402,6 +403,7 @@ export function liveApi(): Api {
       send('POST', '/api/process/launch', { wrapperId, root, sessions }),
     listsWhere: () => (shared() ? 'server' : 'browser'),
     downloadUrl: (path, zip) => `/api/download${path}${zip ? '?format=zip' : ''}`,
+    text: (path) => getJson<FileText>(`/api/text${path}`),
     prepareArchive: (body) => send('POST', '/api/archive/prepare', body),
     // The page names a download before saving it, so the tab can open within the click.
     downloadId: () => (shared() ? uuid() : 'local-' + uuid()),

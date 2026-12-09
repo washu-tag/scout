@@ -58,6 +58,7 @@ DICOM_DUMP_SRC = re.compile(rf"^/archive/projects/{_ID}/experiments/{_ID}/scans/
 _FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 _PARAM_VALUE = re.compile(r"^[A-Za-z0-9_:,./\-]{0,1024}$")
 IMAGE_TYPES = {"image/gif", "image/png", "image/jpeg"}
+TEXT_BYTES = 1024 * 1024
 # From the openid plugin's error page, which has no structured field for it.
 NO_ACCOUNT = "no xnat account is mapped"
 
@@ -331,26 +332,53 @@ async def rows(
     return [r for r in result if isinstance(r, dict)]
 
 
+def _file_segments(path: str) -> list[str]:
+    segments = path.split("/")[1:]
+    if not DOWNLOAD_PATH.match(path) or any(s in ("", ".", "..") for s in segments):
+        raise HTTPException(404, "This XNAT path is not available for download.")
+    return segments
+
+
+def _file_url(segments: list[str]) -> str:
+    return "/" + "/".join(quote(s, safe=",") for s in segments)
+
+
 async def download(
     settings: Settings, token: str, path: str, params: dict[str, str]
 ) -> StreamingResponse:
     """Streams one file, or a resource as a zip, from XNAT to the browser as an attachment."""
-    segments = path.split("/")[1:]
-    if not DOWNLOAD_PATH.match(path) or any(s in ("", ".", "..") for s in segments):
-        raise HTTPException(404, "This XNAT path is not available for download.")
+    segments = _file_segments(path)
     if any(k != "format" or v != "zip" for k, v in params.items()):
         raise HTTPException(400, "Only format=zip is allowed.")
     zipped = bool(params)
-    url = (
-        "/"
-        + "/".join(quote(s, safe=",") for s in segments)
-        + ("?format=zip" if zipped else "")
-    )
+    url = _file_url(segments) + ("?format=zip" if zipped else "")
     if zipped:
         skip = ("scans", "resources", "files")
         parts = segments[2:3] + [s for s in segments[3:-1] if s not in skip]
         return await stream_zip(settings, token, url, "_".join(parts) + ".zip")
     return await _stream(settings, token, url, segments[-1], "application/octet-stream")
+
+
+async def text(settings: Settings, token: str, path: str) -> dict:
+    """One file a download could fetch, as UTF-8 text to show in the page, or a flag that it
+    is over TEXT_BYTES. Reads no more of it than that."""
+    url = no_dot_segments(_file_url(_file_segments(path)))
+    async with _client(settings, token, settings.timeout_seconds) as client:
+        try:
+            async with client.stream("GET", url) as upstream:
+                body = bytearray()
+                async for chunk in upstream.aiter_bytes():
+                    body.extend(chunk[: TEXT_BYTES + 1 - len(body)])
+                    if len(body) > TEXT_BYTES:
+                        break
+                status = upstream.status_code
+        except httpx.RequestError:
+            raise HTTPException(503, "XNAT is not reachable right now.") from None
+    if status != 200:
+        raise _refused(status, bytes(body))
+    if len(body) > TEXT_BYTES:
+        return {"text": "", "tooLarge": True}
+    return {"text": body.decode("utf-8", "replace"), "tooLarge": False}
 
 
 async def stream_zip(
