@@ -33,6 +33,9 @@ PROJECT_ROLES = {
 
 
 class FakeIndex:
+    def __init__(self):
+        self.dropped = []
+
     async def get(self, key, build):
         user, kind = key
         if kind == "projects":
@@ -46,7 +49,7 @@ class FakeIndex:
         return await self.get(key, build), 0.0
 
     def drop(self, key):
-        pass
+        self.dropped.append(key)
 
 
 @pytest.fixture
@@ -528,6 +531,17 @@ def test_access_requests_wait_for_an_owner(as_user, groups):
     )
     assert held["carol"] == {"collaborator"}
     assert as_user("alice").get("/api/projects/P1/access").json()["requests"] == []
+
+
+def test_a_change_of_access_drops_that_persons_cached_index(as_user, groups):
+    as_user("carol").get("/api/projects")
+    alice = as_user("alice")
+    added = alice.put("/api/projects/P1/members/carol", json={"role": "member"})
+    removed = alice.delete("/api/projects/P1/members/carol")
+    assert (added.status_code, removed.status_code) == (200, 200)
+    dropped = alice.app.state.index_cache.dropped
+    for key in [("alice", "projects"), ("carol", "projects"), ("carol", "sessions")]:
+        assert dropped.count(key) == 2
 
 
 def test_a_launch_is_recorded_only_where_launching_is_on(as_user):
