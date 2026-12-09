@@ -115,6 +115,26 @@ describe('the downloads list', () => {
     expect(screen.getByText('Stopped')).toBeInTheDocument();
   });
 
+  it.each([
+    ['still loading', () => new Promise<DownloadRecord[]>(() => {})],
+    ['failed', () => Promise.reject(new Error('The server did not answer.'))],
+  ])('keeps its rows while a refresh is %s', async (_, later) => {
+    const rows = [record({ status: 'done' }), record({ id: 'b', status: 'cancelled' })];
+    const listDownloads = vi.fn(async () => rows);
+    render(<DownloadsPage ctx={ctxOf({ listDownloads })} />);
+    await tick(0);
+    expect(screen.getByText('Finished')).toBeInTheDocument();
+    expect(screen.getByText('Cancelled')).toBeInTheDocument();
+
+    listDownloads.mockImplementation(later);
+    await tick(15_000);
+    expect(listDownloads).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Finished')).toBeInTheDocument();
+    expect(screen.getByText('Cancelled')).toBeInTheDocument();
+    expect(screen.queryByText(/^Loading/)).toBeNull();
+    expect(screen.queryByText(/did not answer/)).toBeNull();
+  });
+
   it('shows a download as finished once its tab says so, and then stops looking', async () => {
     const query = vi.spyOn(navigator.locks, 'query');
     held.add(LOCK + 'a');

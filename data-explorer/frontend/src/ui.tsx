@@ -895,8 +895,13 @@ export interface Loaded<T> {
   loading: boolean;
 }
 
-/** What ``fn`` resolves to, loaded again whenever ``deps`` (plain values) change. */
-export function useLoad<T>(fn: () => Promise<T>, deps: DependencyList): Loaded<T> {
+/** What ``fn`` resolves to, loaded again whenever ``deps`` (plain values) change. A new ``refresh``
+    loads the same thing again while what was loaded stays shown, and stays if that load fails. */
+export function useLoad<T>(
+  fn: () => Promise<T>,
+  deps: DependencyList,
+  { refresh = 0 }: { refresh?: number } = {},
+): Loaded<T> {
   const key = JSON.stringify(deps);
   const fnRef = useRef(fn);
   useEffect(() => {
@@ -909,12 +914,16 @@ export function useLoad<T>(fn: () => Promise<T>, deps: DependencyList): Loaded<T
     let live = true;
     fnRef.current().then(
       (data) => live && setState({ key, data, error: null }),
-      (error: Error) => live && setState({ key, data: null, error }),
+      (error: Error) =>
+        live &&
+        setState((s) =>
+          refresh && s && s.key === key && s.data !== null ? s : { key, data: null, error },
+        ),
     );
     return () => {
       live = false;
     };
-  }, [key]);
+  }, [key, refresh]);
   return state?.key === key
     ? { data: state.data, error: state.error, loading: false }
     : { data: null, error: null, loading: true };
