@@ -8,7 +8,7 @@ import { isInactive, projectRoles, shownProject, xnatProject, xnatSubject } from
 import { remember } from './lists';
 import type { Go, ProjectTab } from './route';
 import { defaultWindow, drawSlice, drawTile, montageTiles, windowsFor } from './slices';
-import type { FileGroup, Project, Report, Scan, Session, Subject } from './types';
+import type { FileEntry, FileGroup, Project, Report, Scan, Session, Subject } from './types';
 import {
   Failed,
   Icon,
@@ -1783,23 +1783,25 @@ function Get({
   zip,
   label,
   children,
+  cls = 'btn ghost sm',
 }: {
   ctx: Ctx;
   path: string;
   zip?: boolean;
   label: string;
   children?: ReactNode;
+  cls?: string;
 }) {
   if (!ctx.me.showDownloads) return null;
   const href = ctx.api.downloadUrl(path, zip);
   return href ? (
-    <a className="btn ghost sm" href={href} download aria-label={label} title={label}>
+    <a className={cls} href={href} download aria-label={label} title={label}>
       <Icon name="download" />
       {children}
     </a>
   ) : (
     <button
-      className="btn ghost sm"
+      className={cls}
       aria-label={label}
       title={label}
       onClick={() => ctx.toast('Downloads from XNAT in the live app.')}
@@ -1807,6 +1809,65 @@ function Get({
       <Icon name="download" />
       {children}
     </button>
+  );
+}
+
+const PREVIEWABLE = /\.(txt|log|out|err|csv|tsv|json|md)$/i;
+
+export const previewable = (name: string) => PREVIEWABLE.test(name);
+
+/** A small file shown as plain text: markup in it, Markdown and JSON included, stays text. */
+export function TextPreview({
+  ctx,
+  file,
+  onClose,
+}: {
+  ctx: Ctx;
+  file: FileEntry;
+  onClose: () => void;
+}) {
+  const got = useLoad(() => ctx.api.text(file.path), [file.path]);
+  const text = got.data && !got.data.tooLarge ? got.data.text : null;
+  return (
+    <Modal
+      title={file.name}
+      wide
+      onClose={onClose}
+      foot={
+        <>
+          <button
+            className="btn ghost"
+            disabled={!text}
+            onClick={() => text && copy(text, ctx.toast)}
+          >
+            <Icon name="copy" />
+            Copy
+          </button>
+          <span className="actions">
+            <Get ctx={ctx} path={file.path} label={`Download ${file.name}`} cls="btn">
+              Download
+            </Get>
+            <button className="btn primary" onClick={onClose}>
+              Done
+            </button>
+          </span>
+        </>
+      }
+    >
+      {got.loading && <Loading what={file.name} />}
+      {got.error && <Failed error={got.error} />}
+      {got.data?.tooLarge && (
+        <p className="muted" style={{ margin: 0 }}>
+          This file is too large to preview.
+        </p>
+      )}
+      {text === '' && (
+        <p className="muted" style={{ margin: 0 }}>
+          This file is empty.
+        </p>
+      )}
+      {text && <pre className="text-pv">{text}</pre>}
+    </Modal>
   );
 }
 
@@ -1823,6 +1884,7 @@ function Files({
 }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [all, setAll] = useState<Set<string>>(() => new Set());
+  const [preview, setPreview] = useState<FileEntry | null>(null);
   const groups = files.data || [];
   const desc = new Map((scans || []).map((s) => [s.id, s.desc]));
   const total = groups.reduce((a, g) => a + g.size, 0);
@@ -1919,6 +1981,20 @@ function Files({
                       <div key={x.path} className="file-row">
                         <span className="trunc mono">{x.name}</span>
                         <span className="muted num">{fmt.bytes(x.size)}</span>
+                        {shown.some((y) => previewable(y.name)) && (
+                          <span className="file-pv">
+                            {previewable(x.name) && (
+                              <button
+                                className="btn ghost sm"
+                                aria-label={`Preview ${x.name}`}
+                                title={`Preview ${x.name}`}
+                                onClick={() => setPreview(x)}
+                              >
+                                <Icon name="eye" />
+                              </button>
+                            )}
+                          </span>
+                        )}
                         <Get ctx={ctx} path={x.path} label={`Download ${x.name}`} />
                       </div>
                     ))}
@@ -1945,6 +2021,7 @@ function Files({
           No files in this session.
         </p>
       )}
+      {preview && <TextPreview ctx={ctx} file={preview} onClose={() => setPreview(null)} />}
     </section>
   );
 }

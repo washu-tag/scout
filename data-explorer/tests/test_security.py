@@ -241,6 +241,9 @@ SENDS = {
     "zip": lambda s: xnat.stream_zip(
         s, "t", "/data/experiments/E1/resources/../files?format=zip", "x.zip"
     ),
+    "text": lambda s: xnat.text(
+        s, "t", "/data/experiments/E1/resources/R/files/../../../../../xapi/users"
+    ),
 }
 
 
@@ -269,3 +272,99 @@ def test_a_browser_keeps_at_most_a_few_sign_ins_under_way():
         if "max-age=0" in c.lower()
     }
     assert deleted == {forged, sealed[0], sealed[1]}
+
+
+TEXT_PATH = "/data/experiments/E1/scans/2/resources/debug/files/run 1/out.txt"
+CHUNK = 64 * 1024
+
+
+@pytest.fixture
+def xnat_file(monkeypatch):
+    """An XNAT that sends `served["body"]` for every file, in chunks it counts."""
+    served = {"body": b"", "status": 200, "chunks": 0, "requests": []}
+
+    def handler(request):
+        served["requests"].append(request)
+
+        async def chunks():
+            body = served["body"]
+            for i in range(0, len(body), CHUNK):
+                served["chunks"] += 1
+                yield body[i : i + CHUNK]
+
+        return httpx.Response(served["status"], content=chunks())
+
+    monkeypatch.setattr(
+        xnat,
+        "_client",
+        lambda settings, token, timeout=None: httpx.AsyncClient(
+            base_url="http://xnat",
+            headers={"Authorization": f"Bearer {token}"},
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+    return served
+
+
+def test_a_text_preview_is_the_users_file_as_json_text(xnat_file):
+    xnat_file["body"] = b"<script>alert(1)</script>\n"
+    _, client = as_alice()
+    response = client.get("/api/text" + TEXT_PATH, params={"format": "zip"})
+    assert response.status_code == 200
+    assert response.json() == {
+        "text": "<script>alert(1)</script>\n",
+        "tooLarge": False,
+    }
+    assert response.headers["content-type"] == "application/json"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    [sent] = xnat_file["requests"]
+    assert sent.headers["authorization"] == "Bearer xnat-token"
+    assert sent.url.raw_path == (
+        b"/data/experiments/E1/scans/2/resources/debug/files/run%201/out.txt"
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/data/experiments/E1/resources/R/files/%2E%2E/%2E%2E/%2E%2E/%2E%2E/xapi/users",
+        "/data/experiments/E1/scans/%2E%2E/resources/R/files/out.txt",
+        "/data/projects/P1/resources/R/files/out.txt",
+        "/data/experiments/E1/files",
+        "/xapi/users",
+    ],
+)
+def test_a_text_preview_takes_only_a_path_a_download_could(xnat_file, path):
+    _, client = as_alice()
+    assert client.get("/api/text" + path).status_code == 404
+    assert xnat_file["requests"] == []
+
+
+@pytest.mark.parametrize(
+    ("size", "too_large"),
+    [(xnat.TEXT_BYTES, False), (xnat.TEXT_BYTES + 1, True)],
+)
+def test_a_text_preview_is_capped(xnat_file, size, too_large):
+    xnat_file["body"] = b"a" * size
+    found = asyncio.run(xnat.text(Settings(), "t", TEXT_PATH))
+    assert found == {"text": "" if too_large else "a" * size, "tooLarge": too_large}
+
+
+def test_a_large_file_is_read_no_further_than_the_cap(xnat_file):
+    xnat_file["body"] = b"a" * (8 * xnat.TEXT_BYTES)
+    assert asyncio.run(xnat.text(Settings(), "t", TEXT_PATH))["tooLarge"]
+    assert xnat_file["chunks"] == xnat.TEXT_BYTES // CHUNK + 1
+
+
+def test_a_text_preview_replaces_bytes_that_are_not_utf8(xnat_file):
+    xnat_file["body"] = b"ok \xff\xfe\xc3\n"
+    found = asyncio.run(xnat.text(Settings(), "t", TEXT_PATH))
+    assert found == {"text": "ok ���\n", "tooLarge": False}
+
+
+def test_a_text_preview_passes_on_xnats_refusal(xnat_file):
+    xnat_file["status"] = 403
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(xnat.text(Settings(), "t", TEXT_PATH))
+    assert exc.value.status_code == 403

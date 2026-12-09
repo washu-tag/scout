@@ -458,6 +458,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.settings, user.token, "/" + path, dict(request.query_params)
         )
 
+    @app.get("/api/text/{path:path}")
+    async def text(path: str, user: CurrentUser):
+        return await xnat.text(app.state.settings, user.token, "/" + path)
+
     def cached(user, kind: str):
         build = index.projects if kind == "projects" else index.sessions
         return app.state.index_cache.get(

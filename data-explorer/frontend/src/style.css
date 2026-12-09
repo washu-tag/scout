@@ -2829,6 +2829,23 @@ tr.sel td {
   flex: 1;
   min-width: 0;
 }
+.file-pv {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  width: 38px;
+}
+.text-pv {
+  max-height: min(60vh, 560px);
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font: 12.5px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 640px) {
   .file-row {
     padding-left: 40px;

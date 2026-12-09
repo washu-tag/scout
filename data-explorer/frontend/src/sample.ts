@@ -821,6 +821,10 @@ export function sampleApi(): Api {
       return wait(groups, 150);
     },
     downloadUrl: () => null,
+    text: (path) => {
+      const scans = (db.scans[path.split('/')[3]] || []).map((s) => s.id);
+      return wait({ text: `$ ls /input/SCANS\n${scans.join('\n')}\n`, tooLarge: false }, 150);
+    },
     prepareArchive: () => wait({ id: 'sample', size: 0 }, 900),
     downloadId: () => 'local-' + uuid(),
     createDownload: (plan) => localDownload.create(plan),
