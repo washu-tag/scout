@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -9,6 +10,7 @@ import {
   getPaginationRowModel,
   useReactTable,
   type Column,
+  type Header,
   type SortingFn,
   type SortingState,
   type VisibilityState,
@@ -85,7 +87,7 @@ const COLUMNS_CONFIG: Array<{
   { field: 'service_name', title: 'Service', width: 162 },
   { field: 'sending_facility', title: 'Facility', width: 120, defaultHidden: true },
   { field: 'patient_age', title: 'Age', width: 50, align: 'right', defaultHidden: true },
-  { field: 'sex', title: 'Sex', width: 40, align: 'center', defaultHidden: true },
+  { field: 'sex', title: 'Sex', width: 54, align: 'center', defaultHidden: true },
   { field: 'evidence', title: 'Label', width: 110, defaultHidden: true },
   { field: 'ev_source', title: 'Matched on', width: 140, kind: 'evidence' },
 ];
@@ -222,8 +224,10 @@ export default function SearchDetailPage() {
   const [scrolledX, setScrolledX] = useState(false);
   const [scrollBoxWidth, setScrollBoxWidth] = useState<number>();
   const scrollBoxObserver = useRef<ResizeObserver | null>(null);
+  const scrollBoxEl = useRef<HTMLDivElement | null>(null);
   const scrollBoxRef = useCallback((el: HTMLDivElement | null) => {
     scrollBoxObserver.current?.disconnect();
+    scrollBoxEl.current = el;
     if (!el) return;
     const measure = () => setScrollBoxWidth(el.clientWidth);
     measure();
@@ -231,6 +235,13 @@ export default function SearchDetailPage() {
     scrollBoxObserver.current.observe(el);
   }, []);
   const colPickerRef = useRef<HTMLDivElement>(null);
+  // Held at its opening size, so searching doesn't shrink it around the matches.
+  const [colPickerSize, setColPickerSize] = useState<{ width: number; height: number }>();
+  const colPickerPanelRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const { width, height } = el.getBoundingClientRect();
+    setColPickerSize({ width, height });
+  }, []);
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(INITIAL_VISIBILITY);
   const [iframeExpanded, setIframeExpanded] = useState(false);
   const [review, setReview] = useState<{ id: string; at: number } | null>(null);
@@ -503,16 +514,38 @@ export default function SearchDetailPage() {
     });
   };
 
-  // Fits the header and the cells on the current page.
+  // Columns stretch to fill the box until the user sizes one, then keep
+  // their pixel widths and the trailing filler takes any spare room.
+  const totalSize = table.getTotalSize();
+  const userSized = Object.keys(table.getState().columnSizing).length > 0;
+  const fillScale =
+    !userSized && scrollBoxWidth && scrollBoxWidth > totalSize ? scrollBoxWidth / totalSize : 1;
+  const widthOf = (col: Column<Row, unknown>) => Math.floor(col.getSize() * fillScale);
+  const filledSizes = () =>
+    Object.fromEntries(table.getVisibleLeafColumns().map((c) => [c.id, widthOf(c)]));
+
+  // Fits the header, its profile chart, and the cells on the current page.
   const fitColumn = (columnId: string, th: HTMLElement) => {
     const label = th.querySelector<HTMLElement>('[data-col-label]');
     let widest = label ? fittedWidth(label, th) : 0;
-    const cells = th.closest('table')?.querySelectorAll<HTMLElement>('td[data-col]') ?? [];
+    const cells =
+      th.closest('table')?.querySelectorAll<HTMLElement>('td[data-col], td[data-profile-col]') ??
+      [];
     for (const td of cells) {
-      if (td.dataset.col === columnId) widest = Math.max(widest, fittedWidth(td, td));
+      if (td.dataset.col === columnId || td.dataset.profileCol === columnId) {
+        widest = Math.max(widest, fittedWidth(td, td));
+      }
     }
     const width = Math.min(FIT_MAX_WIDTH, Math.max(FIT_MIN_WIDTH, Math.ceil(widest) + 4));
-    table.setColumnSizing((sizes) => ({ ...sizes, [columnId]: width }));
+    const filled = fillScale > 1 ? filledSizes() : null;
+    table.setColumnSizing((sizes) => ({ ...sizes, ...filled, [columnId]: width }));
+  };
+
+  // The resize handler reads the column's size when the drag starts, so the
+  // stretched widths are committed first and the edge tracks the cursor.
+  const startResize = (header: Header<Row, unknown>, e: React.MouseEvent | React.TouchEvent) => {
+    if (fillScale > 1) flushSync(() => table.setColumnSizing(filledSizes()));
+    header.getResizeHandler()(e);
   };
 
   // Sorted, not paginated: the reader walks the whole filtered cohort.
@@ -678,9 +711,7 @@ export default function SearchDetailPage() {
                   borderCollapse: 'collapse',
                   fontSize: '0.85rem',
                   width: '100%',
-                  // Columns keep their sizes, a trailing filler takes any spare
-                  // width, and the box scrolls sideways when they don't fit.
-                  minWidth: table.getTotalSize(),
+                  minWidth: totalSize,
                   // Fixed layout so column-resize widths actually render.
                   tableLayout: 'fixed',
                 }}
@@ -717,7 +748,7 @@ export default function SearchDetailPage() {
                               whiteSpace: 'nowrap',
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
-                              width: header.getSize(),
+                              width: widthOf(header.column),
                               // So a column's size is its whole width, padding included.
                               boxSizing: 'border-box',
                               cursor: 'pointer',
@@ -734,8 +765,8 @@ export default function SearchDetailPage() {
                             <div
                               className="scout-col-resize"
                               title="Drag to resize, double-click to fit"
-                              onMouseDown={header.getResizeHandler()}
-                              onTouchStart={header.getResizeHandler()}
+                              onMouseDown={(e) => startResize(header, e)}
+                              onTouchStart={(e) => startResize(header, e)}
                               onClick={(e) => e.stopPropagation()}
                               onDoubleClick={(e) => {
                                 e.stopPropagation();
@@ -1058,8 +1089,14 @@ export default function SearchDetailPage() {
                 type="button"
                 disabled={!rowsQ.data}
                 onClick={() => {
+                  // Opens upward, so it stays below the table's top edge.
                   const top = colPickerRef.current?.getBoundingClientRect().top ?? 0;
-                  setColPickerMaxHeight(Math.max(120, top - 12));
+                  const tableTop = Math.max(
+                    0,
+                    scrollBoxEl.current?.getBoundingClientRect().top ?? 0,
+                  );
+                  setColPickerMaxHeight(Math.max(120, top - tableTop - 4));
+                  setColPickerSize(undefined);
                   setColQuery('');
                   setColPickerOpen((v) => !v);
                 }}
@@ -1071,6 +1108,7 @@ export default function SearchDetailPage() {
               </button>
               {colPickerOpen && (
                 <div
+                  ref={colPickerPanelRef}
                   style={{
                     position: 'absolute',
                     bottom: '100%',
@@ -1085,6 +1123,9 @@ export default function SearchDetailPage() {
                     zIndex: 10,
                     minWidth: 200,
                     maxHeight: colPickerMaxHeight,
+                    width: colPickerSize?.width,
+                    height: colPickerSize?.height,
+                    boxSizing: 'border-box',
                     display: 'flex',
                     flexDirection: 'column',
                   }}

@@ -72,11 +72,11 @@ export function FiltersModal(props: {
       ariaLabel="Filter rows"
       minWidth={420}
       maxWidth={560}
-      maxHeight="calc(100vh - 40px)"
+      maxHeight="calc(100vh - 32px)"
       showClose
     >
       <div style={{ fontSize: '0.85rem' }}>
-        <h3 style={{ margin: '0 2rem 0.75rem 0', fontSize: '1rem' }}>Filter rows</h3>
+        <h3 style={{ margin: '0 2rem 0.5rem 0', fontSize: '1rem' }}>Filter rows</h3>
 
         {has('patient_age') && (
           <FieldRow label="Age">
@@ -191,8 +191,8 @@ export function FiltersModal(props: {
           </FieldRow>
         )}
 
-        <div style={{ marginTop: '1rem' }}>
-          <div style={{ fontSize: '0.72rem', color: 'var(--rv-danger)', margin: '0 0 0.5rem' }}>
+        <div style={{ marginTop: '0.5rem' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--rv-danger)', margin: '0 0 0.4rem' }}>
             {needFilters && activeFilterCount(staged) === 0
               ? 'Select at least one filter first.'
               : ' '}
@@ -260,7 +260,7 @@ function FieldRow(props: {
         display: 'flex',
         alignItems: 'flex-start',
         gap: '0.75rem',
-        padding: '0.4rem 0',
+        padding: '0.2rem 0',
       }}
     >
       <div

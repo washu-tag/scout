@@ -514,6 +514,7 @@ export function ColumnProfileRow({
         return (
           <td
             key={col.id}
+            data-profile-col={col.id}
             style={{
               padding: '3px 0.45rem 4px',
               verticalAlign:
