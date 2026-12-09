@@ -175,6 +175,7 @@ export function assemble(catalog: Catalog, options: AssembleOptions): RenderMode
           tone: chip.tone,
           kind: chipKind(chip.link),
           badge: chip.badge,
+          stage: chip.stage,
           href: resolveHref(chip.link, origin),
           newTab: chip.newTab,
           sandbox: chip.sandbox,
