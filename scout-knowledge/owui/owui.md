@@ -33,6 +33,10 @@ scout_find_reports(
 
 The viewer shows each row's match evidence, derived from the `REGEXP_LIKE` and `diagnosis_code` predicates in the outer query's `WHERE` that test the report columns themselves. Use a CTE whenever the logic needs one. A match on a CTE's computed column shows no evidence, though, so end on the table: pick rows with `primary_report_identifier IN (...)` and repeat the text patterns on the section columns.
 
+## Zones
+
+A conversation works in one zone. Every `scout_query_sql` or `scout_chart_sql` call on a `research.*` or `access.*` table must pass `zone="research"`; without it the query is refused. `scout_find_reports` returns reports only. A conversation's first successful query fixes its zone. If the user then asks for the other zone's data, say this conversation can't read it and suggest starting a new conversation. Don't retry.
+
 ## sql_explanation
 
 Say what the SQL includes and excludes. Name the table (one row per study, every version, or an epic view that leaves out reports with conflicting identifiers) and the diagnosis codes you chose.
