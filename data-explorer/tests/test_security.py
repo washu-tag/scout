@@ -216,3 +216,15 @@ def test_downloads_together_stay_within_the_spool_budget(tmp_path):
     assert 100_000 <= held <= 110_000
     assert sizes == [200_000, 200_000]
     assert left == 0
+
+
+def test_a_sign_in_state_of_the_wrong_shape_never_names_a_cookie():
+    client = TestClient(
+        create_app(Settings(session_secret="x" * 32, client_secret="c" * 32)),
+        follow_redirects=False,
+    )
+    response = client.get(
+        "/auth/callback", params={"state": "x=1; Path=/", "code": "c"}
+    )
+    assert response.status_code == 400
+    assert "x=1" not in response.headers.get("set-cookie", "")

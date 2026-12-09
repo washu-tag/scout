@@ -71,7 +71,10 @@ export const fmt = {
 
 /** ``text`` without a leading section label such as "IMPRESSION:". */
 export function stripLabel(text: string | null | undefined, label: string) {
-  return (text || '').replace(new RegExp(`^\\s*${label}\\s*:\\s*`, 'i'), '');
+  const start = (text || '').trimStart();
+  if (start.slice(0, label.length).toLowerCase() !== label.toLowerCase()) return text || '';
+  const rest = start.slice(label.length).trimStart();
+  return rest.startsWith(':') ? rest.slice(1).trimStart() : text || '';
 }
 
 /** A report's non-empty lines, rejoined where the source wrapped one sentence across lines. */
