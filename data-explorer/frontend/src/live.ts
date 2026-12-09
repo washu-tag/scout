@@ -130,6 +130,10 @@ export function liveApi(): Api {
     }
     return once(key, fn);
   };
+  // The server may answer with a copy it built earlier; date ours from when it was built.
+  const builtAgo = (seconds: number | undefined) => {
+    indexAt = Math.min(indexAt, Date.now() - (seconds || 0) * 1000);
+  };
   const changed = <T>(pid: string, done: Promise<T>) =>
     done.then((v) => {
       cache.delete('people:' + pid);
@@ -166,22 +170,25 @@ export function liveApi(): Api {
     mode: 'live',
     me: () => once('me', async () => (me = await getJson<Me>('/api/me'))),
     projects: () =>
-      indexed('projects', async () =>
-        (await getJson<{ projects: Project[] }>('/api/projects')).projects.map((p) => ({
+      indexed('projects', async () => {
+        const read = await getJson<{ projects: Project[]; age?: number }>('/api/projects');
+        builtAgo(read.age);
+        return read.projects.map((p) => ({
           ...p,
           subjects: null,
           sessions: null,
           months: null,
           modalities: [],
           lastAdded: null,
-        })),
-      ),
+        }));
+      }),
     index: () =>
       indexed('index', async () => {
         const [projects, idx] = await Promise.all([
           api.projects(),
-          getJson<{ fields: (keyof Session)[]; rows: string[][] }>('/api/sessions'),
+          getJson<{ fields: (keyof Session)[]; rows: string[][]; age?: number }>('/api/sessions'),
         ]);
+        builtAgo(idx.age);
         const read = idx.rows.map((r) => {
           const s = {} as Session;
           idx.fields.forEach((f, i) => {

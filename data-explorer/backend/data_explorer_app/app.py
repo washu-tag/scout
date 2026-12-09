@@ -462,15 +462,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def text(path: str, user: CurrentUser):
         return await xnat.text(app.state.settings, user.token, "/" + path)
 
-    def cached(user, kind: str):
+    def aged(user, kind: str):
         build = index.projects if kind == "projects" else index.sessions
-        return app.state.index_cache.get(
+        return app.state.index_cache.aged(
             (user.username, kind), lambda: build(app.state.settings, user.token)
         )
 
+    async def cached(user, kind: str):
+        return (await aged(user, kind))[0]
+
     @app.get(PROJECTS_PATH)
     async def projects(user: CurrentUser):
-        found = await cached(user, "projects")
+        found, age = await aged(user, "projects")
         if app.state.lists:
             try:
                 await worklists.guarded(app.state.lists.xnat_seen(user.username))
@@ -478,7 +481,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 log.warning(
                     "Could not record that %s has an XNAT account.", user.username
                 )
-        return {"projects": found}
+        return {"projects": found, "age": round(age)}
 
     async def role_in(user, project: str) -> str:
         found = next(
@@ -609,7 +612,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/sessions")
     async def sessions(user: CurrentUser):
-        return await cached(user, "sessions")
+        found, age = await aged(user, "sessions")
+        return {**found, "age": round(age)}
 
     @app.get("/api/find/interpret")
     async def interpret(

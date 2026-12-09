@@ -122,6 +122,22 @@ describe('live XNAT', () => {
     ]);
   });
 
+  it('reads the index again on the next page when the server answered with an older copy', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const sessions = { fields: ['id', 'label', 'project', 'subjectId'], rows: [], age: 90 };
+    const projects = { projects: [{ id: 'P1', name: 'One', role: 'owner' }], age: 90 };
+    const calls = stub({ '/api/projects': projects, '/api/sessions': sessions });
+    const read = () => calls.filter((c) => c === '/api/sessions').length;
+    const api = liveApi();
+    await api.index();
+    sessions.age = 0;
+    projects.age = 0;
+    await api.index();
+    expect(read()).toBe(2);
+    await api.index();
+    expect(read()).toBe(2);
+  });
+
   it('asks once for the same data, and again after a failure', async () => {
     const calls = stub({ '/api/projects': { projects: [] } });
     const api = liveApi();
