@@ -42,6 +42,9 @@ class FakeIndex:
         rows = [[sid, sid, project] + [""] * 8 for sid, project in ACCESS[user].items()]
         return {"fields": index.SESSION_FIELDS, "rows": rows}
 
+    async def aged(self, key, build):
+        return await self.get(key, build), 0.0
+
     def drop(self, key):
         pass
 
