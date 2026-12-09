@@ -294,7 +294,7 @@ $ curl -s -u "my-service:$CLIENT_SECRET" \
 
 Send both `scope` and `audience`. The `scope` is what brings in the service's audience and access role; `audience` only narrows the new token down to that one service, and on its own is refused because the audience is not available. The response's `access_token` is a token for the same user, addressed to XNAT, which you send as `Authorization: Bearer <token>`. Cache it in your service and reuse it until its `expires_in` runs out, then exchange again.
 
-The user still needs to be allowed into the other service. For XNAT that means holding Scout's XNAT access, and having signed in to XNAT through the browser at least once, since a token alone does not create an XNAT account.
+The user still needs to be allowed into the other service. For XNAT that means holding Scout's XNAT access; XNAT creates the user's account on their first request, whether it comes from a token or the browser.
 
 Instead of token exchange, your app can instead request an offered scope at login by adding it to the scopes your OIDC library asks for. That makes every login token a credential for the other service as well as yours, which is a mild security concern, so we recommend an explicit token exchange.
 
@@ -352,7 +352,7 @@ The error statuses will be re-published every time the Reconciler resyncs and ch
 | PKCE error from Keycloak | Your library is not sending an `S256` code challenge |
 | `FragmentInvalid` naming `clientScopes` | Your site does not offer that scope, possibly because the service is not installed |
 | Token exchange refused: audience not available | The exchange request sent `audience` without the matching `scope` |
-| XNAT refuses an exchanged token | The user lacks XNAT access, or has never signed in to XNAT through the browser |
+| XNAT refuses an exchanged token | The user lacks XNAT access |
 | `unauthorized_client` from the `client_credentials` grant | `sendNotifications` is not `true` in your fragment, or the fragment has not been applied yet |
 | Launchpad answers `403 missing_role` | Your token request did not ask for `scope=launchpad-notifications` |
 | `FragmentFailed` naming `launchpad-notifications` | The site's base realm predates notices; the operator re-applies the realm |
