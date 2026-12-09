@@ -122,6 +122,7 @@ export function liveApi(): Api {
     return cache.get(key) as Promise<T>;
   };
   let indexAt = 0;
+  let freshQuery = '';
   const indexed = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
     if (Date.now() - indexAt >= INDEX_TTL) {
       indexAt = Date.now();
@@ -171,7 +172,9 @@ export function liveApi(): Api {
     me: () => once('me', async () => (me = await getJson<Me>('/api/me'))),
     projects: () =>
       indexed('projects', async () => {
-        const read = await getJson<{ projects: Project[]; age?: number }>('/api/projects');
+        const read = await getJson<{ projects: Project[]; age?: number }>(
+          `/api/projects${freshQuery}`,
+        );
         builtAgo(read.age);
         return read.projects.map((p) => ({
           ...p,
@@ -182,12 +185,18 @@ export function liveApi(): Api {
           lastAdded: null,
         }));
       }),
-    index: () =>
-      indexed('index', async () => {
-        const [projects, idx] = await Promise.all([
-          api.projects(),
-          getJson<{ fields: (keyof Session)[]; rows: string[][]; age?: number }>('/api/sessions'),
-        ]);
+    index: (fresh?: boolean) => {
+      if (fresh) {
+        indexAt = 0;
+        freshQuery = '?fresh=true';
+      }
+      return indexed('index', async () => {
+        const projectsRead = api.projects();
+        const sessionsRead = getJson<{ fields: (keyof Session)[]; rows: string[][]; age?: number }>(
+          `/api/sessions${freshQuery}`,
+        );
+        freshQuery = '';
+        const [projects, idx] = await Promise.all([projectsRead, sessionsRead]);
         builtAgo(idx.age);
         const read = idx.rows.map((r) => {
           const s = {} as Session;
@@ -211,7 +220,8 @@ export function liveApi(): Api {
             : { ...p, subjects: 0, sessions: 0, months: new Array(12).fill(0) };
         });
         return { projects: list, sessions };
-      }),
+      });
+    },
     subjects: (pid) =>
       indexed('subj:' + pid, async () => {
         const [{ sessions }, subj] = await Promise.all([

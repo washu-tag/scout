@@ -421,7 +421,7 @@ export interface Api extends ListStore {
   mode: 'live' | 'sample';
   me(): Promise<Me>;
   projects(): Promise<Project[]>;
-  index(): Promise<Index & { sessions: Session[] }>;
+  index(fresh?: boolean): Promise<Index & { sessions: Session[] }>;
   subjects(project: string): Promise<Subject[]>;
   scans(session: string): Promise<Scan[]>;
   scanResources(session: string, scan: string): Promise<Resource[]>;

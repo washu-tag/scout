@@ -222,6 +222,34 @@ def test_cache_says_how_old_a_copy_is():
     assert rebuilt == 0.0
 
 
+def test_cache_rebuilds_on_request_unless_the_copy_is_brand_new():
+    import asyncio
+
+    from data_explorer_app.index import Cache
+
+    calls = []
+
+    async def build():
+        calls.append(1)
+        return {"rows": [len(calls)]}
+
+    async def scenario():
+        key = ("u", "sessions")
+        cache = Cache(fresh=60, stale=180)
+        await cache.aged(key, build)
+        cache.renew(key)
+        kept = await cache.aged(key, build)
+        cache._entries[key].at -= 30
+        cache.renew(key)
+        renewed = await cache.aged(key, build)
+        return kept, renewed
+
+    kept, renewed = asyncio.run(scenario())
+    assert kept[0] == {"rows": [1]}
+    assert renewed == ({"rows": [2]}, 0.0)
+    assert len(calls) == 2
+
+
 def test_cache_rebuilds_a_copy_past_its_stale_limit_before_answering():
     import asyncio
 
