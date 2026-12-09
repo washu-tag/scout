@@ -8,6 +8,7 @@ proxy:
       egressAllowRules:
         privateIPs: false
         nonPrivateIPs: false
+        dnsPortsPrivateIPs: false
       egress:
         - to:
             - ipBlock:
@@ -24,6 +25,7 @@ hub:
     egressAllowRules:
       privateIPs: false
       nonPrivateIPs: false
+      dnsPortsPrivateIPs: false
     egress:
       - to:
           - ipBlock:
@@ -612,10 +614,11 @@ singleuser:
     '{{ staging_guard_opt_out_label }}': 'true'
   networkPolicy:
 {% if staging_guard_enabled | bool %}
-    # The chart's nonPrivateIPs rule would allow a public staging address; the
-    # rule below replaces it.
+    # The chart's nonPrivateIPs and dnsPortsPrivateIPs rules would allow the
+    # staging node; the rules below replace them.
     egressAllowRules:
       nonPrivateIPs: false
+      dnsPortsPrivateIPs: false
 {% endif %}
     egress:
 {% if staging_guard_enabled | bool %}
@@ -624,6 +627,20 @@ singleuser:
           - ipBlock:
               cidr: 0.0.0.0/0
               except: {{ (['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.169.254/32'] + staging_guard_cidrs) | unique | to_json }}
+      # DNS on private addresses, except the staging node
+      - ports:
+          - port: 53
+            protocol: UDP
+          - port: 53
+            protocol: TCP
+        to:
+{% for range in ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'] %}
+          - ipBlock:
+              cidr: '{{ range }}'
+{% if staging_guard_cidrs | cidrs_within(range) | length > 0 %}
+              except: {{ staging_guard_cidrs | cidrs_within(range) | to_json }}
+{% endif %}
+{% endfor %}
 {% if jupyter_egress_allow_ports | length > 0 %}
       # The staging node's ports notebooks use
       - to:
