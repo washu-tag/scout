@@ -40,6 +40,24 @@
 # - helm_repo_name: Repository name (for repo charts)
 # - helm_repo_url: Repository URL (for repo charts)
 
+# Namespaces come only from namespace.yaml.
+- name: 'Create namespace {{ helm_chart_namespace }}'
+  when:
+    - helm_chart_create_namespace | default(true) | bool
+    - (helm_chart_state | default('present')) == 'present'
+  vars:
+    is_local_chart: '{{ helm_repo_name is not defined or helm_repo_name is none or helm_repo_name | length == 0 }}'
+    use_localhost: '{{ air_gapped | default(false) | bool or is_local_chart | bool }}'
+    kubeconfig: '{{ local_kubeconfig_yaml if use_localhost else kubeconfig_yaml }}'
+    ns: '{{ helm_chart_namespace }}'
+  ansible.builtin.include_tasks:
+    file: namespace.yaml
+    apply:
+      delegate_to: '{{ "localhost" if use_localhost else inventory_hostname }}'
+      environment:
+        KUBECONFIG: '{{ kubeconfig }}'
+        K8S_AUTH_KUBECONFIG: '{{ kubeconfig }}'
+
 - name: 'Deploy {{ helm_chart_name }} using Helm'
   vars:
     # Use localhost when air-gapped OR deploying local chart (no helm_repo_name)
@@ -70,7 +88,7 @@
         chart_ref: '{{ helm_chart_ref | default(omit) }}'
         chart_version: '{{ helm_chart_version | default(omit) }}'
         release_namespace: '{{ helm_chart_namespace }}'
-        create_namespace: '{{ helm_chart_create_namespace | default(true) }}'
+        create_namespace: false
         release_state: "{{ helm_chart_state | default('present') }}"
         update_repo_cache: '{{ not is_local_chart | bool }}'
         wait: '{{ helm_chart_wait | default(true) }}'

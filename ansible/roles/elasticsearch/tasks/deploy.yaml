@@ -18,11 +18,11 @@
       managedNamespaces: ['{{ scout_extractor_namespace }}']
 
 - name: Create namespace
-  kubernetes.core.k8s:
-    name: '{{ scout_extractor_namespace }}'
-    api_version: v1
-    kind: Namespace
-    state: present
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: namespace
+  vars:
+    ns: '{{ scout_extractor_namespace }}'
 
 # Deploy Elasticsearch cluster using ECK
 - name: Deploy Elasticsearch cluster

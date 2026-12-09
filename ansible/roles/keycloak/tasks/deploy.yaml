@@ -1,10 +1,10 @@
 ---
 - name: Create Keycloak namespace
-  kubernetes.core.k8s:
-    name: '{{ keycloak_namespace }}'
-    api_version: v1
-    kind: Namespace
-    state: present
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: namespace
+  vars:
+    ns: '{{ keycloak_namespace }}'
 
 - name: Deploy Keycloak Operator and CRDs
   delegate_to: localhost
