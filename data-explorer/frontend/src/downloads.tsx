@@ -1381,7 +1381,7 @@ export function attempts(list: DownloadRecord[]) {
 export function DownloadsPage({ ctx }: { ctx: Ctx }) {
   const feed = useDownloadFeed();
   const [rev, setRev] = useState(0);
-  const list = useLoad(() => ctx.api.listDownloads(), [rev]);
+  const list = useLoad(() => ctx.api.listDownloads(), [], { refresh: rev });
   useEffect(() => {
     const t = setInterval(() => setRev((n) => n + 1), 15000);
     return () => clearInterval(t);
