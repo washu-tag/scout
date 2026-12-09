@@ -507,7 +507,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "This person has no XNAT account yet. Ask them to open Data Explorer once.",
             )
         await members.set_role(settings, user.token, project, login, role, current)
-        app.state.index_cache.drop((user.username, "projects"))
+        access_changed(user.username, login)
+
+    def access_changed(owner: str, login: str) -> None:
+        app.state.index_cache.drop((owner, "projects"))
+        app.state.index_cache.drop((login, "projects"))
+        app.state.index_cache.drop((login, "sessions"))
 
     @app.put(PROJECTS_PATH + "/{project}/members/{login}")
     async def set_member(
@@ -523,7 +528,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings = app.state.settings
         current = await members.roles(settings, user.token, project)
         await members.remove(settings, user.token, project, login, current)
-        app.state.index_cache.drop((user.username, "projects"))
+        access_changed(user.username, login)
         return {"removed": login}
 
     # Requests to join a protected project wait here: XNAT has no API for asking. Owners see
