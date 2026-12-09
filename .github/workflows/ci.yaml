@@ -147,6 +147,8 @@ jobs:
               - 'helm/xnat-role-reconciler/**'
               - 'ansible/roles/xnat/**'
               - 'ansible/roles/xnat_role_reconciler/**'
+              - 'ansible/roles/xnat_lake_loader/**'
+              - 'helm/extractor/xnat-lake-loader/**'
               - 'ansible/playbooks/xnat.yaml'
               - 'ansible/roles/keycloak/**'
               - 'helm/keycloak-config-cli/**'
@@ -1606,6 +1608,8 @@ jobs:
       KUBECONFIG: /etc/rancher/k3s/k3s.yaml
       KC_URL: https://keycloak.scout.test
       KUBECTL: sudo -E kubectl
+      # This job deploys no lake, so the lake loader has nowhere to run.
+      ANSIBLE_SKIP_TAGS: xnat_lake_loader
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 'Generate TLS certificates and configure /etc/hosts'
