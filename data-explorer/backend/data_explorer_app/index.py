@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from . import xnat
-from .settings import Settings
+from .settings import MIB, Settings
 
 SESSION_COLUMNS = "ID,label,project,date,xsiType,subject_ID,subject_label,insert_date"
 EXTRA_COLUMNS = ",modality,dcmAccessionNumber,session_type"
@@ -147,6 +147,13 @@ async def sessions(settings: Settings, token: str) -> dict[str, Any]:
             "/data/experiments",
             {"columns": SESSION_COLUMNS + EXTRA_COLUMNS},
         )
+    except xnat.TooLarge:
+        raise HTTPException(
+            502,
+            "XNAT's list of your sessions is larger than the "
+            f"{settings.max_json_bytes / MIB:.0f} MiB Data Explorer reads at once, so it "
+            "can't be shown. An administrator can raise the limit (maxJsonBytes).",
+        ) from None
     except HTTPException as exc:
         if exc.status_code not in (400, 502):
             raise
@@ -234,10 +241,19 @@ class _Entry:
 
 class Cache:
     """Per-user copies: served as-is while fresh, served and refreshed in the background while
-    stale, rebuilt before answering after that. One build per key at a time."""
+    stale, rebuilt before answering after that. One build per key at a time. Copies past the
+    stale window are dropped, and the least recently used go once the copies' JSON passes
+    `max_bytes` in all."""
 
-    def __init__(self, fresh: float = 60, stale: float = 180, size: int = 128):
+    def __init__(
+        self,
+        fresh: float = 60,
+        stale: float = 180,
+        size: int = 128,
+        max_bytes: float = float("inf"),
+    ):
         self.fresh, self.stale, self.size = fresh, stale, size
+        self.max_bytes = max_bytes
         self._entries: OrderedDict[tuple, _Entry] = OrderedDict()
 
     async def get(self, key: tuple, build: Callable[[], Awaitable[Copy]]) -> Copy:
@@ -247,6 +263,10 @@ class Cache:
         self, key: tuple, build: Callable[[], Awaitable[Copy]]
     ) -> tuple[Copy, float]:
         """The copy and how many seconds ago it was built."""
+        now = time.monotonic()
+        for k, e in self._idle():
+            if now - e.at >= self.stale:
+                del self._entries[k]
         entry = self._entries.setdefault(key, _Entry())
         self._entries.move_to_end(key)
         while len(self._entries) > self.size:
@@ -275,13 +295,27 @@ class Cache:
         ):
             entry.at = -float("inf")
 
-    @staticmethod
+    def _idle(self) -> list[tuple[tuple, _Entry]]:
+        return [
+            (k, e) for k, e in self._entries.items() if e.task is None or e.task.done()
+        ]
+
+    def _trim(self) -> None:
+        total = sum(len(e.data.body) for e in self._entries.values() if e.data)
+        for k, e in self._idle():
+            if total <= self.max_bytes:
+                break
+            if e.data:
+                total -= len(e.data.body)
+                del self._entries[k]
+
     async def _build(
-        key: tuple, entry: _Entry, build: Callable[[], Awaitable[Copy]]
+        self, key: tuple, entry: _Entry, build: Callable[[], Awaitable[Copy]]
     ) -> Copy:
         start = time.monotonic()
         copy = await build()
         entry.data, entry.at = copy, time.monotonic()
+        self._trim()
         data = copy.data
         size = (
             len(data["rows"])

@@ -632,6 +632,32 @@ describe('the live site', () => {
     expect(await screen.findByText('Sessions over time')).toBeInTheDocument();
   });
 
+  it("says why the sessions can't be counted, beside the projects", async () => {
+    const detail =
+      "XNAT's list of your sessions is larger than the 24 MiB Data Explorer reads at once, so it can't be shown. An administrator can raise the limit (maxJsonBytes).";
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url.startsWith('/api/sessions')
+          ? new Response(JSON.stringify({ detail }), { status: 502 })
+          : new Response(
+              JSON.stringify({ projects: [{ id: 'P1', name: 'Project One', role: 'owner' }] }),
+            ),
+      ),
+    );
+    const me = {
+      username: 'u',
+      name: 'U',
+      xnatUrl: '',
+      launchpadUrl: '',
+      canLaunch: false,
+      showDownloads: false,
+    };
+    render(<App api={liveApi()} me={me} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+    expect(screen.getByText('Project One')).toBeInTheDocument();
+  });
+
   it('orders labels as people read them in Find, the sessions table and the subjects', async () => {
     const routes: Record<string, unknown> = {
       '/api/projects': { projects: [{ id: 'P1', name: 'Project One', role: 'owner' }] },
