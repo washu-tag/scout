@@ -50,6 +50,7 @@ LOGIN_PENDING = 4
 QUALITIES = ("usable", "questionable", "unusable")
 SCAN_XSI = re.compile(r"^[a-z]+:[A-Za-z0-9]+ScanData$")
 STRICT_TRANSPORT_SECURITY = "max-age=31536000"
+INDEX_AGE = "X-Index-Age"
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +90,15 @@ class SpaFiles(StaticFiles):
             "public, max-age=31536000, immutable" if immutable else "no-cache"
         )
         return response
+
+
+def index_response(request: Request, copy: index.Copy, age: float) -> Response:
+    """The copy's JSON, gzipped when the browser takes gzip, with its age in seconds."""
+    headers = {INDEX_AGE: str(round(age)), "Vary": "Accept-Encoding"}
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        headers["Content-Encoding"] = "gzip"
+        return Response(copy.gzipped, media_type="application/json", headers=headers)
+    return Response(copy.body, media_type="application/json", headers=headers)
 
 
 def writable(request: Request, app_origin: str) -> bool:
@@ -138,6 +148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         GZipMiddleware,
         minimum_size=1024,
+        compresslevel=6,
         exclude_content_types=(
             *DEFAULT_EXCLUDED_CONTENT_TYPES,
             "application/octet-stream",
@@ -463,11 +474,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await xnat.text(app.state.settings, user.token, "/" + path)
 
     def built(user, kind: str):
-        build = index.projects if kind == "projects" else index.sessions
-        return (user.username, kind), lambda: build(app.state.settings, user.token)
+        return (user.username, kind), lambda: index.built(
+            app.state.settings, user.token, kind
+        )
 
-    def cached(user, kind: str):
-        return app.state.index_cache.get(*built(user, kind))
+    async def cached(user, kind: str):
+        return (await app.state.index_cache.get(*built(user, kind))).data
 
     def aged(user, kind: str, fresh: bool = False):
         key, build = built(user, kind)
@@ -476,8 +488,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return app.state.index_cache.aged(key, build)
 
     @app.get(PROJECTS_PATH)
-    async def projects(user: CurrentUser, fresh: bool = False):
-        found, age = await aged(user, "projects", fresh)
+    async def projects(request: Request, user: CurrentUser, fresh: bool = False):
+        copy, age = await aged(user, "projects", fresh)
         if app.state.lists:
             try:
                 await worklists.guarded(app.state.lists.xnat_seen(user.username))
@@ -485,7 +497,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 log.warning(
                     "Could not record that %s has an XNAT account.", user.username
                 )
-        return {"projects": found, "age": round(age)}
+        return index_response(request, copy, age)
 
     async def role_in(user, project: str) -> str:
         found = next(
@@ -620,9 +632,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"deleted": name}
 
     @app.get("/api/sessions")
-    async def sessions(user: CurrentUser, fresh: bool = False):
-        found, age = await aged(user, "sessions", fresh)
-        return {**found, "age": round(age)}
+    async def sessions(request: Request, user: CurrentUser, fresh: bool = False):
+        return index_response(request, *await aged(user, "sessions", fresh))
 
     @app.get("/api/find/interpret")
     async def interpret(

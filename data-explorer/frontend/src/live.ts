@@ -2,7 +2,7 @@
 import { vocabulary, parseAsk } from './filters';
 import { INACTIVE, foldInactive, xnatProject } from './inactive';
 import { summarize } from './format';
-import { ApiError, getJson, send, uuid } from './http';
+import { ApiError, getAged, getJson, send, uuid } from './http';
 import { LIST_CALLS, localDownload, localLists, readRecent, remoteLists } from './lists';
 import type {
   AccessRequest,
@@ -163,8 +163,8 @@ export function liveApi(): Api {
     return once(key, fn);
   };
   // The server may answer with a copy it built earlier; date ours from when it was built.
-  const builtAgo = (seconds: number | undefined) => {
-    indexAt = Math.min(indexAt, Date.now() - (seconds || 0) * 1000);
+  const builtAgo = (seconds: number) => {
+    indexAt = Math.min(indexAt, Date.now() - seconds * 1000);
   };
   const changed = <T>(pid: string, done: Promise<T>) =>
     done.then((v) => {
@@ -203,10 +203,8 @@ export function liveApi(): Api {
     me: () => once('me', async () => (me = await getJson<Me>('/api/me'))),
     projects: () =>
       indexed('projects', async () => {
-        const read = await getJson<{ projects: Project[]; age?: number }>(
-          `/api/projects${freshQuery}`,
-        );
-        builtAgo(read.age);
+        const [read, age] = await getAged<{ projects: Project[] }>(`/api/projects${freshQuery}`);
+        builtAgo(age);
         return read.projects.map((p) => ({
           ...p,
           subjects: null,
@@ -223,12 +221,12 @@ export function liveApi(): Api {
       }
       return indexed('index', async () => {
         const projectsRead = api.projects();
-        const sessionsRead = getJson<{ fields: (keyof Session)[]; rows: string[][]; age?: number }>(
+        const sessionsRead = getAged<{ fields: (keyof Session)[]; rows: string[][] }>(
           `/api/sessions${freshQuery}`,
         );
         freshQuery = '';
-        const [projects, idx] = await Promise.all([projectsRead, sessionsRead]);
-        builtAgo(idx.age);
+        const [projects, [idx, age]] = await Promise.all([projectsRead, sessionsRead]);
+        builtAgo(age);
         const read = idx.rows.map((r) => {
           const s = {} as Session;
           idx.fields.forEach((f, i) => {

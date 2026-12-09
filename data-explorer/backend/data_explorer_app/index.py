@@ -1,9 +1,11 @@
 """The project list and session index the app opens with, built on the server: XNAT's calls run
-in parallel, sessions travel as compact rows, and each user's copy is reused briefly so moving
-between pages doesn't wait for a rebuild. Everything is fetched as that user, so it holds only what
-XNAT shows them."""
+in parallel, sessions travel as compact rows, and each user's copy is serialised and gzipped once
+and reused briefly so moving between pages doesn't wait for a rebuild. Everything is fetched as
+that user, so it holds only what XNAT shows them."""
 
 import asyncio
+import gzip
+import json
 import logging
 import re
 import time
@@ -66,6 +68,7 @@ PROJECT_COLUMNS = (
 INACTIVE_ID = "~inactive"
 SCAN_TERM = re.compile(r"^[a-z0-9][a-z0-9 ._/+-]{0,39}$")
 MAX_SCAN_TERMS = 5
+GZIP_LEVEL = 6
 
 
 ACTIVE_COLUMN = "xnat:projectdata/active"
@@ -199,6 +202,29 @@ async def scan_matches(settings: Settings, token: str, terms: list[str]) -> set[
     return set.intersection(*({r["ID"] for r in rows if r.get("ID")} for rows in found))
 
 
+@dataclass(frozen=True)
+class Copy:
+    """A built index: what the app reads, and the JSON body it sends, plain and gzipped."""
+
+    data: Any
+    body: bytes
+    gzipped: bytes
+
+
+def pack(data: Any, sent: Any = None) -> Copy:
+    body = json.dumps(
+        data if sent is None else sent, ensure_ascii=False, separators=(",", ":")
+    ).encode()
+    return Copy(data, body, gzip.compress(body, GZIP_LEVEL))
+
+
+async def built(settings: Settings, token: str, kind: str) -> Copy:
+    if kind == "projects":
+        found = await projects(settings, token)
+        return await asyncio.to_thread(pack, found, {"projects": found})
+    return await asyncio.to_thread(pack, await sessions(settings, token))
+
+
 @dataclass
 class _Entry:
     at: float = 0.0
@@ -207,20 +233,20 @@ class _Entry:
 
 
 class Cache:
-    """Per-user results: served as-is while fresh, served and refreshed in the background while
+    """Per-user copies: served as-is while fresh, served and refreshed in the background while
     stale, rebuilt before answering after that. One build per key at a time."""
 
     def __init__(self, fresh: float = 60, stale: float = 180, size: int = 128):
         self.fresh, self.stale, self.size = fresh, stale, size
         self._entries: OrderedDict[tuple, _Entry] = OrderedDict()
 
-    async def get(self, key: tuple, build: Callable[[], Awaitable[Any]]) -> Any:
+    async def get(self, key: tuple, build: Callable[[], Awaitable[Copy]]) -> Copy:
         return (await self.aged(key, build))[0]
 
     async def aged(
-        self, key: tuple, build: Callable[[], Awaitable[Any]]
-    ) -> tuple[Any, float]:
-        """The result and how many seconds ago it was built."""
+        self, key: tuple, build: Callable[[], Awaitable[Copy]]
+    ) -> tuple[Copy, float]:
+        """The copy and how many seconds ago it was built."""
         entry = self._entries.setdefault(key, _Entry())
         self._entries.move_to_end(key)
         while len(self._entries) > self.size:
@@ -251,11 +277,12 @@ class Cache:
 
     @staticmethod
     async def _build(
-        key: tuple, entry: _Entry, build: Callable[[], Awaitable[Any]]
-    ) -> Any:
+        key: tuple, entry: _Entry, build: Callable[[], Awaitable[Copy]]
+    ) -> Copy:
         start = time.monotonic()
-        data = await build()
-        entry.data, entry.at = data, time.monotonic()
+        copy = await build()
+        entry.data, entry.at = copy, time.monotonic()
+        data = copy.data
         size = (
             len(data["rows"])
             if isinstance(data, dict) and "rows" in data
@@ -264,4 +291,4 @@ class Cache:
         log.info(
             "built %s for %s: %d rows in %.1fs", key[1], key[0], size, entry.at - start
         )
-        return data
+        return copy
