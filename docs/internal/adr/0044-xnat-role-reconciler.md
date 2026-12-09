@@ -63,7 +63,13 @@ Requirements:
    monitoring, per mapping, whether XNAT matches Keycloak and the reason for a mismatch.
 4. Never change an XNAT account without a Keycloak auth link, or one of the *protected
    accounts*: `admin`, the accounts named by the XNAT site settings
-   `primaryAdminUsername` and `receivedFileUser`, and the reconciler's own account.
+   `primaryAdminUsername` and `receivedFileUser`, and the reconciler's own account. The
+   reconciler also never changes an *unreadable account*: an XNAT account whose login
+   is not a letter followed by up to 63 letters, digits, `_`, `-`, `'` or `.`, or whose
+   auth-link read XNAT answers with 400, so the reconciler cannot read the account's
+   auth links. The reconciler logs each unreadable account and exports the number of
+   unreadable accounts as a Prometheus metric. An unreadable account is not a failed
+   read and raises no alert; an operator changes its XNAT site roles by hand.
 5. Add no work to XNAT's handling of each incoming request, in XNAT core or in the openid
    plugin.
 6. Log every change with the XNAT account, the XNAT site role and the reason.
@@ -135,7 +141,11 @@ operator, and an alert says so.
 1. **Keycloak check:** read the counted members of each mapping every 60 seconds.
 2. **Holder read:** at each Keycloak check, read from XNAT the accounts that hold each
    mapped XNAT site role (`GET /xapi/users/roles/{role}`, one request per mapping), so
-   that a grant or removal made by hand in XNAT is found within a minute.
+   that a grant or removal made by hand in XNAT is found within a minute. The
+   reconciler skips the holder read of a Keycloak check while a holder read, removal or
+   auth-link read of an earlier Keycloak check still waits, and skips at most one holder
+   read while only grants of an earlier Keycloak check wait, so that a long run of
+   grants delays finding a grant or removal made by hand by at most one Keycloak check.
 3. **Keep an in-memory copy of XNAT's auth links:** the `auth_user` of each Keycloak auth
    link of every XNAT account. The reconciler fills it after start-up (the *start-up
    fill*), reads all of it from XNAT again once a day (the *daily refresh*), and at each
@@ -165,16 +175,17 @@ fill, the daily refresh, the pending-user read and the repeated auth-link reads,
 that those other requests take up to a quarter of XNAT's time while both kinds wait, so a
 slow XNAT delays those other requests instead of stopping them for good. After three XNAT
 requests in a row fail, the reconciler sends no XNAT request for 60 seconds (the *XNAT
-back-off*); a Keycloak check request that XNAT did not answer earns the other requests no
-XNAT time, so holder reads that time out start the XNAT back-off. Each removal is one
-request, followed by a read of the account's XNAT site roles. XNAT keeps XNAT site roles
-in two tables and XNAT 1.10.2.1 removes from only one of the two tables per request, so
+back-off*); an XNAT request of a Keycloak check that XNAT did not answer earns the other
+requests no XNAT time. Each removal is one request, followed by a read of the account's
+XNAT site roles. XNAT keeps XNAT site roles in two tables and XNAT 1.10.2.1 removes from
+only one of the two tables per request, so
 an older account can still hold the XNAT site role
 after a successful removal; the removal then stays due, the next Keycloak check sends the
 next request, and a removal that stays due raises the delayed-removal alert. Before the
 first change after a Keycloak check, the reconciler reads the two XNAT site settings that
 name protected accounts, and changes nothing while either XNAT site setting cannot be
-read. After a start-up, the reconciler reads first the accounts that hold a mapped XNAT
+read (an XNAT answer 403 stops all XNAT requests, section Skipped mappings). After a
+start-up, the reconciler reads first the accounts that hold a mapped XNAT
 site role and their auth links, so that removals can start before the in-memory copy is
 complete.
 
@@ -202,7 +213,8 @@ and is never skipped. Any other mapping is skipped when one of the following hol
 - the read of the mapping's Keycloak group failed;
 - XNAT does not define the mapping's XNAT site role.
 
-When a holder read fails while XNAT answers other requests, the reconciler uses the last
+When a holder read fails, other than with an XNAT answer 403, while XNAT answers other
+requests, the reconciler uses the last
 holder list it read for that mapping; every change still waits for its live read, so a
 stale list can delay a change but never cause a wrong one. Until a mapping's first holder
 read succeeds, the reconciler changes nothing for that mapping. A failed read of an
@@ -222,7 +234,11 @@ each further sign-in counts toward XNAT locking the account. After one refusal t
 reconciler stops sending XNAT requests until its password changes, it restarts (`make
 install-xnat` restarts it after repairing the account), or 6 hours pass (then one
 sign-in), and a critical alert fires. A refused Keycloak credential raises the same
-alert.
+alert. The reconciler also treats an XNAT answer 403 to a holder read, to the read of
+XNAT's list of logins, to the read of the XNAT site roles XNAT defines, or to the read
+of an XNAT site setting as a refusal of its credentials, for example after the
+reconciler's XNAT account lost `Administrator`; granting `Administrator` back by hand
+does not make the reconciler resume.
 
 ### Sessions
 

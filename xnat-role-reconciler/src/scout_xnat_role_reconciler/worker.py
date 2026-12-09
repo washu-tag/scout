@@ -465,8 +465,7 @@ class Worker:
         """While check work and background work are both due, the background
         credit grows with the time check work XNAT answered takes and shrinks
         with the time background work takes; otherwise, and once an XNAT wait
-        starts, it is zero. Check work XNAT did not answer earns no credit, so
-        failed check requests run back to back and reach the XNAT back-off."""
+        starts, it is zero. Check work XNAT did not answer earns no credit."""
         contended, started = self._contended(), self.clock.now()
         streak = self.streak[XNAT]
         if not contended:
