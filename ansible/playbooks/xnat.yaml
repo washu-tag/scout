@@ -20,3 +20,4 @@
     - role: xnat
     - role: xnat_role_reconciler
     - role: xnat_lake_loader
+      tags: [xnat_lake_loader]
