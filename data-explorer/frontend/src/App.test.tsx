@@ -581,6 +581,49 @@ describe('download options', () => {
       ).toBeInTheDocument();
     });
   });
+
+  describe('a download made again', () => {
+    afterEach(() => {
+      delete (window as { showDirectoryPicker?: unknown }).showDirectoryPicker;
+      history.replaceState(null, '', '/');
+    });
+
+    it('saves to a folder of its own, and keeps that folder when resumed', async () => {
+      (window as { showDirectoryPicker?: unknown }).showDirectoryPicker = () => {};
+      const api = { ...sampleApi(), mode: 'live' as const };
+      const me = { ...(await api.me()), showDownloads: true };
+      const { sessions } = await api.index();
+      const ids = sessions.slice(0, 2).map((s) => s.id);
+      const scans = await api.scans(ids[0]);
+      const plan = {
+        sessions: ids,
+        scanTypes: [...new Set(scans.map((s) => s.type || s.desc))],
+        formats: ['DICOM'],
+        layout: 'session',
+        simplified: true,
+        mode: 'folder' as const,
+      };
+      const make = async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        return (await api.createDownload(plan)).id;
+      };
+      const folder = async (id: string) => {
+        history.pushState(null, '', `/downloads/${id}`);
+        const view = render(<App api={api} me={me} />);
+        const name = await screen.findByText(/^data-explorer-2-sessions-/, {}, { timeout: 5000 });
+        const text = name.textContent;
+        view.unmount();
+        return text;
+      };
+      const first = await make();
+      const again = await make();
+      const base = `data-explorer-2-sessions-${new Date().toISOString().slice(0, 10)}`;
+      expect(await folder(first)).toBe(base);
+      expect(await folder(again)).toBe(`${base}-2`);
+      await make();
+      expect(await folder(again)).toBe(`${base}-2`);
+    });
+  });
 });
 
 describe('the live site', () => {

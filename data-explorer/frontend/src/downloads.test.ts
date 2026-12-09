@@ -107,4 +107,11 @@ describe('the folder a download writes', () => {
     expect(jobName(record(), sessions)).toBe('data-explorer-2-sessions-2026-12-08');
     expect(jobName(record({ sessions: ['s1'] }), [{ label: 'CT/1' } as Session])).toBe('CT_1');
   });
+
+  it('is a new one for a download made again', () => {
+    const sessions = [{ label: 'A' }, { label: 'B' }] as Session[];
+    expect(jobName(record(), sessions, 1)).toBe('data-explorer-2-sessions-2026-12-08');
+    expect(jobName(record(), sessions, 2)).toBe('data-explorer-2-sessions-2026-12-08-2');
+    expect(jobName(record({ sessions: ['s1'] }), [{ label: 'CT/1' } as Session], 3)).toBe('CT_1-3');
+  });
 });
