@@ -1,7 +1,8 @@
 """Notices in the launchpad bell (ADR 0043), sent as the app's own Keycloak client. When someone
-asks to join a project, its owners are told, and the notice is withdrawn once one of them answers.
-A notice names the project by its ID and the person by their name; the request's note stays on
-the People tab, where only the project's owners see it."""
+asks to join a project, its owners are told; once one of them answers, that notice is withdrawn
+and the person who asked is told the answer. A notice names the project by its ID and the person
+by their name; the request's note stays on the People tab, where only the project's owners see
+it."""
 
 import hashlib
 import logging
@@ -16,6 +17,7 @@ from .settings import Settings
 
 SCOPE = "launchpad-notifications"
 CATEGORY = "access-request"
+DECISION = "access-decision"
 PATH = "/api/notifications"
 TITLE_MAX = 120
 
@@ -31,10 +33,10 @@ def _client(settings: Settings) -> httpx.AsyncClient:
     )
 
 
-def collapse_key(project: str, username: str) -> str:
+def collapse_key(project: str, username: str, kind: str = "access") -> str:
     # The launchpad takes up to 200 printable ASCII characters; a username may hold others.
     digest = hashlib.sha256(f"{project}\n{username}".encode()).hexdigest()
-    return f"access-{digest[:40]}"
+    return f"{kind}-{digest[:40]}"
 
 
 async def _send(settings: Settings, oidc: OidcClient, method: str, **request) -> None:
@@ -97,9 +99,14 @@ async def access_requested(
 
 
 async def access_answered(
-    settings: Settings, oidc: OidcClient, project: str, username: str
+    settings: Settings,
+    oidc: OidcClient,
+    project: str,
+    username: str,
+    role: str | None,
 ) -> None:
-    """Withdraws the notice from every owner once one of them has answered."""
+    """Withdraws the notice from every owner once one of them has answered, then tells the
+    person who asked: added as `role`, or declined when there is none."""
     if not settings.notifications_url:
         return
     await _send(
@@ -108,3 +115,17 @@ async def access_answered(
         "DELETE",
         params={"collapseKey": collapse_key(project, username)},
     )
+    answer = {
+        "recipients": {"users": [username]},
+        "category": DECISION,
+        "title": (
+            f"You can now open {project}"
+            if role
+            else f"Your request to join {project} was declined"
+        )[:TITLE_MAX],
+        "link": f"/p/{quote(project, safe='')}",
+        "collapseKey": collapse_key(project, username, "answer"),
+    }
+    if role:
+        answer["detail"] = f"You were added as a {role}."
+    await _send(settings, oidc, "POST", json=answer)

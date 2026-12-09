@@ -91,15 +91,35 @@ def test_a_request_tells_the_projects_owners_as_the_app(scout, people):
     }
 
 
-def test_an_answer_withdraws_the_notice_with_the_same_token(scout, people):
+def test_an_answer_withdraws_the_notice_then_tells_the_person_who_asked(scout, people):
     ask(scout)
-    asyncio.run(notices.access_answered(SETTINGS, scout["oidc"], "P1", "carol"))
+    asyncio.run(
+        notices.access_answered(SETTINGS, scout["oidc"], "P1", "carol", "member")
+    )
     assert len(scout["keycloak"]) == 1
-    withdrawn = scout["launchpad"][1]
+    withdrawn, told = scout["launchpad"][1:]
     assert withdrawn.method == "DELETE"
     assert dict(withdrawn.url.params) == {
         "collapseKey": notices.collapse_key("P1", "carol")
     }
+    assert told.method == "POST" and told.headers["authorization"] == "Bearer app"
+    assert json.loads(told.content) == {
+        "recipients": {"users": ["carol"]},
+        "category": "access-decision",
+        "title": "You can now open P1",
+        "detail": "You were added as a member.",
+        "link": "/p/P1",
+        "collapseKey": notices.collapse_key("P1", "carol", "answer"),
+    }
+
+
+def test_a_declined_request_says_so_without_naming_who_declined(scout):
+    asyncio.run(notices.access_answered(SETTINGS, scout["oidc"], "P1", "carol", None))
+    told = json.loads(scout["launchpad"][1].content)
+    assert told["recipients"] == {"users": ["carol"]}
+    assert told["title"] == "Your request to join P1 was declined"
+    assert "detail" not in told
+    assert told["collapseKey"] != notices.collapse_key("P1", "carol")
 
 
 def test_nobody_is_told_where_xnat_hides_a_projects_people(scout, monkeypatch, caplog):
@@ -119,7 +139,7 @@ def test_notices_are_off_unless_the_launchpad_is_set(scout, monkeypatch):
     monkeypatch.setattr(xnat, "rows", rows)
     off = Settings(client_secret="x" * 32)
     ask(scout, settings=off)
-    asyncio.run(notices.access_answered(off, scout["oidc"], "P1", "carol"))
+    asyncio.run(notices.access_answered(off, scout["oidc"], "P1", "carol", "member"))
     assert scout["keycloak"] == scout["launchpad"] == []
 
 
@@ -136,6 +156,7 @@ def test_a_refused_notice_or_token_is_logged_and_the_request_stands(
             OidcClient(SETTINGS, None, scout["oidc"].transport),
             "P1",
             "carol",
+            None,
         )
     )
     assert len(scout["launchpad"]) == 1

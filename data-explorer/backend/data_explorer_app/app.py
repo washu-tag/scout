@@ -599,6 +599,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not asked:
             raise HTTPException(404, "This request was already answered.")
         approve = body.get("approve")
+        role = None
         if approve is True:
             role = body.get("role") or asked[0]["role"]
             members.check(project, login, role)
@@ -607,7 +608,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(400, "Approve or decline the request.")
         await worklists.guarded(store.drop_request(project, login))
         background.add_task(
-            notices.access_answered, app.state.settings, app.state.oidc, project, login
+            notices.access_answered,
+            app.state.settings,
+            app.state.oidc,
+            project,
+            login,
+            role,
         )
         return {"approved": approve}
 

@@ -37,5 +37,5 @@ data:
     link:
       subdomain: {{ .Values.subdomain }}
       pathPrefixes: [/p/]
-    categories: [access-request]
+    categories: [access-request, access-decision]
 {{- end }}
