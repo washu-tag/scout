@@ -1,5 +1,12 @@
 {# Unlike prefs-init.ini (first boot only), XNAT re-applies this file on every restart,
    so it holds on an already-initialized instance and reverts an admin-UI change. #}
+[notifications]
+smtpEnabled={{ xnat_smtp_enabled | bool | string | lower }}
+{% if xnat_smtp_enabled | bool %}
+smtpHostname={{ xnat_smtp_host }}
+smtpPort={{ xnat_smtp_port }}
+{% endif %}
+
 [siteConfig]
 {# The Scout-wide SSO session. With openid auto-login, XNAT's idle timeout logs the user
    out of Scout (logoutUri), so XNAT's 15-minute default would end that session early. #}

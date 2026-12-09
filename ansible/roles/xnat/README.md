@@ -55,8 +55,9 @@ XNAT site roles (`Administrator`, plugin roles) follow Keycloak groups through t
 2. **Secrets** (`create_secrets.yaml`): all Secrets are created by Ansible and
    referenced by name in the templated values — the chart owns no Secrets. This
    includes the first-boot `xnat-prefs-init`, the every-boot `xnat-prefs-override`
-   (which pins the session timeout to the Scout SSO lifetime, and holds any
-   [DICOM file name](#dicom-file-names) settings), the database
+   (which pins the session timeout to the Scout SSO lifetime and the
+   [mail](#mail) settings, and holds any [DICOM file name](#dicom-file-names)
+   settings), the database
    credentials, per-plugin config Secrets, and any Pattern-A jar Secrets.
 3. **Database** (`postgres.yaml`): XNAT's own CNPG cluster, outside the Helm
    release. See [Database](#database).
@@ -281,16 +282,32 @@ runbook (`docs/internal/xnat-develop-testing.md`) for how to inspect delivery.
 
 ## Mail
 
-XNAT routes outbound mail through Scout's shared relay (MailHog in dev,
-`xnat_smtp_host`/`_port` for an org relay) — the same pattern as Keycloak and
-Grafana. The chart's bundled bokysan/postfix subchart is disabled
-(`mail.enabled: false` in `values.yaml.j2`), so no per-XNAT mail server runs.
+XNAT's outbound email is off by default (`xnat_smtp_enabled: false`). Inside
+Scout, what it sends is redundant or handled elsewhere:
 
-> SMTP is configured in the `[notifications]` section of `prefs-init.ini` with
-> flat keys (`smtpHostname`, `smtpPort`, `smtpProtocol`, `smtpEnabled`, …), per
-> XNAT's `NotificationsPreferences` — not a `smtpServer` map in `[siteConfig]`.
-> `prefs-init.ini` only seeds preferences on **first boot**; afterward change
-> them via the admin UI / config service.
+- Account welcome emails, and new-user emails to XNAT administrators: Scout's
+  approval emails already tell administrators about a new user, and the user
+  about their approval.
+- Error emails: Scout alerts its operators through Grafana.
+- Project access-request and invitation emails from XNAT's own interface, and
+  plugin emails: Scout's in-app notifications (ADR 0043) are its channel for
+  notices to users.
+
+`smtpEnabled` is in `prefs-override.ini`, so XNAT applies it on every restart
+and an existing site follows the variable on its next deploy. With
+`xnat_smtp_enabled: true`, XNAT sends through Scout's shared relay (MailHog in
+dev, `xnat_smtp_host`/`_port` for an org relay), the same pattern as Keycloak and
+Grafana. The host and port are in `prefs-override.ini` too, so a site that turns
+mail on later, or changes relay, gets them without a reinstall. XNAT sends from
+`xnat_admin_email`, so set a real address. The chart's bundled bokysan/postfix
+subchart is disabled (`mail.enabled: false` in `values.yaml.j2`), so no per-XNAT
+mail server runs.
+
+> SMTP is configured in the `[notifications]` section with flat keys
+> (`smtpEnabled`, `smtpHostname`, `smtpPort`, …), per XNAT's
+> `NotificationsPreferences`, not a `smtpServer` map in `[siteConfig]`. The role
+> sets only those three; set others, such as SMTP authentication, in XNAT's
+> admin UI.
 
 ## DICOM receivers
 
