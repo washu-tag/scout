@@ -10,6 +10,7 @@ import { OutLink, ScanView, SessionDetail, xnatHref } from './explorer';
 import { EMPTY_FILTER } from './filters';
 import { describeFilter } from './find';
 import { fmt, iso } from './format';
+import { isNonImage } from './scans';
 import { projectRoles, xnatProject } from './inactive';
 import { dropLegacyWorklists, legacyWorklists, type StoredWorklist } from './lists';
 import type {
@@ -86,16 +87,20 @@ const QUALITY: [string, string, Tone][] = [
   ['questionable', 'Questionable', 'amber'],
   ['unusable', 'Unusable', 'rose'],
 ];
+// Container Service's statuses. One it doesn't list here shows as XNAT gave it and counts as over,
+// so the page never waits on it.
 const RUN = (status: string | null | undefined): [string, Tone, RunPhase] =>
   !status
     ? ['Not run', 'slate', 'none']
-    : /complete/i.test(status)
+    : /^complete/i.test(status)
       ? ['Complete', 'emerald', 'final']
-      : /fail|kill|die|error/i.test(status)
+      : /^(?:failed|killed|died|error)/i.test(status)
         ? ['Failed', 'rose', 'final']
-        : /run|final/i.test(status)
+        : /^(?:running|finalizing)/i.test(status)
           ? ['Running', 'indigo', 'live']
-          : ['Queued', 'indigo', 'live'];
+          : /^(?:created|pending|waiting|queued|staging)/i.test(status)
+            ? ['Queued', 'indigo', 'live']
+            : [status, 'slate', 'final'];
 const when = (at: number | string | null | undefined) =>
   at == null
     ? ''
@@ -2067,7 +2072,7 @@ function QcPanel({
   readOnly: boolean;
 }) {
   const scans = useLoad(() => ctx.api.scans(session.id), [session.id]);
-  const list = (scans.data || []).filter((s) => !/^SR$/i.test(s.modality || ''));
+  const list = (scans.data || []).filter((s) => !isNonImage(s));
   const [ratings, setRatings] = useState<Record<string, string>>(() => ({
     ...((item.qc && item.qc.scans) || {}),
   }));

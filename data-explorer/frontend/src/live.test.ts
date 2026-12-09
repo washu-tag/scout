@@ -110,7 +110,7 @@ describe('live XNAT', () => {
 describe("a project's people", () => {
   it('changes them through the app and reads them again after', async () => {
     const calls: [string, string, unknown][] = [];
-    let users = [{ login: 'bob', displayname: 'Members', firstname: 'Bob' }];
+    let users = [{ login: 'bob', displayname: 'Members', GROUP_ID: 'P1_member', firstname: 'Bob' }];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
@@ -140,7 +140,9 @@ describe("a project's people", () => {
     );
     const api = liveApi();
     expect((await api.people('P1'))[0]).toMatchObject({ login: 'bob', role: 'member' });
-    users = [{ login: 'bob', displayname: 'Collaborators', firstname: 'Bob' }];
+    users = [
+      { login: 'bob', displayname: 'Collaborators', GROUP_ID: 'P1_collaborator', firstname: 'Bob' },
+    ];
     await api.setMember('P1', 'bob', 'collaborator');
     expect(calls).toContainEqual(['PUT', '/api/projects/P1/members/bob', { role: 'collaborator' }]);
     expect((await api.people('P1'))[0].role).toBe('collaborator');

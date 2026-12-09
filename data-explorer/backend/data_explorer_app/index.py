@@ -36,6 +36,27 @@ log = logging.getLogger(__name__)
 
 
 GROUP_ROLES = {"Owners": "owner", "Members": "member", "Collaborators": "collaborator"}
+# XNAT's listing of the projects whose subjects the user may read, so whose data they can open.
+READ_PERMISSION = {"permissions": "read", "dataType": "xnat:subjectData"}
+# The DICOM modality of XNAT's built-in session types, for sessions XNAT lists without one.
+MODALITY_OF = {
+    "xnat:crsessiondata": "CR",
+    "xnat:ctsessiondata": "CT",
+    "xnat:dxsessiondata": "DX",
+    "xnat:esvsessiondata": "ES",
+    "xnat:gmsessiondata": "GM",
+    "xnat:mgsessiondata": "MG",
+    "xnat:mrsessiondata": "MR",
+    "xnat:nmsessiondata": "NM",
+    "xnat:optsessiondata": "OPT",
+    "xnat:otherdicomsessiondata": "OT",
+    "xnat:petsessiondata": "PT",
+    "xnat:petmrsessiondata": "PT\\MR",
+    "xnat:rfsessiondata": "RF",
+    "xnat:smsessiondata": "SM",
+    "xnat:ussessiondata": "US",
+    "xnat:xasessiondata": "XA",
+}
 PROJECT_COLUMNS = (
     "ID,secondary_ID,name,description,pi_firstname,pi_lastname,xnat:projectData/active"
 )
@@ -61,13 +82,18 @@ def _group(row: dict) -> str:
 
 async def projects(settings: Settings, token: str) -> list[dict[str, str]]:
     """The projects the user can open, with their role in each, then the protected projects
-    they can only ask to join (role `none`). XNAT's accessible listing names the user's group
-    in a `user_role_<their id>` column, the project in `id` and its accessibility in
-    `project_access`; the plain listing uses `ID`."""
-    readable, accessible = await asyncio.gather(
+    they can only ask to join (role `none`). XNAT's plain listing also names protected projects
+    the user can't open, so which ones they can open comes from its read-permission listing.
+    The accessible listing names the user's group in a `user_role_<their id>` column, the
+    project in `id` and its accessibility in `project_access`; the plain listing uses `ID`.
+    """
+    listed, accessible, can_read = await asyncio.gather(
         xnat.rows(settings, token, "/data/projects", {"columns": PROJECT_COLUMNS}),
         xnat.rows(settings, token, "/data/projects", {"accessible": "true"}),
+        xnat.rows(settings, token, "/data/projects", READ_PERMISSION),
     )
+    opens = {r.get("id") or r.get("ID") for r in can_read}
+    readable = [p for p in listed if p.get("ID") in opens]
     if readable and all(_active(p) is None for p in readable):
         log.warning(
             "XNAT listed no project's active flag, so no project is shown as inactive."
@@ -136,7 +162,7 @@ async def sessions(settings: Settings, token: str) -> dict[str, Any]:
                 r.get("subject_ID"),
                 r.get("subject_label"),
                 r.get("date") or "",
-                r.get("modality") or xsi.split(":")[-1][:2].upper(),
+                r.get("modality") or MODALITY_OF.get(xsi.lower(), ""),
                 r.get("dcmAccessionNumber") or "",
                 r.get("session_type") or "",
                 r.get("insert_date") or "",

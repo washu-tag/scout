@@ -24,6 +24,11 @@ import type {
   Subject,
 } from './types';
 
+// XNAT's own project groups; a site's custom group shows as its name, with viewing rights.
+const PROJECT_GROUPS = ['owner', 'member', 'collaborator'] as const;
+// Annotations made in XNAT's viewer.
+const ROI_COLLECTION = 'icr:roiCollectionData';
+
 type Row = Record<string, string | undefined>;
 
 const rows = (data: unknown): Row[] => {
@@ -241,6 +246,7 @@ export function liveApi(): Api {
               modality: x.modality || '',
               note: x.note || '',
               uid: x.UID || '',
+              xsiType: x.xsiType || '',
               live: true,
             }),
           )
@@ -277,8 +283,8 @@ export function liveApi(): Api {
               .replace(/([a-z])([A-Z])/g, '$1 $2'),
             detail: a.xsiType || '',
             date: a.date || a.insert_date || '',
-            tone: /roi|seg/i.test(a.xsiType || '') ? 'rose' : 'emerald',
-            roi: /roiCollection|seg/i.test(a.xsiType || ''),
+            tone: a.xsiType === ROI_COLLECTION ? 'rose' : 'emerald',
+            roi: a.xsiType === ROI_COLLECTION,
           })),
           resources: resources.map(resource),
         };
@@ -290,11 +296,7 @@ export function liveApi(): Api {
             login: u.login || '',
             name: [u.firstname, u.lastname].filter(Boolean).join(' ') || u.login || '',
             email: u.email || '',
-            role: /owner/i.test(u.displayname || '')
-              ? 'owner'
-              : /collab/i.test(u.displayname || '')
-                ? 'collaborator'
-                : 'member',
+            role: PROJECT_GROUPS.find((g) => u.GROUP_ID === `${pid}_${g}`) || 'viewer',
             group: u.displayname,
           }),
         ),

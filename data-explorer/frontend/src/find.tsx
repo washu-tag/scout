@@ -390,7 +390,14 @@ export function Find({ ctx }: { ctx: Ctx }) {
   );
   const addTerm = (ev: FormEvent) => {
     ev.preventDefault();
-    const t = term.trim().toLowerCase();
+    // Letters, digits and . _ / + - only, as the scan search takes them: "T2*" becomes "t2".
+    const t = term
+      .toLowerCase()
+      .replace(/[^a-z0-9 ._/+-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^[^a-z0-9]+/, '')
+      .slice(0, 40);
     if (t && !f.scanTerms.includes(t) && f.scanTerms.length < 5)
       update({ scanTerms: [...f.scanTerms, t] });
     setTerm('');

@@ -114,23 +114,23 @@ type ScanTemplate = [id: string, desc: string, type: string, frames: number, kin
 
 const TEMPLATES: Record<string, ScanTemplate[]> = {
   ctChest: [
-    ['1', 'Topogram 0.6 T20f', 'LOCALIZER', 2, 'loc'],
+    ['1', 'Topogram 0.6 T20f', 'Topogram 0.6 T20f', 2, 'loc'],
     ['2', 'AXIAL CHEST 1.25MM', 'AXIAL CHEST 1.25MM', 280, 'ct-chest'],
     ['3', 'AXIAL LUNG 5MM', 'AXIAL LUNG 5MM', 70, 'ct-chest'],
     ['4', 'MIP 8MM AXIAL', 'MIP 8MM AXIAL', 44, 'ct-chest'],
-    ['99', 'Dose Report', 'SR', 1, 'dose'],
+    ['99', 'Dose Report', 'Dose Report', 1, 'dose'],
   ],
   pacs: [['1', 'AXIAL CHEST 1.25MM', 'AXIAL CHEST 1.25MM', 167, 'ct-chest']],
   pacsStub: [['1', 'Scout stub - no image data', 'Scout stub - no image data', 1, 'stub']],
   ctAbd: [
-    ['1', 'Topogram 0.6 T20f', 'LOCALIZER', 2, 'loc'],
+    ['1', 'Topogram 0.6 T20f', 'Topogram 0.6 T20f', 2, 'loc'],
     ['2', 'ARTERIAL 2.5MM', 'ARTERIAL 2.5MM', 150, 'ct-abd-art'],
     ['3', 'PORTAL VENOUS 2.5MM', 'PORTAL VENOUS 2.5MM', 156, 'ct-abd'],
     ['4', 'DELAYED 5MM', 'DELAYED 5MM', 64, 'ct-abd'],
     ['5', 'COR PV 3MM', 'COR PV 3MM', 120, 'ct-abd'],
   ],
   mrLiver: [
-    ['1', 'Localizer', 'LOCALIZER', 9, 'loc'],
+    ['1', '3-Plane Loc', '3-Plane Loc', 9, 'loc'],
     ['2', 'T2 HASTE AX', 'T2 HASTE AX', 30, 'mr-abd-t2'],
     ['3', 'DWI b50/400/800', 'DWI', 90, 'mr-abd-dwi'],
     ['4', 'ADC', 'ADC', 30, 'mr-abd-adc'],
@@ -140,7 +140,7 @@ const TEMPLATES: Record<string, ScanTemplate[]> = {
     ['8', 'T1 VIBE 20MIN HBP', 'T1 VIBE', 72, 'mr-abd-hbp'],
   ],
   mrBrain: [
-    ['1', 'Localizer', 'LOCALIZER', 3, 'loc-head'],
+    ['1', 'AAHead_Scout', 'AAHead_Scout', 3, 'loc-head'],
     ['2', 'T1 MPRAGE SAG 1MM', 'T1 MPRAGE', 176, 'mr-brain-t1'],
     ['3', 'T2 FLAIR AX', 'T2 FLAIR', 40, 'mr-brain-flair'],
     ['4', 'DWI AX', 'DWI', 40, 'mr-brain-dwi'],
@@ -702,7 +702,7 @@ export function sampleApi(): Api {
       const list: Resource[] = [{ label: 'DICOM', format: 'DICOM', count: s.files ?? null, size }];
       if (s.kind !== 'stub' && s.kind !== 'dose')
         list.push({ label: 'SNAPSHOTS', format: 'GIF', count: 2, size: 42e3 });
-      if (/mr-brain-t1|ct-abd$/.test(s.kind || ''))
+      if (s.kind === 'mr-brain-t1' || s.kind === 'ct-abd')
         list.push({ label: 'NIFTI', format: 'NIFTI', count: 1, size: size * 0.4 });
       return wait(list, 80);
     },

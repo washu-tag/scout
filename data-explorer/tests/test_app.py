@@ -140,9 +140,12 @@ def test_report_needs_trino_and_a_real_accession():
     with pytest.raises(HTTPException) as exc:
         report.lookup(Settings(), "t", "272490269", 2016)
     assert exc.value.status_code == 404
-    with pytest.raises(HTTPException) as exc:
-        report.lookup(Settings(trino_host="trino"), "t", "1' OR '1'='1", None)
-    assert exc.value.status_code == 400
+    for accession in ("A1\nB", "A1\\B", "x" * 65, ""):
+        with pytest.raises(HTTPException) as exc:
+            report.lookup(Settings(trino_host="trino"), "t", accession, None)
+        assert exc.value.status_code == 400
+    # DICOM allows spaces and slashes, and the query binds the value as a parameter.
+    assert report.ACCESSION.match("CT 24/0001")
 
 
 def test_report_reads_only_the_text_and_its_sections(monkeypatch):
@@ -202,9 +205,13 @@ def test_project_roles_come_from_the_accessible_listing(monkeypatch, caplog):
     from data_explorer_app import index
 
     listings = {
+        # XNAT's plain listing names the protected project P5 too, though it can't be opened.
         ("columns",): [
             {"ID": p, "name": p, "XNAT:projectData/active": "0" if p == "P4" else "1"}
-            for p in ("P1", "P2", "P3", "P4")
+            for p in ("P1", "P2", "P3", "P4", "P5")
+        ],
+        ("permissions", "dataType"): [
+            {"id": p, "secondary_id": p} for p in ("P1", "P2", "P3", "P4")
         ],
         ("accessible",): [
             {"id": "P1", "user_role_7": "Owners", "project_access": "private"},
@@ -223,6 +230,8 @@ def test_project_roles_come_from_the_accessible_listing(monkeypatch, caplog):
     async def fake_rows(settings, token, path, params):
         if "columns" in params:
             assert "xnat:projectData/active" in params["columns"].split(",")
+        if "permissions" in params:
+            assert params == {"permissions": "read", "dataType": "xnat:subjectData"}
         return listings[tuple(params)]
 
     monkeypatch.setattr(xnat, "rows", fake_rows)
