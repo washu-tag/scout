@@ -51,10 +51,18 @@ const resource = (x: Row): Resource => ({
 
 const DICOM_TAG = /^\([0-9A-F]{4},[0-9A-F]{4}\)$/i;
 
+// A textarea's content is text only, so this decodes character references and never builds markup.
+const unescapeHtml = (s: string) => {
+  if (!s.includes('&')) return s;
+  const text = document.createElement('textarea');
+  text.innerHTML = s;
+  return text.value;
+};
+
 /** XNAT's dicomdump rows, which go one sequence deep: the sequence's own row, tag2 repeating tag1,
     opens each of its items, and the item's elements follow with the sequence in tag1. A sequence
     inside an item comes as one row without its items. A Siemens CSA header's fields carry the
-    field name in tag2. */
+    field name in tag2. Values and descriptions arrive HTML-escaped. */
 export function dicomTags(list: Row[]): DicomTag[] {
   const tags: DicomTag[] = [];
   const parents = new Map<string, DicomTag>();
@@ -64,8 +72,8 @@ export function dicomTags(list: Row[]): DicomTag[] {
     const el: DicomTag = {
       tag: tag2 || tag1,
       vr: x.vr || '',
-      value: x.value || '',
-      name: x.desc || '',
+      value: unescapeHtml(x.value || ''),
+      name: unescapeHtml(x.desc || ''),
     };
     if (!tag2) {
       tags.push(el.vr === 'SQ' ? { ...el, items: [] } : el);

@@ -350,6 +350,23 @@ describe("XNAT's DICOM dump", () => {
     ]);
   });
 
+  it("decodes XNAT's HTML escaping into plain text", () => {
+    const tags = dicomTags([
+      row('(0008,0080)', '', 'LO', 'Barnes-Jewish H&ocirc;pital &amp; Clinic', ''),
+      row('(0008,1010)', '', 'SH', 'O&#39;Neil&#x2019;s CT', 'StationName'),
+      row('(0008,103E)', '', 'LO', 'R&D <b>bold</b> & more', 'SeriesDescription'),
+      row('(0010,4000)', '', 'LT', '&lt;img src=x onerror=alert(1)&gt;', 'Patient&#39;s Comments'),
+    ]);
+    expect(tags.map((t) => t.value)).toEqual([
+      'Barnes-Jewish Hôpital & Clinic',
+      "O'Neil’s CT",
+      'R&D <b>bold</b> & more',
+      '<img src=x onerror=alert(1)>',
+    ]);
+    expect(tags[3].name).toBe("Patient's Comments");
+    expect(document.querySelector('img')).toBeNull();
+  });
+
   it('reads a sequence row with no item rows as an empty sequence', () => {
     expect(
       dicomTags([row('(0008,1111)', '', 'SQ', '', 'ReferencedPerformedProcedureStepSequence')]),
