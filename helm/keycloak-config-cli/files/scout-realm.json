@@ -266,7 +266,7 @@
         "name": "scout-admin",
         {{- /* Declared empty, not omitted, to retract the old
             `policy: [consoleAdmin]` attribute. Its value now lives as a MinIO
-            client role, granted below. No group in this realm carries attributes. */}}
+            client role, granted below. */}}
         "attributes": {},
         "realmRoles": ["scout-admin"],
         "clientRoles": {
@@ -336,6 +336,20 @@
           ]{{- end }}
         }
       }
+      {{- /* The site's own groups. scoutManagedBy lets the launchpad user
+          console manage their members (ADR 0048). */}}
+      {{- range $group := include "keycloak-config-cli.siteGroups" . | fromJsonArray }},
+      {
+        "name": {{ $group.name | toJson }},
+        "attributes": {
+          "scoutManagedBy": ["site"],
+          "scoutDisplayName": [{{ $group.display_name | default $group.name | toJson }}]
+          {{- with $group.description }},
+          "scoutDescription": [{{ . | toJson }}]
+          {{- end }}
+        }
+      }
+      {{- end }}
     ],
     "clients": [
       {

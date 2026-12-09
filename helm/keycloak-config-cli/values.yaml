@@ -113,6 +113,14 @@ termsLocalizations: {}
 # Empty means the default set in _helpers.tpl; a non-empty map replaces it
 # outright rather than merging with it.
 trinoAttributeFilters: {}
+# Groups the site declares, whose members the launchpad user console manages.
+# Each entry: name (lowercase letters, digits, hyphens; no scout- prefix),
+# display_name and description (both optional, shown in the console). A group
+# removed from this list stays in Keycloak until someone deletes it there.
+siteGroups: []
+#  - name: xnat-form-manager
+#    display_name: Form managers
+#    description: Can build and publish custom forms in XNAT
 
 secrets: {}
 #  KEYCLOAK_PASSWORD:

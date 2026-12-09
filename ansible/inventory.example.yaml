@@ -382,6 +382,14 @@ k3s_cluster:
     keycloak_smtp_ssl: ''
     keycloak_smtp_starttls: ''
 
+    # Groups this site declares. Admins add and remove their members from the
+    # launchpad user console. A group grants nothing by itself: map it where it
+    # is read, for example in xnat_role_reconciler_mappings.
+    # keycloak_site_groups:
+    #   - name: xnat-form-manager
+    #     display_name: Form managers
+    #     description: Can build and publish custom forms in XNAT
+    #
     # Terms of Use text — override the body with your institution's HTML blob.
     # Leave unset to use the WashU defaults baked into the scout login theme.
     # termsBody is rendered inside the terms page between the title and the
