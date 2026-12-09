@@ -9,13 +9,12 @@ const NON_IMAGE_MODALITIES = new Set(['SR', 'KO', 'PR', 'DOC']);
 // Nothing XNAT lists marks a localizer (DICOM ImageType does, inside each file), so these go by
 // the names vendors give them. A boundary is any non-letter, so "AAHead_Scout" and "3-Plane Loc"
 // match and "Local" or "Block" don't.
-const word = (alternatives: string) => new RegExp(`(?<![a-z])(?:${alternatives})(?![a-z])`, 'i');
-const LOCALIZER = word(
-  'locali[sz]er|scouts?|survey|surview|topogram|scanogram|tri-?pilot|3[- ]?pl(?:ane)?[- ]?loc|loc',
-);
+const LOCALIZER =
+  /(?<![a-z])(?:locali[sz]er|scouts?|survey|surview|topogram|scanogram|tri-?pilot|3[- ]?pl(?:ane)?[- ]?loc|loc)(?![a-z])/i;
 // Dose reports and protocol pages that some scanners save as images. Not bare "dose": "LOW DOSE"
 // names a real series.
-const PAGES = word('dose (?:report|info)|radiation dose|patient protocol|screen ?saves?');
+const PAGES =
+  /(?<![a-z])(?:dose (?:report|info)|radiation dose|patient protocol|screen ?saves?)(?![a-z])/i;
 
 /** A scan's modality codes: XNAT can list several, as in "PT\CT". */
 export const modalities = (modality: string | null | undefined) =>
