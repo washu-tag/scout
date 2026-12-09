@@ -469,12 +469,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def cached(user, kind: str):
         return app.state.index_cache.get(*built(user, kind))
 
-    def aged(user, kind: str):
-        return app.state.index_cache.aged(*built(user, kind))
+    def aged(user, kind: str, fresh: bool = False):
+        key, build = built(user, kind)
+        if fresh:
+            app.state.index_cache.renew(key)
+        return app.state.index_cache.aged(key, build)
 
     @app.get(PROJECTS_PATH)
-    async def projects(user: CurrentUser):
-        found, age = await aged(user, "projects")
+    async def projects(user: CurrentUser, fresh: bool = False):
+        found, age = await aged(user, "projects", fresh)
         if app.state.lists:
             try:
                 await worklists.guarded(app.state.lists.xnat_seen(user.username))
@@ -612,8 +615,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"deleted": name}
 
     @app.get("/api/sessions")
-    async def sessions(user: CurrentUser):
-        found, age = await aged(user, "sessions")
+    async def sessions(user: CurrentUser, fresh: bool = False):
+        found, age = await aged(user, "sessions", fresh)
         return {**found, "age": round(age)}
 
     @app.get("/api/find/interpret")

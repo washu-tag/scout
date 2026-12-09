@@ -138,6 +138,25 @@ describe('live XNAT', () => {
     expect(read()).toBe(2);
   });
 
+  it('asks the server for a rebuilt index when told to, once', async () => {
+    const calls = stub({
+      '/api/projects': { projects: [{ id: 'P1', name: 'One', role: 'owner' }], age: 0 },
+      '/api/sessions': { fields: ['id', 'label', 'project', 'subjectId'], rows: [], age: 0 },
+    });
+    const api = liveApi();
+    await api.index();
+    await api.index(true);
+    await api.index();
+    expect(calls.filter((c) => c.startsWith('/api/sessions'))).toEqual([
+      '/api/sessions',
+      '/api/sessions?fresh=true',
+    ]);
+    expect(calls.filter((c) => c.startsWith('/api/projects'))).toEqual([
+      '/api/projects',
+      '/api/projects?fresh=true',
+    ]);
+  });
+
   it('asks once for the same data, and again after a failure', async () => {
     const calls = stub({ '/api/projects': { projects: [] } });
     const api = liveApi();

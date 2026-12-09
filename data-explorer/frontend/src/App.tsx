@@ -148,6 +148,21 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     [],
   );
   const byId = useMemo(() => new Map((index?.sessions || []).map((s) => [s.id, s])), [index]);
+  // A route to something the index doesn't hold, such as a session just uploaded through XNAT,
+  // asks the server once for a rebuilt index.
+  const refreshed = useRef(new Set<string>());
+  useEffect(() => {
+    if (!full?.sessions) return;
+    const missing =
+      (route.project && !full.projects.some((p) => p.id === route.project)) ||
+      (route.session && !byId.has(route.session)) ||
+      (route.subject &&
+        !full.sessions.some((s) => s.project === route.project && s.subjectId === route.subject));
+    const key = [route.project, route.subject, route.session].join('/');
+    if (!missing || refreshed.current.has(key)) return;
+    refreshed.current.add(key);
+    api.index(true).then(setFull, () => {});
+  }, [api, full, byId, route.project, route.subject, route.session]);
   const theme = () => {
     const d = !dark;
     setDark(d);

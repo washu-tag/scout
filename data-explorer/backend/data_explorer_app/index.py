@@ -238,6 +238,17 @@ class Cache:
     def drop(self, key: tuple) -> None:
         self._entries.pop(key, None)
 
+    def renew(self, key: tuple, older_than: float = 10) -> None:
+        """Makes the next read rebuild this copy before answering, unless it is newer than
+        `older_than` seconds."""
+        entry = self._entries.get(key)
+        if (
+            entry
+            and entry.data is not None
+            and time.monotonic() - entry.at >= older_than
+        ):
+            entry.at = -float("inf")
+
     @staticmethod
     async def _build(
         key: tuple, entry: _Entry, build: Callable[[], Awaitable[Any]]
