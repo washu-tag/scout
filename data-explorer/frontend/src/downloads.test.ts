@@ -46,6 +46,17 @@ describe('download liveness', () => {
     expect(withFeed(record({ status: 'done' }), feed({ held: new Set(['a']) })).live).toBe(false);
   });
 
+  it('shows what a finished download last reported, long after its page closed', () => {
+    const f = feed({
+      messages: new Map([['a', { id: 'a', status: 'done', filesDone: 12, heard: 0 }]]),
+    });
+    expect(withFeed(record({ status: 'running' }), f, 600_000)).toMatchObject({
+      status: 'done',
+      filesDone: 12,
+      live: false,
+    });
+  });
+
   it('falls back to a recent report without a lock', () => {
     const f = feed({ messages: new Map([['a', { id: 'a', status: 'running', heard: 1000 }]]) });
     expect(isLive(f, 'a', 5000)).toBe(true);

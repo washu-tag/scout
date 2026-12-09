@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
+import { DownloadsPage } from './downloads';
 import { sampleApi } from './sample';
-import type { Api, Session } from './types';
+import type { Api, DownloadRecord, Session } from './types';
 import { DownloadModal } from './views';
 
 const realTimeout = globalThis.setTimeout;
@@ -78,5 +79,57 @@ describe('the download dialog', () => {
     expect(screen.getByRole('heading', { name: heading })).toBeVisible();
     expect(screen.queryByText(/close this and keep working/)).toBeNull();
     if (status === 'done') expect(screen.getByText('12 files saved.')).toBeVisible();
+  });
+});
+
+const record = (over: Partial<DownloadRecord> = {}): DownloadRecord => ({
+  id: 'a',
+  mode: 'folder',
+  sessions: ['s1', 's2'],
+  scanTypes: ['AXIAL CHEST 1.25MM'],
+  formats: ['DICOM'],
+  layout: 'session',
+  simplified: true,
+  created: new Date().toISOString(),
+  status: 'running',
+  filesDone: 3,
+  filesTotal: 12,
+  bytesDone: 3000,
+  bytesTotal: 12000,
+  ...over,
+});
+
+describe('the downloads list', () => {
+  it('stops saying a download runs in another tab soon after that tab closes', async () => {
+    held.add(LOCK + 'a');
+    render(<DownloadsPage ctx={ctxOf({ listDownloads: async () => [record()] })} />);
+    await tick(0);
+    tab.postMessage({ id: 'a', status: 'running', bytesDone: 4000, bytesTotal: 12000 });
+    await arrive();
+    await tick(1000);
+    expect(screen.getByText(/running in another tab/)).toBeInTheDocument();
+
+    held.delete(LOCK + 'a');
+    await tick(2500);
+    expect(screen.queryByText(/in another tab/)).toBeNull();
+    expect(screen.getByText('Stopped')).toBeInTheDocument();
+  });
+
+  it('shows a download as finished once its tab says so, and then stops looking', async () => {
+    const query = vi.spyOn(navigator.locks, 'query');
+    held.add(LOCK + 'a');
+    render(<DownloadsPage ctx={ctxOf({ listDownloads: async () => [record()] })} />);
+    await tick(0);
+    held.delete(LOCK + 'a');
+    tab.postMessage({ id: 'a', status: 'done', filesDone: 12, filesTotal: 12 });
+    await arrive();
+    await tick(2500);
+    expect(screen.getByText('Finished')).toBeInTheDocument();
+    expect(screen.queryByText(/in another tab/)).toBeNull();
+
+    const looks = query.mock.calls.length;
+    await tick(10_000);
+    expect(query.mock.calls.length).toBe(looks);
+    expect(screen.getByText('Finished')).toBeInTheDocument();
   });
 });
