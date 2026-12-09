@@ -155,8 +155,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "application/zip",
         ),
     )
-    app.state.index_cache = index.Cache()
     app.state.settings = settings or Settings()
+    app.state.index_cache = index.Cache(max_bytes=app.state.settings.max_json_bytes)
     app.state.verifier = TokenVerifier(app.state.settings)
     secret = app.state.settings.session_secret
     app.state.cookies = Cookies(

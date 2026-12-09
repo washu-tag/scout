@@ -47,6 +47,11 @@ data_explorer_show_downloads: true
 # Turn it on only where those labels name the patient.
 data_explorer_merge_inactive_subjects: false
 
+# The largest XNAT listing the app reads, in bytes; 24 MiB is about 70,000
+# sessions. The app also keeps up to this much of its users' session lists
+# cached, so raise the memory limit below with it.
+data_explorer_max_json_bytes: 25165824
+
 data_explorer_resources_default:
   requests:
     cpu: 50m

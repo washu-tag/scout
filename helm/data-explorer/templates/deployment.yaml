@@ -44,6 +44,7 @@ spec:
             - {name: DATA_EXPLORER_APP_URL, value: {{ printf "https://%s" (include "data-explorer.host" .) | quote }}}
             - {name: DATA_EXPLORER_XNAT_URL, value: {{ .Values.settings.xnatUrl | default (printf "https://xnat.%s" .Values.domain) | quote }}}
             - {name: DATA_EXPLORER_XNAT_API_URL, value: {{ .Values.settings.xnatApiUrl | quote }}}
+            - {name: DATA_EXPLORER_MAX_JSON_BYTES, value: {{ .Values.maxJsonBytes | int64 | quote }}}
             {{- if .Values.launchpad.shell }}
             - {name: DATA_EXPLORER_FRAME_ANCESTORS, value: {{ printf "https://%s" .Values.domain | quote }}}
             - {name: DATA_EXPLORER_LAUNCHPAD_URL, value: {{ printf "https://%s" .Values.domain | quote }}}

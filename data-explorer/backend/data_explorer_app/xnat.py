@@ -77,6 +77,11 @@ def _client(
     )
 
 
+class TooLarge(HTTPException):
+    def __init__(self):
+        super().__init__(502, "The XNAT response is too large.")
+
+
 def _refused(status: int, body: bytes) -> HTTPException:
     if status in (401, 403):
         if NO_ACCOUNT in body[:2048].decode("utf-8", "replace").lower():
@@ -132,7 +137,7 @@ async def fetch(
                 async for chunk in upstream.aiter_bytes():
                     body.extend(chunk)
                     if len(body) > limit:
-                        raise HTTPException(502, "The XNAT response is too large.")
+                        raise TooLarge()
                 status = upstream.status_code
                 content_type = (
                     upstream.headers.get("content-type", "").split(";")[0].strip()
