@@ -7,7 +7,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function stub(routes: Record<string, unknown>) {
+function stub(routes: Record<string, unknown>, headers: () => HeadersInit = () => ({})) {
   const calls: string[] = [];
   vi.stubGlobal(
     'fetch',
@@ -16,7 +16,7 @@ function stub(routes: Record<string, unknown>) {
       const path = url.split('?')[0];
       if (!(path in routes))
         return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 });
-      return new Response(JSON.stringify(routes[path]), { status: 200 });
+      return new Response(JSON.stringify(routes[path]), { status: 200, headers: headers() });
     }),
   );
   return calls;
@@ -125,14 +125,16 @@ describe('live XNAT', () => {
 
   it('reads the index again on the next page when the server answered with an older copy', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    const sessions = { fields: ['id', 'label', 'project', 'subjectId'], rows: [], age: 90 };
-    const projects = { projects: [{ id: 'P1', name: 'One', role: 'owner' }], age: 90 };
-    const calls = stub({ '/api/projects': projects, '/api/sessions': sessions });
+    const sessions = { fields: ['id', 'label', 'project', 'subjectId'], rows: [] };
+    const projects = { projects: [{ id: 'P1', name: 'One', role: 'owner' }] };
+    let age = '90';
+    const calls = stub({ '/api/projects': projects, '/api/sessions': sessions }, () => ({
+      'x-index-age': age,
+    }));
     const read = () => calls.filter((c) => c === '/api/sessions').length;
     const api = liveApi();
     await api.index();
-    sessions.age = 0;
-    projects.age = 0;
+    age = '0';
     await api.index();
     expect(read()).toBe(2);
     await api.index();
@@ -141,8 +143,8 @@ describe('live XNAT', () => {
 
   it('asks the server for a rebuilt index when told to, once', async () => {
     const calls = stub({
-      '/api/projects': { projects: [{ id: 'P1', name: 'One', role: 'owner' }], age: 0 },
-      '/api/sessions': { fields: ['id', 'label', 'project', 'subjectId'], rows: [], age: 0 },
+      '/api/projects': { projects: [{ id: 'P1', name: 'One', role: 'owner' }] },
+      '/api/sessions': { fields: ['id', 'label', 'project', 'subjectId'], rows: [] },
     });
     const api = liveApi();
     await api.index();

@@ -39,11 +39,12 @@ class FakeIndex:
     async def get(self, key, build):
         user, kind = key
         if kind == "projects":
-            return [
+            found = [
                 {"id": p, "role": r} for p, r in PROJECT_ROLES.get(user, {}).items()
             ]
+            return index.pack(found, {"projects": found})
         rows = [[sid, sid, project] + [""] * 8 for sid, project in ACCESS[user].items()]
-        return {"fields": index.SESSION_FIELDS, "rows": rows}
+        return index.pack({"fields": index.SESSION_FIELDS, "rows": rows})
 
     async def aged(self, key, build):
         return await self.get(key, build), 0.0
