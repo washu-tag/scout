@@ -27,7 +27,7 @@ RUN apt-get update \
     && curl -fsSL --retry 3 --retry-all-errors -o /tmp/code-server.deb \
         "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/code-server_${CODE_SERVER_VERSION}_${TARGETARCH}.deb" \
     && apt-get install -y --no-install-recommends /tmp/code-server.deb ttyd tmux \
-        vim ripgrep fd-find jq bubblewrap \
+        vim ripgrep fd-find jq bubblewrap socat \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /tmp/code-server.deb /var/lib/apt/lists/* \
     && f=/usr/share/texlive/tlpkg/installer/curl/curl-ca-bundle.crt \
