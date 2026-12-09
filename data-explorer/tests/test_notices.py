@@ -1,0 +1,151 @@
+import asyncio
+import base64
+import json
+import re
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+from data_explorer_app import notices, xnat
+from data_explorer_app.oidc import OidcClient
+from data_explorer_app.settings import Settings
+from fastapi import HTTPException
+
+LAUNCHPAD = "http://launchpad.scout-core.svc.cluster.local:3000"
+SETTINGS = Settings(client_secret="x" * 32, notifications_url=LAUNCHPAD)
+PEOPLE = [
+    {"login": "alice", "GROUP_ID": "P1_owner"},
+    {"login": "erin", "GROUP_ID": "P1_owner"},
+    {"login": "bob", "GROUP_ID": "P1_member"},
+]
+
+
+@pytest.fixture
+def scout(monkeypatch):
+    """Keycloak's token endpoint and the launchpad's notices API, keeping what each was sent."""
+    seen = {"keycloak": [], "launchpad": [], "token": 200, "notice": 201}
+
+    def keycloak(request):
+        form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+        seen["keycloak"].append((request.headers["authorization"], form))
+        if seen["token"] != 200:
+            return httpx.Response(seen["token"], json={"error": "unauthorized_client"})
+        return httpx.Response(200, json={"access_token": "app", "expires_in": 300})
+
+    def launchpad(request):
+        seen["launchpad"].append(request)
+        return httpx.Response(seen["notice"], json={"error": "missing_role"})
+
+    def client(settings):
+        return httpx.AsyncClient(
+            base_url=settings.notifications_url,
+            transport=httpx.MockTransport(launchpad),
+        )
+
+    monkeypatch.setattr(notices, "_client", client)
+    seen["oidc"] = OidcClient(SETTINGS, None, httpx.MockTransport(keycloak))
+    return seen
+
+
+@pytest.fixture
+def people(monkeypatch):
+    async def rows(settings, token, path, params):
+        assert (token, path) == ("carol-for-xnat", "/data/projects/P1/users")
+        return PEOPLE
+
+    monkeypatch.setattr(xnat, "rows", rows)
+
+
+def ask(scout, settings=SETTINGS, name="Carol Chen"):
+    asyncio.run(
+        notices.access_requested(
+            settings,
+            scout["oidc"],
+            "carol-for-xnat",
+            "P1",
+            "carol",
+            name,
+            "collaborator",
+        )
+    )
+
+
+def test_a_request_tells_the_projects_owners_as_the_app(scout, people):
+    ask(scout)
+    [(auth, form)] = scout["keycloak"]
+    assert auth == "Basic " + base64.b64encode(b"data-explorer:" + b"x" * 32).decode()
+    assert form == {
+        "grant_type": "client_credentials",
+        "scope": "launchpad-notifications",
+    }
+    [sent] = scout["launchpad"]
+    assert (sent.method, str(sent.url)) == ("POST", LAUNCHPAD + "/api/notifications")
+    assert sent.headers["authorization"] == "Bearer app"
+    assert json.loads(sent.content) == {
+        "recipients": {"users": ["alice", "erin"]},
+        "category": "access-request",
+        "title": "Carol Chen asked to join P1",
+        "detail": "Asked to be a collaborator. Approve or decline under People.",
+        "link": "/p/P1/people",
+        "collapseKey": notices.collapse_key("P1", "carol"),
+    }
+
+
+def test_an_answer_withdraws_the_notice_with_the_same_token(scout, people):
+    ask(scout)
+    asyncio.run(notices.access_answered(SETTINGS, scout["oidc"], "P1", "carol"))
+    assert len(scout["keycloak"]) == 1
+    withdrawn = scout["launchpad"][1]
+    assert withdrawn.method == "DELETE"
+    assert dict(withdrawn.url.params) == {
+        "collapseKey": notices.collapse_key("P1", "carol")
+    }
+
+
+def test_nobody_is_told_where_xnat_hides_a_projects_people(scout, monkeypatch, caplog):
+    async def rows(settings, token, path, params):
+        raise HTTPException(403, "XNAT did not allow this request.")
+
+    monkeypatch.setattr(xnat, "rows", rows)
+    ask(scout)
+    assert scout["keycloak"] == scout["launchpad"] == []
+    assert "Could not read the owners of P1" in caplog.text
+
+
+def test_notices_are_off_unless_the_launchpad_is_set(scout, monkeypatch):
+    async def rows(settings, token, path, params):
+        raise AssertionError("XNAT is not asked")
+
+    monkeypatch.setattr(xnat, "rows", rows)
+    off = Settings(client_secret="x" * 32)
+    ask(scout, settings=off)
+    asyncio.run(notices.access_answered(off, scout["oidc"], "P1", "carol"))
+    assert scout["keycloak"] == scout["launchpad"] == []
+
+
+def test_a_refused_notice_or_token_is_logged_and_the_request_stands(
+    scout, people, caplog
+):
+    scout["notice"] = 403
+    ask(scout)
+    assert "The launchpad refused a notice: 403" in caplog.text
+    scout["token"] = 400
+    asyncio.run(
+        notices.access_answered(
+            SETTINGS,
+            OidcClient(SETTINGS, None, scout["oidc"].transport),
+            "P1",
+            "carol",
+        )
+    )
+    assert len(scout["launchpad"]) == 1
+    assert "Could not send a launchpad notice: HTTPException" in caplog.text
+
+
+def test_long_names_and_any_username_fit_the_launchpads_limits(scout, people):
+    ask(scout, name="N" * 200)
+    title = json.loads(scout["launchpad"][0].content)["title"]
+    assert len(title) <= 120 and title.endswith(" asked to join P1")
+    keys = {notices.collapse_key("P" * 128, u) for u in ("élodie", "elodie")}
+    assert len(keys) == 2
+    assert all(re.fullmatch(r"[\x21-\x7e]{1,200}", k) for k in keys)

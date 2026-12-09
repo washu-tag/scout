@@ -61,6 +61,12 @@ and namespace use the `data-explorer` id too.
   session keeps its own project for calls to XNAT. Subjects stay apart unless
   `inactiveProjects.mergeSubjectsByLabel=true`, for sites where the subject labels in those
   projects name the patient.
+- Asking to join a protected project leaves a request in Postgres, which the project's owners
+  answer under People. With `notifications.enabled=true`, on a site with launchpad notices, the
+  owners are also told in the launchpad bell (the project ID and the requester's name, never the
+  note), and the notice is withdrawn once one of them answers. The owners are read from XNAT as
+  the requester, which XNAT allows unless the site restricts user lists to administrators; there
+  no notice is sent.
 - `helm/data-explorer` installs the app with a Keycloak realm fragment, a launchpad catalog chip (Apps
   menu) and a deep-link ingress.
 
