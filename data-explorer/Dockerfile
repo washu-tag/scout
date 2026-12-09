@@ -19,7 +19,7 @@ RUN uv sync --frozen --no-dev
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends --only-upgrade ca-certificates libssl3t64 libzstd1 openssl openssl-provider-legacy zlib1g \
+RUN apt-get update && apt-get install -y --no-install-recommends --only-upgrade ca-certificates libc-bin libc6 libssl3t64 libzstd1 openssl openssl-provider-legacy zlib1g \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 10001 --create-home data-explorer
 COPY --from=build /app/.venv .venv
