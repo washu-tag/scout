@@ -147,6 +147,10 @@ jobs:
               - 'ansible/roles/xnat/**'
               - 'ansible/roles/xnat_role_reconciler/**'
               - 'ansible/playbooks/xnat.yaml'
+              - 'data-explorer/**'
+              - 'helm/data-explorer/**'
+              - 'ansible/roles/data_explorer/**'
+              - 'ansible/playbooks/data-explorer.yaml'
               - 'ansible/roles/keycloak/**'
               - 'helm/keycloak-config-cli/**'
               - 'ansible/filter_plugins/**'
@@ -1619,7 +1623,8 @@ jobs:
             -addext "subjectAltName=DNS:scout.test,DNS:*.scout.test"
           sudo cp /tmp/scout-ci-tls/cert.pem /usr/local/share/ca-certificates/scout-ci.crt
           sudo update-ca-certificates
-          printf '127.0.0.1 %s\n' scout.test keycloak.scout.test auth.scout.test xnat.scout.test |
+          printf '127.0.0.1 %s\n' scout.test keycloak.scout.test auth.scout.test xnat.scout.test \
+            data-explorer.scout.test |
             sudo tee -a /etc/hosts
       - name: 'Prepare inventory.yaml'
         shell: bash
@@ -1669,6 +1674,13 @@ jobs:
           subproject: xnat-role-reconciler
           image-name: xnat-role-reconciler
           artifact-required: ${{ needs.changes.outputs['xnat-role-reconciler'] }}
+      - name: 'Push image to k3s - data-explorer'
+        uses: ./.github/actions/k3s-image-import-or-pull
+        with:
+          artifact-id: ${{ needs.build-and-upload.outputs['data-explorer'] }}
+          subproject: data-explorer
+          image-name: data-explorer
+          artifact-required: ${{ needs.changes.outputs['data-explorer'] }}
       - name: 'Install helm and helm diff'
         shell: bash
         run: cd ansible && sudo -E /opt/pipx_bin/ansible-playbook -v -i inventory.yaml --diff playbooks/helm.yaml
@@ -1702,6 +1714,14 @@ jobs:
         run: |
           $KUBECTL create namespace scout-monitoring --dry-run=client -o yaml | $KUBECTL apply -f -
           bash tests/network/network-policy-tests.sh --include xnat-role-reconciler
+      - name: 'Deploy Data Explorer'
+        shell: bash
+        run: cd ansible && bash ../.github/scripts/run-playbooks.sh "data-explorer"
+      - name: 'Data Explorer: running, behind oauth2-proxy, and signs in through Keycloak'
+        shell: bash
+        run: |
+          bash tests/xnat/data-explorer-smoke.sh
+          bash tests/network/network-policy-tests.sh --include data-explorer-ingress
       - name: 'Switch enable_xnat off'
         shell: bash
         run: cd ansible && sudo -E /opt/pipx_bin/ansible-playbook -i inventory.yaml --diff playbooks/xnat.yaml -e enable_xnat=false
@@ -1720,7 +1740,7 @@ jobs:
         run: |
           $KUBECTL get pods -A
           $KUBECTL get events -A --sort-by='.lastTimestamp' | tail -50
-          for ns in xnat scout-core kube-system; do
+          for ns in xnat data-explorer scout-core kube-system; do
             for pod in $($KUBECTL get pods -n "$ns" -o jsonpath='{.items[*].metadata.name}'); do
               echo "=== $ns/$pod ==="
               $KUBECTL logs -n "$ns" "$pod" --all-containers --tail=100 || true
