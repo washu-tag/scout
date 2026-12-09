@@ -47,3 +47,32 @@ export function columnKind(field: string, rows: Row[], isDate = false): ColumnKi
   if (sample.every((v) => toTimestamp(v) !== undefined)) return 'temporal';
   return 'categorical';
 }
+
+const MAX_FILTER_OPTIONS = 12;
+
+export interface ColumnFilterSpec {
+  field: string;
+  kind: 'range' | 'date' | 'values' | 'text';
+  /** Distinct values, for a `values` filter. */
+  options?: string[];
+}
+
+/** A range for numbers and dates, checkboxes for a short list of values, and
+ *  a substring match for everything else. */
+export function columnFilterSpec(field: string, rows: Row[]): ColumnFilterSpec {
+  const kind = columnKind(field, rows);
+  if (kind === 'numeric') return { field, kind: 'range' };
+  if (kind === 'temporal') return { field, kind: 'date' };
+  if (kind === 'categorical') {
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const v = row[field];
+      if (v == null || v === '') continue;
+      if (typeof v === 'object') return { field, kind: 'text' };
+      seen.add(String(v));
+      if (seen.size > MAX_FILTER_OPTIONS) return { field, kind: 'text' };
+    }
+    return { field, kind: 'values', options: Array.from(seen).sort() };
+  }
+  return { field, kind: 'text' };
+}
