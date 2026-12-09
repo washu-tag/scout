@@ -34,7 +34,19 @@ import type {
   WorklistPatch,
   WorklistSummary,
 } from './types';
-import { Avatar, Failed, Icon, Loading, Mod, Modal, Pill, Thumb, Tile, useLoad } from './ui';
+import {
+  Avatar,
+  Failed,
+  Icon,
+  Loading,
+  MenuButton,
+  Mod,
+  Modal,
+  Pill,
+  Thumb,
+  Tile,
+  useLoad,
+} from './ui';
 
 interface KindInfo {
   label: string;
@@ -917,10 +929,48 @@ function MoveLocal({ ctx }: { ctx: Ctx }) {
   );
 }
 
+export const WORKLIST_HOW =
+  'Make one with Add to worklist on a session, on sessions you have selected, or on Find results.';
+
+/** The header's menu of every worklist, the ones past the home page's first nine too. */
+export function WorklistsButton({ ctx }: { ctx: Ctx }) {
+  const lists = ctx.worklists.all;
+  return (
+    <MenuButton
+      label="Worklists"
+      cls="btn"
+      width={300}
+      head={lists.length ? undefined : `No worklists yet. ${WORKLIST_HOW}`}
+      items={lists.map((w) => ({
+        label: `${w.name} · ${fmt.plural(w.counts.total, 'session')}`,
+        icon: (KINDS[w.kind] || KINDS.review).icon,
+        onSelect: () => ctx.nav({ view: 'worklist', worklist: w.id }),
+      }))}
+    >
+      <Icon name="report" />
+      <span className="tl">Worklists</span>
+    </MenuButton>
+  );
+}
+
 export function WorklistCards({ ctx }: { ctx: Ctx }) {
   const lists = ctx.worklists.all;
   const move = <MoveLocal ctx={ctx} />;
-  if (!lists.length) return <section className="sec">{move}</section>;
+  if (!lists.length)
+    return (
+      <section className="sec">
+        <div className="sec-h">
+          <div>
+            <h2>Worklists</h2>
+            <span className="sub">None yet</span>
+          </div>
+        </div>
+        {move}
+        <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
+          {WORKLIST_HOW}
+        </p>
+      </section>
+    );
   const mine = lists.reduce((n, w) => n + w.counts.mine, 0);
   return (
     <section className="sec">

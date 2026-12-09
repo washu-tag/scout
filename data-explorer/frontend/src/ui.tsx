@@ -87,6 +87,14 @@ export const Tile = ({ tone, icon, size }: { tone?: Tone; icon: string; size?: n
     <Icon name={icon} size={size ? Math.round(size * 0.48) : 20} />
   </span>
 );
+/** A project's tile: one colour for every project the user can open, a gray lock for the rest. */
+export const projectTile = (p: { id: string; role: ProjectRole }): { tone: Tone; icon: string } => {
+  const locked = !isInactive(p) && p.role === 'none';
+  return {
+    tone: locked ? 'slate' : 'indigo',
+    icon: isInactive(p) ? 'layers' : locked ? 'lock' : 'folder',
+  };
+};
 export const Pill = ({
   tone,
   dot,
@@ -348,8 +356,7 @@ export function Palette({
       .map(
         (p): PaletteItem => ({
           key: 'p' + p.id,
-          icon: isInactive(p) ? 'layers' : 'folder',
-          tone: isInactive(p) ? 'cyan' : 'indigo',
+          ...projectTile(p),
           title: p.name,
           sub: `${isInactive(p) ? fmt.plural(p.parts?.length, 'project') : p.id} · ${fmt.plural(p.sessions, 'session')}`,
           go: { project: p.id },
@@ -852,7 +859,7 @@ function ActionMenu({
       {head && <div className="menu-note">{head}</div>}
       {items.map((it, i) => (
         <button
-          key={it.label}
+          key={`${i}:${it.label}`}
           type="button"
           role="menuitem"
           className="menu-item"

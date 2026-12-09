@@ -29,6 +29,7 @@ import {
   Pill,
   RolePill,
   Spark,
+  projectTile,
   StatusPill,
   Tile,
   useLoad,
@@ -269,17 +270,7 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
                 <tr key={p.id} className="click" onClick={() => nav({ project: p.id })}>
                   <td style={{ whiteSpace: 'normal', minWidth: '280px' }}>
                     <div className="who">
-                      <Tile
-                        tone={
-                          isInactive(p)
-                            ? 'cyan'
-                            : p.role === 'none'
-                              ? 'slate'
-                              : MOD_TONE[(p.modalities || [])[0]] || 'indigo'
-                        }
-                        icon={isInactive(p) ? 'layers' : p.role === 'none' ? 'lock' : 'folder'}
-                        size={36}
-                      />
+                      <Tile {...projectTile(p)} size={36} />
                       <div style={{ minWidth: 0 }}>
                         <a
                           href={ctx.href({ project: p.id })}

@@ -105,6 +105,27 @@ describe('the sample site', () => {
     ).toBeInTheDocument();
   });
 
+  it('lists every worklist from the header', async () => {
+    await open();
+    await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Worklists' }));
+    const item = await screen.findByRole('menuitem', { name: /Brain MR protocol QA, November/ });
+    await act(async () => fireEvent.click(item));
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(crumbs).getByText('Brain MR protocol QA, November')).toBeInTheDocument();
+  });
+
+  it('says how to make a worklist when there are none', async () => {
+    localStorage.setItem('scout-data-explorer-sample-seeded', '1');
+    await open();
+    await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    expect(screen.getByRole('heading', { name: 'Worklists' })).toBeInTheDocument();
+    expect(screen.getByText(/^Make one with Add to worklist/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Worklists' }));
+    expect(await screen.findByText(/^No worklists yet\. Make one/)).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
+  });
+
   it('names a new worklist after its owner and the date', async () => {
     const api = await open();
     const me = await api.me();

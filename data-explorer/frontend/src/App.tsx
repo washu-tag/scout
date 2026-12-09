@@ -23,7 +23,7 @@ import {
   type SwitchItem,
 } from './ui';
 import { DownloadModal, Home, Incoming, Tray } from './views';
-import { WorklistPage, useWorklists } from './worklists';
+import { WorklistPage, WorklistsButton, useWorklists } from './worklists';
 
 interface Crumb {
   key: string;
@@ -479,6 +479,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
             <kbd>⌘K</kbd>
           </button>
           {me.showDownloads && <DownloadsButton ctx={ctx} />}
+          <WorklistsButton ctx={ctx} />
           <span className="bar-actions" ref={setBarSlot} />
           {index && route.view !== 'find' && (
             <button
