@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     client_id: str = "data-explorer"
     client_secret: SecretStr | None = None
     session_secret: SecretStr | None = None
-    scopes: str = "openid profile email xnat-audience"
+    scopes: str = "openid profile email"
     session_max_age: int = Field(default=28800, ge=300, le=7 * 86400)
     xnat_url: str = "https://xnat.localtest.me:9443"
     xnat_api_url: str | None = None
@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     trino_ca_file: Path | None = None
     download_read_timeout: float = Field(default=600, gt=0)
     download_buffer_bytes: int = Field(default=1024 * MIB, gt=0)
+    # Below the chart's tmpSizeLimit, leaving room for each download's segment in use.
+    download_spool_bytes: int = Field(default=3 * 1024 * MIB, gt=0)
     allow_launch: bool = False
     show_downloads: bool = True
     merge_inactive_subjects: bool = False

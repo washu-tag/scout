@@ -11,7 +11,7 @@ from .settings import Settings
 
 ROLES = ("owner", "member", "collaborator")
 PROJECT = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
-LOGIN = re.compile(r"^[A-Za-z0-9_.@-]{1,128}$")
+LOGIN = re.compile(r"^[A-Za-z0-9_@-][A-Za-z0-9_.@-]{0,127}$")
 
 
 def check(project: str, login: str | None = None, role: str | None = None) -> None:

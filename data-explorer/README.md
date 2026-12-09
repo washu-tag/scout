@@ -10,9 +10,13 @@ and namespace use the `data-explorer` id too.
 - `frontend/src/api.ts` picks one of two sources behind the same `Api`: **live** (XNAT through
   the backend, `live.ts`) when the backend answers `/api/me`, otherwise **sample** (a synthetic
   site, `sample.ts`, loaded only then), so the same build runs as the sample-data artifact.
-- `backend/data_explorer_app/` is a FastAPI app: its own Keycloak sign-in,
-  and a read-only, allowlisted GET proxy to XNAT that sends only the signed-in user's token
-  (`xnat-audience`). No service account, no writes: edits in the UI are local to the page.
+- `backend/data_explorer_app/` is a FastAPI app: its own Keycloak sign-in, and an allowlisted
+  GET proxy to XNAT that sends only the signed-in user's token for XNAT (`xnat-audience`, got by
+  token exchange). No service account. Its writes to XNAT, each as the signed-in user so XNAT
+  decides who may: launching Container Service commands (off unless `processing.launch=true`),
+  adding and removing project members, archiving or deleting a session in the prearchive,
+  setting a scan's quality, and readying the viewer for a session, which XNAT's own session
+  page also does.
   Downloads stream through the same proxy as attachments, so they need no separate XNAT sign-in.
 - **Find** searches every session the user can open. A request in plain words goes to the
   site's language model (an Ollama API), which only picks among the user's own projects,
@@ -34,16 +38,18 @@ and namespace use the `data-explorer` id too.
   has a kind: **Review**, **Scan QC** (ratings and pass/fail kept in the worklist, exported as
   CSV, not written to XNAT), **Annotate** (opens the XNAT viewer and reads ROI collections back from
   XNAT), or **Process** (an XNAT Container Service command run on every session; run status is
-  read from the user's own containers). Launching is the app's one write to XNAT: a same-origin
-  JSON POST, sent with the user's token, off unless `processing.launch=true`.
+  read from the containers the user launched). Launching is a same-origin JSON POST, sent with
+  the user's token, off unless `processing.launch=true`.
 - Downloads: up to about 2 GB, one zip that XNAT builds from a download catalog
   (`/xapi/archive/downloadwithsize`, then `/xapi/archive/download/{id}/zip`). Larger ones open a
   download tab (`/downloads/<id>`, outside the launchpad's frame): in Chrome or Edge it writes
   each file to a folder the user picks, with progress, retries, and a resume that skips files
-  already saved; other browsers get zips of about 2 GB each. Each download is logged in the
-  `downloads` table with the user, the sessions and how far it got; the Downloads page lists them,
-  and a running download tab reports its progress to the app's other pages in the browser
-  (BroadcastChannel). The download dialog checks every selected session up to 300, and above
+  already saved; other browsers get zips of about 2 GB each. Each download started from the
+  download dialog is logged in the `downloads` table with the user and the sessions, and the
+  browser reports how far it got; the Downloads page lists them, and a running download tab
+  reports its progress to the app's other pages in the browser (BroadcastChannel). Links to a
+  single scan's files aren't logged, so the table is the user's download history, not an audit
+  trail. The download dialog checks every selected session up to 300, and above
   that asks XNAT for the exact size. `downloads.show=false` hides every download option from the
   UI; the download routes stay, so it isn't access control.
 - Projects marked inactive in XNAT appear together as one entry, **Inactive projects**, and each

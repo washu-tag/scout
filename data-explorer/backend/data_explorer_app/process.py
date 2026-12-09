@@ -11,9 +11,9 @@ from fastapi import HTTPException
 from . import xnat
 from .settings import Settings
 
-_ID = re.compile(r"^[A-Za-z0-9_.\-]{1,128}$")
+_ID = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
 _XSI = re.compile(r"^[A-Za-z0-9_]{1,32}:[A-Za-z0-9_]{1,64}$")
-_SESSION = re.compile(r"/experiments/([A-Za-z0-9_.\-]{1,128})")
+_SESSION = re.compile(r"/experiments/([A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127})")
 MAX_LAUNCH = 200
 
 
@@ -60,12 +60,15 @@ async def commands(
     ]
 
 
-async def runs(settings: Settings, token: str, project: str) -> list[dict]:
+async def runs(
+    settings: Settings, token: str, project: str, username: str
+) -> list[dict]:
+    """The project's containers that this user launched."""
     project = _check(project, _ID, "project")
     found = await _json(settings, token, f"/xapi/projects/{project}/containers", {})
     out = []
     for c in found if isinstance(found, list) else []:
-        if not isinstance(c, dict):
+        if not isinstance(c, dict) or c.get("user-id") != username:
             continue
         session = next(
             (

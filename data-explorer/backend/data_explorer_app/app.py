@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from urllib.parse import quote, urlsplit
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import PlainTextResponse, RedirectResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -16,6 +16,8 @@ from .auth import CurrentUser, TokenVerifier, session_cookie
 from .oidc import (
     LOGIN_MAX_AGE,
     SESSION_COOKIE,
+    SIGN_IN_AGAIN,
+    SIGN_IN_STATUS,
     Cookies,
     OidcClient,
     SessionEnded,
@@ -24,9 +26,10 @@ from .oidc import (
 )
 from .settings import Settings
 
-PUBLIC_PREFIXES = ("/auth/", "/healthz", "/readyz", "/sign-out", "/api/")
+PUBLIC_PREFIXES = ("/auth/", "/healthz", "/readyz", "/api/")
 # Writes are same-origin JSON requests (or bodiless DELETEs), which a cross-site form or image
-# cannot send.
+# cannot send, from a signed-in session, with a body of at most MAX_BODY_BYTES.
+MAX_BODY_BYTES = 1024 * 1024
 LAUNCH_PATH = "/api/process/launch"
 LISTS_PATH = "/api/worklists"
 PREPARE_PATH = "/api/archive/prepare"
@@ -158,12 +161,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def headers(request: Request, call_next):
         path = request.url.path
-        if (
-            request.method not in ("GET", "HEAD")
-            and path.startswith("/api/")
-            and not writable(request, app_origin)
-        ):
-            return PlainTextResponse("Read-only.", status_code=405)
+        if request.method not in ("GET", "HEAD") and path.startswith("/api/"):
+            if not writable(request, app_origin):
+                return PlainTextResponse("Read-only.", status_code=405)
+            if not signed_in(request):
+                return JSONResponse(
+                    {"detail": SIGN_IN_AGAIN}, status_code=SIGN_IN_STATUS
+                )
+            length = request.headers.get("content-length", "")
+            if request.method != "DELETE" and not (
+                length.isdigit() and int(length) <= MAX_BODY_BYTES
+            ):
+                return PlainTextResponse("Request too large.", status_code=413)
         if (
             request.method == "GET"
             and not path.startswith(PUBLIC_PREFIXES)
@@ -177,7 +186,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         else:
             response = await call_next(request)
-        if path.startswith("/api/") and not path.startswith("/api/xnat/xapi/"):
+        if path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -273,17 +282,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session = {"rt": refresh_token, "name": str(claims.get("name") or "")[:200]}
         session_cookie(response, app.state.settings, app.state.cookies.seal(session))
         login_cookie(response, state, None)
-        return response
-
-    @app.get("/sign-out", include_in_schema=False)
-    async def sign_out(request: Request):
-        session = app.state.cookies.open(
-            request.cookies.get(SESSION_COOKIE), app.state.settings.session_max_age
-        )
-        if session and isinstance(session.get("rt"), str):
-            app.state.oidc.forget(session["rt"])
-        response = RedirectResponse(app.state.oidc.logout_url())
-        session_cookie(response, app.state.settings, None)
         return response
 
     @app.get("/api/me")
@@ -607,20 +605,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         found = await index.scan_matches(app.state.settings, user.token, term)
         return {"sessions": sorted(found)}
 
+    # The report of one of the user's own sessions, by its accession number in their index.
     @app.get("/api/report")
-    async def session_report(
-        user: CurrentUser, accession: str, year: int | None = None
-    ):
-        found = await run_in_threadpool(
-            report.lookup, app.state.settings, await trino_token(user), accession, year
-        )
-        return {"report": found}
+    async def session_report(user: CurrentUser, session: str = Query(max_length=128)):
+        found = await cached(user, "sessions")
+        at = {k: found["fields"].index(k) for k in ("id", "accession", "date")}
+        row = next((r for r in found["rows"] if r[at["id"]] == session), None)
+        if row is None:
+            raise HTTPException(404, "This session is not in your XNAT projects.")
+        accession = str(row[at["accession"]] or "")
+        if not accession:
+            return {"report": None}
+        date = str(row[at["date"]] or "")
+        year = int(date[:4]) if date[:4].isdigit() else None
+        token = await trino_token(user)
+        return {
+            "report": await run_in_threadpool(
+                report.lookup, app.state.settings, token, accession, year
+            )
+        }
 
     async def trino_token(user) -> str:
         if not app.state.settings.trino_host:
             raise HTTPException(404, report.NOT_SET_UP)
         return await app.state.oidc.exchange_for(
-            user.token, report.SCOPE, report.REFUSED
+            user.app_token, report.SCOPE, report.REFUSED
         )
 
     @app.get("/api/process/commands")
@@ -632,7 +641,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/process/runs")
     async def process_runs(user: CurrentUser, project: str):
-        return {"runs": await process.runs(app.state.settings, user.token, project)}
+        return {
+            "runs": await process.runs(
+                app.state.settings, user.token, project, user.username
+            )
+        }
 
     @app.post(LAUNCH_PATH)
     async def process_launch(
@@ -699,6 +712,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.patch(LISTS_PATH + "/{wid}")
     async def update_worklist(wid: str, user: CurrentUser, body: dict = Body()):
+        if "launched" in body and not app.state.settings.allow_launch:
+            raise HTTPException(403, "Launching is off on this site.")
         await worklists.guarded(lists().update(user.username, wid, body))
         return {"ok": True}
 

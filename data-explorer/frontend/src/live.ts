@@ -1,7 +1,7 @@
 /* Live XNAT, read through the app's own proxy as the signed-in user. */
 import { vocabulary, parseAsk } from './filters';
 import { INACTIVE, foldInactive, xnatProject } from './inactive';
-import { parseDate, summarize } from './format';
+import { summarize } from './format';
 import { ApiError, getJson, send, uuid } from './http';
 import { LIST_CALLS, localDownload, localLists, readRecent, remoteLists } from './lists';
 import type {
@@ -364,12 +364,9 @@ export function liveApi(): Api {
       once('report:' + eid, async () => {
         const s = (await api.index()).sessions.find((x) => x.id === eid);
         if (!s || !s.accession) return null;
-        const t = parseDate(s.date);
         let body: { report?: ReportRow | null };
         try {
-          body = await getJson(
-            `/api/report?accession=${enc(s.accession)}${t ? '&year=' + t.getFullYear() : ''}`,
-          );
+          body = await getJson(`/api/report?session=${enc(eid)}`);
         } catch (e) {
           if (e instanceof ApiError && e.status === 404) return null;
           throw e;

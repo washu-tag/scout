@@ -6,14 +6,27 @@ from fastapi import Depends, HTTPException, Request, Response
 from jwt import PyJWKClient
 from starlette.concurrency import run_in_threadpool
 
-from .oidc import CLOCK_LEEWAY, SESSION_COOKIE, SIGN_IN_AGAIN, UNAVAILABLE, SessionEnded
+from .oidc import (
+    CLOCK_LEEWAY,
+    SESSION_COOKIE,
+    SIGN_IN_AGAIN,
+    SIGN_IN_STATUS,
+    UNAVAILABLE,
+    SessionEnded,
+)
 from .settings import Settings
+
+XNAT_SCOPE = "xnat-audience"
+XNAT_REFUSED = "Scout did not allow access to XNAT."
 
 
 @dataclass(frozen=True)
 class User:
     username: str
+    # For XNAT (audience xnat), exchanged from the app's own access token.
     token: str = field(repr=False)
+    # The app's own access token, which other Scout services' tokens are exchanged from.
+    app_token: str = field(default="", repr=False)
 
 
 class TokenVerifier:
@@ -32,7 +45,7 @@ class TokenVerifier:
                 issuer=self.settings.oidc_issuer,
                 leeway=CLOCK_LEEWAY,
                 options={
-                    "verify_aud": False,  # XNAT's audience is xnat; bind our client via azp.
+                    "verify_aud": False,  # Not addressed to this client; bind it via azp.
                     "require": [
                         "iss",
                         "exp",
@@ -46,16 +59,16 @@ class TokenVerifier:
         except jwt.PyJWKClientConnectionError:
             raise HTTPException(503, UNAVAILABLE) from None
         except jwt.PyJWTError:
-            raise HTTPException(401, SIGN_IN_AGAIN) from None
+            raise HTTPException(SIGN_IN_STATUS, SIGN_IN_AGAIN) from None
         username = claims["preferred_username"]
         if (
             claims["azp"] != self.settings.client_id
-            # An ID token for this client has the same azp; only access tokens may call XNAT.
+            # An ID token for this client has the same azp; only access tokens are accepted.
             or claims["typ"] != "Bearer"
             or not isinstance(username, str)
             or not username
         ):
-            raise HTTPException(401, SIGN_IN_AGAIN)
+            raise HTTPException(SIGN_IN_STATUS, SIGN_IN_AGAIN)
         return User(username=username, token=token)
 
 
@@ -79,11 +92,13 @@ def session_cookie(response: Response, settings: Settings, value: str | None) ->
 
 
 def _expired(settings: Settings) -> HTTPException:
-    """401 that also clears the stale session cookie."""
+    """The sign-in-again answer, which also clears the stale session cookie."""
     cleared = Response()
     session_cookie(cleared, settings, None)
     return HTTPException(
-        401, SIGN_IN_AGAIN, headers={"set-cookie": cleared.headers["set-cookie"]}
+        SIGN_IN_STATUS,
+        SIGN_IN_AGAIN,
+        headers={"set-cookie": cleared.headers["set-cookie"]},
     )
 
 
@@ -96,7 +111,7 @@ async def get_user(request: Request, response: Response) -> User:
     )
     refresh_token = session.get("rt") if session else None
     if not isinstance(refresh_token, str) or not refresh_token:
-        raise HTTPException(401, SIGN_IN_AGAIN)
+        raise HTTPException(SIGN_IN_STATUS, SIGN_IN_AGAIN)
     try:
         access_token, renewed = await state.oidc.access_token(refresh_token)
     except SessionEnded:
@@ -106,7 +121,9 @@ async def get_user(request: Request, response: Response) -> User:
             response, state.settings, state.cookies.seal({**session, "rt": renewed})
         )
     # Verification can fetch keys over the network; keep that off the event loop.
-    return await run_in_threadpool(state.verifier.verify, access_token)
+    user = await run_in_threadpool(state.verifier.verify, access_token)
+    xnat_token = await state.oidc.exchange_for(access_token, XNAT_SCOPE, XNAT_REFUSED)
+    return User(username=user.username, token=xnat_token, app_token=access_token)
 
 
 CurrentUser = Annotated[User, Depends(get_user)]

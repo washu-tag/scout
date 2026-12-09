@@ -25,7 +25,8 @@ spec:
       volumes:
         # Downloads wait here when the browser takes them more slowly than XNAT sends them.
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.tmpSizeLimit }}
       {{- if .Values.trino.enabled }}
         - name: scout-ca
           configMap: {name: scout-internal-ca}

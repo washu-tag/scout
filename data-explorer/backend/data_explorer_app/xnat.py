@@ -1,5 +1,6 @@
-"""Read-only XNAT access as the signed-in user. Every request carries that user's own access
-token (audience xnat) and nothing else, so XNAT's project permissions decide what comes back."""
+"""XNAT access as the signed-in user. Every request carries that user's own token for XNAT
+(audience xnat) and nothing else, so XNAT's permissions decide what comes back and what may
+change."""
 
 import json
 import re
@@ -13,9 +14,9 @@ from fastapi.responses import Response, StreamingResponse
 from . import spool
 from .settings import Settings
 
-_SEG = r"[A-Za-z0-9_.\-]{1,128}"
+_SEG = r"[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}"
 # Scan IDs and resource labels are free text in XNAT, so they may hold spaces and commas too.
-_LABEL = r"[A-Za-z0-9_.,\- ]{1,128}"
+_LABEL = r"[A-Za-z0-9_\-][A-Za-z0-9_.,\- ]{0,127}"
 ALLOWED_PATHS = [
     re.compile(p)
     for p in (
@@ -85,7 +86,9 @@ def _refused(status: int, body: bytes) -> HTTPException:
 
 
 def check_request(path: str, params: dict[str, str]) -> dict[str, str]:
-    if not any(p.match(path) for p in ALLOWED_PATHS):
+    if any(s in (".", "..") for s in path.split("/")) or not any(
+        p.match(path) for p in ALLOWED_PATHS
+    ):
         raise HTTPException(404, "This XNAT path is not available here.")
     clean = {}
     for key, value in params.items():
@@ -293,11 +296,7 @@ async def get(
     if image:
         if content_type not in IMAGE_TYPES:
             raise HTTPException(502, "XNAT did not return an image.")
-        return Response(
-            body,
-            media_type=content_type,
-            headers={"Cache-Control": "private, max-age=3600"},
-        )
+        return Response(body, media_type=content_type)
     if content_type != "application/json":
         raise HTTPException(502, "XNAT did not return JSON.")
     return Response(body, media_type="application/json")
@@ -383,7 +382,9 @@ async def _stream(
     async def stream():
         try:
             async for chunk in spool.relay(
-                upstream.aiter_bytes(), settings.download_buffer_bytes
+                upstream.aiter_bytes(),
+                settings.download_buffer_bytes,
+                budget=spool.shared(settings.download_spool_bytes),
             ):
                 yield chunk
         finally:

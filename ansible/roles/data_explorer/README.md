@@ -12,7 +12,8 @@ In the `data-explorer` namespace:
   download log, and the Secret `data-explorer-database` with its URL.
 - The chart's release `data-explorer`: the app at `data-explorer.<server_hostname>`, its Keycloak
   client as a realm fragment that the fragment reconciler applies (ADR 0037), its launchpad chip
-  and a deep-link ingress.
+  and a deep-link ingress. The ingress goes through oauth2-proxy like Scout's other services, so
+  only approved Scout users reach the app, and a NetworkPolicy admits only Traefik.
 
 ## Required
 
