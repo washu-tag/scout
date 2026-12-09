@@ -88,3 +88,8 @@
           (helm_chart_state | default('present')) == 'absent'
           and 'not found' in (helm_chart_result.stderr | default(''))
         )
+      # Only a chart download that failed is tried again: another failed install
+      # can take the whole wait_timeout on every attempt.
+      until: not (helm_chart_result.failed and 'failed to fetch' in (helm_chart_result.stderr | default('')))
+      retries: 3
+      delay: '{{ _helm_chart_fetch_retry_delay | default(15) }}'

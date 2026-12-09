@@ -72,7 +72,14 @@ runs:
         elif [ "$ARTIFACT_REQUIRED" = false ]; then
           echo "Image was not rebuilt, pulling existing image from registry..."
           echo "Pulling ${REGISTRY_IMAGE}..."
-          sudo k3s ctr -n k8s.io images pull "${REGISTRY_IMAGE}"
+          for attempt in 1 2 3 4; do
+            sudo k3s ctr -n k8s.io images pull "${REGISTRY_IMAGE}" && break
+            if [ "$attempt" = 4 ]; then
+              echo "::error::Pulling ${REGISTRY_IMAGE} failed 4 times"
+              exit 1
+            fi
+            sleep 15
+          done
           echo "Successfully pulled ${REGISTRY_IMAGE}"
 
           # Alias to raw tag for in-cluster use
