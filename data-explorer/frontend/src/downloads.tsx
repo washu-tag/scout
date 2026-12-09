@@ -73,10 +73,12 @@ const safe = (s: string | null | undefined) => {
     .replace(/[. ]+$/, '');
   return !v || v === '.' || v === '..' ? '_' : v;
 };
-export const jobName = (job: DownloadRecord, sessions: Session[]) =>
-  job.sessions.length === 1 && sessions.length === 1
+// A download made again gets its attempt number, so it writes a folder of its own.
+export const jobName = (job: DownloadRecord, sessions: Session[], attempt = 1) =>
+  (job.sessions.length === 1 && sessions.length === 1
     ? safe(sessions[0].label)
-    : `data-explorer-${job.sessions.length}-sessions-${String(job.created).slice(0, 10)}`;
+    : `data-explorer-${job.sessions.length}-sessions-${String(job.created).slice(0, 10)}`) +
+  (attempt > 1 ? `-${attempt}` : '');
 async function pool<T>(
   items: T[],
   n: number,
@@ -1147,7 +1149,10 @@ function Finished({ ctx, job, name }: { ctx: Ctx; job: DownloadRecord; name: str
 
 export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
   const framed = ctx.api.mode === 'live' && window.parent !== window;
-  const job = useLoad(() => ctx.api.getDownload(id), [id]);
+  const job = useLoad(async () => {
+    const d = await ctx.api.getDownload(id);
+    return { ...d, attempt: attempts(await ctx.api.listDownloads()).get(id)?.[0] };
+  }, [id]);
   const finished = job.data?.status === 'done';
   const [ended, setEnded] = useState(false);
   const mine = useDownloadLock(id, !framed && !!job.data && !finished && !ended);
@@ -1219,7 +1224,7 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
         </div>
       </div>
     );
-  const name = job.data ? jobName(job.data, sessions) : '';
+  const name = job.data ? jobName(job.data, sessions, job.data.attempt) : '';
   const missing = job.data ? job.data.sessions.length - sessions.length : 0;
   return (
     <div className="wrap dm">
