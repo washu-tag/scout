@@ -930,7 +930,12 @@ function MoveLocal({ ctx }: { ctx: Ctx }) {
 }
 
 export const WORKLIST_HOW =
-  'Make one with Add to worklist on a session, on sessions you have selected, or on Find results.';
+  'Select sessions in a project or in Find results, then choose Add to worklist.';
+
+/** Every session is done or skipped. Processing runs live in XNAT, so a processing list never is. */
+const complete = (w: WorklistSummary) =>
+  w.kind !== 'process' && w.counts.total > 0 && w.counts.todo === 0;
+const CompletePill = () => <Pill tone="emerald">Complete</Pill>;
 
 /** The header's menu of every worklist, the ones past the home page's first nine too. */
 export function WorklistsButton({ ctx }: { ctx: Ctx }) {
@@ -944,6 +949,7 @@ export function WorklistsButton({ ctx }: { ctx: Ctx }) {
       items={lists.map((w) => ({
         label: `${w.name} · ${fmt.plural(w.counts.total, 'session')}`,
         icon: (KINDS[w.kind] || KINDS.review).icon,
+        badge: complete(w) && <CompletePill />,
         onSelect: () => ctx.nav({ view: 'worklist', worklist: w.id }),
       }))}
     >
@@ -972,6 +978,7 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
       </section>
     );
   const mine = lists.reduce((n, w) => n + w.counts.mine, 0);
+  const shown = [...lists].sort((a, b) => +complete(a) - +complete(b)).slice(0, 9);
   return (
     <section className="sec">
       <div className="sec-h">
@@ -988,7 +995,7 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
       </div>
       {move}
       <div className="grid3">
-        {lists.slice(0, 9).map((w) => {
+        {shown.map((w) => {
           const k = KINDS[w.kind] || KINDS.review;
           const c = w.counts;
           const fin = c.done + c.skipped;
@@ -1029,6 +1036,7 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
                         {' yours'}
                       </Pill>
                     )}
+                    {complete(w) && <CompletePill />}
                   </span>
                 )}
                 <p>
@@ -1405,6 +1413,7 @@ function Overview({ ctx, wl, runs }: { ctx: Ctx; wl: OpenWorklist; runs: Runs })
     .filter(Boolean)
     .join(' ');
   const canWork = n.mine + n.open > 0;
+  const filters = describeFilter(fullFilter(w.filter), ctx);
 
   return (
     <div className="wrap" style={{ gap: '24px' }}>
@@ -1452,13 +1461,15 @@ function Overview({ ctx, wl, runs }: { ctx: Ctx; wl: OpenWorklist; runs: Runs })
               Export QC
             </button>
           )}
-          <button
-            className="btn"
-            onClick={() => ctx.nav({ view: 'find', filter: fullFilter(w.filter), ask: w.ask })}
-          >
-            <Icon name="search" />
-            Search again
-          </button>
+          {(w.ask || filters.length > 0) && (
+            <button
+              className="btn"
+              onClick={() => ctx.nav({ view: 'find', filter: fullFilter(w.filter), ask: w.ask })}
+            >
+              <Icon name="search" />
+              Find matching sessions
+            </button>
+          )}
           {owner && (
             <button className="btn" onClick={remove}>
               Delete
@@ -1578,10 +1589,10 @@ function Overview({ ctx, wl, runs }: { ctx: Ctx; wl: OpenWorklist; runs: Runs })
           </span>
         </div>
       )}
-      {describeFilter(fullFilter(w.filter), ctx).length > 0 && (
+      {filters.length > 0 && (
         <p className="muted" style={{ margin: '-12px 0 0', fontSize: '13px' }}>
           {'Filters: '}
-          {describeFilter(fullFilter(w.filter), ctx).join(' · ')}
+          {filters.join(' · ')}
         </p>
       )}
       {w.hidden > 0 && (
@@ -2385,9 +2396,11 @@ function ProcessPanel({
               {fmt.rel(when(run.at))}
             </span>
           )}
-          <button className="btn sm" onClick={runs.reload}>
-            Refresh
-          </button>
+          {RUN(runStatus)[2] !== 'final' && (
+            <button className="btn sm" onClick={runs.reload}>
+              Check now
+            </button>
+          )}
           {w.command && ctx.me.canLaunch && (!run || RUN(run.status)[0] === 'Failed') && (
             <button className="btn sm primary" disabled={busy} onClick={launch}>
               {run ? 'Run again' : 'Run on this session'}

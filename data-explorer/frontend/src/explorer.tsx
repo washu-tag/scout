@@ -1507,6 +1507,11 @@ export function SessionDetail({
           <h2>{session.label}</h2>
           <div className="d-meta">
             <Mod m={session.modality} />
+            {!inProject && (
+              <button className="link" onClick={() => ctx.nav({ project: session.project })}>
+                {ctx.index?.projects.find((p) => p.id === session.project)?.name ?? session.project}
+              </button>
+            )}
             {inProject ? (
               <button
                 className="link d-subject"

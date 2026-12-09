@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import App from './App';
 import { sampleApi } from './sample';
+import type { Api, Me } from './types';
 
 beforeEach(() => {
   localStorage.clear();
@@ -13,6 +14,14 @@ async function open() {
   const me = await api.me();
   render(<App api={api} me={me} />);
   return api;
+}
+
+async function openInWorklist(api: Api, me: Me, worklist: string, session: string) {
+  render(<App api={api} me={me} />);
+  const card = await screen.findByText(worklist, {}, { timeout: 3000 });
+  await act(async () => fireEvent.click(card));
+  const row = await screen.findByText(session, {}, { timeout: 3000 });
+  await act(async () => fireEvent.click(row));
 }
 
 describe('the sample site', () => {
@@ -120,9 +129,9 @@ describe('the sample site', () => {
     await open();
     await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
     expect(screen.getByRole('heading', { name: 'Worklists' })).toBeInTheDocument();
-    expect(screen.getByText(/^Make one with Add to worklist/)).toBeInTheDocument();
+    expect(screen.getByText(/^Select sessions in a project/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Worklists' }));
-    expect(await screen.findByText(/^No worklists yet\. Make one/)).toBeInTheDocument();
+    expect(await screen.findByText(/^No worklists yet\. Select sessions/)).toBeInTheDocument();
     expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
   });
 
@@ -147,6 +156,102 @@ describe('the sample site', () => {
       .map((n) => String(n).padStart(2, '0'))
       .join('');
     expect(await screen.findByLabelText('Name')).toHaveValue(`${me.username}_${day}`);
+  });
+
+  it('marks finished worklists complete and puts them after the others', async () => {
+    localStorage.setItem('scout-data-explorer-sample-seeded', '1');
+    const api = sampleApi();
+    const me = await api.me();
+    const { sessions } = await api.index();
+    const items = sessions.slice(0, 2).map((s) => ({ session: s.id }));
+    await api.createList({ name: 'Open review', items });
+    await api.createList({
+      name: 'Finished review',
+      items: [
+        { ...items[0], state: 'done' },
+        { ...items[1], state: 'skipped' },
+      ],
+    });
+    await api.createList({
+      name: 'Finished runs',
+      kind: 'process',
+      items: items.map((i) => ({ ...i, state: 'done' })),
+    });
+    render(<App api={api} me={me} />);
+    const section = (await screen.findByText('Finished review', {}, { timeout: 3000 })).closest(
+      'section',
+    )!;
+    const cards = within(section).getAllByRole('button');
+    expect(cards.map((c) => c.querySelector('.card-title')!.textContent)).toEqual([
+      'Finished runs',
+      'Open review',
+      'Finished review',
+    ]);
+    expect(within(cards[2]).getByText('Complete')).toBeInTheDocument();
+    expect(within(cards[0]).queryByText('Complete')).not.toBeInTheDocument();
+    expect(within(cards[1]).queryByText('Complete')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Worklists' }));
+    const done = await screen.findByRole('menuitem', { name: /^Finished review/ });
+    expect(within(done).getByText('Complete')).toBeInTheDocument();
+    const open = screen.getByRole('menuitem', { name: /^Open review/ });
+    expect(within(open).queryByText('Complete')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['from Find', { ask: 'CT exams', filter: { modalities: ['CT'] } }, true],
+    ['from a selection', {}, false],
+  ])('offers to find matching sessions only on a worklist made %s', async (_, from, shown) => {
+    const api = sampleApi();
+    const me = await api.me();
+    const { sessions } = await api.index();
+    await api.createList({
+      name: 'Solo review',
+      items: sessions.slice(0, 2).map((s) => ({ session: s.id })),
+      ...from,
+    });
+    render(<App api={api} me={me} />);
+    const card = await screen.findByText('Solo review', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(card));
+    await screen.findByRole('heading', { name: 'Solo review' });
+    expect(screen.queryByRole('button', { name: 'Find matching sessions' }) !== null).toBe(shown);
+  });
+
+  it.each([
+    ['Complete', false],
+    ['Killed', false],
+    ['Running', true],
+  ])('offers to check a run in XNAT only until it ends (%s)', async (status, shown) => {
+    const api = sampleApi();
+    const me = await api.me();
+    const { sessions } = await api.index();
+    const s = sessions[0];
+    await api.createList({
+      name: 'Debug runs',
+      kind: 'process',
+      command: { wrapperId: 7, label: 'Debug', root: 'session' },
+      items: [{ session: s.id }],
+    });
+    api.runs = async () => [{ id: 1, session: s.id, wrapperId: 7, at: Date.now(), status }];
+    await openInWorklist(api, me, 'Debug runs', s.label);
+    const card = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
+    await within(card).findByText(/^(Finished|The run ended|Running in XNAT)/);
+    expect(within(card).queryByRole('button', { name: 'Check now' }) !== null).toBe(shown);
+  });
+
+  it('links a session in a worklist to its project', async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    const { projects, sessions } = await api.index();
+    const s = sessions[0];
+    const name = projects.find((p) => p.id === s.project)!.name;
+    await api.createList({ name: 'Solo review', items: [{ session: s.id }] });
+    await openInWorklist(api, me, 'Solo review', s.label);
+    const link = await screen.findByRole('button', { name }, { timeout: 3000 });
+    await act(async () => fireEvent.click(link));
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(crumbs).getByText(name)).toBeInTheDocument();
+    expect(within(crumbs).queryByText('Solo review')).not.toBeInTheDocument();
   });
 
   it('keeps a way back to every session after unassigning your last one', async () => {

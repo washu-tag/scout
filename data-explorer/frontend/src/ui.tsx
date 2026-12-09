@@ -769,6 +769,7 @@ export function Switcher({
 export interface MenuAction {
   label: string;
   icon?: string;
+  badge?: ReactNode;
   onSelect: () => void;
 }
 
@@ -871,6 +872,7 @@ function ActionMenu({
         >
           {it.icon && <Icon name={it.icon} />}
           {it.label}
+          {it.badge && <span style={{ marginLeft: 'auto' }}>{it.badge}</span>}
         </button>
       ))}
     </div>,
