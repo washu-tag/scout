@@ -833,6 +833,16 @@ class Store:
                     )
                 ).fetchone()
                 start = row["position"] if row else -1
+            open_items = await (
+                await conn.execute(
+                    "SELECT session_id FROM items WHERE worklist_id = %s AND state = 'todo'"
+                    " AND (assignee IS NULL OR assignee = %s)",
+                    (wid, username),
+                )
+            ).fetchall()
+            seen = [i["session_id"] for i in open_items if i["session_id"] in visible]
+            if not seen:
+                return None
             row = await (
                 await conn.execute(
                     """WITH pick AS (
@@ -845,7 +855,7 @@ class Store:
                        assigned_at = coalesce(i.assigned_at, now())
                    FROM pick WHERE i.worklist_id = %s AND i.session_id = pick.session_id
                    RETURNING i.session_id""",
-                    (wid, list(visible), username, start, username, wid),
+                    (wid, seen, username, start, username, wid),
                 )
             ).fetchone()
         return row["session_id"] if row else None
