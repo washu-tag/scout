@@ -1,0 +1,133 @@
+---
+# Squid's allowlist matches names only (dstdomain -n) and serves only the cluster
+# nodes, whose addresses the role finds with ip route get. The staging host and a
+# cluster node are this machine; Squid itself isn't installed.
+- name: Stand in for the staging host and a cluster node
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Add a local staging host, reached by the name localhost
+      ansible.builtin.add_host:
+        name: squid-test-staging
+        groups: staging
+        ansible_connection: local
+        ansible_python_interpreter: '{{ ansible_playbook_python }}'
+        external_url: localhost
+
+    - name: Add a local cluster node
+      ansible.builtin.add_host:
+        name: squid-test-node
+        groups: k3s_cluster
+        ansible_connection: local
+        ansible_python_interpreter: '{{ ansible_playbook_python }}'
+
+- name: Verify Squid's config and the addresses it serves
+  hosts: squid-test-staging
+  gather_facts: false
+  tasks:
+    - name: Render squid.conf
+      ansible.builtin.set_fact:
+        squid_conf: '{{ lookup("template", "../../../roles/squid/templates/squid.conf.j2") }}'
+      vars:
+        ansible_managed: test
+        squid_port: 3128
+        _squid_allowed_domains: [example.org, example.net]
+        _squid_client_addresses: [10.0.0.1, 10.0.0.2/32]
+
+    - name: Require name-only matching and the client check on the only allow rule
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - "'acl allowed_domains dstdomain -n example.org example.net' in squid_conf.splitlines()"
+          - "'acl scout_clients src 10.0.0.1 10.0.0.2/32' in squid_conf.splitlines()"
+          - "squid_conf | regex_findall('(?m)^http_access allow.*$') == ['http_access allow CONNECT allowed_domains scout_clients']"
+          - "squid_conf.splitlines() | select('match', '^http_access ') | list | last == 'http_access deny all'"
+
+    - name: Read this machine's source address towards localhost
+      ansible.builtin.command: ip -o route get 127.0.0.1
+      register: route
+      changed_when: false
+
+    - name: Find the cluster node's address
+      ansible.builtin.include_role:
+        name: squid
+        tasks_from: client_addresses
+
+    - name: Require the node's route source address
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _squid_client_addresses == (route.stdout | regex_findall(' src ([0-9a-fA-F:.]+)'))
+
+    - name: Use squid_client_cidrs when set
+      ansible.builtin.include_role:
+        name: squid
+        tasks_from: client_addresses
+      vars:
+        squid_client_cidrs: [10.27.107.11/32, 10.27.107.12/32]
+
+    - name: Require the configured addresses
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _squid_client_addresses == ['10.27.107.11/32', '10.27.107.12/32']
+
+    - name: Reject a hostname in squid_client_cidrs
+      block:
+        - name: Configure a hostname
+          ansible.builtin.include_role:
+            name: squid
+            tasks_from: client_addresses
+          vars:
+            squid_client_cidrs: [node1.example.edu]
+
+        - name: Fail if the hostname was accepted
+          ansible.builtin.fail:
+            msg: squid_client_cidrs accepted a hostname
+      rescue:
+        - name: Require the hostname message
+          ansible.builtin.assert:
+            quiet: true
+            that:
+              - "'not hostnames' in ansible_failed_result.msg"
+
+- name: Add a cluster node that can't be reached
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Add a node whose SSH port refuses connections
+      ansible.builtin.add_host:
+        name: squid-test-unreachable
+        groups: k3s_cluster
+        ansible_connection: ssh
+        ansible_host: 127.0.0.1
+        ansible_port: 1
+        ansible_ssh_common_args: -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=no
+
+- name: Verify an unreachable node stops the deploy
+  hosts: squid-test-staging
+  gather_facts: false
+  tasks:
+    - name: Find the addresses with one node unreachable
+      block:
+        - name: Forget the earlier nodes' addresses
+          ansible.builtin.set_fact:
+            _squid_node_addresses: {}
+
+        - name: Find the cluster nodes' addresses
+          ansible.builtin.include_role:
+            name: squid
+            tasks_from: client_addresses
+
+        - name: Fail if the unreachable node was accepted
+          ansible.builtin.fail:
+            msg: an unreachable cluster node was accepted
+      rescue:
+        - name: Require the message to name the unreachable node
+          ansible.builtin.assert:
+            quiet: true
+            that:
+              - "'squid-test-unreachable' in ansible_failed_result.msg"
+              - "'squid-test-node' not in ansible_failed_result.msg"

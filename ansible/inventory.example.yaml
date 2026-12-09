@@ -117,6 +117,11 @@ staging:
     # harbor_dockerhub_proxy_username: <account>
     # harbor_dockerhub_proxy_password: $(echo $DOCKERHUB_TOKEN | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
 
+    # Squid serves only the production cluster nodes, found from each node's route to the
+    # staging node. Set this to override them, e.g. behind NAT:
+    # squid_client_cidrs:
+    #   - 10.27.107.11/32
+
     # Traefik
     tls_cert_path: ''
     tls_key_path: ''

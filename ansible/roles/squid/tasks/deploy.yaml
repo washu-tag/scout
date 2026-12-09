@@ -33,6 +33,10 @@
   ansible.builtin.debug:
     msg: 'No IdP domains configured and no extra domains specified — skipping Squid deployment'
 
+- name: Find the addresses Squid serves
+  when: _squid_allowed_domains | length > 0
+  ansible.builtin.include_tasks: client_addresses.yaml
+
 - name: Install and configure Squid
   when: _squid_allowed_domains | length > 0
   block:

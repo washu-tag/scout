@@ -1,2 +1,4 @@
 ---
-dependencies: []
+# scout_common holds the IdP and ACME domain lists this role allowlists.
+dependencies:
+  - role: scout_common
