@@ -367,6 +367,38 @@ describe('download options', () => {
     expect(downloads().length > 0).toBe(show);
   });
 
+  it('keep a folder download going while the user moves around the app', async () => {
+    const api = sampleApi();
+    const me = { ...(await api.me()), showDownloads: true };
+    const { sessions } = await api.index();
+    const ids = sessions.slice(0, 2).map((s) => s.id);
+    const scans = await api.scans(ids[0]);
+    await api.createDownload({
+      sessions: ids,
+      scanTypes: [...new Set(scans.map((s) => s.type || s.desc))],
+      formats: ['DICOM'],
+      layout: 'session',
+      simplified: true,
+      mode: 'folder',
+    });
+    render(<App api={api} me={me} />);
+    const toList = () => fireEvent.click(screen.getByRole('button', { name: /^Downloads/ }));
+
+    await act(async () => toList());
+    const start = await screen.findByRole('button', { name: 'Start' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(start));
+    const go = await screen.findByRole('button', { name: 'Start download' }, { timeout: 5000 });
+    await act(async () => fireEvent.click(go));
+    await act(async () => toList());
+    const show = await screen.findByRole('button', { name: 'Show' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(show));
+
+    expect(
+      await screen.findByRole('heading', { name: /^All .* files? saved$/ }, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start download' })).not.toBeInTheDocument();
+  });
+
   it.each([true, false])(
     'open from the address only when the site shows them (%s)',
     async (show) => {

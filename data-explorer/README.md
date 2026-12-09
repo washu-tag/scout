@@ -44,12 +44,15 @@ and namespace use the `data-explorer` id too.
   the user's token, off unless `processing.launch=true`.
 - Downloads: up to about 2 GB, one zip that XNAT builds from a download catalog
   (`/xapi/archive/downloadwithsize`, then `/xapi/archive/download/{id}/zip`). Larger ones open a
-  download tab (`/downloads/<id>`, outside the launchpad's frame): in Chrome or Edge it writes
-  each file to a folder the user picks, with progress, retries, and a resume that skips files
-  already saved; other browsers get zips of about 2 GB each. Each download started from the
-  download dialog is logged in the `downloads` table with the user and the sessions, and the
-  browser reports how far it got; the Downloads page lists them, and a running download tab
-  reports its progress to the app's other pages in the browser (BroadcastChannel). Links to a
+  download tab (`/downloads/<id>`, outside the launchpad's frame, since browsers refuse a folder
+  picker to a cross-origin frame): in Chrome or Edge it writes each file to a folder the user
+  picks, with progress, retries, and a resume that asks to write to the same folder again (its
+  handle is kept in the browser's IndexedDB) and skips files already saved; other browsers get
+  zips of about 2 GB each. Each download started from the download dialog is logged in the
+  `downloads` table with the user and the sessions, and the browser reports how far it got; the
+  Downloads page lists them, and a running download tab reports its progress to the app's other
+  pages in the browser (BroadcastChannel) and holds a Web Lock while open, so they know it is
+  alive even when the browser slows a hidden tab's timers. Links to a
   single scan's files aren't logged, so the table is the user's download history, not an audit
   trail. The download dialog checks every selected session up to 300, and above
   that asks XNAT for the exact size. `downloads.show=false` hides every download option from the

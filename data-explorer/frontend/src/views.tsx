@@ -1340,10 +1340,12 @@ function useSessionFiles(ctx: Ctx, sessions: Session[]) {
     error: done && !rows.length ? new Error('XNAT did not list any of these sessions.') : null,
   };
 }
+const OUTSIDE =
+  "It runs in a new tab: browsers don't let a page inside Scout's frame choose a folder.";
 type Phase =
   | { step: 'choose' }
   | { step: 'preparing' }
-  | { step: 'tab'; url: string; id: string }
+  | { step: 'tab'; url: string; id: string; folder: boolean }
   | { step: 'started'; size: number; sample: boolean }
   | { step: 'error'; message: string };
 
@@ -1449,6 +1451,7 @@ export function DownloadModal({
   const ready = chosen.size > 0 && chosenFmts.size > 0;
   const large = estimate > ZIP_LIMIT;
   const folder = canPickFolder();
+  const live = ctx.api.mode === 'live';
   const plan = (): DownloadPlan => ({
     sessions: sessions.map((s) => s.id),
     scanTypes: [...chosen],
@@ -1479,7 +1482,7 @@ export function DownloadModal({
     }
     const url = `/downloads/${encodeURIComponent(id)}`;
     window.open(url, '_blank', 'noopener');
-    setPhase({ step: 'tab', url, id });
+    setPhase({ step: 'tab', url, id, folder: mode === 'folder' });
     saving.catch((e) => setPhase({ step: 'error', message: why(e) }));
   };
   const start = async () => {
@@ -1521,8 +1524,8 @@ export function DownloadModal({
       ) : phase.step === 'tab' ? (
         (() => {
           // The download tab reports here as it goes, so this dialog follows it.
-          const m = feed.get(phase.id);
-          const on = isLive(m);
+          const m = feed.messages.get(phase.id);
+          const on = isLive(feed, phase.id);
           const pct =
             m && m.bytesTotal
               ? Math.min(100, Math.floor((100 * (m.bytesDone || 0)) / m.bytesTotal))
@@ -1574,6 +1577,7 @@ export function DownloadModal({
               )}
               <p className="muted num">{line}</p>
               <p className="muted dl-note">
+                {phase.folder ? `${OUTSIDE} ` : ''}
                 You can close this and keep using Data Explorer; Downloads in the top bar shows how
                 it's going.
                 {on ? (
@@ -1657,7 +1661,7 @@ export function DownloadModal({
             {fmt.bytes(estimate)}
             {'. '}
             {folder
-              ? 'Saves file by file to a folder you choose, with progress, and picks up where it stopped.'
+              ? `Saves file by file to a folder you choose, with progress, and picks up where it stopped.${live ? ' ' + OUTSIDE : ''}`
               : `Splits into zips of about 2 GB.`}
           </>
         ) : (
@@ -1679,6 +1683,7 @@ export function DownloadModal({
             <button
               className="btn primary"
               disabled={off}
+              title={folder && live ? OUTSIDE : undefined}
               onClick={() => openTab(folder ? 'folder' : 'parts')}
             >
               <Icon name={folder ? 'folder' : 'download'} />
@@ -1688,7 +1693,12 @@ export function DownloadModal({
         ) : (
           <>
             {folder && (
-              <button className="btn" disabled={off} onClick={() => openTab('folder')}>
+              <button
+                className="btn"
+                disabled={off}
+                title={live ? OUTSIDE : undefined}
+                onClick={() => openTab('folder')}
+              >
                 <Icon name="folder" />
                 To a folder
               </button>

@@ -69,6 +69,10 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const timer = useRef(0);
   const worklists = useWorklists(api);
+  // A download page stays mounted once opened, so moving around the app never stops its transfer.
+  const [kept, setKept] = useState<string[]>([]);
+  if (route.view === 'download' && route.download && !kept.includes(route.download))
+    setKept([...kept, route.download]);
 
   useEffect(() => {
     api.projects().then((ps) => setProjects(foldInactive(ps, []).projects), setError);
@@ -402,12 +406,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
         <DownloadsPage ctx={ctx} />
       </div>
     );
-  else if (route.view === 'download')
-    body = (
-      <div className="page">
-        <DownloadManager key={route.download} ctx={ctx} id={route.download!} />
-      </div>
-    );
+  else if (route.view === 'download') body = null;
   else if (route.view === 'worklist') body = <WorklistPage ctx={ctx} />;
   else
     body = (
@@ -503,6 +502,19 @@ export default function App({ api, me }: { api: Api; me: Me }) {
           )}
         </div>
         {body}
+        {!error &&
+          index?.sessions &&
+          kept.map((id) => (
+            <div
+              key={id}
+              className="page"
+              style={
+                route.view === 'download' && route.download === id ? undefined : { display: 'none' }
+              }
+            >
+              <DownloadManager ctx={ctx} id={id} />
+            </div>
+          ))}
       </div>
       {crumb && open?.items && (
         <Switcher
