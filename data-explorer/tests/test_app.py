@@ -180,13 +180,13 @@ def test_cache_serves_fresh_then_stale_while_rebuilding():
 
     async def build():
         calls.append(1)
-        await asyncio.sleep(0)
         return {"rows": [len(calls)]}
 
     async def scenario():
-        cache = Cache(fresh=60, stale=600)
-        first = await cache.get(("u", "sessions"), build)
-        again = await cache.get(("u", "sessions"), build)
+        cache = Cache(fresh=60, stale=180)
+        first, again = await asyncio.gather(
+            cache.get(("u", "sessions"), build), cache.get(("u", "sessions"), build)
+        )
         cache._entries[("u", "sessions")].at -= 120
         stale = await cache.get(("u", "sessions"), build)
         await asyncio.sleep(0.01)
@@ -196,6 +196,30 @@ def test_cache_serves_fresh_then_stale_while_rebuilding():
     first, again, stale, fresh = asyncio.run(scenario())
     assert first == again == stale == {"rows": [1]}
     assert fresh == {"rows": [2]}
+    assert len(calls) == 2
+
+
+def test_cache_rebuilds_a_copy_past_its_stale_limit_before_answering():
+    import asyncio
+
+    from data_explorer_app.index import Cache
+
+    calls = []
+
+    async def build():
+        calls.append(1)
+        return {"rows": [len(calls)]}
+
+    async def scenario():
+        cache = Cache(fresh=60, stale=180)
+        first = await cache.get(("u", "sessions"), build)
+        cache._entries[("u", "sessions")].at -= 240
+        later = await cache.get(("u", "sessions"), build)
+        return first, later
+
+    first, later = asyncio.run(scenario())
+    assert first == {"rows": [1]}
+    assert later == {"rows": [2]}
     assert len(calls) == 2
 
 

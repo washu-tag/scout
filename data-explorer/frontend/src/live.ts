@@ -29,6 +29,9 @@ import type {
 const PROJECT_GROUPS = ['owner', 'member', 'collaborator'] as const;
 // Annotations made in XNAT's viewer.
 const ROI_COLLECTION = 'icr:roiCollectionData';
+/** How long, in ms, pages show the session index before the next page reads it again; the server
+    keeps its copy as long. */
+export const INDEX_TTL = 60_000;
 
 type Row = Record<string, string | undefined>;
 
@@ -118,6 +121,15 @@ export function liveApi(): Api {
       );
     return cache.get(key) as Promise<T>;
   };
+  let indexAt = 0;
+  const indexed = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+    if (Date.now() - indexAt >= INDEX_TTL) {
+      indexAt = Date.now();
+      for (const k of cache.keys())
+        if (k === 'projects' || k === 'index' || k.startsWith('subj:')) cache.delete(k);
+    }
+    return once(key, fn);
+  };
   const changed = <T>(pid: string, done: Promise<T>) =>
     done.then((v) => {
       cache.delete('people:' + pid);
@@ -128,6 +140,7 @@ export function liveApi(): Api {
   const waiting = <T>(done: Promise<T>) =>
     done.then((v) => {
       cache.delete('prearc');
+      indexAt = 0;
       return v;
     });
   const qs = (o: Record<string, string>) => new URLSearchParams(o).toString();
@@ -153,7 +166,7 @@ export function liveApi(): Api {
     mode: 'live',
     me: () => once('me', async () => (me = await getJson<Me>('/api/me'))),
     projects: () =>
-      once('projects', async () =>
+      indexed('projects', async () =>
         (await getJson<{ projects: Project[] }>('/api/projects')).projects.map((p) => ({
           ...p,
           subjects: null,
@@ -164,7 +177,7 @@ export function liveApi(): Api {
         })),
       ),
     index: () =>
-      once('index', async () => {
+      indexed('index', async () => {
         const [projects, idx] = await Promise.all([
           api.projects(),
           getJson<{ fields: (keyof Session)[]; rows: string[][] }>('/api/sessions'),
@@ -193,7 +206,7 @@ export function liveApi(): Api {
         return { projects: list, sessions };
       }),
     subjects: (pid) =>
-      once('subj:' + pid, async () => {
+      indexed('subj:' + pid, async () => {
         const [{ sessions }, subj] = await Promise.all([
           api.index(),
           pid === INACTIVE

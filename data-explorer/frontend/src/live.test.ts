@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { groupFiles, liveApi } from './live';
-import type { Scan, Session } from './types';
+import { INDEX_TTL, groupFiles, liveApi } from './live';
+import type { Prearchived, Scan, Session } from './types';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 function stub(routes: Record<string, unknown>) {
   const calls: string[] = [];
@@ -44,6 +47,37 @@ describe('live XNAT', () => {
       sessions: 2,
       lastAdded: '2021-01-01',
     });
+  });
+
+  it('reads the index and subject lists again once a minute old, or after an archive', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const rows = [['E1', 'S1_MR', 'P1', 'S1']];
+    const subjects = [{ ID: 'S1' }];
+    const calls = stub({
+      '/api/projects': { projects: [{ id: 'P1', name: 'One', role: 'owner' }] },
+      '/api/sessions': { fields: ['id', 'label', 'project', 'subjectId'], rows },
+      '/api/xnat/data/projects/P1/subjects': { ResultSet: { Result: subjects } },
+      '/api/incoming/P1/1/N/archive': { archived: 'N' },
+    });
+    const read = () => calls.filter((c) => c === '/api/sessions').length;
+    const api = liveApi();
+    await api.subjects('P1');
+    vi.setSystemTime(Date.now() + INDEX_TTL - 1);
+    await api.subjects('P1');
+    expect(read()).toBe(1);
+
+    rows.push(['E2', 'S2_MR', 'P1', 'S2']);
+    subjects.push({ ID: 'S2' });
+    vi.setSystemTime(Date.now() + 1);
+    expect((await api.subjects('P1')).find((s) => s.id === 'S2')?.sessions).toEqual(['E2']);
+    expect((await api.index()).sessions.map((s) => s.id)).toEqual(['E1', 'E2']);
+    expect(read()).toBe(2);
+
+    await api.archiveIncoming({ project: 'P1', timestamp: '1', name: 'N' } as Prearchived, {
+      merge: false,
+    });
+    await api.index();
+    expect(read()).toBe(3);
   });
 
   it("reads a scan's DICOM header, with sequence items under their sequence", async () => {
