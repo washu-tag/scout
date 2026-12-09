@@ -430,6 +430,48 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       </div>
     );
 
+  // Outside the launchpad's frame a download page is the whole tab, with nothing else to reach.
+  if (live && window.parent === window && route.view === 'download' && route.download)
+    return (
+      <div className="shell">
+        <div className="app">
+          <div className="topbar">
+            <span className="dm-brand">
+              <span className="tile t-cyan">
+                <Icon name="imaging" />
+              </span>
+              Data Explorer
+            </span>
+            {me.launchpadUrl && (
+              <a
+                className="btn"
+                href={`${me.launchpadUrl}/open/${location.host}/downloads`}
+                target="_blank"
+                rel="noopener"
+              >
+                <Icon name="external" />
+                <span className="tl">All downloads</span>
+              </a>
+            )}
+          </div>
+          {error ? (
+            <div className="page">
+              <div className="wrap dm">
+                <Failed error={error} />
+              </div>
+            </div>
+          ) : index?.sessions ? (
+            <div className="page">
+              <DownloadManager ctx={ctx} id={route.download} />
+            </div>
+          ) : (
+            waiting
+          )}
+        </div>
+        <Toast text={toast} />
+      </div>
+    );
+
   const open = crumb && crumbs.find((x) => x.key === crumb.key);
   return (
     <div className="shell">

@@ -399,6 +399,109 @@ describe('download options', () => {
     expect(screen.queryByRole('button', { name: 'Start download' })).not.toBeInTheDocument();
   });
 
+  describe('a finished folder download', () => {
+    const LOCK = 'data-explorer-download:';
+    let held: Set<string>;
+    beforeEach(() => {
+      held = new Set();
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true,
+        value: {
+          query: async () => ({ held: [...held].map((name) => ({ name })), pending: [] }),
+          request: async (name: string, opts: unknown, cb?: (l: unknown) => unknown) => {
+            const fn = (cb || opts) as (l: unknown) => unknown;
+            if (held.has(name)) return fn(null);
+            held.add(name);
+            try {
+              return await fn({ name });
+            } finally {
+              held.delete(name);
+            }
+          },
+        },
+      });
+    });
+    afterEach(() => {
+      delete (navigator as { locks?: unknown }).locks;
+      delete (window as { showDirectoryPicker?: unknown }).showDirectoryPicker;
+      history.replaceState(null, '', '/');
+    });
+    const finished = async (api: Api) => {
+      const { sessions } = await api.index();
+      const ids = sessions.slice(0, 2).map((s) => s.id);
+      const scans = await api.scans(ids[0]);
+      const { id } = await api.createDownload({
+        sessions: ids,
+        scanTypes: [...new Set(scans.map((s) => s.type || s.desc))],
+        formats: ['DICOM'],
+        layout: 'session',
+        simplified: true,
+        mode: 'folder',
+      });
+      await api.updateDownload(id, {
+        status: 'done',
+        filesTotal: 12,
+        filesDone: 12,
+        bytesTotal: 6_000_000,
+        bytesDone: 6_000_000,
+      });
+      return id;
+    };
+
+    it('reads as finished, not as open in another tab, while its tab stays open', async () => {
+      const api = sampleApi();
+      const id = await finished(api);
+      held.add(LOCK + id);
+      render(<App api={api} me={{ ...(await api.me()), showDownloads: true }} />);
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: /^Downloads/ })));
+      expect(await screen.findByRole('button', { name: 'Open' }, { timeout: 3000 })).toBeVisible();
+      expect(screen.getByText('Finished')).toBeInTheDocument();
+      expect(screen.queryByText(/in another tab/)).not.toBeInTheDocument();
+    });
+
+    it('opens as a summary of what was saved, without asking for a folder', async () => {
+      const api = { ...sampleApi(), mode: 'live' as const };
+      const id = await finished(api);
+      (window as { showDirectoryPicker?: unknown }).showDirectoryPicker = () => {
+        throw new Error('The page asked for a folder.');
+      };
+      history.pushState(null, '', `/downloads/${id}`);
+      render(<App api={api} me={{ ...(await api.me()), showDownloads: true }} />);
+
+      expect(
+        await screen.findByRole('heading', { name: 'All 12 files saved' }, { timeout: 3000 }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Download again' })).toBeInTheDocument();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(screen.queryByRole('button', { name: /folder|Start|Resume/ })).toBeNull();
+      expect(await api.getDownload(id)).toMatchObject({ status: 'done', filesDone: 12 });
+    });
+
+    it("lets go of the tab's lock once it finishes", async () => {
+      const api = sampleApi();
+      const { sessions } = await api.index();
+      const ids = sessions.slice(0, 2).map((s) => s.id);
+      const scans = await api.scans(ids[0]);
+      const { id } = await api.createDownload({
+        sessions: ids,
+        scanTypes: [...new Set(scans.map((s) => s.type || s.desc))],
+        formats: ['DICOM'],
+        layout: 'session',
+        simplified: true,
+        mode: 'folder',
+      });
+      render(<App api={api} me={{ ...(await api.me()), showDownloads: true }} />);
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: /^Downloads/ })));
+      const start = await screen.findByRole('button', { name: 'Start' }, { timeout: 3000 });
+      await act(async () => fireEvent.click(start));
+      const go = await screen.findByRole('button', { name: 'Start download' }, { timeout: 5000 });
+      expect(held.has(LOCK + id)).toBe(true);
+      await act(async () => fireEvent.click(go));
+      await screen.findByRole('heading', { name: /^All .* files? saved$/ }, { timeout: 5000 });
+      await waitFor(() => expect(held.has(LOCK + id)).toBe(false));
+    });
+  });
+
   it.each([true, false])(
     'open from the address only when the site shows them (%s)',
     async (show) => {
@@ -407,17 +510,77 @@ describe('download options', () => {
         const api = { ...sampleApi(), mode: 'live' as const };
         const me = { ...(await api.me()), showDownloads: show };
         render(<App api={api} me={me} />);
-        const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
-        expect(within(crumbs).queryByText('Download') !== null).toBe(show);
-        if (!show)
-          expect(
-            await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 }),
-          ).toBeInTheDocument();
+        expect(
+          await screen.findByText(
+            show ? /This download does not exist/ : 'Pulmonary Nodule Cohort',
+            {},
+            { timeout: 3000 },
+          ),
+        ).toBeInTheDocument();
       } finally {
         history.replaceState(null, '', '/');
       }
     },
   );
+
+  describe('the download tab', () => {
+    const id = '650ceba8-4545-4713-a8a8-ae607ded38a0';
+    afterEach(() => {
+      Object.defineProperty(window, 'parent', { configurable: true, value: window });
+      history.replaceState(null, '', '/');
+    });
+    const open = async (launchpadUrl: string) => {
+      const api = { ...sampleApi(), mode: 'live' as const };
+      const { sessions } = await api.index();
+      await api.createDownload({
+        sessions: [sessions[0].id],
+        scanTypes: ['T1'],
+        formats: ['DICOM'],
+        layout: 'session',
+        simplified: true,
+        mode: 'folder',
+        id,
+      });
+      history.pushState(null, '', `/downloads/${id}`);
+      render(<App api={api} me={{ ...(await api.me()), showDownloads: true, launchpadUrl }} />);
+    };
+
+    it('shows only its download, with the way back through the launchpad', async () => {
+      await open('https://scout.example.org');
+      expect(
+        await screen.findByRole('heading', { name: /^Download / }, { timeout: 3000 }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
+      for (const name of [/Search/, /Find sessions/, /^Downloads/, /Worklists/])
+        expect(screen.queryByRole('button', { name })).toBeNull();
+      expect(screen.getByRole('link', { name: 'All downloads' })).toHaveAttribute(
+        'href',
+        `https://scout.example.org/open/${location.host}/downloads`,
+      );
+    });
+
+    it('offers no way out without a launchpad', async () => {
+      await open('');
+      await screen.findByRole('heading', { name: /^Download / }, { timeout: 3000 });
+      expect(screen.queryAllByRole('link')).toHaveLength(0);
+    });
+
+    it('keeps the app around it inside the launchpad', async () => {
+      Object.defineProperty(window, 'parent', {
+        configurable: true,
+        value: { postMessage: () => {} },
+      });
+      await open('');
+      expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
+      expect(
+        await screen.findByRole('heading', { name: 'Downloads run in their own tab' }),
+      ).toBeInTheDocument();
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: /^Downloads/ })));
+      expect(
+        await screen.findByRole('button', { name: 'Start' }, { timeout: 3000 }),
+      ).toBeInTheDocument();
+    });
+  });
 });
 
 describe('the live site', () => {

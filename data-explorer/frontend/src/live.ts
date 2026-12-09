@@ -49,19 +49,50 @@ const resource = (x: Row): Resource => ({
   size: x.file_size != null ? +x.file_size : null,
 });
 
-/** XNAT's dicomdump rows: a sequence's own row repeats its tag in tag2, its items' rows carry it in tag1. */
+const DICOM_TAG = /^\([0-9A-F]{4},[0-9A-F]{4}\)$/i;
+
+// A textarea's content is text only, so this decodes character references and never builds markup.
+const unescapeHtml = (s: string) => {
+  if (!s.includes('&')) return s;
+  const text = document.createElement('textarea');
+  text.innerHTML = s;
+  return text.value;
+};
+
+/** XNAT's dicomdump rows, which go one sequence deep: the sequence's own row, tag2 repeating tag1,
+    opens each of its items, and the item's elements follow with the sequence in tag1. A sequence
+    inside an item comes as one row without its items. A Siemens CSA header's fields carry the
+    field name in tag2. Values and descriptions arrive HTML-escaped. */
 export function dicomTags(list: Row[]): DicomTag[] {
-  return list.map((x) => {
+  const tags: DicomTag[] = [];
+  const parents = new Map<string, DicomTag>();
+  for (const x of list) {
     const tag1 = x.tag1 || '';
-    const nested = !!x.tag2 && x.tag2 !== tag1;
-    return {
-      tag: nested ? x.tag2! : tag1,
-      parent: nested ? tag1 : '',
+    const tag2 = x.tag2 || '';
+    const el: DicomTag = {
+      tag: tag2 || tag1,
       vr: x.vr || '',
-      value: x.value || '',
-      name: x.desc || '',
+      value: unescapeHtml(x.value || ''),
+      name: unescapeHtml(x.desc || ''),
     };
-  });
+    if (!tag2) {
+      tags.push(el.vr === 'SQ' ? { ...el, items: [] } : el);
+      continue;
+    }
+    const csa = !DICOM_TAG.test(tag2);
+    let parent = parents.get(tag1);
+    if (!parent) {
+      parent = csa
+        ? { tag: tag1, vr: '', value: '', name: el.name, fields: [] }
+        : { ...el, items: [] };
+      parents.set(tag1, parent);
+      tags.push(parent);
+    }
+    if (csa) parent.fields!.push({ ...el, tag: '', name: tag2 });
+    else if (tag2 === tag1) parent.items!.push([]);
+    else parent.items!.at(-1)!.push(el);
+  }
+  return tags;
 }
 
 const KIND_RANK: Record<string, number> = { scan: 0, session: 1, reconstruction: 2, assessor: 3 };

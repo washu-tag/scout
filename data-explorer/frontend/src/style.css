@@ -1452,11 +1452,18 @@ a.pill {
   padding: 6px 10px;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
+  white-space: normal;
 }
 .dh tr:last-child td {
   border-bottom: 0;
 }
+.dh tbody tr {
+  background: repeating-linear-gradient(to right, var(--sep) 0 1px, transparent 1px 18px) 16px 0 /
+    calc(var(--d, 0) * 18px) 100% no-repeat;
+}
+.dh th:first-child,
 .dh td:first-child {
+  padding-left: calc(28px + var(--d, 0) * 18px);
   white-space: nowrap;
   color: var(--ink-2);
 }
@@ -1464,8 +1471,46 @@ a.pill {
   overflow-wrap: anywhere;
   min-width: 12ch;
 }
-.dh tr.nested td:first-child {
-  padding-left: 26px;
+.dh tr.dh-seq {
+  cursor: pointer;
+}
+.dh tr.dh-seq:hover {
+  background-color: var(--hover);
+}
+.dh tr.dh-seq td:nth-child(2) {
+  font-weight: 500;
+}
+.dh tr.dh-item {
+  background-color: var(--ground);
+}
+.dh tr.dh-item td {
+  padding-top: 3px;
+  padding-bottom: 3px;
+  padding-left: calc(10px + var(--d, 0) * 18px);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.dh tr.dh-ctx td {
+  color: var(--muted);
+}
+.dh-tog {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: -20px;
+  margin-right: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  vertical-align: -4px;
+  cursor: pointer;
+}
+.dh tr.dh-seq:hover .dh-tog {
+  color: var(--ink);
 }
 .dh .mono {
   font-family: var(--mono);
@@ -1517,17 +1562,18 @@ a.pill {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     gap: 2px 10px;
-    padding: 8px 10px;
+    padding: 8px 10px 8px calc(28px + var(--d, 0) * 18px);
     border-bottom: 1px solid var(--line);
   }
-  .dh tr.nested {
-    padding-left: 26px;
+  .dh tr.dh-item {
+    padding: 3px 10px 3px calc(10px + var(--d, 0) * 18px);
   }
   .dh tr:last-child {
     border-bottom: 0;
   }
   .dh td,
-  .dh tr.nested td:first-child {
+  .dh td:first-child,
+  .dh tr.dh-item td {
     padding: 0;
     border: 0;
   }
@@ -3344,8 +3390,40 @@ td.pick {
 
 /* download tab */
 .dm {
-  gap: 20px;
-  max-width: 880px;
+  gap: 24px;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding-top: 40px;
+}
+.dm-top h1 {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.dm-top p {
+  margin: 6px 0 0;
+  font-size: 15px;
+}
+.dm-brand {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.dm-brand .tile {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  font-size: 16px;
 }
 .dm .panel {
   display: flex;
@@ -3408,10 +3486,30 @@ td.pick {
 }
 .dm-where {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}
+.dm-path {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--ground);
   font-size: 13.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.dm-path .i {
+  flex: none;
+  margin-top: 1px;
+  color: var(--muted);
+}
+.dm-run > p {
+  margin: 0;
+  font-size: 14px;
 }
 .dm-active {
   display: flex;
@@ -3541,9 +3639,9 @@ td.pick {
 }
 .dlr {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(160px, 240px) auto;
+  grid-template-columns: 36px minmax(0, 1fr) 280px 200px;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   padding: 14px 18px;
 }
 .dlr + .dlr {
@@ -3563,22 +3661,43 @@ td.pick {
 .dlr-state {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
 }
-.dlr-progress {
+.dlr-line {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  min-width: 0;
   font-size: 12.5px;
 }
-.dlr-progress .progress {
-  flex: 1 1 auto;
+.progress.dlr-bar {
+  display: block;
+  flex: none;
+  width: 100%;
   max-width: none;
 }
-.dlr-note {
-  font-size: 13px;
+.dlr-actions {
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+}
+@media (max-width: 1024px) {
+  .dlr {
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+  }
+  .dlr .tile {
+    grid-row: span 2;
+    align-self: start;
+  }
+  .dlr-state {
+    grid-column: 2;
+    grid-row: 2;
+    max-width: 320px;
+  }
+  .dlr-actions {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
 }
 .btn.dlbtn {
   gap: 6px;
@@ -3603,6 +3722,10 @@ td.pick {
   .dlr-state,
   .dlr .actions {
     grid-column: 2;
+  }
+  .dlr .actions {
+    grid-row: 3;
+    justify-content: flex-start;
   }
   .btn.dlbtn .tl {
     display: none;

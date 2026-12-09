@@ -1,14 +1,30 @@
 /* A project: its header and tabs, and the explorer that keeps subjects, sessions and the
  selected item on one screen. */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Dispatch, KeyboardEvent, MouseEvent, ReactNode, SetStateAction } from 'react';
+import type {
+  CSSProperties,
+  Dispatch,
+  KeyboardEvent,
+  MouseEvent,
+  ReactNode,
+  SetStateAction,
+} from 'react';
 import type { Ctx } from './ctx';
 import { fmt, parseDate, reflow, stripLabel } from './format';
 import { isInactive, projectRoles, shownProject, xnatProject, xnatSubject } from './inactive';
 import { remember } from './lists';
 import type { Go, ProjectTab } from './route';
 import { defaultWindow, drawSlice, drawTile, montageTiles, windowsFor } from './slices';
-import type { FileEntry, FileGroup, Project, Report, Scan, Session, Subject } from './types';
+import type {
+  DicomTag,
+  FileEntry,
+  FileGroup,
+  Project,
+  Report,
+  Scan,
+  Session,
+  Subject,
+} from './types';
 import {
   Failed,
   Icon,
@@ -344,18 +360,99 @@ export function WorkstationModal({
   );
 }
 
-// The header of one image in a series, as XNAT reads it from the archived file.
+interface HeaderLine {
+  key: string;
+  depth: number;
+  hit: boolean;
+  tag?: DicomTag;
+  item?: number;
+  open?: boolean;
+}
+
+const tagText = (t: DicomTag) => `${t.tag} ${t.name} ${t.value}`.toLowerCase();
+
+// What a sequence or CSA header opens into; `item` is 0 for a CSA header's fields.
+const parts = (t: DicomTag) =>
+  t.items?.map((tags, i) => ({ item: i + 1, tags })) ??
+  (t.fields ? [{ item: 0, tags: t.fields }] : []);
+
+const within = (t: DicomTag, s: string): boolean => tagText(t).includes(s) || inside(t, s);
+const inside = (t: DicomTag, s: string): boolean =>
+  parts(t).some((p) => p.tags.some((c) => within(c, s)));
+
+/** The header's rows as shown. A search keeps each match, the sequences on the way to it, and
+    everything inside a matching sequence. */
+function headerLines(
+  tags: DicomTag[],
+  s: string,
+  isOpen: (key: string, found: boolean) => boolean,
+): HeaderLine[] {
+  const lines: HeaderLine[] = [];
+  const walk = (list: DicomTag[], depth: number, base: string, all: boolean) => {
+    for (const t of list) {
+      const key = base + (t.tag || t.name);
+      const hit = !!s && tagText(t).includes(s);
+      const found = !!s && inside(t, s);
+      if (!all && !hit && !found) continue;
+      const ps = parts(t);
+      const open = ps.length ? isOpen(key, found) : undefined;
+      lines.push({ key, depth, hit, tag: t, open });
+      if (open)
+        ps.forEach((p, i) => {
+          if (!all && !hit && !p.tags.some((c) => within(c, s))) return;
+          const at = `${key}/${i}/`;
+          if (p.item) lines.push({ key: at, depth: depth + 1, hit: false, item: p.item });
+          walk(p.tags, depth + 1, at, all || hit);
+        });
+    }
+  };
+  walk(tags, 0, '', !s);
+  return lines;
+}
+
+const sequenceNote = (t: DicomTag) =>
+  t.fields
+    ? fmt.plural(t.fields.length, 'field')
+    : t.items
+      ? t.items.length
+        ? fmt.plural(t.items.length, 'item')
+        : 'Empty'
+      : t.vr === 'SQ'
+        ? 'Items not listed by XNAT'
+        : null;
+
+const toggled = (keys: ReadonlySet<string>, key: string) => {
+  const next = new Set(keys);
+  if (!next.delete(key)) next.add(key);
+  return next;
+};
+
+const NONE: ReadonlySet<string> = new Set();
+
+// The header of one image in a series, as XNAT reads it from the archived file. Sequences start
+// closed; a search opens the way to each match until its text changes.
 export function DicomHeader({ ctx, session, scan }: { ctx: Ctx; session: Session; scan: Scan }) {
   const tags = useLoad(() => ctx.api.dicomHeader(session, scan), [session.id, scan.id]);
   const [q, setQ] = useState('');
+  const [open, setOpen] = useState(NONE);
+  const [flips, setFlips] = useState({ q: '', keys: NONE });
   const s = q.trim().toLowerCase();
   const all = tags.data || [];
-  const shown = s
-    ? all.filter((t) => `${t.tag} ${t.name} ${t.value}`.toLowerCase().includes(s))
-    : all;
+  const flipped = flips.q === s ? flips.keys : NONE;
+  const lines = headerLines(all, s, (key, found) =>
+    s ? found !== flipped.has(key) : open.has(key),
+  );
+  const total = all.length;
+  const matches = s ? all.filter((t) => within(t, s)).length : total;
+  const toggle = (key: string) =>
+    s ? setFlips({ q: s, keys: toggled(flipped, key) }) : setOpen(toggled(open, key));
   const tsv = () =>
-    shown
-      .map((t) => [t.parent ? `${t.parent} ${t.tag}` : t.tag, t.name, t.vr, t.value].join('\t'))
+    headerLines(all, s, () => true)
+      .map(
+        (l) =>
+          '>'.repeat(l.depth) +
+          (l.tag ? [l.tag.tag, l.tag.name, l.tag.vr, l.tag.value].join('\t') : `Item ${l.item}`),
+      )
       .join('\n');
   return (
     <div className="dhv">
@@ -371,7 +468,7 @@ export function DicomHeader({ ctx, session, scan }: { ctx: Ctx; session: Session
         </div>
         <button
           className="btn"
-          disabled={!shown.length}
+          disabled={!matches}
           aria-label="Copy the tags shown"
           title="Copy the tags shown"
           onClick={() => copy(tsv(), ctx.toast)}
@@ -382,9 +479,8 @@ export function DicomHeader({ ctx, session, scan }: { ctx: Ctx; session: Session
       </div>
       <p className="muted num dh-note">
         {tags.data
-          ? (s
-              ? `${fmt.num(shown.length)} of ${fmt.plural(all.length, 'tag')}`
-              : fmt.plural(all.length, 'tag')) + ' · '
+          ? (s ? `${fmt.num(matches)} of ${fmt.plural(total, 'tag')}` : fmt.plural(total, 'tag')) +
+            ' · '
           : ''}
         from one image of this series in XNAT
       </p>
@@ -395,7 +491,7 @@ export function DicomHeader({ ctx, session, scan }: { ctx: Ctx; session: Session
           XNAT found no DICOM file in this scan.
         </p>
       )}
-      {shown.length > 0 && (
+      {lines.length > 0 && (
         <div className="dh">
           <table>
             <thead>
@@ -407,19 +503,46 @@ export function DicomHeader({ ctx, session, scan }: { ctx: Ctx; session: Session
               </tr>
             </thead>
             <tbody>
-              {shown.map((t, i) => (
-                <tr key={i} className={t.parent ? 'nested' : undefined}>
-                  <td className="mono">{t.tag}</td>
-                  <td>{t.name}</td>
-                  <td className="mono dh-vr">{t.vr}</td>
-                  <td className="mono">{t.value}</td>
-                </tr>
-              ))}
+              {lines.map(({ key, depth, hit, tag: t, item, open }) => {
+                const style = { '--d': depth } as CSSProperties;
+                if (!t)
+                  return (
+                    <tr key={key} className="dh-item" style={style}>
+                      <td colSpan={4}>Item {item}</td>
+                    </tr>
+                  );
+                const note = sequenceNote(t);
+                const cls = [open !== undefined && 'dh-seq', s && !hit && 'dh-ctx'];
+                return (
+                  <tr
+                    key={key}
+                    className={cls.filter(Boolean).join(' ') || undefined}
+                    style={style}
+                    onClick={open === undefined ? undefined : () => toggle(key)}
+                  >
+                    <td className="mono">
+                      {open !== undefined && (
+                        <button
+                          className="dh-tog"
+                          aria-expanded={open}
+                          aria-label={`${open ? 'Hide' : 'Show'} the ${t.fields ? 'fields' : 'items'} in ${t.name || t.tag}`}
+                        >
+                          <Icon name={open ? 'down' : 'right'} size={14} />
+                        </button>
+                      )}
+                      {t.tag}
+                    </td>
+                    <td>{t.name}</td>
+                    <td className="mono dh-vr">{t.vr}</td>
+                    <td className={note ? 'muted' : 'mono'}>{note ?? t.value}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       )}
-      {tags.data && all.length > 0 && !shown.length && (
+      {tags.data && all.length > 0 && !lines.length && (
         <p className="muted" style={{ margin: 0 }}>
           {'No tag matches “'}
           {q.trim()}

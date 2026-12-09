@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { attempts, isLive, jobName, reopenLabel, rowStatus, type Feed } from './downloads';
+import {
+  attempts,
+  isLive,
+  jobName,
+  reopenLabel,
+  rowStatus,
+  withFeed,
+  type Feed,
+} from './downloads';
 import type { DownloadRecord, Session } from './types';
 
 const record = (over: Partial<DownloadRecord> = {}): DownloadRecord => ({
@@ -27,6 +35,15 @@ describe('download liveness', () => {
       messages: new Map([['a', { id: 'a', status: 'running', heard: 0 }]]),
     });
     expect(isLive(f, 'a', 600_000)).toBe(true);
+  });
+
+  it('never counts a finished or cancelled download as alive, though its page is still open', () => {
+    const f = (status: 'running' | 'done' | 'cancelled') =>
+      feed({ held: new Set(['a']), messages: new Map([['a', { id: 'a', status, heard: 0 }]]) });
+    expect(withFeed(record(), f('running')).live).toBe(true);
+    expect(withFeed(record(), f('done'))).toMatchObject({ status: 'done', live: false });
+    expect(withFeed(record(), f('cancelled')).live).toBe(false);
+    expect(withFeed(record({ status: 'done' }), feed({ held: new Set(['a']) })).live).toBe(false);
   });
 
   it('falls back to a recent report without a lock', () => {
