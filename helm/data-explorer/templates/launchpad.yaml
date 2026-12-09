@@ -15,6 +15,7 @@ data:
         description: "Find, review and work through imaging studies"
         icon: film
         tone: cyan
+        stage: early-access
         link: {subdomain: {{ .Values.subdomain }}}
         group: {{ .Values.launchpad.group }}
         weight: {{ .Values.launchpad.weight }}
