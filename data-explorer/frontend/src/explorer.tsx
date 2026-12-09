@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, KeyboardEvent, MouseEvent, ReactNode, SetStateAction } from 'react';
 import type { Ctx } from './ctx';
-import { MOD_TONE, fmt, parseDate, reflow, stripLabel } from './format';
+import { fmt, parseDate, reflow, stripLabel } from './format';
 import { isInactive, projectRoles, shownProject, xnatProject, xnatSubject } from './inactive';
 import { remember } from './lists';
 import type { Go, ProjectTab } from './route';
@@ -22,6 +22,7 @@ import {
   Thumb,
   Tile,
   copy,
+  projectTile,
   useEscape,
   useLoad,
 } from './ui';
@@ -527,7 +528,6 @@ function ProjectBar({
   incoming: number;
 }) {
   const combined = isInactive(project);
-  const tone = combined ? 'cyan' : MOD_TONE[project.modalities?.[0] ?? ''] || 'indigo';
   // People and Incoming belong to one XNAT project, so Inactive projects has neither.
   const tabs: [ProjectTab | 'browse', string][] = [
     ['browse', 'Browse'],
@@ -543,7 +543,7 @@ function ProjectBar({
   const parts = project.parts || [];
   return (
     <header className="p-head">
-      <Tile tone={tone} icon={combined ? 'layers' : 'folder'} size={36} />
+      <Tile {...projectTile(project)} size={36} />
       <div className="p-id">
         <div className="p-title">
           <h1>{project.name}</h1>
