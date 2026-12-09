@@ -2,7 +2,7 @@ import pytest
 from data_explorer_app import xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.oidc import SESSION_COOKIE
-from data_explorer_app.settings import Settings
+from data_explorer_app.settings import MIB, Settings
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -174,13 +174,13 @@ def test_report_reads_only_the_text_and_its_sections(monkeypatch):
 def test_cache_serves_fresh_then_stale_while_rebuilding():
     import asyncio
 
-    from data_explorer_app.index import Cache
+    from data_explorer_app.index import Cache, pack
 
     calls = []
 
     async def build():
         calls.append(1)
-        return {"rows": [len(calls)]}
+        return pack({"rows": [len(calls)]})
 
     async def scenario():
         cache = Cache(fresh=60, stale=180)
@@ -194,18 +194,18 @@ def test_cache_serves_fresh_then_stale_while_rebuilding():
         return first, again, stale, fresh
 
     first, again, stale, fresh = asyncio.run(scenario())
-    assert first == again == stale == {"rows": [1]}
-    assert fresh == {"rows": [2]}
+    assert first.data == again.data == stale.data == {"rows": [1]}
+    assert fresh.data == {"rows": [2]}
     assert len(calls) == 2
 
 
 def test_cache_says_how_old_a_copy_is():
     import asyncio
 
-    from data_explorer_app.index import Cache
+    from data_explorer_app.index import Cache, pack
 
     async def build():
-        return {"rows": []}
+        return pack({"rows": []})
 
     async def scenario():
         cache = Cache(fresh=60, stale=180)
@@ -225,13 +225,13 @@ def test_cache_says_how_old_a_copy_is():
 def test_cache_rebuilds_on_request_unless_the_copy_is_brand_new():
     import asyncio
 
-    from data_explorer_app.index import Cache
+    from data_explorer_app.index import Cache, pack
 
     calls = []
 
     async def build():
         calls.append(1)
-        return {"rows": [len(calls)]}
+        return pack({"rows": [len(calls)]})
 
     async def scenario():
         key = ("u", "sessions")
@@ -245,21 +245,21 @@ def test_cache_rebuilds_on_request_unless_the_copy_is_brand_new():
         return kept, renewed
 
     kept, renewed = asyncio.run(scenario())
-    assert kept[0] == {"rows": [1]}
-    assert renewed == ({"rows": [2]}, 0.0)
+    assert kept[0].data == {"rows": [1]}
+    assert (renewed[0].data, renewed[1]) == ({"rows": [2]}, 0.0)
     assert len(calls) == 2
 
 
 def test_cache_rebuilds_a_copy_past_its_stale_limit_before_answering():
     import asyncio
 
-    from data_explorer_app.index import Cache
+    from data_explorer_app.index import Cache, pack
 
     calls = []
 
     async def build():
         calls.append(1)
-        return {"rows": [len(calls)]}
+        return pack({"rows": [len(calls)]})
 
     async def scenario():
         cache = Cache(fresh=60, stale=180)
@@ -269,9 +269,157 @@ def test_cache_rebuilds_a_copy_past_its_stale_limit_before_answering():
         return first, later
 
     first, later = asyncio.run(scenario())
-    assert first == {"rows": [1]}
-    assert later == {"rows": [2]}
+    assert first.data == {"rows": [1]}
+    assert later.data == {"rows": [2]}
     assert len(calls) == 2
+
+
+def test_cache_keeps_the_most_recently_used_copies_up_to_a_total_size():
+    import asyncio
+
+    from data_explorer_app.index import Cache, pack
+
+    async def build():
+        return pack({"rows": ["x" * 100]})
+
+    async def scenario():
+        size = len((await build()).body)
+        cache = Cache(max_bytes=2 * size)
+        for user in ("a", "b", "c"):
+            await cache.get((user, "sessions"), build)
+        kept = [list(cache._entries)]
+        await cache.get(("b", "sessions"), build)
+        await cache.get(("d", "sessions"), build)
+        return kept + [list(cache._entries)]
+
+    assert asyncio.run(scenario()) == [
+        [("b", "sessions"), ("c", "sessions")],
+        [("b", "sessions"), ("d", "sessions")],
+    ]
+
+
+def test_cache_drops_copies_past_their_stale_window():
+    import asyncio
+
+    from data_explorer_app.index import Cache, pack
+
+    async def build():
+        return pack({"rows": []})
+
+    async def scenario():
+        cache = Cache(fresh=60, stale=180)
+        await cache.get(("a", "sessions"), build)
+        await cache.get(("b", "sessions"), build)
+        cache._entries[("a", "sessions")].at -= 180
+        cache._entries[("b", "sessions")].at -= 170
+        await cache.get(("c", "sessions"), build)
+        return list(cache._entries)
+
+    assert asyncio.run(scenario()) == [("b", "sessions"), ("c", "sessions")]
+
+
+def test_a_session_listing_too_large_to_read_says_so_and_names_the_limit(monkeypatch):
+    import asyncio
+
+    import httpx
+    from data_explorer_app import index
+
+    asked = []
+
+    def handler(request):
+        asked.append(request.url.params["columns"])
+        return httpx.Response(
+            200,
+            content=b'{"ResultSet": {"Result": []}}' + b" " * MIB,
+            headers={"content-type": "application/json"},
+        )
+
+    monkeypatch.setattr(
+        xnat,
+        "_client",
+        lambda settings, token, timeout: httpx.AsyncClient(
+            base_url="http://xnat", transport=httpx.MockTransport(handler)
+        ),
+    )
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(index.sessions(Settings(max_json_bytes=MIB), "t"))
+    assert caught.value.status_code == 502
+    assert "larger than the 1 MiB Data Explorer reads" in caught.value.detail
+    assert "maxJsonBytes" in caught.value.detail
+    assert asked == [index.SESSION_COLUMNS + index.EXTRA_COLUMNS]
+
+
+def test_sessions_fall_back_to_fewer_columns_only_when_xnat_refuses_them(monkeypatch):
+    import asyncio
+
+    from data_explorer_app import index
+
+    asked = []
+
+    async def rows(settings, token, path, params):
+        asked.append(params["columns"])
+        if "modality" in params["columns"]:
+            raise HTTPException(502, "XNAT answered 400.")
+        return [
+            {
+                "ID": "E1",
+                "label": "S1",
+                "project": "P1",
+                "xsiType": "xnat:ctSessionData",
+            }
+        ]
+
+    monkeypatch.setattr(xnat, "rows", rows)
+    found = asyncio.run(index.sessions(Settings(), "t"))
+    assert asked == [index.SESSION_COLUMNS + index.EXTRA_COLUMNS, index.SESSION_COLUMNS]
+    assert found["rows"][0][:3] == ["E1", "S1", "P1"] and found["rows"][0][6] == "CT"
+
+
+def test_the_index_is_sent_as_built_gzipped_once_with_its_age_in_a_header(
+    monkeypatch,
+):
+    import gzip
+    import json
+
+    from data_explorer_app import index
+    from data_explorer_app.auth import User, get_user
+
+    builds = []
+    found = {"fields": index.SESSION_FIELDS, "rows": [["E1", "S1_CT", "P1"] * 400]}
+
+    async def sessions(settings, token):
+        builds.append("sessions")
+        return found
+
+    async def projects(settings, token):
+        builds.append("projects")
+        return [{"id": "P1", "name": "One", "role": "owner"}]
+
+    monkeypatch.setattr(index, "sessions", sessions)
+    monkeypatch.setattr(index, "projects", projects)
+    app = create_app(Settings(session_secret="x" * 32))
+    app.dependency_overrides[get_user] = lambda: User(username="u", token="t")
+    client = TestClient(app)
+
+    with client.stream(
+        "GET", "/api/sessions", headers={"accept-encoding": "gzip"}
+    ) as response:
+        raw = b"".join(response.iter_raw())
+    assert response.headers["content-encoding"] == "gzip"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["vary"] == "Accept-Encoding"
+    assert response.headers["x-index-age"] == "0"
+    assert json.loads(gzip.decompress(raw)) == found
+
+    app.state.index_cache._entries[("u", "sessions")].at -= 30
+    plain = client.get("/api/sessions", headers={"accept-encoding": "identity"})
+    assert "content-encoding" not in plain.headers
+    assert plain.json() == found and plain.headers["x-index-age"] == "30"
+
+    listed = client.get("/api/projects")
+    assert listed.json() == {"projects": [{"id": "P1", "name": "One", "role": "owner"}]}
+    assert listed.headers["x-index-age"] == "0"
+    assert builds == ["sessions", "projects"]
 
 
 def test_project_roles_come_from_the_accessible_listing(monkeypatch, caplog):

@@ -39,11 +39,12 @@ class FakeIndex:
     async def get(self, key, build):
         user, kind = key
         if kind == "projects":
-            return [
+            found = [
                 {"id": p, "role": r} for p, r in PROJECT_ROLES.get(user, {}).items()
             ]
+            return index.pack(found, {"projects": found})
         rows = [[sid, sid, project] + [""] * 8 for sid, project in ACCESS[user].items()]
-        return {"fields": index.SESSION_FIELDS, "rows": rows}
+        return index.pack({"fields": index.SESSION_FIELDS, "rows": rows})
 
     async def aged(self, key, build):
         return await self.get(key, build), 0.0
@@ -258,6 +259,36 @@ def test_two_readers_never_claim_the_same_session(db):
 
     picks = asyncio.run(run())
     assert len(set(picks)) == len(picks) == 10
+
+
+def test_next_takes_own_items_then_unassigned_ones_after_the_current_session(db):
+    async def run():
+        store = Store(db)
+        await store.open()
+        ids = [f"E{n}" for n in range(8)]
+        everyone = set(ids)
+        wid = await store.create(
+            "alice",
+            {"name": "x", "items": [{"session": s} for s in ids]},
+            {s: "P" for s in ids},
+        )
+        for name in ("bob", "carol"):
+            await store.share("alice", wid, name, "reader")
+        await store.assign(
+            "alice", wid, {"sessions": ["E5", "E1"], "assignee": "bob"}, everyone
+        )
+        await store.assign(
+            "alice", wid, {"sessions": ["E2"], "assignee": "carol"}, everyone
+        )
+        bob_sees = (everyone - {"E6"}) | {f"X{n}" for n in range(5000)}
+        picks, after = [], "E3"
+        while after := await store.take_next("bob", wid, bob_sees, after):
+            picks.append(after)
+            await store.set_item("bob", wid, after, {"state": "done"}, bob_sees)
+        await store.close()
+        return picks
+
+    assert asyncio.run(run()) == ["E5", "E1", "E3", "E4", "E7", "E0"]
 
 
 def test_changing_the_task_clears_progress(as_user):

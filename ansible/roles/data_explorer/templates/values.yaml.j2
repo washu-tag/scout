@@ -51,4 +51,6 @@ downloads:
 inactiveProjects:
   mergeSubjectsByLabel: {{ data_explorer_merge_inactive_subjects | bool | to_json }}
 
+maxJsonBytes: {{ data_explorer_max_json_bytes | int }}
+
 resources: {{ data_explorer_resources_default | combine(data_explorer_resources | default({}), recursive=true) | to_json }}

@@ -1548,6 +1548,13 @@ a.pill {
   margin: 0;
   font-size: 13px;
 }
+.modal-b > .dhv {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.modal-b .dh {
+  max-height: none;
+}
 .sv-dicom {
   grid-column: 1 / -1;
   display: flex;

@@ -29,6 +29,9 @@ The defaults in `defaults/main.yaml` describe each one:
   that reads Find requests. Without one, Find reads them by keyword matching.
 - `data_explorer_processing_launch`: let processing worklists launch XNAT Container Service
   commands.
+- `data_explorer_max_json_bytes`: the largest XNAT listing the app reads, about 70,000 sessions
+  at the default 24 MiB. A user who can see more sessions gets an error that names the limit.
+  Raise the memory in `data_explorer_resources` with it.
 - `data_explorer_show_downloads`, `data_explorer_merge_inactive_subjects`,
   `data_explorer_resources`.
 

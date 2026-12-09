@@ -46,6 +46,17 @@ describe('download liveness', () => {
     expect(withFeed(record({ status: 'done' }), feed({ held: new Set(['a']) })).live).toBe(false);
   });
 
+  it('shows what a finished download last reported, long after its page closed', () => {
+    const f = feed({
+      messages: new Map([['a', { id: 'a', status: 'done', filesDone: 12, heard: 0 }]]),
+    });
+    expect(withFeed(record({ status: 'running' }), f, 600_000)).toMatchObject({
+      status: 'done',
+      filesDone: 12,
+      live: false,
+    });
+  });
+
   it('falls back to a recent report without a lock', () => {
     const f = feed({ messages: new Map([['a', { id: 'a', status: 'running', heard: 1000 }]]) });
     expect(isLive(f, 'a', 5000)).toBe(true);
@@ -95,5 +106,12 @@ describe('the folder a download writes', () => {
     const sessions = [{ label: 'A' }, { label: 'B' }] as Session[];
     expect(jobName(record(), sessions)).toBe('data-explorer-2-sessions-2026-12-08');
     expect(jobName(record({ sessions: ['s1'] }), [{ label: 'CT/1' } as Session])).toBe('CT_1');
+  });
+
+  it('is a new one for a download made again', () => {
+    const sessions = [{ label: 'A' }, { label: 'B' }] as Session[];
+    expect(jobName(record(), sessions, 1)).toBe('data-explorer-2-sessions-2026-12-08');
+    expect(jobName(record(), sessions, 2)).toBe('data-explorer-2-sessions-2026-12-08-2');
+    expect(jobName(record({ sessions: ['s1'] }), [{ label: 'CT/1' } as Session], 3)).toBe('CT_1-3');
   });
 });

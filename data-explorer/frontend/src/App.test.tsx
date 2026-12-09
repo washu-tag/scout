@@ -581,6 +581,49 @@ describe('download options', () => {
       ).toBeInTheDocument();
     });
   });
+
+  describe('a download made again', () => {
+    afterEach(() => {
+      delete (window as { showDirectoryPicker?: unknown }).showDirectoryPicker;
+      history.replaceState(null, '', '/');
+    });
+
+    it('saves to a folder of its own, and keeps that folder when resumed', async () => {
+      (window as { showDirectoryPicker?: unknown }).showDirectoryPicker = () => {};
+      const api = { ...sampleApi(), mode: 'live' as const };
+      const me = { ...(await api.me()), showDownloads: true };
+      const { sessions } = await api.index();
+      const ids = sessions.slice(0, 2).map((s) => s.id);
+      const scans = await api.scans(ids[0]);
+      const plan = {
+        sessions: ids,
+        scanTypes: [...new Set(scans.map((s) => s.type || s.desc))],
+        formats: ['DICOM'],
+        layout: 'session',
+        simplified: true,
+        mode: 'folder' as const,
+      };
+      const make = async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        return (await api.createDownload(plan)).id;
+      };
+      const folder = async (id: string) => {
+        history.pushState(null, '', `/downloads/${id}`);
+        const view = render(<App api={api} me={me} />);
+        const name = await screen.findByText(/^data-explorer-2-sessions-/, {}, { timeout: 5000 });
+        const text = name.textContent;
+        view.unmount();
+        return text;
+      };
+      const first = await make();
+      const again = await make();
+      const base = `data-explorer-2-sessions-${new Date().toISOString().slice(0, 10)}`;
+      expect(await folder(first)).toBe(base);
+      expect(await folder(again)).toBe(`${base}-2`);
+      await make();
+      expect(await folder(again)).toBe(`${base}-2`);
+    });
+  });
 });
 
 describe('the live site', () => {
@@ -630,6 +673,110 @@ describe('the live site', () => {
     const list = screen.getByRole('listbox', { name: 'Subjects' });
     await act(async () => fireEvent.click(await within(list).findByText('Beta')));
     expect(await screen.findByText('Sessions over time')).toBeInTheDocument();
+  });
+
+  it("says why the sessions can't be counted, beside the projects", async () => {
+    const detail =
+      "XNAT's list of your sessions is larger than the 24 MiB Data Explorer reads at once, so it can't be shown. An administrator can raise the limit (maxJsonBytes).";
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url.startsWith('/api/sessions')
+          ? new Response(JSON.stringify({ detail }), { status: 502 })
+          : new Response(
+              JSON.stringify({ projects: [{ id: 'P1', name: 'Project One', role: 'owner' }] }),
+            ),
+      ),
+    );
+    const me = {
+      username: 'u',
+      name: 'U',
+      xnatUrl: '',
+      launchpadUrl: '',
+      canLaunch: false,
+      showDownloads: false,
+    };
+    render(<App api={liveApi()} me={me} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+    expect(screen.getByText('Project One')).toBeInTheDocument();
+  });
+
+  it('orders labels as people read them in Find, the sessions table and the subjects', async () => {
+    const routes: Record<string, unknown> = {
+      '/api/projects': { projects: [{ id: 'P1', name: 'Project One', role: 'owner' }] },
+      '/api/sessions': {
+        fields: ['id', 'label', 'project', 'subjectId', 'subjectLabel', 'date'],
+        rows: [
+          ['E1', 'S10', 'P1', 'X1', 'Sub10', '2020-01-03'],
+          ['E2', 'S2', 'P1', 'X2', 'Sub2', ''],
+          ['E3', 's3', 'P1', 'X3', 'sub3', '2020-01-01'],
+          ['E4', 'S3', 'P1', 'X4', 'Sub3', '2020-01-02'],
+        ],
+      },
+      '/api/xnat/data/projects/P1/subjects': { ResultSet: { Result: [] } },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const body = routes[url.split('?')[0]];
+        return new Response(JSON.stringify(body ?? { detail: 'Not found' }), {
+          status: body ? 200 : 404,
+        });
+      }),
+    );
+    const me = {
+      username: 'u',
+      name: 'U',
+      xnatUrl: '',
+      launchpadUrl: '',
+      canLaunch: false,
+      showDownloads: false,
+    };
+    const labels = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.querySelector('td:nth-child(2)')!.textContent);
+    const sortBy = (name: RegExp) =>
+      act(async () =>
+        fireEvent.click(within(screen.getByRole('columnheader', { name })).getByRole('button')),
+      );
+    render(<App api={liveApi()} me={me} />);
+    await screen.findByText('Project One');
+    await waitFor(() => expect(screen.queryByText(/counting sessions/)).toBeNull());
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Find sessions' })));
+    await screen.findByLabelText('Filter results');
+    expect(labels()).toEqual(['S10Sub10', 'S3Sub3', 's3sub3', 'S2Sub2']);
+    await sortBy(/^Session\b/);
+    expect(labels()).toEqual(['S2Sub2', 's3sub3', 'S3Sub3', 'S10Sub10']);
+    await sortBy(/^Session\b/);
+    expect(labels()).toEqual(['S10Sub10', 'S3Sub3', 's3sub3', 'S2Sub2']);
+    fireEvent.change(screen.getByLabelText('Filter results'), { target: { value: '3' } });
+    await waitFor(() => expect(labels()).toEqual(['S3Sub3', 's3sub3']));
+
+    const go = (path: string) =>
+      act(async () => {
+        history.pushState(null, '', path);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+    await go('/p/P1/sessions');
+    await screen.findByLabelText('Filter sessions');
+    expect(labels()).toEqual(['S10', 'S3', 's3', 'S2']);
+    await sortBy(/^Session\b/);
+    expect(labels()).toEqual(['S2', 's3', 'S3', 'S10']);
+    fireEvent.change(screen.getByLabelText('Filter sessions'), { target: { value: 's1' } });
+    await waitFor(() => expect(labels()).toEqual(['S10']));
+
+    await go('/p/P1');
+    const subjects = await screen.findByRole('listbox', { name: 'Subjects' });
+    const names = () =>
+      within(subjects)
+        .getAllByRole('option')
+        .map((o) => o.querySelector('.row-l1')?.textContent);
+    await waitFor(() => expect(names()).toEqual(['Sub10', 'Sub3', 'sub3', 'Sub2']));
+    fireEvent.change(screen.getByLabelText('Sort subjects'), { target: { value: 'label' } });
+    expect(names()).toEqual(['Sub2', 'sub3', 'Sub3', 'Sub10']);
   });
 
   it('shows a new session under a subject without leaving the project', async () => {

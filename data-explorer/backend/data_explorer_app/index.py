@@ -1,9 +1,11 @@
 """The project list and session index the app opens with, built on the server: XNAT's calls run
-in parallel, sessions travel as compact rows, and each user's copy is reused briefly so moving
-between pages doesn't wait for a rebuild. Everything is fetched as that user, so it holds only what
-XNAT shows them."""
+in parallel, sessions travel as compact rows, and each user's copy is serialised and gzipped once
+and reused briefly so moving between pages doesn't wait for a rebuild. Everything is fetched as
+that user, so it holds only what XNAT shows them."""
 
 import asyncio
+import gzip
+import json
 import logging
 import re
 import time
@@ -15,7 +17,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from . import xnat
-from .settings import Settings
+from .settings import MIB, Settings
 
 SESSION_COLUMNS = "ID,label,project,date,xsiType,subject_ID,subject_label,insert_date"
 EXTRA_COLUMNS = ",modality,dcmAccessionNumber,session_type"
@@ -66,6 +68,7 @@ PROJECT_COLUMNS = (
 INACTIVE_ID = "~inactive"
 SCAN_TERM = re.compile(r"^[a-z0-9][a-z0-9 ._/+-]{0,39}$")
 MAX_SCAN_TERMS = 5
+GZIP_LEVEL = 6
 
 
 ACTIVE_COLUMN = "xnat:projectdata/active"
@@ -144,6 +147,13 @@ async def sessions(settings: Settings, token: str) -> dict[str, Any]:
             "/data/experiments",
             {"columns": SESSION_COLUMNS + EXTRA_COLUMNS},
         )
+    except xnat.TooLarge:
+        raise HTTPException(
+            502,
+            "XNAT's list of your sessions is larger than the "
+            f"{settings.max_json_bytes / MIB:.0f} MiB Data Explorer reads at once, so it "
+            "can't be shown. An administrator can raise the limit (maxJsonBytes).",
+        ) from None
     except HTTPException as exc:
         if exc.status_code not in (400, 502):
             raise
@@ -199,6 +209,29 @@ async def scan_matches(settings: Settings, token: str, terms: list[str]) -> set[
     return set.intersection(*({r["ID"] for r in rows if r.get("ID")} for rows in found))
 
 
+@dataclass(frozen=True)
+class Copy:
+    """A built index: what the app reads, and the JSON body it sends, plain and gzipped."""
+
+    data: Any
+    body: bytes
+    gzipped: bytes
+
+
+def pack(data: Any, sent: Any = None) -> Copy:
+    body = json.dumps(
+        data if sent is None else sent, ensure_ascii=False, separators=(",", ":")
+    ).encode()
+    return Copy(data, body, gzip.compress(body, GZIP_LEVEL))
+
+
+async def built(settings: Settings, token: str, kind: str) -> Copy:
+    if kind == "projects":
+        found = await projects(settings, token)
+        return await asyncio.to_thread(pack, found, {"projects": found})
+    return await asyncio.to_thread(pack, await sessions(settings, token))
+
+
 @dataclass
 class _Entry:
     at: float = 0.0
@@ -207,20 +240,33 @@ class _Entry:
 
 
 class Cache:
-    """Per-user results: served as-is while fresh, served and refreshed in the background while
-    stale, rebuilt before answering after that. One build per key at a time."""
+    """Per-user copies: served as-is while fresh, served and refreshed in the background while
+    stale, rebuilt before answering after that. One build per key at a time. Copies past the
+    stale window are dropped, and the least recently used go once the copies' JSON passes
+    `max_bytes` in all."""
 
-    def __init__(self, fresh: float = 60, stale: float = 180, size: int = 128):
+    def __init__(
+        self,
+        fresh: float = 60,
+        stale: float = 180,
+        size: int = 128,
+        max_bytes: float = float("inf"),
+    ):
         self.fresh, self.stale, self.size = fresh, stale, size
+        self.max_bytes = max_bytes
         self._entries: OrderedDict[tuple, _Entry] = OrderedDict()
 
-    async def get(self, key: tuple, build: Callable[[], Awaitable[Any]]) -> Any:
+    async def get(self, key: tuple, build: Callable[[], Awaitable[Copy]]) -> Copy:
         return (await self.aged(key, build))[0]
 
     async def aged(
-        self, key: tuple, build: Callable[[], Awaitable[Any]]
-    ) -> tuple[Any, float]:
-        """The result and how many seconds ago it was built."""
+        self, key: tuple, build: Callable[[], Awaitable[Copy]]
+    ) -> tuple[Copy, float]:
+        """The copy and how many seconds ago it was built."""
+        now = time.monotonic()
+        for k, e in self._idle():
+            if now - e.at >= self.stale:
+                del self._entries[k]
         entry = self._entries.setdefault(key, _Entry())
         self._entries.move_to_end(key)
         while len(self._entries) > self.size:
@@ -249,13 +295,28 @@ class Cache:
         ):
             entry.at = -float("inf")
 
-    @staticmethod
+    def _idle(self) -> list[tuple[tuple, _Entry]]:
+        return [
+            (k, e) for k, e in self._entries.items() if e.task is None or e.task.done()
+        ]
+
+    def _trim(self) -> None:
+        total = sum(len(e.data.body) for e in self._entries.values() if e.data)
+        for k, e in self._idle():
+            if total <= self.max_bytes:
+                break
+            if e.data:
+                total -= len(e.data.body)
+                del self._entries[k]
+
     async def _build(
-        key: tuple, entry: _Entry, build: Callable[[], Awaitable[Any]]
-    ) -> Any:
+        self, key: tuple, entry: _Entry, build: Callable[[], Awaitable[Copy]]
+    ) -> Copy:
         start = time.monotonic()
-        data = await build()
-        entry.data, entry.at = data, time.monotonic()
+        copy = await build()
+        entry.data, entry.at = copy, time.monotonic()
+        self._trim()
+        data = copy.data
         size = (
             len(data["rows"])
             if isinstance(data, dict) and "rows" in data
@@ -264,4 +325,4 @@ class Cache:
         log.info(
             "built %s for %s: %d rows in %.1fs", key[1], key[0], size, entry.at - start
         )
-        return data
+        return copy

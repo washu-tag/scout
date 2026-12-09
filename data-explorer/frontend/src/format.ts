@@ -11,6 +11,25 @@ export function parseDate(d: string | null | undefined): Date | null {
 export const iso = (t: Date) =>
   `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
 
+/** Compares text as people read it, with numbers by value: S2 before S10. */
+export const collator = new Intl.Collator(undefined, { numeric: true });
+
+/** A copy of the list sorted by a text key, ascending for dir 1 and descending for -1, keeping the
+    list's order among equal keys. Each distinct key is collated once. */
+export function sortedBy<T>(list: readonly T[], key: (x: T) => string, dir: number): T[] {
+  const keys = list.map(key);
+  const distinct = [...new Set(keys)].sort(collator.compare);
+  const rank = new Map<string, number>();
+  distinct.forEach((k, i) =>
+    rank.set(k, i && !collator.compare(distinct[i - 1], k) ? rank.get(distinct[i - 1])! : i),
+  );
+  const at = keys.map((k) => rank.get(k)!);
+  return list
+    .map((_, i) => i)
+    .sort((a, b) => (at[a] - at[b]) * dir)
+    .map((i) => list[i]);
+}
+
 export const fmt = {
   date(d: string | null | undefined) {
     const t = parseDate(d);
