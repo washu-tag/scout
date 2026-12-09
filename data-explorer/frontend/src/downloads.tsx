@@ -197,7 +197,8 @@ function useLeaveGuard(on: boolean) {
 // A download tab tells every other Data Explorer page in this browser how it is going, so the page that
 // opened it and the Downloads button can show progress; it also saves where it got to on the
 // server, for the list of downloads. While its page is open it holds a Web Lock, which says it is
-// alive even when the browser runs a hidden tab's timers only once a minute.
+// alive even when the browser runs a hidden tab's timers only once a minute. A finished or
+// cancelled download's last report is kept: nothing comes after it.
 export interface Progress extends Omit<DownloadProgress, 'status'> {
   status: DownloadStatus;
   speed?: number;
@@ -257,7 +258,9 @@ export function useDownloadFeed(): Feed {
           setHeld((prev) => (same(prev, h) ? prev : h));
           setMessages((f) => {
             const n = new Map(
-              [...f].filter(([id, m]) => h.has(id) || Date.now() - m.heard < 15000),
+              [...f].filter(
+                ([id, m]) => FINAL.has(m.status) || h.has(id) || Date.now() - m.heard < 15000,
+              ),
             );
             return n.size === f.size ? f : n;
           });
