@@ -78,8 +78,8 @@ XNAT_ROLE_RECONCILER=deployment/xnat-role-reconciler
 #   xnat-role-reconciler — needs XNAT, Keycloak, oauth2-proxy, the running
 #                       reconciler and a scout-monitoring namespace, so it runs
 #                       only when --include names it. smoke-test-xnat.
-#   data-explorer-ingress — needs Data Explorer, so it runs only when --include
-#                       names it. smoke-test-xnat.
+#   data-explorer-ingress — needs Data Explorer and XNAT, so it runs only when
+#                       --include names it. smoke-test-xnat.
 INCLUDE_GROUPS=""
 
 while [[ $# -gt 0 ]]; do
@@ -222,7 +222,7 @@ if include_group "trino-apps"; then
 fi
 
 if [[ ",$INCLUDE_GROUPS," == *",data-explorer-ingress,"* ]]; then
-  queue_test de-from-analytics      scout-analytics 000 ''                             "$DATA_EXPLORER_HOST" "$DATA_EXPLORER_PORT" "$DATA_EXPLORER_PATH"
+  queue_test de-from-xnat           xnat            000 ''                             "$DATA_EXPLORER_HOST" "$DATA_EXPLORER_PORT" "$DATA_EXPLORER_PATH"
   queue_test de-from-own-namespace  data-explorer   000 ''                             "$DATA_EXPLORER_HOST" "$DATA_EXPLORER_PORT" "$DATA_EXPLORER_PATH"
   queue_test de-from-traefik        kube-system     200 'app.kubernetes.io/name=traefik' "$DATA_EXPLORER_HOST" "$DATA_EXPLORER_PORT" "$DATA_EXPLORER_PATH"
 fi
