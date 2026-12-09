@@ -240,9 +240,29 @@ const heldNow = async () => {
 };
 const same = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((x) => b.has(x));
 
+const RECENT = 6000;
+// With Web Locks, a report outlives its page's lock only until the next look at the locks.
+const current = (m: FeedMessage, asked: number) =>
+  navigator.locks ? m.heard >= asked : asked - m.heard < RECENT;
+
 export function useDownloadFeed(): Feed {
   const [messages, setMessages] = useState<Map<string, FeedMessage>>(() => new Map());
   const [held, setHeld] = useState<Set<string>>(() => new Set());
+  const check = useCallback(() => {
+    const asked = Date.now();
+    heldNow().then(
+      (h) => {
+        setHeld((prev) => (same(prev, h) ? prev : h));
+        setMessages((f) => {
+          const n = new Map(
+            [...f].filter(([id, m]) => FINAL.has(m.status) || h.has(id) || current(m, asked)),
+          );
+          return n.size === f.size ? f : n;
+        });
+      },
+      () => {},
+    );
+  }, []);
   useEffect(() => {
     const ch = openFeed();
     if (ch)
@@ -250,36 +270,22 @@ export function useDownloadFeed(): Feed {
         const m = ev.data;
         if (m && m.id) setMessages((f) => new Map(f).set(m.id, { ...m, heard: Date.now() }));
       };
-    let gone = false;
-    const check = () =>
-      heldNow().then(
-        (h) => {
-          if (gone) return;
-          setHeld((prev) => (same(prev, h) ? prev : h));
-          setMessages((f) => {
-            const n = new Map(
-              [...f].filter(
-                ([id, m]) => FINAL.has(m.status) || h.has(id) || Date.now() - m.heard < 15000,
-              ),
-            );
-            return n.size === f.size ? f : n;
-          });
-        },
-        () => {},
-      );
     check();
-    const t = setInterval(check, 3000);
     return () => {
-      gone = true;
       if (ch) ch.close();
-      clearInterval(t);
     };
-  }, []);
+  }, [check]);
+  const watching = held.size > 0 || [...messages.values()].some((m) => !FINAL.has(m.status));
+  useEffect(() => {
+    if (!watching) return undefined;
+    const t = setInterval(check, 2000);
+    return () => clearInterval(t);
+  }, [watching, check]);
   return useMemo(() => ({ messages, held }), [messages, held]);
 }
 export const isLive = (feed: Feed, id: string, now = Date.now()) => {
   const m = feed.messages.get(id);
-  return feed.held.has(id) || (!!m && now - m.heard < 6000);
+  return feed.held.has(id) || (!!m && now - m.heard < RECENT);
 };
 
 // Held while a download's page may still write files. A second tab for the same download waits
@@ -1341,10 +1347,12 @@ export const reopenLabel = (d: DownloadRecord) =>
       : d.filesDone || d.bytesDone
         ? 'Resume'
         : 'Start';
-// A finished or cancelled download is never live, even while its page is still open.
+// A finished or cancelled download is never live, even while its page is still open, and shows
+// as ended once its page has said so.
 export function withFeed(d: DownloadRecord, feed: Feed, now = Date.now()): Row {
-  if (!isLive(feed, d.id, now)) return d;
-  const r: Row = { ...d, ...feed.messages.get(d.id) };
+  const m = feed.messages.get(d.id);
+  if (!(m && FINAL.has(m.status)) && !isLive(feed, d.id, now)) return d;
+  const r: Row = { ...d, ...m };
   return { ...r, live: !FINAL.has(r.status || 'started') };
 }
 // Downloads of the same sessions and choices, numbered oldest first, for those made more than once.
