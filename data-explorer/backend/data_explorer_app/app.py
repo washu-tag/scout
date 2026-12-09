@@ -462,14 +462,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def text(path: str, user: CurrentUser):
         return await xnat.text(app.state.settings, user.token, "/" + path)
 
-    def aged(user, kind: str):
+    def built(user, kind: str):
         build = index.projects if kind == "projects" else index.sessions
-        return app.state.index_cache.aged(
-            (user.username, kind), lambda: build(app.state.settings, user.token)
-        )
+        return (user.username, kind), lambda: build(app.state.settings, user.token)
 
-    async def cached(user, kind: str):
-        return (await aged(user, kind))[0]
+    def cached(user, kind: str):
+        return app.state.index_cache.get(*built(user, kind))
+
+    def aged(user, kind: str):
+        return app.state.index_cache.aged(*built(user, kind))
 
     @app.get(PROJECTS_PATH)
     async def projects(user: CurrentUser):
