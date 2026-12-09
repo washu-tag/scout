@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { Ctx } from './ctx';
 import { EMPTY_FILTER } from './filters';
 import { projectRoles, shownProject, xnatProject } from './inactive';
-import { ROLE, fmt } from './format';
+import { ROLE, fmt, sortedBy } from './format';
 import type { Filter, Project, ProjectRole, Session } from './types';
 import { Failed, Icon, Mod, Tile } from './ui';
 import { AddToWorklist } from './worklists';
@@ -251,6 +251,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
   const [scanDone, setScanDone] = useState<{ key: string; value: ScanMatch } | null>(null);
   const [term, setTerm] = useState('');
   const [text, setText] = useState('');
+  const typed = useDeferredValue(text);
   const [sort, setSort] = useState<[SortCol, number]>(['date', -1]);
   const [limit, setLimit] = useState(100);
   const [saving, setSaving] = useState(false);
@@ -314,25 +315,22 @@ export function Find({ ctx }: { ctx: Ctx }) {
   // Until XNAT answers, or when it fails, a scan type word matches no session.
   const matched = !scan ? null : scan.sessions || NO_SESSIONS;
 
+  const sorted = useMemo(
+    () => sortedBy(sessions, (x) => String(x[sort[0]] || ''), sort[1]),
+    [sessions, sort],
+  );
   const results = useMemo(() => {
     const ok = matcher(f, projects, matched);
-    const s = text.trim().toLowerCase();
-    return sessions
-      .filter(
-        (x) =>
-          ok(x) &&
-          (!s ||
-            x.label.toLowerCase().includes(s) ||
-            (x.subjectLabel || '').toLowerCase().includes(s) ||
-            (x.accession || '').toLowerCase().includes(s)),
-      )
-      .sort(
-        (a, b) =>
-          String(a[sort[0]] || '').localeCompare(String(b[sort[0]] || ''), undefined, {
-            numeric: true,
-          }) * sort[1],
-      );
-  }, [sessions, projects, f, matched, text, sort]);
+    const s = typed.trim().toLowerCase();
+    return sorted.filter(
+      (x) =>
+        ok(x) &&
+        (!s ||
+          x.label.toLowerCase().includes(s) ||
+          (x.subjectLabel || '').toLowerCase().includes(s) ||
+          (x.accession || '').toLowerCase().includes(s)),
+    );
+  }, [sorted, projects, f, matched, typed]);
 
   const facets = useMemo(() => {
     const base = (skip: string) => sessions.filter(matcher(f, projects, matched, skip));
@@ -403,8 +401,11 @@ export function Find({ ctx }: { ctx: Ctx }) {
     setTerm('');
   };
   const chips = applied(f, ctx);
-  const projectsHit = new Set(results.map((r) => r.project)).size;
-  const selHere = results.filter((r) => ctx.sel.has(r.id)).length;
+  const projectsHit = useMemo(() => new Set(results.map((r) => r.project)).size, [results]);
+  const selHere = useMemo(
+    () => results.filter((r) => ctx.sel.has(r.id)).length,
+    [results, ctx.sel],
+  );
   const allSel =
     results.length > 0 &&
     selHere === Math.min(results.length, limit) &&
