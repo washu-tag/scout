@@ -16,10 +16,6 @@ data:
         appUrl: {{ printf "https://%s" (include "data-explorer.host" .) | quote }}
         redirectUris:
           - {{ printf "https://%s/auth/callback" (include "data-explorer.host" .) | quote }}
-        roles: [data-explorer-user]
-        grants:
-          scout-user: [data-explorer-user]
-          scout-admin: [data-explorer-user]
         secretRef:
           name: {{ .Values.client.secretName }}
         clientScopes: [xnat-audience{{ if .Values.trino.enabled }}, trino-audience{{ end }}]

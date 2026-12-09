@@ -1,9 +1,16 @@
 import pytest
 from data_explorer_app import xnat
 from data_explorer_app.app import create_app
+from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+
+
+def signed_in(app, client):
+    """A session cookie, which writes need before the user is looked up."""
+    client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
+    return client
 
 
 @pytest.fixture
@@ -113,7 +120,7 @@ def test_a_page_whose_last_part_has_a_dot_still_loads(client):
 
 
 def test_api_needs_session_and_is_read_only(client):
-    assert client.get("/api/xnat/data/projects").status_code == 401
+    assert client.get("/api/xnat/data/projects").status_code == 440
     assert client.post("/api/xnat/data/projects").status_code == 405
     assert (
         client.put("/api/projects/P1/members/bob", json={"role": "owner"}).status_code
@@ -454,7 +461,7 @@ def test_launch_needs_same_origin_json(client):
     same = client.post(
         url, json=body, headers={"origin": "https://data-explorer.localtest.me:9443"}
     )
-    assert same.status_code == 401
+    assert same.status_code == 440
 
 
 def run_launch(monkeypatch, settings, sessions, project_of):
@@ -540,15 +547,18 @@ def test_runs_keep_only_the_session_and_status(monkeypatch):
 
     async def fake_fetch(settings, token, path, query, limit):
         assert path == "/xapi/projects/P1/containers"
-        return (
-            b'[{"id": 7, "wrapper-id": 4, "status": "Complete", "status-time": 1700000000000,'
-            b' "env": {"XNAT_PASS": "secret"}, "inputs": [{"type": "wrapper-external",'
-            b' "name": "session", "value": "/archive/experiments/E1"}]}]',
-            "application/json",
+        run = (
+            b'{"id": %d, "user-id": "%s", "wrapper-id": 4, "status": "Complete",'
+            b' "status-time": 1700000000000, "env": {"XNAT_PASS": "secret"}, "inputs":'
+            b' [{"type": "wrapper-external", "name": "session",'
+            b' "value": "/archive/experiments/E1"}]}'
+        )
+        return b"[" + run % (7, b"jsmith") + b"," + run % (8, b"alice") + b"]", (
+            "application/json"
         )
 
     monkeypatch.setattr(xnat, "fetch", fake_fetch)
-    assert asyncio.run(process.runs(Settings(), "t", "P1")) == [
+    assert asyncio.run(process.runs(Settings(), "t", "P1", "jsmith")) == [
         {
             "id": 7,
             "session": "E1",
@@ -576,10 +586,10 @@ def test_worklist_writes_need_same_origin(client):
         ).status_code
         == 405
     )
-    assert client.delete("/api/worklists/x", headers=same).status_code == 401
+    assert client.delete("/api/worklists/x", headers=same).status_code == 440
     assert (
         client.put("/api/worklists/x/items/E1", json={}, headers=same).status_code
-        == 401
+        == 440
     )
     assert client.delete("/api/xnat/data/projects", headers=same).status_code == 405
 
@@ -717,7 +727,7 @@ def test_prepare_needs_same_origin_json(client):
         client.post(
             url, json={}, headers={"origin": "https://data-explorer.localtest.me:9443"}
         ).status_code
-        == 401
+        == 440
     )
 
 
@@ -751,8 +761,8 @@ def test_hashed_bundles_cache_and_the_page_does_not(client, tmp_path):
 def test_download_progress_needs_same_origin(client):
     same = {"origin": "https://data-explorer.localtest.me:9443"}
     assert client.patch("/api/downloads/x", json={}).status_code == 405
-    assert client.patch("/api/downloads/x", json={}, headers=same).status_code == 401
-    assert client.post("/api/archive/size", json={}, headers=same).status_code == 401
+    assert client.patch("/api/downloads/x", json={}, headers=same).status_code == 440
+    assert client.post("/api/archive/size", json={}, headers=same).status_code == 440
     assert client.put("/api/downloads/x", json={}, headers=same).status_code == 405
 
 
@@ -849,7 +859,7 @@ def test_scan_quality_is_written_to_xnat_as_the_user(monkeypatch):
     monkeypatch.setattr(xnat, "put_fields", put_fields)
     app = create_app(Settings(session_secret="x" * 32))
     app.dependency_overrides[get_user] = lambda: User(username="jsmith", token="t")
-    client = TestClient(app)
+    client = signed_in(app, TestClient(app))
     same = {"origin": "https://data-explorer.localtest.me:9443"}
     url = "/api/scans/E1/2/quality"
     assert client.put(url, json={"quality": "usable"}, headers=same).json() == {
@@ -899,7 +909,7 @@ def test_incoming_sessions_are_archived_and_deleted_in_xnat_as_the_user(monkeypa
     monkeypatch.setattr(xnat, "_client", fake_client)
     app = create_app(Settings(session_secret="x" * 32))
     app.dependency_overrides[get_user] = lambda: User(username="jsmith", token="t")
-    client = TestClient(app)
+    client = signed_in(app, TestClient(app))
     same = {"origin": "https://data-explorer.localtest.me:9443"}
     base = "/api/incoming/P1/20260101_101010123/S1_MR"
     assert client.post(base + "/archive", json={}, headers=same).status_code == 200

@@ -6,6 +6,7 @@ import pytest
 from data_explorer_app import index, xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
+from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
 from data_explorer_app.worklists import Store
 from fastapi.testclient import TestClient
@@ -68,6 +69,7 @@ def as_user(db, tmp_path):
     who = {"name": "alice"}
     app.dependency_overrides[get_user] = lambda: User(username=who["name"], token="t")
     with TestClient(app, follow_redirects=False, headers=ORIGIN) as client:
+        client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
 
         def switch(name):
             who["name"] = name
@@ -523,3 +525,24 @@ def test_access_requests_wait_for_an_owner(as_user, groups):
     )
     assert held["carol"] == {"collaborator"}
     assert as_user("alice").get("/api/projects/P1/access").json()["requests"] == []
+
+
+def test_a_launch_is_recorded_only_where_launching_is_on(as_user):
+    wid = make(as_user("alice"))
+    as_user("alice").put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
+    response = as_user("bob").patch(
+        f"/api/worklists/{wid}", json={"launched": True, "count": 3}
+    )
+    assert response.status_code == 403
+    activity = as_user("alice").get(f"/api/worklists/{wid}").json()["activity"]
+    assert not [a for a in activity if a["action"] == "launched"]
+
+
+def test_a_readers_counts_cover_only_sessions_they_can_see(as_user):
+    alice = as_user("alice")
+    wid = make(alice)
+    alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
+    alice.put(f"/api/worklists/{wid}/items/E3", json={"state": "skipped"})
+    seen = as_user("bob").get(f"/api/worklists/{wid}").json()
+    assert "E3" not in [i["id"] for i in seen["items"]]
+    assert seen["counts"]["skipped"] == 0

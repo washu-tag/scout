@@ -14,6 +14,17 @@ settings:
 reconciler:
   namespace: '{{ keycloak_fragment_reconciler_namespace | default(keycloak_namespace) }}'
 
+# oauth2-proxy at the ingress, as for Scout's other services: only approved Scout users reach
+# the app.
+edge:
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: >-
+      kube-system-oauth2-proxy-error@kubernetescrd,
+      kube-system-oauth2-proxy-auth@kubernetescrd
+
+networkPolicy:
+  traefikNamespace: '{{ traefik_namespace }}'
+
 database:
   secretName: '{{ data_explorer_database_secret_name }}'
 

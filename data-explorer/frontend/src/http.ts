@@ -7,6 +7,9 @@ export class ApiError extends Error {
   }
 }
 
+/** 440: the app's own session ended. 401: Scout's sign-in at the ingress answered instead. */
+export const endedSession = (status: number) => status === 440 || status === 401;
+
 /** Sends the window to sign in, at most once a minute, so a sign-in that can't help never loops. */
 export function signIn() {
   try {
@@ -22,9 +25,9 @@ export function signIn() {
 }
 
 async function answer<T>(res: Response): Promise<T> {
-  if (res.status === 401) {
+  if (endedSession(res.status)) {
     signIn();
-    throw new ApiError(401, 'Your session ended. Reload to sign in again.');
+    throw new ApiError(res.status, 'Your session ended. Reload to sign in again.');
   }
   let body: unknown = null;
   try {

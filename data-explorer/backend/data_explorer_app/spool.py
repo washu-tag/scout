@@ -8,10 +8,43 @@ import contextlib
 import os
 import shutil
 import tempfile
+import weakref
 from collections.abc import AsyncIterator
 
 SEGMENT_BYTES = 32 * 1024 * 1024
 READ_BYTES = 1024 * 1024
+
+
+class Budget:
+    """Bytes waiting in segment files across every download at once, so together they stay
+    within the pod's disk. A download that finds it spent stops reading ahead until others are
+    taken."""
+
+    def __init__(self, total: int):
+        self.total = total
+        self.used = 0
+        self._freed = asyncio.Event()
+
+    async def take(self, n: int) -> None:
+        while self.used >= self.total:
+            self._freed.clear()
+            await self._freed.wait()
+        self.used += n
+
+    def release(self, n: int) -> None:
+        self.used -= n
+        self._freed.set()
+
+
+_budgets: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def shared(total: int) -> Budget:
+    """The budget every download on this event loop shares."""
+    loop = asyncio.get_running_loop()
+    if loop not in _budgets:
+        _budgets[loop] = Budget(total)
+    return _budgets[loop]
 
 
 async def relay(
@@ -19,13 +52,15 @@ async def relay(
     limit: int,
     directory: str | None = None,
     segment: int = SEGMENT_BYTES,
+    budget: Budget | None = None,
 ) -> AsyncIterator[bytes]:
-    """Yields what `source` yields, reading ahead of the consumer by at most `limit` bytes. An
-    error from `source` is raised once everything before it has been yielded."""
+    """Yields what `source` yields, reading ahead of the consumer by at most `limit` bytes, and
+    by no more than `budget` has left. An error from `source` is raised once everything before it
+    has been yielded."""
     folder = tempfile.mkdtemp(prefix="download-", dir=directory)
     changed = asyncio.Condition()
     segments: list[str] = []
-    state = {"written": 0, "read": 0, "done": False}
+    state = {"written": 0, "read": 0, "held": 0, "done": False}
     failure: list[Exception] = []
 
     async def fill() -> None:
@@ -37,6 +72,9 @@ async def relay(
                     await changed.wait_for(
                         lambda: state["written"] - state["read"] < limit
                     )
+                if budget:
+                    await budget.take(len(chunk))
+                    state["held"] += len(chunk)
                 if out is None or size >= segment:
                     if out:
                         out.close()
@@ -82,6 +120,9 @@ async def relay(
                 current += 1
                 continue
             yield data
+            if budget:
+                budget.release(len(data))
+                state["held"] -= len(data)
             async with changed:
                 state["read"] += len(data)
                 changed.notify_all()
@@ -89,6 +130,8 @@ async def relay(
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+        if budget:
+            budget.release(state["held"])
         if handle:
             handle.close()
         shutil.rmtree(folder, ignore_errors=True)

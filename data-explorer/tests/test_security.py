@@ -1,0 +1,218 @@
+"""Who may reach what, and how much: sign-in tokens, XNAT paths, request bodies, reports and the
+download spool."""
+
+import asyncio
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+from data_explorer_app import index, process, report, spool, xnat
+from data_explorer_app.app import create_app
+from data_explorer_app.auth import XNAT_SCOPE, User, get_user
+from data_explorer_app.oidc import SESSION_COOKIE, OidcClient
+from data_explorer_app.settings import Settings
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+ORIGIN = {"origin": "https://data-explorer.localtest.me:9443"}
+
+
+def session_row(sid="E1", project="P1", accession="A1", date="2016-03-04"):
+    return [
+        sid,
+        "S1_CT",
+        project,
+        "SUBJ1",
+        "S1",
+        date,
+        "CT",
+        accession,
+        "",
+        "",
+        "xnat:ctSessionData",
+    ]
+
+
+@pytest.fixture
+def fake_index(monkeypatch):
+    async def sessions(settings, token):
+        return {"fields": index.SESSION_FIELDS, "rows": [session_row()]}
+
+    monkeypatch.setattr(index, "sessions", sessions)
+
+
+@pytest.fixture
+def xnat_calls(monkeypatch):
+    calls = []
+
+    def handler(request):
+        calls.append(
+            (request.method, request.url.path, request.headers.get("authorization"))
+        )
+        return httpx.Response(200, json={"ResultSet": {"Result": []}})
+
+    monkeypatch.setattr(
+        xnat,
+        "_client",
+        lambda settings, token, timeout=None: httpx.AsyncClient(
+            base_url="http://xnat",
+            headers={"Authorization": f"Bearer {token}"},
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+    return calls
+
+
+def as_alice(settings=None):
+    app = create_app(settings or Settings(session_secret="x" * 32))
+    app.dependency_overrides[get_user] = lambda: User(
+        username="alice", token="xnat-token", app_token="app-token"
+    )
+    client = TestClient(app, follow_redirects=False)
+    client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
+    return app, client
+
+
+def test_sign_in_asks_for_the_app_alone():
+    url = OidcClient(Settings(client_secret="c" * 32), None).login_url(
+        state="s", nonce="n", verifier="v" * 43
+    )
+    assert XNAT_SCOPE not in parse_qs(urlsplit(url).query)["scope"][0].split()
+
+
+def test_xnat_calls_carry_a_token_exchanged_for_xnat(xnat_calls):
+    app = create_app(Settings(session_secret="x" * 32, client_secret="c" * 32))
+    exchanged = []
+
+    async def access_token(refresh_token):
+        return "app-token", None
+
+    async def exchange_for(token, scope, refused):
+        exchanged.append((token, scope))
+        return "xnat-token"
+
+    app.state.oidc.access_token = access_token
+    app.state.oidc.exchange_for = exchange_for
+    app.state.verifier.verify = lambda token: User(username="alice", token=token)
+    client = TestClient(app)
+    client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
+    assert client.get("/api/xnat/data/projects").status_code == 200
+    assert exchanged == [("app-token", XNAT_SCOPE)]
+    assert xnat_calls[0][2] == "Bearer xnat-token"
+
+
+@pytest.mark.parametrize(
+    "path", ["/data/projects/../users", "/data/projects/./P1/subjects"]
+)
+def test_the_xnat_proxy_refuses_dot_segments(path):
+    with pytest.raises(HTTPException) as exc:
+        xnat.check_request(path, {})
+    assert exc.value.status_code == 404
+
+
+def test_an_encoded_dot_segment_never_reaches_xnat(xnat_calls):
+    _, client = as_alice()
+    assert client.get("/api/xnat/data/projects/%2E%2E/users").status_code == 404
+    assert xnat_calls == []
+
+
+def test_processing_takes_a_project_id_not_a_dot_segment():
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(process.runs(Settings(), "t", "..", "alice"))
+    assert exc.value.status_code == 400
+
+
+def test_a_write_without_a_session_is_refused_before_its_body_is_read():
+    client = TestClient(create_app(Settings(session_secret="x" * 32)))
+    response = client.post(
+        "/api/worklists",
+        content=b'{"name": ',
+        headers={**ORIGIN, "content-type": "application/json"},
+    )
+    assert response.status_code == 440
+
+
+def test_an_oversized_body_is_refused():
+    _, client = as_alice()
+    body = b'{"name": "' + b"x" * (2 * 1024 * 1024) + b'"}'
+    response = client.post(
+        "/api/worklists",
+        content=body,
+        headers={**ORIGIN, "content-type": "application/json"},
+    )
+    assert response.status_code == 413
+
+
+def test_proxied_images_are_not_cached(monkeypatch):
+    async def fetch(settings, token, path, query, limit):
+        return b"\x89PNG", "image/png"
+
+    monkeypatch.setattr(xnat, "fetch", fetch)
+    _, client = as_alice()
+    response = client.get("/api/xnat/xapi/experiments/E1/scan/2/snapshot/4X4")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+
+
+def run_report(monkeypatch, session):
+    asked = []
+
+    def lookup(settings, token, accession, year):
+        asked.append((token, accession, year))
+        return {"report_text": "text"}
+
+    monkeypatch.setattr(report, "lookup", lookup)
+    app, client = as_alice(Settings(session_secret="x" * 32, trino_host="trino"))
+
+    async def exchange_for(token, scope, refused):
+        assert (token, scope) == ("app-token", report.SCOPE)
+        return "trino-token"
+
+    app.state.oidc.exchange_for = exchange_for
+    return client.get("/api/report", params={"session": session}), asked
+
+
+def test_a_report_is_read_for_the_users_own_session(fake_index, monkeypatch):
+    response, asked = run_report(monkeypatch, "E1")
+    assert response.status_code == 200
+    assert asked == [("trino-token", "A1", 2016)]
+
+
+def test_a_report_is_never_read_for_a_session_outside_the_users_index(
+    fake_index, monkeypatch
+):
+    response, asked = run_report(monkeypatch, "E9")
+    assert response.status_code == 404
+    assert asked == []
+
+
+def test_downloads_together_stay_within_the_spool_budget(tmp_path):
+    async def scenario():
+        budget = spool.Budget(100_000)
+        go = asyncio.Event()
+
+        async def source():
+            for _ in range(20):
+                yield b"x" * 10_000
+
+        async def download():
+            relay = spool.relay(source(), 1_000_000, str(tmp_path), budget=budget)
+            got = len(await anext(relay))
+            await go.wait()
+            async for chunk in relay:
+                got += len(chunk)
+            return got
+
+        tasks = [asyncio.create_task(download()) for _ in range(2)]
+        await asyncio.sleep(0.2)
+        held = budget.used
+        go.set()
+        sizes = await asyncio.gather(*tasks)
+        return held, sizes, budget.used
+
+    held, sizes, left = asyncio.run(scenario())
+    # Both browsers have stopped taking, so the two downloads read ahead until the budget is
+    # spent, at most one chunk past it, and no further.
+    assert 100_000 <= held <= 110_000
+    assert sizes == [200_000, 200_000]
+    assert left == 0

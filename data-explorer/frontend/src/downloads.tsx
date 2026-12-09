@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { Ctx } from './ctx';
 import { fmt } from './format';
+import { endedSession } from './http';
 import { xnatProject } from './inactive';
 import type {
   DownloadMode,
@@ -418,7 +419,7 @@ function FolderRun({ ctx, sessions, plan, name, report }: RunProps) {
       return;
     }
     const res = await fetch(e.url!, { credentials: 'same-origin', signal });
-    if (res.status === 401) {
+    if (endedSession(res.status)) {
       s.auth = true;
       throw new Error('Your session ended.');
     }

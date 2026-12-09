@@ -37,7 +37,7 @@ data_explorer_llm_model: ''
 data_explorer_llm_api: ollama
 
 # Lets processing worklists launch XNAT Container Service commands as the
-# signed-in user, the app's only write to XNAT.
+# signed-in user.
 data_explorer_processing_launch: false
 
 # false hides every download option in the app. It isn't access control.

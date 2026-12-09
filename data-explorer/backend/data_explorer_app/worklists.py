@@ -534,7 +534,7 @@ class Store:
             "role": role,
             "members": [dict(m) for m in members],
             "hidden": len(items) - len(shown),
-            "counts": {s: sum(1 for i in items if i["state"] == s) for s in STATES},
+            "counts": {s: sum(1 for i in shown if i["state"] == s) for s in STATES},
             "items": [
                 {
                     "id": i["session_id"],
@@ -565,6 +565,9 @@ class Store:
         async with self.connection() as conn, conn.transaction():
             role = await self._role(conn, wid, username)
             if body.get("launched") is True:
+                count = body.get("count") or 0
+                if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+                    raise HTTPException(400, "A launch count is a whole number.")
                 await conn.execute(
                     "UPDATE worklists SET launched_at = now() WHERE id = %s", (wid,)
                 )
@@ -573,7 +576,7 @@ class Store:
                     wid,
                     username,
                     "launched",
-                    detail={"sessions": body.get("count") or 0},
+                    detail={"sessions": count},
                 )
             changes = {k: body[k] for k in ("name", "kind", "command") if k in body}
             if not changes:

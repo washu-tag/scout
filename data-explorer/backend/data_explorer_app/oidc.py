@@ -39,6 +39,8 @@ REFRESH_MARGIN = 30
 CACHE_SIZE = 4096
 
 SIGN_IN_AGAIN = "Please sign in again."
+# Not 401, which Scout's oauth2-proxy error middleware answers with its own sign-in page.
+SIGN_IN_STATUS = 440
 UNAVAILABLE = "Sign-in is temporarily unavailable. Try again in a few minutes."
 
 log = logging.getLogger(__name__)
@@ -114,7 +116,6 @@ class OidcClient:
         base = settings.oidc_issuer.rstrip("/") + "/protocol/openid-connect"
         self.authorization_endpoint = base + "/auth"
         self.token_endpoint = base + "/token"
-        self.end_session_endpoint = base + "/logout"
         # The access-token verifier's key cache; public keys only.
         self.jwks = jwks
         # sha256(refresh token, or scope and access token) -> (access token, expiry). Bounded;
@@ -135,13 +136,6 @@ class OidcClient:
             "code_challenge_method": "S256",
         }
         return f"{self.authorization_endpoint}?{urlencode(query)}"
-
-    def logout_url(self) -> str:
-        query = {
-            "client_id": self.settings.client_id,
-            "post_logout_redirect_uri": self.settings.app_url,
-        }
-        return f"{self.end_session_endpoint}?{urlencode(query)}"
 
     async def exchange(self, code: str, verifier: str) -> dict[str, Any]:
         """Redeems the authorization code. Returns Keycloak's token response."""
@@ -176,7 +170,7 @@ class OidcClient:
                 refused,
             )
         except SessionEnded:
-            raise HTTPException(401, SIGN_IN_AGAIN) from None
+            raise HTTPException(SIGN_IN_STATUS, SIGN_IN_AGAIN) from None
         token = tokens.get("access_token")
         if not isinstance(token, str) or not token:
             raise HTTPException(502, refused)
@@ -245,12 +239,12 @@ class OidcClient:
         except jwt.PyJWKClientConnectionError:
             raise HTTPException(503, UNAVAILABLE) from None
         except jwt.PyJWTError:
-            raise HTTPException(401, SIGN_IN_AGAIN) from None
+            raise HTTPException(SIGN_IN_STATUS, SIGN_IN_AGAIN) from None
         azp_ok = claims.get("azp", self.settings.client_id) == self.settings.client_id
         if not azp_ok or not secrets.compare_digest(
             str(claims["nonce"]).encode(), nonce.encode()
         ):
-            raise HTTPException(401, SIGN_IN_AGAIN)
+            raise HTTPException(SIGN_IN_STATUS, SIGN_IN_AGAIN)
         return claims
 
     def remember(self, refresh_token: str, tokens: dict[str, Any]) -> None:
@@ -263,9 +257,6 @@ class OidcClient:
             return
         self._prune()
         self._access[key] = (access, time.monotonic() + float(expires_in))
-
-    def forget(self, refresh_token: str) -> None:
-        self._access.pop(_key(refresh_token), None)
 
     async def access_token(self, refresh_token: str) -> tuple[str, str | None]:
         """A valid access token for the session, and the renewed refresh token when Keycloak
