@@ -215,19 +215,25 @@ class Cache:
         self._entries: OrderedDict[tuple, _Entry] = OrderedDict()
 
     async def get(self, key: tuple, build: Callable[[], Awaitable[Any]]) -> Any:
+        return (await self.aged(key, build))[0]
+
+    async def aged(
+        self, key: tuple, build: Callable[[], Awaitable[Any]]
+    ) -> tuple[Any, float]:
+        """The result and how many seconds ago it was built."""
         entry = self._entries.setdefault(key, _Entry())
         self._entries.move_to_end(key)
         while len(self._entries) > self.size:
             self._entries.popitem(last=False)
         age = time.monotonic() - entry.at
         if entry.data is not None and age < self.fresh:
-            return entry.data
+            return entry.data, age
         if entry.task is None or entry.task.done():
             entry.task = asyncio.create_task(self._build(key, entry, build))
             entry.task.add_done_callback(lambda t: t.cancelled() or t.exception())
         if entry.data is not None and age < self.stale:
-            return entry.data
-        return await asyncio.shield(entry.task)
+            return entry.data, age
+        return await asyncio.shield(entry.task), 0.0
 
     def drop(self, key: tuple) -> None:
         self._entries.pop(key, None)

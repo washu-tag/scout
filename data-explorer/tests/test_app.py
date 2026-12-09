@@ -199,6 +199,29 @@ def test_cache_serves_fresh_then_stale_while_rebuilding():
     assert len(calls) == 2
 
 
+def test_cache_says_how_old_a_copy_is():
+    import asyncio
+
+    from data_explorer_app.index import Cache
+
+    async def build():
+        return {"rows": []}
+
+    async def scenario():
+        cache = Cache(fresh=60, stale=180)
+        _, built = await cache.aged(("u", "sessions"), build)
+        cache._entries[("u", "sessions")].at -= 90
+        _, stale = await cache.aged(("u", "sessions"), build)
+        cache._entries[("u", "sessions")].at -= 300
+        _, rebuilt = await cache.aged(("u", "sessions"), build)
+        return built, stale, rebuilt
+
+    built, stale, rebuilt = asyncio.run(scenario())
+    assert built == 0.0
+    assert 90 <= stale < 91
+    assert rebuilt == 0.0
+
+
 def test_cache_rebuilds_a_copy_past_its_stale_limit_before_answering():
     import asyncio
 
