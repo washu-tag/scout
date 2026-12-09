@@ -1,0 +1,35 @@
+---
+- name: Set up the stand-ins ({{ case.name }})
+  ansible.builtin.include_tasks: fake-cluster.yaml
+  vars:
+    _cluster: { fail: { helm: '{{ case.helm }}' } }
+
+- name: Install the chart ({{ case.name }})
+  environment:
+    FAKE_K8S: '{{ _fake_k8s.path }}'
+  block:
+    - name: Run deploy_helm_chart.yaml ({{ case.name }})
+      ansible.builtin.include_role:
+        name: '{{ _roles }}/scout_common'
+        tasks_from: deploy_helm_chart
+      vars:
+        helm_chart_name: open-webui
+        helm_chart_ref: open-webui/open-webui
+        helm_chart_namespace: open-webui
+
+    - name: Note that the install passed ({{ case.name }})
+      ansible.builtin.set_fact:
+        _install_failed: false
+  rescue:
+    - name: Note that the install failed ({{ case.name }})
+      ansible.builtin.set_fact:
+        _install_failed: true
+
+- name: Require the expected verdict and number of Helm calls ({{ case.name }})
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - _install_failed == (not case.ok)
+      - _calls | length == case.calls
+  vars:
+    _calls: "{{ (lookup('file', _fake_k8s.path) | from_json).calls }}"

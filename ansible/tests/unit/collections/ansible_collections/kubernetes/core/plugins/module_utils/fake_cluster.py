@@ -9,7 +9,9 @@ The JSON file that the environment variable FAKE_K8S names holds:
   that matches no rule fails, so a test sees every unexpected request.
 - objects: Kubernetes objects by "Kind/namespace/name", read by k8s_info and
   changed by k8s.
-- fail: {"helm": message} makes the helm stand-in fail with that message.
+- fail: {"helm": message} makes the helm stand-in fail with that message. A
+  list of messages gives each helm call the next one; the last one repeats, and
+  an empty message lets the call pass.
 - calls: what the stand-ins did, one string per call, appended here.
 """
 

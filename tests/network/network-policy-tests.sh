@@ -242,7 +242,7 @@ RESULTS_DIR=$(mktemp -d)
 cleanup() {
   # Kill any still-running kubectl processes
   jobs -p | xargs -r kill 2>/dev/null || true
-  # Best-effort delete any pods that --rm didn't catch (e.g. on signal)
+  # Best-effort delete any pods that are still there (e.g. on signal)
   for i in "${!NAMES[@]}"; do
     $KUBECTL delete pod -n "${NAMESPACES[$i]}" "${NAMES[$i]}" \
       --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -279,9 +279,17 @@ for i in "${!NAMES[@]}"; do
   loop=${loop//__PATH__/${PATHS[$i]}}
 
   (
-    $KUBECTL run "$name" -n "$namespace" --restart=Never --rm --attach=true \
+    if $KUBECTL run "$name" -n "$namespace" --restart=Never --request-timeout=30s \
       ${label_arg[@]+"${label_arg[@]}"} --image=curlimages/curl --command -- \
-      sh -c "$loop" >"$RESULTS_DIR/$name.out" 2>&1 || true
+      sh -c "$loop" >/dev/null 2>"$RESULTS_DIR/$name.err"; then
+      $KUBECTL wait pod/"$name" -n "$namespace" --timeout=120s \
+        --for=jsonpath='{.status.containerStatuses[0].state.terminated}' \
+        >/dev/null 2>>"$RESULTS_DIR/$name.err" || true
+      $KUBECTL logs "$name" -n "$namespace" --request-timeout=30s \
+        >"$RESULTS_DIR/$name.out" 2>>"$RESULTS_DIR/$name.err" || true
+    fi
+    $KUBECTL delete pod "$name" -n "$namespace" --ignore-not-found --wait=false \
+      --request-timeout=30s >/dev/null 2>&1 || true
   ) &
 done
 
@@ -300,7 +308,7 @@ for i in "${!NAMES[@]}"; do
   expected=${EXPECTED[$i]}
   out_file="$RESULTS_DIR/$name.out"
 
-  actual=$(grep -oE 'RESULT=[0-9]+' "$out_file" 2>/dev/null | tail -1 | cut -d= -f2)
+  actual=$(grep -oE 'RESULT=[0-9]+' "$out_file" 2>/dev/null | tail -1 | cut -d= -f2 || true)
   actual=${actual:-no-result}
 
   if [ "$actual" = "$expected" ]; then
@@ -309,7 +317,7 @@ for i in "${!NAMES[@]}"; do
   else
     echo -e "  ${RED}FAIL${RESET} $name (got RESULT=$actual, expected RESULT=$expected)"
     echo "  --- Pod output ---"
-    sed 's/^/    /' "$out_file"
+    sed 's/^/    /' "$out_file" "$RESULTS_DIR/$name.err" 2>/dev/null || true
     echo "  ------------------"
     FAIL=$((FAIL + 1))
     FAILED_NAMES+=("$name")

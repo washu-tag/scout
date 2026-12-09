@@ -39,7 +39,10 @@ k3s_cluster:
     # (below) moves the local-path PVs there too. K3S_DATA_DIR is templated in
     # by the "Prepare inventory.yaml" workflow step. CI-only: production keeps
     # the default data-dir (/var/lib/rancher/k3s).
-    k3s_extra_args: '--data-dir K3S_DATA_DIR'
+    # etcd-compaction-interval=0 stops the API server's datastore compaction
+    # requests: k3s can exit when one compaction step reaches its 5 s limit, and a
+    # CI cluster does not live long enough to need compaction. CI-only.
+    k3s_extra_args: '--data-dir K3S_DATA_DIR --kube-apiserver-arg=etcd-compaction-interval=0'
 
     # CoreDNS: resolve *.scout.test to the node IP inside the cluster
     coredns_extra_server_blocks:

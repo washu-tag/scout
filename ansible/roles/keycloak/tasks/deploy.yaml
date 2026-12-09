@@ -19,6 +19,9 @@
         url: '{{ keycloak_operator_url }}/kustomization.yml'
         return_content: true
       register: keycloak_operator_release
+      until: keycloak_operator_release is succeeded
+      retries: 3
+      delay: 15
 
     - name: Apply Keycloak CRDs
       no_log: true
@@ -26,6 +29,10 @@
         state: present
         src: '{{ keycloak_operator_url }}/{{ item }}'
       loop: "{{ (keycloak_operator_release.content | from_yaml).resources | reject('equalto', 'kubernetes.yml') | list }}"
+      register: keycloak_crds_result
+      until: keycloak_crds_result is succeeded
+      retries: 3
+      delay: 15
 
     - name: Apply Keycloak Operator
       no_log: true
@@ -33,6 +40,10 @@
         state: present
         src: '{{ keycloak_operator_url }}/kubernetes.yml'
         namespace: '{{ keycloak_namespace }}'
+      register: keycloak_operator_result
+      until: keycloak_operator_result is succeeded
+      retries: 3
+      delay: 15
 
 - name: Override Keycloak operator image pull policy
   when: keycloak_image_pull_policy is defined

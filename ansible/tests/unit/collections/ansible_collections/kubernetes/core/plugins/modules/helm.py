@@ -24,8 +24,10 @@ def main():
     )
     p = module.params
     state = fake_cluster.load()
-    fake_cluster.record(state, f"helm {p['release_state']} {p['name']}")
     message = state.get("fail", {}).get("helm")
+    if isinstance(message, list):
+        message = message.pop(0) if len(message) > 1 else message[0]
+    fake_cluster.record(state, f"helm {p['release_state']} {p['name']}")
     if message:
         module.fail_json(msg=message, stderr=message)
     module.exit_json(changed=True, stderr="")

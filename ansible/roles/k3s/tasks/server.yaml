@@ -47,6 +47,10 @@
     K3S_KUBECONFIG_MODE: '0640'
     K3S_KUBECONFIG_GROUP: '{{ kubeconfig_group }}'
   register: k3s_install_result
+  # Only a failed download of the k3s release is tried again.
+  until: not (k3s_install_result is failed and 'Download failed' in (k3s_install_result.stderr | default('')))
+  retries: 3
+  delay: 15
 
 - name: Restart k3s to apply configuration changes
   ansible.builtin.systemd:

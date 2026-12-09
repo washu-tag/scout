@@ -461,7 +461,7 @@ jobs:
       - name: 'Unit tests: filter plugins'
         shell: bash
         run: cd ansible && pytest tests/unit/filter_plugins/ -v
-      - name: 'Ansible tests: staging CA, Ollama model storage, Squid config, XNAT role reconciler, XNAT REST API calls'
+      - name: 'Ansible tests: staging CA, Ollama model storage, Squid config, XNAT role reconciler, XNAT REST API calls, Helm chart download retry'
         shell: bash
         run: |
           cd ansible
@@ -473,6 +473,7 @@ jobs:
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler-tasks.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-api.yaml
+          ansible-playbook -i localhost, tests/unit/roles/helm-chart-fetch.yaml
       - name: 'Unit tests: Open WebUI link sanitizer filter'
         shell: bash
         run: cd helm/open-webui-bootstrap && PYTHONPATH=files/payloads pytest tests/test_link_sanitizer_filter.py -v
@@ -557,8 +558,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install pyyaml pytest
-      - name: 'Unit tests: chart render checks, realm import secret check, smoke-test-xnat path filter'
-        run: python -m pytest -q .github/scripts/test_check_chart_renders.py .github/scripts/test_realm_secret_check.py .github/scripts/test_xnat_ci_scope.py
+      - name: 'Unit tests: chart render checks, realm import secret check, smoke-test-xnat path filter, NetworkPolicy test script, smoke-test settings'
+        run: python -m pytest -q .github/scripts/test_check_chart_renders.py .github/scripts/test_realm_secret_check.py .github/scripts/test_xnat_ci_scope.py .github/scripts/test_network_policy_tests.py .github/scripts/test_ci_settings.py
       - name: Charts render with every ci/*-values.yaml
         run: .github/scripts/check-chart-renders.py
       - name: 'Keycloak realm: what enableXnat adds'
@@ -1231,6 +1232,7 @@ jobs:
   smoke-test:
     name: smoke-test-${{ matrix.side }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     needs:
       - changes
       - lint
@@ -1539,8 +1541,20 @@ jobs:
         if: failure()
         shell: bash
         run: |
+          # k3s first: these lines need no API server, which is down after a k3s exit.
+          sudo systemctl show k3s -p NRestarts -p ExecMainStartTimestamp || true
+          if journal=$(sudo journalctl -u k3s --no-pager -o short-precise); then
+            grep -E 'level=fatal|COMPACT|Compact failed|Starting k3s v|panic:|Main process exited|Scheduled restart job' <<<"$journal" \
+              | tail -200 | cut -c1-300 || true
+            # Counted, not printed: a Slow SQL line repeats the statement with its key names.
+            echo "Slow SQL lines in the k3s journal: $(grep -c 'Slow SQL' <<<"$journal" || true)"
+          else
+            echo "Slow SQL lines in the k3s journal: unknown"
+          fi
+          sudo journalctl -k --no-pager | grep -iE 'out of memory|oom-kill|blocked for more than' | tail -20 | cut -c1-300 || true
+          cat /proc/pressure/io /proc/pressure/cpu /proc/pressure/memory || true
           sudo -E kubectl get pods -A
-          sudo -E kubectl get events -A --sort-by='.lastTimestamp' | tail -50
+          sudo -E kubectl get events -A --sort-by='.lastTimestamp' | tail -200
       - name: 'Debug - all pod logs'
         if: failure()
         shell: bash

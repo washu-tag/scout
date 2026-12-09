@@ -1,0 +1,36 @@
+---
+# Run from ansible/ with ANSIBLE_COLLECTIONS_PATH=tests/unit/collections, so that
+# kubernetes.core is the stand-in collection.
+- name: Verify that a Helm install retries a failed chart download and no other failure
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    _roles: '{{ playbook_dir }}/../../../roles'
+    local_kubeconfig_yaml: /dev/null
+    kubeconfig_yaml: /dev/null
+    _helm_chart_fetch_retry_delay: 0
+    _fetch_error: "Error: failed to fetch https://helm.openwebui.com/open-webui-16.6.0.tgz : 503 Service Unavailable\n"
+  tasks:
+    - name: Install a chart against each script of Helm answers
+      ansible.builtin.include_tasks: helm-chart-fetch-case.yaml
+      loop:
+        - name: the chart installs at once
+          helm: ['']
+          ok: true
+          calls: 1
+        - name: one failed download, then the chart installs
+          helm: ['{{ _fetch_error }}', '']
+          ok: true
+          calls: 2
+        - name: the download fails every time
+          helm: ['{{ _fetch_error }}']
+          ok: false
+          calls: 4
+        - name: the install fails for another reason
+          helm: ['timed out waiting for the condition']
+          ok: false
+          calls: 1
+      loop_control:
+        loop_var: case
+        label: '{{ case.name }}'
