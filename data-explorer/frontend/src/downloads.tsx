@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { Ctx } from './ctx';
 import { fmt } from './format';
 import { endedSession } from './http';
@@ -279,18 +279,13 @@ export const isLive = (feed: Feed, id: string, now = Date.now()) => {
   return feed.held.has(id) || (!!m && now - m.heard < 6000);
 };
 
-// Held while a download's page is open here. A second tab for the same download waits for it,
-// and takes over when the first one closes, so two tabs never write the same files.
+// Held while a download's page may still write files. A second tab for the same download waits
+// for it, and takes over when the first one closes, so two tabs never write the same files.
 function useDownloadLock(id: string, on: boolean) {
   const [mine, setMine] = useState<boolean | null>(() => (navigator.locks ? null : true));
   useEffect(() => {
-    if (!on) return undefined;
-    here.add(id);
     const locks = navigator.locks;
-    if (!locks)
-      return () => {
-        here.delete(id);
-      };
+    if (!on || !locks) return undefined;
     let gone = false;
     let release = () => {};
     const stop = new AbortController();
@@ -309,7 +304,6 @@ function useDownloadLock(id: string, on: boolean) {
       .catch(() => {});
     return () => {
       gone = true;
-      here.delete(id);
       stop.abort();
       release();
     };
@@ -364,6 +358,51 @@ interface RunProps {
   plan: Plan;
   name: string;
   report: Report;
+}
+
+const CANCEL =
+  "Cancel this download? You won't be able to resume it. Files already saved stay where they are.";
+
+function Where({ label, dir, name }: { label: string; dir: string | null; name: string }) {
+  return (
+    <div className="dm-where">
+      <span className="muted">{label}</span>
+      <span className="dm-path mono">
+        <Icon name="folder" />
+        <span>
+          {dir && <span className="muted">{dir}/</span>}
+          {name}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+function Saved(p: {
+  files: number;
+  sessions: number;
+  bytes: number;
+  skipped?: number;
+  dir: string | null;
+  name: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="dm-run">
+      <div className="dm-done">
+        <Tile tone="emerald" icon="check" />
+        <div>
+          <h2>{`All ${fmt.plural(p.files, 'file')} saved`}</h2>
+          <p className="muted num">
+            {`${fmt.plural(p.sessions, 'session')} · ${fmt.bytes(p.bytes)}`}
+            {p.skipped ? ` · ${fmt.plural(p.skipped, 'file')} already there` : ''}
+          </p>
+        </div>
+      </div>
+      <Where label="Saved to" dir={p.dir} name={p.name} />
+      {p.children}
+    </div>
+  );
 }
 
 /* ---------- folder mode ---------- */
@@ -662,6 +701,7 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
   const needFolder = !folder && !sample;
   const busy = state === 'running' || state === 'paused';
   const start = job.filesDone || job.bytesDone ? 'Resume' : 'Start download';
+  const dir = folder ? folder.label : saved ? saved.name : null;
   // The buttons sit in the header row and keep their place; everything that comes and goes is below.
   const actions = needFolder ? (
     saved ? (
@@ -702,8 +742,7 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
       <button
         className="btn"
         onClick={() => {
-          if (confirm('Cancel this download? It ends here; you can delete the files saved so far.'))
-            stop('cancel');
+          if (confirm(CANCEL)) stop('cancel');
         }}
       >
         Cancel
@@ -714,8 +753,7 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
       <button
         className="btn"
         onClick={() => {
-          if (confirm('Cancel this download? It ends here; you can delete the files saved so far.'))
-            setState('stopped');
+          if (confirm(CANCEL)) setState('stopped');
         }}
       >
         Cancel
@@ -736,50 +774,74 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
       ctx.toast(`The folder could not be deleted: ${why(e)}`);
     }
   };
+  if (state === 'done' && !failed.length)
+    return (
+      <Saved
+        files={plan.entries.length}
+        sessions={sessions.length}
+        bytes={total}
+        skipped={seen.skipped}
+        dir={dir}
+        name={name}
+      >
+        <p className="muted">You can close this tab.</p>
+      </Saved>
+    );
   return (
     <div className="dm-run">
       <div className="dm-head">
         <div className="dm-amount">
-          <b className="num dm-big">{fmt.bytes(moved)}</b>
-          <span className="muted num">
-            {'of '}
-            {fmt.bytes(total)}
-          </span>
+          {state === 'ready' ? (
+            <>
+              <b className="num dm-big">{fmt.bytes(total)}</b>
+              <span className="muted num">{fmt.plural(plan.entries.length, 'file')}</span>
+            </>
+          ) : (
+            <>
+              <b className="num dm-big">{fmt.bytes(moved)}</b>
+              <span className="muted num">
+                {'of '}
+                {fmt.bytes(total)}
+              </span>
+            </>
+          )}
         </div>
         <div className="actions dm-actions">{actions}</div>
       </div>
-      <span
-        className="progress dm-bar"
-        role="progressbar"
-        aria-valuenow={Math.floor(pct)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-label="Download progress"
-      >
-        <i style={{ width: pct + '%' }} />
-      </span>
-      <div className="dm-row muted num">
-        <span>
-          {fmt.num(seen.done)}
-          {' of '}
-          {fmt.num(plan.entries.length)}
-          {' files'}
-          {seen.skipped ? ` · ${fmt.num(seen.skipped)} already there` : ''}
-          {failed.length ? ` · ${failed.length} failed` : ''}
-        </span>
-        <span>
-          <b className="dm-pct">{Math.floor(pct)}%</b>
-          {state === 'running'
-            ? ` · ${seen.speed ? fmt.bytes(seen.speed) + '/s' : 'starting…'}${eta ? ' · ' + eta : ''}`
-            : state === 'paused'
-              ? ' · Paused'
-              : state === 'stopped'
-                ? ' · Cancelled'
-                : state === 'done'
-                  ? ' · Finished'
-                  : ''}
-        </span>
-      </div>
+      {state !== 'ready' && (
+        <>
+          <span
+            className="progress dm-bar"
+            role="progressbar"
+            aria-valuenow={Math.floor(pct)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label="Download progress"
+          >
+            <i style={{ width: pct + '%' }} />
+          </span>
+          <div className="dm-row muted num">
+            <span>
+              {fmt.num(seen.done)}
+              {' of '}
+              {fmt.num(plan.entries.length)}
+              {' files'}
+              {seen.skipped ? ` · ${fmt.num(seen.skipped)} already there` : ''}
+              {failed.length ? ` · ${failed.length} failed` : ''}
+            </span>
+            <span>
+              <b className="dm-pct">{Math.floor(pct)}%</b>
+              {state === 'running'
+                ? ` · ${seen.speed ? fmt.bytes(seen.speed) + '/s' : 'starting…'}${eta ? ' · ' + eta : ''}`
+                : state === 'paused'
+                  ? ' · Paused'
+                  : state === 'stopped'
+                    ? ' · Cancelled'
+                    : ''}
+            </span>
+          </div>
+        </>
+      )}
       {busy && (
         <div className="dm-active">
           {Array.from({ length: WORKERS }, (_, i) => {
@@ -803,29 +865,27 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
           })}
         </div>
       )}
-      {needFolder && !saved && (
-        <p className="muted dm-where">
-          {'Data Explorer writes a folder named '}
-          <span className="mono">{name}</span>
-          {
-            ' inside the folder you choose, with one subfolder per session. If the download stops, Resume carries on in the same folder and skips the files already there.'
+      {state !== 'stopped' && (
+        <Where
+          label={
+            busy
+              ? 'Saving to'
+              : dir || !needFolder
+                ? 'Saves to'
+                : 'Saves to a new folder inside the one you choose'
           }
-        </p>
+          dir={dir}
+          name={name}
+        />
       )}
-      {(folder || saved) && (
-        <p className="muted dm-where">
-          <Icon name="folder" size={14} />
-          {' Saving to '}
-          <span className="mono">
-            {folder ? folder.label : saved!.name}/{name}
-          </span>
-        </p>
+      {needFolder && !saved && (
+        <p className="muted">If the download stops, Resume picks up where it left off.</p>
       )}
       {state === 'running' && (
         <div className="note t-slate">
           <Icon name="lock" />
-          Keep this tab open until it finishes. Data Explorer keeps your computer awake meanwhile,
-          and asks before the tab closes. Progress also shows under Downloads in Data Explorer.
+          Keep this tab open until the download finishes. Data Explorer keeps your computer awake
+          until then.
         </div>
       )}
       {seen.auth && (
@@ -872,25 +932,6 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
               Delete saved files
             </button>
           )}
-        </div>
-      )}
-      {state === 'done' && !failed.length && (
-        <div className="dm-done">
-          <Tile tone="emerald" icon="check" />
-          <div>
-            <h2>
-              {'All '}
-              {fmt.plural(plan.entries.length, 'file')}
-              {' saved'}
-            </h2>
-            <p className="muted">
-              {fmt.plural(sessions.length, 'session')}
-              {', '}
-              {fmt.bytes(total)}
-              {seen.skipped ? `, of which ${fmt.num(seen.skipped)} files were already there` : ''}.
-              You can close this tab.
-            </p>
-          </div>
         </div>
       )}
       {failed.length > 0 && (state === 'paused' || state === 'done') && (
@@ -1030,11 +1071,92 @@ function PartsRun({ ctx, job, sessions, plan, name, report }: RunProps) {
 }
 
 /* ---------- the page ---------- */
+// A finished download opens to what it saved. Downloading it again is a new download.
+function Finished({ ctx, job, name }: { ctx: Ctx; job: DownloadRecord; name: string }) {
+  const [dir, setDir] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  useEffect(() => {
+    let on = true;
+    savedFolder(job.id).then((d) => {
+      if (on && d) setDir(d.name);
+    });
+    return () => {
+      on = false;
+    };
+  }, [job.id]);
+  const again = async () => {
+    setStarting(true);
+    try {
+      const { id } = await ctx.api.createDownload({
+        sessions: job.sessions,
+        scanTypes: job.scanTypes,
+        formats: job.formats,
+        layout: job.layout,
+        simplified: job.simplified,
+        mode: job.mode,
+        id: ctx.api.downloadId(),
+      });
+      if (ctx.api.mode === 'sample') ctx.nav({ view: 'download', download: id });
+      else location.assign(`/downloads/${encodeURIComponent(id)}`);
+    } catch (e) {
+      setStarting(false);
+      ctx.toast(why(e));
+    }
+  };
+  const files = job.filesTotal ?? job.filesDone ?? 0;
+  const bytes = job.bytesTotal ?? job.bytesDone ?? job.size ?? 0;
+  const button = (
+    <div className="actions">
+      <button className="btn" disabled={starting} onClick={again}>
+        <Icon name="download" />
+        Download again
+      </button>
+    </div>
+  );
+  if (job.mode === 'parts')
+    return (
+      <div className="dm-run">
+        <div className="dm-done">
+          <Tile tone="emerald" icon="check" />
+          <div>
+            <h2>{`All ${fmt.plural(files, 'zip part')} sent to your browser`}</h2>
+            <p className="muted num">
+              {`${fmt.plural(job.sessions.length, 'session')} · ${fmt.bytes(bytes)}`}. Your
+              browser's downloads list shows where they were saved.
+            </p>
+          </div>
+        </div>
+        {button}
+      </div>
+    );
+  return (
+    <Saved files={files} sessions={job.sessions.length} bytes={bytes} dir={dir} name={name}>
+      {button}
+    </Saved>
+  );
+}
+
 export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
   const framed = ctx.api.mode === 'live' && window.parent !== window;
-  const mine = useDownloadLock(id, !framed);
   const job = useLoad(() => ctx.api.getDownload(id), [id]);
+  const finished = job.data?.status === 'done';
+  const [ended, setEnded] = useState(false);
+  const mine = useDownloadLock(id, !framed && !!job.data && !finished && !ended);
   const report = useReporter(ctx, id);
+  const reportRun = useCallback<Report>(
+    (m, save) => {
+      report(m, save);
+      if (FINAL.has(m.status)) setEnded(true);
+    },
+    [report],
+  );
+  useEffect(() => {
+    if (framed) return undefined;
+    here.add(id);
+    return () => {
+      here.delete(id);
+    };
+  }, [id, framed]);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [listed, setListed] = useState(0);
   const [error, setError] = useState<unknown>(null);
@@ -1042,7 +1164,7 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
     ? job.data.sessions.map((sid) => ctx.byId.get(sid)).filter((s): s is Session => !!s)
     : [];
   useEffect(() => {
-    if (!job.data || !ctx.index || plan || framed || !mine) return;
+    if (!job.data || !ctx.index || plan || framed || finished || !mine) return;
     report({ status: 'listing', filesDone: 0, filesTotal: sessions.length }, true);
     listFiles(ctx, job.data, sessions, (n) => {
       setListed(n);
@@ -1089,26 +1211,37 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
       </div>
     );
   const name = job.data ? jobName(job.data, sessions) : '';
+  const missing = job.data ? job.data.sessions.length - sessions.length : 0;
   return (
     <div className="wrap dm">
       {job.data && (
-        <p className="muted" style={{ margin: 0 }}>
-          {fmt.plural(job.data.sessions.length, 'session')}
-          {' · '}
-          {job.data.scanTypes.length > 3
-            ? fmt.plural(job.data.scanTypes.length, 'scan type')
-            : job.data.scanTypes.join(', ')}
-          {' · '}
-          {job.data.formats.join(', ')}
-          {' · '}
-          {job.data.layout === 'project'
-            ? 'folders by project and subject'
-            : 'a folder per session'}
-        </p>
+        <header className="dm-top">
+          <h1>
+            {job.data.sessions.length === 1 && sessions.length === 1
+              ? `Download ${sessions[0].label}`
+              : `Download ${fmt.plural(job.data.sessions.length, 'session')}`}
+          </h1>
+          <p className="muted">
+            {[
+              job.data.scanTypes.length > 3
+                ? fmt.plural(job.data.scanTypes.length, 'scan type')
+                : job.data.scanTypes.join(', '),
+              job.data.formats.join(', '),
+              job.data.layout === 'project'
+                ? 'folders by project and subject'
+                : 'a folder per session',
+            ].join(' · ')}
+          </p>
+        </header>
       )}
       {job.loading && <Loading what="the download" />}
       {job.error && <Failed error={job.error} />}
-      {job.data && !plan && !error && (
+      {job.data && finished && (
+        <div className="panel">
+          <Finished ctx={ctx} job={job.data} name={name} />
+        </div>
+      )}
+      {job.data && !finished && !plan && !error && (
         <div className="panel dm-step">
           <span className="spin" aria-hidden="true" />
           <div>
@@ -1123,17 +1256,20 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
         </div>
       )}
       {!!error && <Failed error={error} />}
-      {job.data && sessions.length < job.data.sessions.length && (
+      {!finished && missing > 0 && (
         <div className="note t-amber">
           <Icon name="alert" />
-          {fmt.plural(job.data.sessions.length - sessions.length, 'session')}
-          {' in this download '}
-          {job.data.sessions.length - sessions.length === 1 ? 'is' : 'are'}
-          {' no longer in your XNAT projects and will be left out.'}
+          <span>
+            {fmt.plural(missing, 'session')}
+            {' in this download '}
+            {missing === 1 ? 'is' : 'are'}
+            {' no longer in your XNAT projects and will be left out.'}
+          </span>
         </div>
       )}
       {plan &&
         job.data &&
+        !finished &&
         (plan.entries.length ? (
           <div className="panel">
             {folderMode ? (
@@ -1143,7 +1279,7 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
                 sessions={sessions}
                 plan={plan}
                 name={name}
-                report={report}
+                report={reportRun}
               />
             ) : (
               <PartsRun
@@ -1152,7 +1288,7 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
                 sessions={sessions}
                 plan={plan}
                 name={name}
-                report={report}
+                report={reportRun}
               />
             )}
           </div>
@@ -1202,6 +1338,12 @@ export const reopenLabel = (d: DownloadRecord) =>
       : d.filesDone || d.bytesDone
         ? 'Resume'
         : 'Start';
+// A finished or cancelled download is never live, even while its page is still open.
+export function withFeed(d: DownloadRecord, feed: Feed, now = Date.now()): Row {
+  if (!isLive(feed, d.id, now)) return d;
+  const r: Row = { ...d, ...feed.messages.get(d.id) };
+  return { ...r, live: !FINAL.has(r.status || 'started') };
+}
 // Downloads of the same sessions and choices, numbered oldest first, for those made more than once.
 export function attempts(list: DownloadRecord[]) {
   const groups = new Map<string, DownloadRecord[]>();
@@ -1258,9 +1400,7 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
       ctx.toast(why(e));
     }
   };
-  const rows = (list.data || []).map(
-    (d): Row => (isLive(feed, d.id) ? { ...d, ...feed.messages.get(d.id), live: true } : d),
-  );
+  const rows = (list.data || []).map((d) => withFeed(d, feed));
   const tries = attempts(list.data || []);
   return (
     <div className="wrap dm-list">
@@ -1272,11 +1412,24 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
             {rows.map((d) => {
               const [modeLabel, icon, tone] = MODES[d.mode] || MODES.zip;
               const [label, stTone] = rowStatus(d, !!d.live);
-              const pct = d.bytesTotal
-                ? Math.min(100, Math.floor((100 * (d.bytesDone || 0)) / d.bytesTotal))
-                : null;
+              const pct =
+                d.bytesTotal && d.status !== 'done'
+                  ? Math.min(100, Math.floor((100 * (d.bytesDone || 0)) / d.bytesTotal))
+                  : null;
+              const left = d.live && d.status === 'running' ? leftText(d.left) : '';
               const n = (d.sessions || []).length;
               const attempt = tries.get(d.id);
+              const meta = [
+                modeLabel,
+                fmt.rel(d.created),
+                d.size ? fmt.bytes(d.size) : d.bytesTotal ? fmt.bytes(d.bytesTotal) : '',
+                attempt ? `attempt ${attempt[0]} of ${attempt[1]}` : '',
+                d.live && !here.has(d.id)
+                  ? d.status === 'running' || d.status === 'listing'
+                    ? 'running in another tab'
+                    : 'open in another tab'
+                  : '',
+              ];
               return (
                 <div key={d.id} className="dlr">
                   <Tile tone={tone} icon={icon} />
@@ -1292,45 +1445,37 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
                           : (d.scanTypes || []).join(', ')}
                       </span>
                     </span>
-                    <span className="row-l2">
-                      {modeLabel}
-                      {' · '}
-                      {fmt.rel(d.created)}
-                      {d.size
-                        ? ` · ${fmt.bytes(d.size)}`
-                        : d.bytesTotal
-                          ? ` · ${fmt.bytes(d.bytesTotal)}`
-                          : ''}
-                      {attempt ? ` · attempt ${attempt[0]} of ${attempt[1]}` : ''}
-                    </span>
+                    <span className="row-l2">{meta.filter(Boolean).join(' · ')}</span>
                   </span>
                   <span className="dlr-state">
-                    <Pill
-                      tone={stTone}
-                      dot
-                      title={
-                        isZip(d)
-                          ? 'Your browser saves the zip. Its own downloads list shows whether it finished.'
-                          : undefined
-                      }
-                    >
-                      {label}
-                      {d.live && d.status === 'listing'
-                        ? ` ${d.filesDone || 0} of ${d.filesTotal || 0}`
-                        : ''}
-                    </Pill>
-                    {pct != null && d.status !== 'done' && (
-                      <span className="dlr-progress">
-                        <span className="progress">
-                          <i style={{ width: pct + '%' }} />
+                    <span className="dlr-line">
+                      <Pill
+                        tone={stTone}
+                        dot
+                        title={
+                          isZip(d)
+                            ? 'Your browser saves the zip. Its own downloads list shows whether it finished.'
+                            : undefined
+                        }
+                      >
+                        {label}
+                        {d.live && d.status === 'listing'
+                          ? ` ${d.filesDone || 0} of ${d.filesTotal || 0}`
+                          : ''}
+                      </Pill>
+                      {pct != null && (
+                        <span className="muted num trunc">
+                          {left ? `${pct}% · ${left}` : `${pct}%`}
                         </span>
-                        <span className="muted num">
-                          {pct}%{d.live && d.status === 'running' ? ` · ${leftText(d.left)}` : ''}
-                        </span>
+                      )}
+                    </span>
+                    {pct != null && (
+                      <span className="progress dlr-bar">
+                        <i style={{ width: pct + '%' }} />
                       </span>
                     )}
                   </span>
-                  <span className="actions">
+                  <span className="actions dlr-actions">
                     {d.mode === 'folder' || d.mode === 'parts' ? (
                       here.has(d.id) ? (
                         <button
@@ -1339,13 +1484,7 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
                         >
                           Show
                         </button>
-                      ) : d.live ? (
-                        <span className="muted dlr-note">
-                          {d.status === 'running' || d.status === 'listing'
-                            ? 'Running in another tab'
-                            : 'Open in another tab'}
-                        </span>
-                      ) : (
+                      ) : d.live ? null : (
                         <button className="btn sm" onClick={() => openDownloadTab(ctx, d.id)}>
                           {reopenLabel(d)}
                         </button>

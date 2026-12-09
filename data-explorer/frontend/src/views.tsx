@@ -1340,12 +1340,11 @@ function useSessionFiles(ctx: Ctx, sessions: Session[]) {
     error: done && !rows.length ? new Error('XNAT did not list any of these sessions.') : null,
   };
 }
-const OUTSIDE =
-  "It runs in a new tab: browsers don't let a page inside Scout's frame choose a folder.";
+const OUTSIDE = 'It opens in a new tab.';
 type Phase =
   | { step: 'choose' }
   | { step: 'preparing' }
-  | { step: 'tab'; url: string; id: string; folder: boolean }
+  | { step: 'tab'; url: string; id: string }
   | { step: 'started'; size: number; sample: boolean }
   | { step: 'error'; message: string };
 
@@ -1482,7 +1481,7 @@ export function DownloadModal({
     }
     const url = `/downloads/${encodeURIComponent(id)}`;
     window.open(url, '_blank', 'noopener');
-    setPhase({ step: 'tab', url, id, folder: mode === 'folder' });
+    setPhase({ step: 'tab', url, id });
     saving.catch((e) => setPhase({ step: 'error', message: why(e) }));
   };
   const start = async () => {
@@ -1534,9 +1533,10 @@ export function DownloadModal({
             m && m.speed && m.speed > 0
               ? ((m.bytesTotal ?? 0) - (m.bytesDone ?? 0)) / m.speed
               : null;
+          const done = on && m?.status === 'done';
           const line =
             !on || !m
-              ? 'Opening the download tab…'
+              ? ''
               : m.status === 'listing'
                 ? `Listing files: ${fmt.num(m.filesDone || 0)} of ${fmt.plural(m.filesTotal || 0, 'session')}`
                 : m.status === 'ready'
@@ -1548,21 +1548,14 @@ export function DownloadModal({
                     : m.status === 'paused'
                       ? 'Paused in the download tab.'
                       : m.status === 'done'
-                        ? `Finished: ${fmt.plural(m.filesDone || 0, m.parts ? 'zip part' : 'file')} saved.`
+                        ? `${fmt.plural(m.filesDone || 0, m.parts ? 'zip part' : 'file')} saved.`
                         : m.status === 'cancelled'
                           ? 'Cancelled.'
                           : '';
           return (
             <div className="dl-state">
-              <Tile
-                tone={on && m?.status === 'done' ? 'emerald' : 'indigo'}
-                icon={on && m?.status === 'done' ? 'check' : 'download'}
-              />
-              <h3>
-                {on && m?.status === 'done'
-                  ? 'Download finished'
-                  : 'The download runs in its own tab'}
-              </h3>
+              <Tile tone={done ? 'emerald' : 'indigo'} icon={done ? 'check' : 'download'} />
+              <h3>{done ? 'Download finished' : 'Your download opened in a new tab'}</h3>
               {on && (m?.status === 'running' || m?.status === 'paused') && (
                 <span
                   className="progress dm-bar dl-mirror"
@@ -1575,23 +1568,21 @@ export function DownloadModal({
                   <i style={{ width: pct + '%' }} />
                 </span>
               )}
-              <p className="muted num">{line}</p>
-              <p className="muted dl-note">
-                {phase.folder ? `${OUTSIDE} ` : ''}
-                You can close this and keep using Data Explorer; Downloads in the top bar shows how
-                it's going.
-                {on ? (
-                  ''
-                ) : (
-                  <>
-                    {' If no tab opened, your browser blocked it: '}
-                    <a href={phase.url} target="_blank" rel="noopener">
-                      open the download tab
-                    </a>
-                    .
-                  </>
-                )}
-              </p>
+              {line && <p className="muted num">{line}</p>}
+              {!done && (
+                <p className="muted dl-note">
+                  You can close this and keep working.
+                  {!on && (
+                    <>
+                      {" If you don't see it, "}
+                      <a href={phase.url} target="_blank" rel="noopener">
+                        open the download tab
+                      </a>
+                      .
+                    </>
+                  )}
+                </p>
+              )}
             </div>
           );
         })()
