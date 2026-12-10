@@ -11,10 +11,10 @@ data:
     kind: Catalog
     chips:
       - id: data-explorer
-        title: Data Explorer
+        title: Research Data Explorer
         description: "Find, review and work through imaging studies"
-        icon: search
-        tone: rose
+        icon: imaging
+        tone: cyan
         stage: early-access
         link: {subdomain: {{ .Values.subdomain }}}
         group: {{ .Values.launchpad.group }}

@@ -302,7 +302,7 @@
           title: "{{ xnat_site_name | default('', true) | trim or 'XNAT Core Services' }}"
           description: '{{ xnat_launchpad_description }}'
           icon: archive
-          tone: cyan
+          tone: rose
           link: { subdomain: xnat }
           group: imaging
           weight: 30
