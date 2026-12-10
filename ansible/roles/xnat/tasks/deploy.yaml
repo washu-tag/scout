@@ -305,7 +305,7 @@
           tone: cyan
           link: { subdomain: xnat }
           group: imaging
-          weight: 10
+          weight: 30
 
 # Point container-service at the Kubernetes backend (not the local Docker
 # socket). Post-deploy + idempotent; no-op unless CS is enabled.

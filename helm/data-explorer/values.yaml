@@ -67,7 +67,7 @@ launchpad:
   shell: true
   # A section the launchpad defines: core, imaging, admin or more.
   group: imaging
-  weight: 15
+  weight: 20
 edge:
   ingressClassName: traefik
   # Scout puts oauth2-proxy's middlewares here, so only approved Scout users reach the app.
