@@ -502,6 +502,16 @@ def test_a_session_seen_only_through_a_share_is_under_that_project_with_its_labe
     assert (home["project"], home["label"]) == ("P3", "P3_E90")
 
 
+def test_finds_project_facet_offers_only_projects_its_rows_show_under(fake):
+    found = run(
+        views.find(
+            viewer(), search.Searches(), {"from": "2019-01-01", "to": "2019-12-31"}
+        )
+    )
+    assert [r["project"] for r in found["rows"]] == ["P1"]
+    assert "P3" not in {f["value"] for f in found["facets"]["project"]}
+
+
 def test_find_learns_its_shared_sessions_once_so_pages_need_no_lookups(fake):
     async def scenario():
         v, s = viewer(), search.Searches()

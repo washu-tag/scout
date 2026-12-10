@@ -410,6 +410,12 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
             **found,
             "project": [{"value": filters.projects[0], "count": saved.total}],
         }
+    else:
+        shown_in = set(_shown_in(viewer, saved))
+        found = {
+            **found,
+            "project": [f for f in found["project"] if f["value"] in shown_in],
+        }
     _learn_shared(viewer, saved)
     return {
         "token": searches.token(viewer.username, key),
