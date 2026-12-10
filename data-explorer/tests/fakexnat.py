@@ -65,6 +65,8 @@ class FakeXnat:
         self.saved: dict[str, dict] = {}
         # Types XNAT can't search, as when a display document lacks a field asked for.
         self.broken: set[str] = set()
+        # How many site-wide listings answer 404 first, as XNAT does right after a restart.
+        self.cold_misses = 0
         self.calls: list[tuple[str, str, dict, str]] = []
         self.posts: list[str] = []
         self.n = 0
@@ -101,6 +103,9 @@ class FakeXnat:
         m = re.fullmatch(r"/data/projects/([^/]+)/subjects/([^/]+)/experiments", path)
         if m:
             return self.subject_experiments(user, m[1], m[2], params)
+        if path in ("/data/experiments", "/data/subjects") and self.cold_misses:
+            self.cold_misses -= 1
+            return httpx.Response(404, text="<html>Status page</html>")
         if path == "/data/experiments":
             return self.experiments(user, params)
         if path == "/data/subjects":

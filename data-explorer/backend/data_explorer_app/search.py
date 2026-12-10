@@ -833,18 +833,25 @@ async def relabel(viewer: Viewer, sessions: list[dict], prefer: Iterable[str]) -
 
 
 async def learn_shared(
-    viewer: Viewer, saved: Saved, where: Callable[[str], list[str]]
+    viewer: Viewer,
+    saved: Saved,
+    where: Callable[[str], list[str]],
+    homes: Iterable[str],
 ) -> None:
     """Learns, once per build, which sessions in a cross-project view the user sees only
     through a share, and their labels in a project they can open, so its pages and sorts need
-    no lookups for them. Gives up past SHARED_MAX such sessions; pages then look them up.
-    """
+    no lookups for them. Those are the sessions whose own project (`homes`, from the view's
+    project facet) the user can't open. Gives up past SHARED_MAX such sessions; pages then
+    look them up."""
     generation, readable = saved.generation, _preferred(viewer.readable)
+    homes = _preferred(homes)
     pending = [p for p in saved.parts if p.total]
+    if not homes:
+        return
 
     async def one(part: Part) -> list[dict] | None:
         xsi = part.root
-        not_theirs = [criterion(f"{xsi}/project", "!=", p) for p in readable]
+        not_theirs = [either(criterion(f"{xsi}/project", "=", h) for h in homes)]
         found = await xnat.search(
             viewer.settings,
             viewer.token,

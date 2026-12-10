@@ -31,6 +31,7 @@ EXTRA_COLUMNS = ",modality,dcmAccessionNumber,session_type"
 # With only these columns, a project's listing names its sessions by their labels there.
 PROJECT_LABEL_COLUMNS = "ID,label,project,subject_label"
 QUICK_PROJECTS, QUICK_SUBJECTS, QUICK_SESSIONS = 8, 10, 10
+SITE_LISTINGS = ("/data/experiments", "/data/subjects")
 MAX_FIND_PROJECTS = 2000
 
 
@@ -218,7 +219,19 @@ def _is_session(r: dict) -> bool:
 
 
 async def _listing(viewer: Viewer, path: str, params: dict[str, str]) -> list[dict]:
-    found = await xnat.json_get(viewer.settings, viewer.token, path, params)
+    try:
+        found = await xnat.json_get(viewer.settings, viewer.token, path, params)
+    except HTTPException as exc:
+        # XNAT 1.10 can answer 404 to the first listings it gets at once after a restart;
+        # a site-wide listing is never missing, so it is asked once more.
+        if exc.status_code != 404 or path not in SITE_LISTINGS:
+            raise
+        try:
+            found = await xnat.json_get(viewer.settings, viewer.token, path, params)
+        except HTTPException as again:
+            if again.status_code != 404:
+                raise
+            found = {}
     result = (
         found.get("ResultSet", {}).get("Result", []) if isinstance(found, dict) else []
     )
@@ -326,17 +339,17 @@ async def _find_rows(viewer: Viewer, saved: search.Saved, rows) -> list[dict]:
 def _learn_shared(viewer: Viewer, saved: search.Saved) -> None:
     """Starts learning a Find's sessions seen only through a share, unless it is learned,
     under way, or its project facet shows only projects the user can open."""
-    if saved.shared is not None or saved.filters is None:
+    if saved.shared is not None or saved.filters is None or saved.facets is None:
         return
     if saved.learning is not None and not saved.learning.done():
         return
-    if saved.facets is not None:
-        homes = {f["value"] for f in saved.facets.get("project", [])}
-        if homes <= set(viewer.readable):
-            saved.shared = {}
-            return
+    homes = {f["value"] for f in saved.facets.get("project", [])}
+    others = sorted(homes - set(viewer.readable))
+    if not others:
+        saved.shared = {}
+        return
     saved.learning = asyncio.create_task(
-        search.learn_shared(viewer, saved, saved.filters.where)
+        search.learn_shared(viewer, saved, saved.filters.where, others)
     )
     saved.learning.add_done_callback(lambda t: t.cancelled() or t.exception())
 

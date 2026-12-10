@@ -783,6 +783,16 @@ def test_select_all_on_a_project_reuses_the_views_searches(fake):
     assert client.get("/api/projects/P3/sessions/ids").status_code == 404
 
 
+def test_quick_asks_again_when_xnat_answers_404_to_a_site_wide_listing(fake):
+    fake.cold_misses = 1
+    shown = [{"id": "P1", "name": "One", "role": "owner"}]
+    found = run(views.quick(viewer(), shown, "L0"))
+    assert [s["label"] for s in found["sessions"]] == [f"L{n:02d}" for n in range(10)]
+    assert fake.cold_misses == 0
+    fake.cold_misses = 100
+    assert run(views.quick(viewer(), shown, "L0"))["sessions"] == []
+
+
 def test_interpret_takes_its_words_from_the_project_list_and_counts(fake, monkeypatch):
     from data_explorer_app import llm
 
