@@ -153,7 +153,7 @@ async def project_subjects(
 
     subjects = [
         {
-            "id": search._row_key(r, part),
+            "id": search.row_key(r, part),
             "label": value(part, r, "plabel") or value(part, r, "label"),
             "project": labelled or value(part, r, "project"),
             "inserted": value(part, r, "inserted"),
@@ -250,7 +250,7 @@ async def _inactive_subject_sessions(
             if label is not None
             else criterion(f"{xsi}/subject_ID", "=", subject)
         )
-        rows = await search._search_rows(
+        rows = await search.search_rows(
             viewer, xsi, session_columns(xsi), [in_projects(xsi, scope), match]
         )
         part = search.Part(xsi, "", 0, {h: h for h in rows[0]} if rows else {})
@@ -402,7 +402,7 @@ async def find_ids(viewer: Viewer, searches: Searches, token: str, limit: int) -
         raise bad(f"Ask for 1 to {search.MAX_LOOKUP} sessions.")
     sort, desc = saved.sort
     rows = await search.page(viewer, saved, sort, desc, 1, limit)
-    return {"ids": [search._row_key(r, part) for part, r in rows]}
+    return {"ids": [search.row_key(r, part) for part, r in rows]}
 
 
 async def quick(viewer: Viewer, shown: list[dict], q: str) -> dict:

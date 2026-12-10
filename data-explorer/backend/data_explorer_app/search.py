@@ -537,7 +537,7 @@ class _Ordered:
         return self.key < other.key
 
 
-def _row_key(row: dict, part: Part) -> str:
+def row_key(row: dict, part: Part) -> str:
     return str(row.get("key") or row.get(part.keys["id"]) or "")
 
 
@@ -644,7 +644,7 @@ class _Reader:
 
     def order(self) -> _Ordered:
         row = self.rows[0]
-        return _Ordered(row.get(self.key), _row_key(row, self.part), self.desc)
+        return _Ordered(row.get(self.key), row_key(row, self.part), self.desc)
 
 
 async def facets(viewer: Viewer, saved: Saved, headers: Iterable[str]) -> dict:
@@ -703,7 +703,7 @@ def session(row: dict, part: Part, project: str | None = None) -> dict[str, str]
 
     xsi = part.root
     return {
-        "id": _row_key(row, part) or value("id"),
+        "id": row_key(row, part) or value("id"),
         "label": value("plabel") or value("label"),
         "project": project or value("project"),
         "subjectId": value("subject_id"),
@@ -742,7 +742,7 @@ def fold(sessions: list[dict], viewer: Viewer) -> list[dict]:
     return out
 
 
-async def _search_rows(viewer: Viewer, root: str, columns, where) -> list[dict]:
+async def search_rows(viewer: Viewer, root: str, columns, where) -> list[dict]:
     """All rows of an unsaved search: only for searches bounded by a list of IDs."""
     found = await xnat.search(
         viewer.settings, viewer.token, bundle(root, columns, where), {}
@@ -777,7 +777,7 @@ async def labels_in(
             Column(root, f"{IDENTIFIER[root]}={p}", f"in_{n}", p)
             for n, p in enumerate(some)
         ]
-        rows = await _search_rows(viewer, root, columns, [any_id(root, chunk)])
+        rows = await search_rows(viewer, root, columns, [any_id(root, chunk)])
         return [
             {"id": r.get("id"), **{p: r.get(f"in_{n}") for n, p in enumerate(some)}}
             for r in rows
@@ -930,7 +930,7 @@ async def lookup(viewer: Viewer, ids: list[str]) -> list[dict]:
         return []
 
     async def one(xsi: str) -> list[dict]:
-        rows = await _search_rows(viewer, xsi, session_columns(xsi), [any_id(xsi, ids)])
+        rows = await search_rows(viewer, xsi, session_columns(xsi), [any_id(xsi, ids)])
         part = Part(xsi, "", 0, {h: h for h in rows[0]} if rows else {})
         return [session(r, part) for r in rows]
 

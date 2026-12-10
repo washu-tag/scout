@@ -748,6 +748,28 @@ def test_the_endpoints_serve_each_view(fake):
     assert client.get("/api/quick?q=x").status_code == 422
 
 
+def test_interpret_takes_its_words_from_the_project_list_and_counts(fake, monkeypatch):
+    from data_explorer_app import llm
+
+    seen = {}
+
+    async def interpret(settings, question, vocab):
+        seen.update(vocab)
+        return {"filter": {}, "model": "m"}
+
+    monkeypatch.setattr(llm, "interpret", interpret)
+    client = app_client("alice")
+    assert client.get("/api/find/interpret?q=chest ct").status_code == 200
+    # Not P3, which alice can only ask to join: Find takes only projects she can open.
+    assert seen["projects"] == [
+        ("P1", "Project P1"),
+        ("P2", "Project P2"),
+        ("~inactive", "Inactive projects"),
+    ]
+    assert seen["modalities"] == ["CT", "MR"] and seen["years"] is None
+    assert not [c for c in fake.calls if c[1] == "/data/experiments"]
+
+
 def test_the_index_endpoints_are_gone(fake):
     client = app_client("alice")
     assert client.get("/api/sessions").status_code == 404

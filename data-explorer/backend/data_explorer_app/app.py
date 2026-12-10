@@ -746,9 +746,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user: CurrentUser, q: str = Query(min_length=2, max_length=500)
     ):
         found, types = await asyncio.gather(user_projects(user), session_types(user))
-        readable = [p["id"] for p in found if p["role"] != "none"]
+        found = [p for p in found if p["role"] != "none"]
         counts, _ = await app.state.counts.get(
-            app.state.settings, user.username, user.token, readable
+            app.state.settings, user.username, user.token, [p["id"] for p in found]
         )
         held = {
             k for c in counts.values() for k in ("MR", "CT", "PET", "other") if c[k]
