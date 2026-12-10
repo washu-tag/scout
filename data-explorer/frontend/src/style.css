@@ -4283,6 +4283,9 @@ button.col[disabled] {
   gap: 6px;
   padding: 8px 4px 0;
 }
+.scan-chips {
+  padding: 0 4px 10px;
+}
 .facet-more {
   margin: 4px 6px 0;
   font-size: 13px;

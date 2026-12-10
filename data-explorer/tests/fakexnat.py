@@ -57,6 +57,12 @@ def like(pattern: str, value: str) -> bool:
     return re.fullmatch(out, (value or "").lower(), re.S) is not None
 
 
+def rest_like(value: str, field: str) -> bool:
+    """A REST listing's filter: with a wildcard it matches anywhere in the field."""
+    pattern = value.replace("*", "%")
+    return like(f"%{pattern}%" if "%" in pattern else pattern, field)
+
+
 class FakeXnat:
     def __init__(self, sessions: list[Session], users: dict[str, User], counts=None):
         self.sessions = {s.id: s for s in sessions}
@@ -400,8 +406,7 @@ class FakeXnat:
         ]
         for name, attr in (("label", "label"), ("dcmAccessionNumber", "accession")):
             if name in params:
-                pattern = params[name].replace("*", "%")
-                found = [s for s in found if like(pattern, getattr(s, attr))]
+                found = [s for s in found if rest_like(params[name], getattr(s, attr))]
         return self.result(
             [self.rest(s) for s in found][: int(params.get("limit") or 10**6)]
         )
@@ -409,8 +414,7 @@ class FakeXnat:
     def subjects(self, user, params) -> httpx.Response:
         found = list(self.visible_subjects(user).values())
         if "label" in params:
-            pattern = params["label"].replace("*", "%")
-            found = [s for s in found if like(pattern, s["label"])]
+            found = [s for s in found if rest_like(params["label"], s["label"])]
         rows = [
             {"ID": s["id"], "label": s["label"], "project": s["project"]} for s in found
         ]

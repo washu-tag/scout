@@ -900,6 +900,29 @@ def test_quick_asks_again_when_xnat_answers_404_to_a_site_wide_listing(fake):
     assert run(views.quick(viewer(), shown, "L0"))["sessions"] == []
 
 
+def test_quick_puts_labels_starting_with_the_words_first(fake):
+    for n, subject in enumerate(["AA01_X", "01-Other", "01_Breast-MRI-NACT-Pilot"]):
+        fake.sessions[f"E6{n}"] = Session(
+            id=f"E6{n}",
+            xsi=MR,
+            project="P1",
+            label=f"{subject}_MR",
+            subject=f"S6{n}",
+            subject_label=subject,
+            date="2010-01-01",
+            modality="MR",
+        )
+    found = run(views.quick(viewer(), [], "01_"))
+    assert [s["label"] for s in found["subjects"]] == [
+        "01_Breast-MRI-NACT-Pilot",
+        "AA01_X",
+    ]
+    assert [s["label"] for s in found["sessions"]] == [
+        "01_Breast-MRI-NACT-Pilot_MR",
+        "AA01_X_MR",
+    ]
+
+
 def test_interpret_takes_its_words_from_the_project_list_and_counts(fake, monkeypatch):
     from data_explorer_app import llm
 
