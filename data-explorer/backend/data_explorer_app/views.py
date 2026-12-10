@@ -400,7 +400,7 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
     saved = await search.opened(
         searches, key, viewer.username, _find_build(viewer, filters), True
     )
-    saved.size, saved.filters = size, filters
+    saved.filters = filters
     rows, found = await asyncio.gather(
         search.page(viewer, saved, sort, desc, 1, size),
         search.facets(viewer, saved, FIND_FACETS),
@@ -418,7 +418,7 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
         }
     _learn_shared(viewer, saved)
     return {
-        "token": searches.token(viewer.username, key),
+        "token": searches.token(viewer.username, key, size, (sort, desc)),
         "total": saved.total,
         "page": 1,
         "size": size,
@@ -427,13 +427,16 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
     }
 
 
-def _found(searches: Searches, viewer: Viewer, token: str) -> search.Saved:
-    saved = searches.by_token(viewer.username, token)
-    if saved is None:
+def _found(
+    searches: Searches, viewer: Viewer, token: str
+) -> tuple[search.Saved, search.FindView]:
+    found = searches.find_token(viewer.username, token)
+    if found is None:
         raise HTTPException(410, "This search has expired. Run it again.")
+    saved, view = found
     if saved.filters is not None:
         saved.build = _find_build(viewer, saved.filters)
-    return saved
+    return saved, view
 
 
 async def find_page(
@@ -444,12 +447,13 @@ async def find_page(
     sort: str | None,
     order: str | None,
 ) -> dict:
-    saved = _found(searches, viewer, token)
+    saved, view = _found(searches, viewer, token)
     if sort is None and order is None:
-        sort, desc = saved.sort
+        sort, desc = view.sort
     else:
         sort, desc = ordering(sort, order)
-    number, size = paging(number, saved.size)
+    number, size = paging(number, view.size)
+    view.sort = (sort, desc)
     rows = await search.page(viewer, saved, sort, desc, number, size)
     _learn_shared(viewer, saved)
     return {
@@ -461,10 +465,10 @@ async def find_page(
 
 
 async def find_ids(viewer: Viewer, searches: Searches, token: str, limit: int) -> dict:
-    saved = _found(searches, viewer, token)
+    saved, view = _found(searches, viewer, token)
     if not 1 <= limit <= search.MAX_LOOKUP:
         raise bad(f"Ask for 1 to {search.MAX_LOOKUP} sessions.")
-    sort, desc = saved.sort
+    sort, desc = view.sort
     rows = await search.page(viewer, saved, sort, desc, 1, limit)
     return {"ids": [search.row_key(r, part) for part, r in rows]}
 

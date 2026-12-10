@@ -463,6 +463,31 @@ def test_find_matches_every_scan_word_in_one_scan(fake):
     assert run(views.find(v, s, {"scan": ["t1"], "projects": ["P1"]}))["total"] == 6
 
 
+@pytest.mark.parametrize("second_size", [2, 3])
+def test_find_tabs_keep_their_own_page_size_and_order(fake, second_size):
+    async def scenario():
+        v, searches = viewer(), search.Searches()
+        body = {"modalities": ["CT"], "size": 2, "sort": "label", "dir": "asc"}
+        first = await views.find(v, searches, body)
+        builds = len(fake.posts)
+        second = await views.find(v, searches, {**body, "size": second_size})
+        await views.find_page(v, searches, second["token"], 1, "label", "desc")
+        later = await views.find_page(v, searches, first["token"], 2, None, None)
+        assert later["size"] == 2
+        assert [r["id"] for r in later["rows"]] == ["E06", "E08"]
+        assert (await views.find_ids(v, searches, first["token"], 2))["ids"] == [
+            "E01",
+            "E03",
+        ]
+        assert (await views.find_ids(v, searches, second["token"], 2))["ids"] == [
+            "E31",
+            "E10",
+        ]
+        assert len(fake.posts) == builds
+
+    run(scenario())
+
+
 # Lookups.
 
 
