@@ -51,15 +51,6 @@ export async function getJson<T>(url: string): Promise<T> {
   );
 }
 
-/** A JSON body and how many seconds ago the server built it, from X-Index-Age. */
-export async function getAged<T>(url: string): Promise<[T, number]> {
-  const res = await fetch(url, {
-    credentials: 'same-origin',
-    headers: { accept: 'application/json' },
-  });
-  return [await answer<T>(res), Number(res.headers.get('x-index-age')) || 0];
-}
-
 export async function send<T>(method: string, url: string, body?: unknown): Promise<T> {
   return answer<T>(
     await fetch(url, {

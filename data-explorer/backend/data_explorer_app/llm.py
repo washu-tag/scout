@@ -1,16 +1,17 @@
 """Turns a request in plain words into the Find view's filters with the site's language model.
 The model only chooses among values the user can already see, and anything else it returns is
-dropped, so the filters stay editable and nothing outside the user's index is searched."""
+dropped, so the filters stay editable and nothing outside the user's projects is searched."""
 
 import json
 import re
+from collections.abc import Iterable
 from datetime import date
 from typing import Any
 
 import httpx
 from fastapi import HTTPException
 
-from .index import INACTIVE_ID, MAX_SCAN_TERMS, SCAN_TERM
+from .search import INACTIVE_ID, MAX_SCAN_TERMS, SCAN_TERM
 from .settings import Settings
 
 ROLES = ["owner", "member", "collaborator"]
@@ -18,21 +19,15 @@ MAX_PROJECTS = 400
 _NOTE = re.compile(r"[\r\n\t]+")
 
 
-def vocabulary(projects: list[dict], sessions: dict) -> dict[str, Any]:
-    fields = sessions["fields"]
-    at = {f: fields.index(f) for f in ("modality", "date")}
-    rows = sessions["rows"]
-    years = sorted(
-        {r[at["date"]][:4] for r in rows if (r[at["date"]] or "")[:4].isdigit()}
-    )
+def vocabulary(projects: list[dict], modalities: Iterable[str]) -> dict[str, Any]:
     # The page shows the inactive projects as one, so the model picks that one.
     shown = [(p["id"], p["name"]) for p in projects if not p.get("inactive")]
     if any(p.get("inactive") for p in projects):
         shown.append((INACTIVE_ID, "Inactive projects"))
     return {
         "projects": shown[:MAX_PROJECTS],
-        "modalities": sorted({r[at["modality"]] for r in rows if r[at["modality"]]}),
-        "years": (int(years[0]), int(years[-1])) if years else None,
+        "modalities": sorted({m for m in modalities if m}),
+        "years": None,
     }
 
 

@@ -32,15 +32,19 @@ export interface Project {
   role: ProjectRole;
   access?: string | null;
   pi?: string;
-  subjects: number | null;
-  sessions: number | null;
-  months?: number[] | null;
-  modalities?: string[];
-  lastAdded?: string | null;
   /** Marked inactive in XNAT, so shown inside Inactive projects. */
   inactive?: boolean;
-  /** For Inactive projects: the XNAT projects it shows, with their session counts. */
-  parts?: { id: string; sessions: number; role: ProjectRole }[];
+  /** For Inactive projects: the XNAT projects it shows. */
+  parts?: { id: string; role: ProjectRole }[];
+}
+
+/** A project's sessions by XNAT session type; "other" is XNAT's other DICOM sessions. */
+export interface ModalityCounts {
+  MR: number;
+  CT: number;
+  PET: number;
+  other: number;
+  total: number;
 }
 
 export interface Session {
@@ -61,20 +65,82 @@ export interface Session {
   xnatSubject?: string;
 }
 
-export interface Index {
-  projects: Project[];
-  sessions: Session[] | null;
+export interface Facet {
+  value: string;
+  count: number;
+}
+
+export type SessionSort = 'date' | 'label' | 'subject' | 'modality' | 'inserted';
+export type Dir = 'asc' | 'desc';
+
+export interface SessionQuery {
+  q?: string;
+  modality?: string[];
+  from?: string;
+  to?: string;
+  sort?: SessionSort;
+  dir?: Dir;
+  page?: number;
+  size?: number;
+}
+
+export interface SessionPage {
+  total: number;
+  page: number;
+  size: number;
+  rows: Session[];
+  facets?: { modality: Facet[]; year: Facet[]; project?: Facet[] };
 }
 
 export interface Subject {
   id: string;
   label: string;
+  inserted?: string;
+  /** How many sessions, where XNAT gives it without listing them. */
+  sessions?: number;
   sex?: string;
   age?: number | null;
-  yob?: string | null;
-  sessions: string[];
-  /** In Inactive projects: the XNAT projects the subject's sessions are filed under. */
+}
+
+export interface SubjectQuery {
+  q?: string;
+  sort?: 'label' | 'inserted';
+  dir?: Dir;
+  page?: number;
+  size?: number;
+}
+
+export interface SubjectPage {
+  total: number;
+  page: number;
+  size: number;
+  rows: Subject[];
+}
+
+/** What Find sends: at least one criterion. */
+export interface FindRequest {
   projects?: string[];
+  modalities?: string[];
+  from?: string;
+  to?: string;
+  q?: string;
+  accession?: 'present' | 'missing' | string;
+  scan?: string[];
+  addedSince?: string;
+  sort?: SessionSort;
+  dir?: Dir;
+  size?: number;
+}
+
+export interface Found extends SessionPage {
+  token: string;
+  facets: { modality: Facet[]; project: Facet[]; year: Facet[] };
+}
+
+export interface Quick {
+  projects: { id: string; name: string }[];
+  subjects: { id: string; label: string; project: string }[];
+  sessions: Session[];
 }
 
 export interface Scan {
@@ -224,6 +290,8 @@ export interface Filter {
   addedWithinDays: number | null;
   accession: 'with' | 'without' | null;
   scanTerms: string[];
+  /** Words a session label, subject label or accession number contains. */
+  q?: string;
   unmapped?: string[];
 }
 
@@ -423,9 +491,22 @@ export interface Archive {
 export interface Api extends ListStore {
   mode: 'live' | 'sample';
   me(): Promise<Me>;
-  projects(): Promise<Project[]>;
-  index(fresh?: boolean): Promise<Index & { sessions: Session[] }>;
-  subjects(project: string): Promise<Subject[]>;
+  /** With ``renew``, read from XNAT now rather than from the server's copy. */
+  projects(renew?: boolean): Promise<Project[]>;
+  projectCounts(): Promise<Record<string, ModalityCounts>>;
+  projectSessions(project: string, query: SessionQuery): Promise<SessionPage>;
+  /** The first ``limit`` sessions of a project view, in its order, by ID. */
+  projectSessionIds(project: string, query: SessionQuery, limit: number): Promise<string[]>;
+  projectSubjects(project: string, query: SubjectQuery): Promise<SubjectPage>;
+  subjectSessions(project: string, subject: string): Promise<Session[]>;
+  /** The sessions the user can read, of those asked for; a missing one is not visible or gone. */
+  lookup(ids: string[]): Promise<Session[]>;
+  session(id: string): Promise<Session | null>;
+  find(request: FindRequest): Promise<Found>;
+  /** A page of a search Find built; an expired search fails with status 410. */
+  findPage(token: string, page: number, sort: SessionSort, dir: Dir): Promise<SessionPage>;
+  findIds(token: string, limit: number): Promise<string[]>;
+  quick(q: string): Promise<Quick>;
   scans(session: string): Promise<Scan[]>;
   scanResources(session: string, scan: string): Promise<Resource[]>;
   dicomHeader(session: Session, scan: Scan): Promise<DicomTag[]>;
@@ -471,8 +552,6 @@ export interface Api extends ListStore {
   updateDownload(id: string, patch: DownloadProgress): Promise<unknown>;
   recordsZips(): boolean;
   interpret(q: string): Promise<Interpreted>;
-  /** The sessions with, for every term, a scan whose type contains it. */
-  scanMatches(terms: string[]): Promise<Set<string>>;
   thumb(session: string, scan: Scan): string | null;
   montage(session: string, scan: Scan): string | null;
   recent(): Recent[];

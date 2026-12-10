@@ -1,4 +1,5 @@
-import type { Filter, Index, Vocabulary } from './types';
+import { iso } from './format';
+import type { FindRequest, Filter, Project, Vocabulary } from './types';
 
 export const EMPTY_FILTER: Filter = {
   projects: [],
@@ -11,10 +12,56 @@ export const EMPTY_FILTER: Filter = {
   scanTerms: [],
 };
 
-export const vocabulary = (index: Index): Vocabulary => ({
-  projects: index.projects.filter((p) => p.role !== 'none').map((p) => [p.id, p.name]),
-  modalities: [...new Set((index.sessions || []).map((s) => s.modality).filter(Boolean))],
+/** The words a request can name: the projects, and the modalities when the site's are known. */
+export const vocabulary = (projects: Project[], modalities?: string[]): Vocabulary => ({
+  projects: projects.filter((p) => p.role !== 'none').map((p) => [p.id, p.name]),
+  modalities: modalities || MOD_WORDS.map(([m]) => m),
 });
+
+/** Some filter is set, so Find has something to search for. */
+export const hasCriteria = (f: Filter) =>
+  !!(
+    f.projects.length ||
+    f.roles.length ||
+    f.modalities.length ||
+    f.yearFrom ||
+    f.yearTo ||
+    f.addedWithinDays ||
+    f.accession ||
+    f.scanTerms.length ||
+    f.q?.trim()
+  );
+
+/** The search Find sends for a filter, in XNAT project IDs; null when the roles leave no project. */
+export function findRequest(f: Filter, projects: Project[]): FindRequest | null {
+  const xnatIds = (id: string) =>
+    projects.find((p) => p.id === id)?.parts?.map((x) => x.id) ?? [id];
+  let ids = [...new Set(f.projects.flatMap(xnatIds))];
+  if (f.roles.length) {
+    const held = new Set(
+      projects
+        .flatMap((p) => (p.parts ? p.parts : [p]))
+        .filter((p) => f.roles.includes(p.role))
+        .map((p) => p.id),
+    );
+    ids = ids.length ? ids.filter((id) => held.has(id)) : [...held];
+    if (!ids.length) return null;
+  }
+  const req: FindRequest = {};
+  if (ids.length) req.projects = ids;
+  if (f.modalities.length) req.modalities = f.modalities;
+  if (f.yearFrom) req.from = `${f.yearFrom}-01-01`;
+  if (f.yearTo) req.to = `${f.yearTo}-12-31`;
+  if (f.q?.trim()) req.q = f.q.trim();
+  if (f.accession) req.accession = f.accession === 'with' ? 'present' : 'missing';
+  if (f.scanTerms.length) req.scan = f.scanTerms;
+  if (f.addedWithinDays) {
+    const t = new Date();
+    t.setDate(t.getDate() - f.addedWithinDays);
+    req.addedSince = iso(t);
+  }
+  return req;
+}
 
 // Words that name a modality in any case, then abbreviations that count only in capitals,
 // since "us", "pt", "mr" and "mrs" are ordinary words too.

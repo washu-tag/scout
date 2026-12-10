@@ -85,8 +85,8 @@ networkPolicy:
 # Downloads wait in /tmp when the browser takes them more slowly than XNAT sends them; past
 # this size Kubernetes evicts the pod.
 tmpSizeLimit: 4Gi
-# The largest XNAT listing the app reads, in bytes; 24 MiB is about 70,000 sessions. The app also
-# keeps up to this much of its users' session lists cached, so raise the memory limit with it.
+# The largest single XNAT answer the app reads, in bytes, such as a page of a search or a project
+# list. Pages read only what they show, so the default leaves plenty of room.
 maxJsonBytes: 25165824
 resources:
   requests: { cpu: 50m, memory: 128Mi }

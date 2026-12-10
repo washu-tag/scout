@@ -1,11 +1,9 @@
 """How the backend reads XNAT's and Trino's answers: session modalities, error statuses, the
 openid plugin's no-account page and scan types."""
 
-import asyncio
-
 import pytest
 import trino
-from data_explorer_app import index, report, xnat
+from data_explorer_app import report, search, views, xnat
 from data_explorer_app.app import SCAN_XSI
 from data_explorer_app.settings import Settings
 from fastapi import HTTPException
@@ -20,15 +18,12 @@ from fastapi import HTTPException
         ("xnat:ecgSessionData", ""),
     ],
 )
-def test_a_session_without_a_modality_takes_its_types(monkeypatch, xsi, modality):
-    async def rows(settings, token, path, params):
-        return [{"ID": "E1", "label": "E1", "project": "P1", "xsiType": xsi}]
-
-    monkeypatch.setattr(xnat, "rows", rows)
-    found = asyncio.run(index.sessions(Settings(), "t"))
-    at = found["fields"].index("modality")
-    if xsi.endswith("SessionData"):
-        assert [r[at] for r in found["rows"]] == [modality]
+def test_a_session_without_a_modality_takes_its_types(xsi, modality):
+    part = search.Part(xsi, "S", 1, {"id": "c1", "modality": "c2"})
+    assert search.session({"key": "E1", "c2": ""}, part)["modality"] == modality
+    assert search.session({"key": "E1", "c2": "OT"}, part)["modality"] == "OT"
+    rest = views.rest_session({"ID": "E1", "label": "E1", "xsiType": xsi})
+    assert rest["modality"] == modality
 
 
 @pytest.mark.parametrize(

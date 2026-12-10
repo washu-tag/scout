@@ -22,6 +22,7 @@ ALLOWED_PATHS = [
     for p in (
         r"^/data/projects$",
         rf"^/data/projects/{_SEG}/(subjects|users)$",
+        rf"^/data/projects/{_SEG}/subjects/{_SEG}/experiments$",
         r"^/data/experiments$",
         rf"^/data/experiments/{_SEG}/(scans|assessors|resources|files)$",
         rf"^/data/experiments/{_SEG}/scans/{_LABEL}/resources$",
@@ -45,9 +46,6 @@ ALLOWED_PARAMS = {
     "permissions",
     "dataType",
 }
-# Find's scan-type words, as a wildcard match XNAT runs on its experiment listing.
-SCAN_TYPE_FILTER = "xnat:imageSessionData/scans/scan/type"
-_SCAN_TYPE_VALUE = re.compile(r"^\*[a-z0-9][a-z0-9 ._/+-]{0,39}\*$")
 DOWNLOAD_PATH = re.compile(
     rf"^/data/experiments/{_SEG}(/scans/[^/]{{1,512}}|/(assessors|reconstructions)/{_SEG}(/(in|out))?)?"
     rf"/resources/{_LABEL}/files(/.+)?$"
@@ -59,6 +57,9 @@ _FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 _PARAM_VALUE = re.compile(r"^[A-Za-z0-9_:,./\-]{0,1024}$")
 IMAGE_TYPES = {"image/gif", "image/png", "image/jpeg"}
 TEXT_BYTES = 1024 * 1024
+# XNAT names a saved search after its owner's login and the time it was made.
+SEARCH_ID = re.compile(r"^[A-Za-z0-9_@\-][A-Za-z0-9_.@\-]{0,199}$")
+SEARCH_COLUMN = re.compile(r"^[a-z0-9_]{1,200}$")
 # From the openid plugin's error page, which has no structured field for it.
 NO_ACCOUNT = "no xnat account is mapped"
 
@@ -80,6 +81,10 @@ def _client(
 class TooLarge(HTTPException):
     def __init__(self):
         super().__init__(502, "The XNAT response is too large.")
+
+
+class Expired(Exception):
+    """XNAT no longer has this saved search: it drops one an hour after its last read."""
 
 
 def _refused(status: int, body: bytes) -> HTTPException:
@@ -106,10 +111,7 @@ def check_request(path: str, params: dict[str, str]) -> dict[str, str]:
         raise HTTPException(404, "This XNAT path is not available here.")
     clean = {}
     for key, value in params.items():
-        pattern = _SCAN_TYPE_VALUE if key == SCAN_TYPE_FILTER else _PARAM_VALUE
-        if (key not in ALLOWED_PARAMS and key != SCAN_TYPE_FILTER) or not pattern.match(
-            value
-        ):
+        if key not in ALLOWED_PARAMS or not _PARAM_VALUE.match(value):
             raise HTTPException(400, f"The query parameter {key} is not allowed.")
         clean[key] = value
     if path == DICOM_DUMP:
@@ -124,15 +126,20 @@ def check_request(path: str, params: dict[str, str]) -> dict[str, str]:
     return clean
 
 
-async def fetch(
-    settings: Settings, token: str, path: str, query: dict[str, str], limit: int
-) -> tuple[bytes, str]:
-    """GETs a checked path as the user. Returns the body and its content type, or raises the
-    HTTP error the browser should see."""
-    url = no_dot_segments(path) + ("?" + urlencode(query) if query else "")
+async def _read(
+    settings: Settings,
+    token: str,
+    method: str,
+    url: str,
+    limit: int,
+    content: bytes | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, bytes, str]:
     async with _client(settings, token, settings.timeout_seconds) as client:
         try:
-            async with client.stream("GET", url) as upstream:
+            async with client.stream(
+                method, no_dot_segments(url), content=content, headers=headers
+            ) as upstream:
                 body = bytearray()
                 async for chunk in upstream.aiter_bytes():
                     body.extend(chunk)
@@ -144,9 +151,84 @@ async def fetch(
                 )
         except httpx.RequestError:
             raise HTTPException(503, "XNAT is not reachable right now.") from None
+    return status, bytes(body), content_type
+
+
+async def fetch(
+    settings: Settings, token: str, path: str, query: dict[str, str], limit: int
+) -> tuple[bytes, str]:
+    """GETs a checked path as the user. Returns the body and its content type, or raises the
+    HTTP error the browser should see."""
+    url = no_dot_segments(path) + ("?" + urlencode(query) if query else "")
+    status, body, content_type = await _read(settings, token, "GET", url, limit)
     if status != 200:
-        raise _refused(status, bytes(body))
-    return bytes(body), content_type
+        raise _refused(status, body)
+    return body, content_type
+
+
+async def json_get(
+    settings: Settings, token: str, path: str, query: dict[str, str]
+) -> object:
+    """XNAT's JSON answer to a GET the backend builds from checked values."""
+    body, content_type = await fetch(
+        settings, token, path, query, settings.max_json_bytes
+    )
+    if content_type != "application/json":
+        raise HTTPException(502, "XNAT did not return JSON.")
+    return json.loads(body)
+
+
+def _result_set(body: bytes) -> dict:
+    try:
+        found = json.loads(body).get("ResultSet")
+    except (ValueError, AttributeError):
+        found = None
+    if not isinstance(found, dict):
+        raise HTTPException(502, "XNAT did not return a search result.")
+    return found
+
+
+async def search(
+    settings: Settings, token: str, xml: str, params: dict[str, str]
+) -> dict:
+    """Runs an XML search (xdat:bundle) as the user and returns XNAT's ResultSet. With
+    cache=true XNAT keeps the result as a saved search and answers with its ID."""
+    url = "/data/search?" + urlencode({"format": "json", **params})
+    status, body, _ = await _read(
+        settings,
+        token,
+        "POST",
+        url,
+        settings.max_json_bytes,
+        xml.encode(),
+        {"content-type": "text/xml"},
+    )
+    if status != 200:
+        raise _refused(status, body)
+    return _result_set(body)
+
+
+async def saved_search(
+    settings: Settings,
+    token: str,
+    search_id: str,
+    column: str | None = None,
+    params: dict[str, str] | None = None,
+) -> dict:
+    """A page of a saved search, or with a column, its values and their counts. XNAT answers
+    500 for a search it no longer has, and an empty 200 for another user's."""
+    if not SEARCH_ID.fullmatch(search_id) or (
+        column is not None and not SEARCH_COLUMN.fullmatch(column)
+    ):
+        raise HTTPException(502, "XNAT named a search Data Explorer can't read.")
+    path = f"/data/search/{search_id}" + (f"/{column}" if column else "")
+    url = path + "?" + urlencode({"format": "json", **(params or {})})
+    status, body, _ = await _read(settings, token, "GET", url, settings.max_json_bytes)
+    if status == 500 or (status == 200 and not body.strip()):
+        raise Expired()
+    if status != 200:
+        raise _refused(status, body)
+    return _result_set(body)
 
 
 async def post_json(settings: Settings, token: str, path: str, body: dict):

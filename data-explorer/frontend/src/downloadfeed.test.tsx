@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
 import { DownloadsPage } from './downloads';
 import { sampleApi } from './sample';
-import type { Api, DownloadRecord, Session } from './types';
+import type { Api, DownloadRecord } from './types';
 import { DownloadModal } from './views';
 
 const realTimeout = globalThis.setTimeout;
@@ -33,10 +33,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const ctxOf = (api: Partial<Api>, byId = new Map<string, Session>()) =>
+const ctxOf = (api: Partial<Api>) =>
   ({
     api,
-    byId,
     nav: () => {},
     toast: () => {},
     toggleSel: () => {},
@@ -50,11 +49,12 @@ describe('the download dialog', () => {
     vi.stubGlobal('showDirectoryPicker', () => {});
     vi.stubGlobal('open', () => null);
     const api = { ...sampleApi(), mode: 'live' as const };
-    const index = api.index();
+    const page = api.projectSessions('PULM_NODULE', { size: 2 });
     await tick(1000);
-    const sessions = (await index).sessions.slice(0, 2);
-    const ctx = ctxOf(api, new Map(sessions.map((s) => [s.id, s])));
+    const sessions = (await page).rows;
+    const ctx = ctxOf(api);
     render(<DownloadModal ctx={ctx} ids={sessions.map((s) => s.id)} onClose={() => {}} />);
+    await tick(500);
     await tick(3000);
     let id = '';
     const create = api.createDownload;

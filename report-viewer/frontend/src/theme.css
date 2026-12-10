@@ -88,6 +88,13 @@ body {
 tr.scout-row:hover {
   background: var(--rv-surface-2) !important;
 }
+/* Opaque, so cells scrolling sideways underneath don't show through. */
+td.scout-pinned {
+  background: var(--rv-surface);
+}
+tr.scout-row:hover > td.scout-pinned {
+  background: var(--rv-surface-2);
+}
 /* !important: paginationBtn sets background/border-color inline, which
    otherwise always wins over a plain class rule regardless of :hover. */
 .scout-toolbar-btn:hover:not(:disabled) {

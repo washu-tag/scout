@@ -1,4 +1,4 @@
-import type { ProjectRole, Session, Tone } from './types';
+import type { ProjectRole, Tone } from './types';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -140,29 +140,3 @@ export const ROLE: Record<ProjectRole, { label: string; tone: Tone; can: string 
     can: 'Only the description is visible. Ask an owner for access.',
   },
 };
-
-/** A project's counts, recent activity by month and modalities, from its sessions. */
-export function summarize(sessions: Session[], subjectCount: number) {
-  const now = new Date();
-  const months: number[] = new Array(12).fill(0);
-  let last = '';
-  const mods: Record<string, number> = {};
-  for (const s of sessions) {
-    if (s.inserted > last) last = s.inserted;
-    mods[s.modality || '—'] = (mods[s.modality || '—'] || 0) + 1;
-    const t = parseDate(s.inserted);
-    if (t) {
-      const k = (now.getFullYear() - t.getFullYear()) * 12 + now.getMonth() - t.getMonth();
-      if (k >= 0 && k < 12) months[11 - k]++;
-    }
-  }
-  return {
-    subjects: subjectCount,
-    sessions: sessions.length,
-    lastAdded: last,
-    months,
-    modalities: Object.keys(mods)
-      .filter((m) => m !== '—')
-      .sort((a, b) => mods[b] - mods[a]),
-  };
-}

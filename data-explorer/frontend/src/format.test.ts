@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fmt, parseDate, reflow, sortedBy, stripLabel, summarize } from './format';
-import type { Session } from './types';
+import { fmt, parseDate, reflow, sortedBy, stripLabel } from './format';
 
 describe('formatting', () => {
   it('formats dates and sizes', () => {
@@ -51,28 +50,6 @@ describe('formatting', () => {
   it('reads XNAT dates with or without a time', () => {
     expect(parseDate('2026-11-05 14:30:00')?.getHours()).toBe(14);
     expect(parseDate('not a date')).toBeNull();
-  });
-
-  it('summarizes a project from its sessions', () => {
-    const now = new Date();
-    const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
-    const session = (id: string, modality: string, inserted: string) =>
-      ({ id, modality, inserted }) as Session;
-    const s = summarize(
-      [
-        session('1', 'CT', thisMonth),
-        session('2', 'CT', '2001-01-01'),
-        session('3', 'MR', thisMonth),
-      ],
-      2,
-    );
-    expect(s).toMatchObject({
-      subjects: 2,
-      sessions: 3,
-      lastAdded: thisMonth,
-      modalities: ['CT', 'MR'],
-    });
-    expect(s.months[11]).toBe(2);
   });
 });
 

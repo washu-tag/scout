@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 import secrets
@@ -19,7 +20,19 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
-from . import downloads, index, llm, members, notices, process, report, worklists, xnat
+from . import (
+    downloads,
+    llm,
+    members,
+    notices,
+    process,
+    projects,
+    report,
+    search,
+    views,
+    worklists,
+    xnat,
+)
 from .auth import CurrentUser, TokenVerifier, session_cookie
 from .oidc import (
     LOGIN_COOKIE,
@@ -48,6 +61,8 @@ VIEWER_PATH = "/api/viewer"
 SCANS_PATH = "/api/scans"
 PROJECTS_PATH = "/api/projects"
 INCOMING_PATH = "/api/incoming"
+FIND_PATH = "/api/find"
+LOOKUP_PATH = "/api/sessions/lookup"
 TIMESTAMP = re.compile(r"^[0-9_]{1,40}$")
 FOLDER = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
 SUBJECT = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
@@ -58,7 +73,9 @@ LOGIN_PENDING = 4
 QUALITIES = ("usable", "questionable", "unusable")
 SCAN_XSI = re.compile(r"^[a-z]+:[A-Za-z0-9]+ScanData$")
 STRICT_TRANSPORT_SECURITY = "max-age=31536000"
-INDEX_AGE = "X-Index-Age"
+# How long a user's project list and session types are reused before XNAT is asked again.
+PROJECTS_FRESH = 60
+TYPES_FRESH = 60
 
 log = logging.getLogger(__name__)
 
@@ -100,18 +117,16 @@ class SpaFiles(StaticFiles):
         return response
 
 
-def index_response(request: Request, copy: index.Copy, age: float) -> Response:
-    """The copy's JSON, gzipped when the browser takes gzip, with its age in seconds."""
-    headers = {INDEX_AGE: str(round(age)), "Vary": "Accept-Encoding"}
-    if "gzip" in request.headers.get("accept-encoding", ""):
-        headers["Content-Encoding"] = "gzip"
-        return Response(copy.gzipped, media_type="application/json", headers=headers)
-    return Response(copy.body, media_type="application/json", headers=headers)
-
-
 def writable(request: Request, app_origin: str) -> bool:
     path, method = request.url.path, request.method
-    if path in (LAUNCH_PATH, PREPARE_PATH, DOWNLOADS_PATH, SIZE_PATH):
+    if path in (
+        LAUNCH_PATH,
+        PREPARE_PATH,
+        DOWNLOADS_PATH,
+        SIZE_PATH,
+        FIND_PATH,
+        LOOKUP_PATH,
+    ):
         allowed = method == "POST"
     elif path.startswith(DOWNLOADS_PATH + "/"):
         allowed = method == "PATCH"
@@ -164,7 +179,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ),
     )
     app.state.settings = settings or Settings()
-    app.state.index_cache = index.Cache(max_bytes=app.state.settings.max_json_bytes)
+    app.state.projects = search.Memo(PROJECTS_FRESH)
+    app.state.types = search.Memo(TYPES_FRESH)
+    app.state.searches = search.Searches()
+    app.state.counts = projects.Counts()
     app.state.verifier = TokenVerifier(app.state.settings)
     secret = app.state.settings.session_secret
     app.state.cookies = Cookies(
@@ -355,15 +373,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.settings, user.token, "/" + path, dict(request.query_params)
         )
 
-    async def archive_index(user) -> dict[str, tuple]:
-        found = await cached(user, "sessions")
-        f = found["fields"]
-        at = [f.index(k) for k in ("project", "subjectLabel", "label", "id")]
-        return {r[at[3]]: tuple(str(r[i] or "") for i in at) for r in found["rows"]}
+    async def user_projects(user, renew: bool = False) -> list[dict]:
+        return await app.state.projects.get(
+            user.username,
+            lambda: projects.projects(app.state.settings, user.token),
+            renew,
+        )
+
+    async def session_types(user) -> list[str]:
+        return await app.state.types.get(
+            user.username,
+            lambda: search.session_types(app.state.settings, user.token),
+        )
+
+    async def viewer(user) -> search.Viewer:
+        found, types = await asyncio.gather(user_projects(user), session_types(user))
+        readable = [p for p in found if p["role"] != "none"]
+        return search.Viewer(
+            settings=app.state.settings,
+            username=user.username,
+            token=user.token,
+            types=tuple(types),
+            readable=tuple(p["id"] for p in readable),
+            inactive=tuple(p["id"] for p in readable if p.get("inactive")),
+        )
+
+    async def archive_index(user, sessions) -> dict[str, tuple]:
+        """The requested sessions the user can read, by XNAT project and labels there."""
+        if not isinstance(sessions, list) or not 0 < len(sessions) <= search.MAX_LOOKUP:
+            return {}
+        found = await search.placed(
+            await viewer(user), [s for s in sessions if isinstance(s, str)]
+        )
+        return {
+            sid: (s["project"], s["subjectLabel"], s["label"], sid)
+            for sid, s in found.items()
+        }
 
     @app.post(PREPARE_PATH)
     async def prepare_archive(user: CurrentUser, body: dict = Body()):
-        index = await archive_index(user)
+        index = await archive_index(user, body.get("sessions"))
         plan = downloads.check(body, index)
         found = await downloads.prepare(app.state.settings, user.token, plan, index)
         if app.state.lists:
@@ -386,7 +435,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # to list file by file in the dialog. Not logged: nothing is downloaded.
     @app.post(SIZE_PATH)
     async def archive_size(user: CurrentUser, body: dict = Body()):
-        index = await archive_index(user)
+        index = await archive_index(user, body.get("sessions"))
         found = await downloads.prepare(
             app.state.settings, user.token, downloads.check(body, index), index
         )
@@ -410,7 +459,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post(DOWNLOADS_PATH)
     async def create_download(user: CurrentUser, body: dict = Body()):
         store = lists()
-        plan = downloads.check(body, await archive_index(user))
+        plan = downloads.check(body, await archive_index(user, body.get("sessions")))
         mode = "parts" if body.get("mode") == "parts" else "folder"
         did = await worklists.guarded(
             worklists.record_download(
@@ -425,13 +474,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             worklists.get_download(lists(), user.username, download_id)
         )
 
-    @app.post(VIEWER_PATH + "/{session_id}")
-    async def prepare_viewer(session_id: str, user: CurrentUser):
-        found = (await archive_index(user)).get(session_id)
+    async def one_session(user, session_id: str) -> dict:
+        """A session the user can read, under its XNAT project, or 404."""
+        if not search.XNAT_ID.fullmatch(session_id):
+            raise HTTPException(404, "This session is not in your XNAT projects.")
+        found = (await search.placed(await viewer(user), [session_id])).get(session_id)
         if not found:
             raise HTTPException(404, "This session is not in your XNAT projects.")
+        return found
+
+    @app.post(VIEWER_PATH + "/{session_id}")
+    async def prepare_viewer(session_id: str, user: CurrentUser):
+        found = await one_session(user, session_id)
         return await xnat.prepare_viewer(
-            app.state.settings, user.token, found[0], session_id
+            app.state.settings, user.token, found["project"], session_id
         )
 
     # The one field the app writes on a scan, as the signed-in user: XNAT decides who may.
@@ -442,8 +498,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         quality = body.get("quality")
         if quality not in QUALITIES:
             raise HTTPException(400, "Quality is usable, questionable or unusable.")
-        if session_id not in await archive_index(user):
-            raise HTTPException(404, "This session is not in your XNAT projects.")
+        await one_session(user, session_id)
         settings = app.state.settings
         scans = await xnat.rows(
             settings, user.token, f"/data/experiments/{session_id}/scans", {}
@@ -481,23 +536,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def text(path: str, user: CurrentUser):
         return await xnat.text(app.state.settings, user.token, "/" + path)
 
-    def built(user, kind: str):
-        return (user.username, kind), lambda: index.built(
-            app.state.settings, user.token, kind
-        )
-
-    async def cached(user, kind: str):
-        return (await app.state.index_cache.get(*built(user, kind))).data
-
-    def aged(user, kind: str, fresh: bool = False):
-        key, build = built(user, kind)
-        if fresh:
-            app.state.index_cache.renew(key)
-        return app.state.index_cache.aged(key, build)
-
     @app.get(PROJECTS_PATH)
-    async def projects(request: Request, user: CurrentUser, fresh: bool = False):
-        copy, age = await aged(user, "projects", fresh)
+    async def list_projects(user: CurrentUser, fresh: bool = False):
+        found = await user_projects(user, renew=fresh)
         if app.state.lists:
             try:
                 await worklists.guarded(app.state.lists.xnat_seen(user.username))
@@ -505,12 +546,92 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 log.warning(
                     "Could not record that %s has an XNAT account.", user.username
                 )
-        return index_response(request, copy, age)
+        return {"projects": projects.fold(found)}
+
+    @app.get(PROJECTS_PATH + "/counts")
+    async def project_counts(user: CurrentUser):
+        shown = projects.fold(await user_projects(user))
+        wanted = [x["id"] for p in shown for x in (p.get("parts") or [p]) if x["id"]]
+        counts, built = await app.state.counts.get(
+            app.state.settings, user.username, user.token, wanted
+        )
+        return {
+            "counts": views.counts_for(shown, counts),
+            "built": built.isoformat() if built else None,
+        }
+
+    @app.get(PROJECTS_PATH + "/{project}/sessions")
+    async def project_sessions(
+        project: str,
+        user: CurrentUser,
+        q: str | None = Query(None, max_length=200),
+        modality: list[str] | None = Query(None, max_length=50),
+        start: str | None = Query(None, alias="from", max_length=10),
+        end: str | None = Query(None, alias="to", max_length=10),
+        sort: str | None = Query(None, max_length=20),
+        dir: str | None = Query(None, max_length=4),  # noqa: A002
+        page: int = 1,
+        size: int = 50,
+    ):
+        return await views.project_sessions(
+            await viewer(user),
+            app.state.searches,
+            project,
+            q,
+            modality,
+            start,
+            end,
+            sort,
+            dir,
+            page,
+            size,
+        )
+
+    @app.get(PROJECTS_PATH + "/{project}/sessions/ids")
+    async def project_session_ids(
+        project: str,
+        user: CurrentUser,
+        q: str | None = Query(None, max_length=200),
+        modality: list[str] | None = Query(None, max_length=50),
+        start: str | None = Query(None, alias="from", max_length=10),
+        end: str | None = Query(None, alias="to", max_length=10),
+        sort: str | None = Query(None, max_length=20),
+        dir: str | None = Query(None, max_length=4),  # noqa: A002
+        limit: int = 1000,
+    ):
+        return await views.project_session_ids(
+            await viewer(user),
+            app.state.searches,
+            project,
+            q,
+            modality,
+            start,
+            end,
+            sort,
+            dir,
+            limit,
+        )
+
+    @app.get(PROJECTS_PATH + "/{project}/subjects")
+    async def project_subjects(
+        project: str,
+        user: CurrentUser,
+        q: str | None = Query(None, max_length=200),
+        sort: str | None = Query(None, max_length=20),
+        dir: str | None = Query(None, max_length=4),  # noqa: A002
+        page: int = 1,
+        size: int = 50,
+    ):
+        return await views.project_subjects(
+            await viewer(user), app.state.searches, project, q, sort, dir, page, size
+        )
+
+    @app.get(PROJECTS_PATH + "/{project}/subjects/{subject}/sessions")
+    async def subject_sessions(project: str, subject: str, user: CurrentUser):
+        return await views.subject_sessions(await viewer(user), project, subject)
 
     async def role_in(user, project: str) -> str:
-        found = next(
-            (p for p in await cached(user, "projects") if p["id"] == project), None
-        )
+        found = next((p for p in await user_projects(user) if p["id"] == project), None)
         if not found:
             raise HTTPException(404, "Not found in XNAT.")
         return found["role"]
@@ -530,9 +651,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         access_changed(user.username, login)
 
     def access_changed(owner: str, login: str) -> None:
-        app.state.index_cache.drop((owner, "projects"))
-        app.state.index_cache.drop((login, "projects"))
-        app.state.index_cache.drop((login, "sessions"))
+        app.state.projects.drop(owner)
+        app.state.projects.drop(login)
+        app.state.types.drop(login)
+        app.state.searches.drop_user(login)
 
     @app.put(PROJECTS_PATH + "/{project}/members/{login}")
     async def set_member(
@@ -655,7 +777,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await xnat.archive(
             app.state.settings, user.token, project, timestamp, name, merge, subject
         )
-        app.state.index_cache.drop((user.username, "sessions"))
+        app.state.searches.drop_user(user.username)
         return {"archived": name}
 
     @app.delete(INCOMING_PATH + "/{project}/{timestamp}/{name}")
@@ -668,36 +790,79 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return {"deleted": name}
 
-    @app.get("/api/sessions")
-    async def sessions(request: Request, user: CurrentUser, fresh: bool = False):
-        return index_response(request, *await aged(user, "sessions", fresh))
+    @app.post(LOOKUP_PATH)
+    async def lookup_sessions(user: CurrentUser, body: dict = Body()):
+        ids = search.session_ids(body.get("ids"))
+        return {"sessions": await search.lookup(await viewer(user), ids)}
 
-    @app.get("/api/find/interpret")
+    @app.get("/api/sessions/{session_id}")
+    async def get_session(session_id: str, user: CurrentUser):
+        if not search.XNAT_ID.fullmatch(session_id):
+            raise HTTPException(404, "This session is not in your XNAT projects.")
+        found = await search.lookup(await viewer(user), [session_id])
+        if not found:
+            raise HTTPException(404, "This session is not in your XNAT projects.")
+        return found[0]
+
+    @app.get(FIND_PATH + "/interpret")
     async def interpret(
         user: CurrentUser, q: str = Query(min_length=2, max_length=500)
     ):
-        vocab = llm.vocabulary(
-            await cached(user, "projects"), await cached(user, "sessions")
+        found, types = await asyncio.gather(user_projects(user), session_types(user))
+        found = [p for p in found if p["role"] != "none"]
+        counts, _ = await app.state.counts.get(
+            app.state.settings, user.username, user.token, [p["id"] for p in found]
         )
-        return await llm.interpret(app.state.settings, q, vocab)
+        held = {
+            k for c in counts.values() for k in ("MR", "CT", "PET", "other") if c[k]
+        }
+        named = {"MR": "MR", "CT": "CT", "PET": "PT"}
+        modalities = {named[k] for k in held if k in named}
+        if "other" in held:
+            modalities |= {
+                search.MODALITY_OF.get(t.lower(), "")
+                for t in types
+                if search.MODALITY_OF.get(t.lower()) not in ("MR", "CT", "PT")
+            }
+        return await llm.interpret(
+            app.state.settings, q, llm.vocabulary(found, modalities)
+        )
 
-    @app.get("/api/find/scans")
-    async def find_scans(user: CurrentUser, term: list[str] = Query()):
-        found = await index.scan_matches(app.state.settings, user.token, term)
-        return {"sessions": sorted(found)}
+    @app.post(FIND_PATH)
+    async def find(user: CurrentUser, body: dict = Body()):
+        return await views.find(await viewer(user), app.state.searches, body)
 
-    # The report of one of the user's own sessions, by its accession number in their index.
+    @app.get(FIND_PATH + "/{token}")
+    async def find_page(
+        token: str,
+        user: CurrentUser,
+        page: int = 1,
+        sort: str | None = Query(None, max_length=20),
+        dir: str | None = Query(None, max_length=4),  # noqa: A002
+    ):
+        return await views.find_page(
+            await viewer(user), app.state.searches, token, page, sort, dir
+        )
+
+    @app.get(FIND_PATH + "/{token}/ids")
+    async def find_ids(token: str, user: CurrentUser, limit: int = 1000):
+        return await views.find_ids(
+            await viewer(user), app.state.searches, token, limit
+        )
+
+    @app.get("/api/quick")
+    async def quick(user: CurrentUser, q: str = Query(min_length=2, max_length=64)):
+        found = await user_projects(user)
+        return await views.quick(await viewer(user), projects.fold(found), q)
+
+    # The report of one of the user's own sessions, by its accession number in XNAT.
     @app.get("/api/report")
     async def session_report(user: CurrentUser, session: str = Query(max_length=128)):
-        found = await cached(user, "sessions")
-        at = {k: found["fields"].index(k) for k in ("id", "accession", "date")}
-        row = next((r for r in found["rows"] if r[at["id"]] == session), None)
-        if row is None:
-            raise HTTPException(404, "This session is not in your XNAT projects.")
-        accession = str(row[at["accession"]] or "")
+        found = await one_session(user, session)
+        accession = found["accession"]
         if not accession:
             return {"report": None}
-        date = str(row[at["date"]] or "")
+        date = found["date"]
         year = int(date[:4]) if date[:4].isdigit() else None
         token = await trino_token(user)
         return {
@@ -741,7 +906,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             wrapper_id,
             root,
             sessions,
-            await project_of(user),
+            await project_of(user, sessions),
         )
 
     def lists() -> worklists.Store:
@@ -749,14 +914,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "Shared worklists are not set up here.")
         return app.state.lists
 
-    async def project_of(user) -> dict[str, str]:
-        found = await cached(user, "sessions")
-        fields = found["fields"]
-        at_id, at_project = fields.index("id"), fields.index("project")
-        return {r[at_id]: r[at_project] for r in found["rows"]}
+    async def project_of(user, sessions) -> dict[str, str]:
+        """The XNAT project of each of these sessions the user can read."""
+        if not isinstance(sessions, list) or not all(
+            isinstance(s, str) for s in sessions
+        ):
+            return {}
+        found = await search.placed(await viewer(user), sessions)
+        return {sid: s["project"] for sid, s in found.items()}
 
-    async def visible(user) -> set[str]:
-        return set(await project_of(user))
+    def visible(user) -> worklists.Visible:
+        async def check(ids: list[str]) -> set[str]:
+            return await search.visible(await viewer(user), ids)
+
+        return check
 
     @app.get("/api/people")
     async def people(user: CurrentUser, q: str = Query(min_length=1, max_length=100)):
@@ -769,8 +940,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post(LISTS_PATH)
     async def create_worklist(user: CurrentUser, body: dict = Body()):
         store = lists()
+        items = body.get("items")
+        asked = (
+            [i.get("session") for i in items if isinstance(i, dict)]
+            if isinstance(items, list) and len(items) <= worklists.MAX_ITEMS
+            else []
+        )
         wid = await worklists.guarded(
-            store.create(user.username, body, await project_of(user))
+            store.create(user.username, body, await project_of(user, asked))
         )
         return {"id": wid}
 
@@ -779,17 +956,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         wid: str, user: CurrentUser, sessions: list[str] = Body(embed=True)
     ):
         store = lists()
+        asked = sessions if len(sessions) <= worklists.MAX_ITEMS else []
         n = await worklists.guarded(
-            store.add_items(user.username, wid, sessions, await project_of(user))
+            store.add_items(user.username, wid, sessions, await project_of(user, asked))
         )
         return {"added": n}
 
     @app.get(LISTS_PATH + "/{wid}")
     async def get_worklist(wid: str, user: CurrentUser):
         store = lists()
-        return await worklists.guarded(
-            store.detail(user.username, wid, await visible(user))
-        )
+        return await worklists.guarded(store.detail(user.username, wid, visible(user)))
 
     @app.patch(LISTS_PATH + "/{wid}")
     async def update_worklist(wid: str, user: CurrentUser, body: dict = Body()):
@@ -819,7 +995,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def assign_items(wid: str, user: CurrentUser, body: dict = Body()):
         store = lists()
         n = await worklists.guarded(
-            store.assign(user.username, wid, body, await visible(user))
+            store.assign(user.username, wid, body, visible(user))
         )
         return {"assigned": n}
 
@@ -827,7 +1003,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def set_item(wid: str, session: str, user: CurrentUser, body: dict = Body()):
         store = lists()
         return await worklists.guarded(
-            store.set_item(user.username, wid, session, body, await visible(user))
+            store.set_item(user.username, wid, session, body, visible(user))
         )
 
     @app.post(LISTS_PATH + "/{wid}/next")
@@ -836,7 +1012,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         store = lists()
         found = await worklists.guarded(
-            store.take_next(user.username, wid, await visible(user), after)
+            store.take_next(user.username, wid, visible(user), after)
         )
         return {"session": found}
 

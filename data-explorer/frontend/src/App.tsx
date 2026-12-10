@@ -1,14 +1,14 @@
 /* The app: routing, the breadcrumb bar, shared state and the launchpad handshake. */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Ctx } from './ctx';
 import { DownloadManager, DownloadsButton, DownloadsPage } from './downloads';
 import { ProjectPage, ViewerModal } from './explorer';
 import { EMPTY_FILTER } from './filters';
 import { Find } from './find';
 import { fmt } from './format';
-import { INACTIVE, foldInactive } from './inactive';
+import { INACTIVE } from './inactive';
 import { fromPath, normalize, toPath, type Go, type Route } from './route';
-import type { Api, Index, Me, Project, Session } from './types';
+import type { Api, Me, Project, Session } from './types';
 import {
   Failed,
   Icon,
@@ -18,6 +18,7 @@ import {
   Rail,
   Switcher,
   Toast,
+  projectTotal,
   useLoad,
   type PaletteItem,
   type SwitchItem,
@@ -31,6 +32,7 @@ interface Crumb {
   current?: string;
   go?: Go;
   items?: () => SwitchItem[];
+  search?: (q: string) => Promise<SwitchItem[]>;
 }
 
 const TITLES: Partial<Record<Route['view'], string>> = {
@@ -54,8 +56,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     k: 0,
   }));
   const [projects, setProjects] = useState<Project[] | null>(null);
-  const [full, setFull] = useState<Index | null>(null);
-  const [indexError, setIndexError] = useState<unknown>(null);
   const [error, setError] = useState<unknown>(null);
   const [sel, setSel] = useState<Set<string>>(() => new Set());
   const [quality, setQualityMap] = useState<Record<string, string>>({});
@@ -75,18 +75,20 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     setKept([...kept, route.download]);
 
   useEffect(() => {
-    api.projects().then((ps) => setProjects(foldInactive(ps, []).projects), setError);
+    api.projects().then(setProjects, setError);
   }, [api]);
   useEffect(() => {
-    api.index().then((i) => {
-      setFull(i);
-      setIndexError(null);
-    }, setIndexError);
+    api.projects().then(setProjects, () => {});
   }, [api, route]);
-  const index = useMemo<Index | null>(
-    () => full || (projects && { projects, sessions: null }),
-    [full, projects],
-  );
+  // A link to a project the list doesn't hold, such as one just made, reads the list anew once.
+  const renewed = useRef(new Set<string>());
+  useEffect(() => {
+    const id = route.project;
+    if (!projects || !id || projects.some((p) => p.id === id) || renewed.current.has(id)) return;
+    renewed.current.add(id);
+    api.projects(true).then(setProjects, () => {});
+  }, [api, projects, route.project]);
+  const counts = useLoad(() => api.projectCounts(), []);
   useEffect(() => {
     if (!live) return;
     const f = () => setRoute({ ...fromUrl(me), k: Date.now() });
@@ -147,22 +149,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       }),
     [],
   );
-  const byId = useMemo(() => new Map((index?.sessions || []).map((s) => [s.id, s])), [index]);
-  // A route to something the index doesn't hold, such as a session just uploaded through XNAT,
-  // asks the server once for a rebuilt index.
-  const refreshed = useRef(new Set<string>());
-  useEffect(() => {
-    if (!full?.sessions) return;
-    const missing =
-      (route.project && !full.projects.some((p) => p.id === route.project)) ||
-      (route.session && !byId.has(route.session)) ||
-      (route.subject &&
-        !full.sessions.some((s) => s.project === route.project && s.subjectId === route.subject));
-    const key = [route.project, route.subject, route.session].join('/');
-    if (!missing || refreshed.current.has(key)) return;
-    refreshed.current.add(key);
-    api.index(true).then(setFull, () => {});
-  }, [api, full, byId, route.project, route.subject, route.session]);
   const theme = () => {
     const d = !dark;
     setDark(d);
@@ -172,11 +158,10 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   const ctx: Ctx = {
     api,
     me,
-    index,
-    indexError,
+    projects: projects || [],
+    counts: counts.data ?? (counts.error ? {} : null),
     route,
     nav,
-    byId,
     sel,
     toggleSel,
     toast: showToast,
@@ -211,16 +196,24 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     openViewer: (session, after) => setViewer({ session, after }),
   };
 
-  const project =
-    index && route.project ? index.projects.find((p) => p.id === route.project) : null;
+  const project = projects && route.project ? projects.find((p) => p.id === route.project) : null;
   const worklist = route.view === 'worklist' ? worklists.get(route.worklist) : null;
-  const session = route.session ? byId.get(route.session) : null;
-  const subjectLabel = session
-    ? session.subjectLabel
-    : route.subject && index?.sessions
-      ? index.sessions.find((s) => s.project === route.project && s.subjectId === route.subject)
-          ?.subjectLabel
-      : null;
+  const inSubject = route.view === 'project' && !!route.project && !!route.subject;
+  const siblings = useLoad(
+    () => (inSubject ? api.subjectSessions(route.project!, route.subject!) : Promise.resolve(null)),
+    [inSubject, route.project, route.subject],
+  );
+  const shown = useLoad(async (): Promise<Session | null> => {
+    if (!route.session) return null;
+    const near = inSubject
+      ? (await api.subjectSessions(route.project!, route.subject!).catch(() => [])).find(
+          (s) => s.id === route.session,
+        )
+      : undefined;
+    return near || api.session(route.session);
+  }, [inSubject, route.project, route.subject, route.session]);
+  const session = shown.data;
+  const subjectLabel = session?.subjectLabel || siblings.data?.[0]?.subjectLabel;
   const scans = useLoad(
     () => (route.session ? api.scans(route.session) : Promise.resolve(null)),
     [route.session],
@@ -253,14 +246,14 @@ export default function App({ api, me }: { api: Api; me: Me }) {
           go: { view: 'worklist', worklist: w.id },
         })),
     });
-  if (worklist && session)
+  if (worklist && route.session)
     crumbs.push({
       key: 'wl-session',
-      label: session.label,
-      current: session.id,
-      go: { view: 'worklist', worklist: worklist.id, session: session.id },
+      label: session?.label || route.session,
+      current: route.session,
+      go: { view: 'worklist', worklist: worklist.id, session: route.session },
     });
-  if (worklist && session && route.scan)
+  if (worklist && route.session && route.scan)
     crumbs.push({
       key: 'scan',
       label: scan ? `${scan.id} · ${scan.desc}` : route.scan,
@@ -268,60 +261,58 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       go: { ...route },
       items: scanItems,
     });
-  if (project && index)
+  if (project && projects)
     crumbs.push({
       key: 'project',
       label: project.name,
       items: () =>
-        index.projects
+        projects
           .filter((p) => p.role !== 'none')
-          .map((p) => ({
-            key: p.id,
-            title: p.name,
-            sub: `${p.id} · ${fmt.plural(p.sessions, 'session')}`,
-            go: { project: p.id },
-          })),
+          .map((p) => {
+            const n = projectTotal(p, counts.data);
+            return {
+              key: p.id,
+              title: p.name,
+              sub: n == null ? p.id : `${p.id} · ${fmt.plural(n, 'session')}`,
+              go: { project: p.id },
+            };
+          }),
       current: project.id,
       go: { project: project.id, tab: route.tab },
     });
-  if (project && index && route.subject)
+  if (project && route.subject)
     crumbs.push({
       key: 'subject',
       label: subjectLabel || route.subject,
       current: route.subject,
       go: { project: project.id, subject: route.subject },
-      items: () => {
-        const seen = new Map<string, SwitchItem>();
-        for (const s of index.sessions || [])
-          if (s.project === project.id && !seen.has(s.subjectId))
-            seen.set(s.subjectId, {
-              key: s.subjectId,
-              title: s.subjectLabel,
-              go: { project: project.id, subject: s.subjectId },
-            });
-        return [...seen.values()].sort((a, b) =>
-          a.title.localeCompare(b.title, undefined, { numeric: true }),
-        );
-      },
+      search: async (q) =>
+        (
+          await api.projectSubjects(project.id, { q, sort: 'label', dir: 'asc', size: 50 })
+        ).rows.map((x) => ({
+          key: x.id,
+          title: x.label,
+          sub: x.sessions != null ? fmt.plural(x.sessions, 'session') : undefined,
+          go: { project: project.id, subject: x.id },
+        })),
     });
-  if (project && index && session)
+  if (project && route.session)
     crumbs.push({
       key: 'session',
-      label: session.label,
-      current: session.id,
-      go: { project: project.id, subject: route.subject, session: session.id },
-      items: () =>
-        (index.sessions || [])
-          .filter((s) => s.project === project.id && s.subjectId === session.subjectId)
-          .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
-          .map((s) => ({
-            key: s.id,
-            title: s.label,
-            sub: `${fmt.date(s.date)} · ${s.modality}`,
-            go: { project: project.id, subject: route.subject, session: s.id },
-          })),
+      label: session?.label || route.session,
+      current: route.session,
+      go: { project: project.id, subject: route.subject, session: route.session },
+      items: siblings.data
+        ? () =>
+            siblings.data!.map((s) => ({
+              key: s.id,
+              title: s.label,
+              sub: `${fmt.date(s.date)} · ${s.modality}`,
+              go: { project: project.id, subject: route.subject, session: s.id },
+            }))
+        : undefined,
     });
-  if (project && session && route.scan)
+  if (project && route.session && route.scan)
     crumbs.push({
       key: 'scan',
       label: scan ? `${scan.id} · ${scan.desc}` : route.scan,
@@ -366,13 +357,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       }),
     ),
   ];
-  const waiting = (
-    <div className="page">
-      <div className="wrap">
-        {indexError ? <Failed error={indexError} /> : <Loading what="sessions" />}
-      </div>
-    </div>
-  );
   let body;
   if (error)
     body = (
@@ -389,13 +373,13 @@ export default function App({ api, me }: { api: Api; me: Me }) {
         </div>
       </div>
     );
-  else if (!index)
+  else if (!projects)
     body = (
       <div className="page">
         <Loading what={live ? 'your projects from XNAT' : 'projects'} />
       </div>
     );
-  else if (route.view === 'project') body = index.sessions ? <ProjectPage ctx={ctx} /> : waiting;
+  else if (route.view === 'project') body = <ProjectPage ctx={ctx} />;
   else if (route.view === 'incoming')
     body = (
       <div className="page">
@@ -404,11 +388,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
         </div>
       </div>
     );
-  else if (
-    (route.view === 'find' || route.view === 'worklist' || route.view === 'download') &&
-    !index.sessions
-  )
-    body = waiting;
   else if (route.view === 'find')
     body = (
       <div className="page">
@@ -460,12 +439,10 @@ export default function App({ api, me }: { api: Api; me: Me }) {
                 <Failed error={error} />
               </div>
             </div>
-          ) : index?.sessions ? (
+          ) : (
             <div className="page">
               <DownloadManager ctx={ctx} id={route.download} />
             </div>
-          ) : (
-            waiting
           )}
         </div>
         <Toast text={toast} />
@@ -494,10 +471,10 @@ export default function App({ api, me }: { api: Api; me: Me }) {
                 </span>
                 <button
                   className={`crumb${i === crumbs.length - 1 ? ' cur' : ''}`}
-                  aria-haspopup={c.items ? 'menu' : undefined}
+                  aria-haspopup={c.items || c.search ? 'menu' : undefined}
                   aria-expanded={crumb?.key === c.key}
                   onClick={(ev) => {
-                    if (!c.items) {
+                    if (!c.items && !c.search) {
                       if (c.go && i < crumbs.length - 1) nav(c.go);
                       return;
                     }
@@ -518,7 +495,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
                   }}
                 >
                   <span className="lbl trunc">{c.label}</span>
-                  {c.items && (
+                  {(c.items || c.search) && (
                     <span className="chev">
                       <Icon name="down" size={12} />
                     </span>
@@ -542,7 +519,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
           {me.showDownloads && <DownloadsButton ctx={ctx} />}
           <WorklistsButton ctx={ctx} />
           <span className="bar-actions" ref={setBarSlot} />
-          {index && route.view !== 'find' && (
+          {projects && route.view !== 'find' && (
             <button
               className="btn primary"
               aria-label={project ? `Find sessions in ${project.name}` : 'Find sessions'}
@@ -560,7 +537,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
         </div>
         {body}
         {!error &&
-          index?.sessions &&
           kept.map((id) => (
             <div
               key={id}
@@ -573,9 +549,10 @@ export default function App({ api, me }: { api: Api; me: Me }) {
             </div>
           ))}
       </div>
-      {crumb && open?.items && (
+      {crumb && (open?.items || open?.search) && (
         <Switcher
-          items={open.items()}
+          items={open.items?.()}
+          search={open.search}
           current={open.current}
           rect={crumb.rect}
           onClose={() => setCrumb(null)}
@@ -584,9 +561,11 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       )}
       <Tray ctx={ctx} />
       <Toast text={toast} />
-      {palette && index && (
+      {palette && projects && (
         <Palette
-          index={index}
+          api={api}
+          projects={projects}
+          counts={counts.data}
           actions={actions}
           onClose={() => setPalette(false)}
           onPick={(it) => {

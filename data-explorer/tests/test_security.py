@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from data_explorer_app import index, process, report, spool, xnat
+from data_explorer_app import process, projects, report, search, spool, xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import XNAT_SCOPE, User, get_user
 from data_explorer_app.oidc import LOGIN_COOKIE, SESSION_COOKIE, OidcClient
@@ -17,28 +17,38 @@ from fastapi.testclient import TestClient
 ORIGIN = {"origin": "https://data-explorer.localtest.me:9443"}
 
 
-def session_row(sid="E1", project="P1", accession="A1", date="2016-03-04"):
-    return [
-        sid,
-        "S1_CT",
-        project,
-        "SUBJ1",
-        "S1",
-        date,
-        "CT",
-        accession,
-        "",
-        "",
-        "xnat:ctSessionData",
-    ]
+def session(sid="E1", project="P1", accession="A1", date="2016-03-04"):
+    return {
+        "id": sid,
+        "label": "S1_CT",
+        "project": project,
+        "subjectId": "SUBJ1",
+        "subjectLabel": "S1",
+        "date": date,
+        "modality": "CT",
+        "accession": accession,
+        "type": "",
+        "inserted": "",
+        "xsiType": "xnat:ctSessionData",
+    }
 
 
 @pytest.fixture
-def fake_index(monkeypatch):
-    async def sessions(settings, token):
-        return {"fields": index.SESSION_FIELDS, "rows": [session_row()]}
+def fake_lookup(monkeypatch):
+    """alice can read E1 in P1, and nothing else."""
 
-    monkeypatch.setattr(index, "sessions", sessions)
+    async def listed(settings, token):
+        return [{"id": "P1", "name": "P1", "role": "owner"}]
+
+    async def types(settings, token):
+        return ["xnat:ctSessionData"]
+
+    async def lookup(viewer, ids):
+        return [session(i) for i in search.session_ids(ids) if i == "E1"]
+
+    monkeypatch.setattr(projects, "projects", listed)
+    monkeypatch.setattr(search, "session_types", types)
+    monkeypatch.setattr(search, "lookup", lookup)
 
 
 @pytest.fixture
@@ -172,18 +182,28 @@ def run_report(monkeypatch, session):
     return client.get("/api/report", params={"session": session}), asked
 
 
-def test_a_report_is_read_for_the_users_own_session(fake_index, monkeypatch):
+def test_a_report_is_read_for_the_users_own_session(fake_lookup, monkeypatch):
     response, asked = run_report(monkeypatch, "E1")
     assert response.status_code == 200
     assert asked == [("trino-token", "A1", 2016)]
 
 
-def test_a_report_is_never_read_for_a_session_outside_the_users_index(
-    fake_index, monkeypatch
+def test_a_report_is_never_read_for_a_session_the_user_cannot_read(
+    fake_lookup, monkeypatch
 ):
-    response, asked = run_report(monkeypatch, "E9")
-    assert response.status_code == 404
-    assert asked == []
+    for sid in ("E9", "E1' OR", "../E1"):
+        response, asked = run_report(monkeypatch, sid)
+        assert response.status_code == 404
+        assert asked == []
+
+
+def test_saved_search_reads_take_only_names_xnat_gave(xnat_calls):
+    for search_id, column in (("..", None), ("_a_b_1/..", None), ("_a_b_1", "../x")):
+        with pytest.raises(HTTPException):
+            asyncio.run(
+                xnat.saved_search(Settings(), "t", search_id, column, {"limit": "1"})
+            )
+    assert xnat_calls == []
 
 
 def test_downloads_together_stay_within_the_spool_budget(tmp_path):

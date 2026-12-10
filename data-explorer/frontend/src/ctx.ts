@@ -1,5 +1,13 @@
 import type { Go, Route } from './route';
-import type { Api, Index, Me, NewWorklist, Session, WorklistSummary } from './types';
+import type {
+  Api,
+  Me,
+  ModalityCounts,
+  NewWorklist,
+  Project,
+  Session,
+  WorklistSummary,
+} from './types';
 
 export interface Worklists {
   all: WorklistSummary[];
@@ -8,16 +16,16 @@ export interface Worklists {
   create: (body: NewWorklist) => Promise<string>;
 }
 
-/** What every page is handed: the API, the session index, the route and the app's shared state. */
+/** What every page is handed: the API, the user's projects, the route and the app's shared state. */
 export interface Ctx {
   api: Api;
   me: Me;
-  index: Index | null;
-  indexError: unknown;
+  projects: Project[];
+  /** Each project's sessions by type, once XNAT has counted them. */
+  counts: Record<string, ModalityCounts> | null;
   route: Route & { k: number };
   nav: (to: Go, replace?: boolean) => void;
   href: (to: Go) => string;
-  byId: Map<string, Session>;
   sel: Set<string>;
   toggleSel: (ids: string[], on?: boolean) => void;
   toast: (text: string) => void;

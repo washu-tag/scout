@@ -5,7 +5,7 @@
 // default). The backend reads identity from the oauth2-proxy headers
 // Traefik injects at the ingress, so no bearer plumbing is needed here.
 
-import { ISO_DATEISH, toTimestamp } from '../values';
+import { ISO_DATEISH, toNumber, toTimestamp } from '../values';
 
 export class ApiError extends Error {
   status: number;
@@ -211,12 +211,42 @@ export interface FilterState {
   /** Exact, not substring, so a click from the stats panel selects its own tally. */
   ev_positive_span?: string;
   ev_negative_span?: string;
+  /** Filters on the columns the search's SQL added, keyed by column name. */
+  columns?: Record<string, ColumnFilter>;
+}
+
+export type ColumnFilter =
+  | { kind: 'range'; min?: string; max?: string }
+  | { kind: 'date'; min?: string; max?: string }
+  | { kind: 'values'; values?: string[] }
+  | { kind: 'text'; value?: string };
+
+export function columnFilterActive(c: ColumnFilter): boolean {
+  switch (c.kind) {
+    case 'range':
+    case 'date':
+      return !!(c.min || c.max);
+    case 'values':
+      return !!c.values?.length;
+    case 'text':
+      return !!c.value?.trim();
+  }
+}
+
+function activeColumnFilters(f: FilterState): Array<[string, ColumnFilter]> {
+  return Object.entries(f.columns ?? {}).filter(([, c]) => columnFilterActive(c));
+}
+
+/** Drops column filters that were added but left empty. */
+export function pruneColumnFilters(f: FilterState): FilterState {
+  const active = activeColumnFilters(f);
+  return { ...f, columns: active.length ? Object.fromEntries(active) : undefined };
 }
 
 /** Dialog filters only. The chip row shows its own, so counting them here
  *  would point at a dialog that cannot clear them. */
 export function activeFilterCount(f: FilterState): number {
-  let n = 0;
+  let n = activeColumnFilters(f).length;
   if (f.patient_age && (f.patient_age.min || f.patient_age.max)) n++;
   if (f.message_dt && (f.message_dt.min || f.message_dt.max)) n++;
   if (f.sex && f.sex.length > 0) n++;
@@ -251,18 +281,13 @@ export const EV_CATEGORY_LABEL: Record<EvCategory, string> = {
  *  JSON-quoted, so a quote inside one is escaped rather than ending it. */
 export function filterClauses(filters: FilterState): string[] {
   const clauses: string[] = [];
-  if (filters.patient_age) {
-    const { min, max } = filters.patient_age;
-    if (min && max) clauses.push(`patient_age between ${min} and ${max}`);
-    else if (min) clauses.push(`patient_age >= ${min}`);
-    else if (max) clauses.push(`patient_age <= ${max}`);
-  }
-  if (filters.message_dt) {
-    const { min, max } = filters.message_dt;
-    if (min && max) clauses.push(`message_dt between ${min} and ${max}`);
-    else if (min) clauses.push(`message_dt >= ${min}`);
-    else if (max) clauses.push(`message_dt <= ${max}`);
-  }
+  const range = (field: string, min?: string, max?: string) => {
+    if (min && max) clauses.push(`${field} between ${min} and ${max}`);
+    else if (min) clauses.push(`${field} >= ${min}`);
+    else if (max) clauses.push(`${field} <= ${max}`);
+  };
+  range('patient_age', filters.patient_age?.min, filters.patient_age?.max);
+  range('message_dt', filters.message_dt?.min, filters.message_dt?.max);
   if (filters.sex && filters.sex.length > 0) {
     clauses.push(`sex in (${filters.sex.join(', ')})`);
   }
@@ -278,6 +303,12 @@ export function filterClauses(filters: FilterState): string[] {
   ] as const) {
     const value = filters[field]?.trim();
     if (value) clauses.push(`${field} contains ${JSON.stringify(value)}`);
+  }
+  for (const [field, c] of activeColumnFilters(filters)) {
+    if (c.kind === 'range' || c.kind === 'date') range(field, c.min, c.max);
+    else if (c.kind === 'values') {
+      clauses.push(`${field} in (${(c.values ?? []).map((v) => JSON.stringify(v)).join(', ')})`);
+    } else clauses.push(`${field} contains ${JSON.stringify(c.value?.trim())}`);
   }
   return clauses;
 }
@@ -416,13 +447,46 @@ export function listPlots(): Promise<PlotMeta[]> {
   return api<PlotMeta[]>('/api/plots');
 }
 
-// `YYYY-MM-DD` of a date as the SQL returned it: an ISO value's own prefix,
-// otherwise the UTC day of a date the SQL formatted (`11/06/2026`).
+// `YYYY-MM-DD` of a date as the table shows it: the UTC day of an ISO
+// timestamp (fmtDate's rule, so an offset moves it), a bare ISO date as
+// written, otherwise the UTC day of a date the SQL formatted (`11/06/2026`).
 function reportDay(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw === '') return null;
-  if (ISO_DATEISH.test(raw)) return raw.slice(0, 10);
+  if (ISO_DATEISH.test(raw) && raw.length === 10) return raw;
   const t = toTimestamp(raw);
-  return t === undefined ? null : new Date(t).toISOString().slice(0, 10);
+  if (t !== undefined) return new Date(t).toISOString().slice(0, 10);
+  return ISO_DATEISH.test(raw) ? raw.slice(0, 10) : null;
+}
+
+// A value with nothing to compare, like a blank against a range, never matches.
+// Text matches the cell as displayed, so arrays and structs match their JSON.
+function columnMatcher(c: ColumnFilter): (v: unknown) => boolean {
+  switch (c.kind) {
+    case 'range': {
+      const min = c.min ? Number(c.min) : null;
+      const max = c.max ? Number(c.max) : null;
+      return (v) => {
+        const n = toNumber(v);
+        return n !== undefined && (min === null || n >= min) && (max === null || n <= max);
+      };
+    }
+    case 'date':
+      return (v) => {
+        const d = reportDay(v);
+        return d !== null && (!c.min || d >= c.min) && (!c.max || d <= c.max);
+      };
+    case 'values': {
+      const set = new Set(c.values);
+      return (v) => v != null && set.has(String(v));
+    }
+    case 'text': {
+      const q = (c.value ?? '').trim().toLowerCase();
+      return (v) => {
+        const s = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+        return s.toLowerCase().includes(q);
+      };
+    }
+  }
 }
 
 // Filters the in-memory cohort: text = case-insensitive substring, multi =
@@ -445,12 +509,16 @@ export function filterRows(
   const evSet = f.ev_source && f.ev_source.length ? new Set<string>(f.ev_source) : null;
   const posSpan = f.ev_positive_span?.toLowerCase() ?? null;
   const negSpan = f.ev_negative_span?.toLowerCase() ?? null;
+  const columnTests = activeColumnFilters(f).map(
+    ([field, c]) => [field, columnMatcher(c)] as const,
+  );
 
   const has = (v: unknown, q: string) =>
     String(v ?? '')
       .toLowerCase()
       .includes(q);
   return rows.filter((r) => {
+    for (const [field, test] of columnTests) if (!test(r[field])) return false;
     if (svc && !has(r.service_name, svc)) return false;
     if (mrn && !has(r.epic_mrn, mrn)) return false;
     if (pmpi && !has(r.patient_mpi, pmpi)) return false;

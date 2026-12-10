@@ -4,3 +4,9 @@
 {# The Scout-wide SSO session. With openid auto-login, XNAT's idle timeout logs the user
    out of Scout (logoutUri), so XNAT's 15-minute default would end that session early. #}
 sessionTimeout={{ keycloak_token_lifespan }} seconds
+{% if xnat_dicom_file_name_template %}
+dicomFileNameTemplate={{ xnat_dicom_file_name_template }}
+{% endif %}
+{% if xnat_use_sop_instance_uid_to_identify_dicom not in [none, ''] %}
+useSopInstanceUidToUniquelyIdentifyDicom={{ xnat_use_sop_instance_uid_to_identify_dicom | bool | string | lower }}
+{% endif %}

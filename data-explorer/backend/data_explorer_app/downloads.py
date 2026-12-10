@@ -1,6 +1,6 @@
 """One zip for many sessions: XNAT builds a download catalog of the chosen scan types and
-formats as the signed-in user, and the zip streams from it. Sessions are named to XNAT from the
-user's own index, never from the request."""
+formats as the signed-in user, and the zip streams from it. Sessions are named to XNAT from
+XNAT's own answer to a lookup as the user, never from the request."""
 
 import re
 from urllib.parse import quote
@@ -27,8 +27,8 @@ def _list(value, pattern: re.Pattern, limit: int, what: str) -> list[str]:
 
 
 def check(body: dict, index: dict[str, tuple]) -> dict:
-    """The plan for any download: sessions from the user's own index, scan types, formats and
-    the folder layout."""
+    """The plan for any download: sessions the user can read (`index`, from a lookup), scan
+    types, formats and the folder layout."""
     sessions = body.get("sessions")
     if not isinstance(sessions, list) or not 0 < len(sessions) <= MAX_SESSIONS:
         raise HTTPException(400, f"Download one to {MAX_SESSIONS} sessions at a time.")

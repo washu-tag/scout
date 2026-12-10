@@ -455,11 +455,15 @@ export function ColumnProfileRow({
   rows,
   dateFields,
   stickyTop,
+  pinnedId,
+  pinnedDivider = false,
 }: {
   columns: Column<Row, unknown>[];
   rows: Row[];
   dateFields: ReadonlySet<string>;
   stickyTop: number;
+  pinnedId?: string;
+  pinnedDivider?: boolean;
 }) {
   // The cell renders chips, not the raw category, so profile the same value
   // they lead with: the negation, else the matched phrase, else the diagnosis.
@@ -506,18 +510,23 @@ export function ColumnProfileRow({
     <tr>
       {columns.map((col) => {
         const profile = profileFor(col);
+        const pinned = col.id === pinnedId;
         return (
           <td
             key={col.id}
+            data-profile-col={col.id}
             style={{
               padding: '3px 0.45rem 4px',
               verticalAlign:
                 profile.kind === 'identifier' || profile.kind === 'none' ? 'middle' : 'bottom',
               background: 'var(--rv-surface-2)',
-              boxShadow: 'inset 0 -1px 0 var(--rv-border)',
+              boxShadow:
+                pinned && pinnedDivider
+                  ? 'inset 0 -1px 0 var(--rv-border), inset -1px 0 0 var(--rv-border)'
+                  : 'inset 0 -1px 0 var(--rv-border)',
               position: 'sticky',
               top: stickyTop,
-              zIndex: 1,
+              ...(pinned ? { left: 0, zIndex: 2 } : { zIndex: 1 }),
             }}
           >
             <div style={{ minWidth: 0 }}>
@@ -530,6 +539,17 @@ export function ColumnProfileRow({
           </td>
         );
       })}
+      <td
+        aria-hidden
+        style={{
+          padding: 0,
+          background: 'var(--rv-surface-2)',
+          boxShadow: 'inset 0 -1px 0 var(--rv-border)',
+          position: 'sticky',
+          top: stickyTop,
+          zIndex: 1,
+        }}
+      />
     </tr>
   );
 }

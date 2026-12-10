@@ -13,8 +13,6 @@ const project = (id: string, inactive = false, role: Project['role'] = 'viewer')
   id,
   name: id,
   role,
-  subjects: null,
-  sessions: null,
   inactive,
 });
 const session = (id: string, project: string, subjectId: string, subjectLabel: string) =>
@@ -34,8 +32,8 @@ describe('Inactive projects', () => {
     expect(folded.projects[1]).toMatchObject({
       name: 'Inactive projects',
       parts: [
-        { id: '202609', sessions: 1, role: 'viewer' },
-        { id: '202610', sessions: 2, role: 'owner' },
+        { id: '202609', role: 'viewer' },
+        { id: '202610', role: 'owner' },
       ],
     });
     expect(folded.sessions[0]).toEqual(session('E1', 'LIVER', 'S1', 'P-1'));

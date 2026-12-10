@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { INDEX_TTL, dicomTags, groupFiles, liveApi } from './live';
+import { FRESH_MS, dicomTags, groupFiles, liveApi } from './live';
 import type { Prearchived, Scan, Session } from './types';
 
 afterEach(() => {
@@ -23,63 +23,6 @@ function stub(routes: Record<string, unknown>, headers: () => HeadersInit = () =
 }
 
 describe('live XNAT', () => {
-  it('builds the session index from the compact listing', async () => {
-    stub({
-      '/api/projects': { projects: [{ id: 'P1', name: 'One', role: 'owner' }] },
-      '/api/sessions': {
-        fields: ['id', 'label', 'project', 'subjectId', 'inserted', 'modality'],
-        rows: [
-          ['E1', 'S1_CT', 'P1', 'S1', '2020-01-01', 'CT'],
-          ['E2', 'S2_MR', 'P1', 'S2', '2021-01-01', 'MR'],
-        ],
-      },
-    });
-    const index = await liveApi().index();
-    expect(index.sessions[1]).toMatchObject({
-      id: 'E2',
-      label: 'S2_MR',
-      subjectId: 'S2',
-      modality: 'MR',
-    });
-    expect(index.projects[0]).toMatchObject({
-      id: 'P1',
-      subjects: 2,
-      sessions: 2,
-      lastAdded: '2021-01-01',
-    });
-  });
-
-  it('reads the index and subject lists again once a minute old, or after an archive', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    const rows = [['E1', 'S1_MR', 'P1', 'S1']];
-    const subjects = [{ ID: 'S1' }];
-    const calls = stub({
-      '/api/projects': { projects: [{ id: 'P1', name: 'One', role: 'owner' }] },
-      '/api/sessions': { fields: ['id', 'label', 'project', 'subjectId'], rows },
-      '/api/xnat/data/projects/P1/subjects': { ResultSet: { Result: subjects } },
-      '/api/incoming/P1/1/N/archive': { archived: 'N' },
-    });
-    const read = () => calls.filter((c) => c === '/api/sessions').length;
-    const api = liveApi();
-    await api.subjects('P1');
-    vi.setSystemTime(Date.now() + INDEX_TTL - 1);
-    await api.subjects('P1');
-    expect(read()).toBe(1);
-
-    rows.push(['E2', 'S2_MR', 'P1', 'S2']);
-    subjects.push({ ID: 'S2' });
-    vi.setSystemTime(Date.now() + 1);
-    expect((await api.subjects('P1')).find((s) => s.id === 'S2')?.sessions).toEqual(['E2']);
-    expect((await api.index()).sessions.map((s) => s.id)).toEqual(['E1', 'E2']);
-    expect(read()).toBe(2);
-
-    await api.archiveIncoming({ project: 'P1', timestamp: '1', name: 'N' } as Prearchived, {
-      merge: false,
-    });
-    await api.index();
-    expect(read()).toBe(3);
-  });
-
   it("reads a scan's DICOM header, with sequence items under their sequence", async () => {
     const calls = stub({
       '/api/xnat/data/services/dicomdump': {
@@ -123,43 +66,6 @@ describe('live XNAT', () => {
     ]);
   });
 
-  it('reads the index again on the next page when the server answered with an older copy', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    const sessions = { fields: ['id', 'label', 'project', 'subjectId'], rows: [] };
-    const projects = { projects: [{ id: 'P1', name: 'One', role: 'owner' }] };
-    let age = '90';
-    const calls = stub({ '/api/projects': projects, '/api/sessions': sessions }, () => ({
-      'x-index-age': age,
-    }));
-    const read = () => calls.filter((c) => c === '/api/sessions').length;
-    const api = liveApi();
-    await api.index();
-    age = '0';
-    await api.index();
-    expect(read()).toBe(2);
-    await api.index();
-    expect(read()).toBe(2);
-  });
-
-  it('asks the server for a rebuilt index when told to, once', async () => {
-    const calls = stub({
-      '/api/projects': { projects: [{ id: 'P1', name: 'One', role: 'owner' }] },
-      '/api/sessions': { fields: ['id', 'label', 'project', 'subjectId'], rows: [] },
-    });
-    const api = liveApi();
-    await api.index();
-    await api.index(true);
-    await api.index();
-    expect(calls.filter((c) => c.startsWith('/api/sessions'))).toEqual([
-      '/api/sessions',
-      '/api/sessions?fresh=true',
-    ]);
-    expect(calls.filter((c) => c.startsWith('/api/projects'))).toEqual([
-      '/api/projects',
-      '/api/projects?fresh=true',
-    ]);
-  });
-
   it('asks once for the same data, and again after a failure', async () => {
     const calls = stub({ '/api/projects': { projects: [] } });
     const api = liveApi();
@@ -176,6 +82,247 @@ describe('live XNAT', () => {
     await api.me();
     expect(api.listsWhere()).toBe('browser');
     expect(api.downloadId()).toMatch(/^local-/);
+  });
+});
+
+describe('per-view reads', () => {
+  const row = (id: string, project = 'P1', subjectId = 'S1') =>
+    ({ id, label: id + '_MR', project, subjectId, subjectLabel: 'Alpha' }) as Session;
+  type Hit = { method: string; url: string; body: unknown };
+  /** A server answering by method and path; a function route sees the request body. */
+  function serve(routes: Record<string, unknown | ((body: unknown, url: string) => unknown)>) {
+    const hits: Hit[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method || 'GET';
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        hits.push({ method, url, body });
+        const path = url.split('?')[0];
+        const r = routes[`${method} ${path}`];
+        if (r === undefined)
+          return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 });
+        const out = typeof r === 'function' ? r(body, url) : r;
+        if (out instanceof Response) return out;
+        return new Response(JSON.stringify(out), { status: 200 });
+      }),
+    );
+    return hits;
+  }
+  const projects = {
+    projects: [
+      { id: 'P1', name: 'One', role: 'owner' },
+      { id: 'OLD', name: 'Old', role: 'owner', inactive: true },
+    ],
+  };
+
+  it("reads one page of a project's sessions with its filters, Inactive projects folded", async () => {
+    const hits = serve({
+      'GET /api/projects': projects,
+      'GET /api/projects/~inactive/sessions': {
+        total: 1,
+        page: 2,
+        size: 50,
+        rows: [row('E1', 'OLD')],
+        facets: { modality: [{ value: 'MR', count: 1 }], year: [] },
+      },
+    });
+    const page = await liveApi().projectSessions('~inactive', {
+      q: 'pn',
+      modality: ['MR', 'CT'],
+      from: '2020-01-01',
+      sort: 'date',
+      dir: 'desc',
+      page: 2,
+      size: 50,
+    });
+    expect(hits.map((h) => h.url)).toEqual([
+      '/api/projects/~inactive/sessions?q=pn&modality=MR&modality=CT&from=2020-01-01&sort=date&dir=desc&page=2&size=50',
+      '/api/projects',
+    ]);
+    expect(page.rows[0]).toMatchObject({
+      project: '~inactive',
+      xnatProject: 'OLD',
+      xnatSubject: 'S1',
+    });
+    expect(page.facets?.modality).toEqual([{ value: 'MR', count: 1 }]);
+  });
+
+  it("asks for a project view's IDs with its filters and sort, not its page", async () => {
+    const hits = serve({ 'GET /api/projects/P1/sessions/ids': { ids: ['E2', 'E1'] } });
+    const ids = await liveApi().projectSessionIds(
+      'P1',
+      { q: 'pn', modality: ['MR'], sort: 'label', dir: 'asc', page: 3, size: 50 },
+      1000,
+    );
+    expect(ids).toEqual(['E2', 'E1']);
+    expect(hits.map((h) => h.url)).toEqual([
+      '/api/projects/P1/sessions/ids?q=pn&modality=MR&sort=label&dir=asc&limit=1000',
+    ]);
+  });
+
+  it('shows one subject per label in Inactive projects when the site merges them', async () => {
+    serve({
+      'GET /api/me': { username: 'u', name: 'U', mergeInactiveSubjects: true },
+      'GET /api/projects/~inactive/subjects': {
+        total: 3,
+        page: 1,
+        size: 50,
+        rows: [
+          { id: 'S1', label: 'PAT1' },
+          { id: 'S7', label: 'PAT1' },
+          { id: 'S2', label: 'PAT2' },
+        ],
+      },
+    });
+    const api = liveApi();
+    await api.me();
+    const page = await api.projectSubjects('~inactive', {});
+    expect(page.rows.map((s) => s.id)).toEqual(['label:PAT1', 'label:PAT2']);
+  });
+
+  it('looks sessions up a thousand at a time, asking only about ones not just seen', async () => {
+    const asked: string[][] = [];
+    const hits = serve({
+      'GET /api/projects': projects,
+      'GET /api/projects/P1/subjects/S1/sessions': { rows: [row('E1'), row('E2')] },
+      'POST /api/sessions/lookup': (body: unknown) => {
+        const ids = (body as { ids: string[] }).ids;
+        asked.push(ids);
+        return { sessions: ids.filter((id) => id !== 'E9').map((id) => row(id)) };
+      },
+    });
+    const api = liveApi();
+    await api.subjectSessions('P1', 'S1');
+    const ids = Array.from({ length: 1500 }, (_, i) => `E${i + 1}`);
+    const found = await api.lookup(ids);
+    expect(asked.map((a) => a.length)).toEqual([1000, 498]);
+    expect(asked.flat()).not.toContain('E1');
+    expect(found.map((s) => s.id)).not.toContain('E9');
+    expect(found).toHaveLength(1499);
+    await api.lookup(['E1', 'E9', 'E3']);
+    expect(asked).toHaveLength(2);
+    expect(hits.filter((h) => h.method === 'POST')).toHaveLength(2);
+  });
+
+  it('says a session is gone when XNAT has nothing by its ID', async () => {
+    serve({
+      'GET /api/projects': projects,
+      'GET /api/sessions/E1': row('E1'),
+    });
+    const api = liveApi();
+    expect(await api.session('E1')).toMatchObject({ id: 'E1', project: 'P1' });
+    expect(await api.session('E404')).toBeNull();
+  });
+
+  it("posts Find's filters, pages and lists the search, and names an expired one 410", async () => {
+    const hits = serve({
+      'GET /api/projects': projects,
+      'POST /api/find': {
+        token: 't1',
+        total: 120,
+        page: 1,
+        size: 50,
+        rows: [row('E1')],
+        facets: { modality: [], project: [], year: [] },
+      },
+      'GET /api/find/t1': { total: 120, page: 2, size: 50, rows: [row('E51')] },
+      'GET /api/find/t1/ids': { ids: ['E1', 'E2'] },
+      'GET /api/find/old': () =>
+        new Response(JSON.stringify({ detail: 'This search has expired.' }), { status: 410 }),
+    });
+    const api = liveApi();
+    const found = await api.find({ modalities: ['MR'], sort: 'date', dir: 'desc', size: 50 });
+    expect(found.token).toBe('t1');
+    expect(hits.find((h) => h.method === 'POST')?.body).toEqual({
+      modalities: ['MR'],
+      sort: 'date',
+      dir: 'desc',
+      size: 50,
+    });
+    expect((await api.findPage('t1', 2, 'label', 'asc')).rows[0].id).toBe('E51');
+    expect(hits.at(-1)?.url).toBe('/api/find/t1?page=2&sort=label&dir=asc');
+    expect(await api.findIds('t1', 1000)).toEqual(['E1', 'E2']);
+    expect(hits.at(-1)?.url).toBe('/api/find/t1/ids?limit=1000');
+    await expect(api.findPage('old', 1, 'date', 'desc')).rejects.toMatchObject({ status: 410 });
+  });
+
+  it('searches for the palette and counts projects, each once in half a minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const hits = serve({
+      'GET /api/projects': projects,
+      'GET /api/quick': { projects: [], subjects: [], sessions: [row('E1')] },
+      'GET /api/projects/counts': {
+        counts: { P1: { MR: 1, CT: 0, PET: 0, other: 0, total: 1 } },
+        built: 0,
+      },
+    });
+    const api = liveApi();
+    await api.quick('al');
+    await api.quick('al');
+    expect((await api.projectCounts()).P1.total).toBe(1);
+    await api.projectCounts();
+    vi.setSystemTime(Date.now() + FRESH_MS);
+    await api.projectCounts();
+    expect(hits.map((h) => h.url)).toEqual([
+      '/api/quick?q=al',
+      '/api/projects',
+      '/api/projects/counts',
+      '/api/projects/counts',
+    ]);
+  });
+
+  it("reads a project's sessions again after an archive into it", async () => {
+    const hits = serve({
+      'GET /api/projects': projects,
+      'GET /api/projects/P1/sessions': { total: 0, page: 1, size: 50, rows: [] },
+      'POST /api/incoming/P1/1/N/archive': { archived: 'N' },
+    });
+    const api = liveApi();
+    const read = () => hits.filter((h) => h.url.startsWith('/api/projects/P1/sessions')).length;
+    await api.projectSessions('P1', {});
+    await api.projectSessions('P1', {});
+    expect(read()).toBe(1);
+    await api.archiveIncoming({ project: 'P1', timestamp: '1', name: 'N' } as Prearchived, {
+      merge: false,
+    });
+    await api.projectSessions('P1', {});
+    expect(read()).toBe(2);
+  });
+
+  it('never asks for a listing of every session', async () => {
+    const hits = serve({
+      'GET /api/me': { username: 'u', name: 'U', sharedWorklists: true },
+      'GET /api/projects': projects,
+      'GET /api/projects/counts': { counts: {}, built: 0 },
+      'GET /api/projects/P1/sessions': { total: 0, page: 1, size: 50, rows: [] },
+      'GET /api/projects/P1/subjects': { total: 0, page: 1, size: 50, rows: [] },
+      'GET /api/projects/P1/subjects/S1/sessions': { rows: [] },
+      'POST /api/sessions/lookup': { sessions: [] },
+      'GET /api/quick': { projects: [], subjects: [], sessions: [] },
+      'POST /api/find': {
+        token: 't',
+        total: 0,
+        page: 1,
+        size: 50,
+        rows: [],
+        facets: { modality: [], project: [], year: [] },
+      },
+    });
+    const api = liveApi();
+    await api.me();
+    await api.projects();
+    await api.projectCounts();
+    await api.projectSessions('P1', {});
+    await api.projectSubjects('P1', {});
+    await api.subjectSessions('P1', 'S1');
+    await api.lookup(['E1']);
+    await api.session('E2');
+    await api.quick('ab');
+    await api.find({ modalities: ['MR'] });
+    await api.interpret('MRI from 2020');
+    expect(hits.length).toBeGreaterThan(10);
+    expect(hits.filter((h) => /^\/api\/sessions(\?|$)/.test(h.url))).toEqual([]);
   });
 });
 

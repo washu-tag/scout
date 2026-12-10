@@ -11,8 +11,9 @@ import type {
 import { MOD_TONE, ROLE, fmt } from './format';
 import { isInactive } from './inactive';
 import type { Go } from './route';
+import { isRoutine } from './scans';
 import { drawSlice } from './slices';
-import type { Api, Index, Me, ProjectRole, Scan, Tone } from './types';
+import type { Api, Me, ModalityCounts, Project, ProjectRole, Scan, Session, Tone } from './types';
 
 const P: Record<string, string> = {
   chat: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
@@ -153,28 +154,6 @@ export const Avatar = ({ name, accent }: { name?: string; accent?: boolean }) =>
     </span>
   );
 };
-export function Spark({ months }: { months?: number[] | null }) {
-  if (!months) return null;
-  const max = Math.max(1, ...months);
-  return (
-    <span
-      className="spark"
-      role="img"
-      aria-label={`Sessions added per month, last 12 months: ${months.join(', ')}`}
-    >
-      {months.map((v, i) => (
-        <i
-          key={i}
-          style={{
-            height: `${Math.max(2, Math.round((v / max) * 22))}px`,
-            opacity: v ? undefined : 0.18,
-          }}
-        />
-      ))}
-    </span>
-  );
-}
-
 // A scan image: XNAT's own thumbnail when live, a synthetic slice in sample mode.
 export function Thumb({
   api,
@@ -222,6 +201,37 @@ export function Thumb({
       </span>
     );
   return <canvas ref={ref} aria-hidden="true" />;
+}
+
+/** A session's first image scan, read from XNAT only once the picture scrolls into view. */
+export function SessionThumb({ api, sessionId }: { api: Api; sessionId: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || seen || typeof IntersectionObserver === 'undefined') return undefined;
+    const io = new IntersectionObserver(
+      ([e]) => {
+        if (e.isIntersecting) {
+          setSeen(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: '120px' },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [seen]);
+  const scans = useLoad(
+    () => (seen ? api.scans(sessionId) : Promise.resolve(null)),
+    [seen, sessionId],
+  );
+  const scan = scans.data && (scans.data.find((x) => !isRoutine(x)) || scans.data[0]);
+  return (
+    <span ref={ref} className="thumb s-thumb" aria-hidden="true">
+      {scan && <Thumb api={api} sessionId={sessionId} scan={scan} size={120} />}
+    </span>
+  );
 }
 
 export function Toast({ text }: { text: string }) {
@@ -314,7 +324,7 @@ export function Modal({
   );
 }
 
-// Search everything the index holds: projects, subjects, sessions (by label or accession).
+// Projects from the list in hand; subjects and sessions (by label or accession) from XNAT.
 export interface PaletteItem {
   key: string;
   icon: string;
@@ -325,13 +335,17 @@ export interface PaletteItem {
 }
 
 export function Palette({
-  index,
+  api,
+  projects,
+  counts,
   onPick,
   onClose,
   actions,
   ask,
 }: {
-  index: Index;
+  api: Api;
+  projects: Project[];
+  counts?: Record<string, ModalityCounts> | null;
   onPick: (item: PaletteItem) => void;
   onClose: () => void;
   actions: PaletteItem[];
@@ -340,10 +354,21 @@ export function Palette({
   const [q, setQ] = useState('');
   const [at, setAt] = useState(0);
   useEscape(onClose);
+  const s = q.trim().toLowerCase();
+  const typed = useDebounced(q.trim(), 250);
+  const found = useLoad(
+    () => (typed.length >= 2 ? api.quick(typed) : Promise.resolve(null)),
+    [typed],
+    { keep: true },
+  );
+  const searching = s.length >= 2 && (typed.toLowerCase() !== s || found.loading);
   const groups = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    if (!index) return [];
-    const projects = index.projects
+    const name = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
+    const sized = (p: Project) => {
+      const n = projectTotal(p, counts);
+      return n == null ? '' : ` · ${fmt.plural(n, 'session')}`;
+    };
+    const shown = projects
       .filter((p) => p.role !== 'none' || !s)
       .filter(
         (p) =>
@@ -358,56 +383,43 @@ export function Palette({
           key: 'p' + p.id,
           ...projectTile(p),
           title: p.name,
-          sub: `${isInactive(p) ? fmt.plural(p.parts?.length, 'project') : p.id} · ${fmt.plural(p.sessions, 'session')}`,
+          sub: `${isInactive(p) ? fmt.plural(p.parts?.length, 'project') : p.id}${sized(p)}`,
           go: { project: p.id },
         }),
       );
-    const subjects: PaletteItem[] = [],
-      sessions: PaletteItem[] = [],
-      seen = new Set<string>();
-    if (s.length >= 2) {
-      for (const x of index.sessions || []) {
-        const hitS =
-          x.label.toLowerCase().includes(s) || (x.accession || '').toLowerCase().includes(s);
-        if (hitS && sessions.length < 8)
-          sessions.push({
-            key: 'e' + x.id,
-            icon: 'session',
-            tone: MOD_TONE[x.modality] || 'slate',
-            title: x.label,
-            sub: `${x.project} · ${fmt.date(x.date)}${x.accession ? ' · Accession ' + x.accession : ''}`,
-            go: { project: x.project, subject: x.subjectId, session: x.id },
-          });
-        const k = x.project + x.subjectId;
-        if (
-          !seen.has(k) &&
-          (x.subjectLabel || '').toLowerCase().includes(s) &&
-          subjects.length < 6
-        ) {
-          seen.add(k);
-          subjects.push({
-            key: 's' + k,
-            icon: 'user',
-            tone: 'slate',
-            title: x.subjectLabel,
-            sub: x.project,
-            go: { project: x.project, subject: x.subjectId },
-          });
-        }
-      }
-    }
+    const hit = s.length >= 2 && found.data ? found.data : null;
+    const subjects = (hit?.subjects || []).slice(0, 6).map(
+      (x): PaletteItem => ({
+        key: 's' + x.project + x.id,
+        icon: 'user',
+        tone: 'slate',
+        title: x.label,
+        sub: name(x.project),
+        go: { project: x.project, subject: x.id },
+      }),
+    );
+    const sessions = (hit?.sessions || []).slice(0, 8).map(
+      (x): PaletteItem => ({
+        key: 'e' + x.id,
+        icon: 'session',
+        tone: MOD_TONE[x.modality] || 'slate',
+        title: x.label,
+        sub: `${name(x.project)} · ${fmt.date(x.date)}${x.accession ? ' · Accession ' + x.accession : ''}`,
+        go: { project: x.project, subject: x.subjectId, session: x.id },
+      }),
+    );
     const acts = actions.filter((a) => !s || a.title.toLowerCase().includes(s));
     const asking = ask && s.length >= 2 ? [ask(q.trim())] : [];
     return (
       [
-        ['Projects', projects],
+        ['Projects', shown],
         ['Subjects', subjects],
         ['Sessions', sessions],
         ['Find sessions', asking],
         ['Go to', acts],
       ] as [string, PaletteItem[]][]
     ).filter(([, l]) => l.length);
-  }, [q, index, actions, ask]);
+  }, [q, s, projects, counts, found.data, actions, ask]);
   const flat = groups.flatMap(([, l]) => l);
   const key = (ev: ReactKeyboardEvent) => {
     if (ev.key === 'ArrowDown') {
@@ -446,7 +458,7 @@ export function Palette({
           aria-controls="pal-list"
           autoComplete="off"
         />
-        <div className="pal-list" id="pal-list" role="listbox">
+        <div className="pal-list" id="pal-list" role="listbox" aria-busy={searching}>
           {groups.map(([g, list]) => (
             <div key={g}>
               <div className="pal-g">{g}</div>
@@ -476,12 +488,20 @@ export function Palette({
               })}
             </div>
           ))}
-          {!index.sessions && q.trim().length >= 2 && (
-            <div className="pal-g">Still loading sessions from XNAT…</div>
+          {searching && (
+            <div className="pal-g pal-wait">
+              <span className="spin sm" aria-hidden="true" />
+              Searching subjects and sessions in XNAT…
+            </div>
           )}
-          {!flat.length && (
+          {found.error && s.length >= 2 && (
+            <div style={{ padding: '8px 12px' }}>
+              <Failed error={found.error} />
+            </div>
+          )}
+          {!flat.length && !searching && (
             <div className="empty" style={{ padding: '32px' }}>
-              {q.trim().length < 2
+              {s.length < 2
                 ? 'Type two or more characters to search subjects and sessions.'
                 : `Nothing matches “${q.trim()}”.`}
             </div>
@@ -694,12 +714,15 @@ export interface SwitchItem {
 
 export function Switcher({
   items,
+  search,
   current,
   onPick,
   onClose,
   rect,
 }: {
-  items: SwitchItem[];
+  items?: SwitchItem[];
+  /** Asks XNAT for the items matching what is typed, in place of filtering ``items``. */
+  search?: (q: string) => Promise<SwitchItem[]>;
   current?: string;
   onPick: (item: SwitchItem) => void;
   onClose: () => void;
@@ -714,12 +737,20 @@ export function Switcher({
     document.addEventListener('mousedown', f);
     return () => document.removeEventListener('mousedown', f);
   }, [onClose]);
+  const typed = useDebounced(q.trim(), 300);
+  const found = useLoad(() => (search ? search(typed) : Promise.resolve(null)), [typed, !!search], {
+    keep: true,
+  });
+  const list = search ? found.data || [] : items || [];
   const s = q.trim().toLowerCase();
-  const shown = items
-    .filter(
-      (it) => !s || it.title.toLowerCase().includes(s) || (it.sub || '').toLowerCase().includes(s),
-    )
-    .slice(0, 200);
+  const shown = (
+    search
+      ? list
+      : list.filter(
+          (it) =>
+            !s || it.title.toLowerCase().includes(s) || (it.sub || '').toLowerCase().includes(s),
+        )
+  ).slice(0, 200);
   return (
     <div
       className="menu"
@@ -732,19 +763,22 @@ export function Switcher({
         flexDirection: 'column',
       }}
     >
-      {items.length > 8 && (
+      {(search || list.length > 8) && (
         <div className="field" style={{ margin: '2px 2px 6px' }}>
           <Icon name="search" />
           <input
             autoFocus
-            aria-label="Filter"
-            placeholder={`Filter ${items.length}…`}
+            aria-label={search ? 'Search' : 'Filter'}
+            placeholder={search ? 'Search by label…' : `Filter ${list.length}…`}
             value={q}
             onChange={(ev) => setQ(ev.target.value)}
           />
         </div>
       )}
       <div style={{ overflowY: 'auto' }}>
+        {search && found.loading && !found.data && <div className="menu-note">Searching…</div>}
+        {found.error && <div className="menu-note">{found.error.message}</div>}
+        {search && found.data && !shown.length && <div className="menu-note">No match.</div>}
         {shown.map((it) => (
           <button
             key={it.key}
@@ -896,11 +930,13 @@ export interface Loaded<T> {
 }
 
 /** What ``fn`` resolves to, loaded again whenever ``deps`` (plain values) change. A new ``refresh``
-    loads the same thing again while what was loaded stays shown, and stays if that load fails. */
+    loads the same thing again while what was loaded stays shown, and stays if that load fails.
+    With ``keep``, what was loaded for the old ``deps`` stays shown, marked loading, until the new
+    load is in. */
 export function useLoad<T>(
   fn: () => Promise<T>,
   deps: DependencyList,
-  { refresh = 0 }: { refresh?: number | string } = {},
+  { refresh = 0, keep = false }: { refresh?: number | string; keep?: boolean } = {},
 ): Loaded<T> {
   const key = JSON.stringify(deps);
   const fnRef = useRef(fn);
@@ -924,10 +960,132 @@ export function useLoad<T>(
       live = false;
     };
   }, [key, refresh]);
-  return state?.key === key
-    ? { data: state.data, error: state.error, loading: false }
-    : { data: null, error: null, loading: true };
+  if (state?.key === key) return { data: state.data, error: state.error, loading: false };
+  if (keep && state && state.data !== null) return { data: state.data, error: null, loading: true };
+  return { data: null, error: null, loading: true };
 }
+
+/** ``value``, once it has stopped changing for ``ms``. */
+export function useDebounced<T>(value: T, ms = 400): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return settled;
+}
+
+/** True once the load named ``key`` has taken longer than ``ms``; null names no load. */
+export function useSlow(key: string | null, ms = 1000) {
+  const [late, setLate] = useState<string | null>(null);
+  useEffect(() => {
+    if (key === null) return undefined;
+    const t = setTimeout(() => setLate(key), ms);
+    return () => clearTimeout(t);
+  }, [key, ms]);
+  return key !== null && late === key;
+}
+
+/** The sessions behind ``ids`` that the user can still read, and the ones they can't. */
+export function useSessions(api: Api, ids: readonly string[]) {
+  const got = useLoad(
+    () => (ids.length ? api.lookup([...ids]) : Promise.resolve([] as Session[])),
+    [ids.join(',')],
+  );
+  const map = useMemo(() => new Map((got.data || []).map((s) => [s.id, s])), [got.data]);
+  const missing = useMemo(
+    () => (got.data ? ids.filter((id) => !map.has(id)) : []),
+    [got.data, ids, map],
+  );
+  return { map, missing, loading: got.loading, error: got.error };
+}
+
+/** A project's session count from XNAT's counts, Inactive projects adding up its parts. */
+export function projectTotal(
+  p: Pick<Project, 'id' | 'parts'>,
+  counts: Record<string, ModalityCounts> | null | undefined,
+): number | null {
+  if (!counts) return null;
+  if (p.parts) return p.parts.reduce((a, x) => a + (counts[x.id]?.total || 0), 0);
+  return counts[p.id]?.total ?? null;
+}
+
+/** Numbered pages: where the rows shown sit in the total, and the way to the others. */
+export function Pager({
+  page,
+  size,
+  total,
+  onPage,
+  label = 'session',
+}: {
+  page: number;
+  size: number;
+  total: number;
+  onPage: (page: number) => void;
+  label?: string;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const go = (n: number) => {
+    onPage(n);
+    const box = ref.current?.closest('.page, .pane');
+    if (box) box.scrollTop = 0;
+  };
+  const pages = Math.max(1, Math.ceil(total / size));
+  const nums = [...new Set([1, page - 1, page, page + 1, pages])]
+    .filter((n) => n >= 1 && n <= pages)
+    .sort((a, b) => a - b);
+  const first = total ? (page - 1) * size + 1 : 0;
+  return (
+    <nav className="pager" aria-label="Pages" ref={ref}>
+      <span className="muted num pager-n">
+        {total > size ? `${fmt.num(first)}–${fmt.num(Math.min(total, page * size))} of ` : ''}
+        {fmt.plural(total, label)}
+      </span>
+      {pages > 1 && (
+        <span className="pager-b">
+          <button
+            className="btn sm ghost icon"
+            aria-label="Previous page"
+            disabled={page <= 1}
+            onClick={() => go(page - 1)}
+          >
+            <Icon name="left" />
+          </button>
+          {nums.map((n, i) => (
+            <span key={n} className="pager-x">
+              {i > 0 && n - nums[i - 1] > 1 && <span className="muted">…</span>}
+              <button
+                className={`btn sm ghost num${n === page ? ' on' : ''}`}
+                aria-label={`Page ${n}`}
+                aria-current={n === page ? 'page' : undefined}
+                onClick={() => go(n)}
+              >
+                {fmt.num(n)}
+              </button>
+            </span>
+          ))}
+          <button
+            className="btn sm ghost icon"
+            aria-label="Next page"
+            disabled={page >= pages}
+            onClick={() => go(page + 1)}
+          >
+            <Icon name="right" />
+          </button>
+        </span>
+      )}
+    </nav>
+  );
+}
+
+/** Grey bars in the shape of what is loading. */
+export const Skeleton = ({ rows = 5, label }: { rows?: number; label?: string }) => (
+  <div className="skel-rows" role="status" aria-label={label || 'Loading'}>
+    {Array.from({ length: rows }, (_, i) => (
+      <span key={i} className="skel" style={{ width: `${92 - ((i * 17) % 30)}%` }} />
+    ))}
+  </div>
+);
 
 export const Loading = ({ what }: { what: string }) => (
   <div className="empty">

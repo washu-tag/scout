@@ -1,6 +1,6 @@
 /* A project: its header and tabs, and the explorer that keeps subjects, sessions and the
  selected item on one screen. */
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CSSProperties,
   Dispatch,
@@ -9,6 +9,7 @@ import type {
   ReactNode,
   SetStateAction,
 } from 'react';
+import { Meters, Timeline, Years, modColor } from './charts';
 import type { Ctx } from './ctx';
 import { fmt, parseDate, reflow, sortedBy, stripLabel } from './format';
 import { isInactive, projectRoles, shownProject, xnatProject, xnatSubject } from './inactive';
@@ -32,18 +33,24 @@ import {
   MenuButton,
   Mod,
   Modal,
+  Pager,
   Pill,
   QTONE,
   RolePill,
+  SessionThumb,
+  Skeleton,
   Thumb,
   Tile,
   copy,
   projectTile,
+  projectTotal,
+  useDebounced,
   useEscape,
   useLoad,
+  useSlow,
 } from './ui';
 import type { Loaded } from './ui';
-import { Incoming, People, SessionsTable } from './views';
+import { Incoming, People, Reading, SessionsTable } from './views';
 import { AddToWorklist } from './worklists';
 
 const LAUNCHPAD_ACK_MS = 500;
@@ -587,12 +594,11 @@ export function DicomHeaderModal({
 
 export function ProjectPage({ ctx }: { ctx: Ctx }) {
   const { route, nav } = ctx;
-  const index = ctx.index!;
-  const project = index.projects.find((p) => p.id === route.project);
+  const project = ctx.projects.find((p) => p.id === route.project);
   const prearc = useLoad(() => ctx.api.prearchive(), []);
   // A link to a project now inside Inactive projects opens there.
   const moved =
-    !project && route.project ? shownProject(route.project, index.projects) : route.project;
+    !project && route.project ? shownProject(route.project, ctx.projects) : route.project;
   useEffect(() => {
     if (moved !== route.project) nav({ ...route, project: moved }, true);
   }, [moved, route, nav]);
@@ -664,6 +670,7 @@ function ProjectBar({
   ];
   const legacy = xnatHref(ctx, `/data/projects/${project.id}?format=html`);
   const parts = project.parts || [];
+  const total = projectTotal(project, ctx.counts);
   return (
     <header className="p-head">
       <Tile {...projectTile(project)} size={36} />
@@ -681,7 +688,9 @@ function ProjectBar({
               width={300}
               head="Projects marked inactive in XNAT, shown as one. Open one in the legacy view:"
               items={parts.map((p) => ({
-                label: `${p.id} · ${fmt.plural(p.sessions, 'session')}`,
+                label: ctx.counts?.[p.id]
+                  ? `${p.id} · ${fmt.plural(ctx.counts[p.id].total, 'session')}`
+                  : p.id,
                 onSelect: () => openOut(ctx, xnatHref(ctx, `/data/projects/${p.id}?format=html`)),
               }))}
             >
@@ -698,14 +707,7 @@ function ProjectBar({
               {project.pi}
             </span>
           )}
-          <span className="num">{fmt.plural(project.subjects, 'subject')}</span>
-          <span className="num">{fmt.plural(project.sessions, 'session')}</span>
-          {project.lastAdded && (
-            <span>
-              {'Last added '}
-              {fmt.rel(project.lastAdded)}
-            </span>
-          )}
+          {total != null && <span className="num">{fmt.plural(total, 'session')}</span>}
           {project.access && (
             <span className="p-access">
               <Icon name="lock" size={13} />
@@ -760,6 +762,7 @@ function NoAccess({ ctx, project }: { ctx: Ctx; project: Project }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const asked = sent || (mine.data || []).some((r) => r.login === ctx.me.username);
+  const total = projectTotal(project, ctx.counts);
   const ask = async () => {
     setBusy(true);
     try {
@@ -791,15 +794,9 @@ function NoAccess({ ctx, project }: { ctx: Ctx; project: Project }) {
             <p className="lede">{project.description}</p>
           </div>
           <div className="stats">
-            {project.subjects != null && (
+            {total != null && (
               <span>
-                <b className="num">{fmt.num(project.subjects)}</b>
-                {' subjects'}
-              </span>
-            )}
-            {project.sessions != null && (
-              <span>
-                <b className="num">{fmt.num(project.sessions)}</b>
+                <b className="num">{fmt.num(total)}</b>
                 {' sessions'}
               </span>
             )}
@@ -851,71 +848,67 @@ function NoAccess({ ctx, project }: { ctx: Ctx; project: Project }) {
 
 /* ---------- explorer ---------- */
 const NEW_DAYS = 30;
+const SUBJECTS_PAGE = 100;
+const SESSIONS_PAGE = 50;
 const ageInDays = (d: string | null | undefined) => {
   const t = parseDate(d);
   return t ? (Date.now() - t.getTime()) / 864e5 : null;
 };
-const isNew = (s: Session | undefined) => (ageInDays(s?.inserted) ?? Infinity) < NEW_DAYS;
+const isNew = (d: string | null | undefined) => (ageInDays(d) ?? Infinity) < NEW_DAYS;
 
 const impressionOf = (r: Report | null | undefined) =>
   r ? reflow(stripLabel(r.impression, 'impression')).join(' ') : '';
 
-type SubjectFilter = 'all' | 'new' | 'single';
-const FILTERS: [SubjectFilter, string, string][] = [
-  ['all', 'All', ''],
-  ['new', 'New', `A session added in the last ${NEW_DAYS} days`],
-  ['single', 'One session', 'Only one session so far'],
-];
+/** The session the route names: from the subject's sessions when they hold it, else from XNAT. */
+function useRouteSession(ctx: Ctx, project: string, subject?: string, session?: string) {
+  const { api } = ctx;
+  return useLoad(async (): Promise<Session | null> => {
+    if (!session) return null;
+    const near = subject
+      ? (await api.subjectSessions(project, subject).catch(() => [] as Session[])).find(
+          (s) => s.id === session,
+        )
+      : undefined;
+    return near || api.session(session);
+  }, [project, subject, session]);
+}
 
 function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
-  const { route, nav, byId } = ctx;
-  const subjects = useLoad(() => ctx.api.subjects(project.id), [project.id, ctx.index?.sessions]);
-  const [q, setQ] = useState('');
-  const typed = useDeferredValue(q);
-  const [sort, setSort] = useState('recent');
-  const [only, setOnly] = useState<SubjectFilter>('all');
-  const manyMods = (project.modalities?.length ?? 0) > 1;
-  const fresh = useMemo(
+  const { route, nav, api } = ctx;
+  const [text, setText] = useState('');
+  const q = useDebounced(text.trim(), 400);
+  const [sort, setSort] = useState<'inserted' | 'label'>('inserted');
+  const listKey = `${q}|${sort}`;
+  const [paged, setPaged] = useState({ key: listKey, page: 1 });
+  const page = paged.key === listKey ? paged.page : 1;
+  const subjects = useLoad(
     () =>
-      new Set(
-        (subjects.data || [])
-          .filter((x) => x.sessions.some((id) => isNew(byId.get(id))))
-          .map((x) => x.id),
-      ),
-    [subjects.data, byId],
+      api.projectSubjects(project.id, {
+        q,
+        sort,
+        dir: sort === 'label' ? 'asc' : 'desc',
+        page,
+        size: SUBJECTS_PAGE,
+      }),
+    [project.id, q, sort, page],
+    { keep: true },
   );
-  const counts: Record<SubjectFilter, number> = {
-    all: subjects.data?.length ?? 0,
-    new: fresh.size,
-    single: (subjects.data || []).filter((x) => x.sessions.length === 1).length,
-  };
-  const sorted = useMemo(
-    () =>
-      sort === 'label'
-        ? sortedBy(subjects.data || [], (x) => x.label, 1)
-        : sortedBy(subjects.data || [], (x) => byId.get(x.sessions[0])?.date || '', -1),
-    [subjects.data, sort, byId],
+  const list = subjects.data?.rows || [];
+  const own = useLoad(
+    () => (route.subject ? api.subjectSessions(project.id, route.subject) : Promise.resolve(null)),
+    [project.id, route.subject],
   );
-  const list = useMemo(() => {
-    const s = typed.trim().toLowerCase();
-    return sorted
-      .filter((x) => only !== 'new' || fresh.has(x.id))
-      .filter((x) => only !== 'single' || x.sessions.length === 1)
-      .filter(
-        (x) =>
-          !s ||
-          x.label.toLowerCase().includes(s) ||
-          x.sessions.some((id) => {
-            const e = byId.get(id);
-            return (
-              e &&
-              ((e.accession || '').toLowerCase().includes(s) || e.label.toLowerCase().includes(s))
-            );
-          }),
-      );
-  }, [sorted, typed, byId, only, fresh]);
-  const subject = subjects.data && subjects.data.find((x) => x.id === route.subject);
-  const session = route.session && byId.get(route.session);
+  const sessions = useMemo(
+    () => (own.data ? sortedBy(own.data, (s) => s.date || '', -1) : null),
+    [own.data],
+  );
+  const shown = useRouteSession(ctx, project.id, route.subject, route.session);
+  const session = shown.data;
+  const subject: Subject | null = route.subject
+    ? list.find((x) => x.id === route.subject) ||
+      (sessions ? { id: route.subject, label: sessions[0]?.subjectLabel || route.subject } : null)
+    : null;
+  const manyMods = new Set((sessions || []).map((s) => s.modality)).size > 1;
   const show = route.session ? 'detail' : route.subject ? 'sessions' : 'subjects';
   const go = (r: Go) => nav({ project: project.id, ...r });
   const back = () =>
@@ -942,10 +935,10 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
           focusRow(`row-${n.id}`);
         }
       }
-      if (ev.key === 'ArrowRight' && level === 'subject' && subject && subject.sessions[0]) {
+      if (ev.key === 'ArrowRight' && level === 'subject' && subject && sessions?.[0]) {
         ev.preventDefault();
-        go({ subject: subject.id, session: subject.sessions[0] });
-        focusRow(`row-${subject.sessions[0]}`);
+        go({ subject: subject.id, session: sessions[0].id });
+        focusRow(`row-${sessions[0].id}`);
       }
       if (ev.key === 'ArrowLeft' && level === 'session') {
         ev.preventDefault();
@@ -954,24 +947,21 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
       }
     };
   const years = useMemo(() => {
-    if (!subject) return [];
     const out: [number | string, Session[]][] = [];
-    for (const id of subject.sessions) {
-      const e = byId.get(id);
-      if (!e) continue;
+    for (const e of sessions || []) {
       const y = fmt.year(e.date);
       if (!out.length || out[out.length - 1][0] !== y) out.push([y, []]);
       out[out.length - 1][1].push(e);
     }
     return out;
-  }, [subject, byId]);
-  const ids = subject ? subject.sessions.filter((id) => byId.has(id)) : [];
+  }, [sessions]);
+  const ids = (sessions || []).map((s) => s.id);
   const allSel = ids.length > 0 && ids.every((id) => ctx.sel.has(id));
   return (
     <div
       className="explorer"
       data-show={show}
-      data-level={route.session && !route.scan ? 'session' : subject ? undefined : 'project'}
+      data-level={route.session && !route.scan ? 'session' : route.subject ? undefined : 'project'}
       data-focus={route.scan && session ? 'scan' : undefined}
     >
       <section className="pane p-subjects" aria-label="Subjects">
@@ -982,7 +972,7 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
               {subjects.data && (
                 <span className="num">
                   {'· '}
-                  {fmt.num(list.length)}
+                  {fmt.num(subjects.data.total)}
                 </span>
               )}
             </span>
@@ -993,9 +983,9 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
               id="subj-sort"
               className="q t-slate"
               value={sort}
-              onChange={(ev) => setSort(ev.target.value)}
+              onChange={(ev) => setSort(ev.target.value as 'inserted' | 'label')}
             >
-              <option value="recent">Latest exam</option>
+              <option value="inserted">Recently added</option>
               <option value="label">Label</option>
             </select>
           </div>
@@ -1004,111 +994,78 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
             <input
               id="subj-q"
               aria-label="Filter subjects"
-              placeholder="Label, session or accession"
-              value={q}
-              onChange={(ev) => setQ(ev.target.value)}
+              placeholder="Subject label"
+              value={text}
+              onChange={(ev) => setText(ev.target.value)}
             />
           </div>
-          <div className="chips" role="group" aria-label="Show subjects">
-            {FILTERS.map(([k, l, tip]) => (
-              <button
-                key={k}
-                className={`chip${only === k ? ' on' : ''}`}
-                aria-pressed={only === k}
-                title={tip || undefined}
-                onClick={() => setOnly(k)}
-              >
-                {l}
-                {k !== 'all' && subjects.data && (
-                  <span className="n num">{fmt.num(counts[k])}</span>
-                )}
-              </button>
-            ))}
-          </div>
         </div>
-        {subjects.loading && <Loading what="subjects" />}
+        {subjects.loading && !subjects.data && <Skeleton rows={9} label="Loading subjects" />}
         {subjects.error && (
           <div style={{ padding: '12px' }}>
             <Failed error={subjects.error} />
           </div>
         )}
-        <div role="listbox" aria-label="Subjects" onKeyDown={keys(list, route.subject, 'subject')}>
-          {list.slice(0, 600).map((x) => {
-            const first = byId.get(x.sessions[0]);
-            const mods = manyMods
-              ? [
-                  ...new Set(
-                    x.sessions.map((id) => byId.get(id)?.modality).filter((m): m is string => !!m),
-                  ),
-                ]
-              : [];
-            return (
-              <button
-                key={x.id}
-                id={`row-${x.id}`}
-                role="option"
-                aria-selected={x.id === route.subject}
-                className={`row${x.id === route.subject ? ' on' : ''}`}
-                onClick={() => go({ subject: x.id })}
-              >
-                <span className="row-main">
-                  <span className="row-l1">
-                    <span className="trunc">{x.label}</span>
-                  </span>
-                  <span className="row-l2">
-                    <span className="num">{fmt.plural(x.sessions.length, 'session')}</span>
-                    {x.sex && (
-                      <span>
-                        {'· '}
-                        {x.sex}
-                        {x.age ? ' ' + x.age : ''}
-                      </span>
-                    )}
-                    {first && (
-                      <span className="trunc">
-                        {'· '}
-                        {fmt.ym(first.date)}
-                      </span>
-                    )}
-                    {x.projects && (
-                      <span className="trunc">
-                        {'· '}
-                        {x.projects.join(', ')}
-                      </span>
-                    )}
+        <div
+          role="listbox"
+          aria-label="Subjects"
+          aria-busy={subjects.loading}
+          className={subjects.loading && subjects.data ? 'busy' : undefined}
+          onKeyDown={keys(list, route.subject, 'subject')}
+        >
+          {list.map((x) => (
+            <button
+              key={x.id}
+              id={`row-${x.id}`}
+              role="option"
+              aria-selected={x.id === route.subject}
+              className={`row${x.id === route.subject ? ' on' : ''}`}
+              onClick={() => go({ subject: x.id })}
+            >
+              <span className="row-main">
+                <span className="row-l1">
+                  <span className="trunc">{x.label}</span>
+                </span>
+                <span className="row-l2">
+                  <span className="trunc num">
+                    {[
+                      x.sessions != null ? fmt.plural(x.sessions, 'session') : '',
+                      x.sex ? `${x.sex}${x.age ? ' ' + x.age : ''}` : '',
+                      x.inserted ? `added ${fmt.ym(x.inserted)}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </span>
                 </span>
+              </span>
+              {isNew(x.inserted) && (
                 <span className="row-flags">
-                  {fresh.has(x.id) && (
-                    <Pill tone="emerald" title={`A session added in the last ${NEW_DAYS} days`}>
-                      New
-                    </Pill>
-                  )}
-                  {mods.map((m) => (
-                    <Mod key={m} m={m} />
-                  ))}
+                  <Pill tone="emerald" title={`Added in the last ${NEW_DAYS} days`}>
+                    New
+                  </Pill>
                 </span>
-              </button>
-            );
-          })}
-          {list.length > 600 && (
-            <p className="muted" style={{ padding: '12px', fontSize: '13px' }}>
-              {'Showing 600 of '}
-              {fmt.num(list.length)}. Filter to narrow.
-            </p>
-          )}
+              )}
+            </button>
+          ))}
           {subjects.data && !list.length && (
             <p className="muted" style={{ padding: '16px 12px', fontSize: '13px' }}>
-              {q
-                ? `No subject matches “${q}”.`
-                : only !== 'all'
-                  ? 'No subject matches this filter.'
-                  : 'No subjects yet.'}
+              {q ? `No subject label contains “${q}”.` : 'No subjects yet.'}
             </p>
           )}
         </div>
+        {subjects.data && subjects.data.total > SUBJECTS_PAGE && (
+          <div className="pane-f">
+            <Pager
+              page={subjects.data.page}
+              size={subjects.data.size || SUBJECTS_PAGE}
+              total={subjects.data.total}
+              label="subject"
+              onPage={(p) => setPaged({ key: listKey, page: p })}
+            />
+          </div>
+        )}
       </section>
-      {subject && (
+      {route.subject && (
         <section className="pane p-sessions" aria-label="Sessions">
           <div className="pane-h">
             <div className="pane-t">
@@ -1117,7 +1074,7 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
                   <Icon name="left" />
                   Subjects
                 </button>
-                <span className="trunc">{subject.label}</span>
+                <span className="trunc">{subject?.label || route.subject}</span>
               </span>
               {ids.length > 0 && (
                 <label className="sel-all">
@@ -1132,6 +1089,17 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
               )}
             </div>
           </div>
+          {own.loading && <Skeleton rows={4} label="Loading sessions" />}
+          {own.error && (
+            <div style={{ padding: '12px' }}>
+              <Failed error={own.error} />
+            </div>
+          )}
+          {sessions && !sessions.length && (
+            <p className="muted" style={{ padding: '16px 12px', fontSize: '13px' }}>
+              No sessions you can open.
+            </p>
+          )}
           <div
             role="listbox"
             aria-label="Sessions"
@@ -1151,7 +1119,7 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
                     role="option"
                     aria-selected={e.id === route.session}
                     className={`row${e.id === route.session ? ' on' : ''}`}
-                    onClick={() => go({ subject: subject.id, session: e.id })}
+                    onClick={() => go({ subject: route.subject, session: e.id })}
                   >
                     {manyMods && <Mod m={e.modality} />}
                     <span className="row-main">
@@ -1182,28 +1150,59 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
         </section>
       )}
       <section className="detail" aria-label="Details">
-        {session ? (
-          route.scan ? (
-            <ScanView key={session.id + route.scan} ctx={ctx} session={session} />
+        {route.session ? (
+          session ? (
+            route.scan ? (
+              <ScanView key={session.id + route.scan} ctx={ctx} session={session} />
+            ) : (
+              <SessionDetail key={session.id} ctx={ctx} session={session} />
+            )
+          ) : shown.loading ? (
+            <div className="detail-in">
+              <Skeleton rows={6} label="Loading the session" />
+            </div>
           ) : (
-            <SessionDetail key={session.id} ctx={ctx} session={session} />
+            <div className="detail-in">
+              <Gone what="session" id={route.session} error={shown.error} />
+            </div>
           )
-        ) : subject ? (
-          <SubjectDetail key={subject.id} ctx={ctx} subject={subject} project={project} />
+        ) : route.subject ? (
+          subject && sessions ? (
+            <SubjectDetail
+              key={subject.id}
+              ctx={ctx}
+              subject={subject}
+              sessions={sessions}
+              project={project}
+            />
+          ) : own.error ? null : (
+            <div className="detail-in">
+              <Skeleton rows={6} label="Loading the subject" />
+            </div>
+          )
         ) : (
-          <ProjectOverview ctx={ctx} project={project} subjects={subjects.data} />
+          <ProjectOverview ctx={ctx} project={project} subjects={subjects.data?.total ?? null} />
         )}
       </section>
     </div>
   );
 }
 
-// Most-common first, with the rest folded into one count.
-function tally(values: string[], top: number) {
-  const n = new Map<string, number>();
-  for (const v of values) if (v) n.set(v, (n.get(v) || 0) + 1);
-  const all = [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  return { shown: all.slice(0, top), rest: all.slice(top).reduce((a, [, k]) => a + k, 0) };
+/** Says plainly that something the page was asked for can't be shown to this user. */
+export function Gone({ what, id, error }: { what: string; id: string; error?: Error | null }) {
+  if (error) return <Failed error={error} />;
+  return (
+    <div className="note t-slate">
+      <Icon name="lock" />
+      <span>
+        {`This ${what} (`}
+        <span className="mono">{id}</span>
+        {
+          ") is no longer visible to you. It may have been deleted, or moved to a project you can't open."
+        }
+      </span>
+    </div>
+  );
 }
 
 function ProjectOverview({
@@ -1213,157 +1212,129 @@ function ProjectOverview({
 }: {
   ctx: Ctx;
   project: Project;
-  subjects: Subject[] | null;
+  subjects: number | null;
 }) {
-  const sessions = useMemo(
-    () => (ctx.index?.sessions || []).filter((s) => s.project === project.id),
-    [ctx.index, project.id],
-  );
-  const dates = useMemo(
+  const first = useLoad(
     () =>
-      sessions
-        .map((s) => s.date)
-        .filter(Boolean)
-        .sort(),
-    [sessions],
+      ctx.api.projectSessions(project.id, {
+        sort: 'date',
+        dir: 'desc',
+        page: 1,
+        size: SESSIONS_PAGE,
+      }),
+    [project.id],
   );
-  const recent = useMemo(
-    () =>
-      [...sessions].sort((a, b) => (b.inserted || '').localeCompare(a.inserted || '')).slice(0, 5),
-    [sessions],
-  );
-  const mods = tally(
-    sessions.map((s) => s.modality),
-    6,
-  );
-  const types = tally(
-    sessions.map((s) => s.type),
-    8,
-  );
-  const nNew = sessions.filter(isNew).length;
-  const nSubjects = project.subjects ?? subjects?.length ?? null;
-  const nSessions = project.sessions ?? sessions.length;
-  const buckets = [1, 2, 3, 4, 5].map((k) => ({
-    k,
-    n: (subjects || []).filter((x) => (k === 5 ? x.sessions.length >= 5 : x.sessions.length === k))
-      .length,
-  }));
-  const bars = buckets[4].n ? buckets : buckets.slice(0, 4);
-  const max = Math.max(1, ...bars.map((b) => b.n));
-  const typeMax = Math.max(1, ...types.shown.map(([, n]) => n));
+  const slow = useSlow(first.data || first.error ? null : `overview:${project.id}`);
+  const data = first.data;
+  const years = data?.facets?.year || [];
+  const known = years.filter((y) => /^\d{4}$/.test(y.value)).map((y) => +y.value);
+  const mods = [...(data?.facets?.modality || [])].sort((a, b) => b.count - a.count);
+  const shownMods = mods.slice(0, 6);
+  const rest = mods.slice(6).reduce((a, m) => a + m.count, 0);
+  const recent = (data?.rows || []).slice(0, 5);
   const open = (s: Session) =>
     ctx.nav({ project: project.id, subject: s.subjectId, session: s.id });
+  if (first.error)
+    return (
+      <div className="detail-in">
+        <Failed error={first.error} />
+      </div>
+    );
+  if (!data)
+    return (
+      <div className="detail-in">
+        {slow ? <Reading ctx={ctx} project={project} /> : <Skeleton rows={7} label="Loading" />}
+      </div>
+    );
   return (
-    <div className="detail-in">
-      <p className="muted ov-lead">Choose a subject to see their sessions over time.</p>
+    <div className="detail-in ov-page">
       <div className="ov-stats">
         <div className="panel stat">
-          <span>Subjects</span>
-          <b className="num">{fmt.num(nSubjects)}</b>
-          {nSubjects ? (
-            <small className="num">{`${(nSessions / nSubjects).toFixed(1)} sessions each on average`}</small>
-          ) : null}
-        </div>
-        <div className="panel stat">
           <span>Sessions</span>
-          <b className="num">{fmt.num(nSessions)}</b>
-          {dates.length > 0 && (
+          <b>{fmt.num(data.total)}</b>
+          {known.length > 0 && (
             <small className="num">
-              {fmt.ym(dates[0])}
-              {' to '}
-              {fmt.ym(dates[dates.length - 1])}
+              {Math.min(...known)}
+              {Math.max(...known) > Math.min(...known) ? ` to ${Math.max(...known)}` : ''}
             </small>
           )}
         </div>
-        {mods.shown.length > 0 && (
-          <div className="panel stat">
-            <span>Modalities</span>
-            <span className="ov-mods">
-              {mods.shown.map(([m, n]) => (
-                <span key={m} className="ov-mod">
-                  <Mod m={m} />
-                  <span className="num">{fmt.num(n)}</span>
-                </span>
-              ))}
-              {mods.rest > 0 && <span className="num">{`${fmt.num(mods.rest)} other`}</span>}
-            </span>
-          </div>
-        )}
-      </div>
-      <div className="cols2">
-        {types.shown.length > 0 && (
-          <div className="panel">
-            <h3>Exam types</h3>
-            <div className="bars">
-              {types.shown.map(([t, n]) => (
-                <div key={t} className="bar-row long">
-                  <span className="muted trunc" title={t}>
-                    {t}
-                  </span>
-                  <span className="bar-track" aria-hidden="true">
-                    <span className="bar-fill" style={{ width: `${(n / typeMax) * 100}%` }} />
-                  </span>
-                  <span className="num">{fmt.num(n)}</span>
-                </div>
-              ))}
-              {types.rest > 0 && (
-                <p className="muted ov-more">{`${fmt.plural(types.rest, 'session')} of other types`}</p>
-              )}
-            </div>
-          </div>
-        )}
-        <div className="panel">
-          <h3>Subjects by number of sessions</h3>
+        <div className="panel stat">
+          <span>Subjects</span>
+          <b>{subjects == null ? '…' : fmt.num(subjects)}</b>
           {subjects ? (
-            <div className="bars">
-              {bars.map((b) => (
-                <div key={b.k} className="bar-row">
-                  <span className="muted">
-                    {b.k === 5 ? '5 or more' : fmt.plural(b.k, 'session')}
-                  </span>
-                  <span className="bar-track" aria-hidden="true">
-                    <span className="bar-fill" style={{ width: `${(b.n / max) * 100}%` }} />
-                  </span>
-                  <span className="num">{fmt.plural(b.n, 'subject')}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <Loading what="subjects" />
-          )}
+            <small className="num">{`${(data.total / subjects).toFixed(1)} sessions each on average`}</small>
+          ) : null}
         </div>
+        {recent[0] && (
+          <div className="panel stat">
+            <span>Latest exam</span>
+            <b>{fmt.date(recent[0].date)}</b>
+            <small>{`${recent[0].subjectLabel} · ${recent[0].modality || 'no modality'}`}</small>
+          </div>
+        )}
       </div>
+      {data.total > 0 && (
+        <div className="cols2">
+          <section className="panel" aria-label="Sessions per year">
+            <h3>Sessions per year</h3>
+            <Years facets={years} height={150} label="Sessions per exam year" />
+          </section>
+          <section className="panel" aria-label="By modality">
+            <h3>By modality</h3>
+            <Meters
+              label="Sessions by modality"
+              total={data.total}
+              items={[
+                ...shownMods.map((m) => ({
+                  key: m.value,
+                  label: <Mod m={m.value} />,
+                  value: m.count,
+                  color: modColor(m.value),
+                })),
+                ...(rest
+                  ? [{ key: '~rest', label: 'Other', value: rest, color: modColor('') }]
+                  : []),
+              ]}
+            />
+          </section>
+        </div>
+      )}
       {recent.length > 0 && (
-        <section className="panel ov-recent" aria-label="Recently added">
+        <section className="panel ov-recent" aria-label="Latest exams">
           <h3>
-            <span>
-              {'Recently added'}
-              <span className="muted ov-count">{` · ${fmt.num(nNew)} in the last ${NEW_DAYS} days`}</span>
-            </span>
+            <span>Latest exams</span>
             <button
               className="link"
               onClick={() => ctx.nav({ project: project.id, tab: 'sessions' })}
             >
-              All sessions
+              {`All ${fmt.plural(data.total, 'session')}`}
               <Icon name="right" size={14} />
             </button>
           </h3>
           {recent.map((s) => (
-            <button key={s.id} className="row" onClick={() => open(s)}>
-              <Mod m={s.modality} />
+            <button key={s.id} className="row ov-row" onClick={() => open(s)}>
+              <SessionThumb api={ctx.api} sessionId={s.id} />
               <span className="row-main">
                 <span className="row-l1">
                   <span className="trunc">{s.subjectLabel}</span>
-                  <span className="row-date num">{fmt.date(s.date)}</span>
+                  <Mod m={s.modality} />
                 </span>
                 <span className="row-l2">
                   <span className="trunc">{s.type || s.label}</span>
                 </span>
+                <span className="row-l2 num">{fmt.date(s.date)}</span>
               </span>
-              <span className="row-when">{fmt.rel(s.inserted)}</span>
+              <span className="row-when">{`added ${fmt.rel(s.inserted)}`}</span>
             </button>
           ))}
         </section>
+      )}
+      {!data.total && (
+        <div className="panel empty">
+          <Tile tone="slate" icon="folder" />
+          <span>No sessions in this project yet.</span>
+        </div>
       )}
     </div>
   );
@@ -1372,16 +1343,15 @@ function ProjectOverview({
 function SubjectDetail({
   ctx,
   subject,
+  sessions: newest,
   project,
 }: {
   ctx: Ctx;
   subject: Subject;
+  sessions: Session[];
   project: Project;
 }) {
-  const sessions = subject.sessions
-    .map((id) => ctx.byId.get(id))
-    .filter((s): s is Session => !!s)
-    .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const sessions = useMemo(() => sortedBy(newest, (s) => s.date || '', 1), [newest]);
   const latest = sessions[sessions.length - 1];
   const [adding, setAdding] = useState(false);
   const ids = sessions.map((s) => s.id);
@@ -1452,6 +1422,7 @@ function SubjectDetail({
       {sessions.length > 0 && (
         <section className="panel">
           <h3>Sessions over time</h3>
+          {sessions.length > 1 && <Timeline sessions={sessions} onOpen={open} />}
           <ol className="tline" aria-label="Sessions over time">
             {sessions.map((s, i) => {
               const note = s.type || s.label;
@@ -1461,7 +1432,11 @@ function SubjectDetail({
                     <span className="tline-gap">{fmt.gap(sessions[i - 1].date, s.date)}</span>
                   )}
                   <button className="tline-stop" onClick={() => open(s)}>
-                    <span className="tline-dot" aria-hidden="true" />
+                    <span
+                      className="tline-dot"
+                      style={{ background: modColor(s.modality) }}
+                      aria-hidden="true"
+                    />
                     <span className="tline-date num">{fmt.date(s.date)}</span>
                     {s.modality && <Mod m={s.modality} />}
                     <span className="tline-note" title={note}>
@@ -1527,19 +1502,10 @@ function LatestSession({ ctx, session }: { ctx: Ctx; session: Session }) {
 }
 
 /* ---------- session ---------- */
-export function QualitySelect({
-  ctx,
-  sessionId,
-  scan,
-}: {
-  ctx: Ctx;
-  sessionId: string;
-  scan: Scan;
-}) {
+export function QualitySelect({ ctx, session, scan }: { ctx: Ctx; session: Session; scan: Scan }) {
+  const sessionId = session.id;
   const q = ctx.quality[sessionId + '/' + scan.id] || scan.quality || '';
-  const session = ctx.byId.get(sessionId);
-  const role =
-    session && ctx.index ? projectRoles(ctx.index.projects).get(xnatProject(session)) : undefined;
+  const role = projectRoles(ctx.projects).get(xnatProject(session));
   if (!q) return null;
   if (ctx.api.mode === 'live' && role !== 'owner' && role !== 'member')
     return (
@@ -1608,17 +1574,16 @@ export function SessionDetail({
     (files.data
       ? groups.filter((g) => g.kind === 'scan' && g.owner === s.id).reduce((a, g) => a + g.size, 0)
       : null);
-  const prior = inProject
-    ? (ctx.index?.sessions || [])
-        .filter(
-          (s) =>
-            s.subjectId === session.subjectId &&
-            s.id !== session.id &&
-            s.date &&
-            s.date < session.date,
-        )
-        .sort((a, b) => b.date.localeCompare(a.date))[0]
-    : undefined;
+  const siblings = useLoad(
+    () =>
+      inProject && reportsHere
+        ? ctx.api.subjectSessions(session.project, session.subjectId)
+        : Promise.resolve(null),
+    [inProject, reportsHere, session.project, session.subjectId],
+  );
+  const prior = (siblings.data || [])
+    .filter((s) => s.id !== session.id && s.date && s.date < session.date)
+    .sort((a, b) => b.date.localeCompare(a.date))[0];
   const tabs: [SessionTab, string, number | undefined][] = [
     ['scans', 'Scans', scans.data?.length],
     ['files', 'Files', files.data ? nFiles : undefined],
@@ -1633,7 +1598,7 @@ export function SessionDetail({
             <Mod m={session.modality} />
             {!inProject && (
               <button className="link" onClick={() => ctx.nav({ project: session.project })}>
-                {ctx.index?.projects.find((p) => p.id === session.project)?.name ?? session.project}
+                {ctx.projects.find((p) => p.id === session.project)?.name ?? session.project}
               </button>
             )}
             {inProject ? (
@@ -1762,7 +1727,7 @@ export function SessionDetail({
                       <span className="row-l2 num">{sub.join(' · ')}</span>
                     </span>
                   </button>
-                  <QualitySelect ctx={ctx} sessionId={session.id} scan={s} />
+                  <QualitySelect ctx={ctx} session={session} scan={s} />
                   <button
                     className="btn ghost sm icon"
                     aria-label={`DICOM header of scan ${s.id}`}
@@ -2198,7 +2163,7 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
             <Mod m={scan.modality || session.modality} />
             {scan.frames && <span className="num">{fmt.plural(scan.frames, 'image')}</span>}
             <span>{fmt.date(session.date)}</span>
-            <QualitySelect ctx={ctx} sessionId={session.id} scan={scan} />
+            <QualitySelect ctx={ctx} session={session} scan={scan} />
           </div>
         </div>
         <div className="actions">
