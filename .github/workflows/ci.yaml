@@ -680,7 +680,7 @@ jobs:
           retention-days: 7
 
   deploy-and-test-flux:
-    name: deploy-and-test-flux (${{ matrix.leg }})
+    name: deploy-and-test-flux (${{ matrix.tests && format('{0}, {1}', matrix.leg, matrix.tests) || matrix.leg }})
     needs:
       - changes
       - prepare-flux-artifacts
@@ -704,9 +704,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg:
-          - ingest
-          - auth
+        # The ingest leg's test suite runs as two jobs on two runners, because the suite's
+        # Delta Lake loads go through one hl7-transformer worker, one at a time. `tests` is the
+        # -PingestTests value of tests/ingest/build.gradle. Release promotion requires each
+        # job name (tooling/release/promote.py INGEST_TEST_JOBS).
+        include:
+          - leg: ingest
+            tests: queries
+          - leg: ingest
+            tests: status-db
+          - leg: auth
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -985,9 +992,12 @@ jobs:
       - name: Run ingest tests
         if: matrix.leg == 'ingest'
         shell: bash
+        env:
+          INGEST_TESTS: ${{ matrix.tests }}
         run: |
           cp .github/ci_resources/test_config_template.json tests/ingest/src/test/resources/config/local.json
           sed -i "s:WORK_DIR:$(pwd):" .github/ci_resources/tests-job.yaml
+          sed -i "s:INGEST_TESTS:${INGEST_TESTS}:" .github/ci_resources/tests-job.yaml
           kubectl apply -f .github/ci_resources/tests-job.yaml
           kubectl wait --for=condition=complete --timeout=1800s job/ci-tests -n scout-extractor &
           completion_pid=$!
@@ -1154,6 +1164,7 @@ jobs:
         run: |
           cp .github/ci_resources/test_config_template.json tests/ingest/src/test/resources/config/local.json
           sed -i "s:WORK_DIR:$(pwd):" .github/ci_resources/tests-job.yaml
+          sed -i "s:INGEST_TESTS:all:" .github/ci_resources/tests-job.yaml
           sudo -E kubectl apply -f .github/ci_resources/tests-job.yaml
           sudo -E kubectl wait --for=condition=complete --timeout=1800s job/ci-tests -n scout-extractor &
           completion_pid=$!

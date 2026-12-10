@@ -45,6 +45,17 @@ test {
         suiteName = testName
     }
 
+    // -PingestTests selects part of the suite, so CI can run it on two runners at once
+    // (.github/workflows/ci.yaml, job deploy-and-test-flux). Without the property, all tests run.
+    def ingestTests = project.findProperty('ingestTests') ?: 'all'
+    if (ingestTests == 'status-db') {
+        filter { includeTestsMatching 'edu.washu.tag.tests.TestStatusDatabase' }
+    } else if (ingestTests == 'queries') {
+        filter { excludeTestsMatching 'edu.washu.tag.tests.TestStatusDatabase' }
+    } else if (ingestTests != 'all') {
+        throw new GradleException("ingestTests must be all, queries or status-db, not '${ingestTests}'")
+    }
+
     testLogging {
         events 'FAILED', 'PASSED', 'SKIPPED', 'STANDARD_ERROR', 'STANDARD_OUT', 'STARTED'
         exceptionFormat 'full'

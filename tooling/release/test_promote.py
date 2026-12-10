@@ -713,13 +713,36 @@ def test_partial_rerun_promotes_original_digests(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "failed_job", ["record-ci-artifacts", "deploy-and-test-flux (auth)"]
+    "failed_job",
+    [
+        "record-ci-artifacts",
+        "deploy-and-test-flux (auth)",
+        "deploy-and-test-flux (ingest, queries)",
+        "deploy-and-test-flux (ingest, status-db)",
+    ],
 )
 def test_rerun_cannot_authorize_failed_required_job(failed_job):
     api, _ = rerun_fixture()
     next(job for job in api.jobs if job["name"] == failed_job)["conclusion"] = "failure"
     with pytest.raises(p.PromotionError, match="required CI job did not succeed"):
         p.evidence(api, p.REPOSITORY, SHA, 101, 3)
+
+
+def ingest_jobs_replaced(api, names):
+    """Replace the two ingest test jobs of the fixture run with jobs named `names`."""
+    template = next(job for job in api.jobs if job["name"] in p.INGEST_TEST_JOBS)
+    api.jobs = [job for job in api.jobs if job["name"] not in p.INGEST_TEST_JOBS]
+    api.jobs += [dict(template, name=name) for name in names]
+
+
+def test_both_ingest_test_jobs_are_required():
+    assert set(p.INGEST_TEST_JOBS) <= set(p.TEST_JOBS)
+    assert "deploy-and-test-flux (ingest)" not in p.TEST_JOBS
+    for kept in p.INGEST_TEST_JOBS:
+        api, _ = rerun_fixture()
+        ingest_jobs_replaced(api, [kept])
+        with pytest.raises(p.PromotionError, match="missing or ambiguous"):
+            p.evidence(api, p.REPOSITORY, SHA, 101, 3)
 
 
 def test_rerun_cannot_substitute_new_generation_for_tested_manifests(tmp_path):
