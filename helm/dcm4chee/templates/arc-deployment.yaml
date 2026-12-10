@@ -29,6 +29,9 @@ spec:
               value: ldap:389 db:5432
             - name: TZ
               value: "{{ .Values.timezone }}"
+            # The JVM must exit on a heap OOM.
+            - name: JBOSS_JAVA_SIZING
+              value: "-Xms64m -Xmx{{ .Values.javaMaxHeap }} -XX:+ExitOnOutOfMemoryError"
             {{- with .Values.httpProxyAddressForwarding }}
             - name: HTTP_PROXY_ADDRESS_FORWARDING
               value: {{ . | quote }}
@@ -70,6 +73,15 @@ spec:
             initialDelaySeconds: 30
             tcpSocket:
               port: {{ .Values.service.dicom }}
+          livenessProbe:
+            failureThreshold: 6
+            periodSeconds: 10
+            tcpSocket:
+              port: {{ .Values.service.dicom }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - containerPort: 8080
               protocol: TCP
