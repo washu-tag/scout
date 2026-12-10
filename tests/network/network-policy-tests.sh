@@ -66,6 +66,8 @@ XNAT_ROLE_RECONCILER_LABELS='app.kubernetes.io/name=xnat-role-reconciler,app.kub
 XNAT_ROLE_RECONCILER=deployment/xnat-role-reconciler
 STAGING_IP=${STAGING_IP:-192.0.2.10}
 STAGING_CONTROL_IP=${STAGING_CONTROL_IP:-192.0.2.20}
+# Where the stand-in serves Harbor and Nexus's HTTPS port (on a k3s node, servicelb holds 443).
+STAGING_HTTPS_PORT=${STAGING_HTTPS_PORT:-443}
 OWN_EGRESS_LABEL='scout.xnat.org/own-egress-policy=true'
 SCOUT_NAMESPACES='scout-core scout-data scout-extractor scout-analytics scout-operators scout-monitoring kube-system xnat'
 # A new pod's egress is open until kube-router applies its policies, so tests
@@ -85,7 +87,7 @@ EGRESS_SETTLE_SECONDS=15
 #                       reconciler and a scout-monitoring namespace, so it runs
 #                       only when --include names it. smoke-test-xnat.
 #   staging-guard     — needs the guard deployed and HTTP servers on STAGING_IP and
-#                       STAGING_CONTROL_IP ports 443, 3128, 3129 and 3131, so it
+#                       STAGING_CONTROL_IP ports STAGING_HTTPS_PORT, 3128, 3129 and 3131, so it
 #                       runs only when --include names it.
 #   staging-guard-jupyter — the same, for JupyterHub's pods; only when named.
 INCLUDE_GROUPS=""
@@ -257,13 +259,13 @@ fi
 if [[ ",$INCLUDE_GROUPS," == *",staging-guard,"* ]]; then
   for ns in $SCOUT_NAMESPACES; do
     $KUBECTL get namespace "$ns" >/dev/null 2>&1 || continue
-    queue_test "guard-$ns"        "$ns"      000 ''                  "$STAGING_IP" 443 / http "$EGRESS_SETTLE_SECONDS"
+    queue_test "guard-$ns"        "$ns"      000 ''                  "$STAGING_IP" "$STAGING_HTTPS_PORT" / http "$EGRESS_SETTLE_SECONDS"
   done
   for port in 3128 3129 3131; do
     queue_test "guard-core-$port" scout-core 000 ''                  "$STAGING_IP" "$port" / http "$EGRESS_SETTLE_SECONDS"
   done
-  queue_test guard-core-elsewhere scout-core 200 ''                  "$STAGING_CONTROL_IP" 443 /
-  queue_test guard-core-opted-out scout-core 200 "$OWN_EGRESS_LABEL" "$STAGING_IP" 443 /
+  queue_test guard-core-elsewhere scout-core 200 ''                  "$STAGING_CONTROL_IP" "$STAGING_HTTPS_PORT" /
+  queue_test guard-core-opted-out scout-core 200 "$OWN_EGRESS_LABEL" "$STAGING_IP" "$STAGING_HTTPS_PORT" /
 fi
 
 # staging-guard-jupyter: JupyterHub's hub, proxy and notebooks have their own egress
@@ -272,8 +274,8 @@ if [[ ",$INCLUDE_GROUPS," == *",staging-guard-jupyter,"* ]]; then
   for component in hub proxy singleuser-server; do
     labels="app=jupyterhub,component=$component,release=jupyter"
     [ "$component" = singleuser-server ] && labels="$labels,$OWN_EGRESS_LABEL"
-    queue_test "guard-jupyter-$component"           scout-analytics 000 "$labels" "$STAGING_IP" 443 / http "$EGRESS_SETTLE_SECONDS"
-    queue_test "guard-jupyter-$component-elsewhere" scout-analytics 200 "$labels" "$STAGING_CONTROL_IP" 443 /
+    queue_test "guard-jupyter-$component"           scout-analytics 000 "$labels" "$STAGING_IP" "$STAGING_HTTPS_PORT" / http "$EGRESS_SETTLE_SECONDS"
+    queue_test "guard-jupyter-$component-elsewhere" scout-analytics 200 "$labels" "$STAGING_CONTROL_IP" "$STAGING_HTTPS_PORT" /
   done
 fi
 

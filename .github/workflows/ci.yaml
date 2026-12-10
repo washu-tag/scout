@@ -1549,7 +1549,8 @@ jobs:
       # TODO: add jupyter-singleuser egress tests once the JupyterHub singleuser
       # pod-selector labels are settled.
       # The staging guard's stand-in staging node (192.0.2.10) and an unguarded
-      # address (192.0.2.20), each serving HTTP on the staging node's ports.
+      # address (192.0.2.20), each serving HTTP on the staging node's ports, with
+      # 9443 for HTTPS: k3s's servicelb forwards 443 on every node address to Traefik.
       - name: 'Start the stand-in staging node'
         shell: bash
         run: |
@@ -1559,13 +1560,13 @@ jobs:
           sudo ip link set standin up
           mkdir -p /tmp/standin
           for ip in 192.0.2.10 192.0.2.20; do
-            for port in 443 3128 3129 3131; do
+            for port in 9443 3128 3129 3131; do
               sudo nohup python3 -m http.server "$port" --bind "$ip" --directory /tmp/standin \
                 >/dev/null 2>&1 &
             done
           done
           for ip in 192.0.2.10 192.0.2.20; do
-            for port in 443 3128 3129 3131; do
+            for port in 9443 3128 3129 3131; do
               timeout 30 sh -c "until curl -fsS -o /dev/null http://$ip:$port/; do sleep 1; done"
             done
           done
@@ -1573,6 +1574,7 @@ jobs:
         shell: bash
         env:
           NETPOL_INCLUDE: ${{ matrix.netpol_include }}
+          STAGING_HTTPS_PORT: 9443
         run: KUBECTL='sudo -E kubectl' bash tests/network/network-policy-tests.sh $NETPOL_INCLUDE
       - name: 'Debug - pod status'
         if: failure()
