@@ -31,7 +31,7 @@ The following variables all have default values if not provided in your inventor
 `dcm4chee_openldap_storage_size`: Size of the PV available for openldap data within the Slapd container. Defaults to `10Gi`.
 `dcm4chee_slapd_storage_size`: Size of the PV available for Slapd within the Slapd container. Defaults to `10Gi`.
 `dcm4chee_java_max_heap`: Maximum Java heap of the archive, as a JVM size. Defaults to `2g`. The archive exits on a heap out-of-memory error so Kubernetes restarts it; raise this if bulk queries restart it.
-`dcm4chee_resources`: CPU and memory requests and limits of the archive container, merged over the defaults. By default it requests the heap size and is limited to twice that.
+`dcm4chee_resources`: CPU and memory requests and limits of the archive container, merged over the defaults. By default it requests 500m CPU with no CPU limit, and its memory request is the heap size with a limit of twice that.
 `dcm4chee_db`: Name of the (postgres) database to use for DCM4CHEE. Defaults to `pacsdb`.
 `dcm4chee_db_user`: Username for the database account. Defaults to `pacs`.
 `dcm4chee_db_password`: Password for the database account. Defaults to `pacs`.
@@ -49,3 +49,7 @@ The following variables are fully optional and can be omitted entirely:
 `dcm4chee_populate`: The path on the local disk to use for a job to send data to the PACS. If the variable is not defined,
 the populate job will be skipped. Otherwise, it will be created as an async job to populate the PACS from the provided
 directory.
+
+## Stopping the archive
+
+The archive container has a liveness probe on the DICOM port. Stopping the archive from its Control page (or `/ctrl/stop`) closes that port, so Kubernetes restarts the container about a minute later and the archive comes back started. To keep it stopped, scale the `arc` Deployment to 0.

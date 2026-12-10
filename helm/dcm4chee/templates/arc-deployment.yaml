@@ -29,8 +29,7 @@ spec:
               value: ldap:389 db:5432
             - name: TZ
               value: "{{ .Values.timezone }}"
-            # The JVM must exit on a heap OOM: otherwise the error can kill the thread that
-            # accepts DICOM connections and leave the pod running with HTTP still up.
+            # The JVM must exit on a heap OOM.
             - name: JBOSS_JAVA_SIZING
               value: "-Xms64m -Xmx{{ .Values.javaMaxHeap }} -XX:+ExitOnOutOfMemoryError"
             {{- with .Values.httpProxyAddressForwarding }}

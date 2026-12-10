@@ -75,5 +75,4 @@ dcm4chee_resources_default:
     cpu: 500m
     memory: '{{ dcm4chee_java_max_heap | jvm_memory_to_k8s }}'
   limits:
-    cpu: 2
     memory: '{{ dcm4chee_java_max_heap | jvm_memory_to_k8s(2) }}'
