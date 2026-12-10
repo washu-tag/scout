@@ -31,6 +31,9 @@ EXTRA_COLUMNS = ",modality,dcmAccessionNumber,session_type"
 # With only these columns, a project's listing names its sessions by their labels there.
 PROJECT_LABEL_COLUMNS = "ID,label,project,subject_label"
 QUICK_PROJECTS, QUICK_SUBJECTS, QUICK_SESSIONS = 8, 10, 10
+# XNAT's label filters match anywhere in a label, ignoring case, so quick search reads this many
+# matches and ranks the labels that start with the words first.
+QUICK_READ_SUBJECTS, QUICK_READ_SESSIONS = 1000, 200
 SITE_LISTINGS = ("/data/experiments", "/data/subjects")
 MAX_FIND_PROJECTS = 2000
 
@@ -460,9 +463,24 @@ async def find_ids(viewer: Viewer, searches: Searches, token: str, limit: int) -
     return {"ids": [search.row_key(r, part) for part, r in rows]}
 
 
+def _ranked(rows: list[dict], text: str, keys: tuple[str, ...]) -> list[dict]:
+    """The rows whose `keys` hold `text`, those starting with it first, then by label."""
+
+    def place(row: dict) -> int | None:
+        values = [str(row.get(k) or "").lower() for k in keys]
+        if any(v.startswith(text) for v in values):
+            return 0
+        return 1 if any(text in v for v in values) else None
+
+    placed = [(p, r) for r in rows if (p := place(r)) is not None]
+    placed.sort(key=lambda pr: (pr[0], str(pr[1]["label"]).lower(), str(pr[1]["id"])))
+    return [r for _, r in placed]
+
+
 async def quick(viewer: Viewer, shown: list[dict], q: str) -> dict:
     """Projects from the user's list whose ID or name holds the words; subjects and sessions
-    whose label (or a session's accession number) starts with them, a few of each."""
+    whose label (or a session's accession number) holds them, those starting with them first,
+    a few of each."""
     text = q.strip(" ").lower()
     projects = [
         {"id": p["id"], "name": p["name"]}
@@ -472,16 +490,16 @@ async def quick(viewer: Viewer, shown: list[dict], q: str) -> dict:
     ][:QUICK_PROJECTS]
     if not search.WORDS.fullmatch(text):
         return {"projects": projects, "subjects": [], "sessions": []}
-    prefix = f"{text}*"
+    pattern = f"{text}*"
 
     async def subjects() -> list[dict]:
         rows = await _listing(
             viewer,
             "/data/subjects",
             {
-                "label": prefix,
+                "label": pattern,
                 "columns": "ID,label,project",
-                "limit": str(QUICK_SUBJECTS),
+                "limit": str(QUICK_READ_SUBJECTS),
             },
         )
         found = [
@@ -492,11 +510,12 @@ async def quick(viewer: Viewer, shown: list[dict], q: str) -> dict:
             }
             for r in rows
         ]
+        found = _ranked(found, text, ("label",))[:QUICK_SUBJECTS]
         await search.relabel_subjects(viewer, found, viewer.readable)
         return found
 
     async def sessions() -> list[dict]:
-        limit = str(QUICK_SESSIONS)
+        limit = str(QUICK_READ_SESSIONS)
 
         async def one(xsi: str) -> list[dict]:
             found = await asyncio.gather(
@@ -504,7 +523,7 @@ async def quick(viewer: Viewer, shown: list[dict], q: str) -> dict:
                     _experiments(
                         viewer,
                         "/data/experiments",
-                        {"xsiType": xsi, field: prefix, "limit": limit},
+                        {"xsiType": xsi, field: pattern, "limit": limit},
                     )
                     for field in ("label", "dcmAccessionNumber")
                 )
@@ -513,7 +532,7 @@ async def quick(viewer: Viewer, shown: list[dict], q: str) -> dict:
 
         found = await search.per_type(viewer.types, one)
         unique = {s["id"]: s for rows in found for s in rows}
-        picked = sorted(unique.values(), key=lambda s: (s["label"].lower(), s["id"]))
+        picked = _ranked(list(unique.values()), text, ("label", "accession"))
         picked = picked[:QUICK_SESSIONS]
         await search.relabel(viewer, picked, viewer.readable)
         return picked
