@@ -2,6 +2,36 @@
 # The staging guard blocks every address the staging node's names resolve to on the
 # first server node, the staging node's own addresses, and any the operator lists. The
 # staging host's name is localhost, and the staging and server nodes are this machine.
+# As in CI's smoke tests: the guard on, with no staging node, blocking a listed address.
+- name: Stand in for a cluster with no staging node
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Add a local cluster node
+      ansible.builtin.add_host:
+        name: guard-test-no-staging
+        groups: [server, k3s_cluster]
+        ansible_connection: local
+        ansible_python_interpreter: '{{ ansible_playbook_python }}'
+
+- name: Block only the listed address without a staging node
+  hosts: guard-test-no-staging
+  gather_facts: false
+  tasks:
+    - name: Find the addresses
+      ansible.builtin.include_role:
+        name: ../../../roles/scout_common
+        tasks_from: staging_addresses
+      vars:
+        staging_guard_enabled: true
+        staging_guard_addresses: [192.0.2.10]
+
+    - name: Require only the listed address
+      ansible.builtin.assert:
+        quiet: true
+        that: staging_guard_cidrs == ['192.0.2.10/32']
+
 - name: Stand in for the staging host and the cluster nodes
   hosts: localhost
   connection: local

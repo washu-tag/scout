@@ -37,7 +37,8 @@
 
     - name: Read the staging node's own addresses
       when: groups['staging'] | default([]) | length > 0
-      delegate_to: "{{ groups['staging'][0] }}"
+      # Templated even when skipped, so it must exist without a staging group.
+      delegate_to: "{{ (groups['staging'] | default([inventory_hostname]))[0] }}"
       become: false
       ansible.builtin.command: ip -4 -o addr show scope global
       register: _staging_ip_addr
