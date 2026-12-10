@@ -145,10 +145,12 @@ const FIT_MAX_WIDTH = 600;
 
 const TOOLTIP_MAX_CHARS = 500;
 
-/** On hover, a cell its column cuts off shows its full text as a tooltip. */
+/** On hover, a cell its column cuts off shows its full text as a tooltip.
+ *  scrollWidth misses text that only reaches into the end padding, which
+ *  still draws an ellipsis. */
 function titleIfTruncated(td: HTMLElement) {
   const text = td.textContent ?? '';
-  if (td.scrollWidth <= td.clientWidth) td.title = '';
+  if (fittedWidth(td, td) <= td.getBoundingClientRect().width) td.title = '';
   else td.title = text.length > TOOLTIP_MAX_CHARS ? `${text.slice(0, TOOLTIP_MAX_CHARS)}…` : text;
 }
 

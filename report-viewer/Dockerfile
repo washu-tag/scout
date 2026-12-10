@@ -17,6 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends --only-upgrade 
         bsdutils libblkid1 liblastlog2-2 libmount1 libsmartcols1 libuuid1 login login.defs passwd mount util-linux \
         ca-certificates libssl3t64 openssl openssl-provider-legacy \
         perl-base libsqlite3-0 gzip libpcre2-8-0 zlib1g libzstd1 \
+        libc6 libc-bin \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONUNBUFFERED=1 \
