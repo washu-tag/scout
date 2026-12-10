@@ -13,8 +13,8 @@ data:
       - id: data-explorer
         title: Data Explorer
         description: "Find, review and work through imaging studies"
-        icon: film
-        tone: cyan
+        icon: search
+        tone: rose
         stage: early-access
         link: {subdomain: {{ .Values.subdomain }}}
         group: {{ .Values.launchpad.group }}
