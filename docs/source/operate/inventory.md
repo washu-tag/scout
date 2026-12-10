@@ -1244,6 +1244,20 @@ xnat_role_reconciler_mappings:
   - { keycloak_group: /xnat-form-manager, xnat_role: CustomFormManager }
 ```
 
+A mapped group other than `/scout-admin` and `/scout-user` has to exist in Keycloak. Declare it in
+`keycloak_site_groups` and `make install-auth` creates it, and administrators then add and
+remove its members from the user console on the launchpad:
+
+```yaml
+keycloak_site_groups:
+  - name: xnat-form-manager
+    display_name: Form managers                               # optional
+    description: Can build and publish custom forms in XNAT   # optional
+```
+
+A name is lowercase letters, digits and hyphens, and cannot start with `scout-`. Removing a
+group from the list leaves it in Keycloak; delete it in the Keycloak admin console.
+
 The `xnat_role_reconciler` role README has the details and the runbook for its alerts.
 
 Plugins beyond the bundled openid plugin are **additive**: entries in `xnat_plugins` are installed *in addition to* the role's `xnat_plugins_default` (which carries the required openid plugin), so you never repeat or risk dropping it. Each entry names a source (`file`, `url`, `coordinates`, `s3`, or `image`) and optional config files — see the `xnat` role README.
