@@ -851,7 +851,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
           <section className="facet">
             <h3 className="facet-h">Scan type contains</h3>
             {f.scanTerms.length > 0 && (
-              <div className="chips add-chips">
+              <div className="chips add-chips scan-chips">
                 {f.scanTerms.map((t) => (
                   <button
                     key={t}
