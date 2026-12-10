@@ -31,6 +31,7 @@ The following variables all have default values if not provided in your inventor
 `dcm4chee_openldap_storage_size`: Size of the PV available for openldap data within the Slapd container. Defaults to `10Gi`.
 `dcm4chee_slapd_storage_size`: Size of the PV available for Slapd within the Slapd container. Defaults to `10Gi`.
 `dcm4chee_java_max_heap`: Maximum Java heap of the archive, as a JVM size. Defaults to `2g`. The archive exits on a heap out-of-memory error so Kubernetes restarts it; raise this if bulk queries restart it.
+`dcm4chee_resources`: CPU and memory requests and limits of the archive container, merged over the defaults. By default it requests the heap size and is limited to twice that.
 `dcm4chee_db`: Name of the (postgres) database to use for DCM4CHEE. Defaults to `pacsdb`.
 `dcm4chee_db_user`: Username for the database account. Defaults to `pacs`.
 `dcm4chee_db_password`: Password for the database account. Defaults to `pacs`.
