@@ -24,6 +24,7 @@ USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade openssl libssl3t64 \
         curl libcurl4t64 libcurl3t64-gnutls ca-certificates apt libapt-pkg7.0 libbrotli1 \
+        libc6 libc-bin libc-dev-bin libc6-dev libc-gconv-modules-extra locales libdbus-1-3 \
     && curl -fsSL --retry 3 --retry-all-errors -o /tmp/code-server.deb \
         "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/code-server_${CODE_SERVER_VERSION}_${TARGETARCH}.deb" \
     && apt-get install -y --no-install-recommends /tmp/code-server.deb ttyd tmux \
