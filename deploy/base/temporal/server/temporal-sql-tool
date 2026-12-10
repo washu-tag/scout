@@ -1,0 +1,6 @@
+#!/bin/sh
+# Shadows /usr/local/bin/temporal-sql-tool (earlier on PATH) in the chart's schema Job,
+# which sets no SQL_PASSWORD under passwordCommand.
+read -r SQL_PASSWORD < /var/run/rds-iam/token || exit 1
+export SQL_PASSWORD
+exec /usr/local/bin/temporal-sql-tool "$$@"

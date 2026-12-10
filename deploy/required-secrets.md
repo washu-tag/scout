@@ -55,7 +55,7 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | --- | --- | --- |
 | `s3-secret` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | hl7log-extractor + hl7-transformer (lake-writer; cloud = IRSA instead) |
 | `postgres-secret` | `DB_PASSWORD` (+ DB coords) | extractor datasource (= the extractor role) |
-| `temporal-db-secret` | `password` | Temporal server + schema Job (= the temporal CNPG role) |
+| `temporal-db-secret` | `password` | Temporal server + schema Job (= the temporal CNPG role; not read under [RDS IAM auth](#temporal-rds-iam-database-auth-aws-opt-in)) |
 | `temporal-web-oidc` | `client-secret` | Temporal UI OIDC login, both modes (= the realm's `temporal` value in `keycloak-client-secrets`) |
 | `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on the Temporal UI (see scout-core) |
 | `trino-rw-s3` | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | trino-rw (lake-writer; cloud = IRSA instead) |
@@ -168,6 +168,7 @@ defaults to SSE-KMS, each role also needs `kms:Decrypt` (+ `kms:GenerateDataKey`
 | `-hl7-transformer` | `${scout_extractor_namespace}` | `hl7-transformer` | lake read/write; scratch read |
 | `-opa-bundle-writer` | `${keycloak_namespace}` | `keycloak-opa-bundle-writer` | OPA bundle bucket write |
 | `-opa-bundle-reader` | `${scout_analytics_namespace}` | `opa-trino` | OPA bundle bucket read |
+| `-temporal` | `${scout_extractor_namespace}` | `temporal` | none; `rds-db:connect` for `temporal_iam` under [RDS IAM auth](#temporal-rds-iam-database-auth-aws-opt-in) |
 
 `hive-metastore-readonly` carries the writer annotation but does no S3 I/O (no storage
 authorization listener, SELECT-only DB role).
@@ -199,3 +200,42 @@ authorization listener, SELECT-only DB role).
   missing key blocks every realm change. Provision `keycloak-client-secrets`
   fail-closed (an ExternalSecret that errors if a source key is absent), and only enable
   an IdP or the XNAT client once its key exists.
+
+## Temporal: RDS IAM database auth (aws, opt-in)
+An aws site can move the Temporal server and its schema Job to passwordless RDS IAM auth
+with `temporal_db_auth: iam` (default `password`, which renders as before). Every
+connection then logs in as `temporal_iam` with a 15-minute token over `verify-full` TLS.
+The server's `passwordCommand` reads the token on each new connection, a native sidecar
+(`rds-iam-token`, the AWS CLI image) refreshes it every 5 minutes, and the chart's schema
+Job reads the same token through a `temporal-sql-tool` wrapper. The chart shares those
+settings with the admintools Deployment, so that pod holds a token too, as the server pods
+do. Native sidecars need Kubernetes 1.29+. The web UI keeps the `default` ServiceAccount.
+
+Before the flip:
+- **Login role.** As the RDS master: `CREATE ROLE temporal_iam LOGIN; GRANT temporal TO
+  temporal_iam; GRANT rds_iam TO temporal_iam; ALTER ROLE temporal_iam SET role = 'temporal';`.
+  Sessions act as `temporal`, which keeps owning the tables, and `temporal` keeps its
+  password for rollback. Never grant `rds_iam` to a role the master is a member of, and never
+  make the master a member of `temporal_iam`: RDS makes any login that reaches `rds_iam`,
+  through any membership grant (on PG 16+ even one held only `WITH ADMIN OPTION`), IAM-only,
+  and the master would lose its password login. Before the `rds_iam` grant, revoke any grant
+  of `temporal_iam` to the master that `CREATE ROLE` left (`pg_auth_members`); after it,
+  `SELECT pg_has_role('<master>', 'rds_iam', 'MEMBER')` must be false.
+- **TLS.** A ConfigMap `rds-ca-bundle` in `${scout_extractor_namespace}` with key
+  `global-bundle.pem` (the RDS global bundle,
+  `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`), mounted at `/etc/rds`;
+  for example a trust-manager `Bundle` with that bundle inline (trust-manager is Layer 0,
+  ADR 0045).
+  `postgres_host` must be the instance endpoint, not a CNAME: `verify-full` checks the
+  certificate's RDS hostnames, and the token is signed for that host.
+- **IRSA.** The `-temporal` role above with `rds-db:connect` on
+  `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/temporal_iam`. The DbiResourceId
+  changes when the instance is restored from a snapshot.
+
+The flip is the var alone. On the next upgrade the chart's schema Job (a pre-upgrade hook)
+connects as `temporal_iam` before any server pod changes, so a missing role or grant fails
+there, and a missing CA ConfigMap leaves the hook pending until the HelmRelease times out;
+either way the running pods stay on the password. Every Temporal pod then restarts once for
+the new ServiceAccount. Rollback is `temporal_db_auth: password`; keep `temporal-db-secret`
+until the cutover has soaked. Don't add `require_auth` to the stores' `connectAttributes`:
+IAM auth sends the token as a cleartext password over TLS.
