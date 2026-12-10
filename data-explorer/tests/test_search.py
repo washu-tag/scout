@@ -793,8 +793,7 @@ def test_ids_and_projects_from_the_request_are_checked_before_xnat_sees_them(fak
         assert exc.value.status_code == 404
     with pytest.raises(HTTPException):
         run(views.subject_sessions(viewer(), "P1", "S1' OR"))
-    # A project ID reaches XNAT's SQL in its share-aware label fields, so even one from the
-    # user's own list is held to XNAT's own ID characters.
+    # Even a project ID from the user's own list is held to XNAT's ID characters.
     odd = viewer(readable=("P1", "P.1", "P'1"))
     for project in ("P.1", "P'1"):
         with pytest.raises(HTTPException) as exc:

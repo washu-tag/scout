@@ -5,9 +5,7 @@ runs one search per session type the user can browse and merges them. A saved se
 size of its result to build; its pages, sorts and facets re-use it until XNAT drops it an hour
 after its last read, when it is built again.
 
-Any text a user types reaches XNAT's SQL inside LIKE or = comparisons, so it is held to a small
-character set first, and never sent through XNAT's IN comparison, which XNAT copies into its SQL
-as written."""
+Any text a user types is held to a small character set before it goes into a search."""
 
 import asyncio
 import heapq
@@ -65,11 +63,11 @@ MODALITY_OF = {
 }
 
 XNAT_ID = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
-# XNAT puts a project ID into the SQL of its share-aware label fields as written.
+# Project IDs that go into a search, including the share-aware label fields.
 PROJECT_ID = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 XSI_TYPE = re.compile(r"^[A-Za-z0-9_]{1,32}:[A-Za-z0-9_]{1,64}$")
-# Typed words for label, subject and accession searches. XNAT doubles a backslash in these
-# values, so an underscore can't be escaped and matches any one character.
+# Typed words for label, subject and accession searches; an underscore matches any one
+# character.
 WORDS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._\-/+:#]{0,63}$")
 WORDS_HELP = (
     "Search with letters, digits, spaces and . _ - / + : #, up to 64 characters."
@@ -177,9 +175,8 @@ def either(items: Iterable[str]) -> str:
 
 
 def bundle(root: str, columns: list[Column], where: list[str]) -> str:
-    """An XML search. XNAT names a saved search after its owner and the millisecond it was
-    made, so two made at once would share a table; the bundle's ID, new every time, goes into
-    the name too. Kept short: Postgres cuts table names at 63 characters."""
+    """An XML search, with a bundle ID of its own each time, so searches made at once stay
+    apart. Kept short: Postgres cuts table names at 63 characters."""
     fields = "".join(
         "<xdat:search_field>"
         f"<xdat:element_name>{escape(c.element)}</xdat:element_name>"
