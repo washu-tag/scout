@@ -307,6 +307,8 @@ class FakeXnat:
             }[path]
         if op == "=":
             return value in got
+        if op == "!=":
+            return value not in got
         if op == "LIKE":
             return any(like(value, g) for g in got)
         if op == "IS NULL":

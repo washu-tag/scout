@@ -291,10 +291,29 @@ def find_filters(viewer: Viewer, body: dict) -> Filters:
     )
 
 
-async def _find_rows(viewer: Viewer, rows) -> list[dict]:
+async def _find_rows(viewer: Viewer, saved: search.Saved, rows) -> list[dict]:
     sessions = _rows_of(rows, None)
-    await search.relabel(viewer, sessions, viewer.readable)
+    if not search.apply_shared(saved, sessions, viewer.readable):
+        await search.relabel(viewer, sessions, viewer.readable)
     return search.fold(sessions, viewer)
+
+
+def _learn_shared(viewer: Viewer, saved: search.Saved) -> None:
+    """Starts learning a Find's sessions seen only through a share, unless it is learned,
+    under way, or its project facet shows only projects the user can open."""
+    if saved.shared is not None or saved.filters is None:
+        return
+    if saved.learning is not None and not saved.learning.done():
+        return
+    if saved.facets is not None:
+        homes = {f["value"] for f in saved.facets.get("project", [])}
+        if homes <= set(viewer.readable):
+            saved.shared = {}
+            return
+    saved.learning = asyncio.create_task(
+        search.learn_shared(viewer, saved, saved.filters.where)
+    )
+    saved.learning.add_done_callback(lambda t: t.cancelled() or t.exception())
 
 
 def _fold_projects(viewer: Viewer, found: dict) -> dict:
@@ -330,17 +349,18 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
 
     key = (viewer.username, "find", filters)
     saved = await search.opened(searches, key, viewer.username, build)
-    saved.size = size
+    saved.size, saved.filters = size, filters
     rows, found = await asyncio.gather(
         search.page(viewer, saved, sort, desc, 1, size),
         search.facets(viewer, saved, FIND_FACETS),
     )
+    _learn_shared(viewer, saved)
     return {
         "token": searches.token(viewer.username, key),
         "total": saved.total,
         "page": 1,
         "size": size,
-        "rows": await _find_rows(viewer, rows),
+        "rows": await _find_rows(viewer, saved, rows),
         "facets": _fold_projects(viewer, found),
     }
 
@@ -367,11 +387,12 @@ async def find_page(
         sort, desc = ordering(sort, order)
     number, size = paging(number, saved.size)
     rows = await search.page(viewer, saved, sort, desc, number, size)
+    _learn_shared(viewer, saved)
     return {
         "total": saved.total,
         "page": number,
         "size": size,
-        "rows": await _find_rows(viewer, rows),
+        "rows": await _find_rows(viewer, saved, rows),
     }
 
 

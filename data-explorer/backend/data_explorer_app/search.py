@@ -81,6 +81,8 @@ MAX_SIZE = 100
 BLOCK = 2000
 # Above this many projects, the relabelling of shared sessions splits into several searches.
 LABEL_PROJECTS = 100
+# The most sessions seen only through a share whose labels a Find learns ahead of its pages.
+SHARED_MAX = 5000
 SORTS = ("date", "label", "subject", "modality", "inserted", "project")
 
 
@@ -274,11 +276,10 @@ class Filters:
             out.append(criterion(f"{xsi}/date", "<=", self.end))
         if self.words:
             paths = [f"{xsi}/label", f"{SUBJECT}/label", f"{xsi}/dcmAccessionNumber"]
+            # Not a subject's label in a project it is shared into: at 1M sessions that
+            # join costs half a second on every keyword search.
             if shared_labels:
-                paths += [
-                    f"{xsi}/sharing/share/label",
-                    f"{SUBJECT}/sharing/share/label",
-                ]
+                paths.append(f"{xsi}/sharing/share/label")
             out.append(contains(paths, self.words))
         if self.accession == "present":
             out.append(criterion(f"{xsi}/dcmAccessionNumber", "IS NOT NULL"))
@@ -372,6 +373,11 @@ class Saved:
     sort: tuple[str, bool] = ("date", True)
     size: int = 50
     generation: int = 0
+    # For Find: the sessions it holds that the user sees only through a share, by ID, with
+    # their project, label and subject label there; None until learned.
+    shared: dict[str, tuple[str, str, str]] | None = None
+    learning: asyncio.Task | None = None
+    filters: "Filters | None" = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     @property
@@ -478,7 +484,7 @@ async def opened(
 async def rebuild(saved: Saved) -> None:
     saved.parts = await saved.build()
     saved.built_at = time.monotonic()
-    saved.facets, saved.marks = None, {}
+    saved.facets, saved.marks, saved.shared = None, {}, None
     saved.generation += 1
 
 
@@ -757,44 +763,40 @@ def _chunks(values: list[str], n: int) -> list[list[str]]:
     return [values[i : i + n] for i in range(0, len(values), n)]
 
 
-async def shared_into(
-    viewer: Viewer, root: str, ids: list[str], prefer: list[str]
-) -> dict[str, tuple[str, str]]:
-    """For each ID, the first project in `prefer` holding it, owned or shared in, and its
-    label there: one share-aware label column per project. XNAT's share columns can't say
-    this, since for most users they return one share per row, not the one asked for."""
-    if root not in IDENTIFIER or not ids or not prefer:
+async def labels_in(
+    viewer: Viewer, root: str, ids: list[str], projects: list[str]
+) -> dict[str, dict[str, str]]:
+    """Each ID's label in each of `projects` that holds it, owned or shared in: one
+    share-aware label column per project. XNAT's share columns can't say this, since for most
+    users they return one share per row, not the one asked for."""
+    if root not in IDENTIFIER or not ids or not projects:
         return {}
 
-    async def labels(ids: list[str], projects: list[str]) -> list[dict]:
+    async def labels(chunk: list[str], some: list[str]) -> list[dict]:
         columns = [Column(root, f"{root}/ID", "id")] + [
             Column(root, f"{IDENTIFIER[root]}={p}", f"in_{n}", p)
-            for n, p in enumerate(projects)
+            for n, p in enumerate(some)
         ]
-        rows = await _search_rows(viewer, root, columns, [any_id(root, ids)])
+        rows = await _search_rows(viewer, root, columns, [any_id(root, chunk)])
         return [
-            {"id": r.get("id"), **{p: r.get(f"in_{n}") for n, p in enumerate(projects)}}
+            {"id": r.get("id"), **{p: r.get(f"in_{n}") for n, p in enumerate(some)}}
             for r in rows
         ]
 
     found = await asyncio.gather(
         *(
-            labels(chunk, projects)
+            labels(chunk, some)
             for chunk in _chunks(ids, MAX_LOOKUP)
-            for projects in _chunks(prefer, LABEL_PROJECTS)
+            for some in _chunks(projects, LABEL_PROJECTS)
         )
     )
     inside: dict[str, dict[str, str]] = {}
     for rows in found:
         for r in rows:
-            for p in prefer:
+            for p in projects:
                 if r.get(p):
                     inside.setdefault(str(r["id"]), {})[p] = str(r[p])
-    return {
-        i: (p, labels[p])
-        for i, labels in inside.items()
-        for p in [next(p for p in prefer if p in labels)]
-    }
+    return inside
 
 
 def _preferred(prefer: Iterable[str]) -> list[str]:
@@ -803,7 +805,8 @@ def _preferred(prefer: Iterable[str]) -> list[str]:
 
 async def relabel(viewer: Viewer, sessions: list[dict], prefer: Iterable[str]) -> None:
     """Gives a session whose own project isn't in `prefer` the ID and labels of the first
-    project in `prefer` it is shared into, its subject's label there too."""
+    project in `prefer` it is shared into, its subject's label there too. The sessions' and
+    their subjects' labels are asked for together."""
     prefer = _preferred(prefer)
     wanted = set(prefer)
     pending = [s for s in sessions if s["project"] not in wanted and s["id"]]
@@ -812,32 +815,96 @@ async def relabel(viewer: Viewer, sessions: list[dict], prefer: Iterable[str]) -
     by_type: dict[str, list[dict]] = {}
     for s in pending:
         by_type.setdefault(s["xsiType"], []).append(s)
-    found = await asyncio.gather(
+    subjects = list(dict.fromkeys(s["subjectId"] for s in pending if s["subjectId"]))
+    *found, subject_labels = await asyncio.gather(
         *(
-            shared_into(viewer, xsi, [s["id"] for s in group], prefer)
+            labels_in(viewer, xsi, [s["id"] for s in group], prefer)
             for xsi, group in by_type.items()
-        )
+        ),
+        labels_in(viewer, SUBJECT, subjects, prefer),
     )
-    chosen: dict[str, list[dict]] = {}
     for group, places in zip(by_type.values(), found, strict=True):
         for s in group:
-            if s["id"] in places:
-                s["project"], s["label"] = places[s["id"]]
-                chosen.setdefault(s["project"], []).append(s)
+            here = places.get(s["id"], {})
+            project = next((p for p in prefer if p in here), None)
+            if project:
+                s["project"], s["label"] = project, here[project]
+                subject = subject_labels.get(s["subjectId"], {})
+                s["subjectLabel"] = subject.get(project) or s["subjectLabel"]
 
-    async def subject_labels(project: str, group: list[dict]) -> dict[str, str]:
-        ids = list(dict.fromkeys(s["subjectId"] for s in group if s["subjectId"]))
-        places = await shared_into(viewer, SUBJECT, ids, [project])
-        return {i: label for i, (_, label) in places.items()}
 
-    projects = list(chosen)
-    for project, labels in zip(
-        projects,
-        await asyncio.gather(*(subject_labels(p, chosen[p]) for p in projects)),
-        strict=True,
-    ):
-        for s in chosen[project]:
-            s["subjectLabel"] = labels.get(s["subjectId"]) or s["subjectLabel"]
+async def learn_shared(
+    viewer: Viewer, saved: Saved, where: Callable[[str], list[str]]
+) -> None:
+    """Learns, once per build, which sessions in a cross-project view the user sees only
+    through a share, and their labels in a project they can open, so its pages and sorts need
+    no lookups for them. Gives up past SHARED_MAX such sessions; pages then look them up.
+    """
+    generation, readable = saved.generation, _preferred(viewer.readable)
+    pending = [p for p in saved.parts if p.total]
+
+    async def one(part: Part) -> list[dict] | None:
+        xsi = part.root
+        not_theirs = [criterion(f"{xsi}/project", "!=", p) for p in readable]
+        found = await xnat.search(
+            viewer.settings,
+            viewer.token,
+            bundle(
+                xsi,
+                [
+                    Column(xsi, f"{xsi}/ID", "id"),
+                    Column(xsi, f"{xsi}/subject_ID", "subject"),
+                ],
+                where(xsi) + not_theirs,
+            ),
+            {"cache": "true", "limit": str(SHARED_MAX + 1)},
+        )
+        keys = {
+            str(c.get("header")): str(c.get("key"))
+            for c in found.get("Columns") or []
+            if isinstance(c, dict)
+        }
+        rows = [r for r in found.get("Result") or [] if isinstance(r, dict)]
+        if len(rows) > SHARED_MAX or "id" not in keys:
+            return None
+        return [
+            {
+                "id": str(r.get(keys["id"]) or ""),
+                "subjectId": str(r.get(keys.get("subject", "")) or ""),
+                "xsiType": xsi,
+                "project": "",
+                "label": "",
+                "subjectLabel": "",
+            }
+            for r in rows
+        ]
+
+    found = await asyncio.gather(*map(one, pending))
+    if any(rows is None for rows in found):
+        return
+    sessions = [s for rows in found for s in rows if s["id"]]
+    if len(sessions) > SHARED_MAX:
+        return
+    for chunk in _chunks(sessions, MAX_LOOKUP):
+        await relabel(viewer, chunk, readable)
+    if saved.generation == generation:
+        saved.shared = {
+            s["id"]: (s["project"], s["label"], s["subjectLabel"])
+            for s in sessions
+            if s["project"]
+        }
+
+
+def apply_shared(saved: Saved, sessions: list[dict], readable: Iterable[str]) -> bool:
+    """Labels the sessions seen only through a share from what learn_shared found; False
+    when that isn't known yet."""
+    if saved.shared is None:
+        return False
+    mine = set(readable)
+    for s in sessions:
+        if s["project"] not in mine and s["id"] in saved.shared:
+            s["project"], s["label"], s["subjectLabel"] = saved.shared[s["id"]]
+    return True
 
 
 async def relabel_subjects(
@@ -846,10 +913,12 @@ async def relabel_subjects(
     """The same for subjects ({id, label, project})."""
     prefer = _preferred(prefer)
     pending = [s for s in subjects if s["project"] not in set(prefer) and s["id"]]
-    places = await shared_into(viewer, SUBJECT, [s["id"] for s in pending], prefer)
+    places = await labels_in(viewer, SUBJECT, [s["id"] for s in pending], prefer)
     for s in pending:
-        if s["id"] in places:
-            s["project"], s["label"] = places[s["id"]]
+        here = places.get(s["id"], {})
+        project = next((p for p in prefer if p in here), None)
+        if project:
+            s["project"], s["label"] = project, here[project]
 
 
 async def lookup(viewer: Viewer, ids: list[str]) -> list[dict]:

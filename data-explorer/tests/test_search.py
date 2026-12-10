@@ -410,6 +410,37 @@ def test_a_session_seen_only_through_a_share_is_under_that_project_with_its_labe
     assert (home["project"], home["label"]) == ("P3", "P3_E90")
 
 
+def test_find_learns_its_shared_sessions_once_so_pages_need_no_lookups(fake):
+    async def scenario():
+        v, s = viewer(), search.Searches()
+        first = await views.find(v, s, {"from": "2019-01-01", "size": 1})
+        saved = s.by_token("alice", first["token"])
+        await saved.learning
+        assert saved.shared == {"E90": ("P1", "P1_E90", "P1_S90")}
+        posts = len(fake.posts)
+        later = [
+            (await views.find_page(v, s, first["token"], n, None, None))["rows"][0]
+            for n in range(1, first["total"] + 1)
+        ]
+        assert len(fake.posts) == posts
+        return later
+
+    rows = run(scenario())
+    assert ("E90", "P1", "P1_E90") in [
+        (r["id"], r["project"], r["label"]) for r in rows
+    ]
+
+
+def test_find_learns_nothing_when_every_session_is_in_the_users_projects(fake):
+    async def scenario():
+        v, s = viewer(), search.Searches()
+        first = await views.find(v, s, {"modalities": ["CT"]})
+        return s.by_token("alice", first["token"])
+
+    saved = run(scenario())
+    assert saved.shared == {} and saved.learning is None
+
+
 def test_a_projects_view_names_shared_sessions_by_their_labels_there(fake):
     out = run(
         views.project_sessions(
