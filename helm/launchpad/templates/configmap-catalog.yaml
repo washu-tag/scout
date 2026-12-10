@@ -26,6 +26,7 @@ data:
         icon: cube
         weight: 10
         layout: cards
+        maxColumns: 4
         footerLink:
           text: New to Scout? Check out our documentation
           url: {{ .Values.docsUrl | default "https://washu-scout.readthedocs.io/en/latest" | quote }}
