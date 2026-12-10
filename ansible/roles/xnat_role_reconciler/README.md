@@ -36,6 +36,10 @@ The deploy removes whitespace around both values, such as the newline that
 | `xnat_role_reconciler_mappings` | `/scout-admin` → `Administrator` | List of `{keycloak_group, xnat_role, dry_run?, retire?}`. Setting it replaces the whole list. Each XNAT site role appears in one entry only; each group is a top-level path. The chart rejects an invalid list at deploy time. The reconciler skips a mapping whose `xnat_role` XNAT does not define (`GET /data/services/features?type=admin`, read at start-up and at each daily refresh), except an entry with `retire: true` (A5). |
 | `xnat_role_reconciler_dry_run` | `false` | Plan and log every change, apply none. Must be `true` or `false` (`yes` and `no` also work); the deploy stops on any other value. A mapping applies changes only when this and its own `dry_run` are both false. Set it true before adding the reconciler to an XNAT with XNAT site roles granted by hand, review the planned removals (A8), then set it false. |
 
+A mapped group other than `/scout-admin` and `/scout-user` must exist in Keycloak.
+Declare it in `keycloak_site_groups` (the `keycloak` role) and admins manage its members
+from the launchpad user console (ADR 0048).
+
 A changed list or dry-run setting changes the pod template, so `make install-xnat`
 restarts the pod with it. Retiring a mapping: set `retire: true`, preview it with
 `dry_run: true`, then apply and delete the entry afterwards. Deleting an entry without

@@ -41,6 +41,8 @@ termsLocalizations:
 trinoAttributeFilters:
   {{ trino_attribute_filters | to_nice_yaml(indent=2) | indent(2) }}
 
+siteGroups: {{ keycloak_site_groups | to_json }}
+
 smtp:
   host: '{{ keycloak_smtp_host }}'
   port: '{{ keycloak_smtp_port }}'
