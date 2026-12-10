@@ -1186,7 +1186,7 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
   const sessions = job.data
     ? job.data.sessions.map((sid) => known.map.get(sid)).filter((s): s is Session => !!s)
     : [];
-  const looked = !!job.data && !known.loading;
+  const looked = !!job.data && !known.loading && !known.error;
   useEffect(() => {
     if (!job.data || !looked || plan || framed || finished || !mine) return;
     report({ status: 'listing', filesDone: 0, filesTotal: sessions.length }, true);
@@ -1265,7 +1265,7 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
           <Finished ctx={ctx} job={job.data} name={name} />
         </div>
       )}
-      {job.data && !finished && !plan && !error && (
+      {job.data && !finished && !plan && !error && !known.error && (
         <div className="panel dm-step">
           <span className="spin" aria-hidden="true" />
           <div>
@@ -1273,13 +1273,14 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
             <p className="muted num">
               {fmt.num(listed)}
               {' of '}
-              {fmt.num(sessions.length)}
+              {fmt.num(known.loading ? job.data.sessions.length : sessions.length)}
               {' sessions'}
             </p>
           </div>
         </div>
       )}
       {!!error && <Failed error={error} />}
+      {known.error && <Failed error={known.error} />}
       {!finished && missing > 0 && (
         <div className="note t-amber">
           <Icon name="alert" />

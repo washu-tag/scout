@@ -822,9 +822,7 @@ describe('the live site', () => {
     });
     history.pushState(null, '', '/find?f=' + encodeURIComponent('{"modalities":["MR"]}'));
     render(<App api={liveApi()} me={me} />);
-    fireEvent.click(
-      await screen.findByRole('checkbox', { name: 'Select the sessions on this page' }),
-    );
+    fireEvent.click(await pageBox());
     await act(async () =>
       fireEvent.click(screen.getByRole('button', { name: 'Select all 120 matching' })),
     );

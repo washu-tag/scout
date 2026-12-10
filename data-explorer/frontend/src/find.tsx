@@ -25,7 +25,8 @@ import { AddToWorklist } from './worklists';
  becomes ordinary filters, which stay the source of truth: each can be seen, changed or removed. */
 
 type Chip = [label: string, patch: Partial<Filter>];
-type ListKey = 'projects' | 'modalities';
+type ListKey = 'projects' | 'modalities' | 'roles';
+const ROLES = ['owner', 'member', 'collaborator'] as const;
 
 interface Reading {
   ask: string;
@@ -640,6 +641,14 @@ export function Find({ ctx }: { ctx: Ctx }) {
               onPick={(id) => update({ projects: [id] })}
               placeholder="Another project…"
             />
+            <h3>Your role</h3>
+            <div className="chips">
+              {ROLES.map((r) => (
+                <button key={r} className="chip" onClick={() => update({ roles: [r] })}>
+                  {ROLE[r].label}
+                </button>
+              ))}
+            </div>
           </section>
           <section className="panel start" aria-label="Scan type">
             <h3>Scan type contains</h3>
@@ -823,6 +832,21 @@ export function Find({ ctx }: { ctx: Ctx }) {
               </button>
             )}
             <ProjectPicker ctx={ctx} chosen={f.projects} onPick={toggle('projects')} />
+          </section>
+          <section className="facet">
+            <h3 className="facet-h">Your role</h3>
+            <div className="chips add-chips">
+              {ROLES.map((r) => (
+                <button
+                  key={r}
+                  className={`chip sm${f.roles.includes(r) ? ' on' : ''}`}
+                  aria-pressed={f.roles.includes(r)}
+                  onClick={() => toggle('roles')(r)}
+                >
+                  {ROLE[r].label}
+                </button>
+              ))}
+            </div>
           </section>
           <section className="facet">
             <h3 className="facet-h">Scan type contains</h3>

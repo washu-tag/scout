@@ -1270,6 +1270,7 @@ function Overview({
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const k = KINDS[w.kind] || KINDS.review;
   const runMap = runs.runs;
+  const goneIds = new Set(known.missing);
   const notRun =
     w.kind === 'process' && runMap
       ? w.items.filter((i) => known.map.has(i.id) && !runMap.get(i.id))
@@ -1731,7 +1732,7 @@ function Overview({
           <tbody>
             {rows.map(([it, i]) => {
               const s = known.map.get(it.id);
-              const gone = !known.loading && !s;
+              const gone = goneIds.has(it.id);
               const run = runMap?.get(it.id);
               const [l, t] = status(w, it, run);
               const flagged = it.qc

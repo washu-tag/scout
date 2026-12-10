@@ -1920,7 +1920,7 @@ export function DownloadModal({
           {'Looking up '}
           {fmt.plural(ids.length, 'session')}…
         </p>
-      ) : !sessions.length ? (
+      ) : !sessions.length && !resolved.error ? (
         <div className="note t-slate">
           <Icon name="lock" />
           None of these sessions is visible to you any longer.
