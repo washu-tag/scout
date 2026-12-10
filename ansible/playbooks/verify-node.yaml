@@ -15,10 +15,11 @@
           connectivity: '{{ verify_node_connectivity | default({}) }}'
           resources: '{{ verify_node_resources | default({}) }}'
 
-    # Squid opens a port only when its allowlist has domains.
+    # Squid opens a port only when its allowlist has domains, and serves only cluster nodes.
     - name: Add Squid proxy connectivity checks for air-gapped deployments
       when:
         - squid_proxy_url | length > 0
+        - inventory_hostname in groups['k3s_cluster'] | default([])
         - item.used | bool
       vars:
         _squid_check:
@@ -39,7 +40,7 @@
           used: true
         - description: Squid ACME port on staging
           url: '{{ squid_acme_proxy_url }}'
-          used: "{{ tls_mode | default('file') == 'cert_manager' }}"
+          used: "{{ hostvars[groups['server'][0]].tls_mode | default('file') == 'cert_manager' }}"
         - description: Squid LLM port on staging
           url: '{{ squid_llm_proxy_url }}'
           used: "{{ squid_proxy_url | length > 0 and hostvars[groups['staging'][0]].squid_llm_domains | default([]) | length > 0 }}"
