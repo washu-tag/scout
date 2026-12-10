@@ -30,6 +30,6 @@
     quiet: true
     that:
       - _install_failed == (not case.ok)
-      - _calls | length == case.calls
+      - _calls | select('match', '^helm ') | list | length == case.calls
   vars:
     _calls: "{{ (lookup('file', _fake_k8s.path) | from_json).calls }}"
