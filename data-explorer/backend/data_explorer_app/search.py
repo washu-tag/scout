@@ -411,11 +411,14 @@ class Saved:
 
 class Searches:
     """Saved searches per (user, view, filters), most recently used kept, up to `size`. One
-    older than `age` is built again, so new sessions show up; one unused for `idle` is dropped,
-    since XNAT has dropped it by then."""
+    older than `opening` is built again when its view is opened, and one older than `age` on
+    any read, so new sessions show up; one unused for `idle` is dropped, since XNAT has dropped
+    it by then."""
 
-    def __init__(self, size: int = 500, age: float = 600, idle: float = 3000):
-        self.size, self.age, self.idle = size, age, idle
+    def __init__(
+        self, size: int = 500, age: float = 600, idle: float = 3000, opening: float = 60
+    ):
+        self.size, self.age, self.idle, self.opening = size, age, idle, opening
         self._saved: OrderedDict[tuple, Saved] = OrderedDict()
         self._tokens: dict[tuple[str, str], tuple] = {}
 
@@ -493,13 +496,17 @@ async def opened(
     key: tuple,
     username: str,
     build: Callable[[], Awaitable[list[Part]]],
+    first: bool = False,
 ) -> Saved:
-    """The saved searches for a view, built now if there are none or they are too old."""
+    """The saved searches for a view, built now if there are none or they are too old: older
+    than `searches.opening` when the view is being opened (`first`), else `searches.age`.
+    """
     saved = searches.get(key)
     if saved is None:
         saved = searches.put(key, Saved(username, build))
+    age = searches.opening if first else searches.age
     async with saved.lock:
-        if not saved.parts or time.monotonic() - saved.built_at > searches.age:
+        if not saved.parts or time.monotonic() - saved.built_at > age:
             await rebuild(saved)
     saved.used_at = time.monotonic()
     return saved

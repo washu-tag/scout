@@ -64,6 +64,7 @@ async def _project_searches(
     modality: list[str] | None,
     start: str | None,
     end: str | None,
+    first: bool,
 ) -> search.Saved:
     """A project's (or Inactive projects') session searches for these filters; a real
     project's carry its labels, so a session shared in shows its labels there."""
@@ -93,6 +94,7 @@ async def _project_searches(
         (viewer.username, "sessions", project, filters),
         viewer.username,
         build,
+        first,
     )
 
 
@@ -111,7 +113,9 @@ async def project_sessions(
 ) -> dict:
     sort, desc = ordering(sort, order, search.SORTS[:-1])
     number, size = paging(number, size)
-    saved = await _project_searches(viewer, searches, project, q, modality, start, end)
+    saved = await _project_searches(
+        viewer, searches, project, q, modality, start, end, number == 1
+    )
     rows, found = await asyncio.gather(
         search.page(viewer, saved, sort, desc, number, size),
         search.facets(viewer, saved, SESSION_FACETS),
@@ -145,7 +149,9 @@ async def project_session_ids(
     sort, desc = ordering(sort, order, search.SORTS[:-1])
     if not 1 <= limit <= search.MAX_LOOKUP:
         raise bad(f"Ask for 1 to {search.MAX_LOOKUP} sessions.")
-    saved = await _project_searches(viewer, searches, project, q, modality, start, end)
+    saved = await _project_searches(
+        viewer, searches, project, q, modality, start, end, True
+    )
     rows = await search.page(viewer, saved, sort, desc, 1, limit)
     return {"ids": [search.row_key(r, part) for part, r in rows]}
 
@@ -175,7 +181,11 @@ async def project_subjects(
         return [await build_part(viewer, SUBJECT, subject_columns(labelled), where)]
 
     saved = await search.opened(
-        searches, (viewer.username, "subjects", project, text), viewer.username, build
+        searches,
+        (viewer.username, "subjects", project, text),
+        viewer.username,
+        build,
+        number == 1,
     )
     rows = await search.page(viewer, saved, sort, desc, number, size)
 
@@ -381,7 +391,7 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
         )
 
     key = (viewer.username, "find", filters)
-    saved = await search.opened(searches, key, viewer.username, build)
+    saved = await search.opened(searches, key, viewer.username, build, True)
     saved.size, saved.filters = size, filters
     rows, found = await asyncio.gather(
         search.page(viewer, saved, sort, desc, 1, size),

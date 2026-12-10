@@ -4,6 +4,7 @@ and the endpoints that serve them, against a fake XNAT."""
 
 import asyncio
 import xml.etree.ElementTree as ET
+from types import SimpleNamespace
 
 import pytest
 from data_explorer_app import projects, search, views
@@ -328,6 +329,42 @@ def test_a_search_xnat_dropped_is_built_again(fake):
     )
     assert len(fake.posts) == posts + 2
     assert [r["id"] for r in first["rows"] + again["rows"]] == p1_rows(fake)[:6]
+
+
+def test_opening_a_view_a_minute_on_shows_new_sessions_and_paging_reuses_it(
+    fake, monkeypatch
+):
+    clock = [1000.0]
+    monkeypatch.setattr(search, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    s = search.Searches()
+
+    def page(n):
+        return run(
+            views.project_sessions(
+                viewer(), s, "P1", None, None, None, None, None, None, n, 5
+            )
+        )
+
+    before = page(1)["total"]
+    fake.sessions["E50"] = Session(
+        id="E50",
+        xsi=MR,
+        project="P1",
+        label="L50",
+        subject="S0",
+        subject_label="SUBJ0",
+        date="2026-12-01",
+        modality="MR",
+    )
+    clock[0] += 30
+    assert page(1)["total"] == before
+    clock[0] += 31
+    posts = len(fake.posts)
+    assert page(2)["total"] == before
+    assert len(fake.posts) == posts
+    first = page(1)
+    assert first["total"] == before + 1
+    assert "E50" in [r["id"] for r in first["rows"]]
 
 
 def test_find_needs_a_filter_and_its_token_expires(fake):
