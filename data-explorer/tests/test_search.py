@@ -834,6 +834,32 @@ def test_refreshing_one_users_counts_does_not_refresh_other_projects(fake, monke
     run(scenario())
 
 
+def test_concurrent_cold_counts_fetch_each_callers_missing_projects(fake, monkeypatch):
+    async def scenario():
+        counts = projects.Counts()
+        started, release = asyncio.Event(), asyncio.Event()
+        fetch = projects.xnat.search
+
+        async def delayed(settings, token, *args, **kwargs):
+            if token == "bob":
+                started.set()
+                await release.wait()
+            return await fetch(settings, token, *args, **kwargs)
+
+        monkeypatch.setattr(projects.xnat, "search", delayed)
+        bob = asyncio.create_task(counts.get(Settings(), "bob", "bob", ["P2"]))
+        await started.wait()
+        alice = asyncio.create_task(counts.get(Settings(), "alice", "alice", ["P1"]))
+        await asyncio.sleep(0)
+        release.set()
+        bob_counts, alice_counts = await asyncio.gather(bob, alice)
+        assert bob_counts[0]["P2"]["total"] == 1
+        assert alice_counts[0]["P1"]["total"] == 12
+        assert len(fake.posts) == 2
+
+    run(scenario())
+
+
 # Hostile input.
 
 

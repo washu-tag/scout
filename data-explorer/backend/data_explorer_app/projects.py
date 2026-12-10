@@ -157,23 +157,25 @@ class Counts:
     async def get(
         self, settings: Settings, username: str, token: str, wanted: list[str]
     ) -> tuple[dict[str, dict[str, int]], datetime | None]:
-        now = time.monotonic()
-        missing = any(p not in self.counts for p in wanted)
-        asked_lately = now - self._by.get(username, -float("inf")) < self.fresh
-        stale = any(
-            p in self.counts and now - self._at[p] >= self.fresh for p in wanted
-        )
-        if (stale or (missing and not asked_lately)) and (
-            self._task is None or self._task.done()
-        ):
-            self._by[username] = now
-            self._task = asyncio.create_task(self._build(settings, token))
-            self._task.add_done_callback(lambda t: t.cancelled() or t.exception())
-        if (
-            self._task
-            and not self._task.done()
-            and not any(p in self.counts for p in wanted)
-        ):
+        while True:
+            now = time.monotonic()
+            missing = any(p not in self.counts for p in wanted)
+            asked_lately = now - self._by.get(username, -float("inf")) < self.fresh
+            stale = any(
+                p in self.counts and now - self._at[p] >= self.fresh for p in wanted
+            )
+            if (stale or (missing and not asked_lately)) and (
+                self._task is None or self._task.done()
+            ):
+                self._by[username] = now
+                self._task = asyncio.create_task(self._build(settings, token))
+                self._task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            if (
+                self._task is None
+                or self._task.done()
+                or any(p in self.counts for p in wanted)
+            ):
+                break
             await asyncio.shield(self._task)
         return {p: self.counts[p] for p in wanted if p in self.counts}, self.built
 
