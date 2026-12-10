@@ -334,7 +334,7 @@ When `air_gapped: true` and an external IdP is configured, the Keycloak Ansible 
 
 **Model gateways and extra domains:**
 
-List the model gateways that notebooks and Open WebUI call, such as a coding-agent gateway or an external OpenAI-compatible API, in `squid_llm_domains` in your staging inventory vars. `squid_extra_allowed_domains` adds domains to Keycloak's port only:
+List the model gateways that notebooks and Open WebUI call, such as a coding-agent gateway or an external OpenAI-compatible API, in `squid_llm_domains` in your staging inventory vars, along with the token endpoint of any gateway that needs one, such as `login.microsoftonline.com` for a gateway that takes Microsoft Entra ID tokens. `squid_extra_allowed_domains` adds domains to Keycloak's port only:
 
 ```yaml
 staging:
@@ -372,7 +372,7 @@ Every pod reaches Squid from its node's address, so Squid can't tell pods apart.
 |------|-------------------|
 | Keycloak server, when an external IdP is set | Squid's IdP port (3128) |
 | cert-manager controller | Squid's ACME port (3129) |
-| Open WebUI | Squid's LLM port (3131) |
+| Open WebUI, and its bootstrap Job and token-refresh CronJob | Squid's LLM port (3131) |
 | Notebooks | Squid's LLM port; Nexus (443), when `package_proxy_mode: nexus` |
 | XNAT, when plugins download from Nexus | Nexus (443) |
 | Grafana | Harbor (443), for its plugins |
