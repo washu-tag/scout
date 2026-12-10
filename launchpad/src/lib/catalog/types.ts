@@ -10,6 +10,8 @@ export interface ChipLink {
   url?: string;
 }
 
+export type ChipStage = 'early-access' | 'beta';
+
 export interface ChipBadge {
   text: string;
   tone: ToneName;
@@ -36,6 +38,7 @@ export interface Chip {
   iconData?: string;
   tone: ToneName;
   badge?: ChipBadge;
+  stage?: ChipStage;
   link: ChipLink;
   newTab: boolean;
   sandbox: boolean;
@@ -101,6 +104,7 @@ export interface RenderChip {
   tone: ToneName;
   kind: ChipKind;
   badge?: ChipBadge;
+  stage?: ChipStage;
   href: string;
   newTab: boolean;
   sandbox: boolean;

@@ -70,6 +70,7 @@ which needs `apiVersion: launchpad.scout.xnat.org/v1alpha2`.
 | `iconData`       | no       | —         | `data:image/(png\|jpeg\|svg+xml);base64,…`, max 16 KiB. Wins over `icon`.                                                                        |
 | `tone`           | no       | `indigo`  | One of `indigo emerald amber violet rose cyan red orange slate`.                                                                                 |
 | `badge`          | no       | —         | `{text, tone}`: a short status beside the title, such as "Draft". `text` max 24 characters; `tone` as above, default `slate`.                   |
+| `stage`          | no       | —         | `early-access` or `beta`: how far along the app is, shown as a pill on the chip's top edge (after the title in rows). Not a status; that's `badge`. |
 | `newTab`         | no       | `true`    | Open a `url` destination in a new tab. Other destinations open inside the launchpad — see [links](#links).                                       |
 | `sandbox`        | no       | `false`   | Open the framed app in a sandbox that can't open popups or navigate the launchpad window. For apps that render untrusted content, such as chat. |
 | `crossOriginClipboard` | no | `false` | Let the framed app use the clipboard and fullscreen on any Scout subdomain its frame moves to, not only its own. For apps that redirect to per-user subdomains, such as JupyterHub. |
@@ -78,6 +79,11 @@ which needs `apiVersion: launchpad.scout.xnat.org/v1alpha2`.
 | `audience`       | no       | `user`    | `user` (any authenticated user) or `admin`. This is display filtering only — your service must still enforce its own access.                     |
 | `enabled`        | no       | `true`    | Set `false` to hide a shipped chip without deleting the ConfigMap (useful when your chart gates the chip on a value).                            |
 | `users`          | no       | —         | `v1alpha2` documents only. Usernames that see the chip; nobody else does. See [chips for named users](#chips-for-named-users).                  |
+
+A `stage` sits on the top edge of a card or tile, and after the title in a row; a `badge`
+stays beside the title:
+
+![An "Early access" stage on a card, a row and a tile, beside two status badges](../images/launchpad/stage.png)
 
 Invalid values in the optional presentation fields fall back to their defaults (the
 chip still renders, and the problem is reported — see

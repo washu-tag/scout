@@ -16,6 +16,7 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -57,7 +58,8 @@ import org.keycloak.userprofile.UserProfileProvider;
  * flows through with no change here.
  *
  * <p>Beyond approval the console edits a user's attributes, promotes/demotes
- * {@code scout-admin}, and offboards (removes all Scout group membership) — each
+ * {@code scout-admin}, adds and removes members of the site's managed groups
+ * ({@link #isManagedGroup}), and offboards (removes all Scout group membership) — each
  * guarded server-side ({@link #demote}/{@link #offboard} reject removing the last
  * admin, {@link #offboard} blocks self-offboard) regardless of the UI. Every
  * mutation fires a {@code GROUP_MEMBERSHIP}/{@code USER} admin event (see
@@ -75,6 +77,12 @@ public class ScoutUsersResource {
     static final String SCOUT_USER_GROUP = "scout-user";
     static final String SCOUT_ADMIN_GROUP = "scout-admin";
     static final String AUTHZ_ANNOTATION = "scoutAuthz";
+    // Group attributes the realm writes on a group the console may manage.
+    static final String MANAGED_BY_ATTR = "scoutManagedBy";
+    static final String DISPLAY_NAME_ATTR = "scoutDisplayName";
+    static final String DESCRIPTION_ATTR = "scoutDescription";
+    // Scout's own groups; never managed groups, whatever attributes they carry.
+    static final String RESERVED_GROUP_PREFIX = "scout-";
     // Defense in depth: only accept tokens audienced for this API. The launchpad
     // client adds aud=scout-users-api via an audience mapper (realm template), so a
     // scout-admin's token minted for another resource (e.g. aud=trino) can't reach
@@ -105,13 +113,24 @@ public class ScoutUsersResource {
                               String requestedAt) {
     }
 
-    /** A user row for the admin console; {@code attributes} are filtered to scoutAuthz keys only. */
+    /**
+     * A user row for the admin console; {@code attributes} are filtered to scoutAuthz keys only
+     * and {@code groups} to the managed groups the user is in.
+     */
     public record ScoutUser(String id, String username, String email, String name,
-                            String status, boolean isAdmin, Map<String, List<String>> attributes) {
+                            String status, boolean isAdmin, Map<String, List<String>> attributes,
+                            List<String> groups) {
     }
 
-    /** Approval request body: the user and the data-access attribute values to grant. */
-    public record ApproveRequest(String userId, Map<String, List<String>> attributes) {
+    /** A group whose members the console manages. */
+    public record ManagedGroup(String name, String displayName, String description, String managedBy) {
+    }
+
+    /**
+     * Approval request body: the user, the data-access attribute values to grant, and
+     * (optionally) the managed groups to add them to.
+     */
+    public record ApproveRequest(String userId, Map<String, List<String>> attributes, List<String> groups) {
     }
 
     /** Body for editing an existing user's data-access attributes. */
@@ -119,7 +138,7 @@ public class ScoutUsersResource {
     }
 
     /** What an offboard removed, so the adapter can emit the matching events. */
-    record OffboardResult(String username, boolean wasAdmin) {
+    record OffboardResult(String username, boolean wasAdmin, List<String> managedGroups) {
     }
 
     /** The enabled users holding a client role, at most {@code max}; {@code truncated} says there are more. */
@@ -173,6 +192,9 @@ public class ScoutUsersResource {
             throw new ClientErrorException(e.getMessage(), Response.Status.CONFLICT);
         }
         fireGroupMembershipEvent(auth, req.userId(), username, SCOUT_USER_GROUP, OperationType.CREATE);
+        for (String group : requestedGroups(req)) {
+            fireGroupMembershipEvent(auth, req.userId(), username, group, OperationType.CREATE);
+        }
         return ok("approved", username);
     }
 
@@ -245,7 +267,53 @@ public class ScoutUsersResource {
         if (result.wasAdmin()) {
             fireGroupMembershipEvent(auth, id, result.username(), SCOUT_ADMIN_GROUP, OperationType.DELETE);
         }
+        for (String group : result.managedGroups()) {
+            fireGroupMembershipEvent(auth, id, result.username(), group, OperationType.DELETE);
+        }
         return ok("offboarded", result.username());
+    }
+
+    /** {@return the groups whose members the console manages} scout-admin only. */
+    @GET
+    @Path("groups")
+    @Produces(MediaType.APPLICATION_JSON)
+    public List<ManagedGroup> groups() {
+        requireScoutAdmin();
+        return listManagedGroups();
+    }
+
+    /** Add an approved user to a managed group (scout-admin only). */
+    @POST
+    @Path("users/{id}/groups/{group}")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response addGroupMember(@PathParam("id") String id, @PathParam("group") String group) {
+        AuthResult auth = requireScoutAdmin();
+        String username;
+        try {
+            username = joinManagedGroup(id, group);
+        } catch (NoSuchElementException e) {
+            throw new NotFoundException(e.getMessage());
+        } catch (IllegalStateException e) {
+            throw new ClientErrorException(e.getMessage(), Response.Status.CONFLICT);
+        }
+        fireGroupMembershipEvent(auth, id, username, group, OperationType.CREATE);
+        return ok("added", username);
+    }
+
+    /** Remove a user from a managed group (scout-admin only). */
+    @DELETE
+    @Path("users/{id}/groups/{group}")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response removeGroupMember(@PathParam("id") String id, @PathParam("group") String group) {
+        AuthResult auth = requireScoutAdmin();
+        String username;
+        try {
+            username = leaveManagedGroup(id, group);
+        } catch (NoSuchElementException e) {
+            throw new NotFoundException(e.getMessage());
+        }
+        fireGroupMembershipEvent(auth, id, username, group, OperationType.DELETE);
+        return ok("removed", username);
     }
 
     /**
@@ -464,7 +532,7 @@ public class ScoutUsersResource {
 
     /**
      * Validate the submitted attributes against the dynamic schema, then set them
-     * and join scout-user. Throws {@link IllegalArgumentException} (bad request),
+     * and join scout-user and any requested managed groups. Throws {@link IllegalArgumentException} (bad request),
      * {@link NoSuchElementException} (not found), or {@link IllegalStateException}
      * (already approved — keeps approve idempotent so a re-approve doesn't clobber
      * attributes or re-fire the grant event/email) — translated to HTTP by the
@@ -478,12 +546,27 @@ public class ScoutUsersResource {
             throw new IllegalStateException(user.getUsername() + " is already approved");
         }
         Map<String, List<String>> attributes = validateAttributes(req.attributes());
+        List<String> groupNames = requestedGroups(req);
+        List<GroupModel> groups = new ArrayList<>();
+        for (String name : groupNames) {
+            try {
+                groups.add(requireManagedGroup(realm, name));
+            } catch (NoSuchElementException e) {
+                throw new IllegalArgumentException(e.getMessage());
+            }
+        }
         GroupModel scoutUser = requireGroup(realm, SCOUT_USER_GROUP);
         attributes.forEach(user::setAttribute);
         user.joinGroup(scoutUser);
-        log.infof("scout-users: approved %s (attributes set: %s)",
-                user.getUsername(), attributes.keySet());
+        groups.forEach(user::joinGroup);
+        log.infof("scout-users: approved %s (attributes set: %s, groups: %s)",
+                user.getUsername(), attributes.keySet(), groupNames);
         return user.getUsername();
+    }
+
+    /** The managed groups an approval asks for, each once. */
+    List<String> requestedGroups(ApproveRequest req) {
+        return req == null || req.groups() == null ? List.of() : req.groups().stream().distinct().toList();
     }
 
     /** Enforce the attribute's own constraints (length / options / pattern / cardinality). */
@@ -561,7 +644,8 @@ public class ScoutUsersResource {
 
     /** As {@link #toScoutUser(UserModel)}, with the scoutAuthz key set passed in so a list call resolves it once. */
     ScoutUser toScoutUser(UserModel u, Set<String> authzKeys) {
-        List<String> groups = u.getGroupsStream().map(GroupModel::getName).toList();
+        List<GroupModel> memberOf = u.getGroupsStream().toList();
+        List<String> groups = memberOf.stream().map(GroupModel::getName).toList();
         boolean admin = groups.contains(SCOUT_ADMIN_GROUP);
         boolean active = admin || groups.contains(SCOUT_USER_GROUP);
         boolean termsAccepted = u.getFirstAttribute(TERMS_ACCEPTED_ATTR) != null;
@@ -575,7 +659,10 @@ public class ScoutUsersResource {
                 attrs.put(key, values);
             }
         }
-        return new ScoutUser(u.getId(), u.getUsername(), u.getEmail(), fullName(u), status, admin, attrs);
+        List<String> managed = memberOf.stream().filter(this::isManagedGroup)
+                .map(GroupModel::getName).sorted().toList();
+        return new ScoutUser(u.getId(), u.getUsername(), u.getEmail(), fullName(u), status, admin, attrs,
+                managed);
     }
 
     /** Whether a user matches the table's status filter. "active" includes admins; blank/"all" matches everything. */
@@ -621,8 +708,62 @@ public class ScoutUsersResource {
     }
 
     /**
-     * Offboard a user: remove scout-user and (if present) scout-admin. Blocks
-     * offboarding yourself (IllegalStateException).
+     * A top-level group the realm marks as managed (it carries {@code scoutManagedBy}),
+     * outside Scout's own {@code scout-} names.
+     */
+    boolean isManagedGroup(GroupModel group) {
+        return group.getParentId() == null
+                && !group.getName().startsWith(RESERVED_GROUP_PREFIX)
+                && group.getFirstAttribute(MANAGED_BY_ATTR) != null;
+    }
+
+    /** {@return the managed groups, by display name}. */
+    List<ManagedGroup> listManagedGroups() {
+        RealmModel realm = session.getContext().getRealm();
+        return realm.getTopLevelGroupsStream()
+                .filter(this::isManagedGroup)
+                .map(g -> new ManagedGroup(g.getName(),
+                        firstNonBlank(g.getFirstAttribute(DISPLAY_NAME_ATTR), g.getName()),
+                        firstNonBlank(g.getFirstAttribute(DESCRIPTION_ATTR), ""),
+                        g.getFirstAttribute(MANAGED_BY_ATTR)))
+                .sorted(Comparator.comparing(ManagedGroup::displayName, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
+    /** Add an approved user to a managed group (idempotent). An unapproved user is refused (IllegalStateException). */
+    String joinManagedGroup(String userId, String groupName) {
+        RealmModel realm = session.getContext().getRealm();
+        UserModel user = requireUser(realm, userId);
+        GroupModel group = requireManagedGroup(realm, groupName);
+        boolean approved = user.getGroupsStream()
+                .anyMatch(g -> SCOUT_USER_GROUP.equals(g.getName()) || SCOUT_ADMIN_GROUP.equals(g.getName()));
+        if (!approved) {
+            throw new IllegalStateException(user.getUsername() + " is not an approved Scout user");
+        }
+        user.joinGroup(group);
+        log.infof("scout-users: added %s to %s", user.getUsername(), groupName);
+        return user.getUsername();
+    }
+
+    /** Remove a user from a managed group (idempotent). */
+    String leaveManagedGroup(String userId, String groupName) {
+        RealmModel realm = session.getContext().getRealm();
+        UserModel user = requireUser(realm, userId);
+        user.leaveGroup(requireManagedGroup(realm, groupName));
+        log.infof("scout-users: removed %s from %s", user.getUsername(), groupName);
+        return user.getUsername();
+    }
+
+    private GroupModel requireManagedGroup(RealmModel realm, String name) {
+        return realm.getTopLevelGroupsStream()
+                .filter(g -> g.getName().equals(name) && isManagedGroup(g))
+                .findFirst()
+                .orElseThrow(() -> new NoSuchElementException("not a managed group: " + name));
+    }
+
+    /**
+     * Offboard a user: remove scout-user, scout-admin (if present) and every
+     * managed group. Blocks offboarding yourself (IllegalStateException).
      * {@return what was removed, so the adapter can emit the matching events}.
      */
     OffboardResult offboard(String actorId, String userId) {
@@ -642,8 +783,11 @@ public class ScoutUsersResource {
                 user.leaveGroup(scoutAdmin);
             }
         }
-        log.infof("scout-users: offboarded %s (wasAdmin=%s)", user.getUsername(), wasAdmin);
-        return new OffboardResult(user.getUsername(), wasAdmin);
+        List<GroupModel> managed = user.getGroupsStream().filter(this::isManagedGroup).toList();
+        managed.forEach(user::leaveGroup);
+        List<String> managedNames = managed.stream().map(GroupModel::getName).toList();
+        log.infof("scout-users: offboarded %s (wasAdmin=%s, groups=%s)", user.getUsername(), wasAdmin, managedNames);
+        return new OffboardResult(user.getUsername(), wasAdmin, managedNames);
     }
 
     /** A person's account; a service account is not one, so it is not found. */
@@ -718,6 +862,10 @@ public class ScoutUsersResource {
         Map<String, Object> annotations = attr.getAnnotations();
         Object value = annotations == null ? null : annotations.get(key);
         return value == null ? null : value.toString();
+    }
+
+    private String firstNonBlank(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
     }
 
     private String fullName(UserModel u) {
