@@ -189,8 +189,8 @@ Prerequisites:
 - **IRSA role** `${irsa_role_prefix}-superset` trusting `${scout_analytics_namespace}:superset`,
   allowed `rds-db:connect` on `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/superset_iam`.
 - **RDS CA** in `${scout_analytics_namespace}`: a ConfigMap holding the RDS global bundle at
-  key `global-bundle.pem`, mounted at `/etc/rds` (Keycloak's layout; the examples below
-  call it `rds-global-bundle`).
+  key `global-bundle.pem`, mounted at `/etc/rds` (Keycloak's key and path; the examples below
+  call it `rds-ca-bundle`).
 - **`DB_HOST` is the instance's RDS endpoint**, not a CNAME: `verify-full` checks the
   certificate's RDS hostnames, and the token is signed for that host.
 
@@ -208,7 +208,7 @@ Append to the `superset-server` Flux Kustomization's `spec.patches`:
       value: superset
     - op: add
       path: /spec/values/extraVolumes/-
-      value: {name: rds-ca, configMap: {name: rds-global-bundle}}
+      value: {name: rds-ca, configMap: {name: rds-ca-bundle}}
     - op: add
       path: /spec/values/extraVolumeMounts/-
       value: {name: rds-ca, mountPath: /etc/rds, readOnly: true}
@@ -224,7 +224,7 @@ and to the `superset-dashboards` Kustomization's:
       value: superset
     - op: add
       path: /spec/values/extraVolumes
-      value: [{name: rds-ca, configMap: {name: rds-global-bundle}}]
+      value: [{name: rds-ca, configMap: {name: rds-ca-bundle}}]
     - op: add
       path: /spec/values/extraVolumeMounts
       value: [{name: rds-ca, mountPath: /etc/rds, readOnly: true}]
