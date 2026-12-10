@@ -388,7 +388,7 @@ k3s_cluster:
       - 10.27.107.145
 ```
 
-**Pods with their own egress policy:** policies combine as a union, so the guard would widen a pod whose own egress policy is tighter. Such pods carry the label `scout.xnat.org/own-egress-policy` to leave the guard, and their own rules leave out the staging node: notebooks and the XNAT role reconciler do. JupyterHub's hub and proxy allow every address by default, so their rules leave out the staging node too. In a Pluggable App's namespace the guard selects every pod and ignores the label.
+**Pods with their own egress policy:** policies combine as a union, so the guard would widen a pod whose own egress policy is tighter. Such pods carry the label `scout.xnat.org/own-egress-policy` to leave the guard, and their own rules leave out the staging node: notebooks and the XNAT role reconciler do. JupyterHub's hub and proxy allow every address by default, so their rules leave out the staging node too. In any other namespace, such as a Pluggable App's, the guard selects every pod and ignores the label; Scout's own namespaces are listed in `scout_namespaces`.
 
 **Notebook egress:** with the guard, notebooks reach the staging node's ports from their own rule, so `jupyter_egress_allow_cidr` is needed only for other private hosts. It never opens the staging node: a CIDR that covers it leaves it out.
 

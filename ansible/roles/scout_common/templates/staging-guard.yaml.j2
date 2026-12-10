@@ -8,7 +8,8 @@ metadata:
   labels:
     app.kubernetes.io/managed-by: ansible
 spec:
-{% if staging_guard_all_pods | default(false) | bool %}
+{# Outside Scout's own namespaces, e.g. a Pluggable App's, a chart could label its pods out. #}
+{% if ns not in scout_namespaces %}
   podSelector: {}
 {% else %}
   podSelector:

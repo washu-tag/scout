@@ -46,7 +46,7 @@
     - name: Render the guard for a Scout namespace and a Pluggable App's
       ansible.builtin.set_fact:
         scout_guard: "{{ lookup('template', '../../../roles/scout_common/templates/staging-guard.yaml.j2') | from_yaml }}"
-        app_guard: "{{ lookup('template', '../../../roles/scout_common/templates/staging-guard.yaml.j2', template_vars={'staging_guard_all_pods': true}) | from_yaml }}"
+        app_guard: "{{ lookup('template', '../../../roles/scout_common/templates/staging-guard.yaml.j2', template_vars={'ns': 'scout-example'}) | from_yaml }}"
       vars:
         ns: scout-core
 

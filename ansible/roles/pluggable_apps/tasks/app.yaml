@@ -44,8 +44,6 @@
         tasks_from: namespace
       vars:
         ns: '{{ pluggable_app.namespace }}'
-        # The app's chart could label its pods out of the guard.
-        staging_guard_all_pods: '{{ pluggable_app.namespace not in scout_namespaces }}'
 
     - name: Create secrets for {{ pluggable_app.name }}
       kubernetes.core.k8s:
