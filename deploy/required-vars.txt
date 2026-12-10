@@ -113,6 +113,7 @@ scratch_path
 server_hostname
 service_mode
 spark_sql_shuffle_partitions
+temporal_db_auth
 temporal_web_auth
 timezone
 trino_https_port

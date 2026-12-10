@@ -3,7 +3,7 @@
 # visibility on SQL, so no Cassandra/Elasticsearch). Both stores resolve to
 # ${postgres_host} (CNPG on-prem, RDS on aws), so dependsOn postgres-ready.
 # Namespace owned by scout-extractor-foundation, not declared here (avoids
-# co-ownership/prune conflicts). DB password referenced by fixed name (existingSecret).
+# co-ownership/prune conflicts). DB login per temporal_db_auth (db-auth.yaml).
 #
 # Auth matches the Ansible temporal_oidc_enabled default: frontend JWT authz on the
 # realm `temporal` client's `permissions` claim, plus the UI's own OIDC login with that
@@ -39,6 +39,8 @@ spec:
       retries: 3
   # Pinned in versions.yaml (temporal_version), Renovate-tracked there. Literal
   # mirror, not stamped (stamper covers only Scout charts); keep in lockstep.
+  # On a bump, check the iam variant (db-auth.yaml) still lands its sidecar, mounts
+  # and wrapper in the server pods and the schema Job.
   chart:
     spec:
       chart: temporal
@@ -53,6 +55,8 @@ spec:
       name: 'temporal-edge-${service_mode}'
     - kind: ConfigMap
       name: 'temporal-web-auth-${temporal_web_auth:=oidc}'
+    - kind: ConfigMap
+      name: 'temporal-db-auth-${temporal_db_auth:=password}'
   values:
     # k3s/air-gapped: no docker-in-schema-job, no ES index tool (Postgres visibility).
     shims:
@@ -92,7 +96,8 @@ spec:
           visibilityStore: visibility
           # DBs are pre-created (CNPG Database CRs on-prem, the site on aws), so
           # createDatabase: false; the chart's schema Job owns the Temporal tables
-          # (manageSchema: true). user is the temporal CNPG role.
+          # (manageSchema: true). The login comes from the temporal-db-auth variant;
+          # inline values here would override it.
           datastores:
             default:
               sql:
@@ -100,9 +105,6 @@ spec:
                 databaseName: temporal
                 connectAddr: '${postgres_host}:${db_port}'
                 connectProtocol: tcp
-                user: temporal
-                existingSecret: temporal-db-secret
-                secretKey: password
                 createDatabase: false
                 manageSchema: true
                 maxConns: 20
@@ -113,9 +115,6 @@ spec:
                 databaseName: temporal_visibility
                 connectAddr: '${postgres_host}:${db_port}'
                 connectProtocol: tcp
-                user: temporal
-                existingSecret: temporal-db-secret
-                secretKey: password
                 createDatabase: false
                 manageSchema: true
                 maxConns: 10

@@ -1,0 +1,189 @@
+# Temporal DB auth variants (valuesFrom), selected by temporal_db_auth.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-db-auth-password
+  namespace: '${scout_extractor_namespace}'
+data:
+  values.yaml: |
+    server:
+      config:
+        persistence:
+          datastores:
+            default:
+              sql:
+                user: temporal
+                existingSecret: temporal-db-secret
+                secretKey: password
+            visibility:
+              sql:
+                user: temporal
+                existingSecret: temporal-db-secret
+                secretKey: password
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-db-auth-iam
+  namespace: '${scout_extractor_namespace}'
+data:
+  # RDS IAM auth (aws opt-in): see deploy/required-secrets.md.
+  values.yaml: |
+    serviceAccount:
+      name: temporal
+    web:
+      serviceAccount:
+        name: default
+    server:
+      config:
+        persistence:
+          datastores:
+            default:
+              sql:
+                user: temporal_iam
+                passwordCommand:
+                  command: /bin/cat
+                  args: [/var/run/rds-iam/token]
+                tls:
+                  enabled: true
+                  caFile: /etc/rds/global-bundle.pem
+                  enableHostVerification: true
+            visibility:
+              sql:
+                user: temporal_iam
+                passwordCommand:
+                  command: /bin/cat
+                  args: [/var/run/rds-iam/token]
+                tls:
+                  enabled: true
+                  caFile: /etc/rds/global-bundle.pem
+                  enableHostVerification: true
+      additionalInitContainers:
+        - name: rds-iam-token
+          # renovate: datasource=docker depName=amazon/aws-cli
+          image: docker.io/amazon/aws-cli:2.40.1
+          restartPolicy: Always
+          command: [/bin/sh, /opt/rds-iam/token-loop.sh]
+          env:
+            - name: HOME
+              value: /tmp
+          startupProbe:
+            exec:
+              command: [/bin/sh, -c, 'test -s /var/run/rds-iam/token']
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            exec:
+              command: [/bin/sh, -c, 'find /var/run/rds-iam -name token -mmin -11 | grep -q .']
+            periodSeconds: 60
+            failureThreshold: 2
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: rds-iam-token
+              mountPath: /var/run/rds-iam
+            - name: rds-iam-scripts
+              mountPath: /opt/rds-iam
+              readOnly: true
+      additionalVolumes:
+        - name: rds-iam-token
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: rds-iam-scripts
+          configMap:
+            name: temporal-rds-iam
+            defaultMode: 0555
+        - name: rds-ca
+          configMap:
+            name: rds-ca-bundle
+      additionalVolumeMounts:
+        - name: rds-iam-token
+          mountPath: /var/run/rds-iam
+          readOnly: true
+        - name: rds-ca
+          mountPath: /etc/rds
+          readOnly: true
+    # fsGroup makes the IRSA token readable by the non-root sidecar.
+    schema:
+      securityContext:
+        runAsUser: 1000
+        fsGroup: 1000
+    admintools:
+      securityContext:
+        runAsUser: 1000
+        fsGroup: 1000
+      additionalInitContainers:
+        - name: rds-iam-token
+          # renovate: datasource=docker depName=amazon/aws-cli
+          image: docker.io/amazon/aws-cli:2.40.1
+          restartPolicy: Always
+          command: [/bin/sh, /opt/rds-iam/token-loop.sh]
+          env:
+            - name: HOME
+              value: /tmp
+          startupProbe:
+            exec:
+              command: [/bin/sh, -c, 'test -s /var/run/rds-iam/token']
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            exec:
+              command: [/bin/sh, -c, 'find /var/run/rds-iam -name token -mmin -11 | grep -q .']
+            periodSeconds: 60
+            failureThreshold: 2
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: rds-iam-token
+              mountPath: /var/run/rds-iam
+            - name: rds-iam-scripts
+              mountPath: /opt/rds-iam
+              readOnly: true
+      additionalVolumes:
+        - name: rds-iam-token
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: rds-iam-scripts
+          configMap:
+            name: temporal-rds-iam
+            defaultMode: 0555
+        - name: rds-ca
+          configMap:
+            name: rds-ca-bundle
+      additionalVolumeMounts:
+        - name: rds-iam-token
+          mountPath: /var/run/rds-iam
+          readOnly: true
+        - name: rds-ca
+          mountPath: /etc/rds
+          readOnly: true
+        - name: rds-iam-scripts
+          mountPath: /usr/local/sbin/temporal-sql-tool
+          subPath: temporal-sql-tool
+---
+# IRSA SA for the iam variant; role-arn inert on-prem.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: temporal
+  namespace: '${scout_extractor_namespace}'
+  annotations:
+    eks.amazonaws.com/role-arn: '${irsa_role_prefix}-temporal'
