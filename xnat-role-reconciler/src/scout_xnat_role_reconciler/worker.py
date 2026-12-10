@@ -1,12 +1,14 @@
 """The only loop.
 
-Each `step` runs the Keycloak check when it is due, then at most one XNAT item:
-removal work (each mapping's holder read, then removals, then auth-link reads of
-unread holders, each by last attempt), then grants, then the pending-user read,
-then the next request of the start-up fill or daily refresh, taking turns with
-background reads: the auth-link reads that only refresh what the in-memory copy
-already knows (a failed read again, a local holder every 15 minutes). Decisions
-come from `rules`; this module only orders the I/O and reports it.
+Each `step` runs the Keycloak check when it is due, then at most one XNAT item.
+Check work goes first: removal work (each mapping's holder read, then removals,
+then auth-link reads of unread holders, each by last attempt), then grants.
+Background work follows: the pending-user read, then the next request of the
+start-up fill or daily refresh, taking turns with background reads, the
+auth-link reads that only refresh what the in-memory copy already knows (a
+failed read again, a local holder every 15 minutes). While both are due,
+background work takes `Tuning.background_share` of XNAT time. Decisions come
+from `rules`; this module only orders the I/O and reports it.
 """
 
 import logging
@@ -42,6 +44,7 @@ from .report import States, report_change, report_check, report_plan
 from .rules import (
     changes_allowed,
     effective_dry_run,
+    is_valid_login,
     plan_mapping,
     protected_logins,
 )
@@ -143,6 +146,7 @@ class Worker:
         self.protected_read = False
         self.states = States()
         self.background_turn = False
+        self.background_credit = 0.0
         self.lookup_resume = ""
 
     def _roles(self) -> tuple[str, ...]:
@@ -407,11 +411,25 @@ class Worker:
         return self.next_pending_read
 
     def _next_item(self) -> Item | StepKind | None:
-        now = self.clock.now()
-        if self.waits[XNAT].active(now):
+        """Check work first; while background work is also due, background
+        work takes its share of XNAT time (`Tuning.background_share`)."""
+        if self.waits[XNAT].active(self.clock.now()):
             return None
-        if self.queue:
-            return min(self.queue, key=self._priority)
+        check = [i for i in self.queue if i.order is not Order.PENDING]
+        if check and (
+            self.background_credit <= 0 or any(i.key == SETTINGS_READ for i in check)
+        ):
+            return min(check, key=self._priority)
+        background = self._background_item()
+        if background is not None or not check:
+            return background
+        return min(check, key=self._priority)
+
+    def _background_item(self) -> Item | StepKind | None:
+        now = self.clock.now()
+        queued = [i for i in self.queue if i.order is Order.PENDING]
+        if queued:
+            return min(queued, key=self._priority)
         pending_at = self._pending_due_at()
         if pending_at is not None and now >= pending_at:
             return Item(Order.PENDING, ("pending",))
@@ -428,7 +446,38 @@ class Worker:
             return Item(Order.PENDING, ("links", background[1]), login=background[1])
         return None
 
+    def _contended(self) -> bool:
+        return (
+            any(i.order is not Order.PENDING for i in self.queue)
+            and self._background_item() is not None
+        )
+
+    def _charge(self, item: Item | StepKind, elapsed: float, failed: bool) -> None:
+        if isinstance(item, Item) and item.order is not Order.PENDING:
+            if failed:
+                return
+            share = self.tuning.background_share
+            self.background_credit += elapsed * share / (1 - share)
+        else:
+            self.background_credit -= elapsed
+
     def _run(self, item: Item | StepKind) -> None:
+        """While check work and background work are both due, the background
+        credit grows with the time check work XNAT answered takes and shrinks
+        with the time background work takes; otherwise, and once an XNAT wait
+        starts, it is zero. Check work XNAT did not answer earns no credit."""
+        contended, started = self._contended(), self.clock.now()
+        streak = self.streak[XNAT]
+        if not contended:
+            self.background_credit = 0.0
+        self._run_one(item)
+        if self.waits[XNAT].active(self.clock.now()):
+            self.background_credit = 0.0
+        elif contended:
+            failed = self.streak[XNAT] > streak
+            self._charge(item, self.clock.now() - started, failed)
+
+    def _run_one(self, item: Item | StepKind) -> None:
         try:
             if isinstance(item, StepKind):
                 self.background_turn = True
@@ -438,7 +487,8 @@ class Worker:
                 self.background_turn = False
                 self.queue = [i for i in self.queue if i.key != item.key]
                 self.last_attempt[item.key] = self.clock.now()
-                self._run_item(item)
+                if not self._run_item(item):
+                    return
             self._succeeded(XNAT)
         except Unavailable as exc:
             if exc.service == XNAT:
@@ -477,11 +527,12 @@ class Worker:
             self.metrics.read_failures.labels("logins").inc()
             event(logging.WARNING, "login_list_failed", status=status)
 
-    def _run_item(self, item: Item) -> None:
+    def _run_item(self, item: Item) -> bool:
+        """Run one queued item; return whether it sent a request."""
         if item.change is not None:
             self._change(item.change)
         elif item.login:
-            self._link_read(item.login)
+            return self._link_read(item)
         elif item.role:
             self._holder_read(item.role)
         elif item.key == ROLES_READ:
@@ -490,6 +541,7 @@ class Worker:
             self._read_protected()
         else:
             self._pending_read()
+        return True
 
     def _holder_read(self, role: str) -> None:
         result = self.executor.holders(role)
@@ -559,9 +611,16 @@ class Worker:
         rank = {"protected": -1, "holders": 0, "change": 1}.get(kind, 2)
         return item.order, rank, self.last_attempt.get(item.key, -1.0)
 
-    def _link_read(self, login: str) -> None:
+    def _link_read(self, item: Item) -> bool:
+        """A holder's first read that a full read made meanwhile is not sent
+        again."""
+        login = item.login
+        if item.order is Order.REMOVAL_WORK and login in self.copy.links:
+            self._replan(login)
+            return False
         if self._read_links(login):
             self._replan(login)
+        return is_valid_login(login)
 
     def _read_links(self, login: str) -> bool:
         status = self.executor.links(login)

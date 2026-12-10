@@ -9,16 +9,21 @@ import { freshAccessToken, REAUTH_REQUIRED } from '@/lib/keycloakToken';
 // scout-admin on every endpoint (defense in depth) — this proxy only forwards.
 //
 // Catch-all so the sub-resourced paths (users/{id}/attributes, users/{id}/admin,
-// users/{id}/membership) match alongside the flat ones (schema, pending, users,
-// approve). Each method's allowlist of path shapes is checked before forwarding.
+// users/{id}/membership, users/{id}/groups/{name}) match alongside the flat ones
+// (schema, pending, users, groups, approve). Each method's allowlist of path shapes is checked before forwarding.
 
 // Both auth-failure responses below use REAUTH_REQUIRED (440), never 403 — a
 // genuine authz denial is the SPI's 403, forwarded as-is below.
 
 const ALLOWED: Record<string, readonly RegExp[]> = {
-  GET: [/^schema$/, /^pending$/, /^users$/],
-  POST: [/^approve$/, /^users\/[^/]+\/attributes$/, /^users\/[^/]+\/admin$/],
-  DELETE: [/^users\/[^/]+\/(admin|membership)$/],
+  GET: [/^schema$/, /^pending$/, /^users$/, /^groups$/],
+  POST: [
+    /^approve$/,
+    /^users\/[^/]+\/attributes$/,
+    /^users\/[^/]+\/admin$/,
+    /^users\/[^/]+\/groups\/[^/]+$/,
+  ],
+  DELETE: [/^users\/[^/]+\/(admin|membership)$/, /^users\/[^/]+\/groups\/[^/]+$/],
 };
 
 function callKeycloak(

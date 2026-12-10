@@ -80,6 +80,11 @@ class UserApprovalEmailEventListenerProviderTest {
         // A different group in the representation -> not routed.
         assertFalse(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
                 groupEvent(OperationType.CREATE, ResourceType.GROUP_MEMBERSHIP, "{\"name\":\"scout-admin\"}")));
+        // A site group whose name contains scout-user -> not routed.
+        assertFalse(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
+                groupEvent(OperationType.CREATE, ResourceType.GROUP_MEMBERSHIP, "{\"name\":\"xnat-scout-users\"}")));
+        assertFalse(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
+                groupEvent(OperationType.DELETE, ResourceType.GROUP_MEMBERSHIP, "{\"name\":\"xnat-scout-users\"}")));
         // UPDATE is neither an add nor a remove.
         assertFalse(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
                 groupEvent(OperationType.UPDATE, ResourceType.GROUP_MEMBERSHIP, "{\"name\":\"scout-user\"}")));
@@ -89,8 +94,17 @@ class UserApprovalEmailEventListenerProviderTest {
     }
 
     @Test
-    void ignores_event_with_no_representation() {
+    void routes_the_representation_keycloak_sends() {
+        assertTrue(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
+                groupEvent(OperationType.CREATE, ResourceType.GROUP_MEMBERSHIP,
+                        "{\"id\":\"g1\",\"name\":\"scout-user\",\"path\":\"/scout-user\",\"subGroupCount\":0}")));
+    }
+
+    @Test
+    void ignores_event_with_no_or_unreadable_representation() {
         assertFalse(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
                 groupEvent(OperationType.CREATE, ResourceType.GROUP_MEMBERSHIP, null)));
+        assertFalse(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
+                groupEvent(OperationType.CREATE, ResourceType.GROUP_MEMBERSHIP, "scout-user")));
     }
 }
