@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -58,6 +59,17 @@ def test_flux_ingest_halves_match_promotion_jobs_and_e2e_runs_all_tests():
     gradle = (ROOT / "tests/ingest/build.gradle").read_text()
     for value in ("all", "queries", "status-db"):
         assert f"'{value}'" in gradle
+
+
+def test_ingest_test_selection_names_existing_classes():
+    # Gradle passes with zero tests when an include pattern matches no class, so a
+    # renamed test class would silently empty the status-db job.
+    gradle = (ROOT / "tests/ingest/build.gradle").read_text()
+    patterns = re.findall(r"(?:include|exclude) '([^']+)\.class'", gradle)
+    assert patterns
+    sources = ROOT / "tests/ingest/src/test/java"
+    for pattern in patterns:
+        assert (sources / f"{pattern}.java").is_file(), pattern
 
 
 def test_release_redispatch_uses_stamped_policy_and_serialized_chart_writes():
