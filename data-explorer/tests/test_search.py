@@ -337,7 +337,7 @@ def test_find_needs_a_filter_and_its_token_expires(fake):
     assert exc.value.status_code == 400
     out = run(views.find(v, s, {"modalities": ["CT"], "size": 2}))
     assert out["total"] == 6 and out["page"] == 1 and len(out["rows"]) == 2
-    assert {f["value"] for f in out["facets"]["project"]} == {"P1", "~inactive"}
+    assert {f["value"] for f in out["facets"]["project"]} == {"P1", "PJ"}
     later = run(views.find_page(v, s, out["token"], 2, None, None))
     assert [r["id"] for r in later["rows"]] not in ([], [r["id"] for r in out["rows"]])
     ids = run(views.find_ids(v, s, out["token"], 1000))["ids"]
@@ -478,10 +478,28 @@ def test_a_projects_view_names_shared_sessions_by_their_labels_there(fake):
     ]
 
 
+def test_a_type_xnat_cannot_search_is_left_out_not_fatal(fake, caplog):
+    fake.broken.add(CT)
+    v = viewer()
+    with caplog.at_level("WARNING", logger="data_explorer_app.search"):
+        out = run(
+            views.project_sessions(
+                v, search.Searches(), "P1", None, None, None, None, None, None, 1, 50
+            )
+        )
+    assert out["total"] == 7 and {r["xsiType"] for r in out["rows"]} == {MR}
+    assert "could not search xnat:ctSessionData" in caplog.text
+    assert [s["id"] for s in run(search.lookup(v, ["E00", "E01"]))] == ["E00"]
+    fake.broken.add(MR)
+    with pytest.raises(HTTPException) as exc:
+        run(views.find(v, search.Searches(), {"q": "L0"}))
+    assert exc.value.status_code == 502
+
+
 # Inactive projects.
 
 
-def test_inactive_projects_fold_into_one_and_their_sessions_keep_their_xnat_place(fake):
+def test_inactive_projects_fold_into_one_and_their_sessions_keep_their_projects(fake):
     found = run(projects.projects(Settings(), "alice"))
     shown = projects.fold(found)
     assert [(p["id"], p["role"]) for p in shown] == [
@@ -491,6 +509,7 @@ def test_inactive_projects_fold_into_one_and_their_sessions_keep_their_xnat_plac
         ("~inactive", "viewer"),
     ]
     assert [x["id"] for x in shown[-1]["parts"]] == ["PI", "PJ"]
+    # The page folds sessions itself, so each row names its real XNAT project.
     out = run(
         views.project_sessions(
             viewer(),
@@ -506,26 +525,26 @@ def test_inactive_projects_fold_into_one_and_their_sessions_keep_their_xnat_plac
             10,
         )
     )
-    assert [
-        (r["id"], r["project"], r["xnatProject"], r["subjectId"]) for r in out["rows"]
-    ] == [
-        ("E30", "~inactive", "PI", "S30"),
-        ("E31", "~inactive", "PJ", "S31"),
+    assert [(r["id"], r["project"], r["subjectId"]) for r in out["rows"]] == [
+        ("E30", "PI", "S30"),
+        ("E31", "PJ", "S31"),
     ]
+    assert not [r for r in out["rows"] if "xnatProject" in r]
+    found = run(views.find(viewer(), search.Searches(), {"to": "2017-12-31"}))
+    assert {f["value"] for f in found["facets"]["project"]} == {"PI", "PJ"}
     merged = viewer(settings=Settings(merge_inactive_subjects=True))
-    [a, b] = run(search.lookup(merged, ["E30", "E31"]))
-    assert a["subjectId"] == b["subjectId"] == "label:PAT1"
-    assert (a["xnatSubject"], b["xnatSubject"]) == ("S30", "S31")
     both = run(views.subject_sessions(merged, "~inactive", "label:PAT1"))["rows"]
-    assert [r["id"] for r in both] == ["E30", "E31"]
+    assert [(r["id"], r["project"]) for r in both] == [("E30", "PI"), ("E31", "PJ")]
+    one = run(views.subject_sessions(merged, "~inactive", "S31"))["rows"]
+    assert [r["id"] for r in one] == ["E31"]
     subjects = run(
         views.project_subjects(
             merged, search.Searches(), "~inactive", None, None, None, 1, 10
         )
     )
-    assert {(r["id"], r["xnatProject"]) for r in subjects["rows"]} == {
-        ("label:PAT1", "PI"),
-        ("label:PAT1", "PJ"),
+    assert {(r["id"], r["label"], r["project"]) for r in subjects["rows"]} == {
+        ("S30", "PAT1", "PI"),
+        ("S31", "PAT1", "PJ"),
     }
 
 
@@ -577,7 +596,7 @@ def test_counts_endpoint_answers_only_the_callers_projects(fake):
     assert list(found["counts"]) == ["P2"] and found["built"]
     alice = app_client("alice").get("/api/projects/counts").json()["counts"]
     assert alice["~inactive"] == {"MR": 1, "CT": 1, "PET": 0, "other": 0, "total": 2}
-    assert set(alice) == {"P1", "P2", "P3", "~inactive"}
+    assert set(alice) == {"P1", "P2", "P3", "PI", "PJ", "~inactive"}
 
 
 # Hostile input.
@@ -746,6 +765,22 @@ def test_the_endpoints_serve_each_view(fake):
         s["label"] for s in client.get("/api/quick?q=SUBJ2").json()["subjects"]
     ] == ["SUBJ2"]
     assert client.get("/api/quick?q=x").status_code == 422
+
+
+def test_select_all_on_a_project_reuses_the_views_searches(fake):
+    client = app_client("alice")
+    query = "modality=CT&modality=MR&from=2024-01-01&sort=label&dir=asc"
+    page = client.get(f"/api/projects/P1/sessions?{query}&size=2").json()
+    posts = len(fake.posts)
+    ids = client.get(f"/api/projects/P1/sessions/ids?{query}").json()["ids"]
+    assert ids == ["E00", "E01", "E02", "E03", "E04"]
+    assert ids[:2] == [r["id"] for r in page["rows"]] and len(fake.posts) == posts
+    assert client.get(f"/api/projects/P1/sessions/ids?{query}&limit=2").json() == {
+        "ids": ["E00", "E01"]
+    }
+    for bad in ("limit=0", "limit=1001", "q=x'"):
+        assert client.get(f"/api/projects/P1/sessions/ids?{bad}").status_code == 400
+    assert client.get("/api/projects/P3/sessions/ids").status_code == 404
 
 
 def test_interpret_takes_its_words_from_the_project_list_and_counts(fake, monkeypatch):

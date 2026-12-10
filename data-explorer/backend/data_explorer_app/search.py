@@ -11,6 +11,7 @@ as written."""
 
 import asyncio
 import heapq
+import logging
 import re
 import secrets
 import time
@@ -25,6 +26,8 @@ from fastapi import HTTPException
 
 from . import xnat
 from .settings import Settings
+
+log = logging.getLogger(__name__)
 
 SUBJECT = "xnat:subjectData"
 INACTIVE_ID = "~inactive"
@@ -311,6 +314,27 @@ class Filters:
 
 
 # Who is asking, from their cached project list and session types.
+
+
+async def per_type(
+    types: Iterable[str], call: Callable[[str], Awaitable[Any]]
+) -> list[Any]:
+    """`call` for each session type at once. A type XNAT can't search (it answers 5xx, as for
+    a type whose display document lacks a field asked for) is left out with a warning, so
+    one odd type doesn't hide every other; if every type fails, so does this."""
+    types = list(types)
+    found = await asyncio.gather(*map(call, types), return_exceptions=True)
+    out = []
+    for xsi, result in zip(types, found, strict=True):
+        if isinstance(result, HTTPException) and result.status_code == 502:
+            log.warning("XNAT could not search %s: %s", xsi, result.detail)
+        elif isinstance(result, BaseException):
+            raise result
+        else:
+            out.append(result)
+    if types and not out:
+        raise HTTPException(502, "XNAT could not search any of your session types.")
+    return out
 
 
 async def session_types(settings: Settings, token: str) -> list[str]:
@@ -717,31 +741,6 @@ def session(row: dict, part: Part, project: str | None = None) -> dict[str, str]
     }
 
 
-def fold(sessions: list[dict], viewer: Viewer) -> list[dict]:
-    """Sessions in a project marked inactive, shown under Inactive projects; each keeps its
-    XNAT project and subject for calls to XNAT."""
-    if not viewer.inactive:
-        return sessions
-    inactive = set(viewer.inactive)
-    merge = viewer.settings.merge_inactive_subjects
-    out = []
-    for s in sessions:
-        if s["project"] in inactive:
-            s = {
-                **s,
-                "project": INACTIVE_ID,
-                "xnatProject": s["project"],
-                "xnatSubject": s["subjectId"],
-                "subjectId": (
-                    "label:" + s["subjectLabel"]
-                    if merge and s["subjectLabel"]
-                    else s["subjectId"]
-                ),
-            }
-        out.append(s)
-    return out
-
-
 async def search_rows(viewer: Viewer, root: str, columns, where) -> list[dict]:
     """All rows of an unsaved search: only for searches bounded by a list of IDs."""
     found = await xnat.search(
@@ -934,11 +933,11 @@ async def lookup(viewer: Viewer, ids: list[str]) -> list[dict]:
         part = Part(xsi, "", 0, {h: h for h in rows[0]} if rows else {})
         return [session(r, part) for r in rows]
 
-    found = [s for rows in await asyncio.gather(*map(one, viewer.types)) for s in rows]
+    found = [s for rows in await per_type(viewer.types, one) for s in rows]
     unique = {s["id"]: s for s in found if s["id"] in set(ids)}
     sessions = [unique[i] for i in ids if i in unique]
     await relabel(viewer, sessions, viewer.readable)
-    return fold(sessions, viewer)
+    return sessions
 
 
 async def visible(viewer: Viewer, ids: list[str]) -> set[str]:
@@ -953,11 +952,7 @@ async def placed(viewer: Viewer, ids: list[str]) -> dict[str, dict]:
     out = {}
     for chunk in _chunks(list(dict.fromkeys(ids)), MAX_LOOKUP):
         for s in await lookup(viewer, chunk):
-            out[s["id"]] = {
-                **s,
-                "project": s.get("xnatProject") or s["project"],
-                "subjectId": s.get("xnatSubject") or s["subjectId"],
-            }
+            out[s["id"]] = s
     return out
 
 

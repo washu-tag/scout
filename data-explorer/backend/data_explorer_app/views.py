@@ -55,6 +55,46 @@ def _rows_of(rows: list[tuple[search.Part, dict]], project: str | None) -> list[
     return [search.session(r, part, project) for part, r in rows]
 
 
+async def _project_searches(
+    viewer: Viewer,
+    searches: Searches,
+    project: str,
+    q: str | None,
+    modality: list[str] | None,
+    start: str | None,
+    end: str | None,
+) -> search.Saved:
+    """A project's (or Inactive projects') session searches for these filters; a real
+    project's carry its labels, so a session shared in shows its labels there."""
+    scope = viewer.project_scope(project)
+    filters = Filters(
+        projects=scope,
+        modalities=search.modalities(modality),
+        start=search.iso_date(start, "from date"),
+        end=search.iso_date(end, "to date"),
+        words=search.words(q),
+    )
+    labelled = None if project == INACTIVE_ID else project
+
+    async def build() -> list[search.Part]:
+        return await search.per_type(
+            viewer.types,
+            lambda xsi: build_part(
+                viewer,
+                xsi,
+                session_columns(xsi, labelled),
+                filters.where(xsi, shared_labels=True),
+            ),
+        )
+
+    return await search.opened(
+        searches,
+        (viewer.username, "sessions", project, filters),
+        viewer.username,
+        build,
+    )
+
+
 async def project_sessions(
     viewer: Viewer,
     searches: Searches,
@@ -68,54 +108,45 @@ async def project_sessions(
     number: int,
     size: int,
 ) -> dict:
-    scope = viewer.project_scope(project)
-    filters = Filters(
-        projects=scope,
-        modalities=search.modalities(modality),
-        start=search.iso_date(start, "from date"),
-        end=search.iso_date(end, "to date"),
-        words=search.words(q),
-    )
     sort, desc = ordering(sort, order, search.SORTS[:-1])
     number, size = paging(number, size)
-    # A real project's searches carry that project's labels; Inactive projects spans several.
-    labelled = None if project == INACTIVE_ID else project
-
-    async def build() -> list[search.Part]:
-        return list(
-            await asyncio.gather(
-                *(
-                    build_part(
-                        viewer,
-                        xsi,
-                        session_columns(xsi, labelled),
-                        filters.where(xsi, shared_labels=True),
-                    )
-                    for xsi in viewer.types
-                )
-            )
-        )
-
-    saved = await search.opened(
-        searches,
-        (viewer.username, "sessions", project, filters),
-        viewer.username,
-        build,
-    )
+    saved = await _project_searches(viewer, searches, project, q, modality, start, end)
     rows, found = await asyncio.gather(
         search.page(viewer, saved, sort, desc, number, size),
         search.facets(viewer, saved, SESSION_FACETS),
     )
+    labelled = None if project == INACTIVE_ID else project
     sessions = _rows_of(rows, labelled)
     if labelled is None:
-        await search.relabel(viewer, sessions, scope)
+        await search.relabel(viewer, sessions, viewer.inactive)
     return {
         "total": saved.total,
         "page": number,
         "size": size,
-        "rows": search.fold(sessions, viewer),
+        "rows": sessions,
         "facets": found,
     }
+
+
+async def project_session_ids(
+    viewer: Viewer,
+    searches: Searches,
+    project: str,
+    q: str | None,
+    modality: list[str] | None,
+    start: str | None,
+    end: str | None,
+    sort: str | None,
+    order: str | None,
+    limit: int,
+) -> dict:
+    """The first `limit` session IDs of a project's view, in its order, for select-all."""
+    sort, desc = ordering(sort, order, search.SORTS[:-1])
+    if not 1 <= limit <= search.MAX_LOOKUP:
+        raise bad(f"Ask for 1 to {search.MAX_LOOKUP} sessions.")
+    saved = await _project_searches(viewer, searches, project, q, modality, start, end)
+    rows = await search.page(viewer, saved, sort, desc, 1, limit)
+    return {"ids": [search.row_key(r, part) for part, r in rows]}
 
 
 async def project_subjects(
@@ -162,12 +193,6 @@ async def project_subjects(
     ]
     if labelled is None:
         await search.relabel_subjects(viewer, subjects, scope)
-        merge = viewer.settings.merge_inactive_subjects
-        for s in subjects:
-            s["xnatProject"], s["xnatSubject"] = s["project"], s["id"]
-            s["project"] = INACTIVE_ID
-            if merge and s["label"]:
-                s["id"] = "label:" + s["label"]
     return {"total": saved.total, "page": number, "size": size, "rows": subjects}
 
 
@@ -232,7 +257,7 @@ async def subject_sessions(viewer: Viewer, project: str, subject: str) -> dict:
         s["label"] = str(here.get("label") or s["label"])
         s["subjectLabel"] = str(here.get("subject_label") or s["subjectLabel"])
     sessions.sort(key=lambda s: (s["date"], s["id"]), reverse=True)
-    return {"rows": search.fold(sessions, viewer)}
+    return {"rows": sessions}
 
 
 async def _inactive_subject_sessions(
@@ -256,10 +281,10 @@ async def _inactive_subject_sessions(
         part = search.Part(xsi, "", 0, {h: h for h in rows[0]} if rows else {})
         return [search.session(r, part) for r in rows]
 
-    found = [s for rows in await asyncio.gather(*map(one, viewer.types)) for s in rows]
+    found = [s for rows in await search.per_type(viewer.types, one) for s in rows]
     found.sort(key=lambda s: (s["date"], s["id"]), reverse=True)
     await search.relabel(viewer, found, scope)
-    return search.fold(found, viewer)
+    return found
 
 
 def find_filters(viewer: Viewer, body: dict) -> Filters:
@@ -295,7 +320,7 @@ async def _find_rows(viewer: Viewer, saved: search.Saved, rows) -> list[dict]:
     sessions = _rows_of(rows, None)
     if not search.apply_shared(saved, sessions, viewer.readable):
         await search.relabel(viewer, sessions, viewer.readable)
-    return search.fold(sessions, viewer)
+    return sessions
 
 
 def _learn_shared(viewer: Viewer, saved: search.Saved) -> None:
@@ -316,17 +341,6 @@ def _learn_shared(viewer: Viewer, saved: search.Saved) -> None:
     saved.learning.add_done_callback(lambda t: t.cancelled() or t.exception())
 
 
-def _fold_projects(viewer: Viewer, found: dict) -> dict:
-    if "project" not in found or not viewer.inactive:
-        return found
-    inactive, counts = set(viewer.inactive), {}
-    for f in found["project"]:
-        value = INACTIVE_ID if f["value"] in inactive else f["value"]
-        counts[value] = counts.get(value, 0) + f["count"]
-    ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
-    return {**found, "project": [{"value": v, "count": n} for v, n in ordered]}
-
-
 async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
     filters = find_filters(viewer, body)
     if not filters.any():
@@ -338,13 +352,11 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
     _, size = paging(1, size)
 
     async def build() -> list[search.Part]:
-        return list(
-            await asyncio.gather(
-                *(
-                    build_part(viewer, xsi, session_columns(xsi), filters.where(xsi))
-                    for xsi in viewer.types
-                )
-            )
+        return await search.per_type(
+            viewer.types,
+            lambda xsi: build_part(
+                viewer, xsi, session_columns(xsi), filters.where(xsi)
+            ),
         )
 
     key = (viewer.username, "find", filters)
@@ -361,7 +373,7 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
         "page": 1,
         "size": size,
         "rows": await _find_rows(viewer, saved, rows),
-        "facets": _fold_projects(viewer, found),
+        "facets": found,
     }
 
 
@@ -442,28 +454,28 @@ async def quick(viewer: Viewer, shown: list[dict], q: str) -> dict:
 
     async def sessions() -> list[dict]:
         limit = str(QUICK_SESSIONS)
-        found = await asyncio.gather(
-            *(
-                _experiments(
-                    viewer,
-                    "/data/experiments",
-                    {"xsiType": xsi, field: prefix, "limit": limit},
+
+        async def one(xsi: str) -> list[dict]:
+            found = await asyncio.gather(
+                *(
+                    _experiments(
+                        viewer,
+                        "/data/experiments",
+                        {"xsiType": xsi, field: prefix, "limit": limit},
+                    )
+                    for field in ("label", "dcmAccessionNumber")
                 )
-                for xsi in viewer.types
-                for field in ("label", "dcmAccessionNumber")
             )
-        )
+            return [s for rows in found for s in rows]
+
+        found = await search.per_type(viewer.types, one)
         unique = {s["id"]: s for rows in found for s in rows}
         picked = sorted(unique.values(), key=lambda s: (s["label"].lower(), s["id"]))
         picked = picked[:QUICK_SESSIONS]
         await search.relabel(viewer, picked, viewer.readable)
-        return search.fold(picked, viewer)
+        return picked
 
     found_subjects, found_sessions = await asyncio.gather(subjects(), sessions())
-    inactive = set(viewer.inactive)
-    for s in found_subjects:
-        if s["project"] in inactive:
-            s["project"] = INACTIVE_ID
     return {
         "projects": projects,
         "subjects": found_subjects,
@@ -472,11 +484,16 @@ async def quick(viewer: Viewer, shown: list[dict], q: str) -> dict:
 
 
 def counts_for(shown: list[dict], counts: dict[str, dict[str, int]]) -> dict:
-    """The caller's projects' counts; Inactive projects sums its parts."""
+    """The caller's projects' counts; Inactive projects sums its parts, which are given too."""
     out: dict[str, Any] = {}
     for p in shown:
         if p["id"] == INACTIVE_ID:
             parts = [counts[x["id"]] for x in p.get("parts") or [] if x["id"] in counts]
+            out.update(
+                (x["id"], counts[x["id"]])
+                for x in p.get("parts") or []
+                if x["id"] in counts
+            )
             if parts:
                 out[INACTIVE_ID] = {
                     k: sum(c[k] for c in parts)

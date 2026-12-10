@@ -63,6 +63,8 @@ class FakeXnat:
         self.users = users
         self.counts = counts or {}
         self.saved: dict[str, dict] = {}
+        # Types XNAT can't search, as when a display document lacks a field asked for.
+        self.broken: set[str] = set()
         self.calls: list[tuple[str, str, dict, str]] = []
         self.posts: list[str] = []
         self.n = 0
@@ -138,6 +140,8 @@ class FakeXnat:
         tree = ET.fromstring(body)
         bundle_id = tree.get("ID") or ""
         root = tree.find("xdat:root_element_name", NS).text
+        if root in self.broken:
+            return httpx.Response(500, text="<html>Status page</html>")
         fields = [
             (
                 f.find("xdat:field_ID", NS).text,

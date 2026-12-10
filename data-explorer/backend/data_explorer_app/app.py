@@ -578,6 +578,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             size,
         )
 
+    @app.get(PROJECTS_PATH + "/{project}/sessions/ids")
+    async def project_session_ids(
+        project: str,
+        user: CurrentUser,
+        q: str | None = Query(None, max_length=200),
+        modality: list[str] | None = Query(None, max_length=50),
+        start: str | None = Query(None, alias="from", max_length=10),
+        end: str | None = Query(None, alias="to", max_length=10),
+        sort: str | None = Query(None, max_length=20),
+        dir: str | None = Query(None, max_length=4),  # noqa: A002
+        limit: int = 1000,
+    ):
+        return await views.project_session_ids(
+            await viewer(user),
+            app.state.searches,
+            project,
+            q,
+            modality,
+            start,
+            end,
+            sort,
+            dir,
+            limit,
+        )
+
     @app.get(PROJECTS_PATH + "/{project}/subjects")
     async def project_subjects(
         project: str,
