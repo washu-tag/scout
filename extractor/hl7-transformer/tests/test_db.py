@@ -19,18 +19,11 @@ DB_ENV = {
 @pytest.fixture(autouse=True)
 def fresh_db_env(monkeypatch):
     """Each test starts from an unloaded module and only the env it sets."""
-    for name in (
-        *DB_ENV,
-        "DB_IAM_USER",
-        "DB_SSLROOTCERT",
-        "AWS_REGION",
-        "AWS_DEFAULT_REGION",
-    ):
+    for name in ("DB_IAM_USER", "DB_SSLROOTCERT", "AWS_REGION", "AWS_DEFAULT_REGION"):
         monkeypatch.delenv(name, raising=False)
     for name, value in DB_ENV.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setattr(db, "_connection_args", None)
-    monkeypatch.setattr(db, "_rds_client", None)
+    db._rds_client.cache_clear()
 
 
 @pytest.fixture
@@ -57,16 +50,13 @@ def test_password_login_is_the_default(monkeypatch, iam_user):
         db.botocore.session, "get_session", mock.Mock(side_effect=AssertionError)
     )
 
-    args = db.get_db_connection_args()
-
-    assert args == {
+    assert db.get_db_connection_args() == {
         "host": "db.example.internal",
         "port": "5433",
         "dbname": "ingest",
         "user": "owner",
         "password": "static-pw",
     }
-    assert db.get_db_connection_args() is args
 
 
 @pytest.mark.usefixtures("iam_env")
@@ -86,7 +76,6 @@ def test_iam_auth_mints_a_token_per_connection(rds_client):
         "password": "token-1",
     }
     assert second["password"] == "token-2"
-    assert "password" not in db._connection_args
     client.generate_db_auth_token.assert_called_with(
         DBHostname="db.example.internal", Port=5433, DBUsername="ingest_iam"
     )

@@ -20,9 +20,8 @@ repositories {
 
 def temporalVersion = "1.41.1"
 def s3Version = "2.55.15"
-// AWS JDBC Wrapper for opt-in RDS IAM database auth (deploy/required-secrets.md). Its IAM
-// plugin signs with SDK modules s3/sts already bring, so bump it only to a release built
-// against an SDK no newer than s3Version (the wrapper's pom lists it).
+// AWS JDBC Wrapper for opt-in RDS IAM auth (deploy/required-secrets.md). Keep it on a release
+// built against an AWS SDK no newer than s3Version (its pom lists it); Renovate skips it.
 def awsJdbcWrapperVersion = "4.6.0"
 def checkstyleVersion = "13.4.2"
 

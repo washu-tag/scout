@@ -203,8 +203,9 @@ Prerequisites:
 - **RDS CA** in `${scout_extractor_namespace}`: a ConfigMap holding the RDS global bundle at
   key `global-bundle.pem`, mounted at `/etc/rds` (Keycloak's key and path; the examples below
   call it `rds-ca-bundle`).
-- **`${postgres_host}` is the instance's RDS endpoint**, not a CNAME: `verify-full` checks
-  the certificate's RDS hostnames, and the token is signed for that host.
+- **`${postgres_host}` and `postgres-secret`'s `DB_HOST` are the instance's RDS endpoint**,
+  not a CNAME (the extractor reads the first, the transformer the second): `verify-full`
+  checks the certificate's RDS hostnames, and the token is signed for that host.
 
 **Stage.** Both clients keep their password login but move to `verify-full` TLS, and the
 extractor to the wrapper driver with no plugins. Append to the `extractor` Flux
@@ -268,7 +269,8 @@ append to it instead. `${postgres_host}` and the other vars resolve in that Kust
 postBuild (write `$${postgres_host}` if the manifest carrying the patch is itself
 substituted).
 
-**Flip**, one client at a time; **rollback** is removing that client's flip ops.
+**Flip**, one client at a time; **rollback** is undoing that client's flip (for the
+extractor, the URL goes back to `wrapperPlugins=` too).
 - Extractor: set `wrapperPlugins=iam` in the URL above and add
 
   ```yaml
@@ -290,7 +292,7 @@ substituted).
 
   It then logs in as `DB_IAM_USER` with a fresh token per connection and ignores
   `DB_USER`/`DB_PASSWORD`. TLS is always `verify-full`; `DB_SSLROOTCERT` moves the CA file from
-  `/etc/rds/global-bundle.pem`. Tokens are minted in `AWS_REGION` (set by the EKS pod
+  `/etc/rds/global-bundle.pem` (the stage's `PGSSL*` env no longer applies). Tokens are minted in `AWS_REGION` (set by the EKS pod
   identity webhook), else `AWS_DEFAULT_REGION`; with neither, the first status write fails.
 
 RDS checks a token only at login, so the extractor's pooled connections outlive its 15
