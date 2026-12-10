@@ -1,44 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { parseAsk, vocabulary } from './filters';
-import type { Index } from './types';
+import { EMPTY_FILTER, findRequest, hasCriteria, parseAsk, vocabulary } from './filters';
+import type { Project } from './types';
 
-const index: Index = {
-  projects: [
-    { id: 'PULM_NODULE', name: 'Pulmonary Nodule Cohort', role: 'owner', subjects: 1, sessions: 2 },
-    { id: 'LDCT', name: 'Lung Screening', role: 'none', subjects: 0, sessions: 0 },
-  ],
-  sessions: [
-    {
-      id: 'E1',
-      label: 'PN-1_CT',
-      project: 'PULM_NODULE',
-      subjectId: 'S1',
-      subjectLabel: 'PN-1',
-      date: '2024-03-01',
-      modality: 'CT',
-      accession: '1',
-      type: 'CT CHEST WO CONTRAST',
-      inserted: '2024-03-02',
-      xsiType: 'xnat:ctSessionData',
-    },
-    {
-      id: 'E2',
-      label: 'PN-1_MR',
-      project: 'PULM_NODULE',
-      subjectId: 'S1',
-      subjectLabel: 'PN-1',
-      date: '2025-03-01',
-      modality: 'MR',
-      accession: '',
-      type: 'MRI BRAIN WO CONTRAST',
-      inserted: '2025-03-02',
-      xsiType: 'xnat:mrSessionData',
-    },
-  ],
-};
+const projects: Project[] = [
+  { id: 'PULM_NODULE', name: 'Pulmonary Nodule Cohort', role: 'owner' },
+  { id: 'LDCT', name: 'Lung Screening', role: 'none' },
+];
 
 describe('reading a request without a language model', () => {
-  const vocab = vocabulary(index);
+  const vocab = vocabulary(projects, ['CT', 'MR']);
 
   it('lists only the projects the reader can open', () => {
     expect(vocab.projects).toEqual([['PULM_NODULE', 'Pulmonary Nodule Cohort']]);
@@ -81,5 +51,61 @@ describe('reading a request without a language model', () => {
     expect(none.scanTerms).toEqual([]);
     expect(none.accession).toBe('without');
     expect(parseAsk('CTs with follow-up', vocab).scanTerms).toEqual([]);
+  });
+});
+
+describe("Find's request", () => {
+  const inactive: Project[] = [
+    { id: 'LIVER', name: 'Liver', role: 'member' },
+    { id: 'OWN', name: 'Own', role: 'owner' },
+    {
+      id: '~inactive',
+      name: 'Inactive projects',
+      role: 'viewer',
+      parts: [
+        { id: '202609', role: 'owner' },
+        { id: '202610', role: 'viewer' },
+      ],
+    },
+  ];
+
+  it('has nothing to search for until a filter is set', () => {
+    expect(hasCriteria(EMPTY_FILTER)).toBe(false);
+    expect(hasCriteria({ ...EMPTY_FILTER, q: '  ' })).toBe(false);
+    expect(hasCriteria({ ...EMPTY_FILTER, modalities: ['MR'] })).toBe(true);
+    expect(hasCriteria({ ...EMPTY_FILTER, q: 'PN-1' })).toBe(true);
+  });
+
+  it('sends XNAT project IDs, dates and the accession choice', () => {
+    expect(
+      findRequest(
+        {
+          ...EMPTY_FILTER,
+          projects: ['~inactive', 'LIVER'],
+          modalities: ['CT'],
+          yearFrom: 2020,
+          yearTo: 2021,
+          accession: 'without',
+          scanTerms: ['t1'],
+          q: ' PN ',
+        },
+        inactive,
+      ),
+    ).toEqual({
+      projects: ['202609', '202610', 'LIVER'],
+      modalities: ['CT'],
+      from: '2020-01-01',
+      to: '2021-12-31',
+      accession: 'missing',
+      scan: ['t1'],
+      q: 'PN',
+    });
+  });
+
+  it('turns a role into the projects held in it, and into nothing when none are', () => {
+    expect(findRequest({ ...EMPTY_FILTER, roles: ['owner'] }, inactive)).toEqual({
+      projects: ['OWN', '202609'],
+    });
+    expect(findRequest({ ...EMPTY_FILTER, roles: ['collaborator'] }, inactive)).toBeNull();
   });
 });

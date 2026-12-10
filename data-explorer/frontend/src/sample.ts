@@ -1,8 +1,8 @@
 /* A synthetic site, so the design can be shown anywhere. Loaded only when no backend answers. */
 import { EMPTY_FILTER, parseAsk, vocabulary } from './filters';
-import { iso, summarize } from './format';
-import { uuid } from './http';
-import { INACTIVE, foldInactive } from './inactive';
+import { iso, sortedBy } from './format';
+import { ApiError, uuid } from './http';
+import { INACTIVE, foldInactive, xnatProject } from './inactive';
 import { localDownload, localLists, readRecent, type StoredWorklist } from './lists';
 import type {
   AccessRequest,
@@ -12,9 +12,13 @@ import type {
   Assessor,
   Command,
   DicomTag,
+  Dir,
   Extras,
+  Facet,
   FileGroup,
+  FindRequest,
   Me,
+  ModalityCounts,
   Prearchived,
   Project,
   ProjectPerson,
@@ -23,8 +27,18 @@ import type {
   Report,
   Scan,
   Session,
-  Subject,
+  SessionPage,
+  SessionSort,
 } from './types';
+
+/** A subject as the sample site keeps it: its sessions newest first. */
+interface SampleSubject {
+  id: string;
+  label: string;
+  sex: string;
+  age: number;
+  sessions: string[];
+}
 
 const CPT: Record<string, string> = {
   'CT CHEST WO CONTRAST': '71250',
@@ -36,7 +50,7 @@ const CPT: Record<string, string> = {
 
 /** A plausible header for one image of a synthetic series, as XNAT lists it: one sequence deep.
     MR is Siemens XA's enhanced multi-frame image, whose geometry sits in functional groups. */
-function sampleHeader(s: Session, scan: Scan, subject: Subject | undefined): DicomTag[] {
+function sampleHeader(s: Session, scan: Scan, subject: SampleSubject | undefined): DicomTag[] {
   const mr = (scan.modality || s.modality) === 'MR';
   const study = `1.2.826.0.1.3680043.8.498.${s.id.replace(/\D/g, '') || '1'}`;
   const sopClass = mr ? '1.2.840.10008.5.1.4.1.1.4.1' : '1.2.840.10008.5.1.4.1.1.2';
@@ -264,7 +278,7 @@ interface SampleProject {
 export interface SampleDb {
   projects: Project[];
   sessions: Session[];
-  subjects: Record<string, Subject[]>;
+  subjects: Record<string, SampleSubject[]>;
   scans: Record<string, Scan[]>;
   extras: Record<string, Extras>;
   reports: Record<string, Report>;
@@ -273,6 +287,8 @@ export interface SampleDb {
   prearchive: Prearchived[];
   me: Me;
   recent: Recent[];
+  /** Session counts of projects the user can't open. */
+  closed: Record<string, number>;
 }
 
 function buildSample(): SampleDb {
@@ -404,6 +420,7 @@ function buildSample(): SampleDb {
     people: {},
     requests: {},
     prearchive: [],
+    closed: {},
     me: {
       username: PEOPLE[0][0],
       name: PEOPLE[0][1],
@@ -419,24 +436,18 @@ function buildSample(): SampleDb {
     sNum = 300,
     acc = 272480000;
   for (const d of defs) {
-    const proj: Project = {
+    db.projects.push({
       id: d.id,
       name: d.name,
       description: d.description,
       role: d.role,
       access: d.access,
       pi: d.pi || '',
-      subjects: 0,
-      sessions: 0,
       inactive: !!d.month,
-    };
-    db.projects.push(proj);
+    });
     db.subjects[d.id] = [];
     if (!d.n) {
-      proj.subjects = d.counts![0];
-      proj.sessions = d.counts![1];
-      proj.modalities = ['CT'];
-      proj.lastAdded = iso(daysAgo(12));
+      db.closed[d.id] = d.counts![1];
       continue;
     }
     for (let i = 0; i < d.n; i++) {
@@ -444,7 +455,7 @@ function buildSample(): SampleDb {
         d.prefix === 'EPIC'
           ? `EPIC${between(9200000, 9399999)}`
           : `${d.prefix}-${String(i + 1).padStart(4, '0')}`;
-      const subj: Subject = {
+      const subj: SampleSubject = {
         id: `XNAT_S${String(++sNum).padStart(5, '0')}`,
         label,
         sex: pick(['F', 'M']),
@@ -660,10 +671,6 @@ function buildSample(): SampleDb {
             ? 'Images are still arriving from the scanner.'
             : '',
   }));
-  for (const p of db.projects) {
-    const ss = db.sessions.filter((s) => s.project === p.id);
-    if (ss.length) Object.assign(p, summarize(ss, db.subjects[p.id].length));
-  }
   db.recent = db.sessions
     .filter((s) => ['PULM_NODULE', 'LIVER_METS', 'NEURO_QA'].includes(s.project))
     .slice(0, 60)
@@ -700,21 +707,89 @@ export function sampleApi(): Api {
   };
   const wait = <T>(v: T, ms?: number) => new Promise<T>((ok) => setTimeout(() => ok(v), ms || 120));
   const folded = foldInactive(db.projects, db.sessions, !!db.me.mergeInactiveSubjects);
-  const inactiveSessions = folded.sessions.filter((s) => s.project === INACTIVE);
-  const inactiveSubjects = new Map<string, Subject>();
-  for (const s of inactiveSessions) {
-    if (!inactiveSubjects.has(s.subjectId))
-      inactiveSubjects.set(s.subjectId, { id: s.subjectId, label: s.subjectLabel, sessions: [] });
-    const x = inactiveSubjects.get(s.subjectId)!;
-    x.sessions.push(s.id);
-    if (s.xnatProject && !x.projects?.includes(s.xnatProject))
-      x.projects = [...(x.projects || []), s.xnatProject];
-  }
-  const index = {
-    projects: folded.projects.map((p) =>
-      p.id === INACTIVE ? { ...p, ...summarize(inactiveSessions, inactiveSubjects.size) } : p,
-    ),
-    sessions: folded.sessions,
+  const shown = folded.projects;
+  const all = folded.sessions;
+  const byId = new Map(all.map((s) => [s.id, s]));
+  const sessionsOf = (pid: string) => all.filter((s) => s.project === pid);
+  const subjectsOf = (pid: string): SampleSubject[] => {
+    if (pid !== INACTIVE) return db.subjects[pid] || [];
+    const m = new Map<string, SampleSubject>();
+    for (const s of sortedBy(sessionsOf(INACTIVE), (x) => x.date, -1)) {
+      if (!m.has(s.subjectId))
+        m.set(s.subjectId, {
+          id: s.subjectId,
+          label: s.subjectLabel,
+          sex: '',
+          age: 0,
+          sessions: [],
+        });
+      m.get(s.subjectId)!.sessions.push(s.id);
+    }
+    return [...m.values()];
+  };
+  const page = (
+    list: Session[],
+    q: { sort?: SessionSort; dir?: Dir; page?: number; size?: number },
+  ): SessionPage => {
+    const key: Record<SessionSort, (s: Session) => string> = {
+      date: (s) => s.date,
+      label: (s) => s.label,
+      subject: (s) => s.subjectLabel,
+      modality: (s) => s.modality,
+      inserted: (s) => s.inserted,
+    };
+    const byKey = sortedBy(list, (s) => s.id, 1);
+    const sorted = sortedBy(byKey, key[q.sort || 'date'], q.dir === 'asc' ? 1 : -1);
+    const size = Math.min(100, q.size || 50);
+    const at = Math.max(1, q.page || 1);
+    return { total: list.length, page: at, size, rows: sorted.slice((at - 1) * size, at * size) };
+  };
+  const facet = (list: Session[], key: (s: Session) => string): Facet[] => {
+    const n = new Map<string, number>();
+    for (const s of list) {
+      const k = key(s);
+      if (k) n.set(k, (n.get(k) || 0) + 1);
+    }
+    return [...n].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count);
+  };
+  const facets = (list: Session[]) => ({
+    modality: facet(list, (s) => s.modality),
+    year: facet(list, (s) => (s.date || '').slice(0, 4)),
+    project: facet(list, xnatProject),
+  });
+  const says = (s: Session, q: string) => {
+    const t = q.trim().toLowerCase();
+    return (
+      !t ||
+      s.label.toLowerCase().includes(t) ||
+      s.subjectLabel.toLowerCase().includes(t) ||
+      (s.accession || '').toLowerCase().includes(t)
+    );
+  };
+  const dated = (s: Session, from?: string, to?: string) =>
+    (!from || (s.date || '') >= from) && (!to || (!!s.date && s.date <= to));
+  const scanned = (id: string, terms: string[]) =>
+    terms.every((t) =>
+      (db.scans[id] || []).some((x) => x.type.toLowerCase().includes(t.toLowerCase())),
+    );
+  const matches = (r: FindRequest) => (s: Session) =>
+    (!r.projects?.length || r.projects.includes(xnatProject(s))) &&
+    (!r.modalities?.length || r.modalities.includes(s.modality)) &&
+    dated(s, r.from, r.to) &&
+    says(s, r.q || '') &&
+    (!r.accession ||
+      (r.accession === 'present'
+        ? !!s.accession
+        : r.accession === 'missing'
+          ? !s.accession
+          : s.accession.includes(r.accession))) &&
+    (!r.addedSince || s.inserted >= r.addedSince) &&
+    (!r.scan?.length || scanned(s.id, r.scan));
+  const searches = new Map<string, Session[]>();
+  const search = (token: string) => {
+    const list = searches.get(token);
+    if (!list) throw new ApiError(410, 'This search has expired. Run it again.');
+    return list;
   };
   const lists = localLists(
     db.me,
@@ -739,18 +814,133 @@ export function sampleApi(): Api {
     me: () => wait(db.me, 10),
     projects: () =>
       wait(
-        db.projects.map((p) => ({
-          ...p,
-          subjects: null,
-          sessions: null,
-          months: null,
-          lastAdded: null,
-        })),
+        shown.map((p) => ({ ...p })),
         60,
       ),
-    index: () => wait(index, 700),
-    subjects: (pid) =>
-      wait(pid === INACTIVE ? [...inactiveSubjects.values()] : db.subjects[pid] || []),
+    projectCounts: () => {
+      const out: Record<string, ModalityCounts> = {};
+      for (const p of db.projects) {
+        const c = { MR: 0, CT: 0, PET: 0, other: 0, total: 0 };
+        for (const s of db.sessions)
+          if (s.project === p.id) {
+            if (s.modality === 'MR') c.MR++;
+            else if (s.modality === 'CT') c.CT++;
+            else if (s.modality === 'PT') c.PET++;
+            else c.other++;
+            c.total++;
+          }
+        if (db.closed[p.id]) Object.assign(c, { CT: db.closed[p.id], total: db.closed[p.id] });
+        out[p.id] = c;
+      }
+      return wait(out, 450);
+    },
+    projectSessions: (pid, q) => {
+      const list = sessionsOf(pid).filter(
+        (s) =>
+          says(s, q.q || '') &&
+          (!q.modality?.length || q.modality.includes(s.modality)) &&
+          dated(s, q.from, q.to),
+      );
+      return wait({ ...page(list, q), facets: facets(list) }, 160);
+    },
+    projectSubjects: (pid, q) => {
+      const t = (q.q || '').trim().toLowerCase();
+      const rows = subjectsOf(pid)
+        .filter((x) => !t || x.label.toLowerCase().includes(t))
+        .map((x) => ({
+          id: x.id,
+          label: x.label,
+          sex: x.sex || undefined,
+          age: x.age || undefined,
+          sessions: x.sessions.length,
+          inserted: x.sessions
+            .map((id) => byId.get(id)?.inserted || '')
+            .sort()
+            .pop(),
+        }));
+      const sorted = sortedBy(
+        rows,
+        (x) => (q.sort === 'inserted' ? x.inserted || '' : x.label),
+        q.dir === 'desc' ? -1 : 1,
+      );
+      const size = Math.min(100, q.size || 50);
+      const at = Math.max(1, q.page || 1);
+      return wait(
+        { total: rows.length, page: at, size, rows: sorted.slice((at - 1) * size, at * size) },
+        140,
+      );
+    },
+    subjectSessions: (pid, sid) =>
+      wait(
+        sortedBy(
+          sessionsOf(pid).filter((s) => s.subjectId === sid),
+          (s) => s.date,
+          -1,
+        ),
+        120,
+      ),
+    lookup: (ids) =>
+      wait(
+        ids.map((id) => byId.get(id)).filter((s): s is Session => !!s),
+        90,
+      ),
+    session: (id) => wait(byId.get(id) ?? null, 60),
+    find: (r) => {
+      const ok = matches(r);
+      if (
+        !r.projects?.length &&
+        !r.modalities?.length &&
+        !r.from &&
+        !r.to &&
+        !r.q &&
+        !r.accession &&
+        !r.scan?.length &&
+        !r.addedSince
+      )
+        return Promise.reject(new ApiError(400, 'Choose at least one filter.'));
+      const list = all.filter(ok);
+      const token = uuid();
+      searches.set(token, list);
+      return wait({ token, ...page(list, { ...r, page: 1 }), facets: facets(list) }, 300);
+    },
+    findPage: async (token, at, sort, dir) => {
+      const list = search(token);
+      return wait(page(list, { page: at, sort, dir }), 120);
+    },
+    findIds: async (token, limit) =>
+      wait(
+        search(token)
+          .slice(0, limit)
+          .map((s) => s.id),
+        120,
+      ),
+    quick: (q) => {
+      const t = q.trim().toLowerCase();
+      const subjects = new Map<string, { id: string; label: string; project: string }>();
+      for (const s of all)
+        if (s.subjectLabel.toLowerCase().includes(t) && subjects.size < 10)
+          subjects.set(s.project + s.subjectId, {
+            id: s.subjectId,
+            label: s.subjectLabel,
+            project: s.project,
+          });
+      return wait(
+        {
+          projects: shown
+            .filter((p) => p.id.toLowerCase().includes(t) || p.name.toLowerCase().includes(t))
+            .slice(0, 8)
+            .map((p) => ({ id: p.id, name: p.name })),
+          subjects: [...subjects.values()],
+          sessions: all
+            .filter(
+              (s) =>
+                s.label.toLowerCase().includes(t) || (s.accession || '').toLowerCase().includes(t),
+            )
+            .slice(0, 10),
+        },
+        180,
+      );
+    },
     scans: (eid) => wait(db.scans[eid] || []),
     scanResources: (eid, sid) => {
       const s = (db.scans[eid] || []).find((x) => x.id === sid);
@@ -768,7 +958,7 @@ export function sampleApi(): Api {
         sampleHeader(
           s,
           scan,
-          (db.subjects[s.project] || []).find((x) => x.id === s.subjectId),
+          (db.subjects[xnatProject(s)] || []).find((x) => x.id === (s.xnatSubject || s.subjectId)),
         ),
         150,
       ),
@@ -925,14 +1115,14 @@ export function sampleApi(): Api {
           roi: true,
         });
     },
-    interpret: (q) => wait({ filter: parseAsk(q, vocabulary(index)), model: null }, 450),
-    scanMatches: (terms) => {
-      const ids = new Set<string>();
-      for (const [id, scans] of Object.entries(db.scans))
-        if (terms.every((x) => scans.some((s) => s.type.toLowerCase().includes(x.toLowerCase()))))
-          ids.add(id);
-      return wait(ids, 380);
-    },
+    interpret: (q) =>
+      wait(
+        {
+          filter: parseAsk(q, vocabulary(shown, [...new Set(all.map((s) => s.modality))])),
+          model: null,
+        },
+        450,
+      ),
     thumb: () => null,
     montage: () => null,
     recent: () => {

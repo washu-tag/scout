@@ -1,8 +1,7 @@
 /* Live XNAT, read through the app's own proxy as the signed-in user. */
 import { vocabulary, parseAsk } from './filters';
-import { INACTIVE, foldInactive, xnatProject } from './inactive';
-import { summarize } from './format';
-import { ApiError, getAged, getJson, send, uuid } from './http';
+import { foldInactive, foldSession, inactiveParts, xnatProject } from './inactive';
+import { ApiError, getJson, send, uuid } from './http';
 import { LIST_CALLS, localDownload, localLists, readRecent, remoteLists } from './lists';
 import type {
   AccessRequest,
@@ -12,26 +11,33 @@ import type {
   DownloadRecord,
   FileGroup,
   FileText,
+  Found,
   Interpreted,
   ListStore,
   Me,
+  ModalityCounts,
   Prearchived,
   Project,
   ProjectPerson,
+  Quick,
   Resource,
   Run,
   Scan,
   Session,
-  Subject,
+  SessionPage,
+  SessionQuery,
+  SubjectPage,
+  SubjectQuery,
 } from './types';
 
 // XNAT's own project groups; a site's custom group shows as its name, with viewing rights.
 const PROJECT_GROUPS = ['owner', 'member', 'collaborator'] as const;
 // Annotations made in XNAT's viewer.
 const ROI_COLLECTION = 'icr:roiCollectionData';
-/** How long, in ms, pages show the session index before the next page reads it again; the server
-    keeps its copy as long. */
-export const INDEX_TTL = 60_000;
+/** How long, in ms, a page of sessions or a session looked up is used again without asking. */
+export const FRESH_MS = 30_000;
+/** The most sessions one lookup asks about. */
+export const LOOKUP_MAX = 1000;
 
 type Row = Record<string, string | undefined>;
 
@@ -152,19 +158,37 @@ export function liveApi(): Api {
       );
     return cache.get(key) as Promise<T>;
   };
-  let indexAt = 0;
-  let freshQuery = '';
-  const indexed = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
-    if (Date.now() - indexAt >= INDEX_TTL) {
-      indexAt = Date.now();
-      for (const k of cache.keys())
-        if (k === 'projects' || k === 'index' || k.startsWith('subj:')) cache.delete(k);
+  const born = new Map<string, number>();
+  const fresh = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+    if (Date.now() - (born.get(key) ?? 0) >= FRESH_MS) {
+      cache.delete(key);
+      born.set(key, Date.now());
     }
     return once(key, fn);
   };
-  // The server may answer with a copy it built earlier; date ours from when it was built.
-  const builtAgo = (seconds: number) => {
-    indexAt = Math.min(indexAt, Date.now() - seconds * 1000);
+  const forget = (prefix: string) => {
+    for (const k of cache.keys()) if (k.startsWith(prefix)) cache.delete(k);
+  };
+  // Sessions the server has just shown this user, so a lookup asks only about the others.
+  const seen = new Map<string, { s: Session | null; at: number }>();
+  const fold = async (list: Session[]) => {
+    const parts = inactiveParts(await api.projects());
+    const now = Date.now();
+    const out = list.map((s) => foldSession(s, parts, !!me?.mergeInactiveSubjects));
+    for (const s of out) seen.set(s.id, { s, at: now });
+    return out;
+  };
+  const query = (o: Record<string, string | number | string[] | undefined>) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(o))
+      if (Array.isArray(v)) v.forEach((x) => q.append(k, x));
+      else if (v !== undefined && v !== '') q.set(k, String(v));
+    const t = q.toString();
+    return t ? '?' + t : '';
+  };
+  const sessionPage = async (url: string): Promise<SessionPage> => {
+    const page = await getJson<SessionPage>(url);
+    return { ...page, rows: await fold(page.rows || []) };
   };
   const changed = <T>(pid: string, done: Promise<T>) =>
     done.then((v) => {
@@ -176,7 +200,8 @@ export function liveApi(): Api {
   const waiting = <T>(done: Promise<T>) =>
     done.then((v) => {
       cache.delete('prearc');
-      indexAt = 0;
+      forget('ps:');
+      forget('subj');
       return v;
     });
   const qs = (o: Record<string, string>) => new URLSearchParams(o).toString();
@@ -202,88 +227,73 @@ export function liveApi(): Api {
     mode: 'live',
     me: () => once('me', async () => (me = await getJson<Me>('/api/me'))),
     projects: () =>
-      indexed('projects', async () => {
-        const [read, age] = await getAged<{ projects: Project[] }>(`/api/projects${freshQuery}`);
-        builtAgo(age);
-        return read.projects.map((p) => ({
-          ...p,
-          subjects: null,
-          sessions: null,
-          months: null,
-          modalities: [],
-          lastAdded: null,
-        }));
+      once('projects', async () => {
+        const read = await getJson<{ projects: Project[] }>('/api/projects');
+        return foldInactive(read.projects, []).projects;
       }),
-    index: (fresh?: boolean) => {
-      if (fresh) {
-        indexAt = 0;
-        freshQuery = '?fresh=true';
-      }
-      return indexed('index', async () => {
-        const projectsRead = api.projects();
-        const sessionsRead = getAged<{ fields: (keyof Session)[]; rows: string[][] }>(
-          `/api/sessions${freshQuery}`,
+    projectCounts: () =>
+      fresh('counts', async () => {
+        const { counts } = await getJson<{ counts: Record<string, ModalityCounts> }>(
+          '/api/projects/counts',
         );
-        freshQuery = '';
-        const [projects, [idx, age]] = await Promise.all([projectsRead, sessionsRead]);
-        builtAgo(age);
-        const read = idx.rows.map((r) => {
-          const s = {} as Session;
-          idx.fields.forEach((f, i) => {
-            s[f] = r[i];
-          });
-          return s;
-        });
-        const { projects: shown, sessions } = foldInactive(
-          projects,
-          read,
-          !!me?.mergeInactiveSubjects,
-        );
-        const byProject: Record<string, Session[]> = {};
-        for (const s of sessions) (byProject[s.project] = byProject[s.project] || []).push(s);
-        const list = shown.map((p) => {
-          const ss = byProject[p.id] || [];
-          if (p.role === 'none') return p;
-          return ss.length
-            ? { ...p, ...summarize(ss, new Set(ss.map((s) => s.subjectId)).size) }
-            : { ...p, subjects: 0, sessions: 0, months: new Array(12).fill(0) };
-        });
-        return { projects: list, sessions };
-      });
+        return counts;
+      }),
+    projectSessions: (pid, q: SessionQuery) => {
+      const url = `/api/projects/${enc(pid)}/sessions${query({ ...q })}`;
+      return fresh('ps:' + url, () => sessionPage(url));
     },
-    subjects: (pid) =>
-      indexed('subj:' + pid, async () => {
-        const [{ sessions }, subj] = await Promise.all([
-          api.index(),
-          pid === INACTIVE
-            ? Promise.resolve([])
-            : xnat(`/data/projects/${enc(pid)}/subjects`, { columns: 'ID,label,gender,age,yob' }),
-        ]);
-        const mine = sessions
-          .filter((s) => s.project === pid)
-          .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-        const map = new Map<string, Subject>(
-          subj.map((x) => [
-            x.ID!,
-            {
-              id: x.ID!,
-              label: x.label || '',
-              sex: (x.gender || '').charAt(0).toUpperCase(),
-              age: x.age ? +x.age : null,
-              yob: x.yob || null,
-              sessions: [],
-            },
-          ]),
+    projectSubjects: (pid, q: SubjectQuery) => {
+      const url = `/api/projects/${enc(pid)}/subjects${query({ ...q })}`;
+      return fresh('subjp:' + url, () => getJson<SubjectPage>(url));
+    },
+    subjectSessions: (pid, sid) =>
+      fresh(`subjs:${pid}/${sid}`, async () => {
+        const { rows } = await getJson<{ rows: Session[] }>(
+          `/api/projects/${enc(pid)}/subjects/${enc(sid)}/sessions`,
         );
-        for (const s of mine) {
-          if (!map.has(s.subjectId))
-            map.set(s.subjectId, { id: s.subjectId, label: s.subjectLabel, sessions: [] });
-          const x = map.get(s.subjectId)!;
-          x.sessions.push(s.id);
-          if (s.xnatProject && !x.projects?.includes(s.xnatProject))
-            x.projects = [...(x.projects || []), s.xnatProject];
+        return fold(rows || []);
+      }),
+    lookup: async (ids) => {
+      const now = Date.now();
+      const want = [...new Set(ids)].filter((id) => {
+        const k = seen.get(id);
+        return !k || now - k.at >= FRESH_MS;
+      });
+      for (let i = 0; i < want.length; i += LOOKUP_MAX) {
+        const chunk = want.slice(i, i + LOOKUP_MAX);
+        const { sessions } = await send<{ sessions: Session[] }>('POST', '/api/sessions/lookup', {
+          ids: chunk,
+        });
+        for (const id of chunk) seen.set(id, { s: null, at: Date.now() });
+        await fold(sessions || []);
+      }
+      return ids.map((id) => seen.get(id)?.s).filter((s): s is Session => !!s);
+    },
+    session: async (id) => {
+      const k = seen.get(id);
+      if (k && Date.now() - k.at < FRESH_MS) return k.s;
+      try {
+        return (await fold([await getJson<Session>(`/api/sessions/${enc(id)}`)]))[0];
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) {
+          seen.set(id, { s: null, at: Date.now() });
+          return null;
         }
-        return [...map.values()];
+        throw e;
+      }
+    },
+    find: async (body) => {
+      const found = await send<Found>('POST', '/api/find', body);
+      return { ...found, rows: await fold(found.rows || []) };
+    },
+    findPage: (token, page, sort, dir) =>
+      sessionPage(`/api/find/${enc(token)}${query({ page, sort, dir })}`),
+    findIds: async (token, limit) =>
+      (await getJson<{ ids: string[] }>(`/api/find/${enc(token)}/ids?limit=${limit}`)).ids,
+    quick: (q) =>
+      fresh('quick:' + q, async () => {
+        const r = await getJson<Quick>(`/api/quick?q=${enc(q)}`);
+        return { ...r, sessions: await fold(r.sessions || []) };
       }),
     scans: (eid) =>
       once('scans:' + eid, async () => {
@@ -424,8 +434,6 @@ export function liveApi(): Api {
     deleteIncoming: (x) => waiting(send('DELETE', incoming(x))),
     report: (eid) =>
       once('report:' + eid, async () => {
-        const s = (await api.index()).sessions.find((x) => x.id === eid);
-        if (!s || !s.accession) return null;
         let body: { report?: ReportRow | null };
         try {
           body = await getJson(`/api/report?session=${enc(eid)}`);
@@ -496,13 +504,9 @@ export function liveApi(): Api {
         return await getJson<Interpreted>(`/api/find/interpret?q=${enc(q)}`);
       } catch (e) {
         if (e instanceof ApiError && e.status === 404)
-          return { filter: parseAsk(q, vocabulary(await api.index())), model: null };
+          return { filter: parseAsk(q, vocabulary(await api.projects())), model: null };
         throw e;
       }
-    },
-    scanMatches: async (terms) => {
-      const params = new URLSearchParams(terms.map((t) => ['term', t]));
-      return new Set((await getJson<{ sessions: string[] }>(`/api/find/scans?${params}`)).sessions);
     },
     thumb: (eid, scan) => `/api/xnat/xapi/experiments/${eid}/scan/${enc(scan.id)}/thumbnail`,
     montage: (eid, scan) => `/api/xnat/xapi/experiments/${eid}/scan/${enc(scan.id)}/snapshot/4X4`,

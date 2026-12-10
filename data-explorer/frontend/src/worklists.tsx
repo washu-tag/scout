@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx, Worklists } from './ctx';
-import { OutLink, ScanView, SessionDetail, xnatHref } from './explorer';
+import { Gone, OutLink, ScanView, SessionDetail, xnatHref } from './explorer';
 import { EMPTY_FILTER } from './filters';
 import { describeFilter } from './find';
 import { fmt, iso } from './format';
@@ -46,6 +46,7 @@ import {
   Thumb,
   Tile,
   useLoad,
+  useSessions,
 } from './ui';
 
 interface KindInfo {
@@ -117,7 +118,9 @@ const when = (at: number | string | null | undefined) =>
   at == null
     ? ''
     : new Date(typeof at === 'number' ? at : String(at).replace(' ', 'T')).toISOString();
-const pname = (ctx: Ctx, id: string) => ctx.index?.projects.find((p) => p.id === id)?.name ?? id;
+const pname = (ctx: Ctx, id: string) => ctx.projects.find((p) => p.id === id)?.name ?? id;
+/** The worklist's sessions the user can still read, looked up once per set of items. */
+type Known = ReturnType<typeof useSessions>;
 const nameOf = (w: { members: Member[] } | null, username: string | null | undefined) => {
   const m = w && w.members && w.members.find((x) => x.username === username);
   return (m && m.name) || username || undefined;
@@ -182,14 +185,23 @@ const normalize = (w: Worklist | LoadedWorklist): LoadedWorklist => ({
 });
 
 /* ---------- runs from XNAT, for processing worklists ---------- */
-function useRuns(ctx: Ctx, w: LoadedWorklist | null) {
+function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
   const [runs, setRuns] = useState<Map<string, Run> | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
   const api = ctx.api;
   const projectKey =
     w && w.kind === 'process'
-      ? [...new Set(w.items.map((i) => ctx.byId.get(i.id)?.project).filter(Boolean))]
+      ? [
+          ...new Set(
+            w.items
+              .map((i) => {
+                const s = known.map.get(i.id);
+                return s ? xnatProject(s) : i.project;
+              })
+              .filter(Boolean),
+          ),
+        ]
           .slice(0, 20)
           .join()
       : '';
@@ -368,28 +380,34 @@ const WHERE: Record<ReturnType<Api['listsWhere']>, string> = {
 };
 export function SaveWorklist({
   ctx,
-  results,
+  ids,
+  total,
   ask,
   filter,
   onClose,
   onSaved,
 }: {
   ctx: Ctx;
-  results: Session[];
+  ids: string[];
+  /** How many sessions matched, where that is more than ``ids`` holds. */
+  total?: number;
   ask: string;
   filter: Filter;
   onClose: () => void;
   onSaved?: () => void;
 }) {
-  const picked = results.filter((r) => ctx.sel.has(r.id));
-  const [which, setWhich] = useState<'selected' | 'all'>(picked.length ? 'selected' : 'all');
+  const known = useSessions(ctx.api, ids);
+  const sessions = useMemo(
+    () => ids.map((id) => known.map.get(id)).filter((s): s is Session => !!s),
+    [ids, known.map],
+  );
   const summary = describeFilter(filter, ctx).join(' · ');
   const dated = `${ctx.me.username}_${iso(new Date()).slice(2).replace(/-/g, '')}`;
   const [name, setName] = useState(ask || dated);
   const [kind, setKind] = useState<WorklistKind>('review');
   const [command, setCommand] = useState<WorklistCommand | null>(null);
   const [busy, setBusy] = useState(false);
-  const items = (which === 'selected' ? picked : results).slice(0, MAX_ITEMS);
+  const items = (known.loading ? ids : sessions.map((s) => s.id)).slice(0, MAX_ITEMS);
   const save = async () => {
     setBusy(true);
     try {
@@ -398,7 +416,7 @@ export function SaveWorklist({
         ask: ask || '',
         filter,
         kind,
-        items: items.map((r) => ({ session: r.id })),
+        items: items.map((id) => ({ session: id })),
         command: kind === 'process' ? command : null,
       });
       onClose();
@@ -409,8 +427,8 @@ export function SaveWorklist({
       setBusy(false);
     }
   };
-  const total = which === 'selected' ? picked.length : results.length;
-  const blocked = busy || (kind === 'process' && !command);
+  const matched = Math.max(total ?? 0, ids.length);
+  const blocked = busy || known.loading || !items.length || (kind === 'process' && !command);
   return (
     <Modal
       title="New worklist"
@@ -450,39 +468,21 @@ export function SaveWorklist({
       </div>
       <TaskPicker
         ctx={ctx}
-        sessions={items}
+        sessions={sessions.slice(0, MAX_ITEMS)}
         kind={kind}
         setKind={setKind}
         command={command}
         setCommand={setCommand}
       />
-      {picked.length > 0 && picked.length < results.length && (
-        <div
-          style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
-          role="radiogroup"
-          aria-label="Sessions to include"
-        >
-          {(
-            [
-              ['selected', `The ${fmt.plural(picked.length, 'session')} you selected`],
-              ['all', `All ${fmt.plural(results.length, 'result')}`],
-            ] as const
-          ).map(([k, l]) => (
-            <label key={k} className={`radio-card${which === k ? ' on' : ''}`}>
-              <input
-                type="radio"
-                name="wl-which"
-                checked={which === k}
-                onChange={() => setWhich(k)}
-              />
-              <span>
-                <b>{l}</b>
-              </span>
-            </label>
-          ))}
+      {known.missing.length > 0 && (
+        <div className="note t-slate">
+          <Icon name="lock" />
+          {fmt.plural(known.missing.length, 'session')}
+          {known.missing.length === 1 ? ' is' : ' are'}
+          {' no longer visible to you and will be left out.'}
         </div>
       )}
-      {total > MAX_ITEMS && (
+      {matched > MAX_ITEMS && (
         <div className="note t-amber">
           <Icon name="alert" />
           {'A worklist holds up to '}
@@ -508,14 +508,14 @@ export function SaveWorklist({
 export function AddToWorklist({
   ctx,
   ids,
-  results,
+  total,
   ask,
   filter,
   onClose,
 }: {
   ctx: Ctx;
   ids: string[];
-  results?: Session[];
+  total?: number;
   ask?: string | null;
   filter?: Filter;
   onClose: () => void;
@@ -524,12 +524,12 @@ export function AddToWorklist({
   const [target, setTarget] = useState(mine.length ? mine[0].id : 'new');
   const [step, setStep] = useState<'pick' | 'new'>(mine.length ? 'pick' : 'new');
   const [busy, setBusy] = useState(false);
-  const sessions = results || ids.map((id) => ctx.byId.get(id)).filter((s): s is Session => !!s);
   if (step === 'new')
     return (
       <SaveWorklist
         ctx={ctx}
-        results={sessions}
+        ids={ids}
+        total={total}
         ask={ask || ''}
         filter={filter || EMPTY_FILTER}
         onClose={onClose}
@@ -636,12 +636,21 @@ export function AddToWorklist({
   );
 }
 
-function ChangeTask({ ctx, wl, onClose }: { ctx: Ctx; wl: OpenWorklist; onClose: () => void }) {
+function ChangeTask({
+  ctx,
+  wl,
+  known,
+  onClose,
+}: {
+  ctx: Ctx;
+  wl: OpenWorklist;
+  known: Known;
+  onClose: () => void;
+}) {
   const w = wl.w;
-  const byId = ctx.byId;
   const sessions = useMemo(
-    () => w.items.map((i) => byId.get(i.id)).filter((s): s is Session => !!s),
-    [w.items, byId],
+    () => w.items.map((i) => known.map.get(i.id)).filter((s): s is Session => !!s),
+    [w.items, known.map],
   );
   const was = w.kind || 'review';
   const [kind, setKind] = useState<WorklistKind>(was);
@@ -879,8 +888,15 @@ function MoveLocal({ ctx }: { ctx: Ctx }) {
     setBusy(true);
     const moved: string[] = [];
     for (const w of legacy) {
+      let seen: Set<string>;
+      try {
+        seen = new Set((await ctx.api.lookup(w.items.map((i) => i.id))).map((s) => s.id));
+      } catch (e) {
+        ctx.toast(`${w.name}: ${errorText(e)}`);
+        continue;
+      }
       const items = w.items
-        .filter((i) => ctx.byId.get(i.id))
+        .filter((i) => seen.has(i.id))
         .slice(0, MAX_ITEMS)
         .map((i: LegacyItem) => ({
           session: i.id,
@@ -922,7 +938,7 @@ function MoveLocal({ ctx }: { ctx: Ctx }) {
         {' to Data Explorer to share and keep '}
         {legacy.length === 1 ? 'it' : 'them'}.
       </span>
-      <button className="btn sm" disabled={busy || !ctx.index} onClick={move}>
+      <button className="btn sm" disabled={busy} onClick={move}>
         {busy ? 'Moving…' : 'Move'}
       </button>
     </div>
@@ -1147,7 +1163,9 @@ const isOpen = (wl: WorklistHandle): wl is OpenWorklist => !!wl.w;
 
 export function WorklistPage({ ctx }: { ctx: Ctx }) {
   const wl = useWorklist(ctx, ctx.route.worklist ?? '');
-  const runs = useRuns(ctx, wl.w);
+  const ids = useMemo(() => (wl.w ? wl.w.items.map((i) => i.id) : []), [wl.w]);
+  const known = useSessions(ctx.api, ids);
+  const runs = useRuns(ctx, wl.w, known);
   if (wl.error)
     return (
       <div className="page">
@@ -1171,10 +1189,10 @@ export function WorklistPage({ ctx }: { ctx: Ctx }) {
       </div>
     );
   return ctx.route.session ? (
-    <Runner ctx={ctx} wl={wl} runs={runs} />
+    <Runner ctx={ctx} wl={wl} runs={runs} known={known} />
   ) : (
     <div className="page">
-      <Overview ctx={ctx} wl={wl} runs={runs} />
+      <Overview ctx={ctx} wl={wl} runs={runs} known={known} />
     </div>
   );
 }
@@ -1228,7 +1246,17 @@ const SHOW: [Show, string][] = [
   ['open', 'Unassigned'],
   ['done', 'Done'],
 ];
-function Overview({ ctx, wl, runs }: { ctx: Ctx; wl: OpenWorklist; runs: Runs }) {
+function Overview({
+  ctx,
+  wl,
+  runs,
+  known,
+}: {
+  ctx: Ctx;
+  wl: OpenWorklist;
+  runs: Runs;
+  known: Known;
+}) {
   const w = wl.w;
   const me = ctx.me.username;
   const owner = w.role === 'owner';
@@ -1244,7 +1272,7 @@ function Overview({ ctx, wl, runs }: { ctx: Ctx; wl: OpenWorklist; runs: Runs })
   const runMap = runs.runs;
   const notRun =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => ctx.byId.get(i.id) && !runMap.get(i.id))
+      ? w.items.filter((i) => known.map.has(i.id) && !runMap.get(i.id))
       : [];
   const failed =
     w.kind === 'process' && runMap
@@ -1292,7 +1320,7 @@ function Overview({ ctx, wl, runs }: { ctx: Ctx; wl: OpenWorklist; runs: Runs })
   const checkAnnotations = async () => {
     const list = w.items.filter(
       (i) =>
-        i.state === 'todo' && ctx.byId.get(i.id) && (!i.assignee || i.assignee === me || owner),
+        i.state === 'todo' && known.map.has(i.id) && (!i.assignee || i.assignee === me || owner),
     );
     let found = 0;
     setChecking({ done: 0, total: list.length });
@@ -1385,7 +1413,7 @@ function Overview({ ctx, wl, runs }: { ctx: Ctx; wl: OpenWorklist; runs: Runs })
           'rated_at',
         ],
         ...w.items.map((it, i) => {
-          const s: Partial<Session> = ctx.byId.get(it.id) || {};
+          const s: Partial<Session> = known.map.get(it.id) || {};
           const q: QcResult = it.qc || {};
           return [
             i + 1,
@@ -1595,6 +1623,20 @@ function Overview({ ctx, wl, runs }: { ctx: Ctx; wl: OpenWorklist; runs: Runs })
           {filters.join(' · ')}
         </p>
       )}
+      {known.missing.length > 0 && (
+        <div className="note t-slate">
+          <Icon name="lock" />
+          {fmt.plural(known.missing.length, 'session')}
+          {' in this worklist '}
+          {known.missing.length === 1 ? 'is' : 'are'}
+          {' no longer visible to you. '}
+          {known.missing.length === 1 ? 'It was' : 'They were'}
+          {" deleted, or moved to a project you can't open, so "}
+          {known.missing.length === 1 ? 'it shows' : 'they show'}
+          {' by ID only.'}
+        </div>
+      )}
+      {known.error && <Failed error={known.error} />}
       {w.hidden > 0 && (
         <div className="note t-slate">
           <Icon name="lock" />
@@ -1688,7 +1730,8 @@ function Overview({ ctx, wl, runs }: { ctx: Ctx; wl: OpenWorklist; runs: Runs })
           </thead>
           <tbody>
             {rows.map(([it, i]) => {
-              const s = ctx.byId.get(it.id);
+              const s = known.map.get(it.id);
+              const gone = !known.loading && !s;
               const run = runMap?.get(it.id);
               const [l, t] = status(w, it, run);
               const flagged = it.qc
@@ -1716,10 +1759,15 @@ function Overview({ ctx, wl, runs }: { ctx: Ctx; wl: OpenWorklist; runs: Runs })
                     </Pill>
                   </td>
                   <td style={{ fontWeight: 600 }}>
-                    {s ? s.label : it.id}
+                    {s ? s.label : <span className="mono">{it.id}</span>}
                     {s && (
                       <div className="muted" style={{ fontSize: '12.5px', fontWeight: 400 }}>
                         {s.subjectLabel}
+                      </div>
+                    )}
+                    {gone && (
+                      <div className="muted" style={{ fontSize: '12.5px', fontWeight: 400 }}>
+                        No longer visible to you
                       </div>
                     )}
                   </td>
@@ -1776,8 +1824,10 @@ function Overview({ ctx, wl, runs }: { ctx: Ctx; wl: OpenWorklist; runs: Runs })
           </tbody>
         </table>
       </div>
-      {multi && <Activity ctx={ctx} w={w} />}
-      {modal === 'task' && <ChangeTask ctx={ctx} wl={wl} onClose={() => setModal(null)} />}
+      {multi && <Activity ctx={ctx} w={w} known={known} />}
+      {modal === 'task' && (
+        <ChangeTask ctx={ctx} wl={wl} known={known} onClose={() => setModal(null)} />
+      )}
       {modal === 'share' && <ShareModal ctx={ctx} wl={wl} onClose={() => setModal(null)} />}
     </div>
   );
@@ -1796,9 +1846,9 @@ interface ActivityDetail {
   sessions?: number;
 }
 
-function Activity({ ctx, w }: { ctx: Ctx; w: LoadedWorklist }) {
+function Activity({ ctx, w, known }: { ctx: Ctx; w: LoadedWorklist; known: Known }) {
   const label = (sid: string | null) => {
-    const s = sid && ctx.byId.get(sid);
+    const s = sid && known.map.get(sid);
     return s ? s.label : sid;
   };
   const who = (u: string | null | undefined) => youOr(ctx, w, u);
@@ -1863,12 +1913,22 @@ function Activity({ ctx, w }: { ctx: Ctx; w: LoadedWorklist }) {
 }
 
 /* ---------- working through one session ---------- */
-function Runner({ ctx, wl, runs }: { ctx: Ctx; wl: OpenWorklist; runs: Runs }) {
+function Runner({
+  ctx,
+  wl,
+  runs,
+  known,
+}: {
+  ctx: Ctx;
+  wl: OpenWorklist;
+  runs: Runs;
+  known: Known;
+}) {
   const w = wl.w;
   const me = ctx.me.username;
   const i = w.items.findIndex((x) => x.id === ctx.route.session);
   const item: Item | undefined = w.items[i];
-  const session = ctx.route.session ? ctx.byId.get(ctx.route.session) : undefined;
+  const session = ctx.route.session ? known.map.get(ctx.route.session) : undefined;
   const [rev, setRev] = useState(0);
   const p = progress(w, runs.runs);
   const nav = ctx.nav;
@@ -2102,9 +2162,13 @@ function Runner({ ctx, wl, runs }: { ctx: Ctx; wl: OpenWorklist; runs: Runs }) {
               />
             )}
           </>
+        ) : known.loading ? (
+          <div className="detail-in">
+            <Loading what="the session" />
+          </div>
         ) : (
           <div className="detail-in">
-            <Failed error={new Error(`${item.id} is no longer in your XNAT projects.`)} />
+            <Gone what="session" id={item.id} error={known.error} />
           </div>
         )}
       </div>
@@ -2141,7 +2205,7 @@ function QcPanel({
   const [at, setAt] = useState(0);
   const value = (s: Scan) =>
     ratings[s.id] || ctx.quality[session.id + '/' + s.id] || s.quality || '';
-  const role = ctx.index ? projectRoles(ctx.index.projects).get(xnatProject(session)) : undefined;
+  const role = projectRoles(ctx.projects).get(xnatProject(session));
   const toXnat = role === 'owner' || role === 'member';
   const rate = (s: Scan, v: string) => {
     if (readOnly) return;

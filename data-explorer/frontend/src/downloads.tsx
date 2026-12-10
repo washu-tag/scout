@@ -12,7 +12,7 @@ import type {
   Session,
   Tone,
 } from './types';
-import { Failed, Icon, Loading, Pill, Tile, useLoad } from './ui';
+import { Failed, Icon, Loading, Pill, Tile, useLoad, useSessions } from './ui';
 
 /* The download tab: large downloads run here, at the top level of their own tab, because browsers
  refuse a folder picker to a frame whose origin differs from the page around it, and the launchpad
@@ -1182,19 +1182,21 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [listed, setListed] = useState(0);
   const [error, setError] = useState<unknown>(null);
+  const known = useSessions(ctx.api, job.data?.sessions ?? []);
   const sessions = job.data
-    ? job.data.sessions.map((sid) => ctx.byId.get(sid)).filter((s): s is Session => !!s)
+    ? job.data.sessions.map((sid) => known.map.get(sid)).filter((s): s is Session => !!s)
     : [];
+  const looked = !!job.data && !known.loading;
   useEffect(() => {
-    if (!job.data || !ctx.index || plan || framed || finished || !mine) return;
+    if (!job.data || !looked || plan || framed || finished || !mine) return;
     report({ status: 'listing', filesDone: 0, filesTotal: sessions.length }, true);
     listFiles(ctx, job.data, sessions, (n) => {
       setListed(n);
       report({ status: 'listing', filesDone: n, filesTotal: sessions.length });
     }).then(setPlan, setError);
-    // Lists once, when the plan, the session index and the lock are all in.
+    // Lists once, when the plan, its sessions and the lock are all in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job.data, ctx.index, mine]);
+  }, [job.data, looked, mine]);
   const folderMode =
     job.data && job.data.mode !== 'parts' && (canPickFolder() || ctx.api.mode === 'sample');
   // A reload or pasted link can land this page in the launchpad's frame, where the browser won't
@@ -1233,7 +1235,7 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
       </div>
     );
   const name = job.data ? jobName(job.data, sessions, job.data.attempt) : '';
-  const missing = job.data ? job.data.sessions.length - sessions.length : 0;
+  const missing = looked ? known.missing.length : 0;
   return (
     <div className="wrap dm">
       {job.data && (
@@ -1285,7 +1287,7 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
             {fmt.plural(missing, 'session')}
             {' in this download '}
             {missing === 1 ? 'is' : 'are'}
-            {' no longer in your XNAT projects and will be left out.'}
+            {' no longer visible to you and will be left out.'}
           </span>
         </div>
       )}

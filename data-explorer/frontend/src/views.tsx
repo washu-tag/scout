@@ -1,22 +1,26 @@
 /* Data Explorer home, the project tables (sessions, people, incoming), downloads and the selection tray. */
-import { Fragment, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
+import { TypeBar, TypeLegend, modColor, splitCounts } from './charts';
 import { ZIP_LIMIT, canPickFolder, isLive, useDownloadFeed } from './downloads';
 import { OutLink, xnatHref } from './explorer';
-import { MOD_TONE, ROLE, fmt, sortedBy } from './format';
+import { ROLE, fmt, sortedBy } from './format';
 import { isInactive, projectRoles } from './inactive';
 import { isMr, isRoutine } from './scans';
 import type {
   DownloadPlan,
   FileGroup,
+  ModalityCounts,
   Person,
   Prearchived,
   Project,
   ProjectRole,
   Scan,
   Session,
+  SessionQuery,
+  SessionSort,
 } from './types';
 import {
   Avatar,
@@ -26,13 +30,19 @@ import {
   Loading,
   Mod,
   Modal,
+  Pager,
   Pill,
   RolePill,
-  Spark,
+  SessionThumb,
+  Skeleton,
   projectTile,
+  projectTotal,
   StatusPill,
   Tile,
+  useDebounced,
   useLoad,
+  useSessions,
+  useSlow,
 } from './ui';
 import { AddToWorklist, WorklistCards } from './worklists';
 
@@ -55,7 +65,9 @@ function SortTh({
   return (
     <th className={cls} aria-sort={on ? (sort[1] > 0 ? 'ascending' : 'descending') : 'none'}>
       <button
-        onClick={() => setSort([col, on ? -sort[1] : col === 'name' || col === 'label' ? 1 : -1])}
+        onClick={() =>
+          setSort([col, on ? -sort[1] : ['name', 'label', 'subject'].includes(col) ? 1 : -1])
+        }
       >
         {children}
         {on && <span style={{ fontSize: '10px' }}>{sort[1] > 0 ? '▲' : '▼'}</span>}
@@ -65,55 +77,79 @@ function SortTh({
 }
 
 /* ---------- home ---------- */
-type ProjectCol = 'name' | 'subjects' | 'sessions' | 'lastAdded';
+type ProjectCol = 'name' | 'size' | 'role';
+const ROLE_RANK: Record<ProjectRole, number> = {
+  owner: 0,
+  member: 1,
+  collaborator: 2,
+  viewer: 3,
+  none: 4,
+};
+
+/** A project's counts, Inactive projects adding up the projects inside. */
+const countsOf = (
+  p: Project,
+  counts: Record<string, ModalityCounts> | null,
+): ModalityCounts | null => {
+  if (!counts) return null;
+  if (!p.parts) return counts[p.id] || null;
+  const sum: ModalityCounts = { MR: 0, CT: 0, PET: 0, other: 0, total: 0 };
+  for (const x of p.parts) {
+    const c = counts[x.id];
+    if (c) (Object.keys(sum) as (keyof ModalityCounts)[]).forEach((k) => (sum[k] += c[k] || 0));
+  }
+  return sum;
+};
 
 export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
-  const { api, nav } = ctx;
-  const index = ctx.index!;
+  const { api, nav, projects: all } = ctx;
   const [q, setQ] = useState('');
   const [role, setRole] = useState('all');
-  const [sort, setSort] = useState<Sort>(['lastAdded', -1]);
-  const [all, setAll] = useState(false);
+  const [sort, setSort] = useState<Sort>(['name', 1]);
+  const [more, setMore] = useState(false);
   const prearc = useLoad(() => api.prearchive(), []);
-  const byId = ctx.byId;
-  const recent = api
+  const recentIds = api
     .recent()
-    .map((r) => ({ ...r, s: byId.get(r.id) }))
-    .filter((r): r is typeof r & { s: Session } => !!r.s)
+    .map((r) => r.id)
+    .slice(0, 6);
+  const recent = useSessions(api, recentIds);
+  const opened = new Map(api.recent().map((r) => [r.id, r.at]));
+  const picks = recentIds
+    .map((id) => recent.map.get(id))
+    .filter((s): s is Session => !!s)
     .slice(0, 3);
+  const counts = ctx.counts;
   const projects = useMemo(() => {
+    const size = (p: Project) => projectTotal(p, counts) ?? -1;
     const s = q.trim().toLowerCase();
-    return index.projects
-      .filter(
-        (p) =>
-          (role === 'all' || p.role === role) &&
-          (!s ||
-            p.id.toLowerCase().includes(s) ||
-            p.name.toLowerCase().includes(s) ||
-            (p.description || '').toLowerCase().includes(s) ||
-            (p.pi || '').toLowerCase().includes(s)),
-      )
-      .sort((a, b) => {
-        const [c, d] = sort as [ProjectCol, number];
-        const x = a[c] ?? (c === 'subjects' || c === 'sessions' ? -1 : ''),
-          y = b[c] ?? (c === 'subjects' || c === 'sessions' ? -1 : '');
-        return (
-          (typeof x === 'number' && typeof y === 'number'
-            ? x - y
-            : String(x).localeCompare(String(y), undefined, { numeric: true })) * d
-        );
-      });
-  }, [index, q, role, sort]);
-  const counts = index.projects.reduce<Record<string, number>>(
+    const [c, d] = sort as [ProjectCol, number];
+    const list = all.filter(
+      (p) =>
+        (role === 'all' || p.role === role) &&
+        (!s ||
+          p.id.toLowerCase().includes(s) ||
+          p.name.toLowerCase().includes(s) ||
+          (p.description || '').toLowerCase().includes(s) ||
+          (p.pi || '').toLowerCase().includes(s)),
+    );
+    const byName = sortedBy(list, (p) => p.name, 1);
+    if (c === 'name') return d > 0 ? byName : byName.reverse();
+    const key = (p: Project) => (c === 'size' ? size(p) : (ROLE_RANK[p.role] ?? 5));
+    return [...byName].sort((a, b) => (key(a) - key(b)) * (c === 'size' ? d : -d));
+  }, [all, q, role, sort, counts]);
+  const tally = all.reduce<Record<string, number>>(
     (m, p) => ((m[p.role] = (m[p.role] || 0) + 1), m),
     {},
   );
-  const roles = projectRoles(index.projects);
+  const roles = projectRoles(all);
   const waiting = (prearc.data || []).filter((x) =>
     ['owner', 'member'].includes(roles.get(x.project) ?? ''),
   );
   const attention = waiting.filter((x) => x.status === 'CONFLICT' || x.status === 'ERROR').length;
-  const shown = all ? projects : projects.slice(0, 40);
+  const shown = more ? projects : projects.slice(0, 40);
+  const sessionsTotal = ctx.counts
+    ? all.reduce((a, p) => a + (p.role === 'none' ? 0 : projectTotal(p, ctx.counts) || 0), 0)
+    : null;
   return (
     <div className="wrap">
       {bar &&
@@ -131,7 +167,7 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
           </>,
           bar,
         )}
-      {recent.length > 0 && (
+      {(picks.length > 0 || recent.missing.length > 0) && (
         <section className="sec">
           <div className="sec-h">
             <div>
@@ -139,34 +175,47 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
               <span className="sub">Sessions you opened recently</span>
             </div>
           </div>
-          <div className="grid3">
-            {recent.map(({ s, at }) => {
-              const p = index.projects.find((x) => x.id === s.project);
-              return (
-                <button
-                  key={s.id}
-                  className={`card t-${MOD_TONE[s.modality] || 'slate'}`}
-                  onClick={() => nav({ project: s.project, subject: s.subjectId, session: s.id })}
-                >
-                  <Tile tone={MOD_TONE[s.modality] || 'slate'} icon="session" />
-                  <span className="card-body">
-                    <span className="card-title trunc">{s.label}</span>
-                    <p className="trunc">
-                      {p ? p.name : s.project}
-                      {' · '}
-                      {fmt.date(s.date)}
-                    </p>
-                    <span className="stats">
-                      <span>
-                        {'Opened '}
-                        {fmt.rel(at)}
+          {picks.length > 0 && (
+            <div className="grid3">
+              {picks.map((s) => {
+                const p = all.find((x) => x.id === s.project);
+                return (
+                  <button
+                    key={s.id}
+                    className="card resume"
+                    onClick={() => nav({ project: s.project, subject: s.subjectId, session: s.id })}
+                  >
+                    <SessionThumb api={api} sessionId={s.id} />
+                    <span className="card-body">
+                      <span className="card-title trunc">{s.label}</span>
+                      <p className="trunc">
+                        {p ? p.name : s.project}
+                        {' · '}
+                        {fmt.date(s.date)}
+                      </p>
+                      <span className="stats">
+                        <Mod m={s.modality} />
+                        <span>
+                          {'Opened '}
+                          {fmt.rel(opened.get(s.id))}
+                        </span>
                       </span>
                     </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {recent.missing.length > 0 && (
+            <p className="muted gone">
+              <Icon name="lock" size={14} />
+              {fmt.plural(recent.missing.length, 'session')}
+              {' you opened recently '}
+              {recent.missing.length === 1 ? 'is' : 'are'}
+              {' no longer visible to you: '}
+              <span className="mono">{recent.missing.join(', ')}</span>
+            </p>
+          )}
         </section>
       )}
       <WorklistCards ctx={ctx} />
@@ -200,13 +249,13 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
           <div>
             <h2>Projects</h2>
             <span className="sub">
-              {fmt.num(index.projects.length)}
+              {fmt.num(all.length)}
               {' you can see'}
-              {!index.sessions && !ctx.indexError ? ' · counting sessions…' : ''}
+              {sessionsTotal ? ` · ${fmt.plural(sessionsTotal, 'session')} you can open` : ''}
             </span>
           </div>
+          <TypeLegend />
         </div>
-        {!!ctx.indexError && <Failed error={ctx.indexError} />}
         <div className="p-row">
           <div className="seg" role="tablist" aria-label="Your role">
             {[
@@ -227,7 +276,7 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
                   <>
                     {' '}
                     <span className="num" style={{ opacity: 0.7 }}>
-                      {counts[k] || 0}
+                      {tally[k] || 0}
                     </span>
                   </>
                 )}
@@ -246,97 +295,92 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
           </div>
         </div>
         <div className="tbl">
-          <table>
+          <table className="projects">
             <thead>
               <tr>
                 <SortTh col="name" sort={sort} setSort={setSort}>
                   Project
                 </SortTh>
-                <th>Your role</th>
-                <SortTh col="subjects" sort={sort} setSort={setSort} cls="num">
-                  Subjects
+                <SortTh col="role" sort={sort} setSort={setSort}>
+                  Your role
                 </SortTh>
-                <SortTh col="sessions" sort={sort} setSort={setSort}>
-                  Sessions
-                </SortTh>
-                <th>Added, 12 months</th>
-                <SortTh col="lastAdded" sort={sort} setSort={setSort}>
-                  Last added
+                <SortTh col="size" sort={sort} setSort={setSort} cls="p-size">
+                  Sessions by type
                 </SortTh>
               </tr>
             </thead>
             <tbody>
-              {shown.map((p) => (
-                <tr key={p.id} className="click" onClick={() => nav({ project: p.id })}>
-                  <td style={{ whiteSpace: 'normal', minWidth: '280px' }}>
-                    <div className="who">
-                      <Tile {...projectTile(p)} size={36} />
-                      <div style={{ minWidth: 0 }}>
-                        <a
-                          href={ctx.href({ project: p.id })}
-                          onClick={(ev) => {
-                            ev.preventDefault();
-                          }}
-                          style={{ fontWeight: 600, color: 'var(--ink)', textDecoration: 'none' }}
-                        >
-                          {p.name}
-                        </a>
-                        {isInactive(p) ? (
-                          <>
-                            {' '}
-                            <Pill tone="cyan">{fmt.plural(p.parts?.length, 'project')}</Pill>
-                          </>
-                        ) : (
-                          p.name !== p.id && (
+              {shown.map((p) => {
+                const c = countsOf(p, ctx.counts);
+                return (
+                  <tr key={p.id} className="click" onClick={() => nav({ project: p.id })}>
+                    <td style={{ whiteSpace: 'normal', minWidth: '280px' }}>
+                      <div className="who">
+                        <Tile {...projectTile(p)} size={36} />
+                        <div style={{ minWidth: 0 }}>
+                          <a
+                            href={ctx.href({ project: p.id })}
+                            onClick={(ev) => {
+                              ev.preventDefault();
+                            }}
+                            style={{
+                              fontWeight: 600,
+                              color: 'var(--ink)',
+                              textDecoration: 'none',
+                            }}
+                          >
+                            {p.name}
+                          </a>
+                          {isInactive(p) ? (
                             <>
                               {' '}
-                              <span className="mono muted">{p.id}</span>
+                              <Pill tone="cyan">{fmt.plural(p.parts?.length, 'project')}</Pill>
                             </>
-                          )
-                        )}
-                        <div
-                          className="muted"
-                          style={{
-                            fontSize: '13px',
-                            maxWidth: '56ch',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {p.description}
+                          ) : (
+                            p.name !== p.id && (
+                              <>
+                                {' '}
+                                <span className="mono muted">{p.id}</span>
+                              </>
+                            )
+                          )}
+                          <div className="muted p-desc">
+                            {p.pi && <span className="p-pi">{`PI ${p.pi}`}</span>}
+                            {p.description}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </td>
-                  <td>
-                    {isInactive(p) ? <span className="muted">—</span> : <RolePill role={p.role} />}
-                  </td>
-                  <td className="num">
-                    {p.subjects == null ? <span className="muted">…</span> : fmt.num(p.subjects)}
-                  </td>
-                  <td>
-                    {p.sessions == null ? (
-                      <span className="muted">…</span>
-                    ) : (
-                      <span className="num">{fmt.num(p.sessions)}</span>
-                    )}{' '}
-                    {(p.modalities || []).slice(0, 2).map((m) => (
-                      <Mod key={m} m={m} />
-                    ))}
-                  </td>
-                  <td>
-                    <Spark months={p.months} />
-                  </td>
-                  <td className="muted">{p.lastAdded ? fmt.rel(p.lastAdded) : '—'}</td>
-                </tr>
-              ))}
+                    </td>
+                    <td>
+                      {isInactive(p) ? (
+                        <span className="muted">—</span>
+                      ) : (
+                        <RolePill role={p.role} />
+                      )}
+                    </td>
+                    <td className="p-size" onClick={(ev) => c && ev.stopPropagation()}>
+                      {c ? (
+                        <span className="p-bar">
+                          <TypeBar counts={c} />
+                          <span className="num">{fmt.num(splitCounts(c).total)}</span>
+                        </span>
+                      ) : ctx.counts ? (
+                        <span className="muted">—</span>
+                      ) : (
+                        <span className="p-bar" aria-hidden="true">
+                          <span className="skel tbar-skel" />
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
         {!projects.length && <p className="muted">No project matches.</p>}
-        {!all && projects.length > 40 && (
-          <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setAll(true)}>
+        {!more && projects.length > 40 && (
+          <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setMore(true)}>
             {'Show all '}
             {fmt.num(projects.length)}
             {' projects'}
@@ -348,77 +392,127 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
 }
 
 /* ---------- sessions table ---------- */
+const PAGE = 50;
+const SELECT_MAX = 1000;
+const yearsAgo = (n: number) => {
+  const t = new Date();
+  t.setFullYear(t.getFullYear() - n);
+  return t.toISOString().slice(0, 10);
+};
+const DATES: [string, string, () => string][] = [
+  ['all', 'Any time', () => ''],
+  ['1y', 'Last year', () => yearsAgo(1)],
+  ['3y', 'Last 3 years', () => yearsAgo(3)],
+];
+
+/** "Reading N sessions from XNAT…", for a first page that is slow to come. */
+export function Reading({ ctx, project }: { ctx: Ctx; project: Project }) {
+  const n = projectTotal(project, ctx.counts);
+  return (
+    <p className="reading" role="status">
+      <span className="spin sm" aria-hidden="true" />
+      {n ? `Reading ${fmt.plural(n, 'session')} from XNAT…` : 'Reading these sessions from XNAT…'}
+    </p>
+  );
+}
+
 export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) {
-  const sessions = ctx.index?.sessions;
-  const all = useMemo(
-    () => (sessions || []).filter((s) => s.project === project.id),
-    [sessions, project.id],
-  );
-  const mods = [...new Set(all.map((s) => s.modality).filter(Boolean))];
-  const [q, setQ] = useState('');
-  const typed = useDeferredValue(q);
-  const [mod, setMod] = useState('');
-  const [since, setSince] = useState('all');
+  const { api } = ctx;
+  const [text, setText] = useState('');
+  const q = useDebounced(text.trim(), 400);
+  const [mods, setMods] = useState<string[]>([]);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [sort, setSort] = useState<Sort>(['date', -1]);
-  const [limit, setLimit] = useState(200);
-  const sorted = useMemo(
-    () => sortedBy(all, (x) => String(x[sort[0] as keyof Session] || ''), sort[1]),
-    [all, sort],
+  const filters = { q, modality: mods, from, to };
+  const fkey = JSON.stringify([filters, sort]);
+  const [paged, setPaged] = useState({ key: fkey, page: 1 });
+  const page = paged.key === fkey ? paged.page : 1;
+  const query: SessionQuery = {
+    ...filters,
+    sort: sort[0] as SessionSort,
+    dir: sort[1] > 0 ? 'asc' : 'desc',
+    page,
+    size: PAGE,
+  };
+  const got = useLoad(
+    () => api.projectSessions(project.id, query),
+    [project.id, JSON.stringify(query)],
+    { keep: true },
   );
-  const rows = useMemo(() => {
-    const s = typed.trim().toLowerCase();
-    const cut =
-      since === 'all'
-        ? ''
-        : (() => {
-            const t = new Date();
-            t.setFullYear(t.getFullYear() - (since === '1y' ? 1 : 3));
-            return t.toISOString().slice(0, 10);
-          })();
-    return sorted.filter(
-      (x) =>
-        (!mod || x.modality === mod) &&
-        (!cut || (x.date || '') >= cut) &&
-        (!s ||
-          x.label.toLowerCase().includes(s) ||
-          (x.subjectLabel || '').toLowerCase().includes(s) ||
-          (x.accession || '').toLowerCase().includes(s) ||
-          (x.type || '').toLowerCase().includes(s)),
-    );
-  }, [sorted, typed, mod, since]);
-  const allSel = rows.length > 0 && rows.every((r) => ctx.sel.has(r.id));
+  const base = useLoad(
+    () =>
+      api.projectSessions(project.id, {
+        q,
+        from,
+        to,
+        sort: 'date',
+        dir: 'desc',
+        page: 1,
+        size: PAGE,
+      }),
+    [project.id, q, from, to],
+    { keep: true },
+  );
+  const slow = useSlow(got.data ? null : `sessions:${project.id}`);
+  const [busy, setBusy] = useState(false);
+  const data = got.data;
+  const rows = data?.rows || [];
+  const total = data?.total ?? 0;
+  const counts = new Map((base.data?.facets?.modality || []).map((f) => [f.value, f.count]));
+  const chips = [...new Set([...counts.keys(), ...mods])];
+  const since =
+    DATES.find(([k, , f]) => k !== 'all' && from === f() && !to)?.[0] || (from || to ? '' : 'all');
+  const ids = rows.map((r) => r.id);
+  const pageSel = ids.length > 0 && ids.every((id) => ctx.sel.has(id));
+  const toggleMod = (m: string) =>
+    setMods(mods.includes(m) ? mods.filter((x) => x !== m) : [...mods, m]);
+  const selectAll = async () => {
+    setBusy(true);
+    try {
+      const want = Math.min(total, SELECT_MAX);
+      const got: string[] = [];
+      for (let p = 1; got.length < want; p++) {
+        const r = await api.projectSessions(project.id, { ...query, page: p, size: 100 });
+        if (!r.rows.length) break;
+        got.push(...r.rows.map((x) => x.id));
+      }
+      ctx.toggleSel(got.slice(0, want), true);
+      ctx.toast(
+        total > SELECT_MAX
+          ? `Selected the first ${fmt.num(SELECT_MAX)} of ${fmt.num(total)} sessions.`
+          : `Selected all ${fmt.plural(want, 'session')}.`,
+      );
+    } catch (e) {
+      ctx.toast((e as Error).message);
+    }
+    setBusy(false);
+  };
   return (
     <div className="wrap" style={{ gap: '16px', paddingTop: '20px' }}>
       <div className="p-row">
-        <div className="chips">
+        <div className="chips" role="group" aria-label="Modality">
           <span className="muted" style={{ fontSize: '13px' }}>
             Modality
           </span>
-          {['', ...mods].map((m) => (
+          <button
+            className={`chip${mods.length ? '' : ' on'}`}
+            aria-pressed={!mods.length}
+            onClick={() => setMods([])}
+          >
+            All
+            {base.data && <span className="n num">{fmt.num(base.data.total)}</span>}
+          </button>
+          {chips.map((m) => (
             <button
-              key={m || 'all'}
-              className={`chip${mod === m ? ' on' : ''}`}
-              aria-pressed={mod === m}
-              onClick={() => setMod(m)}
+              key={m}
+              className={`chip${mods.includes(m) ? ' on' : ''}`}
+              aria-pressed={mods.includes(m)}
+              onClick={() => toggleMod(m)}
             >
-              {m || 'All'}
-            </button>
-          ))}
-          <span className="muted" style={{ fontSize: '13px', marginLeft: '8px' }}>
-            Exam date
-          </span>
-          {[
-            ['all', 'Any time'],
-            ['1y', 'Last year'],
-            ['3y', 'Last 3 years'],
-          ].map(([k, l]) => (
-            <button
-              key={k}
-              className={`chip${since === k ? ' on' : ''}`}
-              aria-pressed={since === k}
-              onClick={() => setSince(k)}
-            >
-              {l}
+              <i className="chip-dot" style={{ background: modColor(m) }} aria-hidden="true" />
+              {m}
+              <span className="n num">{fmt.num(counts.get(m) || 0)}</span>
             </button>
           ))}
         </div>
@@ -427,13 +521,69 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
           <input
             id="sess-q"
             aria-label="Filter sessions"
-            placeholder="Session, subject, accession, exam"
-            value={q}
-            onChange={(ev) => setQ(ev.target.value)}
+            placeholder="Session, subject or accession"
+            value={text}
+            onChange={(ev) => setText(ev.target.value)}
           />
         </div>
       </div>
-      <div className="tbl">
+      <div className="chips" role="group" aria-label="Exam date">
+        <span className="muted" style={{ fontSize: '13px' }}>
+          Exam date
+        </span>
+        {DATES.map(([k, l, f]) => (
+          <button
+            key={k}
+            className={`chip${since === k ? ' on' : ''}`}
+            aria-pressed={since === k}
+            onClick={() => {
+              setFrom(f());
+              setTo('');
+            }}
+          >
+            {l}
+          </button>
+        ))}
+        <label className="date-in">
+          <span className="muted">From</span>
+          <input
+            type="date"
+            aria-label="Exam date from"
+            value={from}
+            max={to || undefined}
+            onChange={(ev) => setFrom(ev.target.value)}
+          />
+        </label>
+        <label className="date-in">
+          <span className="muted">to</span>
+          <input
+            type="date"
+            aria-label="Exam date to"
+            value={to}
+            min={from || undefined}
+            onChange={(ev) => setTo(ev.target.value)}
+          />
+        </label>
+      </div>
+      {pageSel && total > ids.length && (
+        <div className="note t-indigo sel-note">
+          <Icon name="check" />
+          <span>
+            {'The '}
+            {fmt.plural(ids.length, 'session')}
+            {' on this page are selected. '}
+            <button className="link" disabled={busy} onClick={selectAll}>
+              {busy
+                ? 'Selecting…'
+                : total > SELECT_MAX
+                  ? `Select the first ${fmt.num(SELECT_MAX)} of ${fmt.num(total)} matching`
+                  : `Select all ${fmt.num(total)} matching`}
+            </button>
+          </span>
+        </div>
+      )}
+      {got.error && <Failed error={got.error} />}
+      <div className={`tbl${got.loading && data ? ' busy' : ''}`}>
         <table>
           <thead>
             <tr>
@@ -441,42 +591,34 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
                 <input
                   type="checkbox"
                   className="check"
-                  aria-label="Select all shown sessions"
-                  checked={allSel}
-                  onChange={() =>
-                    ctx.toggleSel(
-                      rows.map((r) => r.id),
-                      !allSel,
-                    )
-                  }
+                  aria-label="Select the sessions on this page"
+                  checked={pageSel}
+                  disabled={!ids.length}
+                  onChange={() => ctx.toggleSel(ids, !pageSel)}
                 />
               </th>
               <SortTh col="label" sort={sort} setSort={setSort}>
                 Session
               </SortTh>
-              <SortTh col="subjectLabel" sort={sort} setSort={setSort}>
+              <SortTh col="subject" sort={sort} setSort={setSort}>
                 Subject
               </SortTh>
-              {isInactive(project) && (
-                <SortTh col="xnatProject" sort={sort} setSort={setSort}>
-                  Project
-                </SortTh>
-              )}
+              {isInactive(project) && <th>Project</th>}
               <SortTh col="date" sort={sort} setSort={setSort}>
                 Exam date
               </SortTh>
-              <th>Modality</th>
-              <th>Accession</th>
-              <SortTh col="type" sort={sort} setSort={setSort}>
-                Exam
+              <SortTh col="modality" sort={sort} setSort={setSort}>
+                Modality
               </SortTh>
+              <th>Accession</th>
+              <th>Exam</th>
               <SortTh col="inserted" sort={sort} setSort={setSort}>
                 Added
               </SortTh>
             </tr>
           </thead>
           <tbody>
-            {rows.slice(0, limit).map((r) => (
+            {rows.map((r) => (
               <tr
                 key={r.id}
                 className={`click${ctx.sel.has(r.id) ? ' sel' : ''}`}
@@ -507,18 +649,31 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
             ))}
           </tbody>
         </table>
-      </div>
-      <div className="p-row">
-        <span className="muted num" style={{ fontSize: '13px' }}>
-          {fmt.plural(rows.length, 'session')}
-          {rows.length !== all.length ? ` of ${fmt.num(all.length)}` : ''}
-        </span>
-        {rows.length > limit && (
-          <button className="btn" onClick={() => setLimit(limit + 500)}>
-            Show more
-          </button>
+        {!data &&
+          !got.error &&
+          (slow ? (
+            <Reading ctx={ctx} project={project} />
+          ) : (
+            <Skeleton rows={8} label="Loading sessions" />
+          ))}
+        {data && !rows.length && (
+          <div className="empty">
+            <span>
+              {q || mods.length || from || to
+                ? 'No session matches these filters.'
+                : 'No sessions in this project yet.'}
+            </span>
+          </div>
         )}
       </div>
+      {data && (
+        <Pager
+          page={data.page}
+          size={data.size || PAGE}
+          total={total}
+          onPage={(p) => setPaged({ key: fkey, page: p })}
+        />
+      )}
     </div>
   );
 }
@@ -1068,9 +1223,15 @@ function IncomingDrawer({
     () => (flagged || !!row.message ? api.incomingReason(row) : Promise.resolve('')),
     key,
   );
+  const [find, setFind] = useState('');
+  const typed = useDebounced(find.trim(), 400);
   const subjects = useLoad(
-    () => (row.status === 'ERROR' ? api.subjects(row.project) : Promise.resolve([])),
-    [row.project, row.status],
+    () =>
+      row.status === 'ERROR'
+        ? api.projectSubjects(row.project, { q: typed, sort: 'label', dir: 'asc', size: 100 })
+        : Promise.resolve(null),
+    [row.project, row.status, typed],
+    { keep: true },
   );
   const [subject, setSubject] = useState('');
   const [label, setLabel] = useState('');
@@ -1182,6 +1343,15 @@ function IncomingDrawer({
           <label className="label" htmlFor="pre-subj">
             Archive under
           </label>
+          <div className="field" style={{ marginBottom: '8px' }}>
+            <Icon name="search" />
+            <input
+              aria-label="Search the project's subjects"
+              placeholder="Search the project's subjects"
+              value={find}
+              onChange={(ev) => setFind(ev.target.value)}
+            />
+          </div>
           <select
             id="pre-subj"
             className="btn"
@@ -1192,11 +1362,16 @@ function IncomingDrawer({
             <option value="">
               {row.subject ? `${row.subject}, as received` : 'The subject in its headers'}
             </option>
-            {(subjects.data || []).map((s) => (
+            {(subjects.data?.rows || []).map((s) => (
               <option key={s.id} value={s.label}>
                 {s.label}
               </option>
             ))}
+            {subject &&
+              subject !== NEW_SUBJECT &&
+              !subjects.data?.rows.some((s) => s.label === subject) && (
+                <option value={subject}>{subject}</option>
+              )}
             <option value={NEW_SUBJECT}>New subject…</option>
           </select>
           {subject === NEW_SUBJECT && (
@@ -1256,11 +1431,12 @@ interface TypeTally {
   routine: boolean;
 }
 
-function useSessionFiles(ctx: Ctx, sessions: Session[]) {
+function useSessionFiles(ctx: Ctx, sessions: Session[] | null) {
   const [rows, setRows] = useState<Checked[]>([]);
   const [done, setDone] = useState(false);
   const { api } = ctx;
   useEffect(() => {
+    if (!sessions) return undefined;
     let live = true;
     const got: Checked[] = [];
     let next = 0;
@@ -1319,19 +1495,22 @@ function useSessionFiles(ctx: Ctx, sessions: Session[]) {
     }
     return {
       sampled: rows.length,
-      all: sessions.length <= CHECK_ALL,
+      all: (sessions?.length ?? 0) <= CHECK_ALL,
       types: [...types].sort(
         (a, b) => b[1].sessions.size - a[1].sessions.size || a[0].localeCompare(b[0]),
       ),
       formats: [...formats].sort((a, b) => b[1] - a[1]),
     };
-  }, [rows, sessions.length]);
+  }, [rows, sessions?.length]);
   return {
     data,
     loading: !done,
     checked: rows.length,
-    of: Math.min(sessions.length, CHECK_ALL),
-    error: done && !rows.length ? new Error('XNAT did not list any of these sessions.') : null,
+    of: Math.min(sessions?.length ?? 0, CHECK_ALL),
+    error:
+      done && !rows.length && sessions?.length
+        ? new Error('XNAT did not list any of these sessions.')
+        : null,
   };
 }
 const OUTSIDE = 'It opens in a new tab.';
@@ -1353,12 +1532,12 @@ export function DownloadModal({
   scanType?: string;
   onClose: () => void;
 }) {
-  const { byId } = ctx;
+  const resolved = useSessions(ctx.api, ids);
   const sessions = useMemo(
-    () => ids.map((id) => byId.get(id)).filter((s): s is Session => !!s),
-    [ids, byId],
+    () => ids.map((id) => resolved.map.get(id)).filter((s): s is Session => !!s),
+    [ids, resolved.map],
   );
-  const plans = useSessionFiles(ctx, sessions);
+  const plans = useSessionFiles(ctx, resolved.loading ? null : sessions);
   const feed = useDownloadFeed();
   const [types, setTypes] = useState<Set<string> | null>(null);
   const [fmts, setFmts] = useState<Set<string> | null>(null);
@@ -1642,7 +1821,7 @@ export function DownloadModal({
     );
   }
 
-  const off = !ready || plans.loading;
+  const off = !ready || plans.loading || !sessions.length;
   const foot = (
     <>
       <span className="muted dl-foot">
@@ -1724,7 +1903,30 @@ export function DownloadModal({
           <span>{exactNow ? 'in total' : plans.loading ? 'so far' : 'estimated'}</span>
         </div>
       </div>
-      {plans.loading && (
+      {resolved.missing.length > 0 && (
+        <div className="note t-amber">
+          <Icon name="alert" />
+          <span>
+            {fmt.plural(resolved.missing.length, 'session')}
+            {resolved.missing.length === 1 ? ' is' : ' are'}
+            {' no longer visible to you and will be left out.'}
+          </span>
+        </div>
+      )}
+      {resolved.error && <Failed error={resolved.error} />}
+      {resolved.loading ? (
+        <p className="muted dl-check-progress num">
+          <span className="spin sm" aria-hidden="true" />
+          {'Looking up '}
+          {fmt.plural(ids.length, 'session')}…
+        </p>
+      ) : !sessions.length ? (
+        <div className="note t-slate">
+          <Icon name="lock" />
+          None of these sessions is visible to you any longer.
+        </div>
+      ) : null}
+      {plans.loading && sessions.length > 0 && (
         <p className="muted dl-check-progress num">
           <span className="spin sm" aria-hidden="true" />
           {'Checking '}
@@ -1892,8 +2094,11 @@ export function DownloadModal({
 export function Tray({ ctx }: { ctx: Ctx }) {
   const n = ctx.sel.size;
   const [adding, setAdding] = useState(false);
+  const ids = useMemo(() => [...ctx.sel], [ctx.sel]);
+  const known = useSessions(ctx.api, ids);
   if (!n) return null;
-  const projects = new Set([...ctx.sel].map((id) => ctx.byId.get(id)?.project));
+  const projects = new Set([...known.map.values()].map((s) => s.project));
+  const gone = known.missing;
   return (
     <Fragment>
       <div className="tray" role="region" aria-label="Selected sessions">
@@ -1902,6 +2107,16 @@ export function Tray({ ctx }: { ctx: Ctx }) {
           <span className="muted">
             selected{projects.size > 1 ? ` across ${projects.size} projects` : ''}
           </span>
+          {gone.length > 0 && (
+            <span className="tray-gone">
+              {' · '}
+              {fmt.num(gone.length)}
+              {' no longer visible '}
+              <button className="link" onClick={() => ctx.toggleSel(gone, false)}>
+                Remove
+              </button>
+            </span>
+          )}
         </span>
         <span className="actions">
           <button
