@@ -883,6 +883,22 @@ describe('the live site', () => {
     );
   });
 
+  it('clears previous Find rows when a role filter leaves no projects', async () => {
+    const calls = server({ 'POST /api/find': found('t1', [E3]) });
+    history.pushState(null, '', '/find?f=' + encodeURIComponent('{"modalities":["MR"]}'));
+    render(<App api={liveApi()} me={me} />);
+    expect(await screen.findByText('Beta_E3')).toBeInTheDocument();
+    const filters = screen.getByRole('complementary', { name: 'Filters' });
+    await act(async () => fireEvent.click(within(filters).getByRole('button', { name: 'Member' })));
+    const results = screen.getByRole('region', { name: 'Results' });
+    expect(within(results).getByText('0 sessions')).toBeInTheDocument();
+    expect(within(results).queryByText('Beta_E3')).not.toBeInTheDocument();
+    expect(
+      within(results).getByRole('checkbox', { name: 'Select the sessions on this page' }),
+    ).toBeDisabled();
+    expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/find')).toHaveLength(1);
+  });
+
   it('selects every session a Find matches through its IDs, up to a thousand', async () => {
     const ids = Array.from({ length: 120 }, (_, i) => `E${i + 1}`);
     const calls = server({
