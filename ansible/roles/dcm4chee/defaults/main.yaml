@@ -66,6 +66,9 @@ dcm4chee_db: pacsdb
 dcm4chee_db_user: pacs
 dcm4chee_db_password: pacs
 
+# Maximum Java heap of the archive (a JVM size such as 2g or 4096m).
+dcm4chee_java_max_heap: 2g
+
 # Resource configuration (dev defaults)
 dcm4chee_resources_default:
   requests:
