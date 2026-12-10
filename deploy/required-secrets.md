@@ -65,7 +65,7 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | --- | --- | --- |
 | `trino-s3` | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | trino-ro (lake-reader; cloud = IRSA instead) |
 | `trino-authz-env` | `KEYSTORE_PASSWORD`, `INTERNAL_SHARED_SECRET` | trino-ro + cert-manager (generate-once) |
-| `superset-env` | DB + Redis + OIDC client secrets + `SUPERSET_SECRET_KEY` | superset server + dashboards |
+| `superset-env` | DB + Redis + OIDC client secrets + `SUPERSET_SECRET_KEY`; plus `DB_IAM_USER` under [RDS IAM auth](#aws-mode-superset-metadata-db-on-rds-iam-auth-opt-in) | superset server + dashboards |
 | `superset-valkey-auth` | `REDIS_PASSWORD`, `VALKEY_CACHE_PASSWORD` | scout-dashboards import Job (`VALKEY_CACHE_PASSWORD` = the cache Valkey's `superset-password`; `superset-env` carries it too) |
 | `opa-bundle-reader` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | scout-opa bundle reader (on-prem only; aws = IRSA) |
 | `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on superset (see scout-core) |
@@ -168,9 +168,92 @@ defaults to SSE-KMS, each role also needs `kms:Decrypt` (+ `kms:GenerateDataKey`
 | `-hl7-transformer` | `${scout_extractor_namespace}` | `hl7-transformer` | lake read/write; scratch read |
 | `-opa-bundle-writer` | `${keycloak_namespace}` | `keycloak-opa-bundle-writer` | OPA bundle bucket write; `rds-db:connect` for `keycloak_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 | `-opa-bundle-reader` | `${scout_analytics_namespace}` | `opa-trino` | OPA bundle bucket read |
+| `-superset` | `${scout_analytics_namespace}` | `superset` | none; `rds-db:connect` for `superset_iam`, only under [RDS IAM auth](#aws-mode-superset-metadata-db-on-rds-iam-auth-opt-in) |
 
 `hive-metastore-readonly` carries the writer annotation but does no S3 I/O (no storage
 authorization listener, SELECT-only DB role).
+
+## aws mode: Superset metadata DB on RDS IAM auth (opt-in)
+An aws site can log Superset in to its metadata database with RDS IAM auth instead of a
+password. Nothing in the base turns it on: `superset_rds_iam.py` ships in the
+`superset-config-overrides` ConfigMap, and no HelmRelease loads it until the site adds the
+`valuesFrom` entry below. Once loaded, every new connection to `DB_HOST` as `DB_IAM_USER`
+gets a fresh IAM auth token as its password, over `sslmode=verify-full`. That covers the
+server, the Celery worker, the chart's init Job (`superset db upgrade`) and the
+scout-dashboards import Job. Superset's data connections (Trino) are untouched.
+
+Prerequisites:
+- **Login role** `superset_iam` acting as the owner `superset`, created as in
+  [RDS IAM database auth](#rds-iam-database-auth-aws-opt-in), including its rule on the
+  master user.
+- **IRSA role** `${irsa_role_prefix}-superset` trusting `${scout_analytics_namespace}:superset`,
+  allowed `rds-db:connect` on `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/superset_iam`.
+- **RDS CA** in `${scout_analytics_namespace}`: a ConfigMap holding the RDS global bundle at
+  key `global-bundle.pem`, mounted at `/etc/rds` (Keycloak's layout; the examples below
+  call it `rds-global-bundle`).
+- **`DB_HOST` is the instance's RDS endpoint**, not a CNAME: `verify-full` checks the
+  certificate's RDS hostnames, and the token is signed for that host.
+
+**Stage (inert).** Add `DB_IAM_USER: superset_iam` to `superset-env`; nothing reads it yet.
+Append to the `superset-server` Flux Kustomization's `spec.patches`:
+
+```yaml
+- target: {kind: HelmRelease, name: superset}
+  patch: |
+    - op: add
+      path: /spec/values/serviceAccount
+      value: {create: true, annotations: {eks.amazonaws.com/role-arn: '${irsa_role_prefix}-superset'}}
+    - op: add
+      path: /spec/values/serviceAccountName
+      value: superset
+    - op: add
+      path: /spec/values/extraVolumes/-
+      value: {name: rds-ca, configMap: {name: rds-global-bundle}}
+    - op: add
+      path: /spec/values/extraVolumeMounts/-
+      value: {name: rds-ca, mountPath: /etc/rds, readOnly: true}
+```
+
+and to the `superset-dashboards` Kustomization's:
+
+```yaml
+- target: {kind: HelmRelease, name: scout-dashboards}
+  patch: |
+    - op: add
+      path: /spec/values/serviceAccountName
+      value: superset
+    - op: add
+      path: /spec/values/extraVolumes
+      value: [{name: rds-ca, configMap: {name: rds-global-bundle}}]
+    - op: add
+      path: /spec/values/extraVolumeMounts
+      value: [{name: rds-ca, mountPath: /etc/rds, readOnly: true}]
+```
+
+Superset still logs in with its password, so this proves the ServiceAccount, the IRSA trust
+and the CA mount on their own. `${irsa_role_prefix}` resolves in that Kustomization's
+postBuild (write `$${irsa_role_prefix}` if the manifest carrying the patch is itself
+substituted).
+
+**Flip.** Add one op to the `superset` patch:
+
+```yaml
+    - op: add
+      path: /spec/valuesFrom/-
+      value: {kind: ConfigMap, name: superset-config-overrides, valuesKey: superset_rds_iam.py, targetPath: configOverrides.rds_iam, literal: true}
+```
+
+The changed `configOverrides` rolls the server and worker and re-runs the init Job as
+`superset_iam`; the dashboards Job uses it on its next run. **Rollback** is removing that
+op. Keep `DB_USER`/`DB_PASS` (the owner's password login) until the cutover soaks.
+
+- `DB_SSLMODE` (default `verify-full`) and `DB_SSLROOTCERT` (default
+  `/etc/rds/global-bundle.pem`) in `superset-env` override the TLS settings. Tokens are
+  minted in `AWS_REGION` (set by the EKS pod identity webhook), else `AWS_DEFAULT_REGION`.
+- RDS checks a token only at login, so pooled connections outlive its 15 minutes and each
+  new one gets a fresh token.
+- The hook sets `SQLALCHEMY_DATABASE_URI`. A site `configOverrides` key that sorts after
+  `rds_iam` and sets it too wins, so drop any such override when flipping.
 
 ## Notes for cloud setups
 - Provision the backing values with your IaC; keep them out of git. A typical AWS estate
