@@ -73,6 +73,13 @@
       "matchPackageNames": ["temporalio"],
       "allowedVersions": "<1.36"
     },
+    // The extractor's JDBC wrapper must be built against an AWS SDK no newer than its s3Version.
+    {
+      "matchManagers": ["gradle"],
+      "matchFileNames": ["extractor/hl7log-extractor/build.gradle"],
+      "matchPackageNames": ["software.amazon.jdbc:aws-advanced-jdbc-wrapper"],
+      "enabled": false
+    },
     // k3s uses non-standard versioning (v1.34.1+k3s1); regex versioning
     // keeps the +k3s suffix locked and tracks the build number
     {
