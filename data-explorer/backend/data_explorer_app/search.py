@@ -500,7 +500,7 @@ async def opened(
     """
     saved = searches.get(key)
     if saved is None:
-        saved = searches.put(key, Saved(username, build))
+        saved = searches.put(key, Saved(username, build, used_at=time.monotonic()))
     # A rebuild runs as the latest request, with its token and session types.
     saved.build = build
     age = searches.opening if first else searches.age

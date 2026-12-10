@@ -401,6 +401,27 @@ def test_a_finds_pages_rebuild_as_the_latest_request(fake):
     assert run(scenario())["rows"]
 
 
+def test_views_still_being_built_are_kept_and_built_once(fake, monkeypatch):
+    monkeypatch.setattr(search, "time", SimpleNamespace(monotonic=lambda: 10_000.0))
+
+    def p1(v, s):
+        return views.project_sessions(
+            v, s, "P1", None, None, None, None, None, None, 1, 5
+        )
+
+    async def scenario():
+        v, s = viewer(), search.Searches()
+        found, _, _ = await asyncio.gather(
+            views.find(v, s, {"modalities": ["CT"]}), p1(v, s), p1(v, s)
+        )
+        posts = len(fake.posts)
+        return posts, await views.find_page(v, s, found["token"], 1, None, None)
+
+    posts, page = run(scenario())
+    assert posts == 4
+    assert page["rows"]
+
+
 def test_find_needs_a_filter_and_its_token_expires(fake):
     v, s = viewer(), search.Searches()
     with pytest.raises(HTTPException) as exc:
