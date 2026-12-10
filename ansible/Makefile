@@ -1,7 +1,7 @@
 .PHONY: all deps setup-k3s config-traefik install-helm install-k3s clone-scout install-gpu-op \
     install-postgres install-valkey install-auth install-lake install-trino install-superset install-orchestrator \
     install-extractor install-hl7-listener install-monitor install-jupyter install-launchpad remove-voila \
-    install-report-viewer install-staging install-xnat install-data-generator install-telepresence install-pluggable-apps verify-node echo
+    install-report-viewer install-staging install-xnat install-data-explorer install-data-generator install-telepresence install-pluggable-apps verify-node echo
 
 # Variables
 VAULT_PASSWORD_ARG  ?= --vault-password-file vault/pwd.sh
@@ -101,6 +101,9 @@ install-launchpad:
 
 install-xnat:
 	$(ANSIBLE_CMD) playbooks/xnat.yaml
+
+install-data-explorer:
+	$(ANSIBLE_CMD) playbooks/data-explorer.yaml
 
 remove-voila:
 	$(ANSIBLE_CMD) playbooks/voila.yaml

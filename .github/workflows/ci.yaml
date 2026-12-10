@@ -72,6 +72,7 @@ jobs:
       xnat-explore-poc: ${{ steps.plan.outputs.xnat-explore-poc }}
       keycloak-fragment-reconciler: ${{ steps.plan.outputs.keycloak-fragment-reconciler }}
       xnat-role-reconciler: ${{ steps.plan.outputs.xnat-role-reconciler }}
+      data-explorer: ${{ steps.plan.outputs.data-explorer }}
       hl7-transformer-chart: ${{ steps.plan.outputs.hl7-transformer-chart }}
       dcm4chee-chart: ${{ steps.plan.outputs.dcm4chee-chart }}
       hive-metastore-chart: ${{ steps.plan.outputs.hive-metastore-chart }}
@@ -80,6 +81,7 @@ jobs:
       keycloak-config-cli-chart: ${{ steps.plan.outputs.keycloak-config-cli-chart }}
       keycloak-fragment-reconciler-chart: ${{ steps.plan.outputs.keycloak-fragment-reconciler-chart }}
       xnat-role-reconciler-chart: ${{ steps.plan.outputs.xnat-role-reconciler-chart }}
+      data-explorer-chart: ${{ steps.plan.outputs.data-explorer-chart }}
       launchpad-chart: ${{ steps.plan.outputs.launchpad-chart }}
       open-webui-bootstrap-chart: ${{ steps.plan.outputs.open-webui-bootstrap-chart }}
       orthanc-chart: ${{ steps.plan.outputs.orthanc-chart }}
@@ -145,6 +147,10 @@ jobs:
               - 'ansible/roles/xnat/**'
               - 'ansible/roles/xnat_role_reconciler/**'
               - 'ansible/playbooks/xnat.yaml'
+              - 'data-explorer/**'
+              - 'helm/data-explorer/**'
+              - 'ansible/roles/data_explorer/**'
+              - 'ansible/playbooks/data-explorer.yaml'
               - 'ansible/roles/keycloak/**'
               - 'helm/keycloak-config-cli/**'
               - 'ansible/filter_plugins/**'
@@ -177,6 +183,8 @@ jobs:
               - 'keycloak-fragment-reconciler/**'
             xnat-role-reconciler:
               - 'xnat-role-reconciler/**'
+            data-explorer:
+              - 'data-explorer/**'
             hl7-transformer-chart:
               - 'helm/extractor/hl7-transformer/**'
             dcm4chee-chart:
@@ -195,6 +203,8 @@ jobs:
               - 'helm/keycloak-fragment-reconciler/**'
             xnat-role-reconciler-chart:
               - 'helm/xnat-role-reconciler/**'
+            data-explorer-chart:
+              - 'helm/data-explorer/**'
             launchpad-chart:
               - 'helm/launchpad/**'
             open-webui-bootstrap-chart:
@@ -332,6 +342,7 @@ jobs:
       xnat-explore-poc: ${{ matrix.image-name == 'xnat-explore-poc' && steps.build.outputs.artifact-id || '' }}
       keycloak-fragment-reconciler: ${{ matrix.image-name == 'keycloak-fragment-reconciler' && steps.build.outputs.artifact-id || '' }}
       xnat-role-reconciler: ${{ matrix.image-name == 'xnat-role-reconciler' && steps.build.outputs.artifact-id || '' }}
+      data-explorer: ${{ matrix.image-name == 'data-explorer' && steps.build.outputs.artifact-id || '' }}
     permissions:
       contents: read
       packages: read
@@ -367,6 +378,8 @@ jobs:
             subproject: keycloak-fragment-reconciler
           - image-name: xnat-role-reconciler
             subproject: xnat-role-reconciler
+          - image-name: data-explorer
+            subproject: data-explorer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 'Build/Cache Image - ${{ matrix.image-name }}'
@@ -497,6 +510,17 @@ jobs:
       - name: 'Unit tests: xnat-role-reconciler'
         shell: bash
         run: cd xnat-role-reconciler && pip install -e '.[test]' && pytest -v --cov
+      - name: 'Unit tests: data-explorer'
+        shell: bash
+        env:
+          DATA_EXPLORER_TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/data_explorer_test
+        # Its own database and environment: the worklist tests drop and recreate the
+        # public schema, and the app pins its dependencies in uv.lock.
+        run: |
+          pip install uv
+          cd data-explorer && uv sync --frozen
+          uv run python -c "import psycopg; psycopg.connect('postgresql://postgres:test@localhost:5432/postgres', autocommit=True).execute('CREATE DATABASE data_explorer_test')"
+          uv run pytest -v
       - name: 'Example pluggable app: fragment passes the reconciler'
         shell: bash
         run: .github/scripts/check-example-fragment.py
@@ -507,9 +531,13 @@ jobs:
           cache-dependency-path: |
             report-viewer/frontend/package-lock.json
             launchpad/package-lock.json
+            data-explorer/frontend/package-lock.json
       - name: 'Frontend build: report-viewer SPA'
         shell: bash
         run: cd report-viewer/frontend && npm ci && npm run build
+      - name: 'Frontend lint, unit tests and build: data-explorer'
+        shell: bash
+        run: cd data-explorer/frontend && npm ci && npm run lint && npm test && npm run build
       - name: 'Unit tests: launchpad'
         shell: bash
         env:
@@ -1606,7 +1634,8 @@ jobs:
             -addext "subjectAltName=DNS:scout.test,DNS:*.scout.test"
           sudo cp /tmp/scout-ci-tls/cert.pem /usr/local/share/ca-certificates/scout-ci.crt
           sudo update-ca-certificates
-          printf '127.0.0.1 %s\n' scout.test keycloak.scout.test auth.scout.test xnat.scout.test |
+          printf '127.0.0.1 %s\n' scout.test keycloak.scout.test auth.scout.test xnat.scout.test \
+            data-explorer.scout.test |
             sudo tee -a /etc/hosts
       - name: 'Prepare inventory.yaml'
         shell: bash
@@ -1656,6 +1685,13 @@ jobs:
           subproject: xnat-role-reconciler
           image-name: xnat-role-reconciler
           artifact-required: ${{ needs.changes.outputs['xnat-role-reconciler'] }}
+      - name: 'Push image to k3s - data-explorer'
+        uses: ./.github/actions/k3s-image-import-or-pull
+        with:
+          artifact-id: ${{ needs.build-and-upload.outputs['data-explorer'] }}
+          subproject: data-explorer
+          image-name: data-explorer
+          artifact-required: ${{ needs.changes.outputs['data-explorer'] }}
       - name: 'Install helm and helm diff'
         shell: bash
         run: cd ansible && sudo -E /opt/pipx_bin/ansible-playbook -v -i inventory.yaml --diff playbooks/helm.yaml
@@ -1689,6 +1725,14 @@ jobs:
         run: |
           $KUBECTL create namespace scout-monitoring --dry-run=client -o yaml | $KUBECTL apply -f -
           bash tests/network/network-policy-tests.sh --include xnat-role-reconciler
+      - name: 'Deploy Data Explorer'
+        shell: bash
+        run: cd ansible && bash ../.github/scripts/run-playbooks.sh "data-explorer"
+      - name: 'Data Explorer: running, behind oauth2-proxy, and signs in through Keycloak'
+        shell: bash
+        run: |
+          bash tests/xnat/data-explorer-smoke.sh
+          bash tests/network/network-policy-tests.sh --include data-explorer-ingress
       - name: 'Switch enable_xnat off'
         shell: bash
         run: cd ansible && sudo -E /opt/pipx_bin/ansible-playbook -i inventory.yaml --diff playbooks/xnat.yaml -e enable_xnat=false
@@ -1707,7 +1751,7 @@ jobs:
         run: |
           $KUBECTL get pods -A
           $KUBECTL get events -A --sort-by='.lastTimestamp' | tail -50
-          for ns in xnat scout-core kube-system; do
+          for ns in xnat data-explorer scout-core kube-system; do
             for pod in $($KUBECTL get pods -n "$ns" -o jsonpath='{.items[*].metadata.name}'); do
               echo "=== $ns/$pod ==="
               $KUBECTL logs -n "$ns" "$pod" --all-containers --tail=100 || true
@@ -1817,6 +1861,10 @@ jobs:
             image-name: xnat-role-reconciler
             chart-dir: helm/xnat-role-reconciler
             changed: xnat-role-reconciler-chart
+          - chart-name: data-explorer
+            image-name: data-explorer
+            chart-dir: helm/data-explorer
+            changed: data-explorer-chart
           - chart-name: launchpad
             image-name: launchpad
             chart-dir: helm/launchpad
@@ -1977,6 +2025,12 @@ jobs:
         with:
           artifact-id: ${{ needs.build-and-upload.outputs['xnat-role-reconciler'] }}
           image-name: xnat-role-reconciler
+      - name: 'Push Image - data-explorer'
+        if: needs.changes.outputs.data-explorer == 'true'
+        uses: ./.github/actions/docker-push
+        with:
+          artifact-id: ${{ needs.build-and-upload.outputs['data-explorer'] }}
+          image-name: data-explorer
 
   haul-guard-canary:
     # publish-haul's sync fails closed by counting hauler's "signature verified for

@@ -344,6 +344,11 @@ enable_notifications: false
 # in Keycloak (keycloak-config-cli runs in no-delete mode); delete them by hand.
 enable_xnat: false
 
+# Data Explorer: browse XNAT projects, subjects, sessions and scans, find sessions
+# and work through them in worklists. Needs enable_xnat, and
+# data_explorer_db_password when true.
+enable_data_explorer: false
+
 # --- XNAT plugins (shared) -------------------------------------------------
 # Defined here in scout_common, NOT the xnat role, because the staging Nexus
 # role derives its Maven proxy members from these (air-gapped resolution) and
@@ -448,10 +453,6 @@ xnat_plugins_default:
           openid.keycloak.bearer.roleCheck.enabled: 'true'
           openid.keycloak.bearer.roleCheck.rolePath: resource_access.xnat.roles
           openid.keycloak.bearer.roleCheck.requiredRoles: xnat-access
-          # An API caller has no way to complete the first-login flow, so a token for
-          # someone with no XNAT account is refused rather than silently provisioning
-          # one; they sign in through the browser once first.
-          openid.keycloak.bearer.forceUserCreate: 'false'
           # Publish /.well-known/oauth-protected-resource, which tells a desktop tool which
           # realm and client to sign in with. Tools without an entry of their own use the
           # default one.

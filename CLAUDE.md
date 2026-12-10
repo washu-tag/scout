@@ -93,6 +93,8 @@ and the role README is the authoritative list.
   false, nothing XNAT is created, including its Keycloak client. Switching an enabled
   site back to false removes the XNAT role reconciler but leaves XNAT running and its
   Keycloak client in place (keycloak-config-cli's no-delete mode).
+- `enable_data_explorer` — Data Explorer, for browsing XNAT and working through
+  sessions in worklists (`ansible/roles/data_explorer/README.md`). Needs `enable_xnat`.
 - `enable_hl7_listener` — real-time HL7 listener stack: Strimzi Kafka, MLLP listener,
   batcher (ADR 0028). Also gates `make install-hl7-listener`.
 

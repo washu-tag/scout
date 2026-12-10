@@ -25,3 +25,8 @@ xnat_smtp_enabled: false
 xnat_dicom_scp_receivers: []
 
 xnat_role_reconciler_image_repository: docker.io/local/washu-tag/xnat-role-reconciler
+
+# Data Explorer, deployed and checked after XNAT.
+enable_data_explorer: true
+data_explorer_db_password: ci-data-explorer-db-password
+data_explorer_image_repository: docker.io/local/washu-tag/data-explorer

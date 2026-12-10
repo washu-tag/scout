@@ -1,0 +1,59 @@
+---
+# Data Explorer, deployed when enable_data_explorer is true (it needs enable_xnat).
+# User-configurable settings belong in inventory.yaml.
+
+data_explorer_namespace: data-explorer
+
+# Helm
+data_explorer_helm_chart_ref: '{{ scout_repo_dir }}/helm/data-explorer'
+data_explorer_helm_release_name: data-explorer
+
+# Image
+data_explorer_image_repository: ghcr.io/washu-tag/data-explorer
+data_explorer_image_tag: latest
+
+# The app answers at https://<subdomain>.<server_hostname>.
+data_explorer_subdomain: data-explorer
+
+# In-cluster XNAT, for the app's API calls as the signed-in user.
+data_explorer_xnat_api_url: 'http://xnat.{{ xnat_namespace }}'
+
+# Shared worklists and the download log live in this database on the platform
+# Postgres. data_explorer_db_password is required and must be set in inventory.
+data_explorer_database: data_explorer
+data_explorer_db_user: data_explorer
+data_explorer_database_secret_name: data-explorer-database
+
+# Shows a session's radiology report from the lake, read in Trino as the signed-in
+# user, when the user asks for it. Report text isn't de-identified.
+data_explorer_reports: false
+
+# The language model that reads Find requests: an Ollama API (api: ollama, url
+# without a path) or an OpenAI-style one (api: openai, url ending in /v1). An
+# empty url reads requests by keyword matching. With enable_chat, Scout's Ollama
+# is at http://ollama.<chatbot_namespace>:11434.
+data_explorer_llm_url: ''
+data_explorer_llm_model: ''
+data_explorer_llm_api: ollama
+
+# Lets processing worklists launch XNAT Container Service commands as the
+# signed-in user.
+data_explorer_processing_launch: false
+
+# false hides every download option in the app. It isn't access control.
+data_explorer_show_downloads: true
+
+# Merges subjects that share a label across the projects XNAT marks inactive.
+# Turn it on only where those labels name the patient.
+data_explorer_merge_inactive_subjects: false
+
+# The largest single XNAT answer the app reads, in bytes, such as a page of a
+# search or a project list.
+data_explorer_max_json_bytes: 25165824
+
+data_explorer_resources_default:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 384Mi

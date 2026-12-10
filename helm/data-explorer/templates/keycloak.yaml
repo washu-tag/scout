@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-keycloak
+  labels:
+    {{- include "data-explorer.labels" . | nindent 4 }}
+    keycloak.scout.xnat.org/fragment: 'true'
+data:
+  fragment.yaml: |
+    apiVersion: keycloak.scout.xnat.org/v1alpha1
+    kind: KeycloakFragment
+    clients:
+      - clientId: {{ .Values.client.id }}
+        displayName: Data Explorer
+        description: Browse XNAT projects, subjects, sessions and scans
+        appUrl: {{ printf "https://%s" (include "data-explorer.host" .) | quote }}
+        redirectUris:
+          - {{ printf "https://%s/auth/callback" (include "data-explorer.host" .) | quote }}
+        secretRef:
+          name: {{ .Values.client.secretName }}
+        clientScopes: [xnat-audience{{ if .Values.trino.enabled }}, trino-audience{{ end }}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-keycloak-secret-reader
+  labels: {{- include "data-explorer.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ['']
+    resources: [secrets]
+    verbs: [get]
+    resourceNames: [{{ .Values.client.secretName }}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-keycloak-secret-reader
+  labels: {{- include "data-explorer.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-keycloak-secret-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.reconciler.serviceAccount }}
+    namespace: {{ .Values.reconciler.namespace }}

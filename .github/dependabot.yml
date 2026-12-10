@@ -99,6 +99,28 @@ updates:
       default-days: 7
     open-pull-requests-limit: 0
 
+  - package-ecosystem: 'uv'
+    directory: '/data-explorer'
+    schedule:
+      interval: 'weekly'
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: 'npm'
+    directory: '/data-explorer/frontend'
+    schedule:
+      interval: 'weekly'
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0
+
   - package-ecosystem: 'npm'
     directory: '/launchpad'
     schedule:

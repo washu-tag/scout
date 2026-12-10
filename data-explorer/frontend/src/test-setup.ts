@@ -1,0 +1,16 @@
+import '@testing-library/jest-dom/vitest';
+import { cleanup } from '@testing-library/react';
+import { afterEach } from 'vitest';
+
+afterEach(() => cleanup());
+
+// jsdom draws nothing; a 2D context that takes every call lets sample scan images render in tests.
+const image = (w = 1, h = 1) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) });
+const context = new Proxy(
+  {},
+  {
+    get: (_, key) => (key === 'createImageData' || key === 'getImageData' ? image : () => {}),
+    set: () => true,
+  },
+);
+HTMLCanvasElement.prototype.getContext = (() => context) as never;

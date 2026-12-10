@@ -1,0 +1,52 @@
+# Data Explorer Helm values - rendered from Ansible.
+# Only what the site decides; the rest is left to the chart's own values.yaml.
+domain: '{{ server_hostname }}'
+subdomain: '{{ data_explorer_subdomain }}'
+
+image:
+  repository: '{{ data_explorer_image_repository }}'
+  tag: '{{ data_explorer_image_tag }}'
+
+settings:
+  oidcIssuer: '{{ keycloak_realm_url }}'
+  xnatApiUrl: '{{ data_explorer_xnat_api_url }}'
+
+reconciler:
+  namespace: '{{ keycloak_fragment_reconciler_namespace | default(keycloak_namespace) }}'
+
+# oauth2-proxy at the ingress, as for Scout's other services: only approved Scout users reach
+# the app.
+edge:
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: >-
+      kube-system-oauth2-proxy-error@kubernetescrd,
+      kube-system-oauth2-proxy-auth@kubernetescrd
+
+networkPolicy:
+  traefikNamespace: '{{ traefik_namespace }}'
+
+database:
+  secretName: '{{ data_explorer_database_secret_name }}'
+
+trino:
+  enabled: {{ data_explorer_reports | bool | to_json }}
+  host: 'trino.{{ trino_namespace }}.svc'
+  port: {{ trino_https_port }}
+
+llm:
+  url: '{{ data_explorer_llm_url }}'
+  model: '{{ data_explorer_llm_model }}'
+  api: '{{ data_explorer_llm_api }}'
+
+processing:
+  launch: {{ data_explorer_processing_launch | bool | to_json }}
+
+downloads:
+  show: {{ data_explorer_show_downloads | bool | to_json }}
+
+inactiveProjects:
+  mergeSubjectsByLabel: {{ data_explorer_merge_inactive_subjects | bool | to_json }}
+
+maxJsonBytes: {{ data_explorer_max_json_bytes | int }}
+
+resources: {{ data_explorer_resources_default | combine(data_explorer_resources | default({}), recursive=true) | to_json }}

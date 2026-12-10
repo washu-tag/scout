@@ -1,6 +1,8 @@
 .idea/
 .venv/
 uv.lock
+# Data Explorer's image and CI install exactly what its lock pins.
+!data-explorer/uv.lock
 __pycache__/
 *.egg-info/
 .gradle/
