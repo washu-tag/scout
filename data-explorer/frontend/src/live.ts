@@ -1,6 +1,6 @@
 /* Live XNAT, read through the app's own proxy as the signed-in user. */
 import { vocabulary, parseAsk } from './filters';
-import { foldInactive, foldSession, inactiveParts, xnatProject } from './inactive';
+import { INACTIVE, foldInactive, foldSession, inactiveParts, xnatProject } from './inactive';
 import { ApiError, getJson, send, uuid } from './http';
 import { LIST_CALLS, localDownload, localLists, readRecent, remoteLists } from './lists';
 import type {
@@ -26,6 +26,7 @@ import type {
   Session,
   SessionPage,
   SessionQuery,
+  Subject,
   SubjectPage,
   SubjectQuery,
 } from './types';
@@ -242,9 +243,23 @@ export function liveApi(): Api {
       const url = `/api/projects/${enc(pid)}/sessions${query({ ...q })}`;
       return fresh('ps:' + url, () => sessionPage(url));
     },
+    projectSessionIds: async (pid, q, limit) => {
+      const { q: text, modality, from, to, sort, dir } = q;
+      const url = `/api/projects/${enc(pid)}/sessions/ids${query({ q: text, modality, from, to, sort, dir, limit })}`;
+      return (await getJson<{ ids: string[] }>(url)).ids;
+    },
     projectSubjects: (pid, q: SubjectQuery) => {
       const url = `/api/projects/${enc(pid)}/subjects${query({ ...q })}`;
-      return fresh('subjp:' + url, () => getJson<SubjectPage>(url));
+      return fresh('subjp:' + url, async () => {
+        const page = await getJson<SubjectPage>(url);
+        if (pid !== INACTIVE || !me?.mergeInactiveSubjects) return page;
+        const rows = new Map<string, Subject>();
+        for (const s of page.rows) {
+          const id = 'label:' + s.label;
+          if (!rows.has(id)) rows.set(id, { ...s, id });
+        }
+        return { ...page, rows: [...rows.values()] };
+      });
     },
     subjectSessions: (pid, sid) =>
       fresh(`subjs:${pid}/${sid}`, async () => {

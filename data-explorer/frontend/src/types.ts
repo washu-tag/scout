@@ -494,6 +494,8 @@ export interface Api extends ListStore {
   projects(): Promise<Project[]>;
   projectCounts(): Promise<Record<string, ModalityCounts>>;
   projectSessions(project: string, query: SessionQuery): Promise<SessionPage>;
+  /** The first ``limit`` sessions of a project view, in its order, by ID. */
+  projectSessionIds(project: string, query: SessionQuery, limit: number): Promise<string[]>;
   projectSubjects(project: string, query: SubjectQuery): Promise<SubjectPage>;
   subjectSessions(project: string, subject: string): Promise<Session[]>;
   /** The sessions the user can read, of those asked for; a missing one is not visible or gone. */

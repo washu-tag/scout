@@ -28,6 +28,7 @@ import type {
   Scan,
   Session,
   SessionPage,
+  SessionQuery,
   SessionSort,
 } from './types';
 
@@ -731,6 +732,12 @@ export function sampleApi(): Api {
     list: Session[],
     q: { sort?: SessionSort; dir?: Dir; page?: number; size?: number },
   ): SessionPage => {
+    const sorted = ordered(list, q);
+    const size = Math.min(100, q.size || 50);
+    const at = Math.max(1, q.page || 1);
+    return { total: list.length, page: at, size, rows: sorted.slice((at - 1) * size, at * size) };
+  };
+  const ordered = (list: Session[], q: { sort?: SessionSort; dir?: Dir }) => {
     const key: Record<SessionSort, (s: Session) => string> = {
       date: (s) => s.date,
       label: (s) => s.label,
@@ -739,10 +746,7 @@ export function sampleApi(): Api {
       inserted: (s) => s.inserted,
     };
     const byKey = sortedBy(list, (s) => s.id, 1);
-    const sorted = sortedBy(byKey, key[q.sort || 'date'], q.dir === 'asc' ? 1 : -1);
-    const size = Math.min(100, q.size || 50);
-    const at = Math.max(1, q.page || 1);
-    return { total: list.length, page: at, size, rows: sorted.slice((at - 1) * size, at * size) };
+    return sortedBy(byKey, key[q.sort || 'date'], q.dir === 'asc' ? 1 : -1);
   };
   const facet = (list: Session[], key: (s: Session) => string): Facet[] => {
     const n = new Map<string, number>();
@@ -785,6 +789,13 @@ export function sampleApi(): Api {
           : s.accession.includes(r.accession))) &&
     (!r.addedSince || s.inserted >= r.addedSince) &&
     (!r.scan?.length || scanned(s.id, r.scan));
+  const inProject = (pid: string, q: SessionQuery) =>
+    sessionsOf(pid).filter(
+      (s) =>
+        says(s, q.q || '') &&
+        (!q.modality?.length || q.modality.includes(s.modality)) &&
+        dated(s, q.from, q.to),
+    );
   const searches = new Map<string, Session[]>();
   const search = (token: string) => {
     const list = searches.get(token);
@@ -835,14 +846,16 @@ export function sampleApi(): Api {
       return wait(out, 450);
     },
     projectSessions: (pid, q) => {
-      const list = sessionsOf(pid).filter(
-        (s) =>
-          says(s, q.q || '') &&
-          (!q.modality?.length || q.modality.includes(s.modality)) &&
-          dated(s, q.from, q.to),
-      );
+      const list = inProject(pid, q);
       return wait({ ...page(list, q), facets: facets(list) }, 160);
     },
+    projectSessionIds: (pid, q, limit) =>
+      wait(
+        ordered(inProject(pid, q), q)
+          .slice(0, limit)
+          .map((s) => s.id),
+        120,
+      ),
     projectSubjects: (pid, q) => {
       const t = (q.q || '').trim().toLowerCase();
       const rows = subjectsOf(pid)

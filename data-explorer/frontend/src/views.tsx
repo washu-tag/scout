@@ -471,13 +471,8 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
     setBusy(true);
     try {
       const want = Math.min(total, SELECT_MAX);
-      const got: string[] = [];
-      for (let p = 1; got.length < want; p++) {
-        const r = await api.projectSessions(project.id, { ...query, page: p, size: 100 });
-        if (!r.rows.length) break;
-        got.push(...r.rows.map((x) => x.id));
-      }
-      ctx.toggleSel(got.slice(0, want), true);
+      const got = await api.projectSessionIds(project.id, query, want);
+      ctx.toggleSel(got, true);
       ctx.toast(
         total > SELECT_MAX
           ? `Selected the first ${fmt.num(SELECT_MAX)} of ${fmt.num(total)} sessions.`

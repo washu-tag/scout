@@ -148,6 +148,39 @@ describe('per-view reads', () => {
     expect(page.facets?.modality).toEqual([{ value: 'MR', count: 1 }]);
   });
 
+  it("asks for a project view's IDs with its filters and sort, not its page", async () => {
+    const hits = serve({ 'GET /api/projects/P1/sessions/ids': { ids: ['E2', 'E1'] } });
+    const ids = await liveApi().projectSessionIds(
+      'P1',
+      { q: 'pn', modality: ['MR'], sort: 'label', dir: 'asc', page: 3, size: 50 },
+      1000,
+    );
+    expect(ids).toEqual(['E2', 'E1']);
+    expect(hits.map((h) => h.url)).toEqual([
+      '/api/projects/P1/sessions/ids?q=pn&modality=MR&sort=label&dir=asc&limit=1000',
+    ]);
+  });
+
+  it('shows one subject per label in Inactive projects when the site merges them', async () => {
+    serve({
+      'GET /api/me': { username: 'u', name: 'U', mergeInactiveSubjects: true },
+      'GET /api/projects/~inactive/subjects': {
+        total: 3,
+        page: 1,
+        size: 50,
+        rows: [
+          { id: 'S1', label: 'PAT1' },
+          { id: 'S7', label: 'PAT1' },
+          { id: 'S2', label: 'PAT2' },
+        ],
+      },
+    });
+    const api = liveApi();
+    await api.me();
+    const page = await api.projectSubjects('~inactive', {});
+    expect(page.rows.map((s) => s.id)).toEqual(['label:PAT1', 'label:PAT2']);
+  });
+
   it('looks sessions up a thousand at a time, asking only about ones not just seen', async () => {
     const asked: string[][] = [];
     const hits = serve({
