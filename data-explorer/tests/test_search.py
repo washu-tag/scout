@@ -752,6 +752,25 @@ def test_counts_endpoint_answers_only_the_callers_projects(fake):
     assert set(alice) == {"P1", "P2", "P3", "PI", "PJ", "~inactive"}
 
 
+def test_refreshing_one_users_counts_does_not_refresh_other_projects(fake, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(projects, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    async def scenario():
+        counts = projects.Counts()
+        await counts.get(Settings(), "alice", "alice", ["P1"])
+        fake.counts["P1"]["PROJ_MR_COUNT"] = "7"
+        clock[0] += 301
+        await counts.get(Settings(), "bob", "bob", ["P2"])
+        await counts._task
+        assert counts.counts["P1"]["MR"] == 6
+        await counts.get(Settings(), "alice", "alice", ["P1"])
+        await counts._task
+        assert counts.counts["P1"]["MR"] == 7
+
+    run(scenario())
+
+
 # Hostile input.
 
 

@@ -162,7 +162,8 @@ class FakeXnat:
         ]
         where = tree.find("xdat:search_where", NS)
         if root == PROJECT:
-            items = [{"id": p, **c} for p, c in self.counts.items()]
+            listed = {p["id"] for p in self.users[user].projects}
+            items = [{"id": p, **c} for p, c in self.counts.items() if p in listed]
         elif root == SUBJECT:
             items = list(self.visible_subjects(user).values())
         elif root in self.users[user].types:

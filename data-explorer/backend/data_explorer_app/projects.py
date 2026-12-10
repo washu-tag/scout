@@ -150,7 +150,7 @@ class Counts:
         self.fresh = fresh
         self.counts: dict[str, dict[str, int]] = {}
         self.built: datetime | None = None
-        self._at = -float("inf")
+        self._at: dict[str, float] = {}
         self._by: dict[str, float] = {}
         self._task: asyncio.Task | None = None
 
@@ -160,7 +160,9 @@ class Counts:
         now = time.monotonic()
         missing = any(p not in self.counts for p in wanted)
         asked_lately = now - self._by.get(username, -float("inf")) < self.fresh
-        stale = now - self._at >= self.fresh
+        stale = any(
+            p in self.counts and now - self._at[p] >= self.fresh for p in wanted
+        )
         if (stale or (missing and not asked_lately)) and (
             self._task is None or self._task.done()
         ):
@@ -189,6 +191,7 @@ class Counts:
         }
         if "id" not in keys:
             raise HTTPException(502, "XNAT did not count the projects' sessions.")
+        now = time.monotonic()
         for row in found.get("Result") or []:
             if not isinstance(row, dict) or not row.get(keys["id"]):
                 continue
@@ -199,5 +202,5 @@ class Counts:
                 **counts,
                 "total": sum(counts.values()),
             }
-        self._at = time.monotonic()
+            self._at[str(row[keys["id"]])] = now
         self.built = datetime.now(UTC)
