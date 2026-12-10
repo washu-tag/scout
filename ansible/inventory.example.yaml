@@ -200,11 +200,11 @@ k3s_cluster:
     # environment before applying them to production. For example:
     #   ansible-playbook -e "k3s_version=v1.35.0+k3s1" playbooks/k3s.yaml
 
-    # Air-gapped, every namespace's staging guard blocks pods from the addresses the
-    # staging node's names resolve to on the first server node. Set this to list
-    # them yourself:
+    # Air-gapped, every namespace's staging guard blocks pods from the staging node: the
+    # addresses its names resolve to on the first server node, and its own addresses.
+    # Add any other route to it, such as a NAT address:
     # staging_guard_addresses:
-    #   - 10.27.107.145
+    #   - 203.0.113.10
 
     # Namespaces - Scout uses 6 consolidated namespaces by default
     # Core infrastructure (PostgreSQL, Valkey, Keycloak, OAuth2-Proxy, Launchpad)

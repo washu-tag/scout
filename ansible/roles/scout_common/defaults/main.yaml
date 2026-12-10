@@ -130,15 +130,20 @@ squid_llm_proxy_url: >-
 # pods off the staging node. Client policies give only Squid's and Harbor's or Nexus's
 # own clients their ports on it.
 staging_guard_enabled: '{{ squid_proxy_host | length > 0 }}'
-# Names pods use for the staging node; the guard blocks every IPv4 address they
-# resolve to on the first server node. Rerun the deploy after those addresses change.
+# The guard blocks every IPv4 address these names resolve to on the first server node,
+# plus the staging node's own addresses (e.g. a VPN's) outside staging_guard_ignore_cidrs.
+# Rerun the deploy after those addresses change.
 staging_guard_hostnames: >-
   {{ ([squid_proxy_host,
        (hostvars[groups['staging'][0]].harbor_subdomain | default('harbor')) ~ '.' ~ squid_proxy_host,
        nexus_host] | select | unique | list)
      if squid_proxy_host | length > 0 else [] }}
-# Addresses or subnets to block instead of resolving staging_guard_hostnames.
+# More addresses or subnets to block, for routes to the staging node it can't report,
+# such as a NAT address.
 staging_guard_addresses: []
+# The staging node's own Kubernetes pod and service networks (k3s defaults), which
+# overlap the cluster's and must not be blocked.
+staging_guard_ignore_cidrs: ['10.42.0.0/16', '10.43.0.0/16']
 # Pods with their own egress policy, which must leave out the staging node itself.
 # Honoured only in Scout's own namespaces, not Pluggable Apps'.
 staging_guard_opt_out_label: scout.xnat.org/own-egress-policy

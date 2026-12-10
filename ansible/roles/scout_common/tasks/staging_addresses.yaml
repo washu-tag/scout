@@ -1,42 +1,71 @@
 ---
-# Sets staging_guard_cidrs, the staging node's addresses as CIDRs, once per host.
-# Resolved on a cluster node, which uses the same DNS as pods.
-- name: Resolve the staging node's addresses
-  when:
-    - staging_guard_cidrs is not defined
-    - staging_guard_addresses | length == 0
-  delegate_to: "{{ groups['server'][0] }}"
-  vars:
-    _resolve: |
-      import json, socket, sys
-      found = {}
-      for name in sys.argv[1:]:
-          try:
-              found[name] = sorted({a[4][0] for a in socket.getaddrinfo(name, None, socket.AF_INET)})
-          except OSError:
-              found[name] = []
-      print(json.dumps(found))
-  ansible.builtin.command:
-    argv: "{{ ['python3', '-c', _resolve] + staging_guard_hostnames }}"
-  register: _staging_resolved
-  changed_when: false
-  check_mode: false
-
-- name: Check the Squid host resolved
-  when: _staging_resolved is not skipped
-  ansible.builtin.assert:
-    that:
-      - (_staging_resolved.stdout | from_json)[squid_proxy_host] | default([]) | length > 0
-    fail_msg: >-
-      {{ squid_proxy_host }} does not resolve on {{ groups['server'][0] }}, so the staging
-      guard can't block it. Fix its DNS, or list its addresses in staging_guard_addresses.
-    quiet: true
-
-- name: Set the staging node's addresses
+# Sets staging_guard_cidrs once per host: every IPv4 address pods could reach the
+# staging node at. Its names resolved on a cluster node (the DNS pods use), the
+# staging node's own addresses (e.g. a VPN's, which no name resolves to), and
+# staging_guard_addresses for any it can't report, such as a NAT address.
+- name: Find the staging node's addresses
   when: staging_guard_cidrs is not defined
-  ansible.builtin.set_fact:
-    staging_guard_cidrs: >-
-      {{ (staging_guard_addresses
-          if staging_guard_addresses | length > 0
-          else (_staging_resolved.stdout | from_json).values() | flatten)
-         | ipv4_cidrs }}
+  block:
+    - name: Resolve the staging node's names
+      when: staging_guard_hostnames | length > 0
+      delegate_to: "{{ groups['server'][0] }}"
+      vars:
+        _resolve: |
+          import json, socket, sys
+          found = {}
+          for name in sys.argv[1:]:
+              try:
+                  found[name] = sorted({a[4][0] for a in socket.getaddrinfo(name, None, socket.AF_INET)})
+              except OSError:
+                  found[name] = []
+          print(json.dumps(found))
+      ansible.builtin.command:
+        argv: "{{ ['python3', '-c', _resolve] + staging_guard_hostnames }}"
+      register: _staging_resolved
+      changed_when: false
+      check_mode: false
+
+    - name: Check the Squid host resolved
+      when: squid_proxy_host | length > 0
+      ansible.builtin.assert:
+        that:
+          - (_staging_resolved.stdout | from_json)[squid_proxy_host] | default([]) | length > 0
+        fail_msg: >-
+          {{ squid_proxy_host }} does not resolve on {{ groups['server'][0] }}, so the staging
+          guard can't block it. Fix its DNS, or list its addresses in staging_guard_addresses.
+        quiet: true
+
+    - name: Read the staging node's own addresses
+      when: groups['staging'] | default([]) | length > 0
+      delegate_to: "{{ groups['staging'][0] }}"
+      become: false
+      ansible.builtin.command: ip -4 -o addr show scope global
+      register: _staging_ip_addr
+      changed_when: false
+      check_mode: false
+
+    - name: Combine the staging node's addresses
+      ansible.builtin.set_fact:
+        _staging_guard_found: >-
+          {{ ((((_staging_resolved.stdout | default('{}') | from_json).values() | flatten)
+               if _staging_resolved is not skipped else [])
+              + ((_staging_ip_addr.stdout | default('') | host_ipv4_cidrs(staging_guard_ignore_cidrs))
+                 if _staging_ip_addr is not skipped else [])
+              + staging_guard_addresses)
+             | ipv4_cidrs }}
+
+    - name: Show the staging node's addresses the guard blocks
+      ansible.builtin.debug:
+        msg: 'Staging guard blocks: {{ _staging_guard_found | join(", ") }}'
+
+    - name: Check there is something to block
+      ansible.builtin.assert:
+        that: _staging_guard_found | length > 0
+        fail_msg: >-
+          Found no addresses for the staging node. List them in staging_guard_addresses.
+        quiet: true
+
+    # Last: the block runs only while this is unset.
+    - name: Set the staging node's addresses
+      ansible.builtin.set_fact:
+        staging_guard_cidrs: '{{ _staging_guard_found }}'

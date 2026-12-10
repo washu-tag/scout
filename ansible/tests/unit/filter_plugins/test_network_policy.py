@@ -13,7 +13,7 @@ sys.path.insert(0, str(filter_plugins_path))
 
 import pytest
 from ansible.errors import AnsibleFilterError
-from network_policy import cidr_covered, cidrs_within, ipv4_cidrs
+from network_policy import cidr_covered, cidrs_within, host_ipv4_cidrs, ipv4_cidrs
 
 
 def test_ipv4_cidrs_normalizes_addresses_and_subnets():
@@ -55,3 +55,24 @@ def test_cidr_covered():
     assert cidr_covered("10.27.107.145/32", staging)
     assert cidr_covered("128.252.217.126", staging)
     assert not cidr_covered("10.27.107.0/24", staging)
+
+
+# `ip -4 -o addr show scope global` on a staging node running k3s and Tailscale.
+STAGING_IP_ADDR = """\
+2: eth0    inet 10.27.107.143/24 brd 10.27.107.255 scope global noprefixroute eth0\\       valid_lft forever preferred_lft forever
+3: tailscale0    inet 100.65.8.60/32 scope global tailscale0\\       valid_lft forever preferred_lft forever
+4: flannel.1    inet 10.42.0.0/32 scope global flannel.1\\       valid_lft forever preferred_lft forever
+5: cni0    inet 10.42.0.1/24 brd 10.42.0.255 scope global cni0\\       valid_lft forever preferred_lft forever
+"""
+
+
+def test_host_ipv4_cidrs_skips_kubernetes_networks():
+    assert host_ipv4_cidrs(STAGING_IP_ADDR, ["10.42.0.0/16", "10.43.0.0/16"]) == [
+        "10.27.107.143/32",
+        "100.65.8.60/32",
+    ]
+
+
+def test_host_ipv4_cidrs_without_ignores_keeps_every_address():
+    assert len(host_ipv4_cidrs(STAGING_IP_ADDR)) == 4
+    assert host_ipv4_cidrs("") == []

@@ -1,7 +1,7 @@
 ---
 # The staging guard blocks every address the staging node's names resolve to on the
-# first server node, or the addresses an operator lists instead. The staging host's name
-# is localhost, and the server node is this machine.
+# first server node, the staging node's own addresses, and any the operator lists. The
+# staging host's name is localhost, and the staging and server nodes are this machine.
 - name: Stand in for the staging host and the cluster nodes
   hosts: localhost
   connection: local
@@ -34,14 +34,20 @@
         tasks_from: staging_addresses
         public: true
 
-    - name: Require the names pods use, and their address
+    - name: Read this machine's own addresses
+      ansible.builtin.command: ip -4 -o addr show scope global
+      register: own_addresses
+      changed_when: false
+
+    - name: Require the names pods use, their address, and the staging node's own
       ansible.builtin.assert:
         quiet: true
         that:
           - staging_guard_enabled | bool
           - staging_guard_hostnames == ['localhost', 'harbor.localhost', 'nexus.localhost']
           - "'127.0.0.1/32' in staging_guard_cidrs"
-          - staging_guard_cidrs | reject('match', '^127\\.') | list | length == 0
+          - own_addresses.stdout | host_ipv4_cidrs(staging_guard_ignore_cidrs) is subset(staging_guard_cidrs)
+          - staging_guard_cidrs | select('match', '^10\\.4[23]\\.') | list | length == 0
 
     - name: Render the guard for a Scout namespace and a Pluggable App's
       ansible.builtin.set_fact:
@@ -85,7 +91,7 @@
           - client.spec.egress[0].to | map(attribute='ipBlock.cidr') | list == staging_guard_cidrs
           - "client.spec.egress[0].ports == [{'port': 3128, 'protocol': 'TCP'}]"
 
-- name: Use the operator's addresses instead
+- name: Add the operator's addresses
   hosts: guard-test-override
   gather_facts: false
   tasks:
@@ -96,10 +102,12 @@
       vars:
         staging_guard_addresses: [10.27.107.145, 192.0.2.0/28]
 
-    - name: Require them as CIDRs
+    - name: Require them as CIDRs, alongside the ones found
       ansible.builtin.assert:
         quiet: true
-        that: staging_guard_cidrs == ['10.27.107.145/32', '192.0.2.0/28']
+        that:
+          - "['10.27.107.145/32', '192.0.2.0/28'] is subset(staging_guard_cidrs)"
+          - "'127.0.0.1/32' in staging_guard_cidrs"
 
 - name: Reject a hostname in the operator's addresses
   hosts: guard-test-hostname

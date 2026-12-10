@@ -379,14 +379,20 @@ Every pod reaches Squid from its node's address, so Squid can't tell pods apart.
 
 Squid keeps a port closed when its allowlist is empty. Image pulls are made by the nodes, not pods, so they need no port.
 
-**Staging node addresses:** the deploy blocks every IPv4 address the staging node's names resolve to on the first server node, which uses the same DNS as pods: the Squid host, `harbor.<staging host>` and `nexus.<staging host>`. Rerun the deploy after those addresses change. To list them yourself, set `staging_guard_addresses` in your `k3s_cluster` vars:
+**Staging node addresses:** the guard has to block every address pods could reach the staging node at, not just the one its names resolve to. The deploy blocks, and prints:
+
+- every IPv4 address the staging node's names resolve to on the first server node, which uses the same DNS as pods: the Squid host, `harbor.<staging host>` and `nexus.<staging host>`;
+- the staging node's own addresses, read from it over SSH, such as a VPN's (Tailscale) that no name resolves to. Its Kubernetes pod and service networks (`staging_guard_ignore_cidrs`) are left out;
+- `staging_guard_addresses`, for any route the staging node can't report, such as a NAT address:
 
 ```yaml
 k3s_cluster:
   vars:
     staging_guard_addresses:
-      - 10.27.107.145
+      - 203.0.113.10
 ```
+
+Rerun the deploy after any of these change. A reverse proxy that forwards the staging node's Harbor or Nexus names (e.g. a site-wide HTTPS proxy) is another route, but its address serves other sites too, so don't block it here: make the proxy refuse the cluster's addresses, or stop it forwarding those names. To check a site, try each address from a pod in a guarded namespace; none should answer.
 
 **Pods with their own egress policy:** policies combine as a union, so the guard would widen a pod whose own egress policy is tighter. Such pods carry the label `scout.xnat.org/own-egress-policy` to leave the guard, and their own rules leave out the staging node: notebooks and the XNAT role reconciler do. JupyterHub's hub and proxy allow every address by default, so their rules leave out the staging node too. In any other namespace, such as a Pluggable App's, the guard selects every pod and ignores the label; Scout's own namespaces are listed in `scout_namespaces`.
 
