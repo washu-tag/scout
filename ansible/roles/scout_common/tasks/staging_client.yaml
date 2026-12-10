@@ -22,4 +22,6 @@
     - name: Apply the staging client policy for {{ staging_client }}
       kubernetes.core.k8s:
         state: "{{ 'present' if staging_client_ports | length > 0 else 'absent' }}"
+        # Replaced, not merged, like the guard.
+        force: true
         definition: "{{ lookup('template', 'staging-client.yaml.j2') | from_yaml }}"

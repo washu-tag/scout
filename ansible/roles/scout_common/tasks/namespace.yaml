@@ -16,7 +16,9 @@
     - name: Find the staging node's addresses
       ansible.builtin.include_tasks: staging_addresses.yaml
 
+    # Replaced, not merged: a merge can't remove a selector or address the template dropped.
     - name: Apply the staging guard to {{ ns }}
       kubernetes.core.k8s:
         state: present
+        force: true
         definition: "{{ lookup('template', 'staging-guard.yaml.j2') | from_yaml }}"
