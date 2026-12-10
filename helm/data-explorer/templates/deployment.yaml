@@ -73,6 +73,9 @@ spec:
               valueFrom: {secretKeyRef: {name: {{ .Values.llm.apiKeySecret.name }}, key: {{ required "llm.apiKeySecret.key is required" .Values.llm.apiKeySecret.key }}}}
             {{- end }}
             {{- end }}
+            {{- if .Values.notifications.enabled }}
+            - {name: DATA_EXPLORER_NOTIFICATIONS_URL, value: {{ .Values.notifications.launchpadUrl | quote }}}
+            {{- end }}
             {{- if .Values.database.secretName }}
             - name: DATA_EXPLORER_DATABASE_URL
               valueFrom: {secretKeyRef: {name: {{ .Values.database.secretName }}, key: {{ .Values.database.secretKey }}}}

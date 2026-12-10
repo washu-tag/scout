@@ -58,6 +58,14 @@ inactiveProjects:
 database:
   secretName: ''
   secretKey: database-url
+# Tells a project's owners in the launchpad bell when someone asks to join the project, then
+# withdraws the notice once one of them answers and tells the person who asked. Only for a site
+# with launchpad notices on: the fragment gives the client a service account that may send, and
+# the app registers as a sender.
+notifications:
+  enabled: false
+  # The launchpad's in-cluster address.
+  launchpadUrl: http://launchpad.scout-core.svc.cluster.local:3000
 reconciler:
   serviceAccount: scout-keycloak-fragment-reconciler
   namespace: scout-core

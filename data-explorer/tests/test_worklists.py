@@ -3,7 +3,7 @@ import os
 
 import psycopg
 import pytest
-from data_explorer_app import projects, search, xnat
+from data_explorer_app import notices, projects, search, xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.oidc import SESSION_COOKIE
@@ -612,6 +612,58 @@ def test_access_requests_wait_for_an_owner(as_user, groups):
     )
     assert held["carol"] == {"collaborator"}
     assert as_user("alice").get("/api/projects/P1/access").json()["requests"] == []
+
+
+def test_owners_are_told_of_a_request_until_one_answers(as_user, groups, monkeypatch):
+    sent = []
+
+    async def send(settings, oidc, method, **request):
+        sent.append((method, request))
+
+    monkeypatch.setattr(notices, "_send", send)
+    carol = as_user("carol")
+    carol.app.state.settings.notifications_url = "http://launchpad"
+    carol.cookies.set(
+        SESSION_COOKIE,
+        carol.app.state.cookies.seal({"rt": "r", "name": "Carol Chen"}),
+    )
+    asked = carol.post("/api/projects/P1/access", json={"note": "QC study"})
+    assert asked.status_code == 200, asked.text
+    key = notices.collapse_key("P1", "carol")
+    assert sent == [
+        (
+            "POST",
+            {
+                "json": {
+                    "recipients": {"users": ["alice"]},
+                    "category": "access-request",
+                    "title": "Carol Chen asked to join P1",
+                    "detail": "Asked to be a collaborator. Approve or decline under People.",
+                    "link": "/p/P1/people",
+                    "collapseKey": key,
+                }
+            },
+        )
+    ]
+    answered = as_user("alice").post(
+        "/api/projects/P1/access/carol", json={"approve": False}
+    )
+    assert answered.status_code == 200, answered.text
+    assert sent[1] == ("DELETE", {"params": {"collapseKey": key}})
+    assert sent[2][1]["json"]["title"] == "Your request to join P1 was declined"
+
+    as_user("carol").get("/api/projects")
+    assert as_user("carol").post("/api/projects/P1/access", json={}).status_code == 200
+    approved = as_user("alice").post(
+        "/api/projects/P1/access/carol", json={"approve": True, "role": "member"}
+    )
+    assert approved.status_code == 200, approved.text
+    told = sent[-1][1]["json"]
+    assert (told["recipients"], told["title"], told["detail"]) == (
+        {"users": ["carol"]},
+        "You can now open P1",
+        "You were added as a member.",
+    )
 
 
 def test_a_change_of_access_drops_that_persons_cached_projects_and_searches(

@@ -19,3 +19,23 @@ data:
         link: {subdomain: {{ .Values.subdomain }}}
         group: {{ .Values.launchpad.group }}
         weight: {{ .Values.launchpad.weight }}
+{{- if .Values.notifications.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-notices
+  labels:
+    {{- include "data-explorer.labels" . | nindent 4 }}
+    launchpad.scout.xnat.org/notifications: 'true'
+data:
+  sender.yaml: |
+    apiVersion: launchpad.scout.xnat.org/v1alpha1
+    kind: NotificationSender
+    displayName: Data Explorer
+    clientId: {{ .Values.client.id }}
+    link:
+      subdomain: {{ .Values.subdomain }}
+      pathPrefixes: [/p/]
+    categories: [access-request, access-decision]
+{{- end }}

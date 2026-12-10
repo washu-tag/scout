@@ -19,6 +19,9 @@ data:
         secretRef:
           name: {{ .Values.client.secretName }}
         clientScopes: [xnat-audience{{ if .Values.trino.enabled }}, trino-audience{{ end }}]
+        {{- if .Values.notifications.enabled }}
+        sendNotifications: true
+        {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

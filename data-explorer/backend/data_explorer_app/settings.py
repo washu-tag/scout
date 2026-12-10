@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_timeout_seconds: float = Field(default=45, gt=0)
     database_url: SecretStr | None = None
+    # The launchpad's in-cluster address, for its notices. Empty sends none.
+    notifications_url: str = ""
 
     @model_validator(mode="after")
     def validate(self):
