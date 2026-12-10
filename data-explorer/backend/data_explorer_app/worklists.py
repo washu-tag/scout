@@ -858,6 +858,7 @@ class Store:
         if not seen:
             return None
         async with self.connection() as conn, conn.transaction():
+            await self._role(conn, wid, username)
             start = -1
             if after:
                 row = await (
