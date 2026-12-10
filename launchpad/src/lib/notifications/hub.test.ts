@@ -42,7 +42,7 @@ describe('notice hub', { skip: needsDatabase }, () => {
   after(() => drop());
 
   it("calls a user's listeners when a send on any connection reaches them", async () => {
-    const hub = new NoticeHub(url);
+    const hub = new NoticeHub({ connectionString: url });
     let reader = 0;
     let other = 0;
     hub.subscribe('hub-reader', () => reader++);
@@ -59,7 +59,7 @@ describe('notice hub', { skip: needsDatabase }, () => {
   });
 
   it('listens again after losing its connection, and catches up its listeners', async () => {
-    const hub = new NoticeHub(url);
+    const hub = new NoticeHub({ connectionString: url });
     let calls = 0;
     const unsubscribe = hub.subscribe('hub-reconnect', () => calls++);
     try {

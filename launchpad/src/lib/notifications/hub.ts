@@ -1,5 +1,5 @@
-import { Client } from 'pg';
-import { databaseUrl } from './settings';
+import { Client, type ClientConfig } from 'pg';
+import { databaseConfig } from './connection';
 import { CHANNEL } from './store';
 
 type Listener = () => void;
@@ -16,7 +16,7 @@ export class NoticeHub {
   private timer?: NodeJS.Timeout;
   private closed = false;
 
-  constructor(private readonly connectionString: string) {}
+  constructor(private readonly config: ClientConfig) {}
 
   subscribe(username: string, listener: Listener): () => void {
     const set = this.listeners.get(username) ?? new Set();
@@ -46,7 +46,7 @@ export class NoticeHub {
   private connect(): void {
     if (this.closed || this.client || this.connecting || this.timer) return;
     this.connecting = true;
-    const client = new Client({ connectionString: this.connectionString, keepAlive: true });
+    const client = new Client({ ...this.config, keepAlive: true });
     let gone = false;
     const lost = (err?: Error) => {
       if (gone) return;
@@ -98,8 +98,6 @@ export class NoticeHub {
 const shared = globalThis as typeof globalThis & { launchpadNoticeHub?: NoticeHub };
 
 export function noticeHub(): NoticeHub {
-  const url = databaseUrl();
-  if (!url) throw new Error('LAUNCHPAD_DATABASE_URL is not set');
-  shared.launchpadNoticeHub ??= new NoticeHub(url);
+  shared.launchpadNoticeHub ??= new NoticeHub(databaseConfig());
   return shared.launchpadNoticeHub;
 }
