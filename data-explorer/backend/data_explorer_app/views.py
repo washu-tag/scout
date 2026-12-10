@@ -372,6 +372,18 @@ def _learn_shared(viewer: Viewer, saved: search.Saved) -> None:
     saved.learning.add_done_callback(lambda t: t.cancelled() or t.exception())
 
 
+def _find_build(viewer: Viewer, filters: Filters):
+    async def build() -> list[search.Part]:
+        return await search.per_type(
+            viewer.types,
+            lambda xsi: build_part(
+                viewer, xsi, session_columns(xsi), filters.where(xsi)
+            ),
+        )
+
+    return build
+
+
 async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
     filters = find_filters(viewer, body)
     if not filters.any():
@@ -381,17 +393,10 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
     if not isinstance(size, int) or isinstance(size, bool):
         raise bad("A page size is a whole number.")
     _, size = paging(1, size)
-
-    async def build() -> list[search.Part]:
-        return await search.per_type(
-            viewer.types,
-            lambda xsi: build_part(
-                viewer, xsi, session_columns(xsi), filters.where(xsi)
-            ),
-        )
-
     key = (viewer.username, "find", filters)
-    saved = await search.opened(searches, key, viewer.username, build, True)
+    saved = await search.opened(
+        searches, key, viewer.username, _find_build(viewer, filters), True
+    )
     saved.size, saved.filters = size, filters
     rows, found = await asyncio.gather(
         search.page(viewer, saved, sort, desc, 1, size),
@@ -417,6 +422,8 @@ def _found(searches: Searches, viewer: Viewer, token: str) -> search.Saved:
     saved = searches.by_token(viewer.username, token)
     if saved is None:
         raise HTTPException(410, "This search has expired. Run it again.")
+    if saved.filters is not None:
+        saved.build = _find_build(viewer, saved.filters)
     return saved
 
 

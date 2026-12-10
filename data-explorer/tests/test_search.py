@@ -4,6 +4,7 @@ and the endpoints that serve them, against a fake XNAT."""
 
 import asyncio
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -365,6 +366,39 @@ def test_opening_a_view_a_minute_on_shows_new_sessions_and_paging_reuses_it(
     first = page(1)
     assert first["total"] == before + 1
     assert "E50" in [r["id"] for r in first["rows"]]
+
+
+def test_a_rebuild_runs_as_the_latest_request_with_its_session_types(fake, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(search, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    s = search.Searches()
+
+    def page(v):
+        return run(
+            views.project_sessions(
+                v, s, "P1", None, None, None, None, None, None, 1, 50
+            )
+        )
+
+    mr_only = page(viewer(types=(MR,)))
+    fake.users["alice-2"] = fake.users.pop("alice")
+    clock[0] += 61
+    both = page(replace(viewer(), token="alice-2"))
+    assert {r["xsiType"] for r in mr_only["rows"]} == {MR}
+    assert {r["xsiType"] for r in both["rows"]} == {MR, CT}
+
+
+def test_a_finds_pages_rebuild_as_the_latest_request(fake):
+    async def scenario():
+        s = search.Searches()
+        first = await views.find(viewer(), s, {"modalities": ["MR"]})
+        fake.users["alice-2"] = fake.users.pop("alice")
+        fake.saved.clear()
+        return await views.find_page(
+            replace(viewer(), token="alice-2"), s, first["token"], 1, None, None
+        )
+
+    assert run(scenario())["rows"]
 
 
 def test_find_needs_a_filter_and_its_token_expires(fake):

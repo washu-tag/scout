@@ -504,6 +504,8 @@ async def opened(
     saved = searches.get(key)
     if saved is None:
         saved = searches.put(key, Saved(username, build))
+    # A rebuild runs as the latest request, with its token and session types.
+    saved.build = build
     age = searches.opening if first else searches.age
     async with saved.lock:
         if not saved.parts or time.monotonic() - saved.built_at > age:

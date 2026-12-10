@@ -66,7 +66,7 @@ SCAN_XSI = re.compile(r"^[a-z]+:[A-Za-z0-9]+ScanData$")
 STRICT_TRANSPORT_SECURITY = "max-age=31536000"
 # How long a user's project list and session types are reused before XNAT is asked again.
 PROJECTS_FRESH = 60
-TYPES_FRESH = 300
+TYPES_FRESH = 60
 
 log = logging.getLogger(__name__)
 
