@@ -65,7 +65,8 @@ launchpad:
   # true where the launchpad frames apps (/app/<id>); false runs the app on its own host, with
   # the chip linking there.
   shell: true
-  group: apps
+  # A section the launchpad defines: core, imaging, admin or more.
+  group: imaging
   weight: 15
 edge:
   ingressClassName: traefik
