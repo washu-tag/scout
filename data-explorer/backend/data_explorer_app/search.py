@@ -82,7 +82,7 @@ BLOCK = 2000
 # Above this many projects, the relabelling of shared sessions splits into several searches.
 LABEL_PROJECTS = 100
 # The most sessions seen only through a share whose labels a Find learns ahead of its pages.
-SHARED_MAX = 5000
+SHARED_MAX = 2000
 SORTS = ("date", "label", "subject", "modality", "inserted", "project")
 
 
@@ -339,8 +339,8 @@ class Viewer:
     def project_scope(self, project: str) -> tuple[str, ...]:
         """The XNAT projects a project ID shown in the page stands for."""
         if project == INACTIVE_ID and self.inactive:
-            return self.inactive
-        if project in self.readable:
+            return tuple(p for p in self.inactive if PROJECT_ID.fullmatch(p))
+        if project in self.readable and PROJECT_ID.fullmatch(project):
             return (project,)
         raise HTTPException(404, "Not found in XNAT.")
 

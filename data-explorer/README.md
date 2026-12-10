@@ -20,12 +20,21 @@ and namespace use the `data-explorer` id too.
   Downloads stream through the same proxy as attachments, so they need no separate XNAT sign-in.
   A text file of up to 1 MiB (a log, a container's output) also opens in the page as plain text,
   read through the same path checks.
-- **Find** searches every session the user can open. A request in plain words goes to the
-  site's language model (an Ollama API), which only picks among the user's own projects,
-  modalities and years, and returns ordinary facet filters; without a model, the
-  page reads requests by keyword matching. "Scan type contains" asks XNAT, as the user, for the
-  sessions with a scan whose type (usually its series description) contains each word; XNAT
-  does the matching when the search runs, so the index holds no scan lists.
+- Each page reads only what it shows, from XNAT as the signed-in user (`search.py`,
+  `views.py`). A project's sessions and Find are XNAT saved searches, one per session type the
+  user can browse, merged in XNAT's order and paged; paging, sorting and facets re-use them,
+  and a search XNAT has dropped (an hour after its last read) is built again. A session shared
+  into a project carries that project's labels there. Downloads, the viewer, worklists and the
+  other checks look up only the sessions involved, at most 1,000 at a time. Text typed into a
+  search is held to letters, digits, spaces and `. _ - / + : #`; an underscore matches any one
+  character, as XNAT can't escape it. Project counts come from one search for the whole site,
+  kept for five minutes, and each user sees only their own projects' counts.
+- **Find** searches every session the user can open, once at least one filter is set. A
+  request in plain words goes to the site's language model (an Ollama API), which only picks
+  among the user's own projects and modalities, and returns ordinary facet filters; without a
+  model, the page reads requests by keyword matching. Scan words match a scan's type (usually
+  its series description), every word in the same scan; XNAT does the matching when the
+  search runs.
 - **Reports** are off unless `trino.enabled=true`. A session's report is fetched only when the
   user clicks Show report, since report text isn't de-identified while the images are; the app
   reads only the report text and its findings and impression sections, nothing else from the
