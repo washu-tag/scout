@@ -8,12 +8,15 @@ verify-full TLS.
 The listener is registered on the Engine class, so it reaches every engine in the
 process: Flask-SQLAlchemy's, the one `superset db upgrade` builds from
 SQLALCHEMY_DATABASE_URI alone, the Celery workers' and the dashboards import Job's.
-RDS checks a token only at login, so pooled connections outlive its 15 minutes.
+Only engines built from that URI get a token: it carries a per-process nonce that a
+Database added in Superset can't know. RDS checks a token only at login, so pooled
+connections outlive its 15 minutes.
 """
 
 
 def _rds_iam_database_uri():
     import os
+    import secrets
 
     import boto3
     from sqlalchemy import event
@@ -21,10 +24,11 @@ def _rds_iam_database_uri():
 
     host = os.environ["DB_HOST"]
     port = int(os.getenv("DB_PORT") or 5432)
+    db_name = os.environ["DB_NAME"]
     user = os.environ["DB_IAM_USER"]
-    region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
-    sslmode = os.getenv("DB_SSLMODE") or "verify-full"
+    region = os.getenv("AWS_REGION") or os.environ["AWS_DEFAULT_REGION"]
     sslrootcert = os.getenv("DB_SSLROOTCERT") or "/etc/rds/global-bundle.pem"
+    marker, nonce = "scout_rds_iam", secrets.token_hex(16)
     clients = {}
 
     def rds_client():
@@ -36,23 +40,16 @@ def _rds_iam_database_uri():
 
     @event.listens_for(Engine, "do_connect")
     def _rds_iam_do_connect(dialect, conn_rec, cargs, cparams):
-        # Fires for every engine, Trino's included: only the metadata login changes.
-        if (
-            dialect.name != "postgresql"
-            or cparams.get("host") != host
-            or cparams.get("user") != user
-        ):
+        if cparams.get(marker) != nonce:
             return
+        del cparams[marker]
         cparams["password"] = rds_client().generate_db_auth_token(
-            DBHostname=host,
-            Port=int(cparams.get("port") or port),
-            DBUsername=user,
-            Region=region,
+            DBHostname=host, Port=port, DBUsername=user
         )
-        cparams["sslmode"] = sslmode
+        cparams["sslmode"] = "verify-full"
         cparams["sslrootcert"] = sslrootcert
 
-    return f"postgresql+psycopg2://{user}@{host}:{port}/{os.environ['DB_NAME']}"
+    return f"postgresql+psycopg2://{user}@{host}:{port}/{db_name}?{marker}={nonce}"
 
 
 SQLALCHEMY_DATABASE_URI = _rds_iam_database_uri()

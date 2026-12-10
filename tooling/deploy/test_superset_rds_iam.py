@@ -1,29 +1,32 @@
 """Tests for the Superset RDS IAM override in the config artifact
-(deploy/base/superset/server/superset_rds_iam.py). boto3 is always stubbed; most
-tests stub SQLAlchemy too, and one runs the hook in real SQLAlchemy 1.4 (Superset
-5.0's pin) when it is installed.
+(deploy/base/superset/server/superset_rds_iam.py), in real SQLAlchemy (CI pins
+Superset 5.0's 1.4.54) with boto3 stubbed.
 """
 
 import importlib.util
+import re
 import sys
 import types
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 
-MODULE = (
-    Path(__file__).resolve().parents[2]
-    / "deploy/base/superset/server/superset_rds_iam.py"
-)
+pytest.importorskip("sqlalchemy")
+from sqlalchemy import engine_from_config, event, exc, pool  # noqa: E402
+from sqlalchemy.engine import Engine  # noqa: E402
+
+SERVER = Path(__file__).resolve().parents[2] / "deploy/base/superset/server"
+MODULE = SERVER / "superset_rds_iam.py"
 ENV = {
     "DB_HOST": "db.example.internal",
     "DB_PORT": "5432",
     "DB_NAME": "superset",
-    "DB_USER": "superset",
     "DB_IAM_USER": "superset_iam",
     "AWS_REGION": "us-east-1",
+    "AWS_DEFAULT_REGION": None,
+    "DB_SSLROOTCERT": None,
 }
-URI = "postgresql+psycopg2://superset_iam@db.example.internal:5432/superset"
 
 
 class FakeRdsClient:
@@ -38,59 +41,35 @@ class FakeRdsClient:
 
 @pytest.fixture
 def load(monkeypatch):
-    """Import the override under ENV (+ overrides, None unsets).
+    """Import the override under ENV plus overrides (None unsets).
 
-    Returns (module, listeners, clients). With real_sqlalchemy the listener goes on
-    the real Engine class and is removed again at teardown.
+    Returns (module, (target, name, listener), clients); the listener is removed
+    from Engine again at teardown.
     """
     registered = []
+    real_listens_for = event.listens_for
 
-    def _load(real_sqlalchemy=False, **env):
-        listeners, clients = [], []
+    def recording(target, name):
+        def register(fn):
+            registered.append((target, name, fn))
+            return real_listens_for(target, name)(fn)
+
+        return register
+
+    def _load(**env):
+        clients = []
 
         def client(service, region_name=None):
             assert service == "rds"
             clients.append(FakeRdsClient(region_name))
             return clients[-1]
 
-        boto3 = types.ModuleType("boto3")
-        boto3.session = types.SimpleNamespace(
-            Session=lambda: types.SimpleNamespace(client=client)
+        session = types.SimpleNamespace(client=client)
+        boto3 = types.SimpleNamespace(
+            session=types.SimpleNamespace(Session=lambda: session)
         )
         monkeypatch.setitem(sys.modules, "boto3", boto3)
-
-        if real_sqlalchemy:
-            from sqlalchemy import event
-
-            real_listens_for = event.listens_for
-
-            def listens_for(target, name):
-                def register(fn):
-                    listeners.append((target, name, fn))
-                    registered.append((target, name, fn))
-                    return real_listens_for(target, name)(fn)
-
-                return register
-
-            monkeypatch.setattr(event, "listens_for", listens_for)
-        else:
-
-            def listens_for(target, name):
-                def register(fn):
-                    listeners.append((target, name, fn))
-                    return fn
-
-                return register
-
-            sqlalchemy = types.ModuleType("sqlalchemy")
-            sqlalchemy.event = types.SimpleNamespace(listens_for=listens_for)
-            engine_mod = types.ModuleType("sqlalchemy.engine")
-            engine_mod.Engine = type("Engine", (), {})
-            monkeypatch.setitem(sys.modules, "sqlalchemy", sqlalchemy)
-            monkeypatch.setitem(sys.modules, "sqlalchemy.engine", engine_mod)
-
-        for key in ("DB_SSLMODE", "DB_SSLROOTCERT", "AWS_DEFAULT_REGION"):
-            monkeypatch.delenv(key, raising=False)
+        monkeypatch.setattr(event, "listens_for", recording)
         for key, value in {**ENV, **env}.items():
             if value is None:
                 monkeypatch.delenv(key, raising=False)
@@ -99,55 +78,65 @@ def load(monkeypatch):
         spec = importlib.util.spec_from_file_location("superset_rds_iam", MODULE)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        return module, listeners, clients
+        return module, registered[-1], clients
 
     yield _load
-    if registered:
-        from sqlalchemy import event
-
-        for target, name, fn in registered:
-            event.remove(target, name, fn)
+    for target, name, fn in registered:
+        event.remove(target, name, fn)
 
 
-def connect(listeners, dialect="postgresql", **cparams):
-    params = {
-        "host": ENV["DB_HOST"],
-        "port": 5432,
-        "user": ENV["DB_IAM_USER"],
-        "dbname": "superset",
-        **cparams,
-    }
-    for _, _, fn in listeners:
-        fn(types.SimpleNamespace(name=dialect), None, [], params)
-    return params
+def own_cparams(module):
+    """The extra connect params the dialect takes from the module's URI query."""
+    return dict(parse_qsl(urlsplit(module.SQLALCHEMY_DATABASE_URI).query))
 
 
-def test_registers_class_level_do_connect_and_passwordless_uri(load):
-    module, listeners, _ = load()
-    ((target, name, _),) = listeners
-    assert target is sys.modules["sqlalchemy.engine"].Engine
-    assert name == "do_connect"
-    assert module.SQLALCHEMY_DATABASE_URI == URI
+def connect(listener, **cparams):
+    listener[2](None, None, [], cparams)
+    return cparams
+
+
+def test_registers_do_connect_on_engine_and_passwordless_uri(load):
+    module, (target, name, _), _ = load()
+    assert (target, name) == (Engine, "do_connect")
+    assert module.SQLALCHEMY_DATABASE_URI.startswith(
+        "postgresql+psycopg2://superset_iam@db.example.internal:5432/superset?"
+    )
+    ((key, nonce),) = own_cparams(module).items()
+    assert key == "scout_rds_iam" and re.fullmatch(r"[0-9a-f]{32}", nonce)
+
+
+def test_nonce_differs_per_import(load):
+    assert own_cparams(load()[0]) != own_cparams(load()[0])
 
 
 def test_only_the_uri_reaches_superset_config(load):
     # The file is concatenated into superset_config.py, which Superset star-imports.
     module, _, _ = load()
-    public = sorted(n for n in vars(module) if not n.startswith("_"))
-    assert public == ["SQLALCHEMY_DATABASE_URI"]
+    assert sorted(n for n in vars(module) if not n.startswith("_")) == [
+        "SQLALCHEMY_DATABASE_URI"
+    ]
 
 
-def test_requires_the_iam_user(load):
-    with pytest.raises(KeyError, match="DB_IAM_USER"):
-        load(DB_IAM_USER=None)
+@pytest.mark.parametrize(
+    "env,missing",
+    [
+        ({"DB_IAM_USER": None}, "DB_IAM_USER"),
+        ({"AWS_REGION": None}, "AWS_DEFAULT_REGION"),  # neither region is set
+    ],
+)
+def test_fails_at_import_without_required_env(load, env, missing):
+    with pytest.raises(KeyError, match=missing):
+        load(**env)
 
 
-def test_metadata_connection_gets_token_over_verified_tls(load):
-    _, listeners, clients = load()
-    params = connect(listeners)
-    assert params["password"] == "token-for-superset_iam"
-    assert params["sslmode"] == "verify-full"
-    assert params["sslrootcert"] == "/etc/rds/global-bundle.pem"
+def test_own_connection_gets_token_over_verified_tls(load):
+    module, listener, clients = load()
+    params = connect(listener, **own_cparams(module))
+    assert params == {
+        "password": "token-for-superset_iam",
+        "sslmode": "verify-full",
+        "sslrootcert": "/etc/rds/global-bundle.pem",
+    }
     (client,) = clients
     assert client.region == "us-east-1"
     assert client.calls == [
@@ -155,55 +144,45 @@ def test_metadata_connection_gets_token_over_verified_tls(load):
             "DBHostname": "db.example.internal",
             "Port": 5432,
             "DBUsername": "superset_iam",
-            "Region": "us-east-1",
         }
     ]
 
 
-@pytest.mark.parametrize(
-    "dialect,cparams",
-    [
-        ("trino", {}),
-        ("postgresql", {"host": "other.example.internal"}),
-        ("postgresql", {"user": "superset"}),
-    ],
-)
-def test_other_connections_untouched(load, dialect, cparams):
-    _, listeners, clients = load()
-    params = connect(listeners, dialect=dialect, **cparams)
-    assert not {"password", "sslmode", "sslrootcert"} & set(params)
+# A Database a Superset user adds with the same host and user has no nonce, or a guess.
+@pytest.mark.parametrize("guess", [{}, {"scout_rds_iam": "0" * 32}])
+def test_other_connections_get_no_token(load, guess):
+    _, listener, clients = load()
+    cparams = {"host": "db.example.internal", "user": "superset_iam", **guess}
+    assert connect(listener, **cparams) == cparams
     assert clients == []
 
 
-def test_tls_overrides_and_region_fallback(load):
-    _, listeners, clients = load(
-        AWS_REGION=None,
-        AWS_DEFAULT_REGION="eu-west-1",
-        DB_SSLMODE="verify-ca",
-        DB_SSLROOTCERT="/tmp/ca.pem",
+def test_sslrootcert_override_and_region_fallback(load):
+    module, listener, clients = load(
+        AWS_REGION=None, AWS_DEFAULT_REGION="eu-west-1", DB_SSLROOTCERT="/tmp/ca.pem"
     )
-    params = connect(listeners)
-    assert (params["sslmode"], params["sslrootcert"]) == ("verify-ca", "/tmp/ca.pem")
+    assert connect(listener, **own_cparams(module))["sslrootcert"] == "/tmp/ca.pem"
     assert clients[0].region == "eu-west-1"
-    assert clients[0].calls[0]["Region"] == "eu-west-1"
 
 
 def test_one_rds_client_per_process(load, monkeypatch):
-    _, listeners, clients = load()
-    connect(listeners)
-    connect(listeners)
+    module, listener, clients = load()
+    connect(listener, **own_cparams(module))
+    connect(listener, **own_cparams(module))
     assert len(clients) == 1
     monkeypatch.setattr("os.getpid", lambda: -1)  # a forked worker
-    connect(listeners)
+    connect(listener, **own_cparams(module))
     assert len(clients) == 2
 
 
-def test_survives_flux_substitution_and_helm_tpl():
+@pytest.mark.parametrize(
+    "path", sorted(SERVER.glob("superset_*.py")), ids=lambda p: p.name
+)
+def test_config_overrides_survive_flux_and_helm_tpl(path):
     # Flux postBuild substitutes ${...} (and $name) in the generated ConfigMap, and the
     # superset chart passes every configOverrides value through tpl.
-    text = MODULE.read_text()
-    assert "$" not in text
-    assert "{{" not in text
+    text = path.read_text()
+    assert "$" not in text and "{{" not in text
 
 
 class _DBAPIError(Exception):
@@ -215,8 +194,7 @@ class _FakePsycopg2(types.ModuleType):
 
     __version__ = "2.9.10 (dt dec pq3 ext lo64)"
     paramstyle = "pyformat"
-    Error = _DBAPIError
-    OperationalError = _DBAPIError
+    Error = OperationalError = _DBAPIError
 
     def __init__(self):
         super().__init__("psycopg2")
@@ -232,17 +210,17 @@ class _FakePsycopg2(types.ModuleType):
 
 def test_token_reaches_an_engine_built_like_superset_db_upgrade(load, monkeypatch):
     # superset/migrations/env.py builds its own engine from SQLALCHEMY_DATABASE_URI
-    # alone, so the class-level listener must reach it.
-    sqlalchemy = pytest.importorskip("sqlalchemy")
-    from sqlalchemy import engine_from_config, exc, pool
-
-    module, _, _ = load(real_sqlalchemy=True)
-    for user, token in (("superset_iam", "token-for-superset_iam"), ("superset", None)):
-        dbapi = _FakePsycopg2()
-        for name in ("psycopg2", "psycopg2.extras", "psycopg2.extensions"):
-            mod = dbapi if name == "psycopg2" else getattr(dbapi, name.split(".")[1])
-            monkeypatch.setitem(sys.modules, name, mod)
-        uri = module.SQLALCHEMY_DATABASE_URI.replace("superset_iam@", user + "@")
+    # alone; a Database a user adds with the same host and user must get no token.
+    module, _, _ = load()
+    dbapi = _FakePsycopg2()
+    for name, mod in {
+        "psycopg2": dbapi,
+        "psycopg2.extras": dbapi.extras,
+        "psycopg2.extensions": dbapi.extensions,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+    own = module.SQLALCHEMY_DATABASE_URI
+    for uri in (own, own.split("?")[0]):
         engine = engine_from_config(
             {"sqlalchemy.url": uri},
             prefix="sqlalchemy.",
@@ -251,12 +229,12 @@ def test_token_reaches_an_engine_built_like_superset_db_upgrade(load, monkeypatc
         )
         with pytest.raises(exc.DBAPIError):
             engine.connect()
-        (kwargs,) = dbapi.calls
-        assert kwargs.get("password") == token
-        if token:
-            assert kwargs["sslmode"] == "verify-full"
-            assert kwargs["sslrootcert"] == "/etc/rds/global-bundle.pem"
-            assert (kwargs["host"], kwargs["user"]) == ("db.example.internal", user)
-        else:
-            assert "sslmode" not in kwargs
-    assert sqlalchemy.__version__.startswith("1.4")
+    mine, bare = dbapi.calls
+    assert (mine["host"], mine["user"]) == ("db.example.internal", "superset_iam")
+    assert mine["password"] == "token-for-superset_iam"
+    assert (mine["sslmode"], mine["sslrootcert"]) == (
+        "verify-full",
+        "/etc/rds/global-bundle.pem",
+    )
+    assert "scout_rds_iam" not in mine
+    assert not {"password", "sslmode", "sslrootcert", "scout_rds_iam"} & set(bare)

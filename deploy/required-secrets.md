@@ -247,11 +247,13 @@ The changed `configOverrides` rolls the server and worker and re-runs the init J
 `superset_iam`; the dashboards Job uses it on its next run. **Rollback** is removing that
 op. Keep `DB_USER`/`DB_PASS` (the owner's password login) until the cutover soaks.
 
-- `DB_SSLMODE` (default `verify-full`) and `DB_SSLROOTCERT` (default
-  `/etc/rds/global-bundle.pem`) in `superset-env` override the TLS settings. Tokens are
-  minted in `AWS_REGION` (set by the EKS pod identity webhook), else `AWS_DEFAULT_REGION`.
+- TLS is always `verify-full`. `DB_SSLROOTCERT` in `superset-env` moves the CA file from
+  `/etc/rds/global-bundle.pem`. Tokens are minted in `AWS_REGION` (set by the EKS pod
+  identity webhook), else `AWS_DEFAULT_REGION`; with neither, the config fails to load.
 - RDS checks a token only at login, so pooled connections outlive its 15 minutes and each
   new one gets a fresh token.
+- Only engines built from the hook's own URI get a token: it carries a per-process nonce.
+  A Database a Superset user adds with the same host and user gets none, so it can't log in.
 - The hook sets `SQLALCHEMY_DATABASE_URI`. A site `configOverrides` key that sorts after
   `rds_iam` and sets it too wins, so drop any such override when flipping.
 

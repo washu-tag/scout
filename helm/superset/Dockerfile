@@ -1,4 +1,5 @@
 # See https://github.com/apache/superset/blob/master/Dockerfile
+# On a base bump, move validate-deploy.yaml's sqlalchemy pin to the new base's version.
 FROM apache/superset:5.0.0
 
 USER root
