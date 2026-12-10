@@ -83,6 +83,7 @@ RUN export HOME=/tmp/ext-home \
 
 COPY helm/scout-notebook/code-server.yaml /etc/code-server/config.yaml
 ENV CODE_SERVER_CONFIG=/etc/code-server/config.yaml
+COPY helm/scout-notebook/vscode-telemetry-off.sh /usr/local/bin/before-notebook.d/20vscode-telemetry-off.sh
 COPY helm/scout-notebook/tmux.conf /etc/tmux.conf
 COPY helm/scout-notebook/codex-config.toml /etc/codex/config.toml
 COPY helm/scout-notebook/jupyter_server_config.json /usr/local/etc/jupyter/jupyter_server_config.json
