@@ -320,6 +320,8 @@ def test_real_flux_patches_keep_auth_and_dependency_controls(prepared, tmp_path)
         in proxy["config"]["configFile"]
     )
     assert "insecure_skip_verify" not in proxy["config"]["configFile"]
+    assert "cookie_csrf_per_request = true" in proxy["config"]["configFile"]
+    assert "cookie_csrf_per_request_limit = 5" in proxy["config"]["configFile"]
     forward_auth = resource("edge-on-prem", "Middleware", "oauth2-proxy-auth")["spec"][
         "forwardAuth"
     ]
