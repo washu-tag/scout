@@ -426,6 +426,7 @@ class Searches:
             saved = None
         if saved:
             self._saved.move_to_end(key)
+            saved.used_at = time.monotonic()
         return saved
 
     def put(self, key: tuple, saved: Saved) -> Saved:

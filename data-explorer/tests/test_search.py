@@ -422,6 +422,20 @@ def test_views_still_being_built_are_kept_and_built_once(fake, monkeypatch):
     assert page["rows"]
 
 
+def test_paging_a_find_keeps_it_in_use(fake, monkeypatch):
+    clock = [10_000.0]
+    monkeypatch.setattr(search, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    async def scenario():
+        v, s = viewer(), search.Searches()
+        found = await views.find(v, s, {"modalities": ["CT"], "size": 2})
+        for _ in range(3):
+            clock[0] += s.idle * 2 / 3
+            await views.find_page(v, s, found["token"], 2, None, None)
+
+    run(scenario())
+
+
 def test_find_needs_a_filter_and_its_token_expires(fake):
     v, s = viewer(), search.Searches()
     with pytest.raises(HTTPException) as exc:
