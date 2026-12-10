@@ -3832,7 +3832,7 @@ td.pick {
   outline-offset: 2px;
   border-radius: 4px;
 }
-.tbar.empty::before {
+.tbar-none::before {
   content: '';
   flex: 1;
   height: 8px;

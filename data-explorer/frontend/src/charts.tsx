@@ -75,7 +75,7 @@ export function TypeBar({ counts }: { counts: ModalityCounts }) {
   const said = KINDS.map((k, i) => `${k.label} ${fmt.num(parts[i])}`).join(', ');
   const center = (i: number) =>
     total ? ((parts.slice(0, i).reduce((a, b) => a + b, 0) + parts[i] / 2) / total) * 100 : 50;
-  if (!total) return <span className="tbar empty" aria-label="No sessions" />;
+  if (!total) return <span className="tbar tbar-none" aria-label="No sessions" />;
   return (
     <span
       className="tbar"
