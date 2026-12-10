@@ -227,7 +227,7 @@ export function liveApi(): Api {
     mode: 'live',
     me: () => once('me', async () => (me = await getJson<Me>('/api/me'))),
     projects: () =>
-      once('projects', async () => {
+      fresh('projects', async () => {
         const read = await getJson<{ projects: Project[] }>('/api/projects');
         return foldInactive(read.projects, []).projects;
       }),

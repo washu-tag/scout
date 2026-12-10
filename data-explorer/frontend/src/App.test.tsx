@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { ApiError } from './http';
-import { liveApi } from './live';
+import { FRESH_MS, liveApi } from './live';
 import { sampleApi } from './sample';
 import type { Api, Me, Session } from './types';
 
@@ -729,6 +729,22 @@ describe('the live site', () => {
   });
   const noFullListing = (calls: { url: string }[]) =>
     expect(calls.filter((c) => /^\/api\/sessions(\?|$)/.test(c.url))).toEqual([]);
+
+  it('shows a project the user was added to on the next page once the list is stale', async () => {
+    const projects = [{ id: 'P1', name: 'Project One', role: 'owner' }];
+    server({ 'GET /api/projects': () => ({ projects }) });
+    render(<App api={liveApi()} me={me} />);
+    await screen.findByText('Project One');
+    projects.push({ id: 'P2', name: 'Project Two', role: 'member' });
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + FRESH_MS + 1);
+    try {
+      await act(async () => fireEvent.click(screen.getByText('Project One')));
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Data Explorer' })));
+      expect(await screen.findByText('Project Two')).toBeInTheDocument();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 
   it("reads each view's own page from XNAT, and never a listing of every session", async () => {
     const calls = server({ 'POST /api/find': found('t1', [E3]) });

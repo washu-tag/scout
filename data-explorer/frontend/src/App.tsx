@@ -77,6 +77,9 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   useEffect(() => {
     api.projects().then(setProjects, setError);
   }, [api]);
+  useEffect(() => {
+    api.projects().then(setProjects, () => {});
+  }, [api, route]);
   const counts = useLoad(() => api.projectCounts(), []);
   useEffect(() => {
     if (!live) return;
