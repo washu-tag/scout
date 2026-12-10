@@ -29,6 +29,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends /tmp/code-server.deb ttyd tmux \
         vim ripgrep fd-find jq bubblewrap socat \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
+    && ln -s /usr/lib/code-server/lib/node /usr/local/bin/node \
     && rm -rf /tmp/code-server.deb /var/lib/apt/lists/* \
     && f=/usr/share/texlive/tlpkg/installer/curl/curl-ca-bundle.crt \
     && { [ ! -e "$f" ] || ln -sf /etc/ssl/certs/ca-certificates.crt "$f"; }
