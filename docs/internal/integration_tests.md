@@ -34,7 +34,7 @@ cp .github/ci_resources/test_config_template.json tests/ingest/src/test/resource
 ```
 * Run the tests as a k8s job so they can talk to minio
 ```
-sed "s:WORK_DIR:$(pwd):" .github/ci_resources/tests-job.yaml | kubectl apply -f -
+sed -e "s:WORK_DIR:$(pwd):" -e "s:INGEST_TESTS:all:" .github/ci_resources/tests-job.yaml | kubectl apply -f -
 kubectl -n extractor logs -f job/ci-tests
 ```
 
@@ -45,7 +45,9 @@ Flux ingest and authentication legs alongside the Ansible deployment tests, befo
 publishing build artifacts. Each leg installs its dependency graph on a fresh k3s
 runner and checks config and site signatures, secret substitution and SOPS
 decryption, image registry allowlists, and negative cases. The ingest leg deploys
-the extractor's 16-component dependency closure and runs its integration suite.
+the extractor's 16-component dependency closure and runs its integration suite,
+split across two jobs on two runners: `TestStatusDatabase` in one, every other
+class in the other (`-PingestTests` in `tests/ingest/build.gradle`).
 The authentication leg deploys the 22-component closure of Launchpad, the on-prem
 edge, read-only Trino, and the Keycloak fragment reconciler. The checked wait lists
 and suspension policies must match those dependency closures.

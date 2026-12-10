@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -16,6 +17,59 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def workflow(name):
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+
+
+def test_flux_ingest_halves_match_promotion_jobs_and_e2e_runs_all_tests():
+    import promote
+
+    jobs = workflow("ci.yaml")["jobs"]
+    flux = jobs["deploy-and-test-flux"]
+    rows = flux["strategy"]["matrix"]["include"]
+    assert flux["name"] == (
+        "deploy-and-test-flux (${{ matrix.tests && format('{0}, {1}', matrix.leg,"
+        " matrix.tests) || matrix.leg }})"
+    )
+    names = {
+        (
+            f"deploy-and-test-flux ({row['leg']}, {row['tests']})"
+            if row.get("tests")
+            else f"deploy-and-test-flux ({row['leg']})"
+        )
+        for row in rows
+    }
+    flux_jobs = {
+        name for name in promote.TEST_JOBS if name.startswith("deploy-and-test-flux")
+    }
+    assert names == flux_jobs
+    assert {row["tests"] for row in rows if row["leg"] == "ingest"} == {
+        "queries",
+        "status-db",
+    }
+
+    manifest = (ROOT / ".github/ci_resources/tests-job.yaml").read_text()
+    assert "./gradlew test --offline -PingestTests=INGEST_TESTS" in manifest
+    run_flux = next(s for s in flux["steps"] if s.get("name") == "Run ingest tests")
+    assert run_flux["env"]["INGEST_TESTS"] == "${{ matrix.tests }}"
+    assert "s:INGEST_TESTS:${INGEST_TESTS}:" in run_flux["run"]
+    run_e2e = next(
+        s for s in jobs["deploy-and-test-e2e"]["steps"] if s.get("name") == "Run tests"
+    )
+    assert "s:INGEST_TESTS:all:" in run_e2e["run"]
+
+    gradle = (ROOT / "tests/ingest/build.gradle").read_text()
+    for value in ("all", "queries", "status-db"):
+        assert f"'{value}'" in gradle
+
+
+def test_ingest_test_selection_names_existing_classes():
+    # Gradle passes with zero tests when an include pattern matches no class, so a
+    # renamed test class would silently empty the status-db job.
+    gradle = (ROOT / "tests/ingest/build.gradle").read_text()
+    patterns = re.findall(r"(?:include|exclude) '([^']+)\.class'", gradle)
+    assert patterns
+    sources = ROOT / "tests/ingest/src/test/java"
+    for pattern in patterns:
+        assert (sources / f"{pattern}.java").is_file(), pattern
 
 
 def test_release_redispatch_uses_stamped_policy_and_serialized_chart_writes():
