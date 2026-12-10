@@ -996,13 +996,16 @@ class Memo:
     async def _build(self, key: Any, build: Callable[[], Awaitable[Any]]) -> Any:
         try:
             value = await build()
+            if self._tasks.get(key) is asyncio.current_task():
+                self._values[key] = (time.monotonic(), value)
+                self._values.move_to_end(key)
+                while len(self._values) > self.size:
+                    self._values.popitem(last=False)
+            return value
         finally:
-            self._tasks.pop(key, None)
-        self._values[key] = (time.monotonic(), value)
-        self._values.move_to_end(key)
-        while len(self._values) > self.size:
-            self._values.popitem(last=False)
-        return value
+            if self._tasks.get(key) is asyncio.current_task():
+                self._tasks.pop(key, None)
 
     def drop(self, key: Any) -> None:
         self._values.pop(key, None)
+        self._tasks.pop(key, None)

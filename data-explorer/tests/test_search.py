@@ -713,6 +713,44 @@ def test_a_site_wide_user_opens_every_project(fake):
 # Project counts.
 
 
+@pytest.mark.parametrize("old_finishes_first", [True, False])
+def test_dropping_a_memo_detaches_an_in_flight_read(old_finishes_first):
+    async def scenario():
+        memo = search.Memo(60)
+        started = [asyncio.Event(), asyncio.Event()]
+        release = [asyncio.Event(), asyncio.Event()]
+        calls = []
+
+        async def build(n):
+            calls.append(n)
+            started[n].set()
+            await release[n].wait()
+            return n
+
+        old = asyncio.create_task(memo.get("alice", lambda: build(0)))
+        await started[0].wait()
+        memo.drop("alice")
+        new = asyncio.create_task(memo.get("alice", lambda: build(1)))
+        await asyncio.wait_for(started[1].wait(), timeout=1)
+        if old_finishes_first:
+            release[0].set()
+            assert await old == 0
+            joined = asyncio.create_task(memo.get("alice", lambda: build(1)))
+            await asyncio.sleep(0)
+            release[1].set()
+            assert await joined == 1
+        else:
+            release[1].set()
+            assert await new == 1
+            release[0].set()
+        assert await old == 0
+        assert await new == 1
+        assert await memo.get("alice", lambda: build(1)) == 1
+        assert calls == [0, 1]
+
+    run(scenario())
+
+
 def test_counts_are_one_site_wide_copy_fresh_for_five_minutes(fake, monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(projects.time, "monotonic", lambda: clock[0])
