@@ -1432,7 +1432,11 @@ function SubjectDetail({
                     <span className="tline-gap">{fmt.gap(sessions[i - 1].date, s.date)}</span>
                   )}
                   <button className="tline-stop" onClick={() => open(s)}>
-                    <span className="tline-dot" aria-hidden="true" />
+                    <span
+                      className="tline-dot"
+                      style={{ background: modColor(s.modality) }}
+                      aria-hidden="true"
+                    />
                     <span className="tline-date num">{fmt.date(s.date)}</span>
                     {s.modality && <Mod m={s.modality} />}
                     <span className="tline-note" title={note}>

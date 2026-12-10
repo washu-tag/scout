@@ -834,6 +834,89 @@ describe('the live site', () => {
     expect(await within(tray).findByText(/117 no longer visible/)).toBeInTheDocument();
   });
 
+  it("looks up a shared worklist's sessions and names the ones the user can't see", async () => {
+    const item = (id: string) => ({
+      id,
+      state: 'todo',
+      assignee: null,
+      doneBy: null,
+      doneAt: null,
+      result: null,
+    });
+    const counts = { total: 2, todo: 2, done: 0, skipped: 0, mine: 0 };
+    const calls = server({
+      'GET /api/me': { ...me, sharedWorklists: true },
+      'GET /api/worklists': {
+        worklists: [
+          {
+            id: 'W1',
+            name: 'Shared review',
+            kind: 'review',
+            command: null,
+            role: 'owner',
+            createdBy: 'u',
+            createdByName: 'U',
+            created: '2026-12-01',
+            launchedAt: null,
+            people: 1,
+            counts,
+          },
+        ],
+      },
+      'GET /api/worklists/W1': {
+        id: 'W1',
+        name: 'Shared review',
+        kind: 'review',
+        command: null,
+        ask: '',
+        filter: {},
+        createdBy: 'u',
+        created: '2026-12-01',
+        launchedAt: null,
+        role: 'owner',
+        members: [{ username: 'u', name: 'U', role: 'owner' }],
+        hidden: 0,
+        counts,
+        items: [item('E1'), item('E404')],
+        activity: [],
+      },
+    });
+    const api = liveApi();
+    history.pushState(null, '', '/w/W1');
+    render(<App api={api} me={await api.me()} />);
+    const row = (await screen.findByText('E404')).closest('tr')!;
+    expect(await within(row).findByText('No longer visible to you')).toBeVisible();
+    expect(screen.getByText('Alpha_E1')).toBeVisible();
+    expect(
+      calls.find((c) => c.method === 'POST' && c.url === '/api/sessions/lookup')?.body,
+    ).toEqual({ ids: ['E1', 'E404'] });
+    noFullListing(calls);
+  });
+
+  it('asks XNAT for subjects and sessions from the palette, after a pause in typing', async () => {
+    const calls = server({
+      'GET /api/quick': {
+        projects: [],
+        subjects: [{ id: 'S1', label: 'Alpha', project: 'P1' }],
+        sessions: [E1],
+      },
+    });
+    render(<App api={liveApi()} me={me} />);
+    await screen.findByText('Project One');
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    const box = await screen.findByRole('combobox');
+    fireEvent.change(box, { target: { value: 'A' } });
+    fireEvent.change(box, { target: { value: 'Al' } });
+    fireEvent.change(box, { target: { value: 'Alp' } });
+    const subject = await screen.findByRole('option', { name: /^Alpha\s*Project One/ });
+    expect(screen.getByRole('option', { name: /^Alpha_E1/ })).toBeVisible();
+    expect(calls.filter((c) => c.url.startsWith('/api/quick')).map((c) => c.url)).toEqual([
+      '/api/quick?q=Alp',
+    ]);
+    await act(async () => fireEvent.click(subject));
+    expect(await screen.findByRole('heading', { name: 'Alpha' })).toBeVisible();
+  });
+
   it("shows the projects when XNAT can't count their sessions", async () => {
     server({
       'GET /api/projects/counts': () =>
@@ -867,6 +950,28 @@ describe('each view reads its own data', () => {
     );
     const first = screen.getAllByRole('row')[1];
     expect(within(first).getByText('Lung Screening LDCT')).toBeInTheDocument();
+  });
+
+  it("says how many sessions it is reading when a project's first page is slow", async () => {
+    const api = sampleApi();
+    const page = api.projectSessions;
+    api.projectSessions = (pid, q) =>
+      new Promise((r) => setTimeout(r, 1500)).then(() => page(pid, q));
+    render(<App api={api} me={await api.me()} />);
+    await toProject();
+    expect(
+      await screen.findByText('Reading 152 sessions from XNAT…', {}, { timeout: 2000 }),
+    ).toBeVisible();
+    const years = await screen.findByRole(
+      'group',
+      { name: 'Sessions per exam year' },
+      { timeout: 3000 },
+    );
+    expect(within(years).getByRole('img', { name: '2025: 52 sessions' })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('list', { name: 'Sessions by modality' })).getByRole('listitem'),
+    ).toHaveTextContent('CT152100%');
+    expect(screen.getByRole('region', { name: 'Latest exams' })).toBeVisible();
   });
 
   it('pages, filters and sorts the Sessions tab', async () => {

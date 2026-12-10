@@ -4261,6 +4261,9 @@ button.col[disabled] {
 .recent-finds .row:last-child {
   border-bottom: 0;
 }
+.recent-finds .row-when {
+  align-self: center;
+}
 .recent-finds .tile {
   width: 32px;
   height: 32px;

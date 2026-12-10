@@ -124,7 +124,8 @@ function applied(f: Filter, projects: Project[]) {
   f.scanTerms.forEach((v) =>
     out.push([`Scan type contains “${v}”`, { scanTerms: f.scanTerms.filter((x) => x !== v) }]),
   );
-  if (f.q?.trim()) out.push([`Label or accession contains “${f.q.trim()}”`, { q: undefined }]);
+  if (f.q?.trim())
+    out.push([`Label, subject or accession contains “${f.q.trim()}”`, { q: undefined }]);
   return out;
 }
 export const describeFilter = (f: Partial<Filter>, ctx: Ctx) =>
@@ -637,7 +638,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
               ctx={ctx}
               chosen={[]}
               onPick={(id) => update({ projects: [id] })}
-              placeholder="Any project by name or ID…"
+              placeholder="Another project…"
             />
           </section>
           <section className="panel start" aria-label="Scan type">
