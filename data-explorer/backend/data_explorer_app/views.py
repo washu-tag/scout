@@ -329,10 +329,17 @@ def find_filters(viewer: Viewer, body: dict) -> Filters:
     )
 
 
+def _shown_in(viewer: Viewer, saved: search.Saved) -> tuple[str, ...]:
+    """The projects a Find's rows show under: the ones it is limited to, else every project
+    the user can open."""
+    return (saved.filters and saved.filters.projects) or tuple(viewer.readable)
+
+
 async def _find_rows(viewer: Viewer, saved: search.Saved, rows) -> list[dict]:
     sessions = _rows_of(rows, None)
-    if not search.apply_shared(saved, sessions, viewer.readable):
-        await search.relabel(viewer, sessions, viewer.readable)
+    shown_in = _shown_in(viewer, saved)
+    if not search.apply_shared(saved, sessions, shown_in):
+        await search.relabel(viewer, sessions, shown_in)
     return sessions
 
 
@@ -343,13 +350,14 @@ def _learn_shared(viewer: Viewer, saved: search.Saved) -> None:
         return
     if saved.learning is not None and not saved.learning.done():
         return
+    shown_in = _shown_in(viewer, saved)
     homes = {f["value"] for f in saved.facets.get("project", [])}
-    others = sorted(homes - set(viewer.readable))
+    others = sorted(homes - set(shown_in))
     if not others:
         saved.shared = {}
         return
     saved.learning = asyncio.create_task(
-        search.learn_shared(viewer, saved, saved.filters.where, others)
+        search.learn_shared(viewer, saved, saved.filters.where, others, shown_in)
     )
     saved.learning.add_done_callback(lambda t: t.cancelled() or t.exception())
 
@@ -379,6 +387,11 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
         search.page(viewer, saved, sort, desc, 1, size),
         search.facets(viewer, saved, FIND_FACETS),
     )
+    if len(filters.projects) == 1:
+        found = {
+            **found,
+            "project": [{"value": filters.projects[0], "count": saved.total}],
+        }
     _learn_shared(viewer, saved)
     return {
         "token": searches.token(viewer.username, key),

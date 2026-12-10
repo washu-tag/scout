@@ -837,13 +837,14 @@ async def learn_shared(
     saved: Saved,
     where: Callable[[str], list[str]],
     homes: Iterable[str],
+    shown_in: Iterable[str],
 ) -> None:
-    """Learns, once per build, which sessions in a cross-project view the user sees only
-    through a share, and their labels in a project they can open, so its pages and sorts need
+    """Learns, once per build, which sessions in a cross-project view show under a project
+    other than their own, and their labels in one of `shown_in`, so its pages and sorts need
     no lookups for them. Those are the sessions whose own project (`homes`, from the view's
-    project facet) the user can't open. Gives up past SHARED_MAX such sessions; pages then
+    project facet) is not in `shown_in`. Gives up past SHARED_MAX such sessions; pages then
     look them up."""
-    generation, readable = saved.generation, _preferred(viewer.readable)
+    generation, readable = saved.generation, _preferred(shown_in)
     homes = _preferred(homes)
     pending = [p for p in saved.parts if p.total]
     if not homes:
@@ -901,12 +902,12 @@ async def learn_shared(
         }
 
 
-def apply_shared(saved: Saved, sessions: list[dict], readable: Iterable[str]) -> bool:
-    """Labels the sessions seen only through a share from what learn_shared found; False
-    when that isn't known yet."""
+def apply_shared(saved: Saved, sessions: list[dict], shown_in: Iterable[str]) -> bool:
+    """Labels the sessions shown under a project other than their own from what
+    learn_shared found; False when that isn't known yet."""
     if saved.shared is None:
         return False
-    mine = set(readable)
+    mine = set(shown_in)
     for s in sessions:
         if s["project"] not in mine and s["id"] in saved.shared:
             s["project"], s["label"], s["subjectLabel"] = saved.shared[s["id"]]

@@ -431,6 +431,43 @@ def test_find_learns_its_shared_sessions_once_so_pages_need_no_lookups(fake):
     ]
 
 
+def test_find_in_chosen_projects_shows_a_shared_session_under_the_one_it_is_shared_into(
+    fake,
+):
+    fake.sessions["E21"] = Session(
+        id="E21",
+        xsi=MR,
+        project="P2",
+        label="P2_E21",
+        subject="S21",
+        subject_label="P2_S21",
+        date="2015-06-01",
+        modality="MR",
+        shares={"P1": "P1_E21"},
+        subject_shares={"P1": "P1_S21"},
+    )
+    year = {"from": "2015-01-01", "to": "2015-12-31"}
+
+    async def scenario():
+        v, s = viewer(), search.Searches()
+        here = await views.find(v, s, {**year, "projects": ["P1"]})
+        await s.by_token("alice", here["token"]).learning
+        again = await views.find_page(v, s, here["token"], 1, None, None)
+        both = await views.find(v, s, {**year, "projects": ["P1", "P2"]})
+        return here, again, both
+
+    here, again, both = run(scenario())
+    placed = ("P1", "P1_E21", "P1_S21")
+    assert [(r["project"], r["label"], r["subjectLabel"]) for r in here["rows"]] == [
+        placed
+    ]
+    assert [(r["project"], r["label"], r["subjectLabel"]) for r in again["rows"]] == [
+        placed
+    ]
+    assert here["facets"]["project"] == [{"value": "P1", "count": 1}]
+    assert [(r["project"], r["label"]) for r in both["rows"]] == [("P2", "P2_E21")]
+
+
 def test_find_learns_nothing_when_every_session_is_in_the_users_projects(fake):
     async def scenario():
         v, s = viewer(), search.Searches()
