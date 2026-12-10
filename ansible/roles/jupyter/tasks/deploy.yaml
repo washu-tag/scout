@@ -67,16 +67,6 @@
     jupyter_target_node_name: "{{ hostvars[groups['gpu_workers'][0]]['inventory_hostname'] }}"
   when: groups['gpu_workers'] is defined and groups['gpu_workers'] | length > 0
 
-- name: Create lake-reader ServiceAccount for Jupyter
-  when: aws_deployment
-  ansible.builtin.include_role:
-    name: scout_common
-    tasks_from: create_service_account
-  vars:
-    sa_name: '{{ lake_reader_service_account_name }}'
-    sa_namespace: '{{ jupyter_namespace }}'
-    sa_role_arn: '{{ lake_reader_role_arn }}'
-
 - name: Create ConfigMap with Scout logo for JupyterHub branding
   delegate_to: localhost
   no_log: true

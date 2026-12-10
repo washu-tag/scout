@@ -133,7 +133,6 @@ These are raw `kubernetes.core.k8s` resources Ansible creates directly — not m
 | **hive** | lake-writer SA | data namespace | S3 write access via IAM role |
 | **trino** | lake-reader SA | analytics namespace | S3 read access via IAM role |
 | **loki** | loki-writer SA | monitoring namespace | S3 write access for log storage |
-| **jupyter** | lake-reader SA | analytics namespace | S3 read access for notebooks |
 
 **GitOps implications**: Only created when `aws_deployment: true`. IRSA annotations (`eks.amazonaws.com/role-arn`) must be populated per-environment — via Argo ApplicationSet parameters, Flux `postBuild.substituteFrom`, or Kustomize overlays.
 
