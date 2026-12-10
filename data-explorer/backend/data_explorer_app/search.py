@@ -391,8 +391,6 @@ class Saved:
     marks: dict[tuple[str, bool, int], dict[int, tuple[int, ...]]] = field(
         default_factory=dict
     )
-    sort: tuple[str, bool] = ("date", True)
-    size: int = 50
     generation: int = 0
     # For Find: the sessions it holds that the user sees only through a share, by ID, with
     # their project, label and subject label there; None until learned.
@@ -406,6 +404,13 @@ class Saved:
         return sum(p.total for p in self.parts)
 
 
+@dataclass
+class FindView:
+    key: tuple
+    size: int
+    sort: tuple[str, bool]
+
+
 class Searches:
     """Saved searches per (user, view, filters), most recently used kept, up to `size`. One
     older than `opening` is built again when its view is opened, and one older than `age` on
@@ -417,7 +422,7 @@ class Searches:
     ):
         self.size, self.age, self.idle, self.opening = size, age, idle, opening
         self._saved: OrderedDict[tuple, Saved] = OrderedDict()
-        self._tokens: dict[tuple[str, str], tuple] = {}
+        self._tokens: OrderedDict[tuple[str, str], FindView] = OrderedDict()
 
     def get(self, key: tuple) -> Saved | None:
         saved = self._saved.get(key)
@@ -426,6 +431,7 @@ class Searches:
             saved = None
         if saved:
             self._saved.move_to_end(key)
+            saved.used_at = time.monotonic()
         return saved
 
     def put(self, key: tuple, saved: Saved) -> Saved:
@@ -439,20 +445,26 @@ class Searches:
             self._drop(next(iter(self._saved)))
         return saved
 
-    def token(self, username: str, key: tuple) -> str:
-        found = next(
-            (t for (u, t), k in self._tokens.items() if u == username and k == key),
-            None,
-        )
-        if found:
-            return found
+    def token(
+        self, username: str, key: tuple, size: int = 50, sort=("date", True)
+    ) -> str:
         token = secrets.token_urlsafe(16)
-        self._tokens[(username, token)] = key
+        self._tokens[(username, token)] = FindView(key, size, sort)
+        while len(self._tokens) > self.size:
+            self._tokens.popitem(last=False)
         return token
 
+    def find_token(self, username: str, token: str) -> tuple[Saved, FindView] | None:
+        view = self._tokens.get((username, token))
+        saved = self.get(view.key) if view else None
+        if saved is None:
+            return None
+        self._tokens.move_to_end((username, token))
+        return saved, view
+
     def by_token(self, username: str, token: str) -> Saved | None:
-        key = self._tokens.get((username, token))
-        return self.get(key) if key else None
+        found = self.find_token(username, token)
+        return found[0] if found else None
 
     def drop_user(self, username: str) -> None:
         for key in [k for k, s in self._saved.items() if s.username == username]:
@@ -460,7 +472,7 @@ class Searches:
 
     def _drop(self, key: tuple) -> None:
         self._saved.pop(key, None)
-        for t in [t for t, k in self._tokens.items() if k == key]:
+        for t in [t for t, v in self._tokens.items() if v.key == key]:
             del self._tokens[t]
 
 
@@ -500,7 +512,7 @@ async def opened(
     """
     saved = searches.get(key)
     if saved is None:
-        saved = searches.put(key, Saved(username, build))
+        saved = searches.put(key, Saved(username, build, used_at=time.monotonic()))
     # A rebuild runs as the latest request, with its token and session types.
     saved.build = build
     age = searches.opening if first else searches.age
@@ -594,7 +606,6 @@ async def page(
     """Rows of one page (from 1) of the merged view. With one type holding rows, XNAT pages it;
     otherwise each type is read from its offset at the nearest page start already known, and
     the offsets at every page start passed are kept."""
-    saved.sort = (sort, desc)
     return await reading(saved, lambda: _page(viewer, saved, sort, desc, number, size))
 
 
@@ -995,13 +1006,16 @@ class Memo:
     async def _build(self, key: Any, build: Callable[[], Awaitable[Any]]) -> Any:
         try:
             value = await build()
+            if self._tasks.get(key) is asyncio.current_task():
+                self._values[key] = (time.monotonic(), value)
+                self._values.move_to_end(key)
+                while len(self._values) > self.size:
+                    self._values.popitem(last=False)
+            return value
         finally:
-            self._tasks.pop(key, None)
-        self._values[key] = (time.monotonic(), value)
-        self._values.move_to_end(key)
-        while len(self._values) > self.size:
-            self._values.popitem(last=False)
-        return value
+            if self._tasks.get(key) is asyncio.current_task():
+                self._tasks.pop(key, None)
 
     def drop(self, key: Any) -> None:
         self._values.pop(key, None)
+        self._tasks.pop(key, None)

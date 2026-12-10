@@ -823,6 +823,44 @@ describe('the live site', () => {
     noFullListing(calls);
   });
 
+  it("opens another project's subjects at their first page", async () => {
+    const pageOf = (url: string) => +(new URL(url, 'http://x').searchParams.get('page') || 1);
+    server({
+      'GET /api/projects': {
+        projects: [
+          { id: 'P1', name: 'Project One', role: 'owner' },
+          { id: 'P2', name: 'Project Two', role: 'owner' },
+        ],
+      },
+      'GET /api/projects/P1/subjects': (_: unknown, url: string) => ({
+        total: 250,
+        page: pageOf(url),
+        size: 100,
+        rows: [{ id: `S${pageOf(url)}`, label: `Subject on page ${pageOf(url)}` }],
+      }),
+      'GET /api/projects/P2/subjects': (_: unknown, url: string) => ({
+        total: 1,
+        page: pageOf(url),
+        size: 100,
+        rows: pageOf(url) === 1 ? [{ id: 'S9', label: 'Gamma' }] : [],
+      }),
+      'GET /api/projects/P2/sessions': { total: 0, page: 1, size: 50, rows: [] },
+    });
+    history.pushState(null, '', '/p/P1');
+    render(<App api={liveApi()} me={me} />);
+    await screen.findByText('Subject on page 1');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Page 3' })));
+    await screen.findByText('Subject on page 3');
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    await act(async () =>
+      fireEvent.click(within(crumbs).getByRole('button', { name: /Project One/ })),
+    );
+    await act(async () =>
+      fireEvent.click(await screen.findByRole('menuitem', { name: /Project Two/ })),
+    );
+    expect(await screen.findByText('Gamma')).toBeInTheDocument();
+  });
+
   it("builds Find's search again when XNAT has let it expire", async () => {
     let built = 0;
     const calls = server({
@@ -843,6 +881,22 @@ describe('the live site', () => {
         '/api/find/t2?page=2&sort=date&dir=desc',
       ]),
     );
+  });
+
+  it('clears previous Find rows when a role filter leaves no projects', async () => {
+    const calls = server({ 'POST /api/find': found('t1', [E3]) });
+    history.pushState(null, '', '/find?f=' + encodeURIComponent('{"modalities":["MR"]}'));
+    render(<App api={liveApi()} me={me} />);
+    expect(await screen.findByText('Beta_E3')).toBeInTheDocument();
+    const filters = screen.getByRole('complementary', { name: 'Filters' });
+    await act(async () => fireEvent.click(within(filters).getByRole('button', { name: 'Member' })));
+    const results = screen.getByRole('region', { name: 'Results' });
+    expect(within(results).getByText('0 sessions')).toBeInTheDocument();
+    expect(within(results).queryByText('Beta_E3')).not.toBeInTheDocument();
+    expect(
+      within(results).getByRole('checkbox', { name: 'Select the sessions on this page' }),
+    ).toBeDisabled();
+    expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/find')).toHaveLength(1);
   });
 
   it('selects every session a Find matches through its IDs, up to a thousand', async () => {

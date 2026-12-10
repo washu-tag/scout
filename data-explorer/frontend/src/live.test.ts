@@ -205,6 +205,19 @@ describe('per-view reads', () => {
     expect(hits.filter((h) => h.method === 'POST')).toHaveLength(2);
   });
 
+  it("doesn't take a lookup that failed for sessions that are gone", async () => {
+    let down = true;
+    serve({
+      'GET /api/projects': () =>
+        down ? new Response(JSON.stringify({ detail: 'Down' }), { status: 503 }) : projects,
+      'POST /api/sessions/lookup': { sessions: [row('E1')] },
+    });
+    const api = liveApi();
+    await expect(api.lookup(['E1'])).rejects.toMatchObject({ status: 503 });
+    down = false;
+    expect((await api.lookup(['E1'])).map((s) => s.id)).toEqual(['E1']);
+  });
+
   it('says a session is gone when XNAT has nothing by its ID', async () => {
     serve({
       'GET /api/projects': projects,

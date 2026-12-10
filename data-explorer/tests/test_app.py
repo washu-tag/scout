@@ -289,9 +289,14 @@ def test_saved_searches_are_kept_per_user_within_bounds(monkeypatch):
 
     put("a", 1)
     token = searches.token("a", ("a", 1))
-    assert searches.token("a", ("a", 1)) == token
+    other = searches.token("a", ("a", 1))
+    assert other != token
     assert searches.by_token("a", token) is searches.get(("a", 1))
+    assert searches.by_token("a", other) is searches.get(("a", 1))
     assert searches.by_token("b", token) is None
+    searches.token("a", ("a", 1))
+    assert searches.by_token("a", token) is None
+    assert searches.by_token("a", other) is searches.get(("a", 1))
     put("b", 1)
     put("b", 2)
     assert searches.get(("a", 1)) is None and searches.by_token("a", token) is None

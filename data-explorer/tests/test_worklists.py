@@ -9,6 +9,7 @@ from data_explorer_app.auth import User, get_user
 from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
 from data_explorer_app.worklists import Store
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 DATABASE_URL = os.environ.get("DATA_EXPLORER_TEST_DATABASE_URL")
@@ -283,6 +284,31 @@ def test_two_readers_never_claim_the_same_session(db):
 
     picks = asyncio.run(run())
     assert len(set(picks)) == len(picks) == 10
+
+
+def test_next_rechecks_membership_after_the_visibility_lookup(db):
+    async def run():
+        store = Store(db)
+        await store.open()
+        try:
+            wid = await store.create(
+                "alice", {"name": "x", "items": [{"session": "E1"}]}, {"E1": "P1"}
+            )
+            await store.share("alice", wid, "bob", "reader")
+
+            async def visible(ids):
+                await store.unshare("alice", wid, "bob")
+                return set(ids)
+
+            with pytest.raises(HTTPException) as exc:
+                await store.take_next("bob", wid, visible, None)
+            assert exc.value.status_code == 404
+            detail = await store.detail("alice", wid, sees(["E1"]))
+            assert detail["items"][0]["assignee"] is None
+        finally:
+            await store.close()
+
+    asyncio.run(run())
 
 
 def test_next_takes_own_items_then_unassigned_ones_after_the_current_session(db):

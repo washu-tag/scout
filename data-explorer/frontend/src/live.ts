@@ -283,8 +283,8 @@ export function liveApi(): Api {
         const { sessions } = await send<{ sessions: Session[] }>('POST', '/api/sessions/lookup', {
           ids: chunk,
         });
-        for (const id of chunk) seen.set(id, { s: null, at: Date.now() });
-        await fold(sessions || []);
+        const found = new Set((await fold(sessions || [])).map((s) => s.id));
+        for (const id of chunk) if (!found.has(id)) seen.set(id, { s: null, at: Date.now() });
       }
       return ids.map((id) => seen.get(id)?.s).filter((s): s is Session => !!s);
     },

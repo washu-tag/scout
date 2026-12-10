@@ -401,6 +401,41 @@ def test_a_finds_pages_rebuild_as_the_latest_request(fake):
     assert run(scenario())["rows"]
 
 
+def test_views_still_being_built_are_kept_and_built_once(fake, monkeypatch):
+    monkeypatch.setattr(search, "time", SimpleNamespace(monotonic=lambda: 10_000.0))
+
+    def p1(v, s):
+        return views.project_sessions(
+            v, s, "P1", None, None, None, None, None, None, 1, 5
+        )
+
+    async def scenario():
+        v, s = viewer(), search.Searches()
+        found, _, _ = await asyncio.gather(
+            views.find(v, s, {"modalities": ["CT"]}), p1(v, s), p1(v, s)
+        )
+        posts = len(fake.posts)
+        return posts, await views.find_page(v, s, found["token"], 1, None, None)
+
+    posts, page = run(scenario())
+    assert posts == 4
+    assert page["rows"]
+
+
+def test_paging_a_find_keeps_it_in_use(fake, monkeypatch):
+    clock = [10_000.0]
+    monkeypatch.setattr(search, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    async def scenario():
+        v, s = viewer(), search.Searches()
+        found = await views.find(v, s, {"modalities": ["CT"], "size": 2})
+        for _ in range(3):
+            clock[0] += s.idle * 2 / 3
+            await views.find_page(v, s, found["token"], 2, None, None)
+
+    run(scenario())
+
+
 def test_find_needs_a_filter_and_its_token_expires(fake):
     v, s = viewer(), search.Searches()
     with pytest.raises(HTTPException) as exc:
@@ -426,6 +461,31 @@ def test_find_matches_every_scan_word_in_one_scan(fake):
     assert run(views.find(v, s, {"scan": ["chest", "contrast"]}))["total"] == 5
     assert run(views.find(v, s, {"scan": ["t1", "flair"]}))["total"] == 0
     assert run(views.find(v, s, {"scan": ["t1"], "projects": ["P1"]}))["total"] == 6
+
+
+@pytest.mark.parametrize("second_size", [2, 3])
+def test_find_tabs_keep_their_own_page_size_and_order(fake, second_size):
+    async def scenario():
+        v, searches = viewer(), search.Searches()
+        body = {"modalities": ["CT"], "size": 2, "sort": "label", "dir": "asc"}
+        first = await views.find(v, searches, body)
+        builds = len(fake.posts)
+        second = await views.find(v, searches, {**body, "size": second_size})
+        await views.find_page(v, searches, second["token"], 1, "label", "desc")
+        later = await views.find_page(v, searches, first["token"], 2, None, None)
+        assert later["size"] == 2
+        assert [r["id"] for r in later["rows"]] == ["E06", "E08"]
+        assert (await views.find_ids(v, searches, first["token"], 2))["ids"] == [
+            "E01",
+            "E03",
+        ]
+        assert (await views.find_ids(v, searches, second["token"], 2))["ids"] == [
+            "E31",
+            "E10",
+        ]
+        assert len(fake.posts) == builds
+
+    run(scenario())
 
 
 # Lookups.
@@ -479,6 +539,16 @@ def test_a_session_seen_only_through_a_share_is_under_that_project_with_its_labe
     site = viewer("site", readable=("P1", "P2", "P3", "PI", "PJ"), inactive=())
     [home] = run(search.lookup(site, ["E90"]))
     assert (home["project"], home["label"]) == ("P3", "P3_E90")
+
+
+def test_finds_project_facet_offers_only_projects_its_rows_show_under(fake):
+    found = run(
+        views.find(
+            viewer(), search.Searches(), {"from": "2019-01-01", "to": "2019-12-31"}
+        )
+    )
+    assert [r["project"] for r in found["rows"]] == ["P1"]
+    assert "P3" not in {f["value"] for f in found["facets"]["project"]}
 
 
 def test_find_learns_its_shared_sessions_once_so_pages_need_no_lookups(fake):
@@ -668,6 +738,44 @@ def test_a_site_wide_user_opens_every_project(fake):
 # Project counts.
 
 
+@pytest.mark.parametrize("old_finishes_first", [True, False])
+def test_dropping_a_memo_detaches_an_in_flight_read(old_finishes_first):
+    async def scenario():
+        memo = search.Memo(60)
+        started = [asyncio.Event(), asyncio.Event()]
+        release = [asyncio.Event(), asyncio.Event()]
+        calls = []
+
+        async def build(n):
+            calls.append(n)
+            started[n].set()
+            await release[n].wait()
+            return n
+
+        old = asyncio.create_task(memo.get("alice", lambda: build(0)))
+        await started[0].wait()
+        memo.drop("alice")
+        new = asyncio.create_task(memo.get("alice", lambda: build(1)))
+        await asyncio.wait_for(started[1].wait(), timeout=1)
+        if old_finishes_first:
+            release[0].set()
+            assert await old == 0
+            joined = asyncio.create_task(memo.get("alice", lambda: build(1)))
+            await asyncio.sleep(0)
+            release[1].set()
+            assert await joined == 1
+        else:
+            release[1].set()
+            assert await new == 1
+            release[0].set()
+        assert await old == 0
+        assert await new == 1
+        assert await memo.get("alice", lambda: build(1)) == 1
+        assert calls == [0, 1]
+
+    run(scenario())
+
+
 def test_counts_are_one_site_wide_copy_fresh_for_five_minutes(fake, monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(projects.time, "monotonic", lambda: clock[0])
@@ -705,6 +813,51 @@ def test_counts_endpoint_answers_only_the_callers_projects(fake):
     alice = app_client("alice").get("/api/projects/counts").json()["counts"]
     assert alice["~inactive"] == {"MR": 1, "CT": 1, "PET": 0, "other": 0, "total": 2}
     assert set(alice) == {"P1", "P2", "P3", "PI", "PJ", "~inactive"}
+
+
+def test_refreshing_one_users_counts_does_not_refresh_other_projects(fake, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(projects, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    async def scenario():
+        counts = projects.Counts()
+        await counts.get(Settings(), "alice", "alice", ["P1"])
+        fake.counts["P1"]["PROJ_MR_COUNT"] = "7"
+        clock[0] += 301
+        await counts.get(Settings(), "bob", "bob", ["P2"])
+        await counts._task
+        assert counts.counts["P1"]["MR"] == 6
+        await counts.get(Settings(), "alice", "alice", ["P1"])
+        await counts._task
+        assert counts.counts["P1"]["MR"] == 7
+
+    run(scenario())
+
+
+def test_concurrent_cold_counts_fetch_each_callers_missing_projects(fake, monkeypatch):
+    async def scenario():
+        counts = projects.Counts()
+        started, release = asyncio.Event(), asyncio.Event()
+        fetch = projects.xnat.search
+
+        async def delayed(settings, token, *args, **kwargs):
+            if token == "bob":
+                started.set()
+                await release.wait()
+            return await fetch(settings, token, *args, **kwargs)
+
+        monkeypatch.setattr(projects.xnat, "search", delayed)
+        bob = asyncio.create_task(counts.get(Settings(), "bob", "bob", ["P2"]))
+        await started.wait()
+        alice = asyncio.create_task(counts.get(Settings(), "alice", "alice", ["P1"]))
+        await asyncio.sleep(0)
+        release.set()
+        bob_counts, alice_counts = await asyncio.gather(bob, alice)
+        assert bob_counts[0]["P2"]["total"] == 1
+        assert alice_counts[0]["P1"]["total"] == 12
+        assert len(fake.posts) == 2
+
+    run(scenario())
 
 
 # Hostile input.

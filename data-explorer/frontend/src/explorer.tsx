@@ -878,7 +878,7 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
   const [text, setText] = useState('');
   const q = useDebounced(text.trim(), 400);
   const [sort, setSort] = useState<'inserted' | 'label'>('inserted');
-  const listKey = `${q}|${sort}`;
+  const listKey = `${project.id}|${q}|${sort}`;
   const [paged, setPaged] = useState({ key: listKey, page: 1 });
   const page = paged.key === listKey ? paged.page : 1;
   const subjects = useLoad(

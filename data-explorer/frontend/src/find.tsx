@@ -204,7 +204,7 @@ function useFind(
     }
   };
   const now = result && result.at === at ? result : null;
-  const shown = result && 'page' in result ? result : null;
+  const shown = key !== 'null' && result && 'page' in result ? result : null;
   return {
     search: shown && shown.at.startsWith(key + '|') ? shown.search : null,
     page: shown ? shown.page : null,
