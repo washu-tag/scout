@@ -74,7 +74,7 @@
           "for": "10m",
           "annotations": {
             "summary": "Pods in namespace {{ $labels.namespace }} can reach the staging node.",
-            "description": "Namespace {{ $labels.namespace }} has running pods but no staging-guard NetworkPolicy, so they can reach Squid, Harbor and Nexus on the staging node. The deploy adds the guard to every namespace it creates, so this one was created another way, e.g. by hand or by an operator. Rerun the deploy if it installs this namespace; otherwise add the guard yourself, copied from `kubectl get networkpolicy staging-guard -n [% scout_core_namespace %] -o yaml`.",
+            "description": "Namespace {{ $labels.namespace }} has running pods but no staging-guard NetworkPolicy, so they can reach Squid, Harbor and Nexus on the staging node. The deploy adds the guard to every namespace it creates, so this one was created another way, e.g. by hand or by an operator. Rerun the deploy if it installs this namespace; otherwise add the guard yourself: copy `kubectl get networkpolicy staging-guard -n [% scout_core_namespace %] -o yaml` into this namespace with `podSelector: {}`, since only Scout's own namespaces honour the opt-out label.",
             "URL": "[% server_hostname %]"
           },
           "labels": {},

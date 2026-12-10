@@ -678,7 +678,8 @@ singleuser:
 {% if staging_guard_enabled | bool and staging_guard_cidrs | cidrs_within(jupyter_egress_allow_cidr) | length > 0 %}
               except: {{ staging_guard_cidrs | cidrs_within(jupyter_egress_allow_cidr) | to_json }}
 {% endif %}
-{% if jupyter_egress_allow_ports | length > 0 %}
+{# With the guard, the staging node's ports come from their own rule above. #}
+{% if jupyter_egress_allow_ports | length > 0 and not staging_guard_enabled | bool %}
         ports:
 {% for port in jupyter_egress_allow_ports %}
           - port: {{ port }}

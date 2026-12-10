@@ -37,7 +37,10 @@
       loop:
         - description: Squid identity-provider port on staging
           url: '{{ squid_proxy_url }}'
-          used: true
+          used: >-
+            {{ hostvars[groups['server'][0]].keycloak_microsoft_client_id | default('') | length > 0
+               or hostvars[groups['server'][0]].keycloak_gh_client_id | default('') | length > 0
+               or hostvars[groups['staging'][0]].squid_extra_allowed_domains | default([]) | length > 0 }}
         - description: Squid ACME port on staging
           url: '{{ squid_acme_proxy_url }}'
           used: "{{ hostvars[groups['server'][0]].tls_mode | default('file') == 'cert_manager' }}"

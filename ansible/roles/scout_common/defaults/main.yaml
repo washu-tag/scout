@@ -158,6 +158,7 @@ scout_namespaces:
   - '{{ scout_monitoring_namespace }}'
   - '{{ traefik_namespace }}'
   - '{{ xnat_namespace }}'
+  - '{{ jupyter_namespace }}'
 # Namespace suffixes keep {svc}.{ns} hosts direct. Listed explicitly, since a
 # *_namespace lookup also matches play-scoped vars and varies between runs.
 squid_no_proxy: >-
