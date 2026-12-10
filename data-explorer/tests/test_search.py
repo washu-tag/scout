@@ -1,0 +1,732 @@
+"""The per-view XNAT searches: XML bundles, merged paging across session types, facets, saved
+searches XNAT drops, lookups by ID, shared sessions' labels, Inactive projects, project counts
+and the endpoints that serve them, against a fake XNAT."""
+
+import asyncio
+import xml.etree.ElementTree as ET
+
+import pytest
+from data_explorer_app import projects, search, views
+from data_explorer_app.app import create_app
+from data_explorer_app.auth import User, get_user
+from data_explorer_app.oidc import SESSION_COOKIE
+from data_explorer_app.search import Filters, Viewer
+from data_explorer_app.settings import Settings
+from fakexnat import NS, FakeXnat, Session, install
+from fakexnat import User as XnatUser
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+MR, CT = "xnat:mrSessionData", "xnat:ctSessionData"
+ORIGIN = {"origin": "https://data-explorer.localtest.me:9443"}
+
+
+def sessions() -> list[Session]:
+    out = []
+    # P1: MR and CT on shared dates, so ties across types need XNAT's key order.
+    for n, (xsi, date) in enumerate(
+        [
+            (MR, "2024-05-01"),
+            (CT, "2024-05-01"),
+            (MR, "2024-04-01"),
+            (CT, "2024-04-01"),
+            (MR, "2024-04-01"),
+            (MR, "2023-01-01"),
+            (CT, "2022-06-30"),
+            (MR, ""),
+            (CT, "2021-01-01"),
+            (MR, "2020-02-02"),
+            (CT, "2020-02-02"),
+        ]
+    ):
+        out.append(
+            Session(
+                id=f"E{n:02d}",
+                xsi=xsi,
+                project="P1",
+                label=f"L{n:02d}",
+                subject=f"S{n % 4}",
+                subject_label=f"SUBJ{n % 4}",
+                date=date,
+                modality="" if n == 4 else ("MR" if xsi == MR else "CT"),
+                accession=f"ACC{n:02d}" if n % 3 else "",
+                scans=["T1 AXIAL", "FLAIR"] if xsi == MR else ["CT CHEST W CONTRAST"],
+            )
+        )
+    out += [
+        # P3 (alice can't open it), shared into P1 under its own labels there.
+        Session(
+            id="E90",
+            xsi=MR,
+            project="P3",
+            label="P3_E90",
+            subject="S90",
+            subject_label="P3_S90",
+            date="2019-09-09",
+            modality="MR",
+            shares={"P1": "P1_E90"},
+            subject_shares={"P1": "P1_S90"},
+        ),
+        Session(
+            id="E20",
+            xsi=MR,
+            project="P2",
+            label="P2_E20",
+            subject="S20",
+            subject_label="P2_S20",
+            date="2018-01-01",
+            modality="MR",
+        ),
+        # PI and PJ are marked inactive in XNAT.
+        Session(
+            id="E30",
+            xsi=MR,
+            project="PI",
+            label="PI_E30",
+            subject="S30",
+            subject_label="PAT1",
+            date="2017-01-01",
+            modality="MR",
+        ),
+        Session(
+            id="E31",
+            xsi=CT,
+            project="PJ",
+            label="PJ_E31",
+            subject="S31",
+            subject_label="PAT1",
+            date="2016-01-01",
+            modality="CT",
+        ),
+    ]
+    return out
+
+
+def project_list(ids, inactive=()):
+    return [
+        {
+            "id": p,
+            "name": f"Project {p}",
+            "xnat:projectData/active": "0" if p in inactive else "1",
+        }
+        for p in ids
+    ]
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    users = {
+        "alice": XnatUser(
+            readable={"P1", "P2", "PI", "PJ"},
+            projects=project_list(
+                ["P1", "P2", "P3", "PI", "PJ"], inactive=("PI", "PJ")
+            ),
+            roles={"P1": "Owners", "P2": "Members", "PI": "Members", "PJ": "Members"},
+        ),
+        "bob": XnatUser(readable={"P2"}, projects=project_list(["P2"])),
+        "site": XnatUser(
+            readable=set(),
+            projects=project_list(["P1", "P2", "P3", "PI", "PJ"]),
+            groups=["ALL_DATA_ACCESS"],
+        ),
+    }
+    counts = {
+        p: {
+            "PROJ_MR_COUNT": str(mr),
+            "PROJ_CT_COUNT": str(ct),
+            "PROJ_PET_COUNT": "",
+            "PROJ_UT_COUNT": "1" if p == "P1" else "",
+        }
+        for p, mr, ct in (
+            ("P1", 6, 5),
+            ("P2", 1, 0),
+            ("P3", 1, 0),
+            ("PI", 1, 0),
+            ("PJ", 0, 1),
+        )
+    }
+    return install(monkeypatch, FakeXnat(sessions(), users, counts))
+
+
+def viewer(user="alice", settings=None, **kw) -> Viewer:
+    readable = {"alice": ("P1", "P2", "PI", "PJ"), "bob": ("P2",)}.get(user, ())
+    return Viewer(
+        settings=settings or Settings(),
+        username=user,
+        token=user,
+        types=kw.get("types", (CT, MR)),
+        readable=kw.get("readable", readable),
+        inactive=kw.get("inactive", ("PI", "PJ") if user == "alice" else ()),
+    )
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def p1_rows(fake, user="alice"):
+    """Every session in P1's view, by date descending then key: what XNAT would order."""
+    rows = [s for s in fake.sessions.values() if s.project == "P1" or "P1" in s.shares]
+    rows.sort(key=lambda s: s.id)
+    empty = [s for s in rows if not s.date]
+    full = sorted((s for s in rows if s.date), key=lambda s: s.date, reverse=True)
+    return [s.id for s in empty + full]
+
+
+# Bundles.
+
+
+def test_a_bundle_is_xml_with_escaped_values_and_a_new_id_each_time():
+    where = [search.criterion("xnat:mrSessionData/label", "LIKE", "%a<b&c'\"%")]
+    first = search.bundle(MR, search.session_columns(MR, "P1"), where)
+    second = search.bundle(MR, search.session_columns(MR, "P1"), where)
+    tree = ET.fromstring(first)
+    assert tree.find(".//xdat:criteria/xdat:value", NS).text == "%a<b&c'\"%"
+    assert tree.get("ID") != ET.fromstring(second).get("ID")
+    assert len(tree.get("ID")) <= 8
+    fields = [f.text for f in tree.findall(".//xdat:field_ID", NS)]
+    assert (
+        "MR_PROJECT_IDENTIFIER=P1" in fields and "SUB_PROJECT_IDENTIFIER=P1" in fields
+    )
+
+
+def test_every_filter_becomes_a_criterion_and_none_uses_in():
+    f = Filters(
+        projects=("P1", "P2"),
+        modalities=("CT", "MR"),
+        start="2020-01-01",
+        end="2020-12-31",
+        words="s1",
+        accession="missing",
+        scan=("t1", "flair"),
+        added_since="2026-01-01",
+    )
+    xml = search.bundle(MR, search.session_columns(MR), f.where(MR))
+    criteria = [
+        (
+            c.find("xdat:schema_field", NS).text,
+            c.find("xdat:comparison_type", NS).text,
+            c.find("xdat:value", NS).text,
+        )
+        for c in ET.fromstring(xml).iter("{http://nrg.wustl.edu/security}criteria")
+    ]
+    assert (f"{MR}/sharing/share/project", "=", "P2") in criteria
+    assert (f"{MR}/modality", "IS NULL", None) in criteria
+    assert (f"{MR}/date", ">=", "2020-01-01") in criteria
+    assert ("xnat:subjectData/label", "LIKE", "%s1%") in criteria
+    assert (f"{MR}/dcmAccessionNumber", "IS NULL", None) in criteria
+    assert (f"{MR}/scans/scan/type", "LIKE", "%flair%") in criteria
+    assert (f"{MR}.INSERT_DATE", ">=", "2026-01-01") in criteria
+    assert "SUBJECT_LABEL" not in xml and ">IN<" not in xml
+    assert (f"{CT}/modality", "IS NULL", None) not in [
+        (p, o, v) for p, o, v in criteria if p.startswith(CT)
+    ]
+
+
+# Paging and merging.
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 4, 50])
+def test_merged_pages_follow_xnats_order_with_ties_across_types(fake, size):
+    v, s = viewer(), search.Searches()
+    expected = p1_rows(fake)
+    got = []
+    for number in range(1, len(expected) // size + 3):
+        out = run(
+            views.project_sessions(
+                v, s, "P1", None, None, None, None, None, None, number, size
+            )
+        )
+        got += [r["id"] for r in out["rows"]]
+        assert out["total"] == len(expected)
+    assert got == expected
+
+
+def test_a_page_reached_directly_matches_one_reached_in_order(fake):
+    v = viewer()
+    straight = run(
+        views.project_sessions(
+            v, search.Searches(), "P1", None, None, None, None, "date", "asc", 4, 2
+        )
+    )
+    s = search.Searches()
+    for n in (1, 2, 3):
+        run(
+            views.project_sessions(
+                v, s, "P1", None, None, None, None, "date", "asc", n, 2
+            )
+        )
+    stepped = run(
+        views.project_sessions(v, s, "P1", None, None, None, None, "date", "asc", 4, 2)
+    )
+    assert [r["id"] for r in straight["rows"]] == [r["id"] for r in stepped["rows"]]
+    rows = sorted(
+        (x for x in fake.sessions.values() if x.project == "P1" or "P1" in x.shares),
+        key=lambda x: x.id,
+    )
+    ascending = sorted((x for x in rows if x.date), key=lambda x: x.date)
+    ascending += [x for x in rows if not x.date]
+    assert [r["id"] for r in straight["rows"]] == [x.id for x in ascending[6:8]]
+
+
+def test_one_type_with_rows_is_paged_by_xnat_alone(fake):
+    s = search.Searches()
+    out = run(
+        views.project_sessions(
+            viewer(), s, "P1", None, ["CT"], None, None, None, None, 2, 2
+        )
+    )
+    assert [r["modality"] for r in out["rows"]] == ["CT", "CT"]
+    pages = [c for c in fake.calls if c[0] == "GET" and c[1].count("/") == 3]
+    assert pages[-1][2]["offset"] == "2" and pages[-1][2]["limit"] == "2"
+
+
+def test_sort_changes_and_paging_reuse_the_saved_searches(fake):
+    v, s = viewer(), search.Searches()
+    run(views.project_sessions(v, s, "P1", None, None, None, None, None, None, 1, 3))
+    posts = len(fake.posts)
+    for sort, order, n in (
+        ("label", "asc", 1),
+        ("label", "asc", 2),
+        ("inserted", None, 1),
+        ("subject", "desc", 2),
+        ("modality", "asc", 1),
+    ):
+        run(
+            views.project_sessions(
+                v, s, "P1", None, None, None, None, sort, order, n, 3
+            )
+        )
+    assert len(fake.posts) == posts
+    run(views.project_sessions(v, s, "P1", "L0", None, None, None, None, None, 1, 3))
+    assert len(fake.posts) == posts + 2
+
+
+def test_facets_sum_over_types_and_years_come_from_dates(fake):
+    out = run(
+        views.project_sessions(
+            viewer(), search.Searches(), "P1", None, None, None, None, None, None, 1, 5
+        )
+    )
+    assert out["facets"]["modality"] == [
+        {"value": "MR", "count": 7},
+        {"value": "CT", "count": 5},
+    ]
+    years = {f["value"]: f["count"] for f in out["facets"]["year"]}
+    assert years == {"2019": 1, "2020": 2, "2021": 1, "2022": 1, "2023": 1, "2024": 5}
+
+
+def test_a_search_xnat_dropped_is_built_again(fake):
+    v, s = viewer(), search.Searches()
+    first = run(
+        views.project_sessions(v, s, "P1", None, None, None, None, None, None, 1, 3)
+    )
+    posts = len(fake.posts)
+    fake.saved.clear()
+    again = run(
+        views.project_sessions(v, s, "P1", None, None, None, None, None, None, 2, 3)
+    )
+    assert len(fake.posts) == posts + 2
+    assert [r["id"] for r in first["rows"] + again["rows"]] == p1_rows(fake)[:6]
+
+
+def test_find_needs_a_filter_and_its_token_expires(fake):
+    v, s = viewer(), search.Searches()
+    with pytest.raises(HTTPException) as exc:
+        run(views.find(v, s, {}))
+    assert exc.value.status_code == 400
+    out = run(views.find(v, s, {"modalities": ["CT"], "size": 2}))
+    assert out["total"] == 6 and out["page"] == 1 and len(out["rows"]) == 2
+    assert {f["value"] for f in out["facets"]["project"]} == {"P1", "~inactive"}
+    later = run(views.find_page(v, s, out["token"], 2, None, None))
+    assert [r["id"] for r in later["rows"]] not in ([], [r["id"] for r in out["rows"]])
+    ids = run(views.find_ids(v, s, out["token"], 1000))["ids"]
+    assert len(ids) == 6 and ids[:2] == [r["id"] for r in out["rows"]]
+    with pytest.raises(HTTPException) as exc:
+        run(views.find_page(v, s, "nope", 1, None, None))
+    assert exc.value.status_code == 410
+    with pytest.raises(HTTPException) as exc:
+        run(views.find_page(viewer("bob"), s, out["token"], 1, None, None))
+    assert exc.value.status_code == 410
+
+
+def test_find_matches_every_scan_word_in_one_scan(fake):
+    v, s = viewer(), search.Searches()
+    assert run(views.find(v, s, {"scan": ["chest", "contrast"]}))["total"] == 5
+    assert run(views.find(v, s, {"scan": ["t1", "flair"]}))["total"] == 0
+    assert run(views.find(v, s, {"scan": ["t1"], "projects": ["P1"]}))["total"] == 6
+
+
+# Lookups.
+
+
+def test_lookup_reads_only_the_sessions_asked_in_one_search_per_type(fake):
+    out = run(search.lookup(viewer(), ["E05", "E90", "E01", "NOPE", "E05", "E20"]))
+    assert [s["id"] for s in out] == ["E05", "E90", "E01", "E20"]
+    posts = [ET.fromstring(p) for p in fake.posts]
+    # One per type, then the shared session's labels in the projects alice can open.
+    assert len(posts) == 4
+    ids = {
+        c.find("xdat:value", NS).text
+        for c in posts[0].iter(f"{{{NS['xdat']}}}criteria")
+    }
+    assert ids == {"E05", "E90", "E01", "NOPE", "E20"}
+    assert all(p.get("ID") for p in posts)
+    assert run(search.lookup(viewer("bob"), ["E05", "E20"]))[0]["id"] == "E20"
+    with pytest.raises(HTTPException) as exc:
+        run(search.lookup(viewer(), [f"E{n}" for n in range(1001)]))
+    assert exc.value.status_code == 400
+
+
+def test_visible_asks_in_chunks_of_a_thousand(fake, monkeypatch):
+    asked = []
+
+    async def lookup(v, ids):
+        asked.append(len(ids))
+        return [{"id": i} for i in ids if i == "E01"]
+
+    monkeypatch.setattr(search, "lookup", lookup)
+    found = run(search.visible(viewer(), [f"X{n}" for n in range(2500)] + ["E01"]))
+    assert asked == [1000, 1000, 501] and found == {"E01"}
+
+
+def test_a_session_seen_only_through_a_share_is_under_that_project_with_its_labels(
+    fake,
+):
+    [shared] = run(search.lookup(viewer(), ["E90"]))
+    assert (shared["project"], shared["label"], shared["subjectLabel"]) == (
+        "P1",
+        "P1_E90",
+        "P1_S90",
+    )
+    found = run(
+        views.find(
+            viewer(), search.Searches(), {"from": "2019-01-01", "to": "2019-12-31"}
+        )
+    )
+    assert [(r["project"], r["label"]) for r in found["rows"]] == [("P1", "P1_E90")]
+    site = viewer("site", readable=("P1", "P2", "P3", "PI", "PJ"), inactive=())
+    [home] = run(search.lookup(site, ["E90"]))
+    assert (home["project"], home["label"]) == ("P3", "P3_E90")
+
+
+def test_a_projects_view_names_shared_sessions_by_their_labels_there(fake):
+    out = run(
+        views.project_sessions(
+            viewer(),
+            search.Searches(),
+            "P1",
+            "P1_E",
+            None,
+            None,
+            None,
+            None,
+            None,
+            1,
+            10,
+        )
+    )
+    assert [
+        (r["id"], r["label"], r["subjectLabel"], r["project"]) for r in out["rows"]
+    ] == [("E90", "P1_E90", "P1_S90", "P1")]
+    subjects = run(
+        views.project_subjects(
+            viewer(), search.Searches(), "P1", None, None, None, 1, 50
+        )
+    )
+    assert {s["label"] for s in subjects["rows"]} == {
+        "SUBJ0",
+        "SUBJ1",
+        "SUBJ2",
+        "SUBJ3",
+        "P1_S90",
+    }
+    shared = run(views.subject_sessions(viewer(), "P1", "S90"))["rows"]
+    assert [(r["label"], r["subjectLabel"], r["project"]) for r in shared] == [
+        ("P1_E90", "P1_S90", "P1")
+    ]
+
+
+# Inactive projects.
+
+
+def test_inactive_projects_fold_into_one_and_their_sessions_keep_their_xnat_place(fake):
+    found = run(projects.projects(Settings(), "alice"))
+    shown = projects.fold(found)
+    assert [(p["id"], p["role"]) for p in shown] == [
+        ("P1", "owner"),
+        ("P2", "member"),
+        ("P3", "none"),
+        ("~inactive", "viewer"),
+    ]
+    assert [x["id"] for x in shown[-1]["parts"]] == ["PI", "PJ"]
+    out = run(
+        views.project_sessions(
+            viewer(),
+            search.Searches(),
+            "~inactive",
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            1,
+            10,
+        )
+    )
+    assert [
+        (r["id"], r["project"], r["xnatProject"], r["subjectId"]) for r in out["rows"]
+    ] == [
+        ("E30", "~inactive", "PI", "S30"),
+        ("E31", "~inactive", "PJ", "S31"),
+    ]
+    merged = viewer(settings=Settings(merge_inactive_subjects=True))
+    [a, b] = run(search.lookup(merged, ["E30", "E31"]))
+    assert a["subjectId"] == b["subjectId"] == "label:PAT1"
+    assert (a["xnatSubject"], b["xnatSubject"]) == ("S30", "S31")
+    both = run(views.subject_sessions(merged, "~inactive", "label:PAT1"))["rows"]
+    assert [r["id"] for r in both] == ["E30", "E31"]
+    subjects = run(
+        views.project_subjects(
+            merged, search.Searches(), "~inactive", None, None, None, 1, 10
+        )
+    )
+    assert {(r["id"], r["xnatProject"]) for r in subjects["rows"]} == {
+        ("label:PAT1", "PI"),
+        ("label:PAT1", "PJ"),
+    }
+
+
+def test_a_site_wide_user_opens_every_project(fake):
+    found = run(projects.projects(Settings(), "site"))
+    assert {p["id"]: p["role"] for p in found} == {
+        p: "viewer" for p in ("P1", "P2", "P3", "PI", "PJ")
+    }
+    bob = run(projects.projects(Settings(), "bob"))
+    assert [(p["id"], p["role"]) for p in bob] == [("P2", "viewer")]
+
+
+# Project counts.
+
+
+def test_counts_are_one_site_wide_copy_fresh_for_five_minutes(fake, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(projects.time, "monotonic", lambda: clock[0])
+    counts = projects.Counts()
+
+    async def scenario():
+        first, built = await counts.get(
+            Settings(), "alice", "alice", ["P1", "PI", "P9"]
+        )
+        assert first == {
+            "P1": {"MR": 6, "CT": 5, "PET": 0, "other": 1, "total": 12},
+            "PI": {"MR": 1, "CT": 0, "PET": 0, "other": 0, "total": 1},
+        }
+        assert built is not None
+        posts = len(fake.posts)
+        assert (await counts.get(Settings(), "bob", "bob", ["P2"]))[0] == {
+            "P2": {"MR": 1, "CT": 0, "PET": 0, "other": 0, "total": 1}
+        }
+        await counts.get(Settings(), "alice", "alice", ["P1", "P9"])
+        assert len(fake.posts) == posts
+        clock[0] += 301
+        stale, _ = await counts.get(Settings(), "bob", "bob", ["P2"])
+        assert stale["P2"]["total"] == 1
+        await asyncio.sleep(0)
+        await counts._task
+        return len(fake.posts) - posts
+
+    assert run(scenario()) == 1
+
+
+def test_counts_endpoint_answers_only_the_callers_projects(fake):
+    client = app_client("bob")
+    found = client.get("/api/projects/counts").json()
+    assert list(found["counts"]) == ["P2"] and found["built"]
+    alice = app_client("alice").get("/api/projects/counts").json()["counts"]
+    assert alice["~inactive"] == {"MR": 1, "CT": 1, "PET": 0, "other": 0, "total": 2}
+    assert set(alice) == {"P1", "P2", "P3", "~inactive"}
+
+
+# Hostile input.
+
+
+HOSTILE = [
+    "x' OR '1'='1",
+    "50%",
+    "a*",
+    "back\\slash",
+    "<xdat:criteria>",
+    "a&b",
+    "semi;colon",
+    'quote"',
+    "a,b",
+    "x" * 65,
+    "été",
+    "line\nbreak",
+]
+
+
+@pytest.mark.parametrize("text", HOSTILE)
+def test_typed_text_outside_the_safe_set_never_reaches_xnat(fake, text):
+    v, s = viewer(), search.Searches()
+    for call in (
+        lambda: views.project_sessions(
+            v, s, "P1", text, None, None, None, None, None, 1, 5
+        ),
+        lambda: views.project_subjects(v, s, "P1", text, None, None, 1, 5),
+        lambda: views.find(v, s, {"q": text}),
+        lambda: views.find(v, s, {"accession": text}),
+        lambda: views.find(v, s, {"scan": [text]}),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            run(call())
+        assert exc.value.status_code == 400
+    found = run(views.quick(v, [{"id": "P1", "name": "One", "role": "owner"}], text))
+    assert found["subjects"] == found["sessions"] == []
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"projects": ["P1' OR 1=1"]},
+        {"projects": ["P3"]},
+        {"projects": "P1"},
+        {"modalities": ["MR' OR"]},
+        {"modalities": "MR"},
+        {"from": "2020-13-01"},
+        {"from": "01/01/2020"},
+        {"addedSince": "yesterday"},
+        {"scan": ["a", "b", "c", "d", "e", "f"]},
+        {"q": "ok", "sort": "password"},
+        {"q": "ok", "size": 1000},
+    ],
+)
+def test_find_refuses_filters_it_cannot_send_safely(fake, body):
+    with pytest.raises(HTTPException) as exc:
+        run(views.find(viewer(), search.Searches(), body))
+    assert exc.value.status_code == 400
+    assert fake.calls == []
+
+
+def test_ids_and_projects_from_the_request_are_checked_before_xnat_sees_them(fake):
+    for ids in (["E1' OR"], ["../x"], [""], [7], "E1"):
+        with pytest.raises(HTTPException):
+            run(search.lookup(viewer(), ids))
+    for project in ("P3", "P1'", "../P1", "~nope"):
+        with pytest.raises(HTTPException) as exc:
+            run(
+                views.project_sessions(
+                    viewer(),
+                    search.Searches(),
+                    project,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    1,
+                    5,
+                )
+            )
+        assert exc.value.status_code == 404
+    with pytest.raises(HTTPException):
+        run(views.subject_sessions(viewer(), "P1", "S1' OR"))
+    assert fake.calls == []
+
+
+def test_an_underscore_is_kept_and_matches_like_xnat_does(fake):
+    out = run(
+        views.project_sessions(
+            viewer(),
+            search.Searches(),
+            "P1",
+            "P1_E90",
+            None,
+            None,
+            None,
+            None,
+            None,
+            1,
+            5,
+        )
+    )
+    assert [r["id"] for r in out["rows"]] == ["E90"]
+
+
+# Endpoints.
+
+
+def app_client(username: str, settings: Settings | None = None) -> TestClient:
+    app = create_app(settings or Settings(session_secret="x" * 32))
+    app.dependency_overrides[get_user] = lambda: User(username=username, token=username)
+    client = TestClient(app, headers=ORIGIN)
+    client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
+    return client
+
+
+def test_the_endpoints_serve_each_view(fake):
+    client = app_client("alice")
+    listed = client.get("/api/projects").json()["projects"]
+    assert [p["id"] for p in listed] == ["P1", "P2", "P3", "~inactive"]
+    assert "sessions" not in listed[0] and "subjects" not in listed[0]
+    page = client.get("/api/projects/P1/sessions?size=3&sort=label&dir=asc").json()
+    assert (page["total"], page["page"], page["size"]) == (12, 1, 3)
+    assert [r["label"] for r in page["rows"]] == ["L00", "L01", "L02"]
+    assert set(page["facets"]) == {"modality", "year"}
+    picked = client.get(
+        "/api/projects/P1/sessions?modality=CT&modality=MR&from=2024-01-01"
+    )
+    assert picked.json()["total"] == 5
+    subjects = client.get("/api/projects/P1/subjects?q=subj&size=2").json()
+    assert subjects["total"] == 4 and [s["label"] for s in subjects["rows"]] == [
+        "SUBJ0",
+        "SUBJ1",
+    ]
+    assert client.get("/api/projects/P1/subjects/S1/sessions").json()["rows"]
+    looked = client.post(
+        "/api/sessions/lookup", json={"ids": ["E01", "E90", "X"]}
+    ).json()
+    assert [s["id"] for s in looked["sessions"]] == ["E01", "E90"]
+    assert client.get("/api/sessions/E01").json()["label"] == "L01"
+    assert client.get("/api/sessions/E99").status_code == 404
+    found = client.post("/api/find", json={"q": "L0", "size": 2}).json()
+    assert found["total"] == 10
+    again = client.get(f"/api/find/{found['token']}?page=2").json()
+    assert again["page"] == 2 and len(again["rows"]) == 2
+    assert len(client.get(f"/api/find/{found['token']}/ids").json()["ids"]) == 10
+    assert client.get("/api/find/unknown").status_code == 410
+    assert client.post("/api/find", json={}).status_code == 400
+    quick = client.get("/api/quick?q=p1").json()
+    assert quick["projects"] == [{"id": "P1", "name": "Project P1"}]
+    quick = client.get("/api/quick?q=L0").json()
+    assert [s["label"] for s in quick["sessions"]] == [f"L{n:02d}" for n in range(10)]
+    assert [
+        s["label"] for s in client.get("/api/quick?q=SUBJ2").json()["subjects"]
+    ] == ["SUBJ2"]
+    assert client.get("/api/quick?q=x").status_code == 422
+
+
+def test_the_index_endpoints_are_gone(fake):
+    client = app_client("alice")
+    assert client.get("/api/sessions").status_code == 404
+    assert client.get("/api/find/scans?term=t1").status_code == 410
+    assert "X-Index-Age" not in client.get("/api/projects").headers
+
+
+def test_find_and_lookup_take_only_same_origin_json(fake):
+    client = app_client("alice")
+    client.headers.pop("origin")
+    assert client.post("/api/find", json={"q": "L0"}).status_code == 405
+    assert client.post("/api/sessions/lookup", json={"ids": ["E01"]}).status_code == 405
+    assert (
+        client.post(
+            "/api/find",
+            content="q=L0",
+            headers={**ORIGIN, "content-type": "text/plain"},
+        ).status_code
+        == 405
+    )

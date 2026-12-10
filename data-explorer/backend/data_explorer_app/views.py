@@ -1,0 +1,466 @@
+"""Each page's data, read from XNAT as the signed-in user when the page asks for it: a
+project's sessions and subjects, a subject's sessions, Find and the quick search."""
+
+import asyncio
+from typing import Any
+
+from fastapi import HTTPException
+
+from . import search, xnat
+from .search import (
+    INACTIVE_ID,
+    SUBJECT,
+    XNAT_ID,
+    Filters,
+    Searches,
+    Viewer,
+    bad,
+    build_part,
+    contains,
+    criterion,
+    in_projects,
+    session_columns,
+    subject_columns,
+)
+
+SESSION_FACETS = ("modality", "date")
+FIND_FACETS = ("modality", "project", "date")
+SUBJECT_SORTS = ("label", "inserted")
+REST_COLUMNS = "ID,label,project,date,xsiType,subject_ID,subject_label,insert_date"
+EXTRA_COLUMNS = ",modality,dcmAccessionNumber,session_type"
+# With only these columns, a project's listing names its sessions by their labels there.
+PROJECT_LABEL_COLUMNS = "ID,label,project,subject_label"
+QUICK_PROJECTS, QUICK_SUBJECTS, QUICK_SESSIONS = 8, 10, 10
+MAX_FIND_PROJECTS = 2000
+
+
+def paging(number: int, size: int) -> tuple[int, int]:
+    if number < 1 or not 1 <= size <= search.MAX_SIZE:
+        raise bad(f"Pages start at 1 and hold 1 to {search.MAX_SIZE} rows.")
+    return number, size
+
+
+def ordering(
+    sort: str | None, order: str | None, sorts=search.SORTS
+) -> tuple[str, bool]:
+    sort = sort or "date"
+    if sort not in sorts:
+        raise bad(f"Sort by {', '.join(sorts)}.")
+    if order not in (None, "", "asc", "desc"):
+        raise bad("Sort order is asc or desc.")
+    return sort, order != "asc"
+
+
+def _rows_of(rows: list[tuple[search.Part, dict]], project: str | None) -> list[dict]:
+    return [search.session(r, part, project) for part, r in rows]
+
+
+async def project_sessions(
+    viewer: Viewer,
+    searches: Searches,
+    project: str,
+    q: str | None,
+    modality: list[str] | None,
+    start: str | None,
+    end: str | None,
+    sort: str | None,
+    order: str | None,
+    number: int,
+    size: int,
+) -> dict:
+    scope = viewer.project_scope(project)
+    filters = Filters(
+        projects=scope,
+        modalities=search.modalities(modality),
+        start=search.iso_date(start, "from date"),
+        end=search.iso_date(end, "to date"),
+        words=search.words(q),
+    )
+    sort, desc = ordering(sort, order, search.SORTS[:-1])
+    number, size = paging(number, size)
+    # A real project's searches carry that project's labels; Inactive projects spans several.
+    labelled = None if project == INACTIVE_ID else project
+
+    async def build() -> list[search.Part]:
+        return list(
+            await asyncio.gather(
+                *(
+                    build_part(
+                        viewer,
+                        xsi,
+                        session_columns(xsi, labelled),
+                        filters.where(xsi, shared_labels=True),
+                    )
+                    for xsi in viewer.types
+                )
+            )
+        )
+
+    saved = await search.opened(
+        searches,
+        (viewer.username, "sessions", project, filters),
+        viewer.username,
+        build,
+    )
+    rows, found = await asyncio.gather(
+        search.page(viewer, saved, sort, desc, number, size),
+        search.facets(viewer, saved, SESSION_FACETS),
+    )
+    sessions = _rows_of(rows, labelled)
+    if labelled is None:
+        await search.relabel(viewer, sessions, scope)
+    return {
+        "total": saved.total,
+        "page": number,
+        "size": size,
+        "rows": search.fold(sessions, viewer),
+        "facets": found,
+    }
+
+
+async def project_subjects(
+    viewer: Viewer,
+    searches: Searches,
+    project: str,
+    q: str | None,
+    sort: str | None,
+    order: str | None,
+    number: int,
+    size: int,
+) -> dict:
+    scope = viewer.project_scope(project)
+    text = search.words(q)
+    sort, desc = ordering(sort or "label", order or "asc", SUBJECT_SORTS)
+    number, size = paging(number, size)
+    labelled = None if project == INACTIVE_ID else project
+    where = [in_projects(SUBJECT, scope)]
+    if text:
+        where.append(
+            contains([f"{SUBJECT}/label", f"{SUBJECT}/sharing/share/label"], text)
+        )
+
+    async def build() -> list[search.Part]:
+        return [await build_part(viewer, SUBJECT, subject_columns(labelled), where)]
+
+    saved = await search.opened(
+        searches, (viewer.username, "subjects", project, text), viewer.username, build
+    )
+    rows = await search.page(viewer, saved, sort, desc, number, size)
+
+    def value(part: search.Part, row: dict, header: str) -> str:
+        key = part.keys.get(header)
+        return str(row.get(key) or "") if key else ""
+
+    subjects = [
+        {
+            "id": search._row_key(r, part),
+            "label": value(part, r, "plabel") or value(part, r, "label"),
+            "project": labelled or value(part, r, "project"),
+            "inserted": value(part, r, "inserted"),
+        }
+        for part, r in rows
+    ]
+    if labelled is None:
+        await search.relabel_subjects(viewer, subjects, scope)
+        merge = viewer.settings.merge_inactive_subjects
+        for s in subjects:
+            s["xnatProject"], s["xnatSubject"] = s["project"], s["id"]
+            s["project"] = INACTIVE_ID
+            if merge and s["label"]:
+                s["id"] = "label:" + s["label"]
+    return {"total": saved.total, "page": number, "size": size, "rows": subjects}
+
+
+def rest_session(r: dict) -> dict[str, str]:
+    xsi = str(r.get("xsiType") or "")
+    return {
+        "id": str(r.get("ID") or ""),
+        "label": str(r.get("label") or ""),
+        "project": str(r.get("project") or ""),
+        "subjectId": str(r.get("subject_ID") or ""),
+        "subjectLabel": str(r.get("subject_label") or ""),
+        "date": str(r.get("date") or ""),
+        "modality": str(r.get("modality") or search.MODALITY_OF.get(xsi.lower(), "")),
+        "accession": str(r.get("dcmAccessionNumber") or ""),
+        "type": str(r.get("session_type") or ""),
+        "inserted": str(r.get("insert_date") or ""),
+        "xsiType": xsi,
+    }
+
+
+def _is_session(r: dict) -> bool:
+    return str(r.get("xsiType") or "").lower().endswith("sessiondata")
+
+
+async def _listing(viewer: Viewer, path: str, params: dict[str, str]) -> list[dict]:
+    found = await xnat.json_get(viewer.settings, viewer.token, path, params)
+    result = (
+        found.get("ResultSet", {}).get("Result", []) if isinstance(found, dict) else []
+    )
+    return [r for r in result if isinstance(r, dict)]
+
+
+async def _experiments(viewer: Viewer, path: str, params: dict[str, str]) -> list[dict]:
+    """A REST listing of sessions, with modality, accession and session type unless XNAT
+    refuses those columns."""
+    try:
+        rows = await _listing(
+            viewer, path, {**params, "columns": REST_COLUMNS + EXTRA_COLUMNS}
+        )
+    except HTTPException as exc:
+        if exc.status_code not in (400, 502):
+            raise
+        rows = await _listing(viewer, path, {**params, "columns": REST_COLUMNS})
+    return [rest_session(r) for r in rows if _is_session(r)]
+
+
+async def subject_sessions(viewer: Viewer, project: str, subject: str) -> dict:
+    scope = viewer.project_scope(project)
+    if project == INACTIVE_ID:
+        return {"rows": await _inactive_subject_sessions(viewer, scope, subject)}
+    if not XNAT_ID.fullmatch(subject):
+        raise HTTPException(404, "Not found in XNAT.")
+    path = f"/data/projects/{project}/subjects/{subject}/experiments"
+    sessions, labelled = await asyncio.gather(
+        _experiments(viewer, path, {}),
+        _listing(viewer, path, {"columns": PROJECT_LABEL_COLUMNS}),
+    )
+    labels = {str(r.get("ID")): r for r in labelled}
+    for s in sessions:
+        here = labels.get(s["id"], {})
+        s["project"] = project
+        s["label"] = str(here.get("label") or s["label"])
+        s["subjectLabel"] = str(here.get("subject_label") or s["subjectLabel"])
+    sessions.sort(key=lambda s: (s["date"], s["id"]), reverse=True)
+    return {"rows": search.fold(sessions, viewer)}
+
+
+async def _inactive_subject_sessions(
+    viewer: Viewer, scope: tuple[str, ...], subject: str
+) -> list[dict]:
+    """A subject in Inactive projects: an XNAT subject ID, or when the site merges subjects by
+    label, `label:` and the label, for that subject in every inactive project."""
+    label = subject.removeprefix("label:") if subject.startswith("label:") else None
+    if not XNAT_ID.fullmatch(label if label is not None else subject):
+        raise HTTPException(404, "Not found in XNAT.")
+
+    async def one(xsi: str) -> list[dict]:
+        match = (
+            criterion(f"{SUBJECT}/label", "=", label)
+            if label is not None
+            else criterion(f"{xsi}/subject_ID", "=", subject)
+        )
+        rows = await search._search_rows(
+            viewer, xsi, session_columns(xsi), [in_projects(xsi, scope), match]
+        )
+        part = search.Part(xsi, "", 0, {h: h for h in rows[0]} if rows else {})
+        return [search.session(r, part) for r in rows]
+
+    found = [s for rows in await asyncio.gather(*map(one, viewer.types)) for s in rows]
+    found.sort(key=lambda s: (s["date"], s["id"]), reverse=True)
+    await search.relabel(viewer, found, scope)
+    return search.fold(found, viewer)
+
+
+def find_filters(viewer: Viewer, body: dict) -> Filters:
+    if not isinstance(body, dict):
+        raise bad("Send the filters as a JSON object.")
+    projects: list[str] = []
+    asked = body.get("projects") or []
+    if not isinstance(asked, list) or len(asked) > MAX_FIND_PROJECTS:
+        raise bad("Choose up to 2,000 projects.")
+    for p in asked:
+        if not isinstance(p, str):
+            raise bad("That is not a project ID.")
+        try:
+            projects += viewer.project_scope(p)
+        except HTTPException:
+            raise bad(f"{p[:64]!r} is not a project you can open.") from None
+    accession = body.get("accession")
+    if accession not in (None, "", "present", "missing"):
+        accession = search.words(accession, "accession number")
+    return Filters(
+        projects=tuple(dict.fromkeys(projects)),
+        modalities=search.modalities(body.get("modalities")),
+        start=search.iso_date(body.get("from"), "from date"),
+        end=search.iso_date(body.get("to"), "to date"),
+        words=search.words(body.get("q")),
+        accession=accession or "",
+        scan=search.scan_terms(body.get("scan")),
+        added_since=search.iso_date(body.get("addedSince"), "added-since date"),
+    )
+
+
+async def _find_rows(viewer: Viewer, rows) -> list[dict]:
+    sessions = _rows_of(rows, None)
+    await search.relabel(viewer, sessions, viewer.readable)
+    return search.fold(sessions, viewer)
+
+
+def _fold_projects(viewer: Viewer, found: dict) -> dict:
+    if "project" not in found or not viewer.inactive:
+        return found
+    inactive, counts = set(viewer.inactive), {}
+    for f in found["project"]:
+        value = INACTIVE_ID if f["value"] in inactive else f["value"]
+        counts[value] = counts.get(value, 0) + f["count"]
+    ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return {**found, "project": [{"value": v, "count": n} for v, n in ordered]}
+
+
+async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
+    filters = find_filters(viewer, body)
+    if not filters.any():
+        raise bad("Set at least one filter to find sessions.")
+    sort, desc = ordering(body.get("sort"), body.get("dir"))
+    size = body.get("size") or 50
+    if not isinstance(size, int) or isinstance(size, bool):
+        raise bad("A page size is a whole number.")
+    _, size = paging(1, size)
+
+    async def build() -> list[search.Part]:
+        return list(
+            await asyncio.gather(
+                *(
+                    build_part(viewer, xsi, session_columns(xsi), filters.where(xsi))
+                    for xsi in viewer.types
+                )
+            )
+        )
+
+    key = (viewer.username, "find", filters)
+    saved = await search.opened(searches, key, viewer.username, build)
+    saved.size = size
+    rows, found = await asyncio.gather(
+        search.page(viewer, saved, sort, desc, 1, size),
+        search.facets(viewer, saved, FIND_FACETS),
+    )
+    return {
+        "token": searches.token(viewer.username, key),
+        "total": saved.total,
+        "page": 1,
+        "size": size,
+        "rows": await _find_rows(viewer, rows),
+        "facets": _fold_projects(viewer, found),
+    }
+
+
+def _found(searches: Searches, viewer: Viewer, token: str) -> search.Saved:
+    saved = searches.by_token(viewer.username, token)
+    if saved is None:
+        raise HTTPException(410, "This search has expired. Run it again.")
+    return saved
+
+
+async def find_page(
+    viewer: Viewer,
+    searches: Searches,
+    token: str,
+    number: int,
+    sort: str | None,
+    order: str | None,
+) -> dict:
+    saved = _found(searches, viewer, token)
+    if sort is None and order is None:
+        sort, desc = saved.sort
+    else:
+        sort, desc = ordering(sort, order)
+    number, size = paging(number, saved.size)
+    rows = await search.page(viewer, saved, sort, desc, number, size)
+    return {
+        "total": saved.total,
+        "page": number,
+        "size": size,
+        "rows": await _find_rows(viewer, rows),
+    }
+
+
+async def find_ids(viewer: Viewer, searches: Searches, token: str, limit: int) -> dict:
+    saved = _found(searches, viewer, token)
+    if not 1 <= limit <= search.MAX_LOOKUP:
+        raise bad(f"Ask for 1 to {search.MAX_LOOKUP} sessions.")
+    sort, desc = saved.sort
+    rows = await search.page(viewer, saved, sort, desc, 1, limit)
+    return {"ids": [search._row_key(r, part) for part, r in rows]}
+
+
+async def quick(viewer: Viewer, shown: list[dict], q: str) -> dict:
+    """Projects from the user's list whose ID or name holds the words; subjects and sessions
+    whose label (or a session's accession number) starts with them, a few of each."""
+    text = q.strip(" ").lower()
+    projects = [
+        {"id": p["id"], "name": p["name"]}
+        for p in shown
+        if p.get("role") != "none"
+        and (text in p["id"].lower() or text in str(p.get("name") or "").lower())
+    ][:QUICK_PROJECTS]
+    if not search.WORDS.fullmatch(text):
+        return {"projects": projects, "subjects": [], "sessions": []}
+    prefix = f"{text}*"
+
+    async def subjects() -> list[dict]:
+        rows = await _listing(
+            viewer,
+            "/data/subjects",
+            {
+                "label": prefix,
+                "columns": "ID,label,project",
+                "limit": str(QUICK_SUBJECTS),
+            },
+        )
+        found = [
+            {
+                "id": str(r.get("ID") or ""),
+                "label": str(r.get("label") or ""),
+                "project": str(r.get("project") or ""),
+            }
+            for r in rows
+        ]
+        await search.relabel_subjects(viewer, found, viewer.readable)
+        return found
+
+    async def sessions() -> list[dict]:
+        limit = str(QUICK_SESSIONS)
+        found = await asyncio.gather(
+            *(
+                _experiments(
+                    viewer,
+                    "/data/experiments",
+                    {"xsiType": xsi, field: prefix, "limit": limit},
+                )
+                for xsi in viewer.types
+                for field in ("label", "dcmAccessionNumber")
+            )
+        )
+        unique = {s["id"]: s for rows in found for s in rows}
+        picked = sorted(unique.values(), key=lambda s: (s["label"].lower(), s["id"]))
+        picked = picked[:QUICK_SESSIONS]
+        await search.relabel(viewer, picked, viewer.readable)
+        return search.fold(picked, viewer)
+
+    found_subjects, found_sessions = await asyncio.gather(subjects(), sessions())
+    inactive = set(viewer.inactive)
+    for s in found_subjects:
+        if s["project"] in inactive:
+            s["project"] = INACTIVE_ID
+    return {
+        "projects": projects,
+        "subjects": found_subjects,
+        "sessions": found_sessions,
+    }
+
+
+def counts_for(shown: list[dict], counts: dict[str, dict[str, int]]) -> dict:
+    """The caller's projects' counts; Inactive projects sums its parts."""
+    out: dict[str, Any] = {}
+    for p in shown:
+        if p["id"] == INACTIVE_ID:
+            parts = [counts[x["id"]] for x in p.get("parts") or [] if x["id"] in counts]
+            if parts:
+                out[INACTIVE_ID] = {
+                    k: sum(c[k] for c in parts)
+                    for k in ("MR", "CT", "PET", "other", "total")
+                }
+        elif p["id"] in counts:
+            out[p["id"]] = counts[p["id"]]
+    return out

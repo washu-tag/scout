@@ -102,7 +102,7 @@ async def launch(
     project_of: dict[str, str],
 ) -> dict:
     """Launches one wrapper on each session, one bulk launch per project. Sessions are placed in
-    projects from the user's own index, never from the request."""
+    projects from a lookup as the user, never from the request."""
     if not settings.allow_launch:
         raise HTTPException(
             403, "Launching XNAT processing is turned off for Data Explorer here."

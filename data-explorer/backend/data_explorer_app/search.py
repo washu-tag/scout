@@ -1,0 +1,929 @@
+"""XNAT saved searches behind every sorted, filtered, paged view, run as the signed-in user.
+
+XNAT refuses a search rooted at xnat:imageSessionData to anyone but an administrator, so a view
+runs one search per session type the user can browse and merges them. A saved search costs the
+size of its result to build; its pages, sorts and facets re-use it until XNAT drops it an hour
+after its last read, when it is built again.
+
+Any text a user types reaches XNAT's SQL inside LIKE or = comparisons, so it is held to a small
+character set first, and never sent through XNAT's IN comparison, which XNAT copies into its SQL
+as written."""
+
+import asyncio
+import heapq
+import re
+import secrets
+import time
+from collections import OrderedDict, deque
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+from xml.sax.saxutils import escape
+
+from fastapi import HTTPException
+
+from . import xnat
+from .settings import Settings
+
+SUBJECT = "xnat:subjectData"
+INACTIVE_ID = "~inactive"
+# The display field that names a session's (or subject's) label in a given project, shared in
+# or not, per type, from XNAT's display documents. A type without one shows its own labels.
+IDENTIFIER = {
+    SUBJECT: "SUB_PROJECT_IDENTIFIER",
+    "xnat:mrSessionData": "MR_PROJECT_IDENTIFIER",
+    **{
+        f"xnat:{t}SessionData": f"XNAT_{t.upper()}SESSIONDATA_PROJECT_IDENTIFIER"
+        for t in (
+            "cr ct dx ecg eeg eps es esv gm gmv hd io meg mg nm op opt otherDicom petmr"
+            " pet rf rg rt sm sr us xa xc xcv"
+        ).split()
+    },
+}
+# The DICOM modality of XNAT's built-in session types, for sessions XNAT lists without one.
+MODALITY_OF = {
+    "xnat:crsessiondata": "CR",
+    "xnat:ctsessiondata": "CT",
+    "xnat:dxsessiondata": "DX",
+    "xnat:esvsessiondata": "ES",
+    "xnat:gmsessiondata": "GM",
+    "xnat:mgsessiondata": "MG",
+    "xnat:mrsessiondata": "MR",
+    "xnat:nmsessiondata": "NM",
+    "xnat:optsessiondata": "OPT",
+    "xnat:otherdicomsessiondata": "OT",
+    "xnat:petsessiondata": "PT",
+    "xnat:petmrsessiondata": "PT\\MR",
+    "xnat:rfsessiondata": "RF",
+    "xnat:smsessiondata": "SM",
+    "xnat:ussessiondata": "US",
+    "xnat:xasessiondata": "XA",
+}
+
+XNAT_ID = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
+# XNAT puts a project ID into the SQL of its share-aware label fields as written.
+PROJECT_ID = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
+XSI_TYPE = re.compile(r"^[A-Za-z0-9_]{1,32}:[A-Za-z0-9_]{1,64}$")
+# Typed words for label, subject and accession searches. XNAT doubles a backslash in these
+# values, so an underscore can't be escaped and matches any one character.
+WORDS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._\-/+:#]{0,63}$")
+WORDS_HELP = (
+    "Search with letters, digits, spaces and . _ - / + : #, up to 64 characters."
+)
+SCAN_TERM = re.compile(r"^[a-z0-9][a-z0-9 ._/+-]{0,39}$")
+MAX_SCAN_TERMS = 5
+MODALITY = re.compile(r"^[A-Z0-9]{1,16}(\\[A-Z0-9]{1,16})?$")
+ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+MAX_LOOKUP = 1000
+MAX_SIZE = 100
+# Paging a merged view reads each type's rows ahead in blocks of this many.
+BLOCK = 2000
+# Above this many projects, the relabelling of shared sessions splits into several searches.
+LABEL_PROJECTS = 100
+SORTS = ("date", "label", "subject", "modality", "inserted", "project")
+
+
+def bad(message: str) -> HTTPException:
+    return HTTPException(400, message)
+
+
+def words(value: Any, what: str = "search") -> str:
+    """Typed text for a LIKE comparison: trimmed and held to WORDS."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise bad(f"That is not a valid {what}.")
+    value = value.strip(" ")
+    if value and not WORDS.fullmatch(value):
+        raise bad(WORDS_HELP)
+    return value
+
+
+def iso_date(value: Any, what: str = "date") -> str:
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str) or not ISO_DATE.fullmatch(value):
+        raise bad(f"A {what} is written YYYY-MM-DD.")
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise bad(f"That {what} does not exist.") from None
+    return value
+
+
+def scan_terms(values: Any) -> tuple[str, ...]:
+    if values in (None, []):
+        return ()
+    terms = (
+        [str(t).strip().lower() for t in values if str(t).strip()]
+        if isinstance(values, list)
+        else None
+    )
+    if (
+        not terms
+        or len(terms) > MAX_SCAN_TERMS
+        or not all(isinstance(t, str) and SCAN_TERM.fullmatch(t) for t in terms)
+    ):
+        raise bad(f"Give one to {MAX_SCAN_TERMS} words to look for in scan types.")
+    return tuple(dict.fromkeys(terms))
+
+
+def modalities(values: Any) -> tuple[str, ...]:
+    if values in (None, []):
+        return ()
+    if not isinstance(values, list) or not all(
+        isinstance(v, str) and MODALITY.fullmatch(v) for v in values
+    ):
+        raise bad("Modalities are DICOM codes such as CT, MR or PT.")
+    return tuple(sorted(set(values)))
+
+
+def session_ids(values: Any) -> list[str]:
+    if not isinstance(values, list) or len(values) > MAX_LOOKUP:
+        raise bad(f"Look up at most {MAX_LOOKUP} sessions at a time.")
+    if not all(isinstance(v, str) and XNAT_ID.fullmatch(v) for v in values):
+        raise bad("That is not a session ID.")
+    return list(dict.fromkeys(values))
+
+
+# XML search bundles (xdat:bundle), one root element each.
+
+
+@dataclass(frozen=True)
+class Column:
+    element: str
+    field: str
+    header: str
+    value: str = ""
+
+
+def criterion(path: str, op: str, value: str = "") -> str:
+    return (
+        '<xdat:criteria override_value_formatting="0">'
+        f"<xdat:schema_field>{escape(path)}</xdat:schema_field>"
+        f"<xdat:comparison_type>{escape(op)}</xdat:comparison_type>"
+        f"<xdat:value>{escape(value)}</xdat:value></xdat:criteria>"
+    )
+
+
+def either(items: Iterable[str]) -> str:
+    return f'<xdat:child_set method="OR">{"".join(items)}</xdat:child_set>'
+
+
+def bundle(root: str, columns: list[Column], where: list[str]) -> str:
+    """An XML search. XNAT names a saved search after its owner and the millisecond it was
+    made, so two made at once would share a table; the bundle's ID, new every time, goes into
+    the name too. Kept short: Postgres cuts table names at 63 characters."""
+    fields = "".join(
+        "<xdat:search_field>"
+        f"<xdat:element_name>{escape(c.element)}</xdat:element_name>"
+        f"<xdat:field_ID>{escape(c.field)}</xdat:field_ID>"
+        f"<xdat:sequence>{n}</xdat:sequence>"
+        + (f"<xdat:value>{escape(c.value)}</xdat:value>" if c.value else "")
+        + f"<xdat:header>{escape(c.header)}</xdat:header></xdat:search_field>"
+        for n, c in enumerate(columns)
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<xdat:bundle ID="de{secrets.token_hex(3)}" brief-description="Data Explorer"'
+        ' allow-diff-columns="0" secure="false" xmlns:xdat="http://nrg.wustl.edu/security">'
+        f"<xdat:root_element_name>{escape(root)}</xdat:root_element_name>{fields}"
+        f'<xdat:search_where method="AND">{"".join(where)}</xdat:search_where>'
+        "</xdat:bundle>"
+    )
+
+
+def contains(paths: Iterable[str], text: str) -> str:
+    return either(criterion(p, "LIKE", f"%{text}%") for p in paths)
+
+
+def in_projects(root: str, projects: Iterable[str]) -> str:
+    """Owned by, or shared into, any of the projects."""
+    projects = list(projects)
+    return either(
+        [criterion(f"{root}/project", "=", p) for p in projects]
+        + [criterion(f"{root}/sharing/share/project", "=", p) for p in projects]
+    )
+
+
+def any_id(root: str, ids: Iterable[str]) -> str:
+    return either(criterion(f"{root}/ID", "=", i) for i in ids)
+
+
+def session_columns(xsi: str, project: str | None = None) -> list[Column]:
+    columns = [
+        Column(xsi, f"{xsi}/ID", "id"),
+        Column(xsi, f"{xsi}/label", "label"),
+        Column(xsi, "DATE", "date"),
+        Column(xsi, f"{xsi}/subject_ID", "subject_id"),
+        Column(SUBJECT, f"{SUBJECT}/label", "subject_label"),
+        Column(xsi, f"{xsi}/modality", "modality"),
+        Column(xsi, f"{xsi}/dcmAccessionNumber", "accession"),
+        Column(xsi, f"{xsi}/session_type", "type"),
+        Column(xsi, "INSERT_DATE", "inserted"),
+        Column(xsi, "PROJECT", "project"),
+    ]
+    if project and xsi in IDENTIFIER:
+        columns += [
+            Column(xsi, f"{IDENTIFIER[xsi]}={project}", "plabel", project),
+            Column(SUBJECT, f"{IDENTIFIER[SUBJECT]}={project}", "psubject", project),
+        ]
+    return columns
+
+
+def subject_columns(project: str | None = None) -> list[Column]:
+    columns = [
+        Column(SUBJECT, f"{SUBJECT}/ID", "id"),
+        Column(SUBJECT, f"{SUBJECT}/label", "label"),
+        Column(SUBJECT, "INSERT_DATE", "inserted"),
+        Column(SUBJECT, "PROJECT", "project"),
+    ]
+    if project:
+        columns.append(
+            Column(SUBJECT, f"{IDENTIFIER[SUBJECT]}={project}", "plabel", project)
+        )
+    return columns
+
+
+@dataclass(frozen=True)
+class Filters:
+    """What a session view or Find narrows to. Every value is checked before it gets here."""
+
+    projects: tuple[str, ...] = ()
+    modalities: tuple[str, ...] = ()
+    start: str = ""
+    end: str = ""
+    words: str = ""
+    accession: str = ""
+    scan: tuple[str, ...] = ()
+    added_since: str = ""
+
+    def where(self, xsi: str, shared_labels: bool = False) -> list[str]:
+        out = []
+        if self.projects:
+            out.append(in_projects(xsi, self.projects))
+        if self.modalities:
+            matches = [criterion(f"{xsi}/modality", "=", m) for m in self.modalities]
+            if MODALITY_OF.get(xsi.lower()) in self.modalities:
+                matches.append(criterion(f"{xsi}/modality", "IS NULL"))
+            out.append(either(matches))
+        if self.start:
+            out.append(criterion(f"{xsi}/date", ">=", self.start))
+        if self.end:
+            out.append(criterion(f"{xsi}/date", "<=", self.end))
+        if self.words:
+            paths = [f"{xsi}/label", f"{SUBJECT}/label", f"{xsi}/dcmAccessionNumber"]
+            if shared_labels:
+                paths += [
+                    f"{xsi}/sharing/share/label",
+                    f"{SUBJECT}/sharing/share/label",
+                ]
+            out.append(contains(paths, self.words))
+        if self.accession == "present":
+            out.append(criterion(f"{xsi}/dcmAccessionNumber", "IS NOT NULL"))
+        elif self.accession == "missing":
+            out.append(criterion(f"{xsi}/dcmAccessionNumber", "IS NULL"))
+        elif self.accession:
+            out.append(contains([f"{xsi}/dcmAccessionNumber"], self.accession))
+        # One scan join, so every word must be in the same scan's type.
+        out += [
+            criterion(f"{xsi}/scans/scan/type", "LIKE", f"%{t}%") for t in self.scan
+        ]
+        if self.added_since:
+            out.append(criterion(f"{xsi}.INSERT_DATE", ">=", self.added_since))
+        return out
+
+    def any(self) -> bool:
+        return any(
+            (
+                self.projects,
+                self.modalities,
+                self.start,
+                self.end,
+                self.words,
+                self.accession,
+                self.scan,
+                self.added_since,
+            )
+        )
+
+
+# Who is asking, from their cached project list and session types.
+
+
+async def session_types(settings: Settings, token: str) -> list[str]:
+    """The image session types the user may browse, which are the roots their searches take."""
+    found = await xnat.json_get(settings, token, "/xapi/access/displays/browseable", {})
+    return [
+        str(d["elementName"])
+        for d in (found if isinstance(found, list) else [])
+        if isinstance(d, dict)
+        and d.get("imageSession")
+        and XSI_TYPE.fullmatch(str(d.get("elementName") or ""))
+    ]
+
+
+@dataclass(frozen=True)
+class Viewer:
+    settings: Settings
+    username: str
+    token: str
+    types: tuple[str, ...]
+    # Projects the user can open, in list order; Find and lookups label a shared session by
+    # the first of these it is shared into.
+    readable: tuple[str, ...]
+    inactive: tuple[str, ...] = ()
+
+    def project_scope(self, project: str) -> tuple[str, ...]:
+        """The XNAT projects a project ID shown in the page stands for."""
+        if project == INACTIVE_ID and self.inactive:
+            return self.inactive
+        if project in self.readable:
+            return (project,)
+        raise HTTPException(404, "Not found in XNAT.")
+
+
+# Saved searches and their merged pages.
+
+
+@dataclass
+class Part:
+    root: str
+    id: str
+    total: int
+    keys: dict[str, str]
+
+
+@dataclass
+class Saved:
+    """One view's per-type saved searches, rebuilt from `build` when XNAT has dropped them."""
+
+    username: str
+    build: Callable[[], Awaitable[list[Part]]]
+    parts: list[Part] = field(default_factory=list)
+    built_at: float = 0.0
+    used_at: float = 0.0
+    facets: dict | None = None
+    # Each type's offset at the start of a page, per (sort, order, size): {page: offsets}.
+    marks: dict[tuple[str, bool, int], dict[int, tuple[int, ...]]] = field(
+        default_factory=dict
+    )
+    sort: tuple[str, bool] = ("date", True)
+    size: int = 50
+    generation: int = 0
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    @property
+    def total(self) -> int:
+        return sum(p.total for p in self.parts)
+
+
+class Searches:
+    """Saved searches per (user, view, filters), most recently used kept, up to `size`. One
+    older than `age` is built again, so new sessions show up; one unused for `idle` is dropped,
+    since XNAT has dropped it by then."""
+
+    def __init__(self, size: int = 500, age: float = 600, idle: float = 3000):
+        self.size, self.age, self.idle = size, age, idle
+        self._saved: OrderedDict[tuple, Saved] = OrderedDict()
+        self._tokens: dict[tuple[str, str], tuple] = {}
+
+    def get(self, key: tuple) -> Saved | None:
+        saved = self._saved.get(key)
+        if saved and time.monotonic() - saved.used_at > self.idle:
+            self._drop(key)
+            saved = None
+        if saved:
+            self._saved.move_to_end(key)
+        return saved
+
+    def put(self, key: tuple, saved: Saved) -> Saved:
+        self._saved[key] = saved
+        self._saved.move_to_end(key)
+        now = time.monotonic()
+        for k in [k for k, s in self._saved.items() if now - s.used_at > self.idle]:
+            if k != key:
+                self._drop(k)
+        while len(self._saved) > self.size:
+            self._drop(next(iter(self._saved)))
+        return saved
+
+    def token(self, username: str, key: tuple) -> str:
+        found = next(
+            (t for (u, t), k in self._tokens.items() if u == username and k == key),
+            None,
+        )
+        if found:
+            return found
+        token = secrets.token_urlsafe(16)
+        self._tokens[(username, token)] = key
+        return token
+
+    def by_token(self, username: str, token: str) -> Saved | None:
+        key = self._tokens.get((username, token))
+        return self.get(key) if key else None
+
+    def drop_user(self, username: str) -> None:
+        for key in [k for k, s in self._saved.items() if s.username == username]:
+            self._drop(key)
+
+    def _drop(self, key: tuple) -> None:
+        self._saved.pop(key, None)
+        for t in [t for t, k in self._tokens.items() if k == key]:
+            del self._tokens[t]
+
+
+async def build_part(
+    viewer: Viewer, root: str, columns: list[Column], where: list[str]
+) -> Part:
+    found = await xnat.search(
+        viewer.settings,
+        viewer.token,
+        bundle(root, columns, where),
+        {"cache": "true", "limit": "0"},
+    )
+    keys = {
+        str(c.get("header")): str(c.get("key"))
+        for c in found.get("Columns") or []
+        if isinstance(c, dict) and c.get("header") and c.get("key")
+    }
+    try:
+        total = int(found.get("totalRecords") or 0)
+    except ValueError:
+        total = 0
+    search_id = str(found.get("ID") or "")
+    if not search_id or "id" not in keys:
+        raise HTTPException(502, "XNAT did not save the search.")
+    return Part(root, search_id, total, keys)
+
+
+async def opened(
+    searches: Searches,
+    key: tuple,
+    username: str,
+    build: Callable[[], Awaitable[list[Part]]],
+) -> Saved:
+    """The saved searches for a view, built now if there are none or they are too old."""
+    saved = searches.get(key)
+    if saved is None:
+        saved = searches.put(key, Saved(username, build))
+    async with saved.lock:
+        if not saved.parts or time.monotonic() - saved.built_at > searches.age:
+            await rebuild(saved)
+    saved.used_at = time.monotonic()
+    return saved
+
+
+async def rebuild(saved: Saved) -> None:
+    saved.parts = await saved.build()
+    saved.built_at = time.monotonic()
+    saved.facets, saved.marks = None, {}
+    saved.generation += 1
+
+
+async def reading(saved: Saved, read: Callable[[], Awaitable[Any]]) -> Any:
+    """Runs a read of the saved searches, building them again once if XNAT dropped them."""
+    generation = saved.generation
+    try:
+        return await read()
+    except xnat.Expired:
+        async with saved.lock:
+            if saved.generation == generation:
+                await rebuild(saved)
+        try:
+            return await read()
+        except xnat.Expired:
+            raise HTTPException(502, "XNAT could not keep this search.") from None
+
+
+SORT_HEADERS = {
+    "date": ("date",),
+    "label": ("plabel", "label"),
+    "subject": ("psubject", "subject_label"),
+    "modality": ("modality",),
+    "inserted": ("inserted",),
+    "project": ("project",),
+}
+
+
+def sort_key(part: Part, sort: str) -> str:
+    for header in SORT_HEADERS[sort]:
+        if header in part.keys:
+            return part.keys[header]
+    raise bad("Data Explorer can't sort this list that way.")
+
+
+class _Ordered:
+    """A row's place in a merged list: by the sort value, then XNAT's tie-break, the row key
+    ascending. Postgres puts empty values last ascending and first descending."""
+
+    __slots__ = ("empty", "value", "key", "desc")
+
+    def __init__(self, value: Any, key: str, desc: bool):
+        text = "" if value is None else str(value)
+        self.empty, self.value, self.key, self.desc = not text, text, key, desc
+
+    def __lt__(self, other: "_Ordered") -> bool:
+        mine, theirs = (self.empty, self.value), (other.empty, other.value)
+        if mine != theirs:
+            return mine > theirs if self.desc else mine < theirs
+        return self.key < other.key
+
+
+def _row_key(row: dict, part: Part) -> str:
+    return str(row.get("key") or row.get(part.keys["id"]) or "")
+
+
+async def _rows(
+    viewer: Viewer, part: Part, sort: str, desc: bool, offset: int, limit: int
+) -> list[dict]:
+    found = await xnat.saved_search(
+        viewer.settings,
+        viewer.token,
+        part.id,
+        params={
+            "offset": str(offset),
+            "limit": str(limit),
+            "sortBy": sort_key(part, sort),
+            "sortOrder": "DESC" if desc else "ASC",
+        },
+    )
+    return [r for r in found.get("Result") or [] if isinstance(r, dict)]
+
+
+async def page(
+    viewer: Viewer, saved: Saved, sort: str, desc: bool, number: int, size: int
+) -> list[tuple[Part, dict]]:
+    """Rows of one page (from 1) of the merged view. With one type holding rows, XNAT pages it;
+    otherwise each type is read from its offset at the nearest page start already known, and
+    the offsets at every page start passed are kept."""
+    saved.sort = (sort, desc)
+    return await reading(saved, lambda: _page(viewer, saved, sort, desc, number, size))
+
+
+async def _page(
+    viewer: Viewer, saved: Saved, sort: str, desc: bool, number: int, size: int
+) -> list[tuple[Part, dict]]:
+    start = (number - 1) * size
+    parts = [p for p in saved.parts if p.total]
+    if start >= saved.total or not parts:
+        return []
+    if len(parts) == 1:
+        rows = await _rows(viewer, parts[0], sort, desc, start, size)
+        return [(parts[0], r) for r in rows]
+    marks = saved.marks.setdefault((sort, desc, size), {1: (0,) * len(parts)})
+    known = max(n for n in marks if n <= number)
+    offsets = list(marks[known])
+    readers = [
+        _Reader(viewer, part, sort, desc, offset)
+        for part, offset in zip(parts, offsets, strict=True)
+    ]
+    want = (number - known + 1) * size
+    await asyncio.gather(*(r.fill(want) for r in readers))
+    out: list[tuple[Part, dict]] = []
+    at = known
+    heads: list[tuple[_Ordered, int]] = []
+    for n, r in enumerate(readers):
+        if r.head() is not None:
+            heads.append((r.order(), n))
+    heapq.heapify(heads)
+    taken = 0
+    while heads:
+        _, n = heapq.heappop(heads)
+        reader = readers[n]
+        row = reader.take()
+        if at == number:
+            out.append((reader.part, row))
+        offsets[n] += 1
+        taken += 1
+        if taken == size:
+            taken, at = 0, at + 1
+            marks.setdefault(at, tuple(offsets))
+            if at > number:
+                break
+        if reader.head() is None and reader.offset < reader.part.total:
+            await reader.fill((number - at + 1) * size - taken)
+        if reader.head() is not None:
+            heapq.heappush(heads, (reader.order(), n))
+    return out
+
+
+class _Reader:
+    """One type's rows from an offset, read ahead in blocks."""
+
+    def __init__(self, viewer: Viewer, part: Part, sort: str, desc: bool, offset: int):
+        self.viewer, self.part, self.sort, self.desc = viewer, part, sort, desc
+        self.offset = self.read = offset
+        self.rows: deque[dict] = deque()
+        self.key = sort_key(part, sort)
+
+    async def fill(self, want: int) -> None:
+        left = self.part.total - self.read
+        if left <= 0:
+            return
+        count = min(max(want, 1), left, BLOCK)
+        rows = await _rows(
+            self.viewer, self.part, self.sort, self.desc, self.read, count
+        )
+        self.read += len(rows) if rows else left
+        self.rows.extend(rows)
+
+    def head(self) -> dict | None:
+        return self.rows[0] if self.rows else None
+
+    def take(self) -> dict:
+        self.offset += 1
+        return self.rows.popleft()
+
+    def order(self) -> _Ordered:
+        row = self.rows[0]
+        return _Ordered(row.get(self.key), _row_key(row, self.part), self.desc)
+
+
+async def facets(viewer: Viewer, saved: Saved, headers: Iterable[str]) -> dict:
+    """Values and counts of each column, summed over the types; `year` from the date."""
+
+    async def read() -> dict:
+        wanted = [
+            (p, h) for p in saved.parts if p.total for h in headers if h in p.keys
+        ]
+        found = await asyncio.gather(
+            *(
+                xnat.saved_search(viewer.settings, viewer.token, p.id, p.keys[h])
+                for p, h in wanted
+            )
+        )
+        sums: dict[str, dict[str, int]] = {}
+        for (part, header), result in zip(wanted, found, strict=True):
+            name = "year" if header == "date" else header
+            counts = sums.setdefault(name, {})
+            for r in result.get("Result") or []:
+                value = str(r.get("values") or "") if isinstance(r, dict) else ""
+                if header == "date":
+                    value = value[:4] if value[:4].isdigit() else ""
+                elif header == "modality" and not value:
+                    value = MODALITY_OF.get(part.root.lower(), "")
+                try:
+                    n = int(r.get("count") or 0)
+                except (ValueError, AttributeError):
+                    n = 0
+                if value:
+                    counts[value] = counts.get(value, 0) + n
+        out = {}
+        for name in ["year" if h == "date" else h for h in headers]:
+            counts = sums.get(name, {})
+            ordered = (
+                sorted(counts.items())
+                if name == "year"
+                else sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+            )
+            out[name] = [{"value": v, "count": n} for v, n in ordered]
+        return out
+
+    if saved.facets is None:
+        saved.facets = await reading(saved, read)
+    return saved.facets
+
+
+# Sessions as the page shows them.
+
+
+def session(row: dict, part: Part, project: str | None = None) -> dict[str, str]:
+    def value(header: str) -> str:
+        key = part.keys.get(header)
+        found = row.get(key) if key else None
+        return "" if found is None else str(found)
+
+    xsi = part.root
+    return {
+        "id": _row_key(row, part) or value("id"),
+        "label": value("plabel") or value("label"),
+        "project": project or value("project"),
+        "subjectId": value("subject_id"),
+        "subjectLabel": value("psubject") or value("subject_label"),
+        "date": value("date"),
+        "modality": value("modality") or MODALITY_OF.get(xsi.lower(), ""),
+        "accession": value("accession"),
+        "type": value("type"),
+        "inserted": value("inserted"),
+        "xsiType": xsi,
+    }
+
+
+def fold(sessions: list[dict], viewer: Viewer) -> list[dict]:
+    """Sessions in a project marked inactive, shown under Inactive projects; each keeps its
+    XNAT project and subject for calls to XNAT."""
+    if not viewer.inactive:
+        return sessions
+    inactive = set(viewer.inactive)
+    merge = viewer.settings.merge_inactive_subjects
+    out = []
+    for s in sessions:
+        if s["project"] in inactive:
+            s = {
+                **s,
+                "project": INACTIVE_ID,
+                "xnatProject": s["project"],
+                "xnatSubject": s["subjectId"],
+                "subjectId": (
+                    "label:" + s["subjectLabel"]
+                    if merge and s["subjectLabel"]
+                    else s["subjectId"]
+                ),
+            }
+        out.append(s)
+    return out
+
+
+async def _search_rows(viewer: Viewer, root: str, columns, where) -> list[dict]:
+    """All rows of an unsaved search: only for searches bounded by a list of IDs."""
+    found = await xnat.search(
+        viewer.settings, viewer.token, bundle(root, columns, where), {}
+    )
+    keys = {
+        str(c.get("header")): str(c.get("key"))
+        for c in found.get("Columns") or []
+        if isinstance(c, dict) and c.get("header") and c.get("key")
+    }
+    return [
+        {h: r.get(k) for h, k in keys.items()}
+        for r in found.get("Result") or []
+        if isinstance(r, dict)
+    ]
+
+
+def _chunks(values: list[str], n: int) -> list[list[str]]:
+    return [values[i : i + n] for i in range(0, len(values), n)]
+
+
+async def shared_into(
+    viewer: Viewer, root: str, ids: list[str], prefer: list[str]
+) -> dict[str, tuple[str, str]]:
+    """For each ID, the first project in `prefer` holding it, owned or shared in, and its
+    label there: one share-aware label column per project. XNAT's share columns can't say
+    this, since for most users they return one share per row, not the one asked for."""
+    if root not in IDENTIFIER or not ids or not prefer:
+        return {}
+
+    async def labels(ids: list[str], projects: list[str]) -> list[dict]:
+        columns = [Column(root, f"{root}/ID", "id")] + [
+            Column(root, f"{IDENTIFIER[root]}={p}", f"in_{n}", p)
+            for n, p in enumerate(projects)
+        ]
+        rows = await _search_rows(viewer, root, columns, [any_id(root, ids)])
+        return [
+            {"id": r.get("id"), **{p: r.get(f"in_{n}") for n, p in enumerate(projects)}}
+            for r in rows
+        ]
+
+    found = await asyncio.gather(
+        *(
+            labels(chunk, projects)
+            for chunk in _chunks(ids, MAX_LOOKUP)
+            for projects in _chunks(prefer, LABEL_PROJECTS)
+        )
+    )
+    inside: dict[str, dict[str, str]] = {}
+    for rows in found:
+        for r in rows:
+            for p in prefer:
+                if r.get(p):
+                    inside.setdefault(str(r["id"]), {})[p] = str(r[p])
+    return {
+        i: (p, labels[p])
+        for i, labels in inside.items()
+        for p in [next(p for p in prefer if p in labels)]
+    }
+
+
+def _preferred(prefer: Iterable[str]) -> list[str]:
+    return [p for p in dict.fromkeys(prefer) if PROJECT_ID.fullmatch(p)]
+
+
+async def relabel(viewer: Viewer, sessions: list[dict], prefer: Iterable[str]) -> None:
+    """Gives a session whose own project isn't in `prefer` the ID and labels of the first
+    project in `prefer` it is shared into, its subject's label there too."""
+    prefer = _preferred(prefer)
+    wanted = set(prefer)
+    pending = [s for s in sessions if s["project"] not in wanted and s["id"]]
+    if not pending or not prefer:
+        return
+    by_type: dict[str, list[dict]] = {}
+    for s in pending:
+        by_type.setdefault(s["xsiType"], []).append(s)
+    found = await asyncio.gather(
+        *(
+            shared_into(viewer, xsi, [s["id"] for s in group], prefer)
+            for xsi, group in by_type.items()
+        )
+    )
+    chosen: dict[str, list[dict]] = {}
+    for group, places in zip(by_type.values(), found, strict=True):
+        for s in group:
+            if s["id"] in places:
+                s["project"], s["label"] = places[s["id"]]
+                chosen.setdefault(s["project"], []).append(s)
+
+    async def subject_labels(project: str, group: list[dict]) -> dict[str, str]:
+        ids = list(dict.fromkeys(s["subjectId"] for s in group if s["subjectId"]))
+        places = await shared_into(viewer, SUBJECT, ids, [project])
+        return {i: label for i, (_, label) in places.items()}
+
+    projects = list(chosen)
+    for project, labels in zip(
+        projects,
+        await asyncio.gather(*(subject_labels(p, chosen[p]) for p in projects)),
+        strict=True,
+    ):
+        for s in chosen[project]:
+            s["subjectLabel"] = labels.get(s["subjectId"]) or s["subjectLabel"]
+
+
+async def relabel_subjects(
+    viewer: Viewer, subjects: list[dict], prefer: Iterable[str]
+) -> None:
+    """The same for subjects ({id, label, project})."""
+    prefer = _preferred(prefer)
+    pending = [s for s in subjects if s["project"] not in set(prefer) and s["id"]]
+    places = await shared_into(viewer, SUBJECT, [s["id"] for s in pending], prefer)
+    for s in pending:
+        if s["id"] in places:
+            s["project"], s["label"] = places[s["id"]]
+
+
+async def lookup(viewer: Viewer, ids: list[str]) -> list[dict]:
+    """The sessions among `ids` the user can read, in the order asked, each under its own
+    project if the user can open it, else under a project it is shared into. One search per
+    session type, by an OR of IDs."""
+    ids = session_ids(ids)
+    if not ids or not viewer.types:
+        return []
+
+    async def one(xsi: str) -> list[dict]:
+        rows = await _search_rows(viewer, xsi, session_columns(xsi), [any_id(xsi, ids)])
+        part = Part(xsi, "", 0, {h: h for h in rows[0]} if rows else {})
+        return [session(r, part) for r in rows]
+
+    found = [s for rows in await asyncio.gather(*map(one, viewer.types)) for s in rows]
+    unique = {s["id"]: s for s in found if s["id"] in set(ids)}
+    sessions = [unique[i] for i in ids if i in unique]
+    await relabel(viewer, sessions, viewer.readable)
+    return fold(sessions, viewer)
+
+
+async def visible(viewer: Viewer, ids: list[str]) -> set[str]:
+    out: set[str] = set()
+    for chunk in _chunks(list(dict.fromkeys(ids)), MAX_LOOKUP):
+        out |= {s["id"] for s in await lookup(viewer, chunk)}
+    return out
+
+
+async def placed(viewer: Viewer, ids: list[str]) -> dict[str, dict]:
+    """Each readable session's XNAT project and labels, for calls to XNAT about it."""
+    out = {}
+    for chunk in _chunks(list(dict.fromkeys(ids)), MAX_LOOKUP):
+        for s in await lookup(viewer, chunk):
+            out[s["id"]] = {
+                **s,
+                "project": s.get("xnatProject") or s["project"],
+                "subjectId": s.get("xnatSubject") or s["subjectId"],
+            }
+    return out
+
+
+class Memo:
+    """A value per key, reused while fresh; one build per key at a time; least recently used
+    dropped past `size`."""
+
+    def __init__(self, fresh: float, size: int = 1000):
+        self.fresh, self.size = fresh, size
+        self._values: OrderedDict[Any, tuple[float, Any]] = OrderedDict()
+        self._tasks: dict[Any, asyncio.Task] = {}
+
+    async def get(
+        self, key: Any, build: Callable[[], Awaitable[Any]], renew: bool = False
+    ) -> Any:
+        found = self._values.get(key)
+        if found and not renew and time.monotonic() - found[0] < self.fresh:
+            self._values.move_to_end(key)
+            return found[1]
+        task = self._tasks.get(key)
+        if task is None or task.done():
+            task = self._tasks[key] = asyncio.create_task(self._build(key, build))
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        return await asyncio.shield(task)
+
+    async def _build(self, key: Any, build: Callable[[], Awaitable[Any]]) -> Any:
+        try:
+            value = await build()
+        finally:
+            self._tasks.pop(key, None)
+        self._values[key] = (time.monotonic(), value)
+        self._values.move_to_end(key)
+        while len(self._values) > self.size:
+            self._values.popitem(last=False)
+        return value
+
+    def drop(self, key: Any) -> None:
+        self._values.pop(key, None)

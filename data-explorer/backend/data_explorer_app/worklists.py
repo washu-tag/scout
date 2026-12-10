@@ -4,6 +4,7 @@ worklist never shares images. Owners share, assign and change the task; readers 
 
 import json
 import re
+from collections.abc import Awaitable, Callable
 from uuid import UUID, uuid4
 
 import psycopg
@@ -21,6 +22,8 @@ MAX_ITEMS = 1000
 MAX_JSON = 16 * 1024
 USERNAME = re.compile(r"^[A-Za-z0-9_.@-]{1,128}$")
 NOT_SHARED = "This worklist does not exist or is not shared with you."
+# Which of these sessions the reader's XNAT access shows, asked of XNAT as the reader.
+Visible = Callable[[list[str]], Awaitable[set[str]]]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS people (
@@ -449,7 +452,7 @@ class Store:
     async def add_items(
         self, username: str, worklist_id: str, sessions, project_of: dict[str, str]
     ) -> int:
-        """Appends sessions from the owner's own XNAT index; ones already listed are skipped."""
+        """Appends sessions the owner's XNAT access shows; ones already listed are skipped."""
         wid = _id(worklist_id)
         if not isinstance(sessions, list) or not 0 < len(sessions) <= MAX_ITEMS:
             raise _bad(f"Add one to {MAX_ITEMS} sessions at a time.")
@@ -493,7 +496,7 @@ class Store:
                 )
         return len(new)
 
-    async def detail(self, username: str, worklist_id: str, visible: set[str]) -> dict:
+    async def detail(self, username: str, worklist_id: str, visible: Visible) -> dict:
         wid = _id(worklist_id)
         async with self.connection() as conn:
             role = await self._role(conn, wid, username)
@@ -520,7 +523,8 @@ class Store:
                     (wid,),
                 )
             ).fetchall()
-        shown = [i for i in items if i["session_id"] in visible]
+        seen = await visible([i["session_id"] for i in items])
+        shown = [i for i in items if i["session_id"] in seen]
         return {
             "id": str(w["id"]),
             "name": w["name"],
@@ -556,7 +560,7 @@ class Store:
                     "at": _iso(e["at"]),
                 }
                 for e in events
-                if e["session_id"] is None or e["session_id"] in visible
+                if e["session_id"] is None or e["session_id"] in seen
             ][:20],
         }
 
@@ -680,11 +684,36 @@ class Store:
             await self._event(conn, wid, username, "unshared", detail={"with": who})
 
     async def assign(
-        self, username: str, worklist_id: str, body: dict, visible: set[str]
+        self, username: str, worklist_id: str, body: dict, visible: Visible
     ) -> int:
         """Assigns to-do items to one member, unassigns them, or splits the unassigned ones
-        evenly among the readers (every member when there are none)."""
+        the owner can see evenly among the readers (every member when there are none).
+        """
         wid = _id(worklist_id)
+        split = bool(body.get("split"))
+        sessions = body.get("sessions")
+        async with self.connection() as conn:
+            await self._owner(conn, wid, username)
+            open_items = (
+                await (
+                    await conn.execute(
+                        "SELECT session_id FROM items WHERE worklist_id = %s"
+                        " AND state = 'todo' AND assignee IS NULL",
+                        (wid,),
+                    )
+                ).fetchall()
+                if split
+                else []
+            )
+        if split:
+            seen = list(await visible([i["session_id"] for i in open_items]))
+        elif (
+            not isinstance(sessions, list)
+            or not 0 < len(sessions) <= MAX_ITEMS
+            or not all(isinstance(s, str) for s in sessions)
+            or set(sessions) - await visible(sessions)
+        ):
+            raise _bad("Choose sessions from this worklist.")
         async with self.connection() as conn, conn.transaction():
             await self._owner(conn, wid, username)
             members = await (
@@ -693,14 +722,15 @@ class Store:
                     (wid,),
                 )
             ).fetchall()
-            if body.get("split"):
+            if split:
                 readers = [m["username"] for m in members if m["role"] == "reader"]
                 readers = readers or [m["username"] for m in members]
                 todo = await (
                     await conn.execute(
                         "SELECT session_id FROM items WHERE worklist_id = %s AND state = 'todo'"
-                        " AND assignee IS NULL ORDER BY position FOR UPDATE",
-                        (wid,),
+                        " AND assignee IS NULL AND session_id = ANY(%s)"
+                        " ORDER BY position FOR UPDATE",
+                        (wid, seen),
                     )
                 ).fetchall()
                 pairs = [
@@ -721,13 +751,6 @@ class Store:
                     detail={"items": len(pairs), "among": readers},
                 )
                 return len(pairs)
-            sessions = body.get("sessions")
-            if (
-                not isinstance(sessions, list)
-                or not 0 < len(sessions) <= MAX_ITEMS
-                or any(s not in visible for s in sessions)
-            ):
-                raise _bad("Choose sessions from this worklist.")
             who = body.get("assignee")
             if who is not None and who not in {m["username"] for m in members}:
                 raise _bad("Share the worklist with that person first.")
@@ -752,10 +775,10 @@ class Store:
         worklist_id: str,
         session: str,
         body: dict,
-        visible: set[str],
+        visible: Visible,
     ) -> dict:
         wid = _id(worklist_id)
-        if session not in visible:
+        if session not in await visible([session]):
             raise HTTPException(404, "That session is not in this worklist.")
         state = body.get("state")
         if state not in STATES:
@@ -816,14 +839,25 @@ class Store:
         }
 
     async def take_next(
-        self, username: str, worklist_id: str, visible: set[str], after: str | None
+        self, username: str, worklist_id: str, visible: Visible, after: str | None
     ) -> str | None:
         """Claims the reader's next session: their own assigned items first, then unassigned
         ones, each in worklist order starting after the current session. Two readers asking at
         once never get the same session."""
         wid = _id(worklist_id)
-        async with self.connection() as conn, conn.transaction():
+        async with self.connection() as conn:
             await self._role(conn, wid, username)
+            open_items = await (
+                await conn.execute(
+                    "SELECT session_id FROM items WHERE worklist_id = %s AND state = 'todo'"
+                    " AND (assignee IS NULL OR assignee = %s)",
+                    (wid, username),
+                )
+            ).fetchall()
+        seen = list(await visible([i["session_id"] for i in open_items]))
+        if not seen:
+            return None
+        async with self.connection() as conn, conn.transaction():
             start = -1
             if after:
                 row = await (
@@ -833,16 +867,6 @@ class Store:
                     )
                 ).fetchone()
                 start = row["position"] if row else -1
-            open_items = await (
-                await conn.execute(
-                    "SELECT session_id FROM items WHERE worklist_id = %s AND state = 'todo'"
-                    " AND (assignee IS NULL OR assignee = %s)",
-                    (wid, username),
-                )
-            ).fetchall()
-            seen = [i["session_id"] for i in open_items if i["session_id"] in visible]
-            if not seen:
-                return None
             row = await (
                 await conn.execute(
                     """WITH pick AS (

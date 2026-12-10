@@ -3,7 +3,7 @@ import os
 
 import psycopg
 import pytest
-from data_explorer_app import index, xnat
+from data_explorer_app import projects, search, xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.oidc import SESSION_COOKIE
@@ -32,25 +32,48 @@ PROJECT_ROLES = {
 }
 
 
-class FakeIndex:
-    def __init__(self):
-        self.dropped = []
+@pytest.fixture
+def xnat_access(monkeypatch):
+    """XNAT as each user sees it: their projects and the sessions in ACCESS. Returns the ID
+    lists each lookup asked about."""
+    asked = []
 
-    async def get(self, key, build):
-        user, kind = key
-        if kind == "projects":
-            found = [
-                {"id": p, "role": r} for p, r in PROJECT_ROLES.get(user, {}).items()
-            ]
-            return index.pack(found, {"projects": found})
-        rows = [[sid, sid, project] + [""] * 8 for sid, project in ACCESS[user].items()]
-        return index.pack({"fields": index.SESSION_FIELDS, "rows": rows})
+    async def listed(settings, token):
+        return [
+            {"id": p, "name": p, "role": r}
+            for p, r in PROJECT_ROLES.get(token, {}).items()
+        ]
 
-    async def aged(self, key, build):
-        return await self.get(key, build), 0.0
+    async def types(settings, token):
+        return ["xnat:mrSessionData"]
 
-    def drop(self, key):
-        self.dropped.append(key)
+    async def lookup(viewer, ids):
+        ids = search.session_ids(ids)
+        asked.append(ids)
+        mine = ACCESS.get(viewer.username, {})
+        return [
+            {
+                "id": i,
+                "project": mine[i],
+                "label": i,
+                "subjectId": "S",
+                "subjectLabel": "S",
+            }
+            for i in ids
+            if i in mine
+        ]
+
+    monkeypatch.setattr(projects, "projects", listed)
+    monkeypatch.setattr(search, "session_types", types)
+    monkeypatch.setattr(search, "lookup", lookup)
+    return asked
+
+
+def sees(ids):
+    async def check(asked):
+        return set(asked) & set(ids)
+
+    return check
 
 
 @pytest.fixture
@@ -62,7 +85,7 @@ def db():
 
 
 @pytest.fixture
-def as_user(db, tmp_path):
+def as_user(db, tmp_path, xnat_access):
     (tmp_path / "index.html").write_text("<p>Data Explorer</p>")
     app = create_app(
         Settings(
@@ -72,9 +95,10 @@ def as_user(db, tmp_path):
             database_url=db,
         )
     )
-    app.state.index_cache = FakeIndex()
     who = {"name": "alice"}
-    app.dependency_overrides[get_user] = lambda: User(username=who["name"], token="t")
+    app.dependency_overrides[get_user] = lambda: User(
+        username=who["name"], token=who["name"]
+    )
     with TestClient(app, follow_redirects=False, headers=ORIGIN) as client:
         client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
 
@@ -251,9 +275,9 @@ def test_two_readers_never_claim_the_same_session(db):
             await store.share("alice", wid, name, "reader")
         everyone = {f"E{n}" for n in range(20)}
         picks = await asyncio.gather(
-            *(store.take_next(n, wid, everyone, None) for n in readers)
+            *(store.take_next(n, wid, sees(everyone), None) for n in readers)
         )
-        assert await store.take_next("reader0", wid, everyone, None) == picks[0]
+        assert await store.take_next("reader0", wid, sees(everyone), None) == picks[0]
         await store.close()
         return picks
 
@@ -275,16 +299,16 @@ def test_next_takes_own_items_then_unassigned_ones_after_the_current_session(db)
         for name in ("bob", "carol"):
             await store.share("alice", wid, name, "reader")
         await store.assign(
-            "alice", wid, {"sessions": ["E5", "E1"], "assignee": "bob"}, everyone
+            "alice", wid, {"sessions": ["E5", "E1"], "assignee": "bob"}, sees(everyone)
         )
         await store.assign(
-            "alice", wid, {"sessions": ["E2"], "assignee": "carol"}, everyone
+            "alice", wid, {"sessions": ["E2"], "assignee": "carol"}, sees(everyone)
         )
         bob_sees = (everyone - {"E6"}) | {f"X{n}" for n in range(5000)}
         picks, after = [], "E3"
-        while after := await store.take_next("bob", wid, bob_sees, after):
+        while after := await store.take_next("bob", wid, sees(bob_sees), after):
             picks.append(after)
-            await store.set_item("bob", wid, after, {"state": "done"}, bob_sees)
+            await store.set_item("bob", wid, after, {"state": "done"}, sees(bob_sees))
         await store.close()
         return picks
 
@@ -564,15 +588,53 @@ def test_access_requests_wait_for_an_owner(as_user, groups):
     assert as_user("alice").get("/api/projects/P1/access").json()["requests"] == []
 
 
-def test_a_change_of_access_drops_that_persons_cached_index(as_user, groups):
+def test_a_change_of_access_drops_that_persons_cached_projects_and_searches(
+    as_user, groups
+):
     as_user("carol").get("/api/projects")
     alice = as_user("alice")
+    state = alice.app.state
+    dropped = []
+    state.projects.drop = lambda key: dropped.append(("projects", key))
+    state.types.drop = lambda key: dropped.append(("types", key))
+    state.searches.drop_user = lambda key: dropped.append(("searches", key))
     added = alice.put("/api/projects/P1/members/carol", json={"role": "member"})
     removed = alice.delete("/api/projects/P1/members/carol")
     assert (added.status_code, removed.status_code) == (200, 200)
-    dropped = alice.app.state.index_cache.dropped
-    for key in [("alice", "projects"), ("carol", "projects"), ("carol", "sessions")]:
+    for key in [
+        ("projects", "alice"),
+        ("projects", "carol"),
+        ("types", "carol"),
+        ("searches", "carol"),
+    ]:
         assert dropped.count(key) == 2
+
+
+def test_a_split_hands_out_only_sessions_the_owner_can_see(as_user):
+    wid = make(as_user("alice"))
+    for name, role in (("bob", "owner"), ("carol", "reader")):
+        as_user("alice").put(
+            f"/api/worklists/{wid}/members/{name}", json={"role": role}
+        )
+    split = as_user("bob").post(f"/api/worklists/{wid}/assign", json={"split": True})
+    assert split.json() == {"assigned": 3}
+    items = {
+        i["id"]: i["assignee"]
+        for i in as_user("alice").get(f"/api/worklists/{wid}").json()["items"]
+    }
+    assert items == {"E1": "carol", "E2": "carol", "E3": None, "E4": "carol"}
+    refused = as_user("bob").post(
+        f"/api/worklists/{wid}/assign", json={"sessions": ["E3"], "assignee": "carol"}
+    )
+    assert refused.status_code == 400
+
+
+def test_a_worklist_asks_xnat_about_its_own_sessions_only(as_user, xnat_access):
+    wid = make(as_user("alice"))
+    xnat_access.clear()
+    as_user("alice").get(f"/api/worklists/{wid}")
+    as_user("alice").post(f"/api/worklists/{wid}/next", json={})
+    assert [sorted(ids) for ids in xnat_access] == [["E1", "E2", "E3", "E4"]] * 2
 
 
 def test_a_launch_is_recorded_only_where_launching_is_on(as_user):
