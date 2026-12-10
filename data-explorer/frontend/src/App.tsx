@@ -80,6 +80,14 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   useEffect(() => {
     api.projects().then(setProjects, () => {});
   }, [api, route]);
+  // A link to a project the list doesn't hold, such as one just made, reads the list anew once.
+  const renewed = useRef(new Set<string>());
+  useEffect(() => {
+    const id = route.project;
+    if (!projects || !id || projects.some((p) => p.id === id) || renewed.current.has(id)) return;
+    renewed.current.add(id);
+    api.projects(true).then(setProjects, () => {});
+  }, [api, projects, route.project]);
   const counts = useLoad(() => api.projectCounts(), []);
   useEffect(() => {
     if (!live) return;

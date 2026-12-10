@@ -746,6 +746,21 @@ describe('the live site', () => {
     }
   });
 
+  it('opens a link to a project made after the list was read, asking for a fresh list once', async () => {
+    const calls = server({
+      'GET /api/projects': (_: unknown, url: string) => ({
+        projects: [
+          { id: 'P1', name: 'Project One', role: 'owner' },
+          ...(url.includes('fresh=true') ? [{ id: 'P2', name: 'Project Two', role: 'owner' }] : []),
+        ],
+      }),
+    });
+    history.pushState(null, '', '/p/P2');
+    render(<App api={liveApi()} me={me} />);
+    expect(await screen.findByRole('heading', { name: 'Project Two' })).toBeInTheDocument();
+    expect(calls.filter((c) => c.url === '/api/projects?fresh=true')).toHaveLength(1);
+  });
+
   it("reads each view's own page from XNAT, and never a listing of every session", async () => {
     const calls = server({ 'POST /api/find': found('t1', [E3]) });
     render(<App api={liveApi()} me={me} />);

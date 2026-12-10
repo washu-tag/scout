@@ -227,11 +227,15 @@ export function liveApi(): Api {
     ...lists,
     mode: 'live',
     me: () => once('me', async () => (me = await getJson<Me>('/api/me'))),
-    projects: () =>
-      fresh('projects', async () => {
-        const read = await getJson<{ projects: Project[] }>('/api/projects');
+    projects: (renew) => {
+      if (renew) cache.delete('projects');
+      return fresh('projects', async () => {
+        const read = await getJson<{ projects: Project[] }>(
+          `/api/projects${renew ? '?fresh=true' : ''}`,
+        );
         return foldInactive(read.projects, []).projects;
-      }),
+      });
+    },
     projectCounts: () =>
       fresh('counts', async () => {
         const { counts } = await getJson<{ counts: Record<string, ModalityCounts> }>(

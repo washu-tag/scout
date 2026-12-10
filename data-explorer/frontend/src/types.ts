@@ -491,7 +491,8 @@ export interface Archive {
 export interface Api extends ListStore {
   mode: 'live' | 'sample';
   me(): Promise<Me>;
-  projects(): Promise<Project[]>;
+  /** With ``renew``, read from XNAT now rather than from the server's copy. */
+  projects(renew?: boolean): Promise<Project[]>;
   projectCounts(): Promise<Record<string, ModalityCounts>>;
   projectSessions(project: string, query: SessionQuery): Promise<SessionPage>;
   /** The first ``limit`` sessions of a project view, in its order, by ID. */
