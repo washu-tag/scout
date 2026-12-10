@@ -191,9 +191,6 @@ prePuller:
     enabled: {{ jupyter_prepuller_continuous | default(false) }}
 
 singleuser:
-{% if aws_deployment %}
-  serviceAccountName: '{{ lake_reader_service_account_name }}'
-{% endif %}
   image:
     name: '{{ scout_notebook_image_name }}'
     tag: '{{ scout_notebook_image_tag }}'
@@ -587,15 +584,6 @@ singleuser:
 {% endif %}
   networkPolicy:
     egress:
-{% if not aws_deployment %}
-      # Allow access to MinIO for data lake storage
-      - to:
-          - namespaceSelector:
-              matchLabels:
-                kubernetes.io/metadata.name: '{{ minio_tenant_namespace }}'
-        ports:
-          - port: 9000
-{% endif %}
       # Allow access to Ollama for AI model inference
       - to:
           - namespaceSelector:
