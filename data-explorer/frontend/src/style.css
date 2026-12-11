@@ -2838,6 +2838,28 @@ tr.sel td {
   background: var(--sel);
   box-shadow: inset 3px 0 0 var(--btn);
 }
+.qc-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+  font: inherit;
+}
+.qc-name {
+  font-weight: 600;
+}
+.qc-open:hover .qc-name,
+.qc-open[aria-current] .qc-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .qc-thumb {
   flex: none;
   width: 56px;

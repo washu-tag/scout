@@ -2227,6 +2227,10 @@ function QcPanel({
         ev.preventDefault();
         setAt((a) => Math.max(0, Math.min(list.length - 1, a + (k === 'j' ? 1 : -1))));
       }
+      if (k === 'o' && list[at]) {
+        ev.preventDefault();
+        ctx.nav({ ...ctx.route, scan: list[at].id });
+      }
       if (['1', '2', '3'].includes(k) && list[at]) {
         ev.preventDefault();
         rate(list[at], QUALITY[+k - 1][0]);
@@ -2254,6 +2258,8 @@ function QcPanel({
           <span className="muted" style={{ fontSize: '12.5px' }}>
             <kbd>J</kbd> <kbd>K</kbd>
             {' move · '}
+            <kbd>O</kbd>
+            {' open · '}
             <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>
             {' rate · '}
             <kbd>P</kbd>
@@ -2268,22 +2274,29 @@ function QcPanel({
       <div className="qc-list">
         {list.map((s, n) => (
           <div key={s.id} className={`qc-row${n === at ? ' on' : ''}`} onClick={() => setAt(n)}>
-            <span className="qc-thumb">
-              <Thumb api={ctx.api} sessionId={session.id} scan={s} size={56} />
-            </span>
-            <span className="row-main">
-              <span className="trunc" style={{ fontWeight: 600 }}>
-                {s.id}
-                {' · '}
-                {s.desc}
+            <button
+              className="qc-open"
+              aria-label={`Open scan ${s.id}, ${s.desc}`}
+              aria-current={ctx.route.scan === s.id ? 'page' : undefined}
+              onClick={() => ctx.nav({ ...ctx.route, scan: s.id })}
+            >
+              <span className="qc-thumb">
+                <Thumb api={ctx.api} sessionId={session.id} scan={s} size={56} />
               </span>
-              <span className="row-l2">
-                {s.frames ? fmt.plural(s.frames, 'image') : s.type}
-                {s.quality && ratings[s.id] && ratings[s.id] !== s.quality
-                  ? ` · XNAT says ${s.quality}`
-                  : ''}
+              <span className="row-main">
+                <span className="trunc qc-name">
+                  {s.id}
+                  {' · '}
+                  {s.desc}
+                </span>
+                <span className="row-l2">
+                  {s.frames ? fmt.plural(s.frames, 'image') : s.type}
+                  {s.quality && ratings[s.id] && ratings[s.id] !== s.quality
+                    ? ` · XNAT says ${s.quality}`
+                    : ''}
+                </span>
               </span>
-            </span>
+            </button>
             <span className="seg" role="radiogroup" aria-label={`Quality of scan ${s.id}`}>
               {QUALITY.map(([v, l, t], qi) => (
                 <button

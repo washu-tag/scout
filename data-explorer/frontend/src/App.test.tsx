@@ -296,6 +296,29 @@ describe('the sample site', () => {
     expect(within(card).queryByRole('button', { name: 'Check now' }) !== null).toBe(shown);
   });
 
+  it("opens a scan's page from scan QC, by click or with O", async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    const [s] = await someSessions(api, 1);
+    await api.createList({ name: 'Solo QC', kind: 'qc', items: [{ session: s.id }] });
+    await openInWorklist(api, me, 'Solo QC', s.label);
+    const panel = await screen.findByRole('region', { name: 'Scan QC' }, { timeout: 3000 });
+    const [first, second] = await within(panel).findAllByRole(
+      'button',
+      { name: /^Open scan / },
+      { timeout: 3000 },
+    );
+    await act(async () => fireEvent.click(second));
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    const name = second.getAttribute('aria-label')!.replace(/^Open scan (\S+), /, '$1 · ');
+    expect(await within(crumbs).findByText(name)).toBeInTheDocument();
+    expect(second).toHaveAttribute('aria-current', 'page');
+
+    await act(async () => fireEvent.keyDown(window, { key: 'k' }));
+    await act(async () => fireEvent.keyDown(window, { key: 'o' }));
+    expect(first).toHaveAttribute('aria-current', 'page');
+  });
+
   it('links a session in a worklist to its project', async () => {
     const api = sampleApi();
     const me = await api.me();
