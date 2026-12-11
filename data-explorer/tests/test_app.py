@@ -638,8 +638,12 @@ def test_runs_keep_who_launched_them_the_session_and_status(monkeypatch):
             "session": "E1",
             "scan": None,
             "wrapperId": 4,
+            "commandId": None,
+            "root": "session",
+            "image": "",
             "status": "Complete",
             "at": 1700000000000,
+            "launched": None,
             "user": user,
         }
         for n, user in ((7, "jsmith"), (8, "alice"))

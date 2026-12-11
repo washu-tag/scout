@@ -497,6 +497,16 @@ export function liveApi(): Api {
       }),
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
+    commandWrappers: (commandId) =>
+      once(
+        `wrappers:${commandId}`,
+        async () =>
+          (
+            await getJson<{ wrappers: { wrapperId: number; name: string; label: string }[] }>(
+              `/api/process/commands/${commandId}`,
+            )
+          ).wrappers,
+      ),
     runDetail: (id) => getJson<RunDetail>(`/api/process/runs/${enc(String(id))}`),
     runLog: (id, file, since) =>
       getJson<RunLog>(

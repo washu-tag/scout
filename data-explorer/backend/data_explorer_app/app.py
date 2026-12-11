@@ -853,6 +853,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         found = await process.commands(app.state.settings, user.token, project, xsiType)
         return {"commands": found}
 
+    @app.get("/api/process/commands/{command_id}")
+    async def process_wrappers(command_id: int, user: CurrentUser):
+        return {
+            "wrappers": await process.wrappers(
+                app.state.settings, user.token, command_id
+            )
+        }
+
     @app.get("/api/process/inputs")
     async def process_inputs(
         user: CurrentUser,

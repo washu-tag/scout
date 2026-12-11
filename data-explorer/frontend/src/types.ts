@@ -301,6 +301,12 @@ export interface Run {
   status: string;
   /** Who launched it. */
   user?: string;
+  /** When XNAT made it, soon after the launch that queued it. */
+  launched?: number | string | null;
+  commandId?: number | null;
+  /** The command input it ran on, as session or scan. */
+  root?: string;
+  image?: string;
 }
 
 /** Part of a run's log: all of it when ``whole``, else what came after the last poll. */
@@ -610,6 +616,8 @@ export interface Api extends ListStore {
     scan?: string,
   ): Promise<CommandInput[]>;
   runs(project: string): Promise<Run[]>;
+  /** The names of a command's wrappers, to label its runs. */
+  commandWrappers(commandId: number): Promise<{ wrapperId: number; name: string; label: string }[]>;
   runDetail(id: Run['id']): Promise<RunDetail>;
   runLog(id: Run['id'], file: LogFile, since?: string | null): Promise<RunLog>;
   /** Stops a run; XNAT lets its launcher, the project's owners and site data admins. */

@@ -2,6 +2,7 @@
  details, and a project owner's settings for it. Every call goes to XNAT as the signed-in user, so
  XNAT decides what they may see and run. */
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Ctx } from './ctx';
 import { OutLink, xnatHref } from './explorer';
 import { fmt } from './format';
@@ -623,6 +624,13 @@ const clock = (at: number | string | null, seconds = true) =>
       });
 
 export const isLive = (r: Run) => RUN(r.status)[2] === 'live';
+/** Runs by scan, then newest first. */
+export const byScan = (runs: Run[]) =>
+  [...runs].sort(
+    (a, b) =>
+      (a.scan ?? '').localeCompare(b.scan ?? '', undefined, { numeric: true }) ||
+      (Number(b.id) || 0) - (Number(a.id) || 0),
+  );
 
 /** Cancels runs one after another: how many XNAT stopped, how many it refused, and why. */
 export async function cancelRuns(ctx: Ctx, list: { project: string; run: Run }[]) {
@@ -641,56 +649,75 @@ export async function cancelRuns(ctx: Ctx, list: { project: string; run: Run }[]
   return { done, refused, reason };
 }
 
-/** Every run on a session, each with what it ran on: by scan, then newest first. Opening one
- shows its log. */
+/** When a run was launched and by whom, as its row says it. */
+export const launchedBy = (ctx: Ctx, r: Run, name: (username: string) => string = (u) => u) =>
+  `Launched ${clock(r.launched ?? r.at, false)}${r.user ? ` by ${r.user === ctx.me.username ? 'you' : name(r.user)}` : ''}`;
+
+/** A session's scans by ID, named by type or series description. */
+export function useScanNames(ctx: Ctx, session: Session | undefined, on: boolean) {
+  const scans = useLoad(
+    () => (on && session ? ctx.api.scans(session.id) : Promise.resolve(null)),
+    [on, session?.id],
+  );
+  return new Map((scans.data || []).map((s) => [s.id, s.type || s.desc]));
+}
+
+/** Runs in the order given, the latest of each command on each scan or session in full. Opening
+ one shows its details and log; one that is going can be cancelled, one that is over run again. */
 export function RunList({
   ctx,
-  session,
   runs,
+  what,
+  place,
+  project,
   open: first,
-  name = (u) => u,
-  canCancel,
+  canAct,
   onChanged,
+  onRerun,
 }: {
   ctx: Ctx;
-  session: Session;
   runs: Run[];
+  /** What a run's row says it is. */
+  what: (r: Run) => ReactNode;
+  /** A run in words, as "the run on scan 3". */
+  place: (r: Run) => string;
+  /** The XNAT project a run is in. */
+  project: (r: Run) => string;
   /** The run shown open at first. */
   open?: Run['id'];
-  /** How to name a launcher. */
-  name?: (username: string) => string;
-  canCancel: boolean;
+  /** May cancel runs and run them again. */
+  canAct: boolean;
   /** After a run was cancelled. */
   onChanged: () => void;
+  onRerun?: (r: Run) => void;
 }) {
   const [open, setOpen] = useState<Run['id'] | null>(first ?? null);
   const [busy, setBusy] = useState(false);
-  const onScans = runs.some((r) => r.scan);
-  const scans = useLoad(
-    () => (onScans ? ctx.api.scans(session.id) : Promise.resolve(null)),
-    [onScans, session.id],
-  );
-  const named = new Map((scans.data || []).map((s) => [s.id, s.type || s.desc]));
-  const newest = new Set(latest(runs).map((r) => r.id));
-  const order = (r: Run) => r.scan ?? '';
-  const sorted = [...runs].sort((a, b) =>
-    order(a).localeCompare(order(b), undefined, { numeric: true }),
+  const seen = new Set<string>();
+  const newest = new Set(
+    [...runs]
+      .sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0))
+      .filter((r) => {
+        const key = `${r.wrapperId}:${r.session}:${r.scan ?? ''}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .map((r) => r.id),
   );
   const cancel = async (r: Run) => {
-    if (!confirm(`Cancel the run on ${r.scan ? `scan ${r.scan}` : session.label}? XNAT stops it.`))
-      return;
+    if (!confirm(`Cancel ${place(r)}? XNAT stops it.`)) return;
     setBusy(true);
-    const got = await cancelRuns(ctx, [{ project: xnatProject(session), run: r }]);
+    const got = await cancelRuns(ctx, [{ project: project(r), run: r }]);
     setBusy(false);
     ctx.toast(got.done ? 'Cancelled.' : got.reason);
     onChanged();
   };
   return (
     <div className="run-list" aria-label="Runs">
-      {sorted.map((r) => {
+      {runs.map((r) => {
         const [label, tone] = RUN(r.status);
         const on = open === r.id;
-        const what = r.scan ? `Scan ${r.scan}` : 'Session';
         return (
           <div key={r.id} className={`run-item${newest.has(r.id) ? '' : ' old'}`}>
             <div className="run-head">
@@ -700,27 +727,19 @@ export function RunList({
                 onClick={() => setOpen(on ? null : r.id)}
               >
                 <Icon name={on ? 'down' : 'right'} size={14} />
-                <span className="run-what">
-                  {what}
-                  {r.scan && named.get(r.scan) && (
-                    <span className="muted"> {named.get(r.scan)}</span>
-                  )}
-                </span>
+                <span className="run-what">{what(r)}</span>
                 <Pill tone={tone} dot>
                   {label}
                 </Pill>
-                {r.user && r.user !== ctx.me.username && (
-                  <span className="muted">by {name(r.user)}</span>
-                )}
                 <span className="muted num" style={{ marginLeft: 'auto' }}>
                   {clock(r.at, false)}
                 </span>
               </button>
-              {canCancel && isLive(r) && (
+              {canAct && isLive(r) && (
                 <button
                   className="btn sm"
                   disabled={busy}
-                  aria-label={`Cancel the run on ${what.toLowerCase()}`}
+                  aria-label={`Cancel ${place(r)}`}
                   onClick={() => cancel(r)}
                 >
                   Cancel
@@ -731,6 +750,13 @@ export function RunList({
               <div className="run-more">
                 <RunDetails ctx={ctx} run={r} />
                 <LogView ctx={ctx} run={r} />
+                {canAct && onRerun && !isLive(r) && (
+                  <span className="actions">
+                    <button className="btn sm" onClick={() => onRerun(r)}>
+                      Run again
+                    </button>
+                  </span>
+                )}
               </div>
             )}
           </div>

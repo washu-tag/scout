@@ -212,7 +212,9 @@ describe('run logs', () => {
       .mockResolvedValue({ text: 'two\n', since: null, done: true, whole: false, tooLarge: false });
     api.runLog = log;
     const panel = await openSession(api, s, 'Running');
-    await act(async () => fireEvent.click(within(panel).getByRole('button', { name: /^Session/ })));
+    await act(async () =>
+      fireEvent.click(within(panel).getByRole('button', { name: /^Launched/ })),
+    );
     expect(await within(panel).findByText('one')).toBeInTheDocument();
     await waitFor(() => expect(within(panel).getByText(/^one\s+two\s*$/)).toBeInTheDocument(), {
       timeout: 3000,
@@ -261,7 +263,7 @@ describe('cancelling', () => {
     await act(async () => fireEvent.click(row));
     const cancel = await screen.findByRole(
       'button',
-      { name: 'Cancel the run on session' },
+      { name: 'Cancel the run on this session' },
       { timeout: 3000 },
     );
     await act(async () => fireEvent.click(cancel));
@@ -315,7 +317,7 @@ describe('run details', () => {
     expect(await screen.findByText('2 runs', {}, { timeout: 3000 })).toBeInTheDocument();
     await act(async () => fireEvent.click(screen.getByText(s.label)));
     const runs = await screen.findByRole('generic', { name: 'Runs' }, { timeout: 3000 });
-    const rows = within(runs).getAllByRole('button', { name: /^Session/ });
+    const rows = within(runs).getAllByRole('button', { name: /^Launched/ });
     expect(rows).toHaveLength(2);
     await act(async () => fireEvent.click(rows[1]));
     expect(await within(runs).findByText('busybox:latest')).toBeInTheDocument();
@@ -347,7 +349,7 @@ describe('run details', () => {
     await openList(api);
     const item = await screen.findByText(s.label, {}, { timeout: 3000 });
     await act(async () => fireEvent.click(item));
-    const row = await screen.findByRole('button', { name: /^Session/ }, { timeout: 3000 });
+    const row = await screen.findByRole('button', { name: /^Launched/ }, { timeout: 3000 });
     await act(async () => fireEvent.click(row));
     expect(
       await screen.findByText(/XNAT shows what a run ran with and made only/),
@@ -566,4 +568,34 @@ it("keeps a worklist's command when its task is changed", async () => {
   );
   await waitFor(() => expect(debug).toBeChecked());
   expect(within(dialog).getByRole('radio', { name: /^dcm2niix/ })).not.toBeChecked();
+});
+
+it("labels a session's runs by when and by whom they were launched", async () => {
+  const api = sampleApi();
+  const [s] = await someSessions(api, 1);
+  await processList(api, [s]);
+  const at = new Date(2026, 11, 11, 8, 25).getTime();
+  api.runs = async () => [
+    { id: 2, session: s.id, wrapperId: 4, at, launched: at, status: 'Complete', user: 'mlin' },
+    {
+      id: 1,
+      session: s.id,
+      wrapperId: 4,
+      at,
+      launched: at - 3600e3,
+      status: 'Failed',
+      user: 'arivera',
+    },
+  ];
+  await openList(api);
+  const row = await screen.findByText(s.label, {}, { timeout: 3000 });
+  await act(async () => fireEvent.click(row));
+  const runs = await screen.findByRole('generic', { name: 'Runs' }, { timeout: 3000 });
+  const labels = within(runs)
+    .getAllByRole('button', { name: /^Launched/ })
+    .map((b) => b.querySelector('.run-what')!.textContent);
+  expect(labels).toEqual([
+    expect.stringMatching(/^Launched Dec 11, 8:25.*by mlin$/),
+    expect.stringMatching(/^Launched Dec 11, 7:25.*by you$/),
+  ]);
 });

@@ -680,3 +680,68 @@ def test_settings_need_a_same_origin_json_put(monkeypatch):
     )
     assert client.post(url, json={"enabled": False}).status_code == 405
     assert put == ["/xapi/projects/P1/wrappers/4/disabled"]
+
+
+def test_runs_say_when_and_how_each_was_launched(monkeypatch):
+    run = {
+        "id": 3,
+        "command-id": 1,
+        "wrapper-id": 4,
+        "user-id": "jsmith",
+        "status": "Running",
+        "status-time": 1700000050000,
+        "docker-image": "busybox:latest",
+        "inputs": [
+            {
+                "type": "wrapper-external",
+                "name": "session",
+                "value": "/archive/experiments/E1",
+            }
+        ],
+        "history": [
+            {"status": "Running", "time-recorded": 1700000040000},
+            {
+                "status": "Created",
+                "time-recorded": 1700000030000,
+                "entity-type": "user",
+            },
+        ],
+    }
+    fake_get(monkeypatch, [run, {**run, "id": 4, "history": []}])
+    found = asyncio.run(process.runs(Settings(), "t", "P1"))
+    assert found[0] == {
+        "id": 3,
+        "session": "E1",
+        "scan": None,
+        "wrapperId": 4,
+        "commandId": 1,
+        "root": "session",
+        "image": "busybox:latest",
+        "status": "Running",
+        "at": 1700000050000,
+        "launched": 1700000030000,
+        "user": "jsmith",
+    }
+    assert found[1]["launched"] is None
+
+
+def test_a_commands_wrappers_name_its_runs(monkeypatch):
+    asked = fake_get(
+        monkeypatch,
+        {
+            "id": 1,
+            "name": "debug",
+            "xnat": [
+                {"id": 4, "name": "debug-session", "label": "Debug a session"},
+                {"id": 5, "name": "debug-scan"},
+            ],
+        },
+    )
+    found = asyncio.run(process.wrappers(Settings(), "t", 1))
+    assert asked == [("/xapi/commands/1", {})]
+    assert found == [
+        {"wrapperId": 4, "name": "debug-session", "label": "Debug a session"},
+        {"wrapperId": 5, "name": "debug-scan", "label": "debug-scan"},
+    ]
+    with pytest.raises(HTTPException):
+        asyncio.run(process.wrappers(Settings(), "t", True))

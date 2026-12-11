@@ -19,6 +19,9 @@ import {
   sameCommand,
   RUN,
   RunList,
+  byScan,
+  launchedBy,
+  useScanNames,
   cancelRuns,
   isLive,
   latest,
@@ -2440,6 +2443,8 @@ function ProcessPanel({
   const all = runs.runs?.get(session.id) || [];
   const [state, , phase] = runState(ctx.me.username, item, all);
   const onScans = w.command?.level === 'scan';
+  const scanNames = useScanNames(ctx, session, onScans);
+  const who = (u: string) => nameOf(w, u) || u;
   const failedScans = latest(all)
     .filter((r) => unfinished(r.status) && r.scan)
     .map((r) => r.scan!);
@@ -2518,11 +2523,24 @@ function ProcessPanel({
         <RunList
           key={failedRun ?? 'runs'}
           ctx={ctx}
-          session={session}
-          runs={all}
+          runs={byScan(all)}
+          what={(r) =>
+            r.scan ? (
+              <>
+                {`Scan ${r.scan}`}
+                {scanNames.get(r.scan) && <span className="muted"> {scanNames.get(r.scan)}</span>}
+                {r.user && r.user !== ctx.me.username && (
+                  <span className="muted"> · by {who(r.user)}</span>
+                )}
+              </>
+            ) : (
+              launchedBy(ctx, r, who)
+            )
+          }
+          place={(r) => (r.scan ? `the run on scan ${r.scan}` : 'the run on this session')}
+          project={() => xnatProject(session)}
           open={failedRun}
-          name={(u) => (u === ctx.me.username ? 'you' : nameOf(w, u) || u)}
-          canCancel={ctx.me.canLaunch}
+          canAct={ctx.me.canLaunch}
           onChanged={runs.reload}
         />
       )}

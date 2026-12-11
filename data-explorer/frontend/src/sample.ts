@@ -715,6 +715,8 @@ const SAMPLE_COMMANDS: Command[] = [
 ];
 // Commands whose context is a scan type, so XNAT lists them for scans and not for sessions.
 const SCAN_COMMANDS = new Set([5, 9]);
+// The XNAT command each wrapper belongs to.
+const COMMAND_OF: Record<number, number> = { 4: 1, 5: 1, 9: 2 };
 const textInput = (
   name: string,
   value: string,
@@ -1265,8 +1267,20 @@ export function sampleApi(): Api {
             at: r.killed ?? r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
             status: runStatus(r),
             user: db.me.username,
+            launched: r.at,
+            commandId: COMMAND_OF[r.wrapperId],
+            root: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.root,
+            image: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.image,
           })),
         150,
+      ),
+    commandWrappers: (commandId) =>
+      wait(
+        SAMPLE_COMMANDS.filter((c) => COMMAND_OF[c.wrapperId] === commandId).map((c) => ({
+          wrapperId: c.wrapperId,
+          name: c.name,
+          label: c.label,
+        })),
       ),
     runDetail: (id) => {
       const r = runs.find((x) => String(x.id) === String(id));

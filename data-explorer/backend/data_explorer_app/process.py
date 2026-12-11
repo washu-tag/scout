@@ -338,9 +338,10 @@ async def inputs(
 
 
 async def runs(settings: Settings, token: str, project: str) -> list[dict]:
-    """The project's containers XNAT shows this user, each with who launched it and the
-    session, and the scan for a scan's run, it ran on. XNAT shows a user the runs they launched,
-    and every run in a project they own."""
+    """The project's containers XNAT shows this user, each with the command, who launched it
+    and when, and the session, and the scan for a scan's run, it ran on. XNAT shows a user the
+    runs they launched, and every run in a project they own. A run's first history entry is its
+    creation, a few seconds after the launch that queued it."""
     project = _check(project, _ID, "project")
     found = await _json(settings, token, f"/xapi/projects/{project}/containers", {})
     out = []
@@ -349,7 +350,7 @@ async def runs(settings: Settings, token: str, project: str) -> list[dict]:
             continue
         on = next(
             (
-                m
+                (i.get("name"), m)
                 for i in c.get("inputs") or []
                 if isinstance(i, dict)
                 and i.get("type") == "wrapper-external"
@@ -357,19 +358,49 @@ async def runs(settings: Settings, token: str, project: str) -> list[dict]:
             ),
             None,
         )
-        if on:
-            out.append(
-                {
-                    "id": c.get("id"),
-                    "session": on.group(1),
-                    "scan": on.group(2),
-                    "wrapperId": c.get("wrapper-id"),
-                    "status": c.get("status") or "",
-                    "at": c.get("status-time"),
-                    "user": _text(c.get("user-id"), 200),
-                }
-            )
+        if not on:
+            continue
+        times = [
+            h["time-recorded"]
+            for h in c.get("history") or []
+            if isinstance(h, dict) and isinstance(h.get("time-recorded"), int)
+        ]
+        out.append(
+            {
+                "id": c.get("id"),
+                "session": on[1].group(1),
+                "scan": on[1].group(2),
+                "wrapperId": c.get("wrapper-id"),
+                "commandId": c.get("command-id"),
+                "root": _text(on[0], 100),
+                "image": _text(c.get("docker-image")),
+                "status": c.get("status") or "",
+                "at": c.get("status-time"),
+                "launched": min(times) if times else None,
+                "user": _text(c.get("user-id"), 200),
+            }
+        )
     return out
+
+
+async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:
+    """The names of a command's wrappers, to label its runs."""
+    if (
+        not isinstance(command_id, int)
+        or isinstance(command_id, bool)
+        or command_id <= 0
+    ):
+        raise HTTPException(400, "That is not a valid command.")
+    found = await _json(settings, token, f"/xapi/commands/{command_id}", {})
+    return [
+        {
+            "wrapperId": w.get("id"),
+            "name": _text(w.get("name"), 200),
+            "label": _text(w.get("label"), 200) or _text(w.get("name"), 200),
+        }
+        for w in (found.get("xnat") if isinstance(found, dict) else None) or []
+        if isinstance(w, dict) and isinstance(w.get("id"), int)
+    ]
 
 
 async def launch(
