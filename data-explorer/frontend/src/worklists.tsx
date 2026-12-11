@@ -14,7 +14,9 @@ import { isNonImage } from './scans';
 import { projectRoles, xnatProject } from './inactive';
 import { dropLegacyWorklists, legacyWorklists, type StoredWorklist } from './lists';
 import {
+  CommandPicker,
   LaunchDialog,
+  sameCommand,
   RUN,
   RunList,
   cancelRuns,
@@ -29,8 +31,6 @@ import type { RunPhase } from './process';
 import type {
   Activity as ActivityEntry,
   Api,
-  Command,
-  CommandLevel,
   Filter,
   ItemResult,
   ItemState,
@@ -131,6 +131,8 @@ const fullFilter = (f: Partial<Filter> | null | undefined): Filter => ({ ...EMPT
 // A run that fails before it starts leaves none behind.
 const STARTING_MS = 5 * 60 * 1000;
 const RERUN = ['Failed', 'Cancelled', 'Did not start'];
+const COMPLETE_AGAIN =
+  'Each of these already has a complete run. Running again adds another set of output in XNAT.';
 /** A processing item's state: from its runs XNAT shows the reader, else from its last launch from
  this worklist, since XNAT shows a member only their own runs. */
 function runState(me: string, it: Item, runs: Run[] | undefined): [string, Tone, RunPhase] {
@@ -243,30 +245,6 @@ function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
 type Runs = ReturnType<typeof useRuns>;
 
 /* ---------- the task for each session ---------- */
-type PickedCommand = Command & {
-  where: string;
-  level: CommandLevel;
-  on: number;
-  off: string[];
-};
-const asCommand = (c: PickedCommand | undefined): WorklistCommand | null =>
-  c
-    ? {
-        wrapperId: c.wrapperId,
-        name: c.name,
-        label: c.label,
-        description: c.description,
-        image: c.image,
-        root: c.root,
-        ...(c.level === 'scan' ? { level: c.level } : {}),
-      }
-    : null;
-const sameCommand = (a: WorklistCommand | null, b: WorklistCommand | null) =>
-  !!a && !!b && a.wrapperId === b.wrapperId && (a.level || 'session') === (b.level || 'session');
-// The scan type that goes with a session type, as xnat:mrScanData with xnat:mrSessionData. XNAT
-// lists a command made for scans only when asked about a scan type.
-const scanType = (xsiType: string) =>
-  /SessionData$/.test(xsiType) ? xsiType.replace(/SessionData$/, 'ScanData') : '';
 function TaskPicker({
   ctx,
   sessions,
@@ -282,51 +260,6 @@ function TaskPicker({
   command: WorklistCommand | null;
   setCommand: (command: WorklistCommand | null) => void;
 }) {
-  const pairs = [
-    ...new Map(
-      sessions.map((s) => [
-        `${xnatProject(s)}|${s.xsiType}`,
-        [xnatProject(s), s.xsiType] as [string, string],
-      ]),
-    ).values(),
-  ]
-    .filter(([, x]) => x)
-    .slice(0, 8);
-  const commands = useLoad<PickedCommand[] | null>(
-    () =>
-      kind !== 'process'
-        ? Promise.resolve(null)
-        : Promise.all(
-            pairs.flatMap(([p, x]) =>
-              (
-                [
-                  ['session', x],
-                  ['scan', scanType(x)],
-                ] as [CommandLevel, string][]
-              )
-                .filter(([, t]) => t)
-                .map(([level, t]) =>
-                  ctx.api.commands(p, t).then((l) => l.map((c) => ({ ...c, where: p, level }))),
-                ),
-            ),
-          ).then((lists) => {
-            const m = new Map<string, PickedCommand>();
-            for (const c of lists.flat()) {
-              if (!c.root) continue;
-              const key = `${c.level}:${c.wrapperId}`;
-              const cur = m.get(key) || { ...c, on: 0, off: [] };
-              if (c.enabled) cur.on++;
-              else if (!cur.off.includes(c.where)) cur.off.push(c.where);
-              m.set(key, cur);
-            }
-            return [...m.values()].sort((a, b) => b.on - a.on || a.label.localeCompare(b.label));
-          }),
-    [kind, pairs.map((x) => x.join('|')).join()],
-  );
-  useEffect(() => {
-    if (commands.data && !commands.data.some((c) => c.on && sameCommand(asCommand(c), command)))
-      setCommand(asCommand(commands.data.find((c) => c.on)));
-  }, [commands.data, command, setCommand]);
   return (
     <>
       <div>
@@ -353,59 +286,13 @@ function TaskPicker({
         </div>
       </div>
       {kind === 'process' && (
-        <div>
-          <span className="label">XNAT command</span>
-          {commands.loading && (
-            <span className="muted">Looking up the commands enabled for these projects…</span>
-          )}
-          {commands.error && <Failed error={commands.error} />}
-          {commands.data &&
-            (commands.data.length ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {commands.data.map((c) => {
-                  const on = sameCommand(asCommand(c), command);
-                  return (
-                    <label
-                      key={`${c.level}:${c.wrapperId}`}
-                      className={`radio-card${on ? ' on' : ''}`}
-                    >
-                      <input
-                        type="radio"
-                        name="wl-cmd"
-                        disabled={!c.on}
-                        checked={on}
-                        onChange={() => setCommand(asCommand(c))}
-                      />
-                      <span>
-                        <b>
-                          {c.label}{' '}
-                          <span
-                            className="mono muted"
-                            style={{ fontWeight: 400, fontSize: '12px' }}
-                          >
-                            {c.image}
-                          </span>
-                        </b>
-                        <span>
-                          {c.description.replace(/([^.!?])$/, '$1.')}
-                          {c.level === 'scan'
-                            ? ' Runs on the scans you choose in each session.'
-                            : ''}
-                          {c.off.length ? ` Not enabled in ${c.off.join(', ')}.` : ''}
-                        </span>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="note t-amber">
-                <Icon name="alert" />
-                No XNAT container command is enabled for these sessions. A project owner enables
-                commands in the legacy view.
-              </div>
-            ))}
-        </div>
+        <CommandPicker
+          ctx={ctx}
+          sessions={sessions}
+          command={command}
+          setCommand={setCommand}
+          name="wl-cmd"
+        />
       )}
     </>
   );
@@ -1322,7 +1209,12 @@ function Overview({
   const ended = new Set(
     failed.map((i) => (stateOf(i)[0] === 'Cancelled' ? 'cancelled' : 'failed')),
   );
-  const toLaunch = notRun.length ? notRun : failed;
+  const complete =
+    w.kind === 'process' && runMap
+      ? w.items.filter((i) => known.map.has(i.id) && stateOf(i)[0] === 'Complete')
+      : [];
+  const toLaunch = notRun.length ? notRun : failed.length ? failed : complete;
+  const again = !notRun.length && !failed.length;
   // A scan command reruns only the scans whose last run did not finish.
   const failedScans = (ids: string[]) =>
     Object.fromEntries(
@@ -1428,12 +1320,7 @@ function Overview({
     );
   };
   const launch = () =>
-    setLaunching(
-      toLaunch
-        .map((i) => known.map.get(i.id))
-        .filter((s): s is Session => !!s)
-        .slice(0, 200),
-    );
+    setLaunching(toLaunch.map((i) => known.map.get(i.id)).filter((s): s is Session => !!s));
   const launched = (r: Launched) => {
     setLaunching(null);
     wl.update({ launched: true, count: r.launched, sessions: r.sessions });
@@ -1628,8 +1515,10 @@ function Overview({
                   onClick={launch}
                 >
                   {notRun.length || !runs.runs
-                    ? `Launch on ${fmt.plural(Math.min(notRun.length, 200), 'session')}`
-                    : `Rerun ${fmt.num(Math.min(failed.length, 200))} ${ended.size > 1 ? 'failed or cancelled' : ended.has('cancelled') ? 'cancelled' : 'failed'}`}
+                    ? `Launch on ${fmt.plural(notRun.length, 'session')}`
+                    : again
+                      ? `Rerun ${fmt.num(complete.length)} complete`
+                      : `Rerun ${fmt.num(failed.length)} ${ended.size > 1 ? 'failed or cancelled' : ended.has('cancelled') ? 'cancelled' : 'failed'}`}
                 </button>
               )
             ) : (
@@ -1920,12 +1809,19 @@ function Overview({
           ctx={ctx}
           command={w.command}
           sessions={launching}
-          only={onScans && !notRun.length ? failedScans(launching.map((s) => s.id)) : undefined}
+          only={
+            onScans && !notRun.length && !again
+              ? failedScans(launching.map((s) => s.id))
+              : undefined
+          }
           what={
             notRun.length
               ? `On ${fmt.plural(launching.length, 'session')} not run yet.`
-              : `On ${fmt.plural(launching.length, 'session')} whose last run did not finish.`
+              : again
+                ? `On ${fmt.plural(launching.length, 'session')} whose last run is complete.`
+                : `On ${fmt.plural(launching.length, 'session')} whose last run did not finish.`
           }
+          warn={again ? COMPLETE_AGAIN : undefined}
           canEdit={owner}
           onSave={(patch) => wl.update(patch)}
           onLaunched={launched}
@@ -2579,15 +2475,17 @@ function ProcessPanel({
               Check now
             </button>
           )}
-          {w.command && ctx.me.canLaunch && (state === 'Not run' || RERUN.includes(state)) && (
-            <button className="btn sm primary" onClick={() => setLaunching(true)}>
-              {state === 'Not run'
-                ? 'Run on this session'
-                : onScans && failedScans.length
-                  ? 'Rerun unfinished scans'
-                  : 'Run again'}
-            </button>
-          )}
+          {w.command &&
+            ctx.me.canLaunch &&
+            (state === 'Not run' || state === 'Complete' || RERUN.includes(state)) && (
+              <button className="btn sm primary" onClick={() => setLaunching(true)}>
+                {state === 'Not run'
+                  ? 'Run on this session'
+                  : onScans && failedScans.length
+                    ? 'Rerun unfinished scans'
+                    : 'Run again'}
+              </button>
+            )}
         </span>
       </div>
       <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
@@ -2635,6 +2533,7 @@ function ProcessPanel({
           sessions={[session]}
           only={onScans && failedScans.length ? { [session.id]: failedScans } : undefined}
           what={`On ${session.label}${run ? ', again' : ''}.`}
+          warn={state === 'Complete' ? COMPLETE_AGAIN : undefined}
           canEdit={w.role === 'owner'}
           onSave={(patch) => wl.update(patch)}
           onLaunched={launched}

@@ -6,7 +6,9 @@ import { OutLink, xnatHref } from './explorer';
 import { fmt } from './format';
 import { xnatProject } from './inactive';
 import type {
+  Command,
   CommandInput,
+  CommandLevel,
   InputValues,
   Launched,
   LogFile,
@@ -223,6 +225,7 @@ export function LaunchDialog({
   sessions,
   only,
   what,
+  warn,
   canEdit,
   onSave,
   onLaunched,
@@ -231,6 +234,8 @@ export function LaunchDialog({
   ctx: Ctx;
   command: WorklistCommand;
   sessions: Session[];
+  /** A caution to read before launching. */
+  warn?: string;
   /** For a scan command: exactly these scans of a session, whatever the choice of scans. */
   only?: Record<string, string[]>;
   /** What this launch is, as a sentence. */
@@ -405,6 +410,12 @@ export function LaunchDialog({
         {several &&
           ` Defaults shown are ${pname}'s. Inputs left as they are use each project's own.`}
       </p>
+      {warn && (
+        <div className="note t-amber">
+          <Icon name="alert" />
+          {warn}
+        </div>
+      )}
       {onScans && (
         <div>
           <label className="label" htmlFor="run-scans">
@@ -808,5 +819,201 @@ export function RunDetails({ ctx, run }: { ctx: Ctx; run: Run }) {
         </>
       )}
     </div>
+  );
+}
+
+/* ---------- choosing a command ---------- */
+export type PickedCommand = Command & {
+  where: string;
+  level: CommandLevel;
+  on: number;
+  off: string[];
+};
+export const asCommand = (c: PickedCommand | undefined): WorklistCommand | null =>
+  c
+    ? {
+        wrapperId: c.wrapperId,
+        name: c.name,
+        label: c.label,
+        description: c.description,
+        image: c.image,
+        root: c.root,
+        ...(c.level === 'scan' ? { level: c.level } : {}),
+      }
+    : null;
+export const sameCommand = (a: WorklistCommand | null, b: WorklistCommand | null) =>
+  !!a && !!b && a.wrapperId === b.wrapperId && (a.level || 'session') === (b.level || 'session');
+// The scan type that goes with a session type, as xnat:mrScanData with xnat:mrSessionData. XNAT
+// lists a command made for scans only when asked about a scan type.
+const scanType = (xsiType: string) =>
+  /SessionData$/.test(xsiType) ? xsiType.replace(/SessionData$/, 'ScanData') : '';
+
+/** The commands XNAT lets the user run on these sessions or their scans, for each project and
+ session type among the first of them, the most widely enabled first. */
+export function CommandPicker({
+  ctx,
+  sessions,
+  command,
+  setCommand,
+  name = 'cmd',
+}: {
+  ctx: Ctx;
+  sessions: Session[];
+  command: WorklistCommand | null;
+  setCommand: (command: WorklistCommand | null) => void;
+  name?: string;
+}) {
+  const pairs = [
+    ...new Map(
+      sessions.map((s) => [
+        `${xnatProject(s)}|${s.xsiType}`,
+        [xnatProject(s), s.xsiType] as [string, string],
+      ]),
+    ).values(),
+  ]
+    .filter(([, x]) => x)
+    .slice(0, 8);
+  const commands = useLoad<PickedCommand[]>(
+    () =>
+      Promise.all(
+        pairs.flatMap(([p, x]) =>
+          (
+            [
+              ['session', x],
+              ['scan', scanType(x)],
+            ] as [CommandLevel, string][]
+          )
+            .filter(([, t]) => t)
+            .map(([level, t]) =>
+              ctx.api.commands(p, t).then((l) => l.map((c) => ({ ...c, where: p, level }))),
+            ),
+        ),
+      ).then((lists) => {
+        const m = new Map<string, PickedCommand>();
+        for (const c of lists.flat()) {
+          if (!c.root) continue;
+          const key = `${c.level}:${c.wrapperId}`;
+          const cur = m.get(key) || { ...c, on: 0, off: [] };
+          if (c.enabled) cur.on++;
+          else if (!cur.off.includes(c.where)) cur.off.push(c.where);
+          m.set(key, cur);
+        }
+        return [...m.values()].sort((a, b) => b.on - a.on || a.label.localeCompare(b.label));
+      }),
+    [pairs.map((x) => x.join('|')).join()],
+  );
+  useEffect(() => {
+    if (commands.data && !commands.data.some((c) => c.on && sameCommand(asCommand(c), command)))
+      setCommand(asCommand(commands.data.find((c) => c.on)));
+  }, [commands.data, command, setCommand]);
+  return (
+    <div>
+      <span className="label">XNAT command</span>
+      {commands.loading && (
+        <span className="muted">Looking up the commands enabled for these projects…</span>
+      )}
+      {commands.error && <Failed error={commands.error} />}
+      {commands.data &&
+        (commands.data.length ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            {commands.data.map((c) => {
+              const on = sameCommand(asCommand(c), command);
+              return (
+                <label key={`${c.level}:${c.wrapperId}`} className={`radio-card${on ? ' on' : ''}`}>
+                  <input
+                    type="radio"
+                    name={name}
+                    disabled={!c.on}
+                    checked={on}
+                    onChange={() => setCommand(asCommand(c))}
+                  />
+                  <span>
+                    <b>
+                      {c.label}{' '}
+                      <span className="mono muted" style={{ fontWeight: 400, fontSize: '12px' }}>
+                        {c.image}
+                      </span>
+                    </b>
+                    <span>
+                      {c.description.replace(/([^.!?])$/, '$1.')}
+                      {c.level === 'scan' ? ' Runs on the scans you choose in each session.' : ''}
+                      {c.off.length ? ` Not enabled in ${c.off.join(', ')}.` : ''}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="note t-amber">
+            <Icon name="alert" />
+            No XNAT container command is enabled for these sessions. A project owner enables
+            commands in the legacy view.
+          </div>
+        ))}
+    </div>
+  );
+}
+
+/** Runs a command on one session outside any worklist: choose the command, then its inputs. */
+export function RunOnSession({
+  ctx,
+  session,
+  onClose,
+}: {
+  ctx: Ctx;
+  session: Session;
+  onClose: () => void;
+}) {
+  const [command, setCommand] = useState<WorklistCommand | null>(null);
+  const [next, setNext] = useState(false);
+  if (next && command)
+    return (
+      <LaunchDialog
+        ctx={ctx}
+        command={command}
+        sessions={[session]}
+        what={`On ${session.label}.`}
+        canEdit
+        onLaunched={(r) => {
+          onClose();
+          ctx.toast(
+            r.launched
+              ? `Launched ${fmt.plural(r.launched, 'run')}. The output appears under Files when it finishes.`
+              : `XNAT did not start it: ${r.messages[0] || 'see XNAT'}`,
+          );
+        }}
+        onClose={() => setNext(false)}
+      />
+    );
+  return (
+    <Modal
+      title={`Run a command on ${session.label}`}
+      wide
+      onClose={onClose}
+      foot={
+        <>
+          <span className="muted" style={{ fontSize: '13px' }}>
+            Next, set the command's inputs.
+          </span>
+          <span className="actions">
+            <button className="btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button className="btn primary" disabled={!command} onClick={() => setNext(true)}>
+              Next
+            </button>
+          </span>
+        </>
+      }
+    >
+      <CommandPicker
+        ctx={ctx}
+        sessions={[session]}
+        command={command}
+        setCommand={setCommand}
+        name="run-cmd"
+      />
+    </Modal>
   );
 }

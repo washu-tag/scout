@@ -413,3 +413,86 @@ describe('shared processing worklists', () => {
     expect(screen.queryByRole('button', { name: /^Launch on/ })).not.toBeInTheDocument();
   });
 });
+
+describe('more ways to launch', () => {
+  it('runs a command on one session from its own page', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    const launch = vi.spyOn(api, 'launch');
+    render(<App api={api} me={await api.me()} />);
+    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(project));
+    const sessions = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
+    const subject = await within(sessions).findByText(s.subjectLabel, {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(subject));
+    const row = await screen.findByText(s.label, {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(row));
+    const run = await screen.findByRole('button', { name: 'Run a command' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(run));
+    const picker = await screen.findByRole('dialog', { name: `Run a command on ${s.label}` });
+    const debug = await within(picker).findByRole('radio', { name: /^debug-session/ });
+    await act(async () => fireEvent.click(debug));
+    await act(async () => fireEvent.click(within(picker).getByRole('button', { name: 'Next' })));
+    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
+    await within(dialog).findByLabelText(/^command/, {}, { timeout: 3000 });
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 1 session' })),
+    );
+    await waitFor(() => expect(launch).toHaveBeenCalledWith(4, 'session', [{ session: s.id }], {}));
+    expect(await screen.findByText(/^Launched 1 run\./)).toBeInTheDocument();
+  });
+
+  it('reruns complete sessions only after saying it adds more output', async () => {
+    const api = sampleApi();
+    const sessions = await someSessions(api, 2);
+    await processList(api, sessions);
+    api.runs = async () =>
+      sessions.map((s, n) => ({
+        id: n + 1,
+        session: s.id,
+        wrapperId: 4,
+        at: 1,
+        status: 'Complete',
+      }));
+    await openList(api);
+    const button = await screen.findByRole(
+      'button',
+      { name: 'Rerun 2 complete' },
+      { timeout: 3000 },
+    );
+    await act(async () => fireEvent.click(button));
+    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
+    expect(within(dialog).getByText(/already has a complete run/)).toBeInTheDocument();
+  });
+
+  it('sends more than 200 runs to XNAT 200 at a time', async () => {
+    const api = sampleApi();
+    const ids: string[] = [];
+    for (const p of ['PULM_NODULE', 'LIRADS', 'LIVER_METS'])
+      ids.push(...(await api.projectSessions(p, { size: 250 })).rows.map((s) => s.id));
+    const { id } = await api.createList({
+      name: 'Debug runs',
+      kind: 'process',
+      command: DEBUG,
+      items: ids.slice(0, 250).map((session) => ({ session })),
+    });
+    const launch = vi.spyOn(api, 'launch');
+    await openList(api);
+    const button = await screen.findByRole(
+      'button',
+      { name: 'Launch on 250 sessions' },
+      { timeout: 5000 },
+    );
+    await act(async () => fireEvent.click(button));
+    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
+    await within(dialog).findByLabelText(/^command/, {}, { timeout: 3000 });
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 250 sessions' })),
+    );
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    expect(launch.mock.calls.map((c) => c[2].length)).toEqual([200, 50]);
+    await waitFor(async () =>
+      expect((await api.list(id)).items.filter((i) => i.launchedBy).length).toBe(250),
+    );
+  }, 30000);
+});

@@ -61,7 +61,10 @@ and namespace use the `data-explorer` id too.
   command made for scans only for a scan type. A scan command runs once per scan, on every scan
   of each session or on those whose type or series description holds one of the words the owner
   keeps on the worklist; rerunning one runs only the scans whose last run failed. Scans whose IDs
-  hold spaces or commas are left out. More than 200 runs go to XNAT 200 at a time. Before a
+  hold spaces or commas are left out. A worklist launches on every session not run yet, then
+  reruns the ones that failed, were cancelled or did not start, then, with a caution that it adds
+  output, the complete ones; more than 200 runs go to XNAT 200 at a time, one batch after the
+  other. A session's page also runs a command on that session alone, outside any worklist. Before a
   launch the page reads the command's inputs from
   Container Service's bulk launcher for one of the sessions and shows the ones a user may set,
   with that project's defaults. Values that differ from the defaults go with every run, and

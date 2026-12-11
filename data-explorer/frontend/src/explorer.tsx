@@ -14,6 +14,7 @@ import type { Ctx } from './ctx';
 import { fmt, parseDate, reflow, sortedBy, stripLabel } from './format';
 import { isInactive, projectRoles, shownProject, xnatProject, xnatSubject } from './inactive';
 import { remember } from './lists';
+import { RunOnSession } from './process';
 import type { Go, ProjectTab } from './route';
 import { defaultWindow, drawSlice, drawTile, montageTiles, windowsFor } from './slices';
 import type {
@@ -1565,6 +1566,7 @@ export function SessionDetail({
   const [ws, setWs] = useState(false);
   const [header, setHeader] = useState<Scan | null>(null);
   const [adding, setAdding] = useState(false);
+  const [running, setRunning] = useState(false);
   const inProject = ctx.route.view === 'project';
   const groups = files.data || [];
   const total = groups.reduce((a, g) => a + g.size, 0);
@@ -1639,6 +1641,12 @@ export function SessionDetail({
             <button className="btn" onClick={() => ctx.openDownload([session.id])}>
               <Icon name="download" />
               Download
+            </button>
+          )}
+          {ctx.me.canLaunch && ctx.route.view !== 'worklist' && (
+            <button className="btn" onClick={() => setRunning(true)}>
+              <Icon name="orchestrator" />
+              Run a command
             </button>
           )}
           <span className="split-btn">
@@ -1857,6 +1865,7 @@ export function SessionDetail({
         </div>
       )}
       {adding && <AddToWorklist ctx={ctx} ids={[session.id]} onClose={() => setAdding(false)} />}
+      {running && <RunOnSession ctx={ctx} session={session} onClose={() => setRunning(false)} />}
       {ws && <WorkstationModal ctx={ctx} session={session} onClose={() => setWs(false)} />}
       {header && (
         <DicomHeaderModal
