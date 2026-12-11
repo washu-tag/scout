@@ -29,6 +29,14 @@ supersetRelease:
   configSecret: superset-config # mounted at /app/pythonpath
   valkeyAuthSecret: superset-valkey-auth # REDIS_PASSWORD, VALKEY_CACHE_PASSWORD
 
+# The import Job's ServiceAccount and extra volumes. Set them to match the Superset
+# pods when those need more than the defaults to reach the metadata DB, e.g. RDS IAM
+# auth (deploy/required-secrets.md): the IRSA ServiceAccount and the RDS CA.
+# Empty = the namespace's default ServiceAccount, no extra volumes.
+serviceAccountName: ''
+extraVolumes: []
+extraVolumeMounts: []
+
 # Admin username dashboards are imported as. Must exist in Superset already
 # (created by the apache/superset chart's init Job).
 importUser: admin
