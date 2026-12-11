@@ -303,3 +303,55 @@ describe('cancelling', () => {
     ask.mockRestore();
   });
 });
+
+describe('run details', () => {
+  it('list every run on a session and show what each ran with', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    await processList(api, [s]);
+    await api.launch(4, 'session', [{ session: s.id }], { command: 'ls /input' });
+    await api.launch(4, 'session', [{ session: s.id }]);
+    await openList(api);
+    expect(await screen.findByText('2 runs', {}, { timeout: 3000 })).toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByText(s.label)));
+    const runs = await screen.findByRole('generic', { name: 'Runs' }, { timeout: 3000 });
+    const rows = within(runs).getAllByRole('button', { name: /^Session/ });
+    expect(rows).toHaveLength(2);
+    await act(async () => fireEvent.click(rows[1]));
+    expect(await within(runs).findByText('busybox:latest')).toBeInTheDocument();
+    expect(within(runs).getByText('ls /input')).toBeInTheDocument();
+    expect(within(runs).getByText(`/archive/experiments/${s.id}`)).toBeInTheDocument();
+    expect(within(runs).getByText('Created')).toBeInTheDocument();
+  });
+
+  it("say so when XNAT keeps another person's run to themselves", async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    await processList(api, [s]);
+    api.runs = async () => [
+      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), status: 'Complete' },
+    ];
+    api.runDetail = async () => ({
+      id: 7,
+      status: 'Complete',
+      at: Date.now(),
+      user: 'mlin',
+      image: 'busybox:latest',
+      exitCode: null,
+      redacted: true,
+      inputs: [],
+      outputs: [],
+      history: [],
+    });
+    api.runLog = async () => ({ text: '', since: null, done: true, whole: true, tooLarge: false });
+    await openList(api);
+    const item = await screen.findByText(s.label, {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(item));
+    const row = await screen.findByRole('button', { name: /^Session/ }, { timeout: 3000 });
+    await act(async () => fireEvent.click(row));
+    expect(
+      await screen.findByText(/XNAT shows what a run ran with and made only/),
+    ).toBeInTheDocument();
+    expect(screen.getByText('mlin')).toBeInTheDocument();
+  });
+});

@@ -71,7 +71,13 @@ and namespace use the `data-explorer` id too.
   run in a worklist, after a confirmation (`/xapi/projects/{p}/containers/{id}/kill`, also off
   unless `processing.launch=true`); Container Service allows it to the launcher, the project's
   owners and site data admins and answers anyone else 401. A cancelled run shows as Cancelled
-  and is rerun with the failed ones.
+  and is rerun with the failed ones. A session lists every run on it, not only the latest, and
+  an opened run shows who launched it, its image, exit code, inputs, outputs and status history
+  from `/xapi/containers/{id}`. The backend picks those fields one by one: the environment
+  (`XNAT_USER` with the alias token, `XNAT_PASS`, which Container Service shows as `******`),
+  mounts, command line, labels and secrets are never passed on, nor an input marked sensitive
+  (shown as `*****`) or the raw values sent at launch. To anyone but the launcher and the project's
+  owners Container Service redacts all of it but the status, and the page says so.
 - Downloads: up to about 2 GB, one zip that XNAT builds from a download catalog
   (`/xapi/archive/downloadwithsize`, then `/xapi/archive/download/{id}/zip`). Larger ones open a
   download tab (`/downloads/<id>`, outside the launchpad's frame, since browsers refuse a folder

@@ -1236,6 +1236,67 @@ export function sampleApi(): Api {
           })),
         150,
       ),
+    runDetail: (id) => {
+      const r = runs.find((x) => String(x.id) === String(id));
+      if (!r) return Promise.reject(new ApiError(404, 'Not found in XNAT.'));
+      const status = runStatus(r);
+      const cmd = SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!;
+      const key = r.session + (r.scan || '');
+      const target = `/archive/experiments/${r.session}${r.scan ? `/scans/${r.scan}` : ''}`;
+      const step = (s: string, at: number, message = '', by: string | null = null) => ({
+        status: s,
+        at,
+        message,
+        by,
+      });
+      const history = [step('Created', r.at)];
+      if (Date.now() - r.at >= 4000 && (!r.killed || r.killed - r.at >= 4000))
+        history.push(step('Running', r.at + 4000));
+      if (r.killed)
+        history.push(step('kill', r.killed, '', db.me.username), step('Killed', r.killed + 800));
+      else if (status === 'Complete' || status === 'Failed')
+        history.push(
+          step(
+            status,
+            r.at + (12 + (key.charCodeAt(key.length - 2) % 10)) * 1000,
+            status === 'Failed' ? 'Container exited with code 1' : '',
+          ),
+        );
+      const defaults = Object.fromEntries(
+        (SAMPLE_INPUTS[r.wrapperId] || []).map((i) => [i.name, i.default]),
+      );
+      const output = r.wrapperId === 9 ? 'NIFTI' : cmd.name;
+      return wait(
+        {
+          id: r.id,
+          status,
+          at: history[history.length - 1].at,
+          user: db.me.username,
+          image: cmd.image,
+          exitCode:
+            ({ Complete: '0', Failed: '1', Killed: '137' } as Record<string, string>)[status] ??
+            null,
+          redacted: false,
+          inputs: [
+            { name: cmd.root, value: target },
+            ...Object.entries({ ...defaults, ...r.inputs }).map(([name, value]) => ({
+              name,
+              value,
+            })),
+          ],
+          outputs: [
+            {
+              name: 'output',
+              label: output,
+              type: 'Resource',
+              created: status === 'Complete' ? `${target}/resources/${output}` : null,
+            },
+          ],
+          history,
+        },
+        150,
+      );
+    },
     runLog: (id, file, since) => {
       const r = runs.find((x) => String(x.id) === String(id));
       if (!r) return Promise.reject(new ApiError(404, 'Not found in XNAT.'));

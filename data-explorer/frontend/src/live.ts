@@ -23,6 +23,7 @@ import type {
   Quick,
   Resource,
   Run,
+  RunDetail,
   RunLog,
   Scan,
   Session,
@@ -496,6 +497,7 @@ export function liveApi(): Api {
       }),
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
+    runDetail: (id) => getJson<RunDetail>(`/api/process/runs/${enc(String(id))}`),
     runLog: (id, file, since) =>
       getJson<RunLog>(
         `/api/process/runs/${enc(String(id))}/log/${file}${since ? `?${qs({ since })}` : ''}`,

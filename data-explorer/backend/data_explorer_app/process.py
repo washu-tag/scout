@@ -23,6 +23,10 @@ _CONTAINER = re.compile(r"^[0-9]{1,18}$")
 # Where a live log's last poll got to, as Container Service gives it: an ISO 8601 time.
 _SINCE = re.compile(r"^[0-9][0-9T:.+\-Z]{0,39}$")
 LOG_FILES = ("stdout", "stderr")
+# The inputs a run's record shows: what it ran on and with, not the raw values sent to launch it.
+RUN_INPUTS = ("wrapper-external", "wrapper-derived", "command")
+# How Container Service shows a secret input's value.
+MASKED = "*****"
 MAX_LAUNCH = 200
 MAX_INPUTS = 50
 MAX_VALUE = 10000
@@ -89,6 +93,70 @@ async def _json(
 
 def _container(container_id) -> str:
     return _check(str(container_id), _CONTAINER, "run")
+
+
+async def detail(settings: Settings, token: str, container_id) -> dict:
+    """What a run ran with and made: its image, inputs, outputs, status history and exit code,
+    picked from Container Service's record field by field. The environment, mounts, command
+    line, labels and secrets are never read out, nor an input Container Service marks secret or
+    the raw values the launcher sent. To anyone but the launcher, project owners and site data
+    admins Container Service gives the status alone and redacts the command line."""
+    container = _container(container_id)
+    found = await _json(settings, token, f"/xapi/containers/{container}", {})
+    if not isinstance(found, dict):
+        raise HTTPException(502, "XNAT did not describe the run.")
+    inputs, named = [], set()
+    for i in found.get("inputs") or []:
+        if (
+            not isinstance(i, dict)
+            or i.get("type") not in RUN_INPUTS
+            or i.get("sensitive")
+            or not isinstance(i.get("name"), str)
+            or not isinstance(i.get("value"), str)
+            or i["value"] == MASKED
+            or i["name"] in named
+        ):
+            continue
+        named.add(i["name"])
+        inputs.append({"name": _text(i["name"], 100), "value": _text(i["value"], 2000)})
+    history = sorted(
+        (h for h in found.get("history") or [] if isinstance(h, dict)),
+        key=lambda h: h.get("time-recorded") or 0,
+    )
+    codes = [h.get("exitCode") for h in history if h.get("exitCode")]
+    return {
+        "id": found.get("id"),
+        "status": _text(found.get("status"), 100),
+        "at": found.get("status-time"),
+        "user": _text(found.get("user-id"), 200),
+        "image": _text(found.get("docker-image")),
+        "exitCode": _text(codes[-1], 20) if codes else None,
+        "redacted": found.get("command-line") == "[REDACTED]",
+        "inputs": inputs,
+        "outputs": [
+            {
+                "name": _text(o.get("name"), 200),
+                "label": _text(o.get("label"), 200),
+                "type": _text(o.get("type"), 100),
+                "created": _text(o.get("created"), 1000) or None,
+            }
+            for o in found.get("outputs") or []
+            if isinstance(o, dict)
+        ],
+        "history": [
+            {
+                "status": _text(h.get("status"), 100),
+                "at": h.get("time-recorded"),
+                "message": _text(h.get("message")),
+                "by": (
+                    _text(h.get("entity-id"), 200)
+                    if h.get("entity-type") == "user"
+                    else None
+                ),
+            }
+            for h in history[-50:]
+        ],
+    }
 
 
 async def kill(settings: Settings, token: str, project: str, container_id) -> None:

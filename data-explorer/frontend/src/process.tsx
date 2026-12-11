@@ -597,6 +597,17 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
   );
 }
 
+const clock = (at: number | string | null, seconds = true) =>
+  at == null
+    ? ''
+    : new Date(when(at)).toLocaleString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        ...(seconds ? { second: '2-digit' } : {}),
+      });
+
 export const isLive = (r: Run) => RUN(r.status)[2] === 'live';
 
 /** Cancels runs one after another: how many XNAT stopped, how many it refused, and why. */
@@ -682,7 +693,7 @@ export function RunList({
                   {label}
                 </Pill>
                 <span className="muted num" style={{ marginLeft: 'auto' }}>
-                  {fmt.rel(when(r.at))}
+                  {clock(r.at, false)}
                 </span>
               </button>
               {canCancel && isLive(r) && (
@@ -698,12 +709,96 @@ export function RunList({
             </div>
             {on && (
               <div className="run-more">
+                <RunDetails ctx={ctx} run={r} />
                 <LogView ctx={ctx} run={r} />
               </div>
             )}
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** What a run ran with and made, and how it went, as XNAT shows it to the reader. */
+export function RunDetails({ ctx, run }: { ctx: Ctx; run: Run }) {
+  const got = useLoad(() => ctx.api.runDetail(run.id), [run.id, run.status], { keep: true });
+  const d = got.data;
+  if (got.error) return <Failed error={got.error} />;
+  if (!d) return <Loading what="the run" />;
+  return (
+    <div className="run-detail">
+      <dl className="run-facts">
+        <div>
+          <dt>Launched by</dt>
+          <dd>{d.user === ctx.me.username ? 'You' : d.user}</dd>
+        </div>
+        <div>
+          <dt>Image</dt>
+          <dd className="mono">{d.image}</dd>
+        </div>
+        {d.exitCode != null && (
+          <div>
+            <dt>Exit code</dt>
+            <dd className="num">{d.exitCode}</dd>
+          </div>
+        )}
+        <div>
+          <dt>Run</dt>
+          <dd className="mono">{String(d.id)}</dd>
+        </div>
+      </dl>
+      {d.redacted ? (
+        <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
+          XNAT shows what a run ran with and made only to the person who launched it and the
+          project's owners.
+        </p>
+      ) : (
+        <>
+          {d.inputs.length > 0 && (
+            <div>
+              <span className="label">Inputs</span>
+              <dl className="run-facts run-inputs">
+                {d.inputs.map((i) => (
+                  <div key={i.name}>
+                    <dt>{i.name}</dt>
+                    <dd className="mono">{i.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
+          {d.outputs.length > 0 && (
+            <div>
+              <span className="label">Outputs</span>
+              <ul className="run-lines">
+                {d.outputs.map((o) => (
+                  <li key={o.name}>
+                    <b>{o.label || o.name}</b>
+                    <span className="muted">
+                      {` ${o.type}${o.created ? ', made in XNAT' : ', not made'}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {d.history.length > 0 && (
+            <div>
+              <span className="label">History</span>
+              <ol className="run-lines">
+                {d.history.map((h, n) => (
+                  <li key={n}>
+                    <span className="muted num">{clock(h.at)}</span> <b>{h.status}</b>
+                    {h.by && ` by ${h.by === ctx.me.username ? 'you' : h.by}`}
+                    {h.message && <span className="muted">{` ${h.message}`}</span>}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

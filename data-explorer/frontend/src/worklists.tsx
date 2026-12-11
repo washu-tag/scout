@@ -1784,7 +1784,11 @@ function Overview({
               const s = known.map.get(it.id);
               const gone = goneIds.has(it.id);
               const run = summary(runMap?.get(it.id));
-              const scans = onScans ? latest(runMap?.get(it.id)).length : 0;
+              const tried = onScans
+                ? fmt.plural(latest(runMap?.get(it.id)).length, 'scan')
+                : (runMap?.get(it.id)?.length || 0) > 1
+                  ? fmt.plural(runMap!.get(it.id)!.length, 'run')
+                  : '';
               const [l, t] = status(w, it, run);
               const flagged = it.qc
                 ? Object.values(it.qc.scans || {}).filter((v) => v !== 'usable').length
@@ -1809,9 +1813,9 @@ function Overview({
                     <Pill tone={t} dot>
                       {l}
                     </Pill>
-                    {scans > 0 && (
+                    {tried && run && (
                       <div className="muted" style={{ fontSize: '12.5px', marginTop: '4px' }}>
-                        {fmt.plural(scans, 'scan')}
+                        {tried}
                       </div>
                     )}
                   </td>

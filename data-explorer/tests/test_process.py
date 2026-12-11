@@ -463,3 +463,100 @@ def test_a_cancel_needs_a_same_origin_json_post(monkeypatch):
     )
     assert client.get(url).status_code == 404
     assert posted == ["/xapi/projects/P1/containers/12/kill"]
+
+
+# A run as Container Service gives it to its launcher, already with XNAT_PASS scrubbed.
+CONTAINER = {
+    "id": 12,
+    "command-id": 1,
+    "wrapper-id": 4,
+    "status": "Failed",
+    "status-time": 1700000009000,
+    "user-id": "jsmith",
+    "project": "P1",
+    "docker-image": "busybox:latest",
+    "command-line": "echo hello logging; ls /input > /output/out.txt",
+    "env": {
+        "XNAT_USER": "alias-token",
+        "XNAT_PASS": "******",
+        "XNAT_HOST": "https://x",
+    },
+    "mounts": [{"name": "in", "xnat-host-path": "/data/xnat/archive/P1/arc001/E1"}],
+    "container-labels": {"a": "b"},
+    "secrets": [{"name": "s3"}],
+    "inputs": [
+        {"type": "raw", "name": "command", "value": "ls /input", "sensitive": False},
+        {
+            "type": "wrapper-external",
+            "name": "session",
+            "value": "/archive/experiments/E1",
+        },
+        {"type": "command", "name": "command", "value": "ls /input"},
+        {"type": "command", "name": "token", "value": "*****", "sensitive": True},
+    ],
+    "outputs": [
+        {
+            "name": "output",
+            "type": "Resource",
+            "label": "DEBUG_OUTPUT",
+            "created": None,
+            "handled-by": "session",
+        }
+    ],
+    "history": [
+        {"status": "Failed", "time-recorded": 1700000009000, "exitCode": "1"},
+        {"status": "Created", "time-recorded": 1700000000000, "entity-type": "system"},
+        {"status": "die", "time-recorded": 1700000008000, "exitCode": ""},
+        {
+            "status": "kill",
+            "time-recorded": 1700000007000,
+            "entity-type": "user",
+            "entity-id": "jsmith",
+        },
+    ],
+}
+
+
+def test_a_runs_detail_never_carries_its_environment_or_secrets(monkeypatch):
+    asked = fake_get(monkeypatch, CONTAINER)
+    found = asyncio.run(process.detail(Settings(), "t", "12"))
+    assert asked == [("/xapi/containers/12", {})]
+    assert found["image"] == "busybox:latest" and found["user"] == "jsmith"
+    assert found["exitCode"] == "1" and found["redacted"] is False
+    assert found["inputs"] == [
+        {"name": "session", "value": "/archive/experiments/E1"},
+        {"name": "command", "value": "ls /input"},
+    ]
+    assert found["outputs"][0] == {
+        "name": "output",
+        "label": "DEBUG_OUTPUT",
+        "type": "Resource",
+        "created": None,
+    }
+    assert [h["status"] for h in found["history"]] == [
+        "Created",
+        "kill",
+        "die",
+        "Failed",
+    ]
+    assert found["history"][1]["by"] == "jsmith"
+    text = json.dumps(found)
+    for secret in ("alias-token", "XNAT_PASS", "arc001", "echo hello", "*****", "s3"):
+        assert secret not in text
+
+
+def test_another_users_run_shows_only_what_xnat_leaves_in(monkeypatch):
+    scrubbed = {
+        **{k: CONTAINER[k] for k in ("id", "status", "status-time", "user-id")},
+        "command-line": "[REDACTED]",
+        "env": {},
+        "inputs": [],
+        "outputs": [],
+        "history": [],
+    }
+    fake_get(monkeypatch, scrubbed)
+    found = asyncio.run(process.detail(Settings(), "t", 12))
+    assert found["redacted"] is True and found["inputs"] == []
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(process.detail(Settings(), "t", "12/../env"))
+    assert exc.value.status_code == 400

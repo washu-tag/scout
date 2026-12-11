@@ -2855,10 +2855,43 @@ tr.sel td {
   gap: 12px;
   padding: 4px 12px 12px 38px;
 }
-.run-log {
+.run-log,
+.run-detail {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.run-detail .label {
+  margin-bottom: 4px;
+}
+.run-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin: 0;
+  font-size: 13px;
+}
+.run-facts dt {
+  color: var(--muted);
+}
+.run-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.run-inputs {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+}
+.run-inputs > div {
+  display: contents;
+}
+.run-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.6;
 }
 .run-what {
   min-width: 0;

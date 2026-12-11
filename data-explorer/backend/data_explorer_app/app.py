@@ -873,6 +873,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         }
 
+    @app.get(RUNS_PATH + "/{container}")
+    async def process_run(container: str, user: CurrentUser):
+        return await process.detail(app.state.settings, user.token, container)
+
     @app.get(RUNS_PATH + "/{container}/log/{file}")
     async def process_log(
         container: str,

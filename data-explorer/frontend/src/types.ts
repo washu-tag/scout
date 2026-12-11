@@ -312,6 +312,21 @@ export interface RunLog {
 }
 export type LogFile = 'stdout' | 'stderr';
 
+/** What a run ran with and made, as XNAT shows it to the reader: to anyone but its launcher and
+    the project's owners, XNAT gives the status alone (``redacted``). */
+export interface RunDetail {
+  id: Run['id'];
+  status: string;
+  at: number | string | null;
+  user: string;
+  image: string;
+  exitCode: string | null;
+  redacted: boolean;
+  inputs: { name: string; value: string }[];
+  outputs: { name: string; label: string; type: string; created: string | null }[];
+  history: { status: string; at: number | string | null; message: string; by: string | null }[];
+}
+
 export interface Launched {
   launched: number;
   failed: number;
@@ -587,6 +602,7 @@ export interface Api extends ListStore {
     scan?: string,
   ): Promise<CommandInput[]>;
   runs(project: string): Promise<Run[]>;
+  runDetail(id: Run['id']): Promise<RunDetail>;
   runLog(id: Run['id'], file: LogFile, since?: string | null): Promise<RunLog>;
   /** Stops a run; XNAT lets its launcher, the project's owners and site data admins. */
   kill(project: string, id: Run['id']): Promise<unknown>;
