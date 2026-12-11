@@ -827,6 +827,25 @@ describe('the runs page', () => {
     await waitFor(() => expect(launch).toHaveBeenCalledWith(4, 'session', [{ session: b.id }], {}));
   });
 
+  it("names a launch's rerun for what ended its runs", async () => {
+    const api = sampleApi();
+    const [a, b] = await someSessions(api, 2);
+    const at = Date.now() - 60_000;
+    const run = { wrapperId: 4, at, launched: at, user: 'alex', commandId: 1 };
+    api.runs = async (p) =>
+      p === a.project
+        ? [
+            { ...run, id: 1, session: a.id, status: 'Failed (Killed)' },
+            { ...run, id: 2, session: b.id, status: 'Failed (Killed)' },
+          ]
+        : [];
+    render(<App api={api} me={await api.me()} />);
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
+    expect(
+      await screen.findByRole('button', { name: 'Rerun 2 cancelled' }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+  });
+
   it('reads at most 25 projects and says how many it left out', async () => {
     const api = sampleApi();
     const base = (await api.projects())[0];

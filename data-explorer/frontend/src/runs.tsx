@@ -513,6 +513,9 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       {groups.map((l) => {
         const last = latestOf(l.runs);
         const going = l.runs.filter(isLive).length;
+        const ended = new Set(
+          last.filter((r) => unfinished(r.status)).map((r) => RUN(r.status)[0]),
+        );
         const failed = last.filter((r) => unfinished(r.status)).length;
         const sessions = new Set(l.runs.map((r) => r.session)).size;
         const expanded = open.has(l.key) || groups.length === 1 || !!since;
@@ -567,7 +570,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
                     disabled={known.loading}
                     onClick={() => rerunLaunch(l)}
                   >
-                    {`Rerun ${fmt.num(failed)} failed`}
+                    {`Rerun ${fmt.num(failed)} ${ended.size > 1 ? 'failed or cancelled' : ended.has('Cancelled') ? 'cancelled' : 'failed'}`}
                   </button>
                 )}
               </span>
