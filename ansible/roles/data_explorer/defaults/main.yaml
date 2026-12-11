@@ -36,8 +36,8 @@ data_explorer_llm_url: ''
 data_explorer_llm_model: ''
 data_explorer_llm_api: ollama
 
-# Lets processing worklists launch XNAT Container Service commands as the
-# signed-in user.
+# Lets Data Explorer launch and cancel XNAT Container Service commands, and
+# project owners change their projects' commands, as the signed-in user.
 data_explorer_processing_launch: false
 
 # false hides every download option in the app. It isn't access control.

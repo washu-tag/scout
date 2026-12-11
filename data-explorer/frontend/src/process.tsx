@@ -1,5 +1,6 @@
-/* XNAT Container Service runs: what a status means, the inputs a command takes, and launching it.
- Every call goes to XNAT as the signed-in user, so XNAT decides what they may see and run. */
+/* XNAT Container Service: choosing and launching a command, following its runs with their logs and
+ details, and a project owner's settings for it. Every call goes to XNAT as the signed-in user, so
+ XNAT decides what they may see and run. */
 import { useEffect, useState } from 'react';
 import type { Ctx } from './ctx';
 import { OutLink, xnatHref } from './explorer';
