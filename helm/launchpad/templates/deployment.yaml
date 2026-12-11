@@ -90,6 +90,10 @@ spec:
                 secretKeyRef:
                   name: {{ required "notifications.database.existingSecret must be set when notifications.enabled is true" .Values.notifications.database.existingSecret }}
                   key: {{ .Values.notifications.database.existingSecretKey }}
+            {{- if eq (toString .Values.notifications.database.rdsIamAuth) "true" }}
+            - name: LAUNCHPAD_DATABASE_RDS_IAM_AUTH
+              value: 'true'
+            {{- end }}
             - name: LAUNCHPAD_NOTIFICATION_SENDER_DIRS
               value: /app/config/notification-senders
             {{- with .Values.notifications.disabledSenders }}
