@@ -11,8 +11,10 @@ import type {
   Api,
   Assessor,
   Command,
+  CommandInput,
   DicomTag,
   Dir,
+  InputValues,
   Extras,
   Facet,
   FileGroup,
@@ -692,9 +694,37 @@ const SAMPLE_COMMANDS: Command[] = [
     enabled: true,
   },
 ];
+const textInput = (
+  name: string,
+  value: string,
+  more: Partial<CommandInput> = {},
+): CommandInput => ({
+  name,
+  label: name,
+  description: '',
+  type: 'text',
+  required: false,
+  advanced: false,
+  options: [],
+  default: value,
+  hasDefault: !!value,
+  ...more,
+});
+const SAMPLE_INPUTS: Record<number, CommandInput[]> = {
+  4: [
+    textInput('command', 'echo hello world', {
+      required: true,
+      description: 'The shell command the container runs.',
+    }),
+    textInput('output-file', 'out.txt', {
+      description: 'The file in /output that takes its output.',
+    }),
+  ],
+};
 export function sampleApi(): Api {
   const db = buildSample();
-  const runs: Record<string, { id: number; wrapperId: number; at: number }> = {};
+  const runs: Record<string, { id: number; wrapperId: number; at: number; inputs: InputValues }> =
+    {};
   // A simulated run: queued a few seconds, running up to 20, then complete (about one in nine fails).
   const runStatus = (session: string, r: { wrapperId: number; at: number }) => {
     const t = (Date.now() - r.at) / 1000;
@@ -1095,6 +1125,7 @@ export function sampleApi(): Api {
     archiveUrl: () => null,
     refresh: () => {},
     commands: () => wait(SAMPLE_COMMANDS, 200),
+    commandInputs: (_project, wrapperId) => wait(SAMPLE_INPUTS[wrapperId] || [], 250),
     runs: (project) =>
       wait(
         Object.entries(runs)
@@ -1108,10 +1139,15 @@ export function sampleApi(): Api {
           })),
         150,
       ),
-    launch: (wrapperId, root, sessions) => {
+    launch: (wrapperId, root, sessions, inputs) => {
       let n = 0;
       for (const id of sessions)
-        runs[id] = { id: ++n + Object.keys(runs).length, wrapperId, at: Date.now() };
+        runs[id] = {
+          id: ++n + Object.keys(runs).length,
+          wrapperId,
+          at: Date.now(),
+          inputs: inputs || {},
+        };
       return wait({ launched: sessions.length, failed: 0, messages: [] }, 500);
     },
     annotated: (eid) => {

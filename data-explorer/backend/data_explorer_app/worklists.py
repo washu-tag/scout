@@ -13,6 +13,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
+from .process import check_inputs
+
 KINDS = ("review", "qc", "annotate", "process")
 ROLES = ("owner", "reader")
 PROJECT_ROLES = ("owner", "member", "collaborator")
@@ -146,7 +148,9 @@ def _command(kind: str, command) -> dict | None:
     out = {"wrapperId": command["wrapperId"]}
     for key in ("name", "label", "description", "image", "root"):
         out[key] = _text(command.get(key) or "", 500, "command")
-    return out
+    if command.get("inputs"):
+        out["inputs"] = check_inputs(command["inputs"], out["root"])
+    return _json(out, "command")
 
 
 def _result(value) -> dict | None:
@@ -582,7 +586,9 @@ class Store:
                     "launched",
                     detail={"sessions": count},
                 )
-            changes = {k: body[k] for k in ("name", "kind", "command") if k in body}
+            changes = {
+                k: body[k] for k in ("name", "kind", "command", "inputs") if k in body
+            }
             if not changes:
                 return
             if role != "owner":
@@ -621,6 +627,24 @@ class Store:
                     "task",
                     detail={"kind": kind, "command": command and command["label"]},
                 )
+            if "inputs" in changes:
+                row = await (
+                    await conn.execute(
+                        "SELECT command FROM worklists WHERE id = %s AND kind = 'process'"
+                        " FOR UPDATE",
+                        (wid,),
+                    )
+                ).fetchone()
+                if not row or not row["command"]:
+                    raise _bad("Only a processing worklist has command inputs.")
+                command = _command(
+                    "process", {**row["command"], "inputs": changes["inputs"]}
+                )
+                await conn.execute(
+                    "UPDATE worklists SET command = %s WHERE id = %s",
+                    (Jsonb(command), wid),
+                )
+                await self._event(conn, wid, username, "inputs")
 
     async def delete(self, username: str, worklist_id: str) -> None:
         wid = _id(worklist_id)

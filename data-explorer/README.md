@@ -48,9 +48,15 @@ and namespace use the `data-explorer` id too.
   sessions the reader's own XNAT access shows, so sharing a worklist never shares images. Each
   has a kind: **Review**, **Scan QC** (ratings and pass/fail kept in the worklist, exported as
   CSV, not written to XNAT), **Annotate** (opens the XNAT viewer and reads ROI collections back from
-  XNAT), or **Process** (an XNAT Container Service command run on every session; run status is
-  read from the containers the user launched). Launching is a same-origin JSON POST, sent with
-  the user's token, off unless `processing.launch=true`.
+  XNAT), or **Process** (an XNAT Container Service command run on every session, below).
+- **Processing** runs XNAT Container Service commands as the signed-in user. Run status is read
+  from the containers the user launched. Before a launch the page reads the command's inputs from
+  Container Service's bulk launcher for one of the sessions and shows the ones a user may set,
+  with that project's defaults. Values that differ from the defaults go with every run, and
+  owners' changes are kept on the worklist for the next launch; a password's value is never read
+  back or kept, and a value Container Service would refuse (`;`, `&&`, `||`, a backtick or `(`)
+  is refused before the launch. Launching is a same-origin JSON POST, sent with the user's token,
+  off unless `processing.launch=true`.
 - Downloads: up to about 2 GB, one zip that XNAT builds from a download catalog
   (`/xapi/archive/downloadwithsize`, then `/xapi/archive/download/{id}/zip`). Larger ones open a
   download tab (`/downloads/<id>`, outside the launchpad's frame, since browsers refuse a folder

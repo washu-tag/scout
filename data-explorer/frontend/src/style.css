@@ -2811,6 +2811,44 @@ tr.sel td {
   gap: 12px;
   border-color: var(--indigo-line);
 }
+/* A command's inputs, in the launch dialog. */
+.inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.inp {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 13.5px;
+}
+.inp legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.inp-bool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.inp-about {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.inputs details summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.inputs details .inputs {
+  margin-top: 12px;
+}
 .task-panel h3 {
   display: inline-flex;
   gap: 8px;

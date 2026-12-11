@@ -267,6 +267,22 @@ export interface Command {
   enabled: boolean;
 }
 
+/** An input a user may set on a command. A password's value is never read back. */
+export interface CommandInput {
+  name: string;
+  label: string;
+  description: string;
+  type: 'text' | 'password' | 'boolean' | 'select-one' | 'select-many' | 'other';
+  required: boolean;
+  advanced: boolean;
+  options: string[];
+  default: string;
+  hasDefault: boolean;
+}
+
+/** Input values by name, as Container Service takes them. */
+export type InputValues = Record<string, string>;
+
 export interface Run {
   id: number | string;
   session: string;
@@ -322,6 +338,8 @@ export interface WorklistCommand {
   name?: string;
   description?: string;
   image?: string;
+  /** Values that differ from the project's defaults. Never a password. */
+  inputs?: InputValues;
 }
 
 export interface Counts {
@@ -412,6 +430,7 @@ export interface WorklistPatch {
   name?: string;
   kind?: WorklistKind;
   command?: WorklistCommand | null;
+  inputs?: InputValues;
 }
 
 export interface Person {
@@ -533,8 +552,20 @@ export interface Api extends ListStore {
   files(session: string): Promise<FileGroup[]>;
   refresh(session: string): void;
   commands(project: string, xsiType: string): Promise<Command[]>;
+  /** The inputs of a command, with the project's defaults, read for one sample session. */
+  commandInputs(
+    project: string,
+    wrapperId: number,
+    root: string,
+    session: string,
+  ): Promise<CommandInput[]>;
   runs(project: string): Promise<Run[]>;
-  launch(wrapperId: number, root: string, sessions: string[]): Promise<Launched>;
+  launch(
+    wrapperId: number,
+    root: string,
+    sessions: string[],
+    inputs?: InputValues,
+  ): Promise<Launched>;
   annotated?(session: string): void;
   listsWhere(): 'server' | 'browser' | 'sample';
   downloadUrl(path: string, zip?: boolean): string | null;

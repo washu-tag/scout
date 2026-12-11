@@ -682,3 +682,41 @@ def test_a_readers_counts_cover_only_sessions_they_can_see(as_user):
     seen = as_user("bob").get(f"/api/worklists/{wid}").json()
     assert "E3" not in [i["id"] for i in seen["items"]]
     assert seen["counts"]["skipped"] == 0
+
+
+DEBUG = {"wrapperId": 4, "label": "debug-session", "root": "session"}
+
+
+def test_owners_keep_the_inputs_a_processing_worklist_launches_with(as_user):
+    alice = as_user("alice")
+    wid = make(alice, kind="process", command={**DEBUG, "inputs": {"command": "ls"}})
+    assert alice.get(f"/api/worklists/{wid}").json()["command"]["inputs"] == {
+        "command": "ls"
+    }
+    alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
+    refused = as_user("bob").patch(
+        f"/api/worklists/{wid}", json={"inputs": {"command": "pwd"}}
+    )
+    assert refused.status_code == 403
+    alice = as_user("alice")
+    unsafe = alice.patch(f"/api/worklists/{wid}", json={"inputs": {"command": "a; b"}})
+    assert unsafe.status_code == 400
+    assert (
+        alice.patch(
+            f"/api/worklists/{wid}", json={"inputs": {"command": "pwd"}}
+        ).status_code
+        == 200
+    )
+    w = alice.get(f"/api/worklists/{wid}").json()
+    assert w["command"] == {
+        **DEBUG,
+        "name": "",
+        "description": "",
+        "image": "",
+        "inputs": {"command": "pwd"},
+    }
+    assert w["activity"][0]["action"] == "inputs"
+    review = make(alice)
+    assert (
+        alice.patch(f"/api/worklists/{review}", json={"inputs": {}}).status_code == 400
+    )

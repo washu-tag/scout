@@ -1,6 +1,7 @@
 """XNAT Container Service for processing worklists: the commands a user may run on a kind of
-session, the runs that user launched, and launching one command on many sessions. Every call
-goes out with the user's own token, so XNAT decides who may see or launch what."""
+session, the inputs a command takes, the runs that user launched, and launching one command on
+many sessions. Every call goes out with the user's own token, so XNAT decides who may see or
+launch what."""
 
 import json
 import re
@@ -14,13 +15,54 @@ from .settings import Settings
 _ID = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
 _XSI = re.compile(r"^[A-Za-z0-9_]{1,32}:[A-Za-z0-9_]{1,64}$")
 _SESSION = re.compile(r"/experiments/([A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127})")
+_INPUT = re.compile(r"^[A-Za-z0-9_.\-]{1,100}$")
 MAX_LAUNCH = 200
+MAX_INPUTS = 50
+MAX_VALUE = 10000
+# Container Service refuses an input value holding any of these.
+ILLEGAL = (";", "&&", "||", "`", "(")
+INPUT_TYPES = {"text", "password", "boolean", "select-one", "select-many"}
 
 
 def _check(value: str, pattern: re.Pattern, what: str) -> str:
     if not isinstance(value, str) or not pattern.match(value):
         raise HTTPException(400, f"That is not a valid {what}.")
     return value
+
+
+def _wrapper(wrapper_id) -> int:
+    if (
+        not isinstance(wrapper_id, int)
+        or isinstance(wrapper_id, bool)
+        or wrapper_id <= 0
+    ):
+        raise HTTPException(400, "That is not a valid command.")
+    return wrapper_id
+
+
+def check_inputs(inputs, root: str) -> dict[str, str]:
+    """Input values chosen for a command: names and values Container Service will take, never
+    one for the command's own target."""
+    if inputs is None:
+        return {}
+    if not isinstance(inputs, dict) or len(inputs) > MAX_INPUTS:
+        raise HTTPException(400, "Those are not valid command inputs.")
+    for name, value in inputs.items():
+        if name == root or not _INPUT.match(name):
+            raise HTTPException(400, "Those are not valid command inputs.")
+        if not isinstance(value, str) or len(value) > MAX_VALUE:
+            raise HTTPException(400, f"The value for {name} is not valid.")
+        if any(s in value for s in ILLEGAL):
+            raise HTTPException(
+                400,
+                f"The value for {name} can't hold ; && || ` or (. XNAT refuses them.",
+            )
+    return dict(inputs)
+
+
+def _target(session: str, scan: str | None = None) -> str:
+    path = f"/archive/experiments/{_check(session, _ID, 'session')}"
+    return path + (f"/scans/{_check(scan, _ID, 'scan')}" if scan is not None else "")
 
 
 async def _json(settings: Settings, token: str, path: str, query: dict[str, str]):
@@ -58,6 +100,78 @@ async def commands(
         for c in found
         if isinstance(found, list) and isinstance(c, dict)
     ]
+
+
+def _text(value, limit: int = 500) -> str:
+    return value[:limit] if isinstance(value, str) else ""
+
+
+async def inputs(
+    settings: Settings,
+    token: str,
+    project: str,
+    wrapper_id: int,
+    root: str,
+    session: str,
+    scan: str | None = None,
+) -> list[dict]:
+    """The inputs a user may set on a command, with this project's defaults, as Container
+    Service's bulk launcher shows them for one sample target. Every input taken from the target
+    is derived there, so what is left is the command's own settings. A secret's value is never
+    returned."""
+    project = _check(project, _ID, "project")
+    wrapper_id = _wrapper(wrapper_id)
+    root = _check(root, _ID, "command input")
+    found = await _json(
+        settings,
+        token,
+        f"/xapi/projects/{project}/wrappers/{wrapper_id}/bulklaunch",
+        {"sampleTarget": _target(session, scan), "rootElement": root},
+    )
+    if not isinstance(found, dict):
+        raise HTTPException(502, "XNAT did not describe the command's inputs.")
+    values = {
+        v.get("name"): v.get("values")
+        for v in found.get("input-values") or []
+        if isinstance(v, dict)
+    }
+    out = []
+    for c in found.get("input-config") or []:
+        if not isinstance(c, dict):
+            continue
+        name, kind = c.get("name"), c.get("input-type")
+        if (
+            not isinstance(name, str)
+            or not _INPUT.match(name)
+            or name == root
+            or kind in ("derived", "static")
+            or c.get("user-settable") is False
+        ):
+            continue
+        given = values.get(name)
+        first = given[0] if isinstance(given, list) and given else {}
+        default = first.get("value") if isinstance(first, dict) else None
+        secret = kind == "password"
+        out.append(
+            {
+                "name": name,
+                "label": _text(c.get("label")) or name,
+                "description": _text(c.get("description"), 2000),
+                "type": kind if kind in INPUT_TYPES else "other",
+                "required": bool(c.get("required")),
+                "advanced": bool(c.get("advanced")),
+                "options": [
+                    t for o in (c.get("select-values") or [])[:200] if (t := _text(o))
+                ],
+                "default": (
+                    ""
+                    if secret or not isinstance(default, str)
+                    else default[:MAX_VALUE]
+                ),
+                "hasDefault": isinstance(default, str) and default != "",
+            }
+        )
+    return out
 
 
 async def runs(
@@ -100,16 +214,18 @@ async def launch(
     root: str,
     sessions: list[str],
     project_of: dict[str, str],
+    chosen: dict | None = None,
 ) -> dict:
-    """Launches one wrapper on each session, one bulk launch per project. Sessions are placed in
-    projects from a lookup as the user, never from the request."""
+    """Launches one wrapper on each session, one bulk launch per project, with the same input
+    values for every run. Sessions are placed in projects from a lookup as the user, never from
+    the request."""
     if not settings.allow_launch:
         raise HTTPException(
             403, "Launching XNAT processing is turned off for Data Explorer here."
         )
-    if not isinstance(wrapper_id, int) or wrapper_id <= 0:
-        raise HTTPException(400, "That is not a valid command.")
+    wrapper_id = _wrapper(wrapper_id)
     root = _check(root, _ID, "command input")
+    chosen = check_inputs(chosen, root)
     if not sessions or len(sessions) > MAX_LAUNCH:
         raise HTTPException(400, f"Launch on one to {MAX_LAUNCH} sessions at a time.")
     by_project: dict[str, list[str]] = defaultdict(list)
@@ -121,7 +237,7 @@ async def launch(
         by_project[project_of[sid]].append(sid)
     launched, failed = 0, []
     for project, ids in by_project.items():
-        body = {root: json.dumps([f"/archive/experiments/{sid}" for sid in ids])}
+        body = {**chosen, root: json.dumps([_target(sid) for sid in ids])}
         path = f"/xapi/projects/{_check(project, _ID, 'project')}/wrappers/{wrapper_id}"
         report = await xnat.post_json(
             settings, token, f"{path}/root/{root}/bulklaunch", body

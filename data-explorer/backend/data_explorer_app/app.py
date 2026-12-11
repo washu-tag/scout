@@ -847,6 +847,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         found = await process.commands(app.state.settings, user.token, project, xsiType)
         return {"commands": found}
 
+    @app.get("/api/process/inputs")
+    async def process_inputs(
+        user: CurrentUser,
+        project: str,
+        root: str,
+        session: str,
+        wrapper_id: int = Query(alias="wrapperId"),
+        scan: str | None = None,
+    ):
+        return {
+            "inputs": await process.inputs(
+                app.state.settings, user.token, project, wrapper_id, root, session, scan
+            )
+        }
+
     @app.get("/api/process/runs")
     async def process_runs(user: CurrentUser, project: str):
         return {
@@ -861,6 +876,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         wrapper_id: int = Body(alias="wrapperId"),
         root: str = Body(),
         sessions: list[str] = Body(max_length=process.MAX_LAUNCH),
+        inputs: dict[str, str] | None = Body(None),
     ):
         return await process.launch(
             app.state.settings,
@@ -869,6 +885,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             root,
             sessions,
             await project_of(user, sessions),
+            inputs,
         )
 
     def lists() -> worklists.Store:

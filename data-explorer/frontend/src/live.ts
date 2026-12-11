@@ -7,6 +7,7 @@ import type {
   AccessRequest,
   Api,
   Command,
+  CommandInput,
   DicomTag,
   DownloadRecord,
   FileGroup,
@@ -483,10 +484,20 @@ export function liveApi(): Api {
             )
           ).commands,
       ),
+    commandInputs: (project, wrapperId, root, session) =>
+      fresh(
+        `inputs:${project}:${wrapperId}:${session}`,
+        async () =>
+          (
+            await getJson<{ inputs: CommandInput[] }>(
+              `/api/process/inputs?${qs({ project, wrapperId: String(wrapperId), root, session })}`,
+            )
+          ).inputs,
+      ),
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
-    launch: (wrapperId, root, sessions) =>
-      send('POST', '/api/process/launch', { wrapperId, root, sessions }),
+    launch: (wrapperId, root, sessions, inputs) =>
+      send('POST', '/api/process/launch', { wrapperId, root, sessions, inputs: inputs || {} }),
     listsWhere: () => (shared() ? 'server' : 'browser'),
     downloadUrl: (path, zip) => `/api/download${path}${zip ? '?format=zip' : ''}`,
     text: (path) => getJson<FileText>(`/api/text${path}`),

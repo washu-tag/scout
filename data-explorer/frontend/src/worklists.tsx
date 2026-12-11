@@ -13,6 +13,7 @@ import { fmt, iso } from './format';
 import { isNonImage } from './scans';
 import { projectRoles, xnatProject } from './inactive';
 import { dropLegacyWorklists, legacyWorklists, type StoredWorklist } from './lists';
+import { LaunchDialog, RUN, when } from './process';
 import type {
   Activity as ActivityEntry,
   Api,
@@ -20,6 +21,7 @@ import type {
   Filter,
   ItemResult,
   ItemState,
+  Launched,
   Member,
   Person,
   QcResult,
@@ -55,7 +57,6 @@ interface KindInfo {
   tone: Tone;
   about: string;
 }
-type RunPhase = 'none' | 'final' | 'live';
 /** An item with its QC result and annotation count read out of ``result``. */
 type Item = WorklistItem & { qc: QcResult | null; found: number };
 type LoadedWorklist = Omit<Worklist, 'items'> & { items: Item[] };
@@ -100,24 +101,6 @@ const QUALITY: [string, string, Tone][] = [
   ['questionable', 'Questionable', 'amber'],
   ['unusable', 'Unusable', 'rose'],
 ];
-// Container Service's statuses. One it doesn't list here shows as XNAT gave it and counts as over,
-// so the page never waits on it.
-const RUN = (status: string | null | undefined): [string, Tone, RunPhase] =>
-  !status
-    ? ['Not run', 'slate', 'none']
-    : /^complete/i.test(status)
-      ? ['Complete', 'emerald', 'final']
-      : /^(?:failed|killed|died|error)/i.test(status)
-        ? ['Failed', 'rose', 'final']
-        : /^(?:running|finalizing)/i.test(status)
-          ? ['Running', 'indigo', 'live']
-          : /^(?:created|pending|waiting|queued|staging)/i.test(status)
-            ? ['Queued', 'indigo', 'live']
-            : [status, 'slate', 'final'];
-const when = (at: number | string | null | undefined) =>
-  at == null
-    ? ''
-    : new Date(typeof at === 'number' ? at : String(at).replace(' ', 'T')).toISOString();
 const pname = (ctx: Ctx, id: string) => ctx.projects.find((p) => p.id === id)?.name ?? id;
 /** The worklist's sessions the user can still read, looked up once per set of items. */
 type Known = ReturnType<typeof useSessions>;
@@ -1264,7 +1247,7 @@ function Overview({
   const p = progress(w, runs.runs);
   const go = (id: string) => ctx.nav({ view: 'worklist', worklist: w.id, session: id });
   const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
-  const [launching, setLaunching] = useState(false);
+  const [launching, setLaunching] = useState<Session[] | null>(null);
   const [modal, setModal] = useState<'share' | 'task' | null>(null);
   const [show, setShow] = useState<Show>('all');
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
@@ -1351,28 +1334,19 @@ function Overview({
         : 'No new annotations in XNAT.',
     );
   };
-  const launch = async () => {
-    const ids = toLaunch.map((i) => i.id).slice(0, 200);
-    const cmd = w.command;
-    if (
-      !cmd ||
-      !ids.length ||
-      !confirm(
-        `Run ${cmd.label} on ${fmt.plural(ids.length, 'session')}? Each run creates output in XNAT.`,
-      )
-    )
-      return;
-    setLaunching(true);
-    try {
-      const r = await ctx.api.launch(cmd.wrapperId, cmd.root, ids);
-      wl.update({ launched: true, count: r.launched });
-      ctx.toast(
-        `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}`,
-      );
-    } catch (e) {
-      ctx.toast(errorText(e));
-    }
-    setLaunching(false);
+  const launch = () =>
+    setLaunching(
+      toLaunch
+        .map((i) => known.map.get(i.id))
+        .filter((s): s is Session => !!s)
+        .slice(0, 200),
+    );
+  const launched = (r: Launched) => {
+    setLaunching(null);
+    wl.update({ launched: true, count: r.launched });
+    ctx.toast(
+      `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}`,
+    );
     runs.reload();
   };
   const assign = async (assignee: string | null) => {
@@ -1552,14 +1526,12 @@ function Overview({
               (toLaunch.length > 0 || !runs.runs) && (
                 <button
                   className="btn primary"
-                  disabled={!w.command || !runs.runs || launching}
+                  disabled={!w.command || !runs.runs || !!launching}
                   onClick={launch}
                 >
-                  {launching
-                    ? 'Launching…'
-                    : notRun.length || !runs.runs
-                      ? `Launch on ${fmt.plural(Math.min(notRun.length, 200), 'session')}`
-                      : `Rerun ${fmt.num(Math.min(failed.length, 200))} failed`}
+                  {notRun.length || !runs.runs
+                    ? `Launch on ${fmt.plural(Math.min(notRun.length, 200), 'session')}`
+                    : `Rerun ${fmt.num(Math.min(failed.length, 200))} failed`}
                 </button>
               )
             ) : (
@@ -1830,6 +1802,22 @@ function Overview({
         <ChangeTask ctx={ctx} wl={wl} known={known} onClose={() => setModal(null)} />
       )}
       {modal === 'share' && <ShareModal ctx={ctx} wl={wl} onClose={() => setModal(null)} />}
+      {launching && w.command && (
+        <LaunchDialog
+          ctx={ctx}
+          command={w.command}
+          sessions={launching}
+          what={
+            notRun.length
+              ? `On ${fmt.plural(launching.length, 'session')} not run yet.`
+              : `On ${fmt.plural(launching.length, 'session')} whose last run failed.`
+          }
+          canEdit={owner}
+          onSave={(inputs) => wl.update({ inputs })}
+          onLaunched={launched}
+          onClose={() => setLaunching(null)}
+        />
+      )}
     </div>
   );
 }
@@ -1882,6 +1870,8 @@ function Activity({ ctx, w, known }: { ctx: Ctx; w: LoadedWorklist; known: Known
         return `renamed it “${d.name}”`;
       case 'launched':
         return `launched ${fmt.plural(d.sessions || 0, 'run')}`;
+      case 'inputs':
+        return "changed the command's inputs";
       default:
         return e.action;
     }
@@ -2426,26 +2416,17 @@ function ProcessPanel({
   refresh: () => void;
 }) {
   const w = wl.w;
-  const [busy, setBusy] = useState(false);
+  const [launching, setLaunching] = useState(false);
   const runStatus = run?.status;
   const prev = useRef(runStatus);
   useEffect(() => {
     if (runStatus && prev.current !== runStatus && RUN(runStatus)[2] === 'final') refresh();
     prev.current = runStatus;
   }, [runStatus, refresh]);
-  const launch = async () => {
-    const cmd = w.command;
-    if (!cmd || !confirm(`Run ${cmd.label} on ${session.label}? The run creates output in XNAT.`))
-      return;
-    setBusy(true);
-    try {
-      await ctx.api.launch(cmd.wrapperId, cmd.root, [session.id]);
-      wl.update({ launched: true, count: 1 });
-      ctx.toast('Launched.');
-    } catch (e) {
-      ctx.toast(errorText(e));
-    }
-    setBusy(false);
+  const launched = () => {
+    setLaunching(false);
+    wl.update({ launched: true, count: 1 });
+    ctx.toast('Launched.');
     runs.reload();
   };
   return (
@@ -2467,7 +2448,7 @@ function ProcessPanel({
             </button>
           )}
           {w.command && ctx.me.canLaunch && (!run || RUN(run.status)[0] === 'Failed') && (
-            <button className="btn sm primary" disabled={busy} onClick={launch}>
+            <button className="btn sm primary" onClick={() => setLaunching(true)}>
               {run ? 'Run again' : 'Run on this session'}
             </button>
           )}
@@ -2491,6 +2472,18 @@ function ProcessPanel({
           </OutLink>
         )}
       </p>
+      {launching && w.command && (
+        <LaunchDialog
+          ctx={ctx}
+          command={w.command}
+          sessions={[session]}
+          what={`On ${session.label}${run ? ', again' : ''}.`}
+          canEdit={w.role === 'owner'}
+          onSave={(inputs) => wl.update({ inputs })}
+          onLaunched={launched}
+          onClose={() => setLaunching(false)}
+        />
+      )}
     </section>
   );
 }
