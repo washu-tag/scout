@@ -538,7 +538,7 @@ const MENUS: Record<string, [string, string, string, Tone, boolean?][]> = {
     ['Legacy XNAT', 'Review imaging studies in XNAT', 'xnat', 'slate'],
   ],
   'Admin Tools': [
-    ['Users', 'Approve and manage Scout users', 'users', 'indigo'],
+    ['Users', 'Approve and manage users', 'users', 'indigo'],
     ['Orchestrator', 'Ingest workflows', 'orchestrator', 'cyan'],
     ['Monitor', 'Dashboards and logs', 'monitor', 'orange'],
   ],
@@ -572,8 +572,8 @@ export function Rail({
     setMenu(menu === name ? null : name);
   };
   return (
-    <nav className="rail" aria-label="Scout">
-      <button className="rail-brand" onClick={goHome} aria-label="Scout home">
+    <nav className="rail" aria-label="XNAT">
+      <button className="rail-brand" onClick={goHome} aria-label="XNAT home">
         <svg width="36" height="36" viewBox="0 0 120 120" aria-hidden="true">
           <rect
             x="1.5"
@@ -641,25 +641,27 @@ export function Rail({
       {menu && menu !== 'account' && (
         <div className="menu" role="menu" style={{ top: top + 'px' }}>
           <div className="menu-h">{menu}</div>
-          {MENUS[menu].map(([n, d, i, t, cur]) => (
-            <button
-              key={n}
-              role="menuitem"
-              className={`menu-item${cur ? ' on' : ''}`}
-              onClick={() => {
-                setMenu(null);
-                if (!cur) toast(`${n} opens here in the launchpad.`);
-              }}
-            >
-              <span className={`tile t-${t}`}>
-                <Icon name={i} />
-              </span>
-              <span className="row-main">
-                <span style={{ fontWeight: 500 }}>{n}</span>
-                <small>{d}</small>
-              </span>
-            </button>
-          ))}
+          {MENUS[menu]
+            .filter(([n]) => n !== 'Legacy XNAT' || me.legacyXnat)
+            .map(([n, d, i, t, cur]) => (
+              <button
+                key={n}
+                role="menuitem"
+                className={`menu-item${cur ? ' on' : ''}`}
+                onClick={() => {
+                  setMenu(null);
+                  if (!cur) toast(`${n} opens here in the launchpad.`);
+                }}
+              >
+                <span className={`tile t-${t}`}>
+                  <Icon name={i} />
+                </span>
+                <span className="row-main">
+                  <span style={{ fontWeight: 500 }}>{n}</span>
+                  <small>{d}</small>
+                </span>
+              </button>
+            ))}
         </div>
       )}
       {menu === 'account' && (
@@ -692,7 +694,7 @@ export function Rail({
             className="menu-item"
             onClick={() => {
               setMenu(null);
-              toast('Sign out ends your Scout session.');
+              toast('Sign out ends your XNAT session.');
             }}
           >
             <Icon name="out" />

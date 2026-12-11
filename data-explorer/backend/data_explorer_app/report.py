@@ -14,8 +14,8 @@ from .settings import Settings
 ACCESSION = re.compile(r"^[^\x00-\x1f\x7f\\]{1,64}$")
 # The client scope that makes a user's token one Trino accepts, by token exchange.
 SCOPE = "trino-audience"
-NOT_SET_UP = "Scout reports are not set up for Data Explorer."
-REFUSED = "Scout did not allow the report lookup."
+NOT_SET_UP = "Reports are not set up for Data Explorer."
+REFUSED = "Sign-in refused the report lookup."
 # The report's text and its sections, and nothing else: the rest of a report row identifies
 # the patient or the exam, while the images beside it are de-identified.
 COLUMNS = ("report_text", "report_section_findings", "report_section_impression")
@@ -52,7 +52,7 @@ def _run(settings: Settings, token: str, sql: str, params: list, many: bool = Fa
         ) from None
     except (trino.exceptions.TrinoConnectionError, requests.RequestException):
         raise HTTPException(
-            503, "Scout's query engine is not reachable right now."
+            503, "The report search is not reachable right now."
         ) from None
     finally:
         conn.close()

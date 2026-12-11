@@ -119,6 +119,7 @@ export function OutLink({
   );
 }
 export const xnatHref = (ctx: Ctx, path: string) => (ctx.api.xnatUrl() || '') + path;
+export const legacyXnat = (ctx: Ctx) => !!ctx.me.legacyXnat;
 export const viewerHref = (ctx: Ctx, s: Session) =>
   xnatHref(
     ctx,
@@ -181,10 +182,12 @@ export function ViewerModal({
             </span>
           </h2>
           <span className="actions">
-            <OutLink ctx={ctx} href={href} cls="btn sm">
-              <Icon name="external" />
-              Open in legacy view
-            </OutLink>
+            {legacyXnat(ctx) && (
+              <OutLink ctx={ctx} href={href} cls="btn sm">
+                <Icon name="external" />
+                Open in legacy view
+              </OutLink>
+            )}
             <button
               className="btn ghost icon"
               onClick={onClose}
@@ -232,7 +235,9 @@ export function ViewerModal({
                 <p>Opening XNAT's viewer…</p>
                 {slow && (
                   <p className="muted">
-                    XNAT is taking a while. Open in legacy view if it doesn't appear.
+                    {legacyXnat(ctx)
+                      ? "XNAT is taking a while. Open in legacy view if it doesn't appear."
+                      : 'XNAT is taking a while.'}
                   </p>
                 )}
               </div>
@@ -676,7 +681,13 @@ function ProjectBar({
             <span className="mono muted">{project.id}</span>
           )}
           {!combined && <RolePill role={project.role} />}
-          {combined && (
+          {combined && !legacyXnat(ctx) && (
+            <span className="pill t-cyan">
+              <Icon name="layers" size={13} />
+              {`Combines ${fmt.plural(parts.length, 'project')}`}
+            </span>
+          )}
+          {combined && legacyXnat(ctx) && (
             <MenuButton
               label={`Combines ${fmt.plural(parts.length, 'project')}`}
               cls="pill t-cyan btn-pill"
@@ -734,11 +745,15 @@ function ProjectBar({
         <MenuButton
           label="More for this project"
           items={[
-            {
-              label: 'Open in legacy view',
-              icon: 'external',
-              onSelect: () => openOut(ctx, legacy),
-            },
+            ...(legacyXnat(ctx)
+              ? [
+                  {
+                    label: 'Open in legacy view',
+                    icon: 'external' as const,
+                    onSelect: () => openOut(ctx, legacy),
+                  },
+                ]
+              : []),
             {
               label: 'Copy API path',
               icon: 'copy',
@@ -1388,18 +1403,22 @@ function SubjectDetail({
             <MenuButton
               label="More for this subject"
               items={[
-                {
-                  label: 'Open in legacy view',
-                  icon: 'external',
-                  onSelect: () =>
-                    openOut(
-                      ctx,
-                      xnatHref(
-                        ctx,
-                        `/data/projects/${project.id}/subjects/${subject.id}?format=html`,
-                      ),
-                    ),
-                },
+                ...(legacyXnat(ctx)
+                  ? [
+                      {
+                        label: 'Open in legacy view',
+                        icon: 'external' as const,
+                        onSelect: () =>
+                          openOut(
+                            ctx,
+                            xnatHref(
+                              ctx,
+                              `/data/projects/${project.id}/subjects/${subject.id}?format=html`,
+                            ),
+                          ),
+                      },
+                    ]
+                  : []),
                 {
                   label: 'Copy API path',
                   icon: 'copy',
@@ -1676,14 +1695,16 @@ export function SessionDetail({
             </button>
           ))}
         </div>
-        <OutLink
-          ctx={ctx}
-          href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
-          cls="link tab-link"
-        >
-          <Icon name="external" size={14} />
-          Legacy view
-        </OutLink>
+        {legacyXnat(ctx) && (
+          <OutLink
+            ctx={ctx}
+            href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
+            cls="link tab-link"
+          >
+            <Icon name="external" size={14} />
+            Legacy view
+          </OutLink>
+        )}
       </div>
       {tab === 'scans' && (
         <div className="s-body">
@@ -1768,7 +1789,7 @@ export function SessionDetail({
               ) : report.error ? (
                 <Failed error={report.error} />
               ) : !report.data ? (
-                <span className="muted">Scout has no report for this accession.</span>
+                <span className="muted">No report for this accession.</span>
               ) : (
                 <div className="report">
                   {impressionOf(report.data) && (

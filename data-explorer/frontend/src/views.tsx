@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
 import { TypeBar, TypeLegend, modColor, splitCounts } from './charts';
 import { ZIP_LIMIT, canPickFolder, isLive, useDownloadFeed } from './downloads';
-import { OutLink, xnatHref } from './explorer';
+import { OutLink, legacyXnat, xnatHref } from './explorer';
 import { ROLE, fmt, sortedBy } from './format';
 import { isInactive, projectRoles } from './inactive';
 import { isMr, isRoutine } from './scans';
@@ -1265,7 +1265,7 @@ function IncomingDrawer({
             Delete
           </button>
           <span className="actions">
-            {api.mode === 'live' && (
+            {api.mode === 'live' && legacyXnat(ctx) && (
               <OutLink
                 ctx={ctx}
                 href={xnatHref(ctx, '/app/template/XDATScreen_prearchives.vm')}

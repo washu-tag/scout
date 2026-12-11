@@ -17,7 +17,9 @@ from .oidc import (
 from .settings import Settings
 
 XNAT_SCOPE = "xnat-audience"
-XNAT_REFUSED = "Scout did not allow access to XNAT."
+XNAT_REFUSED = "Sign-in refused access to XNAT."
+# Holders see links to XNAT's own pages.
+LEGACY_XNAT_ROLE = "legacy-xnat"
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,8 @@ class User:
     token: str = field(repr=False)
     # The app's own access token, which other Scout services' tokens are exchanged from.
     app_token: str = field(default="", repr=False)
+    # Keycloak realm roles in the app's token scope.
+    roles: frozenset[str] = frozenset()
 
 
 class TokenVerifier:
@@ -69,7 +73,17 @@ class TokenVerifier:
             or not username
         ):
             raise HTTPException(SIGN_IN_STATUS, SIGN_IN_AGAIN)
-        return User(username=username, token=token)
+        realm = claims.get("realm_access")
+        roles = realm.get("roles") if isinstance(realm, dict) else None
+        return User(
+            username=username,
+            token=token,
+            roles=frozenset(
+                r
+                for r in (roles if isinstance(roles, list) else [])
+                if isinstance(r, str)
+            ),
+        )
 
 
 def session_cookie(response: Response, settings: Settings, value: str | None) -> None:
@@ -123,7 +137,12 @@ async def get_user(request: Request, response: Response) -> User:
     # Verification can fetch keys over the network; keep that off the event loop.
     user = await run_in_threadpool(state.verifier.verify, access_token)
     xnat_token = await state.oidc.exchange_for(access_token, XNAT_SCOPE, XNAT_REFUSED)
-    return User(username=user.username, token=xnat_token, app_token=access_token)
+    return User(
+        username=user.username,
+        token=xnat_token,
+        app_token=access_token,
+        roles=user.roles,
+    )
 
 
 CurrentUser = Annotated[User, Depends(get_user)]

@@ -17,7 +17,7 @@ describe("XNAT's viewer", () => {
       xnatUrl: () => 'https://xnat.example.org',
       prepareViewer: async () => ({ viewable: true }),
     },
-    me: { launchpadUrl: '' },
+    me: { launchpadUrl: '', legacyXnat: true },
     toast: () => {},
   } as unknown as Ctx;
 
@@ -36,5 +36,20 @@ describe("XNAT's viewer", () => {
     );
     fireEvent.load(frame);
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('offers no legacy view without the legacy-xnat role', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const plain = { ...ctx, me: { launchpadUrl: '' } } as unknown as Ctx;
+    render(<ViewerModal ctx={plain} session={session} onClose={() => {}} />);
+    await screen.findByTitle('XNAT viewer for S1_MR1');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VIEWER_SLOW_MS);
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('XNAT is taking a while.'),
+    );
+    expect(screen.getByRole('status')).not.toHaveTextContent('legacy view');
+    expect(screen.queryByRole('link', { name: /legacy view/i })).toBeNull();
   });
 });

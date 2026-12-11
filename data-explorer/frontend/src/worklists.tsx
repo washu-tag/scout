@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx, Worklists } from './ctx';
-import { Gone, OutLink, ScanView, SessionDetail, xnatHref } from './explorer';
+import { Gone, legacyXnat, OutLink, ScanView, SessionDetail, xnatHref } from './explorer';
 import { EMPTY_FILTER } from './filters';
 import { describeFilter } from './find';
 import { fmt, iso } from './format';
@@ -2451,15 +2451,18 @@ function ProcessPanel({
             : RUN(run.status)[0] === 'Complete'
               ? 'Finished.'
               : `The run ended with status “${run.status}”. `}
-        {run && RUN(run.status)[2] !== 'live' && RUN(run.status)[0] !== 'Complete' && (
-          <OutLink
-            ctx={ctx}
-            href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
-            cls="link"
-          >
-            See its log in the legacy view
-          </OutLink>
-        )}
+        {run &&
+          RUN(run.status)[2] !== 'live' &&
+          RUN(run.status)[0] !== 'Complete' &&
+          legacyXnat(ctx) && (
+            <OutLink
+              ctx={ctx}
+              href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
+              cls="link"
+            >
+              See its log in the legacy view
+            </OutLink>
+          )}
       </p>
     </section>
   );

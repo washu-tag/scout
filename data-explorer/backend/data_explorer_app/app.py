@@ -24,7 +24,7 @@ from . import (
     worklists,
     xnat,
 )
-from .auth import CurrentUser, TokenVerifier, session_cookie
+from .auth import LEGACY_XNAT_ROLE, CurrentUser, TokenVerifier, session_cookie
 from .oidc import (
     LOGIN_COOKIE,
     LOGIN_MAX_AGE,
@@ -356,6 +356,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "showDownloads": settings.show_downloads,
             "reports": bool(settings.trino_host),
             "mergeInactiveSubjects": settings.merge_inactive_subjects,
+            "legacyXnat": LEGACY_XNAT_ROLE in user.roles,
         }
 
     @app.get("/api/xnat/{path:path}")

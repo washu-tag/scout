@@ -23,6 +23,8 @@ export interface Me {
   reports?: boolean;
   /** Subjects that share a label across inactive projects are one subject. */
   mergeInactiveSubjects?: boolean;
+  /** Holds the legacy-xnat role, so sees links to XNAT's own pages. */
+  legacyXnat?: boolean;
 }
 
 export interface Project {

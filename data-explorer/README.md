@@ -18,6 +18,9 @@ and namespace use the `data-explorer` id too.
   setting a scan's quality, and readying the viewer for a session, which XNAT's own session
   page also does.
   Downloads stream through the same proxy as attachments, so they need no separate XNAT sign-in.
+  Links into XNAT's own pages show only to users whose token carries the realm role
+  `legacy-xnat` (the keycloak role's `keycloak_legacy_xnat_groups`); sample mode shows them unless
+  the address has `?legacy=0`.
   A text file of up to 1 MiB (a log, a container's output) also opens in the page as plain text,
   read through the same path checks.
 - Each page reads only what it shows, from XNAT as the signed-in user (`search.py`,

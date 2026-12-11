@@ -321,6 +321,25 @@ describe('the sample site', () => {
     expect(first).toHaveAttribute('aria-current', 'page');
   });
 
+  it("links to XNAT's own pages only for holders of the legacy-xnat role", async () => {
+    for (const legacyXnat of [true, false]) {
+      const api = { ...sampleApi(), mode: 'live' as const };
+      const me = { ...(await api.me()), legacyXnat };
+      const [s] = await someSessions(api, 1);
+      history.pushState(null, '', `/p/${s.project}/e/${s.id}`);
+      const { unmount } = render(<App api={api} me={me} />);
+      await screen.findByRole('tab', { name: /Scans/ }, { timeout: 3000 });
+      expect(!!screen.queryByRole('link', { name: 'Legacy view' })).toBe(legacyXnat);
+      await act(async () =>
+        fireEvent.click(screen.getByRole('button', { name: 'More for this project' })),
+      );
+      expect(!!screen.queryByRole('menuitem', { name: 'Open in legacy view' })).toBe(legacyXnat);
+      expect(screen.getByRole('menuitem', { name: 'Copy API path' })).toBeInTheDocument();
+      unmount();
+      history.replaceState(null, '', '/');
+    }
+  });
+
   it('links a session in a worklist to its project', async () => {
     const api = sampleApi();
     const me = await api.me();
