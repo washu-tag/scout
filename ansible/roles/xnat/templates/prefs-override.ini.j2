@@ -1,12 +1,29 @@
 {# Unlike prefs-init.ini (first boot only), XNAT re-applies this file on every restart,
    so it holds on an already-initialized instance and reverts an admin-UI change. #}
-[siteConfig]
 {# The Scout-wide SSO session. With openid auto-login, XNAT's idle timeout logs the user
    out of Scout (logoutUri), so XNAT's 15-minute default would end that session early. #}
-sessionTimeout={{ keycloak_token_lifespan }} seconds
+{% set site_config = {'sessionTimeout': keycloak_token_lifespan ~ ' seconds'} %}
 {% if xnat_dicom_file_name_template %}
-dicomFileNameTemplate={{ xnat_dicom_file_name_template }}
+{%   set site_config = site_config | combine({'dicomFileNameTemplate': xnat_dicom_file_name_template}) %}
 {% endif %}
 {% if xnat_use_sop_instance_uid_to_identify_dicom not in [none, ''] %}
-useSopInstanceUidToUniquelyIdentifyDicom={{ xnat_use_sop_instance_uid_to_identify_dicom | bool | string | lower }}
+{%   set site_config = site_config | combine({'useSopInstanceUidToUniquelyIdentifyDicom': xnat_use_sop_instance_uid_to_identify_dicom | bool}) %}
 {% endif %}
+{% set prefs = ([{'siteConfig': site_config}, xnat_prefs]
+                + (xnat_plugins_all | map(attribute='prefs', default={}) | list))
+               | combine(recursive=True) %}
+{# A list is written as a JSON array, as XNAT's own list preferences expect. For a
+   preference that holds one item per line, use a multi-line string (`|`). #}
+{% macro pref_value(v) -%}
+{%- if v is boolean -%}{{ v | string | lower }}
+{%- elif v is string -%}{{ v.splitlines() | join(' \\\n  ') }}
+{%- elif v is iterable and v is not mapping -%}{{ v | to_json }}
+{%- else -%}{{ v }}
+{%- endif -%}
+{%- endmacro %}
+{% for tool, values in prefs.items() %}
+[{{ tool }}]
+{% for name, value in values.items() %}
+{{ name }}={{ pref_value(value) }}
+{% endfor %}
+{% endfor %}

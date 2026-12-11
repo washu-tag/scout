@@ -114,6 +114,11 @@ xnat_site_anon_enabled: null
 xnat_dicom_file_name_template: null
 xnat_use_sop_instance_uid_to_identify_dicom: null
 
+# --- Preferences ------------------------------------------------------------
+# XNAT's own preferences, by tool ID, written to prefs-override.ini (see the
+# README). A plugin's preferences go in its xnat_plugins entry instead.
+xnat_prefs: {}
+
 # --- Postgres -------------------------------------------------------------
 # XNAT's own CNPG cluster, separate from Scout's shared one. Sized for dev;
 # size prod in inventory. Each XNAT replica opens up to 40 connections.

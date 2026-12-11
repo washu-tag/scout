@@ -424,6 +424,8 @@ enable_xnat: false
 #     # authplugins: provider, entry (-> Secret xnat-plugin-<entry>), properties{}
 #     # file:        dest (path under /data/xnat/home/), properties{}
 #     # extraConfig: properties{} merged into xnat-conf.properties
+#   prefs: (OPTIONAL) {<tool ID>: {<preference>: <value>}}, written to
+#     prefs-override.ini; see the xnat role README
 xnat_plugins_default:
   - name: openid
     target: openid-auth-plugin.jar

@@ -56,7 +56,8 @@ XNAT site roles (`Administrator`, plugin roles) follow Keycloak groups through t
    referenced by name in the templated values — the chart owns no Secrets. This
    includes the first-boot `xnat-prefs-init`, the every-boot `xnat-prefs-override`
    (which pins the session timeout to the Scout SSO lifetime, and holds any
-   [DICOM file name](#dicom-file-names) settings), the database
+   [DICOM file name](#dicom-file-names) settings and other
+   [preferences](#preferences) from inventory), the database
    credentials, per-plugin config Secrets, and any Pattern-A jar Secrets.
 3. **Database** (`postgres.yaml`): XNAT's own CNPG cluster, outside the Helm
    release. See [Database](#database).
@@ -159,6 +160,9 @@ Each plugin entry:
       entry: keycloak
       properties:
         some.key: value
+  prefs:                        # optional; see "Preferences"
+    my-plugin:                  # the plugin's preference tool ID
+      somePreference: value
 ```
 
 ### Plugin delivery
@@ -358,12 +362,30 @@ unsetting a variable later keeps the last value rather than restoring XNAT's
 default. The role doesn't check the template; XNAT fails to start if it names a
 tag that isn't a DICOM keyword.
 
+## Preferences
+
+`xnat_prefs` sets XNAT's own preferences, and a plugin entry's `prefs` sets
+that plugin's. Both map a preference tool ID, such as `siteConfig`, to
+preference names and values. A list is written as a JSON array, as XNAT's own
+list preferences expect. For a preference that holds one item per line, use a
+multi-line string (`|`).
+
+```yaml
+xnat_prefs:
+  siteConfig:
+    userRegistration: false
+```
+
+They go in `prefs-override.ini`, so XNAT applies them on every restart and
+reverts a change made in XNAT's UI. They win over the preferences the role sets
+itself. Removing one later keeps the last value XNAT applied.
+
 ## Key variables
 
 See `defaults/main.yaml`. Commonly set in inventory: `enable_xnat`,
 `keycloak_xnat_client_secret`, `xnat_postgres_password`, `xnat_admin_password`,
 `xnat_site_name`, `xnat_launchpad_description`, `xnat_site_id`, `xnat_admin_email`,
-`xnat_smtp_host`, `xnat_plugins`, `xnat_dicom_scp_receivers`,
+`xnat_smtp_host`, `xnat_plugins`, `xnat_prefs`, `xnat_dicom_scp_receivers`,
 `xnat_site_anon_script_file`, and the `xnat_postgres_*` sizing variables. Chart and
 image versions are pinned in `group_vars/all/versions.yaml`.
 
