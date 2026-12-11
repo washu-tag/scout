@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { ApiError } from './http';
 import { sampleApi } from './sample';
 import type { Api, Session } from './types';
 
@@ -183,5 +184,66 @@ describe('commands made for scans', () => {
     const runs = await screen.findByRole('generic', { name: 'Runs' }, { timeout: 3000 });
     for (const x of scans.slice(0, 2))
       expect(within(runs).getByText(`Scan ${x.id}`)).toBeInTheDocument();
+  });
+});
+
+describe('run logs', () => {
+  async function openSession(api: Api, s: Session, status: string) {
+    await processList(api, [s]);
+    api.runs = async () => [{ id: 7, session: s.id, wrapperId: 4, at: Date.now(), status }];
+    await openList(api);
+    const row = await screen.findByText(s.label, {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(row));
+    return screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
+  }
+
+  it("follow a live run's log and keep what came before", async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    const log = vi
+      .fn<Api['runLog']>()
+      .mockResolvedValueOnce({
+        text: 'one\n',
+        since: 'a',
+        done: false,
+        whole: true,
+        tooLarge: false,
+      })
+      .mockResolvedValue({ text: 'two\n', since: null, done: true, whole: false, tooLarge: false });
+    api.runLog = log;
+    const panel = await openSession(api, s, 'Running');
+    await act(async () => fireEvent.click(within(panel).getByRole('button', { name: /^Session/ })));
+    expect(await within(panel).findByText('one')).toBeInTheDocument();
+    await waitFor(() => expect(within(panel).getByText(/^one\s+two\s*$/)).toBeInTheDocument(), {
+      timeout: 3000,
+    });
+    expect(log.mock.calls.map((c) => c.slice(1))).toEqual([
+      ['stdout', null],
+      ['stdout', 'a'],
+    ]);
+  });
+
+  it("open a failed run's log at once, and say plainly when XNAT refuses one", async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    api.runLog = async (_id, file) => {
+      if (file === 'stderr') throw new ApiError(403, "XNAT does not let you read this run's log.");
+      return { text: 'boom\n', since: null, done: true, whole: true, tooLarge: false };
+    };
+    const panel = await openSession(api, s, 'Failed');
+    expect(await within(panel).findByText('boom')).toBeInTheDocument();
+    await act(async () => fireEvent.click(within(panel).getByRole('tab', { name: 'stderr' })));
+    expect(
+      await within(panel).findByText("XNAT does not let you read this run's log."),
+    ).toBeInTheDocument();
+  });
+
+  it('offer a log too large to show in XNAT instead', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    api.runLog = async () => ({ text: '', since: null, done: true, whole: true, tooLarge: true });
+    const panel = await openSession(api, s, 'Failed');
+    expect(await within(panel).findByText(/This log is over 1 MiB/)).toBeInTheDocument();
+    expect(within(panel).getByText('Open it in XNAT')).toBeInTheDocument();
   });
 });

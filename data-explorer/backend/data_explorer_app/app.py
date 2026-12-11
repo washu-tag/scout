@@ -870,6 +870,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         }
 
+    @app.get("/api/process/runs/{container}/log/{file}")
+    async def process_log(
+        container: str,
+        file: str,
+        user: CurrentUser,
+        since: str | None = Query(None, max_length=40),
+    ):
+        return await process.log(app.state.settings, user.token, container, file, since)
+
     @app.post(LAUNCH_PATH)
     async def process_launch(
         user: CurrentUser,

@@ -62,7 +62,12 @@ and namespace use the `data-explorer` id too.
   owners' changes are kept on the worklist for the next launch; a password's value is never read
   back or kept, and a value Container Service would refuse (`;`, `&&`, `||`, a backtick or `(`)
   is refused before the launch. Launching is a same-origin JSON POST, sent with the user's token,
-  off unless `processing.launch=true`.
+  off unless `processing.launch=true`. Opening a run shows its stdout or stderr from Container
+  Service's `logSince`, which reads a live run's log and, once the run is over, the saved file; a
+  live run's log is followed every few seconds from where the last read ended. A log over 1 MiB
+  is offered as a link to XNAT instead, and of a log it follows the page keeps the last 1 MiB.
+  Container Service lets a run's launcher, the project's owners and site data admins read its
+  log; anyone else is told so.
 - Downloads: up to about 2 GB, one zip that XNAT builds from a download catalog
   (`/xapi/archive/downloadwithsize`, then `/xapi/archive/download/{id}/zip`). Larger ones open a
   download tab (`/downloads/<id>`, outside the launchpad's frame, since browsers refuse a folder

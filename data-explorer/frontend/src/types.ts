@@ -301,6 +301,17 @@ export interface Run {
   status: string;
 }
 
+/** Part of a run's log: all of it when ``whole``, else what came after the last poll. */
+export interface RunLog {
+  text: string;
+  /** Where to poll from next; null once the run is over. */
+  since: string | null;
+  done: boolean;
+  whole: boolean;
+  tooLarge: boolean;
+}
+export type LogFile = 'stdout' | 'stderr';
+
 export interface Launched {
   launched: number;
   failed: number;
@@ -576,6 +587,7 @@ export interface Api extends ListStore {
     scan?: string,
   ): Promise<CommandInput[]>;
   runs(project: string): Promise<Run[]>;
+  runLog(id: Run['id'], file: LogFile, since?: string | null): Promise<RunLog>;
   launch(
     wrapperId: number,
     root: string,

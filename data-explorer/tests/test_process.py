@@ -340,3 +340,68 @@ def test_the_page_launches_on_scans_it_can_read(monkeypatch):
     assert client.post("/api/process/launch", json=other).status_code == 404
     none = {"wrapperId": 5, "root": "scan"}
     assert client.post("/api/process/launch", json=none).status_code == 400
+
+
+def test_a_log_is_read_whole_then_tailed_from_where_xnat_says(monkeypatch):
+    answers = [
+        {"content": "hello\n", "fromFile": False, "timestamp": "2026-12-11T15:00:01Z"},
+        {"content": "world\n", "fromFile": False, "timestamp": "2026-12-11T15:00:09Z"},
+        {"content": "hello\nworld\n", "fromFile": True, "timestamp": "-1"},
+    ]
+    asked = []
+
+    async def fake_fetch(settings, token, path, query, limit):
+        asked.append((path, query, limit))
+        return json.dumps(answers[len(asked) - 1]).encode(), "application/json"
+
+    monkeypatch.setattr(xnat, "fetch", fake_fetch)
+
+    def read(since=None):
+        return asyncio.run(process.log(Settings(), "t", "12", "stdout", since))
+
+    assert read() == {
+        "text": "hello\n",
+        "since": "2026-12-11T15:00:01Z",
+        "done": False,
+        "whole": True,
+        "tooLarge": False,
+    }
+    assert read("2026-12-11T15:00:01Z")["text"] == "world\n"
+    last = read("2026-12-11T15:00:09Z")
+    assert last["done"] and last["whole"] and last["since"] is None
+    assert [a[:2] for a in asked] == [
+        ("/xapi/containers/12/logSince/stdout", {}),
+        ("/xapi/containers/12/logSince/stdout", {"since": "2026-12-11T15:00:01Z"}),
+        ("/xapi/containers/12/logSince/stdout", {"since": "2026-12-11T15:00:09Z"}),
+    ]
+    assert asked[0][2] == 2 * xnat.TEXT_BYTES
+
+
+@pytest.mark.parametrize(
+    "args",
+    [("1/../2", "stdout", None), ("12", "env", None), ("12", "stdout", "x&y=1")],
+)
+def test_a_log_request_checks_what_goes_into_the_path(monkeypatch, args):
+    asked = fake_get(monkeypatch, {})
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(process.log(Settings(), "t", *args))
+    assert exc.value.status_code == 400
+    assert asked == []
+
+
+def test_a_large_log_or_a_refusal_says_so_plainly(monkeypatch):
+    async def too_large(settings, token, path, query, limit):
+        raise xnat.TooLarge()
+
+    monkeypatch.setattr(xnat, "fetch", too_large)
+    found = asyncio.run(process.log(Settings(), "t", 12, "stderr", None))
+    assert found["tooLarge"] and found["text"] == ""
+
+    async def refused(settings, token, path, query, limit):
+        raise HTTPException(403, "XNAT did not allow this request.")
+
+    monkeypatch.setattr(xnat, "fetch", refused)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(process.log(Settings(), "t", 12, "stderr", None))
+    assert exc.value.status_code == 403
+    assert "launched it" in exc.value.detail

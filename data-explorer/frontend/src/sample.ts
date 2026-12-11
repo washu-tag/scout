@@ -15,6 +15,7 @@ import type {
   DicomTag,
   Dir,
   InputValues,
+  LogFile,
   Extras,
   Facet,
   FileGroup,
@@ -785,6 +786,35 @@ export function sampleApi(): Api {
           : 'Complete';
   };
   const wait = <T>(v: T, ms?: number) => new Promise<T>((ok) => setTimeout(() => ok(v), ms || 120));
+  // What a simulated run logs so far: a line a second while it runs, and why it failed on stderr.
+  const runLines = (r: SampleRun, file: LogFile) => {
+    const status = runStatus(r);
+    const cmd = SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!;
+    const input = r.scan ? `/input/SCANS/${r.scan}` : '/input';
+    const lines =
+      file === 'stderr'
+        ? status === 'Failed'
+          ? [
+              'Traceback (most recent call last):',
+              '  File "/app/run.py", line 42, in <module>',
+              `RuntimeError: no DICOM files under ${input}`,
+            ]
+          : []
+        : [
+            'hello logging',
+            `${cmd.name}: reading ${input}`,
+            ...Array.from({ length: 10 }, (_, i) => `step ${i + 1} of 10 done`),
+            ...(status === 'Complete'
+              ? [`wrote /output/${r.inputs['output-file'] || 'out.txt'}`]
+              : []),
+          ];
+    const seconds = Math.floor((Date.now() - r.at) / 1000) - 4;
+    return status === 'Running'
+      ? lines.slice(0, Math.max(0, seconds))
+      : status === 'Created'
+        ? []
+        : lines;
+  };
   const folded = foldInactive(db.projects, db.sessions, !!db.me.mergeInactiveSubjects);
   const shown = folded.projects;
   const all = folded.sessions;
@@ -1204,6 +1234,26 @@ export function sampleApi(): Api {
           })),
         150,
       ),
+    runLog: (id, file, since) => {
+      const r = runs.find((x) => String(x.id) === String(id));
+      if (!r) return Promise.reject(new ApiError(404, 'Not found in XNAT.'));
+      const lines = runLines(r, file);
+      const done = ['Complete', 'Failed'].includes(runStatus(r));
+      const from = since && !done ? Number(since) : 0;
+      return wait(
+        {
+          text: lines
+            .slice(from)
+            .map((l) => l + '\n')
+            .join(''),
+          since: done ? null : String(lines.length),
+          done,
+          whole: !since || done,
+          tooLarge: false,
+        },
+        120,
+      );
+    },
     launch: (wrapperId, root, targets, inputs) => {
       for (const t of targets)
         runs.push({ id: runs.length + 1, ...t, wrapperId, at: Date.now(), inputs: inputs || {} });

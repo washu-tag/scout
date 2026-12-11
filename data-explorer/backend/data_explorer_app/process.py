@@ -19,6 +19,10 @@ _TARGET = re.compile(
     r"(?:/scans/([A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}))?$"
 )
 _INPUT = re.compile(r"^[A-Za-z0-9_.\-]{1,100}$")
+_CONTAINER = re.compile(r"^[0-9]{1,18}$")
+# Where a live log's last poll got to, as Container Service gives it: an ISO 8601 time.
+_SINCE = re.compile(r"^[0-9][0-9T:.+\-Z]{0,39}$")
+LOG_FILES = ("stdout", "stderr")
 MAX_LAUNCH = 200
 MAX_INPUTS = 50
 MAX_VALUE = 10000
@@ -68,13 +72,80 @@ def _target(session: str, scan: str | None = None) -> str:
     return path + (f"/scans/{_check(scan, _ID, 'scan')}" if scan is not None else "")
 
 
-async def _json(settings: Settings, token: str, path: str, query: dict[str, str]):
+async def _json(
+    settings: Settings,
+    token: str,
+    path: str,
+    query: dict[str, str],
+    limit: int | None = None,
+):
     body, content_type = await xnat.fetch(
-        settings, token, path, query, settings.max_json_bytes
+        settings, token, path, query, limit or settings.max_json_bytes
     )
     if content_type != "application/json":
         raise HTTPException(502, "XNAT did not return JSON.")
     return json.loads(body)
+
+
+def _container(container_id) -> str:
+    return _check(str(container_id), _CONTAINER, "run")
+
+
+async def log(
+    settings: Settings, token: str, container_id, file: str, since: str | None
+) -> dict:
+    """A run's stdout or stderr, as text: all of it, or with ``since`` only what came after a
+    poll of a live run. Container Service answers from the saved log file once the run is over,
+    all of it again, so ``whole`` says the text replaces what was shown. A log over TEXT_BYTES
+    is not returned."""
+    container = _container(container_id)
+    if file not in LOG_FILES:
+        raise HTTPException(400, "That is not a valid log.")
+    query = {"since": _check(since, _SINCE, "log position")} if since else {}
+    try:
+        found = await _json(
+            settings,
+            token,
+            f"/xapi/containers/{container}/logSince/{file}",
+            query,
+            2 * xnat.TEXT_BYTES,
+        )
+    except xnat.TooLarge:
+        return {
+            "text": "",
+            "since": None,
+            "done": True,
+            "whole": True,
+            "tooLarge": True,
+        }
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            raise HTTPException(
+                403,
+                "XNAT does not let you read this run's log. The person who launched it"
+                " and the project's owners can.",
+            ) from None
+        raise
+    text = found.get("content") if isinstance(found, dict) else None
+    if not isinstance(text, str):
+        raise HTTPException(502, "XNAT did not return the log.")
+    if len(text.encode()) > xnat.TEXT_BYTES:
+        return {
+            "text": "",
+            "since": None,
+            "done": True,
+            "whole": True,
+            "tooLarge": True,
+        }
+    stamp = found.get("timestamp")
+    done = not isinstance(stamp, str) or stamp == "-1"
+    return {
+        "text": text,
+        "since": None if done else stamp,
+        "done": done,
+        "whole": bool(found.get("fromFile")) or not since,
+        "tooLarge": False,
+    }
 
 
 async def commands(

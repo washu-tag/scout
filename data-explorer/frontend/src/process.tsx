@@ -1,13 +1,15 @@
 /* XNAT Container Service runs: what a status means, the inputs a command takes, and launching it.
  Every call goes to XNAT as the signed-in user, so XNAT decides what they may see and run. */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Ctx } from './ctx';
+import { OutLink, xnatHref } from './explorer';
 import { fmt } from './format';
 import { xnatProject } from './inactive';
 import type {
   CommandInput,
   InputValues,
   Launched,
+  LogFile,
   Run,
   Scan,
   Session,
@@ -481,8 +483,134 @@ export function LaunchDialog({
   );
 }
 
-/** Every run on a session, each with what it ran on: by scan, then newest first. */
-export function RunList({ ctx, session, runs }: { ctx: Ctx; session: Session; runs: Run[] }) {
+// The most of a log the page keeps while following a run; earlier lines go first.
+const LOG_MAX = 1024 * 1024;
+interface Shown {
+  key: string;
+  text: string;
+  cut: boolean;
+  done: boolean;
+  tooLarge: boolean;
+  error: Error | null;
+}
+
+/** A run's stdout or stderr, followed while the run goes on. */
+export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
+  const [file, setFile] = useState<LogFile>('stdout');
+  const [log, setLog] = useState<Shown | null>(null);
+  const key = `${run.id}:${file}`;
+  const api = ctx.api;
+  useEffect(() => {
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let since: string | null = null;
+    let text = '';
+    let cut = false;
+    const poll = async () => {
+      try {
+        const r = await api.runLog(run.id, file, since);
+        if (!live) return;
+        text = r.whole ? r.text : text + r.text;
+        cut = !r.whole && cut;
+        if (text.length > LOG_MAX) {
+          text = text.slice(-LOG_MAX);
+          cut = true;
+        }
+        since = r.since;
+        setLog({ key, text, cut, done: r.done, tooLarge: r.tooLarge, error: null });
+        if (!r.done) timer = setTimeout(poll, api.mode === 'sample' ? 1000 : 4000);
+      } catch (e) {
+        if (live)
+          setLog({
+            key,
+            text,
+            cut,
+            done: true,
+            tooLarge: false,
+            error: e instanceof Error ? e : new Error(String(e)),
+          });
+      }
+    };
+    poll();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [api, run.id, file, key]);
+  const shown = log && log.key === key ? log : null;
+  return (
+    <div className="run-log">
+      <div className="p-row">
+        <div className="seg" role="tablist" aria-label="Log">
+          {(['stdout', 'stderr'] as const).map((f) => (
+            <button
+              key={f}
+              role="tab"
+              aria-selected={file === f}
+              className={file === f ? 'on' : ''}
+              onClick={() => setFile(f)}
+            >
+              {f}
+            </button>
+          ))}
+        </div>
+        {shown && !shown.done && (
+          <span className="muted" style={{ fontSize: '13px' }}>
+            Following the run…
+          </span>
+        )}
+      </div>
+      {!shown && <Loading what="the log" />}
+      {shown?.error && <Failed error={shown.error} />}
+      {shown?.tooLarge && (
+        <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
+          {'This log is over 1 MiB, too large to show here. '}
+          <OutLink
+            ctx={ctx}
+            href={xnatHref(
+              ctx,
+              `/xapi/containers/${encodeURIComponent(String(run.id))}/logs/${file}`,
+            )}
+            cls="link"
+          >
+            Open it in XNAT
+          </OutLink>
+        </p>
+      )}
+      {shown?.cut && (
+        <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
+          Earlier lines are left out. This shows the last 1 MiB.
+        </p>
+      )}
+      {shown &&
+        !shown.error &&
+        !shown.tooLarge &&
+        (shown.text ? (
+          <pre className="text-pv">{shown.text}</pre>
+        ) : (
+          <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
+            {shown.done ? 'This log is empty.' : 'Nothing logged yet.'}
+          </p>
+        ))}
+    </div>
+  );
+}
+
+/** Every run on a session, each with what it ran on: by scan, then newest first. Opening one
+ shows its log. */
+export function RunList({
+  ctx,
+  session,
+  runs,
+  open: first,
+}: {
+  ctx: Ctx;
+  session: Session;
+  runs: Run[];
+  /** The run shown open at first. */
+  open?: Run['id'];
+}) {
+  const [open, setOpen] = useState<Run['id'] | null>(first ?? null);
   const onScans = runs.some((r) => r.scan);
   const scans = useLoad(
     () => (onScans ? ctx.api.scans(session.id) : Promise.resolve(null)),
@@ -498,24 +626,37 @@ export function RunList({ ctx, session, runs }: { ctx: Ctx; session: Session; ru
     <div className="run-list" aria-label="Runs">
       {sorted.map((r) => {
         const [label, tone] = RUN(r.status);
+        const on = open === r.id;
         return (
-          <div key={r.id} className={`run-row${newest.has(r.id) ? '' : ' old'}`}>
-            <span className="run-what">
-              {r.scan ? (
-                <>
-                  {`Scan ${r.scan}`}
-                  {named.get(r.scan) && <span className="muted"> {named.get(r.scan)}</span>}
-                </>
-              ) : (
-                'Session'
-              )}
-            </span>
-            <Pill tone={tone} dot>
-              {label}
-            </Pill>
-            <span className="muted num" style={{ marginLeft: 'auto' }}>
-              {fmt.rel(when(r.at))}
-            </span>
+          <div key={r.id} className={`run-item${newest.has(r.id) ? '' : ' old'}`}>
+            <button
+              className="run-row"
+              aria-expanded={on}
+              onClick={() => setOpen(on ? null : r.id)}
+            >
+              <Icon name={on ? 'down' : 'right'} size={14} />
+              <span className="run-what">
+                {r.scan ? (
+                  <>
+                    {`Scan ${r.scan}`}
+                    {named.get(r.scan) && <span className="muted"> {named.get(r.scan)}</span>}
+                  </>
+                ) : (
+                  'Session'
+                )}
+              </span>
+              <Pill tone={tone} dot>
+                {label}
+              </Pill>
+              <span className="muted num" style={{ marginLeft: 'auto' }}>
+                {fmt.rel(when(r.at))}
+              </span>
+            </button>
+            {on && (
+              <div className="run-more">
+                <LogView ctx={ctx} run={r} />
+              </div>
+            )}
           </div>
         );
       })}

@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx, Worklists } from './ctx';
-import { Gone, OutLink, ScanView, SessionDetail, xnatHref } from './explorer';
+import { Gone, ScanView, SessionDetail } from './explorer';
 import { EMPTY_FILTER } from './filters';
 import { describeFilter } from './find';
 import { fmt, iso } from './format';
@@ -2470,6 +2470,7 @@ function ProcessPanel({
   const failedScans = latest(all)
     .filter((r) => RUN(r.status)[0] === 'Failed' && r.scan)
     .map((r) => r.scan!);
+  const failedRun = latest(all).find((r) => RUN(r.status)[0] === 'Failed')?.id;
   const runStatus = run?.status;
   const prev = useRef(runStatus);
   useEffect(() => {
@@ -2515,23 +2516,22 @@ function ProcessPanel({
         {!run
           ? 'Not run on this session yet.'
           : onScans
-            ? `Last run on each scan: ${tallyOf(latest(all))}. `
+            ? `Last run on each scan: ${tallyOf(latest(all))}.`
             : RUN(run.status)[2] === 'live'
               ? 'Running in XNAT. This updates by itself.'
               : RUN(run.status)[0] === 'Complete'
                 ? 'Finished. Its output is listed under Files below.'
-                : `The run ended with status “${run.status}”. `}
-        {run && RUN(run.status)[2] !== 'live' && RUN(run.status)[0] !== 'Complete' && (
-          <OutLink
-            ctx={ctx}
-            href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
-            cls="link"
-          >
-            See its log in the legacy view
-          </OutLink>
-        )}
+                : `The run ended with status “${run.status}”. Its log is below.`}
       </p>
-      {all.length > 0 && <RunList ctx={ctx} session={session} runs={all} />}
+      {all.length > 0 && (
+        <RunList
+          key={failedRun ?? 'runs'}
+          ctx={ctx}
+          session={session}
+          runs={all}
+          open={failedRun}
+        />
+      )}
       {launching && w.command && (
         <LaunchDialog
           ctx={ctx}
