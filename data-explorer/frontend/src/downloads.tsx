@@ -379,8 +379,7 @@ interface RunProps {
   report: Report;
 }
 
-const CANCEL =
-  "Cancel this download? You won't be able to resume it. Files already saved stay where they are.";
+const CANCEL = "Cancel this download? You won't be able to resume it.";
 
 function Where({ label, dir, name }: { label: string; dir: string | null; name: string }) {
   return (
@@ -755,7 +754,7 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
     </>
   ) : state === 'running' ? (
     <>
-      <button className="btn" onClick={() => stop('pause')} title="Stop for now; Resume carries on">
+      <button className="btn" onClick={() => stop('pause')}>
         Pause
       </button>
       <button
@@ -897,23 +896,19 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
           name={name}
         />
       )}
-      {needFolder && !saved && (
-        <p className="muted">If the download stops, Resume picks up where it left off.</p>
-      )}
       {state === 'running' && (
         <div className="note t-slate">
           <Icon name="lock" />
-          Keep this tab open until the download finishes. Data Explorer keeps your computer awake
-          until then.
+          Keep this tab open until the download finishes.
         </div>
       )}
       {seen.auth && (
         <div className="note t-amber">
           <Icon name="alert" />
           <span>
-            {'Your Scout session ended. '}
+            {'Your session ended. '}
             <a href={`/auth/login?rd=${encodeURIComponent(location.pathname)}`}>Sign in again</a>,
-            then Resume: files already saved are skipped.
+            then Resume.
           </span>
         </div>
       )}
@@ -1054,9 +1049,7 @@ function PartsRun({ ctx, job, sessions, plan, name, report }: RunProps) {
       <p className="muted" style={{ margin: 0 }}>
         {"This browser can't save into a folder, so the download is split into "}
         {fmt.plural(parts.length, 'zip')}
-        {
-          ' of about 2 GB. Each one downloads on its own and can be fetched again if it fails. Chrome or Edge can save straight to a folder instead, with progress across the whole download.'
-        }
+        {' of about 2 GB. Chrome or Edge can save to a folder instead.'}
       </p>
       <div className="dm-parts">
         {parts.map((p, i) => (
@@ -1140,8 +1133,7 @@ function Finished({ ctx, job, name }: { ctx: Ctx; job: DownloadRecord; name: str
           <div>
             <h2>{`All ${fmt.plural(files, 'zip part')} sent to your browser`}</h2>
             <p className="muted num">
-              {`${fmt.plural(job.sessions.length, 'session')} · ${fmt.bytes(bytes)}`}. Your
-              browser's downloads list shows where they were saved.
+              {`${fmt.plural(job.sessions.length, 'session')} · ${fmt.bytes(bytes)}`}
             </p>
           </div>
         </div>
@@ -1208,11 +1200,6 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
           <Tile tone="indigo" icon="download" />
           <div>
             <h2>Downloads run in their own tab</h2>
-            <p className="muted">
-              Your browser won't let a page inside Scout's frame choose a folder, so downloads open
-              in a tab of their own, without Scout's menu. They keep going there while you use the
-              rest of Scout.
-            </p>
             <a className="btn primary" href={location.pathname} target="_blank" rel="noopener">
               <Icon name="external" />
               Open in its own tab
@@ -1477,15 +1464,7 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
                   </span>
                   <span className="dlr-state">
                     <span className="dlr-line">
-                      <Pill
-                        tone={stTone}
-                        dot
-                        title={
-                          isZip(d)
-                            ? 'Your browser saves the zip. Its own downloads list shows whether it finished.'
-                            : undefined
-                        }
-                      >
+                      <Pill tone={stTone} dot>
                         {label}
                         {d.live && d.status === 'listing'
                           ? ` ${d.filesDone || 0} of ${d.filesTotal || 0}`

@@ -170,6 +170,52 @@ describe('the sample site', () => {
     expect(await screen.findByLabelText('Name')).toHaveValue(`${me.username}_${day}`);
   });
 
+  it('starts a new worklist on Scan QC and offers no Review task', async () => {
+    await open();
+    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(project));
+    const subjects = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
+    const subject = await within(subjects).findByText('PN-0026', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(subject));
+    const sessions = await screen.findByRole('listbox', { name: 'Sessions' }, { timeout: 3000 });
+    fireEvent.click((await within(sessions).findAllByRole('checkbox', {}, { timeout: 3000 }))[0]);
+    fireEvent.click(
+      within(screen.getByRole('region', { name: 'Selected sessions' })).getByText(
+        'Add to worklist',
+      ),
+    );
+    const tasks = await screen.findByRole('radiogroup', { name: 'Task for each session' });
+    expect(within(tasks).getByRole('radio', { name: /^Scan QC/ })).toBeChecked();
+    expect(within(tasks).queryByRole('radio', { name: /^Review/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['before any work', [], false],
+    ['once a session is done', ['done'], true],
+    ['once a session is skipped', ['skipped'], true],
+  ] as const)("lets the owner change a worklist's task only %s", async (_, states, locked) => {
+    localStorage.setItem('scout-data-explorer-sample-seeded', '1');
+    const api = sampleApi();
+    const me = await api.me();
+    const sessions = await someSessions(api);
+    await api.createList({
+      name: 'Chest QC',
+      kind: 'qc',
+      items: sessions.map((s, i) => ({ session: s.id, state: states[i] || 'todo' })),
+    });
+    render(<App api={api} me={me} />);
+    const card = await screen.findByText('Chest QC', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(card));
+    const change = await screen.findByRole('button', { name: 'Change task' }, { timeout: 3000 });
+    if (locked) {
+      expect(change).toBeDisabled();
+      expect(change.parentElement).toHaveAttribute(
+        'title',
+        "Work has started, so the task can't change.",
+      );
+    } else expect(change).toBeEnabled();
+  });
+
   it('marks finished worklists complete and puts them after the others', async () => {
     localStorage.setItem('scout-data-explorer-sample-seeded', '1');
     const api = sampleApi();
@@ -246,8 +292,31 @@ describe('the sample site', () => {
     api.runs = async () => [{ id: 1, session: s.id, wrapperId: 7, at: Date.now(), status }];
     await openInWorklist(api, me, 'Debug runs', s.label);
     const card = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
-    await within(card).findByText(/^(Finished|The run ended|Running in XNAT)/);
+    await within(card).findByText(/^(Finished|The run ended|Running)/);
     expect(within(card).queryByRole('button', { name: 'Check now' }) !== null).toBe(shown);
+  });
+
+  it("opens a scan's page from scan QC, by click or with O", async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    const [s] = await someSessions(api, 1);
+    await api.createList({ name: 'Solo QC', kind: 'qc', items: [{ session: s.id }] });
+    await openInWorklist(api, me, 'Solo QC', s.label);
+    const panel = await screen.findByRole('region', { name: 'Scan QC' }, { timeout: 3000 });
+    const [first, second] = await within(panel).findAllByRole(
+      'button',
+      { name: /^Open scan / },
+      { timeout: 3000 },
+    );
+    await act(async () => fireEvent.click(second));
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    const name = second.getAttribute('aria-label')!.replace(/^Open scan (\S+), /, '$1 · ');
+    expect(await within(crumbs).findByText(name)).toBeInTheDocument();
+    expect(second).toHaveAttribute('aria-current', 'page');
+
+    await act(async () => fireEvent.keyDown(window, { key: 'k' }));
+    await act(async () => fireEvent.keyDown(window, { key: 'o' }));
+    expect(first).toHaveAttribute('aria-current', 'page');
   });
 
   it('links a session in a worklist to its project', async () => {
