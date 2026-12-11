@@ -112,8 +112,9 @@ All actions referenced with `uses:` — first-party (`actions/*`, `github/codeql
 #### Temporary upstream dependency exceptions
 
 Fix dependencies Scout controls using published releases. For libraries bundled
-inside upstream Spark jars or pip, use the per-image `.trivyignore.yaml` with the
-advisory ID, affected jar path or package version, rationale and expiration date.
+inside upstream Spark jars or pip, or pinned by an end-of-life client with no fixed
+release that fits, use the per-image `.trivyignore.yaml` with the advisory ID,
+affected jar path or package version, rationale and expiration date.
 Do not repackage Hadoop/Parquet jars or maintain a Scout build of pip solely to
 clear the scan. Suppression accepts the stated risk; it does not patch the image.
 
@@ -126,6 +127,12 @@ These exceptions expire on January 31, 2027:
   that every transitive path is unreachable, so ingestion DoS remains a residual
   risk. Remove the exceptions when a supported Spark/Delta combination includes
   fixed Jackson copies, including the shaded copies, and passes ingestion tests.
+- **Transformer Hive client:** the Hive 3.1.3 metastore client under
+  `opt/spark/hive-3.1.3/` needs libthrift 0.9.x: Hive 3 is end of life and its
+  Thrift code is generated for it. The client talks plain Thrift only to
+  Scout's in-cluster metastore. Remove the exceptions when every site runs a
+  Hive 4 metastore and the transformer moves to a Hive 4 client. Three more
+  libthrift findings share Spark's libthrift entries, which don't expire.
 - **Notebook pip:** pip 26.2.2 still vendors urllib3 2.7.0. The main environment
   uses urllib3 >=2.8.0. The TLS advisory concerns HTTPS forwarding-proxy settings,
   unlike Scout's HTTPS package-index URL; custom user proxy settings remain a risk.
