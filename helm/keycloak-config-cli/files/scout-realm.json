@@ -948,7 +948,8 @@
           user's browser (authorization code + PKCE, RFC 8252 loopback redirect:
           Keycloak accepts any port on the registered 127.0.0.1 URI) and call XNAT
           with the access token. Public, so not a fragment: fragments always carry a
-          secret. fullScopeAllowed: false keeps the token's audience to xnat. */}}
+          secret. fullScopeAllowed: false keeps the token's audience to XNAT: xnat and
+          its URL, both from the xnat-audience scope. */}}
       {
         "name": "XNAT desktop tools and scripts",
         "description": "Desktop tools and scripts that call XNAT's API",
