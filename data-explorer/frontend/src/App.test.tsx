@@ -222,8 +222,9 @@ describe('the sample site', () => {
     const me = await api.me();
     const sessions = await someSessions(api);
     const items = sessions.map((s) => ({ session: s.id }));
-    await api.createList({ name: 'Open review', items });
+    await api.createList({ kind: 'qc', name: 'Open review', items });
     await api.createList({
+      kind: 'qc',
       name: 'Finished review',
       items: [
         { ...items[0], state: 'done' },
@@ -264,6 +265,7 @@ describe('the sample site', () => {
     const me = await api.me();
     const sessions = await someSessions(api);
     await api.createList({
+      kind: 'qc',
       name: 'Solo review',
       items: sessions.map((s) => ({ session: s.id })),
       ...from,
@@ -324,7 +326,7 @@ describe('the sample site', () => {
     const me = await api.me();
     const [s] = await someSessions(api, 1);
     const name = (await api.projects()).find((p) => p.id === s.project)!.name;
-    await api.createList({ name: 'Solo review', items: [{ session: s.id }] });
+    await api.createList({ kind: 'qc', name: 'Solo review', items: [{ session: s.id }] });
     await openInWorklist(api, me, 'Solo review', s.label);
     const link = await screen.findByRole('button', { name }, { timeout: 3000 });
     await act(async () => fireEvent.click(link));
@@ -338,6 +340,7 @@ describe('the sample site', () => {
     const me = await api.me();
     const sessions = await someSessions(api);
     await api.createList({
+      kind: 'qc',
       name: 'Solo review',
       items: sessions.map((s) => ({ session: s.id })),
     });
@@ -435,6 +438,7 @@ describe('download options', () => {
     const me = { ...(await api.me()), showDownloads: show };
     const sessions = await someSessions(api);
     await api.createList({
+      kind: 'qc',
       name: 'Solo review',
       items: sessions.map((s) => ({ session: s.id })),
     });
@@ -1003,7 +1007,7 @@ describe('the live site', () => {
           {
             id: 'W1',
             name: 'Shared review',
-            kind: 'review',
+            kind: 'qc',
             command: null,
             role: 'owner',
             createdBy: 'u',
@@ -1018,7 +1022,7 @@ describe('the live site', () => {
       'GET /api/worklists/W1': {
         id: 'W1',
         name: 'Shared review',
-        kind: 'review',
+        kind: 'qc',
         command: null,
         ask: '',
         filter: {},
@@ -1312,7 +1316,11 @@ describe('sessions held elsewhere', () => {
   it('say plainly in a worklist which are no longer visible', async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);
-    await api.createList({ name: 'Mixed', items: [{ session: s.id }, { session: GONE }] });
+    await api.createList({
+      kind: 'qc',
+      name: 'Mixed',
+      items: [{ session: s.id }, { session: GONE }],
+    });
     render(<App api={api} me={await api.me()} />);
     const target5 = await screen.findByText('Mixed', {}, { timeout: 3000 });
     await act(async () => fireEvent.click(target5));

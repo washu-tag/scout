@@ -8,7 +8,7 @@ from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
-from data_explorer_app.worklists import Store
+from data_explorer_app.worklists import SCHEMA, Store
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -687,21 +687,63 @@ def test_a_split_hands_out_only_sessions_the_owner_can_see(as_user):
     assert refused.status_code == 400
 
 
-def test_a_new_worklist_cant_be_review(as_user):
+def test_a_worklist_cant_be_review(as_user):
     alice = as_user("alice")
     body = {"name": "Old", "items": [{"session": "E1"}]}
     assert alice.post("/api/worklists", json=body).status_code == 400
-    assert (
-        alice.post("/api/worklists", json={**body, "kind": "review"}).status_code == 400
-    )
-    moved = alice.post("/api/worklists", json={**body, "kind": "review", "moved": True})
-    assert moved.status_code == 200
-    wid = moved.json()["id"]
-    assert alice.get(f"/api/worklists/{wid}").json()["kind"] == "review"
+    for extra in ({"kind": "review"}, {"kind": "review", "moved": True}):
+        assert alice.post("/api/worklists", json={**body, **extra}).status_code == 400
+    wid = alice.post("/api/worklists", json={**body, "kind": "qc"}).json()["id"]
     assert (
         alice.patch(f"/api/worklists/{wid}", json={"kind": "review"}).status_code == 400
     )
-    assert alice.patch(f"/api/worklists/{wid}", json={"kind": "qc"}).status_code == 200
+
+
+def test_starting_up_removes_review_worklists(db):
+    old = SCHEMA[: SCHEMA.index("DO $$")].replace(
+        "CHECK (kind IN ('qc', 'annotate', 'process'))",
+        "CHECK (kind IN ('review', 'qc', 'annotate', 'process'))",
+    )
+    with psycopg.connect(db, autocommit=True) as conn:
+        conn.execute(old)
+        for wid, kind in (
+            ("00000000-0000-0000-0000-000000000001", "review"),
+            ("00000000-0000-0000-0000-000000000002", "qc"),
+        ):
+            conn.execute(
+                "INSERT INTO worklists (id, name, kind, created_by) VALUES (%s, 'x', %s, 'alice')",
+                (wid, kind),
+            )
+            conn.execute(
+                "INSERT INTO members (worklist_id, username, role, added_by)"
+                " VALUES (%s, 'alice', 'owner', 'alice')",
+                (wid,),
+            )
+            conn.execute(
+                "INSERT INTO items (worklist_id, session_id, project, position)"
+                " VALUES (%s, 'E1', 'P1', 0)",
+                (wid,),
+            )
+            conn.execute(
+                "INSERT INTO events (worklist_id, actor, action) VALUES (%s, 'alice', 'created')",
+                (wid,),
+            )
+
+    async def start():
+        store = Store(db)
+        await store.open()
+        await store.close()
+
+    asyncio.run(start())
+    asyncio.run(start())
+    with psycopg.connect(db, autocommit=True) as conn:
+        for table in ("worklists", "members", "items", "events"):
+            ids = conn.execute(
+                f"SELECT DISTINCT {'id' if table == 'worklists' else 'worklist_id'}::text FROM {table}"
+            ).fetchall()
+            assert ids == [("00000000-0000-0000-0000-000000000002",)], table
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("UPDATE worklists SET kind = 'review' WHERE kind = 'qc'")
 
 
 def test_a_worklist_asks_xnat_about_its_own_sessions_only(as_user, xnat_access):

@@ -1,6 +1,5 @@
 /* Worklists: sessions to work through one at a time, alone or shared. Each has a kind that decides
- the task on every session: a plain review, scan QC, annotation in the viewer, or an XNAT
- container run. Owners share a worklist, assign its sessions and change the task; readers take
+ the task on every session: scan QC, annotation in the viewer, or an XNAT container run. Owners share a worklist, assign its sessions and change the task; readers take
  the next session and work it. A worklist holds session references only: everyone sees just the
  sessions their own XNAT access shows. Annotations and runs live in XNAT and are read back. */
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
@@ -69,12 +68,6 @@ interface PanelHandle {
 
 const MAX_ITEMS = 1000;
 const KINDS: Record<WorklistKind, KindInfo> = {
-  review: {
-    label: 'Review',
-    icon: 'eye',
-    tone: 'indigo',
-    about: 'Open each session and mark it done.',
-  },
   qc: {
     label: 'Scan QC',
     icon: 'check',
@@ -167,7 +160,7 @@ const Bar = ({ pct, label }: { pct: number; label: string }) => (
   </span>
 );
 const KindPill = ({ kind }: { kind: WorklistKind }) => {
-  const k = KINDS[kind] || KINDS.review;
+  const k = KINDS[kind];
   return (
     <Pill tone={k.tone}>
       <Icon name={k.icon} size={13} />
@@ -302,19 +295,24 @@ function TaskPicker({
       <div>
         <span className="label">Task for each session</span>
         <div className="kinds" role="radiogroup" aria-label="Task for each session">
-          {KIND_LIST.filter(
-            ([k]) => k !== 'review' && (k !== 'process' || ctx.me.canLaunch || kind === 'process'),
-          ).map(([k, v]) => (
-            <label key={k} className={`radio-card${kind === k ? ' on' : ''}`}>
-              <input type="radio" name="wl-kind" checked={kind === k} onChange={() => setKind(k)} />
-              <span>
-                <b>
-                  <Icon name={v.icon} size={14} /> {v.label}
-                </b>
-                <span>{v.about}</span>
-              </span>
-            </label>
-          ))}
+          {KIND_LIST.filter(([k]) => k !== 'process' || ctx.me.canLaunch || kind === 'process').map(
+            ([k, v]) => (
+              <label key={k} className={`radio-card${kind === k ? ' on' : ''}`}>
+                <input
+                  type="radio"
+                  name="wl-kind"
+                  checked={kind === k}
+                  onChange={() => setKind(k)}
+                />
+                <span>
+                  <b>
+                    <Icon name={v.icon} size={14} /> {v.label}
+                  </b>
+                  <span>{v.about}</span>
+                </span>
+              </label>
+            ),
+          )}
         </div>
       </div>
       {kind === 'process' && (
@@ -590,7 +588,7 @@ export function AddToWorklist({
           </span>
         </label>
         {mine.map((w) => {
-          const k = KINDS[w.kind] || KINDS.review;
+          const k = KINDS[w.kind];
           return (
             <label key={w.id} className={`radio-card${target === w.id ? ' on' : ''}`}>
               <input
@@ -641,7 +639,7 @@ function ChangeTask({
     () => w.items.map((i) => known.map.get(i.id)).filter((s): s is Session => !!s),
     [w.items, known.map],
   );
-  const was = w.kind || 'review';
+  const was = w.kind;
   const [kind, setKind] = useState<WorklistKind>(was);
   const [command, setCommand] = useState<WorklistCommand | null>(w.command || null);
   const unchanged =
@@ -888,8 +886,7 @@ function MoveLocal({ ctx }: { ctx: Ctx }) {
       try {
         await ctx.api.createList({
           name: w.name,
-          kind: w.kind || 'review',
-          moved: true,
+          kind: w.kind,
           command: w.command || null,
           ask: w.ask || '',
           filter: w.filter || {},
@@ -939,7 +936,7 @@ export function WorklistsButton({ ctx }: { ctx: Ctx }) {
       head={lists.length ? undefined : `No worklists yet. ${WORKLIST_HOW}`}
       items={lists.map((w) => ({
         label: `${w.name} · ${fmt.plural(w.counts.total, 'session')}`,
-        icon: (KINDS[w.kind] || KINDS.review).icon,
+        icon: KINDS[w.kind].icon,
         badge: complete(w) && <CompletePill />,
         onSelect: () => ctx.nav({ view: 'worklist', worklist: w.id }),
       }))}
@@ -987,7 +984,7 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
       {move}
       <div className="grid3">
         {shown.map((w) => {
-          const k = KINDS[w.kind] || KINDS.review;
+          const k = KINDS[w.kind];
           const c = w.counts;
           const fin = c.done + c.skipped;
           const pct = c.total ? Math.round((fin / c.total) * 100) : 0;
@@ -1243,7 +1240,7 @@ function Overview({
   const [modal, setModal] = useState<'share' | 'task' | null>(null);
   const [show, setShow] = useState<Show>('all');
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
-  const k = KINDS[w.kind] || KINDS.review;
+  const k = KINDS[w.kind];
   const started = !!w.launchedAt || w.items.some((i) => i.state !== 'todo' || i.result);
   const runMap = runs.runs;
   const goneIds = new Set(known.missing);
@@ -1843,7 +1840,7 @@ function Activity({ ctx, w, known }: { ctx: Ctx; w: LoadedWorklist; known: Known
       case 'split':
         return `split ${fmt.plural(d.items || 0, 'session')} among ${(d.among || []).map((u) => who(u)).join(', ')}`;
       case 'task':
-        return `changed the task to ${((d.kind && KINDS[d.kind]) || KINDS.review).label}${d.command ? ` (${d.command})` : ''}`;
+        return `changed the task${d.kind && KINDS[d.kind] ? ` to ${KINDS[d.kind].label}` : ''}${d.command ? ` (${d.command})` : ''}`;
       case 'renamed':
         return `renamed it “${d.name}”`;
       case 'launched':
