@@ -302,24 +302,19 @@ function TaskPicker({
       <div>
         <span className="label">Task for each session</span>
         <div className="kinds" role="radiogroup" aria-label="Task for each session">
-          {KIND_LIST.filter(([k]) => k !== 'process' || ctx.me.canLaunch || kind === 'process').map(
-            ([k, v]) => (
-              <label key={k} className={`radio-card${kind === k ? ' on' : ''}`}>
-                <input
-                  type="radio"
-                  name="wl-kind"
-                  checked={kind === k}
-                  onChange={() => setKind(k)}
-                />
-                <span>
-                  <b>
-                    <Icon name={v.icon} size={14} /> {v.label}
-                  </b>
-                  <span>{v.about}</span>
-                </span>
-              </label>
-            ),
-          )}
+          {KIND_LIST.filter(
+            ([k]) => k !== 'review' && (k !== 'process' || ctx.me.canLaunch || kind === 'process'),
+          ).map(([k, v]) => (
+            <label key={k} className={`radio-card${kind === k ? ' on' : ''}`}>
+              <input type="radio" name="wl-kind" checked={kind === k} onChange={() => setKind(k)} />
+              <span>
+                <b>
+                  <Icon name={v.icon} size={14} /> {v.label}
+                </b>
+                <span>{v.about}</span>
+              </span>
+            </label>
+          ))}
         </div>
       </div>
       {kind === 'process' && (
@@ -404,7 +399,7 @@ export function SaveWorklist({
   const summary = describeFilter(filter, ctx).join(' · ');
   const dated = `${ctx.me.username}_${iso(new Date()).slice(2).replace(/-/g, '')}`;
   const [name, setName] = useState(ask || dated);
-  const [kind, setKind] = useState<WorklistKind>('review');
+  const [kind, setKind] = useState<WorklistKind>('qc');
   const [command, setCommand] = useState<WorklistCommand | null>(null);
   const [busy, setBusy] = useState(false);
   const items = (known.loading ? ids : sessions.map((s) => s.id)).slice(0, MAX_ITEMS);
@@ -911,6 +906,7 @@ function MoveLocal({ ctx }: { ctx: Ctx }) {
         await ctx.api.createList({
           name: w.name,
           kind: w.kind || 'review',
+          moved: true,
           command: w.command || null,
           ask: w.ask || '',
           filter: w.filter || {},

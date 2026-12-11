@@ -170,6 +170,25 @@ describe('the sample site', () => {
     expect(await screen.findByLabelText('Name')).toHaveValue(`${me.username}_${day}`);
   });
 
+  it('starts a new worklist on Scan QC and offers no Review task', async () => {
+    await open();
+    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(project));
+    const subjects = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
+    const subject = await within(subjects).findByText('PN-0026', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(subject));
+    const sessions = await screen.findByRole('listbox', { name: 'Sessions' }, { timeout: 3000 });
+    fireEvent.click((await within(sessions).findAllByRole('checkbox', {}, { timeout: 3000 }))[0]);
+    fireEvent.click(
+      within(screen.getByRole('region', { name: 'Selected sessions' })).getByText(
+        'Add to worklist',
+      ),
+    );
+    const tasks = await screen.findByRole('radiogroup', { name: 'Task for each session' });
+    expect(within(tasks).getByRole('radio', { name: /^Scan QC/ })).toBeChecked();
+    expect(within(tasks).queryByRole('radio', { name: /^Review/ })).not.toBeInTheDocument();
+  });
+
   it('marks finished worklists complete and puts them after the others', async () => {
     localStorage.setItem('scout-data-explorer-sample-seeded', '1');
     const api = sampleApi();

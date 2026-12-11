@@ -400,6 +400,8 @@ export interface Worklist {
 export interface NewWorklist {
   name: string;
   kind?: WorklistKind;
+  /** Moved from browser storage, so it may keep the retired Review task. */
+  moved?: boolean;
   command?: WorklistCommand | null;
   ask?: string;
   filter?: Partial<Filter>;

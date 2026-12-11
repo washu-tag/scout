@@ -14,6 +14,8 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 KINDS = ("review", "qc", "annotate", "process")
+# The tasks a new worklist may take; Review stays valid for ones moved from a browser.
+NEW_KINDS = ("qc", "annotate", "process")
 ROLES = ("owner", "reader")
 PROJECT_ROLES = ("owner", "member", "collaborator")
 STATES = ("todo", "done", "skipped")
@@ -383,8 +385,8 @@ class Store:
         self, username: str, body: dict, project_of: dict[str, str]
     ) -> str:
         name = _text(body.get("name"), 200, "name", empty=False)
-        kind = body.get("kind") or "review"
-        if kind not in KINDS:
+        kind = body.get("kind")
+        if kind not in (KINDS if body.get("moved") is True else NEW_KINDS):
             raise _bad("That is not a valid task.")
         command = _command(kind, body.get("command"))
         ask = _text(body.get("ask") or "", 500, "request")
@@ -595,7 +597,7 @@ class Store:
                 await self._event(conn, wid, username, "renamed", detail={"name": name})
             if "kind" in changes:
                 kind = changes["kind"]
-                if kind not in KINDS:
+                if kind not in NEW_KINDS:
                     raise _bad("That is not a valid task.")
                 command = _command(kind, changes.get("command"))
                 old = await (
