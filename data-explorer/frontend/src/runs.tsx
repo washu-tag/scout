@@ -480,9 +480,8 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
         <div className="note t-indigo" style={{ alignItems: 'center' }}>
           <Icon name="orchestrator" />
           <span style={{ flex: 1 }}>
-            {`Runs you launched since ${new Date(since).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`}
-            {command ? ` of ${commands.find(([id]) => id === command)?.[1] || 'this command'}` : ''}
-            .{waiting && ' XNAT starts runs from a queue; they show here as it makes them.'}
+            {`Runs${command ? ` of ${commands.find(([id]) => id === command)?.[1] || 'this command'}` : ''} you launched since ${new Date(since).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.`}
+            {waiting && ' XNAT starts runs from a queue; they show here as it makes them.'}
           </span>
           <button className="btn sm" onClick={() => ctx.nav({ view: 'runs' })}>
             Show every run
@@ -637,3 +636,57 @@ export const RunsButton = ({ ctx }: { ctx: Ctx }) => (
     <span className="tl">Runs</span>
   </button>
 );
+
+/** Runs a command on selected sessions, then says what it launched and links to its runs. */
+export function RunOnSelection({
+  ctx,
+  sessions,
+  onClose,
+}: {
+  ctx: Ctx;
+  sessions: Session[];
+  onClose: () => void;
+}) {
+  const [done, setDone] = useState<{ command: WorklistCommand; r: Launched } | null>(null);
+  if (!done)
+    return (
+      <RunCommand
+        ctx={ctx}
+        sessions={sessions}
+        onLaunched={(command, r) => setDone({ command, r })}
+        onClose={onClose}
+      />
+    );
+  const { command, r } = done;
+  return (
+    <Modal
+      title={`Launched ${command.label}`}
+      onClose={onClose}
+      foot={
+        <>
+          <span className="muted" style={{ fontSize: '13px' }}>
+            XNAT starts runs from a queue. Their output appears under each session's Files.
+          </span>
+          <span className="actions">
+            <button className="btn" onClick={onClose}>
+              Done
+            </button>
+            <button
+              className="btn primary"
+              onClick={() => {
+                onClose();
+                ctx.nav({ view: 'runs', command: command.wrapperId, since: r.at || Date.now() });
+              }}
+            >
+              See the runs
+            </button>
+          </span>
+        </>
+      }
+    >
+      <p style={{ margin: 0 }}>
+        {`${launchSummary(r)} ${r.sessions?.length ? `XNAT took runs for ${fmt.plural(r.sessions.length, 'session')}.` : ''}`}
+      </p>
+    </Modal>
+  );
+}

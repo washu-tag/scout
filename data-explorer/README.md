@@ -76,7 +76,10 @@ and namespace use the `data-explorer` id too.
   are grouped by launch: one command by one person, each run made within three minutes of the
   last, since Container Service gives a launch no ID its runs carry and makes them one after
   another from a queue. Each launch can cancel its running runs and rerun its failed ones, with
-  status and command filters. A
+  status and command filters. Sessions selected anywhere, in a project or in Find's results, can
+  run a command without a worklist, from the selection bar, with the same picker, inputs, choice
+  of scans and batches; the launch ends with a link to the Runs page showing that command's
+  runs the user launched since (allowing two minutes for the clocks of the browser and XNAT). A
   project's owners see a Settings link on each command where they choose one: it turns the
   command on or off for the project (`/xapi/projects/{p}/wrappers/{id}/enabled` or `/disabled`)
   and sets the project's defaults for its inputs (`.../config`). Container Service keeps one

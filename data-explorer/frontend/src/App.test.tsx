@@ -317,7 +317,7 @@ describe('download options', () => {
     fireEvent.click((await within(sessions).findAllByRole('checkbox', {}, { timeout: 3000 }))[0]);
     expect(
       within(screen.getByRole('region', { name: 'Selected sessions' })).queryAllByRole('button'),
-    ).toHaveLength(show ? 3 : 2);
+    ).toHaveLength(show ? 4 : 3);
     await act(async () => fireEvent.click(within(sessions).getAllByRole('option')[0]));
     await screen.findByRole('list', { name: 'Scans' }, { timeout: 3000 });
     expect(downloads().length > 0).toBe(show);

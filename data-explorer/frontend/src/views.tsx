@@ -45,6 +45,7 @@ import {
   useSlow,
 } from './ui';
 import { AddToWorklist, WorklistCards } from './worklists';
+import { RunOnSelection } from './runs';
 
 type Sort = [string, number];
 
@@ -2089,6 +2090,7 @@ export function DownloadModal({
 export function Tray({ ctx }: { ctx: Ctx }) {
   const n = ctx.sel.size;
   const [adding, setAdding] = useState(false);
+  const [running, setRunning] = useState(false);
   const ids = useMemo(() => [...ctx.sel], [ctx.sel]);
   const known = useSessions(ctx.api, ids);
   if (!n) return null;
@@ -2134,6 +2136,17 @@ export function Tray({ ctx }: { ctx: Ctx }) {
               <span className="tl">Download</span>
             </button>
           )}
+          {ctx.me.canLaunch && (
+            <button
+              className="btn sm"
+              disabled={known.loading || !known.map.size}
+              onClick={() => setRunning(true)}
+              aria-label="Run a command"
+            >
+              <Icon name="orchestrator" />
+              <span className="tl">Run a command</span>
+            </button>
+          )}
           <button className="btn sm primary" onClick={() => setAdding(true)}>
             <Icon name="plus" />
             Add to worklist
@@ -2141,6 +2154,13 @@ export function Tray({ ctx }: { ctx: Ctx }) {
         </span>
       </div>
       {adding && <AddToWorklist ctx={ctx} ids={[...ctx.sel]} onClose={() => setAdding(false)} />}
+      {running && (
+        <RunOnSelection
+          ctx={ctx}
+          sessions={ids.map((id) => known.map.get(id)).filter((s): s is Session => !!s)}
+          onClose={() => setRunning(false)}
+        />
+      )}
     </Fragment>
   );
 }
