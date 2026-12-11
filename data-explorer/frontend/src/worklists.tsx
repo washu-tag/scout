@@ -650,7 +650,6 @@ function ChangeTask({
   const was = w.kind || 'review';
   const [kind, setKind] = useState<WorklistKind>(was);
   const [command, setCommand] = useState<WorklistCommand | null>(w.command || null);
-  const started = w.items.filter((i) => i.state !== 'todo').length;
   const unchanged =
     kind === was &&
     (kind !== 'process' || (command && w.command && command.wrapperId === w.command.wrapperId));
@@ -671,11 +670,7 @@ function ChangeTask({
       onClose={onClose}
       foot={
         <>
-          <span className="muted" style={{ fontSize: '13px' }}>
-            {kind !== was && started
-              ? `Clears the progress on ${fmt.plural(started, 'session')}${w.members.length > 1 ? ', for everyone' : ''}.`
-              : ''}
-          </span>
+          <span />
           <span className="actions">
             <button className="btn" onClick={onClose}>
               Cancel
@@ -1265,6 +1260,7 @@ function Overview({
   const [show, setShow] = useState<Show>('all');
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const k = KINDS[w.kind] || KINDS.review;
+  const started = !!w.launchedAt || w.items.some((i) => i.state !== 'todo' || i.result);
   const runMap = runs.runs;
   const goneIds = new Set(known.missing);
   const notRun =
@@ -1469,10 +1465,12 @@ function Overview({
             </button>
           )}
           {owner && (
-            <button className="btn" onClick={() => setModal('task')}>
-              <Icon name={k.icon} />
-              Change task
-            </button>
+            <span title={started ? "Work has started, so the task can't change." : undefined}>
+              <button className="btn" disabled={started} onClick={() => setModal('task')}>
+                <Icon name={k.icon} />
+                Change task
+              </button>
+            </span>
           )}
           {ctx.me.showDownloads && (
             <button className="btn" onClick={() => ctx.openDownload(w.items.map((i) => i.id))}>

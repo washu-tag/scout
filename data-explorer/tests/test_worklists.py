@@ -86,7 +86,12 @@ def db():
 
 
 @pytest.fixture
-def as_user(db, tmp_path, xnat_access):
+def settings():
+    return {}
+
+
+@pytest.fixture
+def as_user(db, tmp_path, xnat_access, settings):
     (tmp_path / "index.html").write_text("<p>Data Explorer</p>")
     app = create_app(
         Settings(
@@ -94,6 +99,7 @@ def as_user(db, tmp_path, xnat_access):
             session_secret="s" * 32,
             static_dir=tmp_path,
             database_url=db,
+            **settings,
         )
     )
     who = {"name": "alice"}
@@ -351,13 +357,9 @@ def test_next_takes_own_items_then_unassigned_ones_after_the_current_session(db)
     assert asyncio.run(run()) == ["E5", "E1", "E3", "E4", "E7", "E0"]
 
 
-def test_changing_the_task_clears_progress(as_user):
-    wid = make(as_user("alice"))
+def test_the_task_changes_until_work_starts(as_user):
     alice = as_user("alice")
-    alice.put(
-        f"/api/worklists/{wid}/items/E1",
-        json={"state": "done", "result": {"verdict": "pass"}},
-    )
+    wid = make(alice)
     assert (
         alice.patch(f"/api/worklists/{wid}", json={"kind": "process"}).status_code
         == 400
@@ -371,8 +373,28 @@ def test_changing_the_task_clears_progress(as_user):
     )
     w = alice.get(f"/api/worklists/{wid}").json()
     assert w["kind"] == "process" and w["command"]["wrapperId"] == 4
-    assert {i["state"] for i in w["items"]} == {"todo"}
-    assert w["items"][0]["result"] is None
+
+
+@pytest.mark.parametrize(
+    "work",
+    [
+        ("put", "items/E1", {"state": "done", "result": {"verdict": "pass"}}),
+        ("put", "items/E1", {"state": "todo", "result": {"scans": {"1": "usable"}}}),
+        ("put", "items/E1", {"state": "skipped"}),
+        ("patch", "", {"launched": True, "count": 1}),
+    ],
+)
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_the_task_is_fixed_once_work_starts(as_user, work):
+    alice = as_user("alice")
+    wid = make(alice)
+    method, path, body = work
+    url = f"/api/worklists/{wid}/{path}".rstrip("/")
+    assert getattr(alice, method)(url, json=body).status_code == 200
+    refused = alice.patch(f"/api/worklists/{wid}", json={"kind": "annotate"})
+    assert refused.status_code == 409
+    assert alice.patch(f"/api/worklists/{wid}", json={"kind": "qc"}).status_code == 200
+    assert alice.get(f"/api/worklists/{wid}").json()["kind"] == "qc"
 
 
 def test_a_worklist_keeps_an_owner(as_user):

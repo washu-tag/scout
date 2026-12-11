@@ -602,20 +602,23 @@ class Store:
                 command = _command(kind, changes.get("command"))
                 old = await (
                     await conn.execute(
-                        "SELECT kind FROM worklists WHERE id = %s FOR UPDATE", (wid,)
-                    )
-                ).fetchone()
-                await conn.execute(
-                    "UPDATE worklists SET kind = %s, command = %s,"
-                    " launched_at = CASE WHEN kind = %s THEN launched_at END WHERE id = %s",
-                    (kind, Jsonb(command) if command else None, kind, wid),
-                )
-                if old["kind"] != kind:
-                    await conn.execute(
-                        "UPDATE items SET state = 'todo', done_by = NULL, done_at = NULL,"
-                        " result = NULL WHERE worklist_id = %s",
+                        """SELECT kind, command, launched_at IS NOT NULL OR EXISTS (
+                               SELECT 1 FROM items WHERE worklist_id = w.id
+                               AND (state <> 'todo' OR coalesce(result, 'null') <> 'null')
+                           ) AS started
+                           FROM worklists w WHERE id = %s FOR UPDATE""",
                         (wid,),
                     )
+                ).fetchone()
+                if old["started"] and (old["kind"], old["command"]) != (kind, command):
+                    raise HTTPException(
+                        409,
+                        "Work has started on this worklist, so its task can't change.",
+                    )
+                await conn.execute(
+                    "UPDATE worklists SET kind = %s, command = %s WHERE id = %s",
+                    (kind, Jsonb(command) if command else None, wid),
+                )
                 await self._event(
                     conn,
                     wid,

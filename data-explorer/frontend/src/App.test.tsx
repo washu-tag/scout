@@ -189,6 +189,33 @@ describe('the sample site', () => {
     expect(within(tasks).queryByRole('radio', { name: /^Review/ })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['before any work', [], false],
+    ['once a session is done', ['done'], true],
+    ['once a session is skipped', ['skipped'], true],
+  ] as const)("lets the owner change a worklist's task only %s", async (_, states, locked) => {
+    localStorage.setItem('scout-data-explorer-sample-seeded', '1');
+    const api = sampleApi();
+    const me = await api.me();
+    const sessions = await someSessions(api);
+    await api.createList({
+      name: 'Chest QC',
+      kind: 'qc',
+      items: sessions.map((s, i) => ({ session: s.id, state: states[i] || 'todo' })),
+    });
+    render(<App api={api} me={me} />);
+    const card = await screen.findByText('Chest QC', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(card));
+    const change = await screen.findByRole('button', { name: 'Change task' }, { timeout: 3000 });
+    if (locked) {
+      expect(change).toBeDisabled();
+      expect(change.parentElement).toHaveAttribute(
+        'title',
+        "Work has started, so the task can't change.",
+      );
+    } else expect(change).toBeEnabled();
+  });
+
   it('marks finished worklists complete and puts them after the others', async () => {
     localStorage.setItem('scout-data-explorer-sample-seeded', '1');
     const api = sampleApi();
