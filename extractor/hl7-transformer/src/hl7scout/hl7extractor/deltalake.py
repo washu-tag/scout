@@ -1,4 +1,8 @@
+import contextvars
 import logging
+import subprocess
+import threading
+import time
 from contextlib import contextmanager
 from collections import defaultdict
 from pathlib import Path
@@ -6,6 +10,7 @@ from typing import Callable, Optional
 
 from delta.tables import DeltaTable
 from py4j.protocol import Py4JError, Py4JJavaError
+from pyspark import SparkContext
 from pyspark.sql import SparkSession, Column, DataFrame, Window
 from pyspark.sql import functions as F
 from s3fs import S3FileSystem
@@ -13,6 +18,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError, CancelledError
 
 from hl7scout.db import write_errors, write_successes
+from .activityutils import raise_if_cancelled
 from .schemautils import (
     split_and_transform_repeated_field,
     extract_person_names_from_xpn,
@@ -91,6 +97,93 @@ def extract_people_from_obr_field(column: str) -> Column:
     )
 
 
+_worker_spark: Optional[SparkSession] = None
+_worker_spark_activities = 0
+_replace_worker_jvm = False
+RECYCLE_AFTER_ACTIVITIES = 100
+CANCEL_GRACE_SECONDS = 300
+
+
+def _end_worker_jvm() -> None:
+    """Stop the worker's Spark session and end the JVM under it, so the next activity
+    starts both anew. The JVM keeps the Hive metastore client of every Spark context
+    it ran until it exits, so a context is never replaced on its own."""
+    global _worker_spark, _worker_spark_activities, _replace_worker_jvm
+    session, _worker_spark = _worker_spark, None
+    _worker_spark_activities = 0
+    _replace_worker_jvm = False
+    gateway = SparkContext._gateway
+    activity.logger.info("Ending the Spark JVM")
+    for stop in (session.stop, gateway.shutdown):
+        try:
+            stop()
+        except Exception as e:
+            activity.logger.error("Error stopping spark", exc_info=e)
+    gateway.proc.stdin.close()
+    try:
+        gateway.proc.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        gateway.proc.kill()
+        gateway.proc.wait()
+    SparkContext._gateway = None
+    SparkContext._jvm = None
+    SparkContext._active_spark_context = None
+
+
+def _worker_spark_session(app_name: str) -> SparkSession:
+    """The worker's long-lived Spark session, replaced with its JVM if the last
+    activity asked for that or its context stopped."""
+    global _worker_spark, _worker_spark_activities
+    if _worker_spark is not None and (
+        _replace_worker_jvm
+        or _worker_spark.sparkContext._jsc is None
+        or _worker_spark.sparkContext._jsc.sc().isStopped()
+    ):
+        _end_worker_jvm()
+    if _worker_spark is None:
+        activity.logger.info("Creating Spark session")
+        _worker_spark = (
+            SparkSession.builder.appName(app_name).enableHiveSupport().getOrCreate()
+        )
+    _worker_spark_activities += 1
+    return _worker_spark
+
+
+def _watch_activity(done: threading.Event) -> None:
+    """Heartbeat until ``done``. Once the activity is cancelled, keep cancelling its
+    Spark jobs until it stops, and end the JVM if it hasn't within
+    CANCEL_GRACE_SECONDS."""
+    cancelled_at = None
+    while not done.wait(1):
+        activity.heartbeat()
+        if not activity.is_cancelled():
+            continue
+        if cancelled_at is None:
+            activity.logger.info("Activity cancelled; cancelling its Spark jobs")
+            cancelled_at = time.monotonic()
+        if time.monotonic() - cancelled_at > CANCEL_GRACE_SECONDS:
+            activity.logger.error("Spark work kept running after the cancel")
+            SparkContext._gateway.proc.kill()
+            return
+        try:
+            SparkContext._active_spark_context.cancelAllJobs()
+        except Exception as e:
+            activity.logger.warning("Error cancelling Spark jobs", exc_info=e)
+
+
+def _end_activity_spark_work(spark: SparkSession) -> bool:
+    """Stop the streaming queries and drop the cached data an activity left in the
+    shared session. False if that failed."""
+    try:
+        for query in spark.streams.active:
+            query.stop()
+        spark.catalog.clearCache()
+        return True
+    except Exception as e:
+        activity.logger.error("Error ending the activity's Spark work", exc_info=e)
+        return False
+
+
 @contextmanager
 def spark_activity_session(
     app_name: str,
@@ -100,13 +193,13 @@ def spark_activity_session(
     """Yield a Hive-enabled Spark session for a Temporal activity, owning the full
     session lifecycle + error-handling contract for the ingest activity:
 
-    * create the session and heartbeat once it is up;
-    * classify any failure by *cancellation state*, not exception type (issue #458). A
-      Temporal cancel is delivered to these threaded activities by async thread-exception
-      injection, which cannot interrupt a blocking py4j/JVM call — so a cancel that lands
-      mid-Spark surfaces here as whatever the torn-down call raises (``CancelledError``,
-      ``Py4JError``, ``ConnectionError``, or ``TimeoutError``). ``activity.is_cancelled()``
-      is the reliable signal (set before the exception is injected):
+    * hand out the worker's long-lived session and heartbeat while the activity runs.
+      The activity takes cancellation without a thread exception
+      (``no_thread_cancel_exception``), so a cancel never lands inside a py4j call:
+      it cancels the activity's Spark jobs instead, and the activity stops at the
+      failed job or its next ``raise_if_cancelled()``;
+    * classify any failure by *cancellation state*, not exception type (issue #458),
+      since a cancel surfaces as whatever the cancelled Spark work raised:
 
         - if cancelled: do *not* touch ``health_file``; re-raise as a Temporal
           ``CancelledError`` so the activity is recorded Cancelled — never a phantom
@@ -117,21 +210,26 @@ def spark_activity_session(
         - else (any other error, including a genuine ``TimeoutError``): re-raise so
           Temporal's retry policy fires;
 
-    * always clear the cache and stop the session on the way out.
+    * on the way out, stop the activity's streaming queries and clear the cache, but
+      keep the session. After a failed activity, a failed cleanup, a stopped context
+      or every RECYCLE_AFTER_ACTIVITIES activities, the next activity ends the
+      session's JVM and starts a new one.
 
     ``on_spark_failure`` gets called when the spark JVM is unreachable. The
     callback runs on the activity's worker thread; it must not block.
     """
+    global _replace_worker_jvm
     spark = None
+    failed = False
+    done = threading.Event()
+    watcher = threading.Thread(
+        target=contextvars.copy_context().run, args=(_watch_activity, done), daemon=True
+    )
+    watcher.start()
     try:
-        activity.logger.info("Creating Spark session")
-        spark = SparkSession.builder.appName(app_name).enableHiveSupport().getOrCreate()
-        activity.heartbeat()
+        spark = _worker_spark_session(app_name)
         yield spark
     except Exception as e:
-        # Classify on cancellation STATE, not exception type. A Temporal cancel can
-        # surface here as the injected CancelledError OR, if it interrupts an in-flight
-        # py4j call while Spark is torn down, as Py4JError / ConnectionError / TimeoutError.
         if activity.is_cancelled():
             activity.logger.info(
                 "Activity %s cancelled; propagating cancellation", app_name
@@ -141,6 +239,7 @@ def spark_activity_session(
             # Re-raise as a Temporal cancellation so the activity is recorded Cancelled
             # (not a phantom success, not a retryable failure). Do NOT touch health_file.
             raise CancelledError("Activity cancelled during Spark work") from e
+        failed = True
         # Not cancelled: a genuine Spark connectivity failure marks the pod unhealthy so
         # k8s restarts it. Py4JJavaError subclasses Py4JError but, once a session exists,
         # is a JVM-side failure (e.g. S3 AccessDenied) for Temporal's retries.
@@ -168,20 +267,15 @@ def spark_activity_session(
         activity.logger.exception("Error in %s", app_name, exc_info=e)
         raise
     finally:
-        if spark is not None:
-            activity.logger.info("Clearing spark cache")
-            activity.heartbeat()
-            try:
-                spark.catalog.clearCache()
-            except Exception as e:
-                activity.logger.error("Error clearing spark cache", exc_info=e)
-
-            activity.logger.info("Stopping spark")
-            activity.heartbeat()
-            try:
-                spark.stop()
-            except Exception:
-                activity.logger.error("Error stopping spark")
+        # The JVM is ended when the next activity starts: Temporal formats this
+        # activity's Spark error after it returns, and that needs the JVM.
+        _replace_worker_jvm = spark is not None and (
+            failed
+            or not _end_activity_spark_work(spark)
+            or _worker_spark_activities >= RECYCLE_AFTER_ACTIVITIES
+        )
+        done.set()
+        watcher.join()
 
 
 def merge_report_df_into_table(
@@ -293,7 +387,7 @@ def import_hl7_files_to_deltalake(
     with tempfile.TemporaryDirectory() as temp_dir, spark_activity_session(
         "IngestHL7ToDeltaLake", health_file, on_spark_failure
     ) as spark:
-        activity.heartbeat()
+        raise_if_cancelled()
         activity.logger.info("Reading HL7 manifest file %s", hl7_manifest_file_path)
         hl7_manifest_file_path = hl7_manifest_file_path.replace("s3://", "s3a://")
         file_path_file_df = spark.read.text(hl7_manifest_file_path)
@@ -304,14 +398,14 @@ def import_hl7_files_to_deltalake(
         if not zipped_hl7_file_paths_from_spark:
             raise ApplicationError("No HL7 files found in HL7 file path files")
 
-        activity.heartbeat()
+        raise_if_cancelled()
 
         zip_map = parse_s3_zip_paths(zipped_hl7_file_paths_from_spark)
         activity.logger.info("Downloading and extracting %d zip files", len(zip_map))
         temp_to_s3 = download_and_extract_zips(zip_map, temp_dir)
         temp_hl7_files = [temp_path for temp_path, _ in temp_to_s3]
 
-        activity.heartbeat()
+        raise_if_cancelled()
         activity.logger.info("Reading %d HL7 messages", len(temp_hl7_files))
 
         # Create a DataFrame with the temp file paths and their corresponding S3 paths
@@ -335,7 +429,7 @@ def import_hl7_files_to_deltalake(
         df = df.join(temp_to_s3_df, on="temp_path", how="left")
         df = df.drop("temp_path")
 
-        activity.heartbeat()
+        raise_if_cancelled()
         # Extract the HL7 segments from the parsed messages
         df = (
             df.select(
@@ -420,7 +514,7 @@ def import_hl7_files_to_deltalake(
         if df.isEmpty():
             raise ApplicationError("No data extracted from HL7 messages")
 
-        activity.heartbeat()
+        raise_if_cancelled()
         if activity.logger.isEnabledFor(logging.INFO):
             activity.logger.info("Extracted data from %d HL7 messages", df.count())
 
@@ -436,7 +530,7 @@ def import_hl7_files_to_deltalake(
             )
         ).cache()
 
-        activity.heartbeat()
+        raise_if_cancelled()
         activity.logger.info("Creating report df")
         # We need to explode the OBX segments into separate rows,
         # then get the report text from the OBX-5 field and status from OBX-11
@@ -491,7 +585,7 @@ def import_hl7_files_to_deltalake(
             )
         )
 
-        activity.heartbeat()
+        raise_if_cancelled()
         activity.logger.info("Creating diagnosis df")
         diagnosis_df = (
             df.select("source_file", "dg1_lines")
@@ -521,7 +615,7 @@ def import_hl7_files_to_deltalake(
             .drop("dg1_lines")
         )
 
-        activity.heartbeat()
+        raise_if_cancelled()
         activity.logger.info("Creating physician df")
         name_df = (
             df.select("source_file", "pid-5", "obr-16", "obr-32", "obr-33", "obr-34")
@@ -560,7 +654,7 @@ def import_hl7_files_to_deltalake(
             .drop("pid-5", "obr-16", "obr-32", "obr-33", "obr-34")
         )
 
-        activity.heartbeat()
+        raise_if_cancelled()
         activity.logger.info("Extracting patient id columns")
         patient_ids_df = (
             df.select("source_file", "pid-3")
@@ -583,7 +677,7 @@ def import_hl7_files_to_deltalake(
             .cache()
         )
 
-        activity.heartbeat()
+        raise_if_cancelled()
         activity.logger.info("Creating patient id df")
         patient_id_df = (
             patient_ids_df.select(
@@ -625,7 +719,7 @@ def import_hl7_files_to_deltalake(
             )
         )
 
-        activity.heartbeat()
+        raise_if_cancelled()
         activity.logger.info("Building final report DataFrame")
         df = (
             df.select(
@@ -685,7 +779,7 @@ def import_hl7_files_to_deltalake(
 
         modality_map.unpersist()
 
-        activity.heartbeat()
+        raise_if_cancelled()
         activity.logger.info("Writing data to Delta Lake table %s", report_table_name)
         merged = merge_report_df_into_table(spark, df, report_table_name)
         if merged:
@@ -697,7 +791,7 @@ def import_hl7_files_to_deltalake(
                 report_table_name,
             )
 
-        activity.heartbeat()
+        raise_if_cancelled()
         success_paths = [row.source_file for row in df.select("source_file").collect()]
 
         df.unpersist()
@@ -708,11 +802,8 @@ def import_hl7_files_to_deltalake(
             publish_app_views=publish_app_views,
         )
 
-        activity.heartbeat()
-        # write_successes runs inside the session context so that a cancellation
-        # (re-raised by spark_activity_session as a Temporal CancelledError) propagates
-        # out before this line — the status DB is never touched on a cancelled activity,
-        # and no Postgres connection is opened for a run that never completed.
+        # The status DB is never touched on a cancelled activity.
+        raise_if_cancelled()
         write_successes(success_paths, workflow_id, activity_id)
         activity.logger.info("All done")
 
