@@ -231,11 +231,22 @@ export default function ShellClient({
   // The most recently used apps keep their frames, so switching back resumes them;
   // older ones are unloaded to bound memory. Frames are only appended or removed,
   // never moved, since moving an iframe reloads it.
-  const [opened, setOpened] = useState<{ chip: RenderChip; src: string }[]>(
-    active && activeSrc ? [{ chip: active, src: activeSrc }] : [],
+  const [opened, setOpened] = useState<{ chip: RenderChip; src: string; load: number }[]>(
+    active && activeSrc ? [{ chip: active, src: activeSrc, load: 0 }] : [],
   );
   const [recent, setRecent] = useState<string[]>(active ? [active.id] : []);
   const [loaded, setLoaded] = useState<string[]>([]);
+  // A kept frame sent to another page is replaced, not navigated: navigating it would show its
+  // old page until the new one loads and add a step to the tab's history, so Back would return
+  // to that old page instead of the app the person came from.
+  const reopen = useCallback((id: string, src: string) => {
+    setOpened((current) =>
+      current.map((entry) =>
+        entry.chip.id === id ? { ...entry, src, load: entry.load + 1 } : entry,
+      ),
+    );
+    setLoaded((ids) => ids.filter((other) => other !== id));
+  }, []);
   if (active && activeSrc && recent[recent.length - 1] !== active.id) {
     const keep = recentApps(recent, active.id, MAX_OPEN_APPS);
     const kept = opened.filter((entry) => keep.includes(entry.chip.id));
@@ -243,7 +254,7 @@ export default function ShellClient({
     setOpened(
       kept.some((entry) => entry.chip.id === active.id)
         ? kept
-        : [...kept, { chip: active, src: activeSrc }],
+        : [...kept, { chip: active, src: activeSrc, load: 0 }],
     );
     setLoaded((ids) => ids.filter((id) => keep.includes(id)));
   }
@@ -390,17 +401,12 @@ export default function ShellClient({
       const request = openRequest(sections, new URL(window.location.href), origin, target);
       if (!request) return false;
       const { chip, address, href } = request;
-      // React won't reload a frame whose src is unchanged, wherever the user has since gone.
-      const frame = frames.current.get(chip.id);
-      if (frame?.getAttribute('src') === href) frame.src = href;
       setLocations((current) => ({ ...current, [chip.id]: address }));
-      setOpened((current) =>
-        current.map((entry) => (entry.chip.id === chip.id ? { ...entry, src: href } : entry)),
-      );
+      reopen(chip.id, href);
       router.push(address);
       return true;
     },
-    [sections, router],
+    [sections, router, reopen],
   );
 
   // Apps report their own address with a `scout:location` message, and where a
@@ -442,8 +448,7 @@ export default function ShellClient({
 
   // Going to a heading link's own address takes its frame back to the link's page, wherever
   // the person had gone in it since. Decided while rendering, so the spinner covers the frame
-  // before the page it had left is ever shown; the reload itself waits for the effect.
-  const [reloading, setReloading] = useState<string | null>(null);
+  // before the page it had left is ever shown.
   const [arrivedAt, setArrivedAt] = useState(pathname);
   const arrived = pathname !== arrivedAt;
   if (arrived) setArrivedAt(pathname);
@@ -451,21 +456,8 @@ export default function ShellClient({
     arrived && active && headingLink && pathname === shellPath(active.id) ? active : null;
   if (strayed && locations[strayed.id] && locations[strayed.id] !== shellPath(strayed.id)) {
     setLocations((current) => ({ ...current, [strayed.id]: shellPath(strayed.id) }));
-    setOpened((current) =>
-      current.map((entry) =>
-        entry.chip.id === strayed.id ? { ...entry, src: strayed.href } : entry,
-      ),
-    );
-    setLoaded((ids) => ids.filter((id) => id !== strayed.id));
-    setReloading(strayed.id);
+    reopen(strayed.id, strayed.href);
   }
-  useEffect(() => {
-    if (!reloading) return;
-    const frame = frames.current.get(reloading);
-    const chip = appFor(reloading);
-    if (frame && chip && frame.getAttribute('src') === chip.href) frame.src = chip.href;
-    setReloading(null);
-  }, [reloading, appFor]);
 
   const activeLocation = active ? locations[active.id] : undefined;
   useEffect(() => {
@@ -897,9 +889,9 @@ export default function ShellClient({
       )}
 
       <main className="relative flex-1 overflow-hidden">
-        {opened.map(({ chip, src }) => (
+        {opened.map(({ chip, src, load }) => (
           <iframe
-            key={chip.id}
+            key={`${chip.id}:${load}`}
             ref={(element) => {
               if (element) frames.current.set(chip.id, element);
               else frames.current.delete(chip.id);
