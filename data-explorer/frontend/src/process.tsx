@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import type { Ctx } from './ctx';
 import { OutLink, xnatHref } from './explorer';
 import { fmt } from './format';
-import { xnatProject } from './inactive';
+import { projectRoles, xnatProject } from './inactive';
 import type {
   Command,
   CommandInput,
@@ -828,6 +828,8 @@ export type PickedCommand = Command & {
   level: CommandLevel;
   on: number;
   off: string[];
+  /** The projects it is turned on in. */
+  in: string[];
 };
 export const asCommand = (c: PickedCommand | undefined): WorklistCommand | null =>
   c
@@ -873,6 +875,12 @@ export function CommandPicker({
   ]
     .filter(([, x]) => x)
     .slice(0, 8);
+  const [rev, setRev] = useState(0);
+  const [settings, setSettings] = useState<{ command: PickedCommand; project: string } | null>(
+    null,
+  );
+  const roles = projectRoles(ctx.projects);
+  const owned = [...new Set(pairs.map(([p]) => p))].filter((p) => roles.get(p) === 'owner');
   const commands = useLoad<PickedCommand[]>(
     () =>
       Promise.all(
@@ -893,23 +901,29 @@ export function CommandPicker({
         for (const c of lists.flat()) {
           if (!c.root) continue;
           const key = `${c.level}:${c.wrapperId}`;
-          const cur = m.get(key) || { ...c, on: 0, off: [] };
-          if (c.enabled) cur.on++;
-          else if (!cur.off.includes(c.where)) cur.off.push(c.where);
+          const cur = m.get(key) || { ...c, on: 0, off: [], in: [] };
+          if (c.enabled) {
+            cur.on++;
+            if (!cur.in.includes(c.where)) cur.in.push(c.where);
+          } else if (!cur.off.includes(c.where)) cur.off.push(c.where);
           m.set(key, cur);
         }
         return [...m.values()].sort((a, b) => b.on - a.on || a.label.localeCompare(b.label));
       }),
     [pairs.map((x) => x.join('|')).join()],
+    { refresh: rev, keep: true },
   );
   useEffect(() => {
-    if (commands.data && !commands.data.some((c) => c.on && sameCommand(asCommand(c), command)))
+    if (
+      commands.data?.length &&
+      !commands.data.some((c) => c.on && sameCommand(asCommand(c), command))
+    )
       setCommand(asCommand(commands.data.find((c) => c.on)));
   }, [commands.data, command, setCommand]);
   return (
     <div>
       <span className="label">XNAT command</span>
-      {commands.loading && (
+      {commands.loading && !commands.data && (
         <span className="muted">Looking up the commands enabled for these projects…</span>
       )}
       {commands.error && <Failed error={commands.error} />}
@@ -939,6 +953,17 @@ export function CommandPicker({
                       {c.level === 'scan' ? ' Runs on the scans you choose in each session.' : ''}
                       {c.off.length ? ` Not enabled in ${c.off.join(', ')}.` : ''}
                     </span>
+                    {owned.map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        className="link"
+                        style={{ display: 'block', marginTop: '2px', fontSize: '13px' }}
+                        onClick={() => setSettings({ command: c, project: p })}
+                      >
+                        {`Settings for ${ctx.projects.find((x) => x.id === p)?.name ?? p}`}
+                      </button>
+                    ))}
                   </span>
                 </label>
               );
@@ -947,10 +972,21 @@ export function CommandPicker({
         ) : (
           <div className="note t-amber">
             <Icon name="alert" />
-            No XNAT container command is enabled for these sessions. A project owner enables
-            commands in the legacy view.
+            XNAT has no container command for these kinds of session. A site administrator adds
+            commands in XNAT.
           </div>
         ))}
+      {settings && (
+        <CommandSettings
+          ctx={ctx}
+          command={asCommand(settings.command)!}
+          project={settings.project}
+          session={sessions.find((s) => xnatProject(s) === settings.project)!}
+          enabled={settings.command.in.includes(settings.project)}
+          onClose={() => setSettings(null)}
+          onChanged={() => setRev((n) => n + 1)}
+        />
+      )}
     </div>
   );
 }
@@ -1014,6 +1050,162 @@ export function RunOnSession({
         setCommand={setCommand}
         name="run-cmd"
       />
+    </Modal>
+  );
+}
+
+/** A project owner's settings for one command there: on or off, and the inputs' defaults. Every
+ change goes to XNAT at once and applies to everyone who runs the command in the project. */
+function CommandSettings({
+  ctx,
+  command,
+  project,
+  session,
+  enabled,
+  onClose,
+  onChanged,
+}: {
+  ctx: Ctx;
+  command: WorklistCommand;
+  project: string;
+  /** A session in the project to read the inputs for. */
+  session: Session;
+  enabled: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const pname = ctx.projects.find((p) => p.id === project)?.name ?? project;
+  const [on, setOn] = useState(enabled);
+  const [busy, setBusy] = useState(false);
+  const [values, setValues] = useState<InputValues>({});
+  const [rev, setRev] = useState(0);
+  const got = useLoad(async () => {
+    const scan =
+      command.level === 'scan'
+        ? (await ctx.api.scans(session.id)).find((x) => SCAN_ID.test(x.id))?.id
+        : undefined;
+    return ctx.api.commandInputs(project, command.wrapperId, command.root, session.id, scan);
+  }, [project, command.wrapperId, command.root, session.id, rev]);
+  const inputs = (got.data || []).filter((i) => i.type !== 'other');
+  const changed = Object.fromEntries(
+    inputs
+      .filter((i) => values[i.name] !== undefined && values[i.name] !== i.default)
+      .map((i) => [i.name, values[i.name]]),
+  );
+  const unsafe = inputs.filter((i) => ILLEGAL.some((s) => (values[i.name] || '').includes(s)));
+  const act = async (call: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    try {
+      await call();
+      ctx.toast(done);
+      onChanged();
+      return true;
+    } catch (e) {
+      ctx.toast(errorText(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const toggle = async (next: boolean) => {
+    if (
+      !next &&
+      !confirm(
+        `Turn off ${command.label} for ${pname}? No one can run it on this project's sessions until an owner turns it back on.`,
+      )
+    )
+      return;
+    if (
+      await act(
+        () => ctx.api.setCommandEnabled(project, command.wrapperId, next),
+        next
+          ? `Turned on ${command.label} for ${pname}.`
+          : `Turned off ${command.label} for ${pname}.`,
+      )
+    )
+      setOn(next);
+  };
+  const save = async () => {
+    if (
+      await act(
+        () => ctx.api.saveCommandDefaults(project, command.wrapperId, changed),
+        `Saved the defaults for ${pname}.`,
+      )
+    ) {
+      setValues({});
+      setRev((n) => n + 1);
+    }
+  };
+  return (
+    <Modal
+      title={`${command.label} in ${pname}`}
+      wide
+      onClose={onClose}
+      foot={
+        <>
+          <span className="muted" style={{ fontSize: '13px' }}>
+            Applies to everyone who runs it in this project, from Data Explorer or XNAT.
+          </span>
+          <span className="actions">
+            <button className="btn" onClick={onClose}>
+              Done
+            </button>
+            <button
+              className="btn primary"
+              disabled={busy || !Object.keys(changed).length || unsafe.length > 0}
+              onClick={save}
+            >
+              Save defaults
+            </button>
+          </span>
+        </>
+      }
+    >
+      <div className="inp">
+        <label className="inp-bool" htmlFor="cmd-on">
+          <input
+            id="cmd-on"
+            type="checkbox"
+            className="check"
+            checked={on}
+            disabled={busy}
+            onChange={(ev) => toggle(ev.target.checked)}
+          />
+          <b>On for this project</b>
+        </label>
+        <span className="inp-about">
+          While it is off, no one can run it on this project's sessions.
+        </span>
+      </div>
+      <div>
+        <span className="label">Defaults for this project</span>
+        {got.loading && <Loading what="the command's inputs" />}
+        {got.error && <Failed error={got.error} />}
+        {got.data && !inputs.length && (
+          <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
+            This command has no inputs to set.
+          </p>
+        )}
+        {inputs.length > 0 && (
+          <div className="inputs">
+            {inputs.map((i) => (
+              <InputField
+                key={i.name}
+                input={i}
+                value={values[i.name] ?? i.default}
+                disabled={busy}
+                onChange={(v) => setValues((s) => ({ ...s, [i.name]: v }))}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+      {unsafe.map((i) => (
+        <div key={i.name} className="note t-amber">
+          <Icon name="alert" />
+          {`${i.label} can't hold ; && || \` or (. XNAT refuses them.`}
+        </div>
+      ))}
     </Modal>
   );
 }

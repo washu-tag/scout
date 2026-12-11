@@ -587,3 +587,96 @@ def test_a_launch_names_the_sessions_xnat_took(monkeypatch):
         "messages": ["no"],
         "sessions": ["E1"],
     }
+
+
+def test_owners_turn_a_command_on_or_off_for_their_project(monkeypatch):
+    put = []
+
+    async def fake_put(settings, token, path, fields):
+        put.append(path)
+
+    monkeypatch.setattr(xnat, "put_fields", fake_put)
+    on = Settings(allow_launch=True)
+    asyncio.run(process.set_enabled(on, "t", "P1", 4, True))
+    asyncio.run(process.set_enabled(on, "t", "P1", 4, False))
+    assert put == [
+        "/xapi/projects/P1/wrappers/4/enabled",
+        "/xapi/projects/P1/wrappers/4/disabled",
+    ]
+    for args, status in (
+        (("P1", 4, "yes"), 400),
+        (("..", 4, True), 400),
+        (("P1", "4/../5", True), 400),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(process.set_enabled(on, "t", *args))
+        assert exc.value.status_code == status
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(process.set_enabled(Settings(), "t", "P1", 4, True))
+    assert exc.value.status_code == 403
+
+    async def refused(settings, token, path, fields):
+        raise HTTPException(403, "XNAT did not allow this request.")
+
+    monkeypatch.setattr(xnat, "put_fields", refused)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(process.set_enabled(on, "t", "P1", 4, True))
+    assert (
+        exc.value.detail == "XNAT lets only the project's owners change its commands."
+    )
+
+
+CONFIG = {
+    "inputs": {
+        "session": {"type": "Session", "user-settable": True},
+        "command": {"type": "string", "default-value": "echo hello world"},
+        "output-file": {
+            "type": "string",
+            "default-value": "out.txt",
+            "user-settable": False,
+        },
+    },
+    "outputs": {"output": {"type": "Resource", "label": "DEBUG"}},
+}
+
+
+def test_project_defaults_change_only_the_inputs_named(monkeypatch):
+    asked = fake_get(monkeypatch, CONFIG)
+    posted = []
+
+    async def fake_post(settings, token, path, body=None, params=None):
+        posted.append((path, body, params))
+
+    monkeypatch.setattr(xnat, "post", fake_post)
+    on = Settings(allow_launch=True)
+    asyncio.run(process.save_defaults(on, "t", "P1", 4, {"command": "ls /input"}))
+    assert asked == [("/xapi/projects/P1/wrappers/4/config", {})]
+    [(path, body, params)] = posted
+    assert path == "/xapi/projects/P1/wrappers/4/config"
+    assert params == {"enable": "false"}
+    assert body["inputs"]["command"]["default-value"] == "ls /input"
+    assert body["inputs"]["output-file"] == CONFIG["inputs"]["output-file"]
+    assert body["outputs"] == CONFIG["outputs"]
+    for values in ({"nope": "x"}, {"command": "a; b"}, {"command": 1}):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(process.save_defaults(on, "t", "P1", 4, values))
+        assert exc.value.status_code == 400
+    assert len(posted) == 1
+
+
+def test_settings_need_a_same_origin_json_put(monkeypatch):
+    put = []
+
+    async def fake_put(settings, token, path, fields):
+        put.append(path)
+
+    monkeypatch.setattr(xnat, "put_fields", fake_put)
+    client = as_jsmith(monkeypatch)
+    url = "/api/process/settings/P1/4/enabled"
+    assert client.put(url, json={"enabled": False}).json() == {"ok": True}
+    assert (
+        client.put(url, json={"enabled": False}, headers={"origin": "x"}).status_code
+        == 405
+    )
+    assert client.post(url, json={"enabled": False}).status_code == 405
+    assert put == ["/xapi/projects/P1/wrappers/4/disabled"]

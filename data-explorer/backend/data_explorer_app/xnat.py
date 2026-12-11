@@ -263,10 +263,23 @@ async def put_fields(
         raise _refused(response.status_code, response.content)
 
 
-async def post(settings: Settings, token: str, path: str) -> None:
-    """POSTs with no body as the user, for an action XNAT answers with nothing to read. Callers
-    build the path from checked values."""
-    await _send(settings, token, "POST", path)
+async def post(
+    settings: Settings,
+    token: str,
+    path: str,
+    body: dict | None = None,
+    params: dict[str, str] | None = None,
+) -> None:
+    """POSTs as the user, with a JSON body or none, for an action XNAT answers with nothing to
+    read. Callers build the path, body and params from checked values."""
+    no_dot_segments(path)
+    async with _client(settings, token, settings.timeout_seconds) as client:
+        try:
+            response = await client.post(path, json=body, params=params)
+        except httpx.RequestError:
+            raise HTTPException(503, "XNAT is not reachable right now.") from None
+    if response.status_code not in (200, 201, 204):
+        raise _refused(response.status_code, response.content)
 
 
 async def change_member(

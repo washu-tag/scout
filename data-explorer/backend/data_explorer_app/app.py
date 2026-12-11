@@ -45,6 +45,7 @@ PUBLIC_PREFIXES = ("/auth/", "/healthz", "/readyz", "/api/")
 MAX_BODY_BYTES = 1024 * 1024
 LAUNCH_PATH = "/api/process/launch"
 RUNS_PATH = "/api/process/runs"
+SETTINGS_PATH = "/api/process/settings"
 LISTS_PATH = "/api/worklists"
 PREPARE_PATH = "/api/archive/prepare"
 DOWNLOADS_PATH = "/api/downloads"
@@ -126,6 +127,8 @@ def writable(request: Request, app_origin: str) -> bool:
         allowed = method == "POST"
     elif path.startswith(RUNS_PATH + "/") and path.endswith("/kill"):
         allowed = method == "POST"
+    elif path.startswith(SETTINGS_PATH + "/"):
+        allowed = method == "PUT"
     elif path.startswith(SCANS_PATH + "/") and path.endswith("/quality"):
         allowed = method == "PUT"
     elif path == LISTS_PATH or path.startswith(LISTS_PATH + "/"):
@@ -881,6 +884,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         since: str | None = Query(None, max_length=40),
     ):
         return await process.log(app.state.settings, user.token, container, file, since)
+
+    @app.put(SETTINGS_PATH + "/{project}/{wrapper_id}/enabled")
+    async def process_enabled(
+        project: str,
+        wrapper_id: int,
+        user: CurrentUser,
+        enabled: bool = Body(embed=True),
+    ):
+        await process.set_enabled(
+            app.state.settings, user.token, project, wrapper_id, enabled
+        )
+        return {"ok": True}
+
+    @app.put(SETTINGS_PATH + "/{project}/{wrapper_id}/defaults")
+    async def process_defaults(
+        project: str,
+        wrapper_id: int,
+        user: CurrentUser,
+        inputs: dict[str, str] = Body(embed=True),
+    ):
+        await process.save_defaults(
+            app.state.settings, user.token, project, wrapper_id, inputs
+        )
+        return {"ok": True}
 
     @app.post(RUNS_PATH + "/{container}/kill")
     async def process_kill(

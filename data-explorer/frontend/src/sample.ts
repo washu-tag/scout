@@ -774,6 +774,15 @@ interface SampleRun {
 export function sampleApi(): Api {
   const db = buildSample();
   const runs: SampleRun[] = [];
+  // Each project's commands turned off, and its defaults, by "project:wrapper".
+  const off = new Set<string>();
+  const defaults: Record<string, InputValues> = {};
+  const asOwner = (project: string) =>
+    db.projects.find((p) => p.id === project)?.role === 'owner'
+      ? Promise.resolve()
+      : Promise.reject(
+          new ApiError(403, "XNAT lets only the project's owners change its commands."),
+        );
   // A simulated run: queued a few seconds, running up to 20, then complete (about one in nine fails).
   const runStatus = (r: SampleRun) => {
     if (r.killed) return 'Killed';
@@ -1216,12 +1225,34 @@ export function sampleApi(): Api {
     recordsZips: () => true,
     archiveUrl: () => null,
     refresh: () => {},
-    commands: (_project, xsiType) =>
+    commands: (project, xsiType) =>
       wait(
-        SAMPLE_COMMANDS.filter((c) => /ScanData$/.test(xsiType) === SCAN_COMMANDS.has(c.wrapperId)),
+        SAMPLE_COMMANDS.filter(
+          (c) => /ScanData$/.test(xsiType) === SCAN_COMMANDS.has(c.wrapperId),
+        ).map((c) => ({ ...c, enabled: !off.has(`${project}:${c.wrapperId}`) })),
         200,
       ),
-    commandInputs: (_project, wrapperId) => wait(SAMPLE_INPUTS[wrapperId] || [], 250),
+    commandInputs: (project, wrapperId) => {
+      const set = defaults[`${project}:${wrapperId}`] || {};
+      return wait(
+        (SAMPLE_INPUTS[wrapperId] || []).map((i) =>
+          i.name in set ? { ...i, default: set[i.name], hasDefault: !!set[i.name] } : i,
+        ),
+        250,
+      );
+    },
+    setCommandEnabled: async (project, wrapperId, enabled) => {
+      await asOwner(project);
+      if (enabled) off.delete(`${project}:${wrapperId}`);
+      else off.add(`${project}:${wrapperId}`);
+      return wait({ ok: true }, 200);
+    },
+    saveCommandDefaults: async (project, wrapperId, inputs) => {
+      await asOwner(project);
+      const key = `${project}:${wrapperId}`;
+      defaults[key] = { ...defaults[key], ...inputs };
+      return wait({ ok: true }, 200);
+    },
     runs: (project) =>
       wait(
         runs

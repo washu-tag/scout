@@ -428,3 +428,57 @@ async def launch(
         "messages": messages,
         "sessions": list(sessions),
     }
+
+
+_OWNERS_ONLY = "XNAT lets only the project's owners change its commands."
+
+
+async def _as_owner(call):
+    try:
+        return await call
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            raise HTTPException(403, _OWNERS_ONLY) from None
+        raise
+
+
+def _settings_path(settings: Settings, project: str, wrapper_id) -> str:
+    if not settings.allow_launch:
+        raise HTTPException(403, "Processing is turned off for Data Explorer here.")
+    return f"/xapi/projects/{_check(project, _ID, 'project')}/wrappers/{_wrapper(wrapper_id)}"
+
+
+async def set_enabled(
+    settings: Settings, token: str, project: str, wrapper_id, enabled
+) -> None:
+    """Turns a command on or off for a project. Container Service allows its owners and
+    answers anyone else 401."""
+    if not isinstance(enabled, bool):
+        raise HTTPException(400, "Say whether the command is on.")
+    path = _settings_path(settings, project, wrapper_id)
+    await _as_owner(
+        xnat.put_fields(
+            settings, token, f"{path}/{'enabled' if enabled else 'disabled'}", {}
+        )
+    )
+
+
+async def save_defaults(
+    settings: Settings, token: str, project: str, wrapper_id, values
+) -> None:
+    """Sets a project's default values for a command's inputs. Container Service keeps one
+    configuration per project, laid over the site's, and replaces it whole, so this writes back
+    the configuration it reads with only these defaults changed, as XNAT's own settings page
+    does. ``enable=false`` keeps the command on or off as it is; Container Service turns it on
+    otherwise."""
+    path = _settings_path(settings, project, wrapper_id) + "/config"
+    values = check_inputs(values, "")
+    config = await _as_owner(_json(settings, token, path, {}))
+    inputs = config.get("inputs") if isinstance(config, dict) else None
+    if not isinstance(inputs, dict):
+        raise HTTPException(502, "XNAT did not describe the command's settings.")
+    for name, value in values.items():
+        if not isinstance(inputs.get(name), dict):
+            raise HTTPException(400, f"{name} is not an input of this command.")
+        inputs[name]["default-value"] = value
+    await _as_owner(xnat.post(settings, token, path, config, {"enable": "false"}))

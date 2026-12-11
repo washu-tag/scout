@@ -496,3 +496,74 @@ describe('more ways to launch', () => {
     );
   }, 30000);
 });
+
+describe("a project owner's command settings", () => {
+  async function changeTask(api: Api, project = 'PULM_NODULE') {
+    const sessions = (await api.projectSessions(project, { size: 2 })).rows;
+    await api.createList({ name: 'Debug runs', items: sessions.map((s) => ({ session: s.id })) });
+    await openList(api);
+    const change = await screen.findByRole('button', { name: 'Change task' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(change));
+    const dialog = await screen.findByRole('dialog', { name: 'Change task' });
+    await act(async () => fireEvent.click(within(dialog).getByLabelText(/Process/)));
+    await within(dialog).findByRole('radio', { name: /^debug-session/ }, { timeout: 3000 });
+    return dialog;
+  }
+
+  it('turn a command off for their project and set its defaults', async () => {
+    const api = sampleApi();
+    const enable = vi.spyOn(api, 'setCommandEnabled');
+    const save = vi.spyOn(api, 'saveCommandDefaults');
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const picker = await changeTask(api);
+    const card = within(picker)
+      .getByRole('radio', { name: /^debug-session/ })
+      .closest('label')!;
+    await act(async () =>
+      fireEvent.click(
+        within(card).getByRole('button', { name: 'Settings for Pulmonary Nodule Cohort' }),
+      ),
+    );
+    const settings = await screen.findByRole('dialog', {
+      name: 'debug-session in Pulmonary Nodule Cohort',
+    });
+    const command = await within(settings).findByLabelText(/^command/, {}, { timeout: 3000 });
+    fireEvent.change(command, { target: { value: 'pwd' } });
+    await act(async () =>
+      fireEvent.click(within(settings).getByRole('button', { name: 'Save defaults' })),
+    );
+    await waitFor(() => expect(save).toHaveBeenCalledWith('PULM_NODULE', 4, { command: 'pwd' }));
+    await waitFor(() => expect(within(settings).getByLabelText(/^command/)).toHaveValue('pwd'));
+    await act(async () => fireEvent.click(within(settings).getByLabelText('On for this project')));
+    expect(ask).toHaveBeenCalledWith(expect.stringMatching(/^Turn off debug-session/));
+    await waitFor(() => expect(enable).toHaveBeenCalledWith('PULM_NODULE', 4, false));
+    await act(async () => fireEvent.click(within(settings).getByRole('button', { name: 'Done' })));
+    await waitFor(() =>
+      expect(within(picker).getByRole('radio', { name: /^debug-session/ })).toBeDisabled(),
+    );
+    expect(within(picker).getByText(/Not enabled in PULM_NODULE/)).toBeInTheDocument();
+    ask.mockRestore();
+  });
+
+  it('are not offered where the user is not an owner', async () => {
+    const api = sampleApi();
+    const picker = await changeTask(api, 'LIRADS');
+    expect(within(picker).queryByRole('button', { name: /^Settings for/ })).not.toBeInTheDocument();
+  });
+});
+
+it("keeps a worklist's command when its task is changed", async () => {
+  const api = sampleApi();
+  await processList(api, await someSessions(api));
+  await openList(api);
+  const change = await screen.findByRole('button', { name: 'Change task' }, { timeout: 3000 });
+  await act(async () => fireEvent.click(change));
+  const dialog = await screen.findByRole('dialog', { name: 'Change task' });
+  const debug = await within(dialog).findByRole(
+    'radio',
+    { name: /^debug-session/ },
+    { timeout: 3000 },
+  );
+  await waitFor(() => expect(debug).toBeChecked());
+  expect(within(dialog).getByRole('radio', { name: /^dcm2niix/ })).not.toBeChecked();
+});

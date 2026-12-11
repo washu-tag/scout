@@ -64,7 +64,14 @@ and namespace use the `data-explorer` id too.
   hold spaces or commas are left out. A worklist launches on every session not run yet, then
   reruns the ones that failed, were cancelled or did not start, then, with a caution that it adds
   output, the complete ones; more than 200 runs go to XNAT 200 at a time, one batch after the
-  other. A session's page also runs a command on that session alone, outside any worklist. Before a
+  other. A session's page also runs a command on that session alone, outside any worklist. A
+  project's owners see a Settings link on each command where they choose one: it turns the
+  command on or off for the project (`/xapi/projects/{p}/wrappers/{id}/enabled` or `/disabled`)
+  and sets the project's defaults for its inputs (`.../config`). Container Service keeps one
+  configuration per project and replaces it whole, so the page writes back the one it read with
+  only those defaults changed, as XNAT's own settings page does, and with `enable=false`, since
+  saving a configuration otherwise turns the command on. XNAT refuses anyone but the project's
+  owners. Before a
   launch the page reads the command's inputs from
   Container Service's bulk launcher for one of the sessions and shows the ones a user may set,
   with that project's defaults. Values that differ from the defaults go with every run, and
