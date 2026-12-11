@@ -199,6 +199,61 @@ describe('validateDocument', () => {
     assert.match(result.diagnostics[0].message, /invalid footerLink/);
   });
 
+  it('accepts a group tag and railTitle, and drops invalid ones with diagnostics', () => {
+    const result = validateDocument(
+      doc({
+        groups: [
+          {
+            id: 'a',
+            title: 'A',
+            railTitle: ' Clinical ',
+            tag: { text: 'Identified', tone: 'amber', icon: 'identification' },
+          },
+          { id: 'b', title: 'B', tag: { text: 'Research' } },
+        ],
+      }),
+      SOURCE,
+    );
+    assert.deepStrictEqual(
+      result.groups.map((g) => [g.railTitle, g.tag]),
+      [
+        ['Clinical', { text: 'Identified', tone: 'amber', icon: 'identification' }],
+        [undefined, { text: 'Research', tone: 'slate' }],
+      ],
+    );
+    assert.deepStrictEqual(result.diagnostics, []);
+
+    const invalid = validateDocument(
+      doc({
+        groups: [
+          {
+            id: 'a',
+            title: 'A',
+            railTitle: 'x'.repeat(25),
+            tag: { text: 'Research', tone: 'pink', icon: 'nope', color: 'teal' },
+          },
+          { id: 'b', title: 'B', tag: 'Research' },
+        ],
+      }),
+      SOURCE,
+    );
+    assert.strictEqual(invalid.groups.length, 2);
+    assert.strictEqual(invalid.groups[0].railTitle, undefined);
+    assert.partialDeepStrictEqual(invalid.groups[0].tag, { text: 'Research', tone: 'slate' });
+    assert.strictEqual(invalid.groups[0].tag?.icon, undefined);
+    assert.strictEqual(invalid.groups[1].tag, undefined);
+    const messages = invalid.diagnostics.map((d) => d.message).join('\n');
+    for (const field of [
+      /invalid railTitle/,
+      /invalid tag\.tone/,
+      /invalid tag\.icon/,
+      /"color"/,
+      /invalid tag /,
+    ]) {
+      assert.match(messages, field);
+    }
+  });
+
   it('takes a footerLink with a chip destination instead of a url, not both', () => {
     const footer = (footerLink: Record<string, unknown>) =>
       validateDocument(doc({ groups: [{ id: 'a', title: 'A', footerLink }] }), SOURCE);

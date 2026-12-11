@@ -80,6 +80,11 @@ const badgeShape = {
   tone: z.enum(TONE_NAMES),
 };
 
+const tagShape = {
+  ...badgeShape,
+  icon: z.enum(ICON_NAMES as [string, ...string[]], { error: 'unknown icon name' }),
+};
+
 const chipBase = {
   id: idSchema,
   title: titleSchema,
@@ -114,6 +119,8 @@ const groupBase = {
   width: z.enum(['full', 'half']),
   audience: audienceSchema,
   railMenu: idSchema,
+  railTitle: z.string().trim().min(1).max(BADGE_MAX),
+  tag: z.object(tagShape),
   footerLink: z
     .object({
       text: z.string().trim().min(1).max(TITLE_MAX),
@@ -138,6 +145,7 @@ const CHIP_KEYS = Object.keys(chipBase);
 const GROUP_KEYS = Object.keys(groupBase);
 const LINK_KEYS = Object.keys(linkShape);
 const BADGE_KEYS = Object.keys(badgeShape);
+const TAG_KEYS = Object.keys(tagShape);
 
 // Fallback values for the lenient parser, in one table so each default is
 // stated exactly once (the authoring guide's field tables document these).
@@ -243,6 +251,12 @@ const chipSchema = z.object({
   users: chipBase.users.optional(),
 });
 
+const tagSchema = z.object({
+  text: tagShape.text,
+  tone: caught('tag.tone', tagShape.tone, BADGE_FALLBACKS.tone),
+  icon: caughtOptional('tag.icon', tagShape.icon),
+});
+
 const groupSchema = z.object({
   id: groupBase.id,
   title: groupBase.title,
@@ -256,6 +270,8 @@ const groupSchema = z.object({
   // is dropped (member chips still render via their own audience).
   audience: groupBase.audience.default(GROUP_FALLBACKS.audience),
   railMenu: caughtOptional('railMenu', groupBase.railMenu),
+  railTitle: caughtOptional('railTitle', groupBase.railTitle),
+  tag: caughtOptional('tag', tagSchema),
   footerLink: caughtOptional('footerLink', groupBase.footerLink),
 });
 
@@ -437,6 +453,9 @@ export function validateDocument(input: unknown, source: string, sourceRank = 0)
     }
     diagnostics.push(...fieldDiags);
     warnUnknownKeys(raw, GROUP_KEYS, diagnostics, source, subject);
+    if (isRecord(raw) && isRecord(raw.tag)) {
+      warnUnknownKeys(raw.tag, TAG_KEYS, diagnostics, source, subject);
+    }
     if (seenGroupIds.has(result.data.id)) {
       diagnostics.push({
         source,

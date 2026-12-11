@@ -7,7 +7,7 @@ import { ChipBadge } from '@/components/catalog/ChipBadge';
 import { ChipStage } from '@/components/catalog/ChipStage';
 import { ChipAnchor } from '@/components/shell/ChipAnchor';
 import { TONES } from '@/lib/catalog/tones';
-import type { RenderChip, RenderGroup, RenderModel } from '@/lib/catalog/types';
+import type { GroupTag, RenderChip, RenderGroup, RenderModel } from '@/lib/catalog/types';
 
 // Tailwind classes must be enumerable at build time: column counts resolve
 // through these literal maps, never string interpolation (ADR 0034).
@@ -59,23 +59,44 @@ const ToneIcon = ({ chip, size }: { chip: RenderChip; size: string }) => {
   );
 };
 
-// Full-width groups get the large card; half-width groups a smaller one.
-const ChipCard = ({ chip, large }: { chip: RenderChip; large: boolean }) => {
+// Full-width groups get the large card; half-width groups a smaller one, or a wide one
+// when their cards stack in a single column.
+type CardSize = 'large' | 'wide' | 'small';
+
+const CARD_SIZES: Record<CardSize, { card: string; icon: string; title: string; text: string }> = {
+  large: {
+    card: 'items-start gap-x-4 gap-y-3 p-5 rounded-2xl shadow-sm',
+    icon: 'w-[42px] h-[42px] rounded-xl',
+    title: 'text-lg',
+    text: 'text-sm',
+  },
+  wide: {
+    card: 'items-center gap-x-4 gap-y-2.5 px-5 py-4 rounded-[14px] shadow-sm',
+    icon: 'w-10 h-10 rounded-xl',
+    title: 'text-[17px]',
+    text: 'text-sm',
+  },
+  small: {
+    card: 'items-start gap-x-3 gap-y-2.5 p-4 rounded-[14px]',
+    icon: 'w-9 h-9 rounded-[10px]',
+    title: 'text-[15px]',
+    text: 'text-[13px]',
+  },
+};
+
+const ChipCard = ({ chip, size }: { chip: RenderChip; size: CardSize }) => {
   const tone = TONES[chip.tone];
+  const large = size === 'large';
+  const sizes = CARD_SIZES[size];
   return (
     <ChipAnchor
       chip={chip}
-      className={`group relative flex flex-wrap content-between items-start no-underline transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${SURFACE} ${tone.hoverBorder} ${tone.hoverShadow} ${
-        large ? 'gap-x-4 gap-y-3 p-5 rounded-2xl shadow-sm' : 'gap-x-3 gap-y-2.5 p-4 rounded-[14px]'
-      }`}
+      className={`group relative flex flex-wrap content-between no-underline transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${SURFACE} ${tone.hoverBorder} ${tone.hoverShadow} ${sizes.card}`}
     >
-      <ToneIcon
-        chip={chip}
-        size={large ? 'w-[42px] h-[42px] rounded-xl' : 'w-9 h-9 rounded-[10px]'}
-      />
+      <ToneIcon chip={chip} size={sizes.icon} />
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span
-          className={`inline-flex items-center gap-1.5 font-semibold tracking-tight text-slate-900 dark:text-slate-100 ${large ? 'text-lg' : 'text-[15px]'}`}
+          className={`inline-flex items-center gap-1.5 font-semibold tracking-tight text-slate-900 dark:text-slate-100 ${sizes.title}`}
         >
           {chip.title}
           {large && (
@@ -84,9 +105,7 @@ const ChipCard = ({ chip, large }: { chip: RenderChip; large: boolean }) => {
             />
           )}
         </span>
-        <span className={`leading-normal ${MUTED} ${large ? 'text-sm' : 'text-[13px]'}`}>
-          {chip.description}
-        </span>
+        <span className={`leading-normal ${MUTED} ${sizes.text}`}>{chip.description}</span>
       </span>
       {chip.badge && (
         <span className="basis-full min-w-0">
@@ -201,13 +220,26 @@ const ChipCarousel = ({ group, half }: { group: RenderGroup; half: boolean }) =>
       >
         {group.chips.map((chip) => (
           <div key={`${chip.source}:${chip.id}`} className="grid snap-start">
-            <ChipCard chip={chip} large={!half} />
+            <ChipCard chip={chip} size={half ? 'small' : 'large'} />
           </div>
         ))}
       </div>
       {!edges.start && <ScrollButton back onClick={() => scrollBy(-1)} />}
       {!edges.end && <ScrollButton back={false} onClick={() => scrollBy(1)} />}
     </div>
+  );
+};
+
+const GroupTagPill = ({ tag }: { tag: GroupTag }) => {
+  const tone = TONES[tag.tone];
+  const Icon = tag.icon ? ICONS[tag.icon] : undefined;
+  return (
+    <span
+      className={`inline-flex flex-none items-center gap-1.5 self-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${tone.iconBg} ${tone.badgeText}`}
+    >
+      {Icon && <Icon className="text-sm" aria-hidden="true" />}
+      {tag.text}
+    </span>
   );
 };
 
@@ -218,6 +250,7 @@ const GroupSection = ({ group, half }: { group: RenderGroup; half: boolean }) =>
         <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
           {group.title}
         </h2>
+        {group.tag && <GroupTagPill tag={group.tag} />}
         {group.description && <span className={`text-sm ${MUTED}`}>{group.description}</span>}
       </div>
       {group.footerLink && (
@@ -238,7 +271,11 @@ const GroupSection = ({ group, half }: { group: RenderGroup; half: boolean }) =>
         }`}
       >
         {group.chips.map((chip) => (
-          <ChipCard key={`${chip.source}:${chip.id}`} chip={chip} large={!half} />
+          <ChipCard
+            key={`${chip.source}:${chip.id}`}
+            chip={chip}
+            size={!half ? 'large' : group.columns === 1 ? 'wide' : 'small'}
+          />
         ))}
       </div>
     )}

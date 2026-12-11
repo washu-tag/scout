@@ -18,9 +18,9 @@ scout_env: ''
 # line. Empty hides the line and only the "Powered by Scout" credit shows.
 deployer_name: ''
 
-# Title and description of the launchpad's Imaging section, which holds XNAT's
-# chip. Empty keeps the chart's "Imaging" and "Imaging platforms and data
-# retrieval".
+# Title and description of the launchpad's research section (group id `imaging`),
+# which holds XNAT's chip. Empty keeps the chart's "Research data" and "Imaging
+# studies in research projects".
 launchpad_imaging_group_title: ''
 launchpad_imaging_group_description: ''
 

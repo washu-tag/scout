@@ -19,6 +19,7 @@ import {
   isCurrentChip,
   isHeadingLink,
   openRequest,
+  railBlocks,
   railSections,
   recentApps,
   shellApp,
@@ -616,6 +617,21 @@ export default function ShellClient({
   const sectionChip = (section: ShellSection) =>
     railChip(section.chips[0], currentChip([section], pathname) !== undefined);
 
+  const listedChips = (section: ShellSection) =>
+    section.chips.length === 1 ? sectionChip(section) : section.chips.map((chip) => railChip(chip));
+
+  const railHeading = (section: ShellSection) =>
+    section.railTitle && (
+      <p
+        aria-hidden="true"
+        className={`w-full px-1 pb-0.5 text-center text-[10px] font-bold uppercase leading-tight tracking-[0.08em] max-sm:px-2 max-sm:text-left max-sm:text-[11px] ${
+          section.tag ? TONES[section.tag.tone].badgeText : 'text-slate-500 dark:text-slate-400'
+        }`}
+      >
+        {section.railTitle}
+      </p>
+    );
+
   const groupButton = (section: ShellSection) => {
     const current = currentChip(menuBlocks(section), pathname);
     const isOpen = menu?.id === section.id;
@@ -701,27 +717,39 @@ export default function ShellClient({
           </Link>
 
           {primary && (
-            <div className="flex w-full flex-col items-center gap-1 border-t border-slate-200 pt-2 dark:border-slate-800 max-sm:border-t-0 max-sm:pt-0">
-              {primary.chips.length === 1
-                ? sectionChip(primary)
-                : primary.chips.map((chip) => railChip(chip))}
+            <div
+              role={primary.railTitle ? 'group' : undefined}
+              aria-label={primary.railTitle}
+              className="flex w-full flex-col items-center gap-1 border-t border-slate-200 pt-2 dark:border-slate-800 max-sm:border-t-0 max-sm:pt-0"
+            >
+              {railHeading(primary)}
+              {listedChips(primary)}
             </div>
           )}
 
-          {[rest, admin].map(
-            (block, index) =>
-              block.length > 0 && (
-                <div
-                  key={index}
-                  className="flex w-full flex-col items-center gap-1 border-t border-slate-200 pt-2 dark:border-slate-800"
-                >
-                  {block.map((section) =>
-                    section.chips.length === 1 && !section.nested
-                      ? sectionChip(section)
-                      : groupButton(section),
-                  )}
-                </div>
-              ),
+          {[...railBlocks(rest), ...railBlocks(admin)].map((block) =>
+            'listed' in block ? (
+              <div
+                key={block.listed.id}
+                role="group"
+                aria-label={block.listed.railTitle}
+                className="flex w-full flex-col items-center gap-1 border-t border-slate-200 pt-2 dark:border-slate-800"
+              >
+                {railHeading(block.listed)}
+                {listedChips(block.listed)}
+              </div>
+            ) : (
+              <div
+                key={block.entries[0].id}
+                className="flex w-full flex-col items-center gap-1 border-t border-slate-200 pt-2 dark:border-slate-800"
+              >
+                {block.entries.map((section) =>
+                  section.chips.length === 1 && !section.nested
+                    ? sectionChip(section)
+                    : groupButton(section),
+                )}
+              </div>
+            ),
           )}
 
           <div className="mt-auto flex w-full flex-col items-center gap-1 border-t border-slate-200 pt-2 dark:border-slate-800">

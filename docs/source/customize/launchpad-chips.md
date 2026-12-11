@@ -106,7 +106,7 @@ kind: Catalog
 groups:
   - id: my-drafts
     title: My drafts
-    weight: 5 # above Core Services
+    weight: 5 # above Clinical data
 chips:
   - id: draft-chest-ct
     title: Chest CT review
@@ -140,9 +140,10 @@ validate; anything else (e.g. `javascript:`) rejects the whole chip. A rooted pa
 means exactly one leading slash — protocol-relative `//host` values, which the browser
 would resolve off-site, are rejected too.
 
-Every chip also appears in the launchpad's navigation rail: Core Services' chips at the
-top, then one entry per other group, a menu when it has more than one chip, with
-admin-only groups last. A group with `railMenu` is listed in that group's menu instead. A subdomain
+Every chip also appears in the launchpad's navigation rail: the `core` group's chips at
+the top, then one entry per other group, a menu when it has more than one chip, with
+admin-only groups last. A group with a `railTitle` lists its chips one by one under that
+title instead, and a group with `railMenu` is listed in that group's menu. A subdomain
 destination opens inside the launchpad, framed next to the rail, so your service must allow the
 launchpad to frame it. On-prem, the `security-headers` middleware from
 [service authentication](service-authentication.md) does that. A path destination is a
@@ -231,12 +232,12 @@ Chips are grouped on the page into sections called Groups. A chip references a g
 if it references an undefined group the launchpad creates a new one with that id.
 
 The launchpad defines these sections itself, so any chip can join one by its id. The ids
-are stable: a site may rename the Imaging section, but its id stays `imaging`.
+are stable: a site may rename the Research data section, but its id stays `imaging`.
 
 | Group id  | Section       | Weight | For                                                      |
 | --------- | ------------- | ------ | -------------------------------------------------------- |
-| `core`    | Core Services | 10     | Scout's main tools                                       |
-| `imaging` | Imaging       | 15     | XNAT and other imaging services                          |
+| `core`    | Clinical data | 10     | Tools on the identified radiology reports                |
+| `imaging` | Research data | 15     | XNAT and other research imaging services                 |
 | `admin`   | Admin Tools   | 30     | Administrators' tools; the section shows only to admins |
 | `more`    | More          | 40     | Chips that don't name a group                            |
 
@@ -263,7 +264,9 @@ groups:
 | `maxColumns`  | no       | `cards` and `carousel` 3, `tiles` 2, `rows` 1 | Rendered columns = `min(visible chips, maxColumns)`; for `carousel`, the cards shown across before the row scrolls. |
 | `width`       | no       | `full`                         | Consecutive `half` groups pair side by side; an unpaired `half` renders full.                       |
 | `audience`    | no       | `user`                         | A group also hides automatically whenever it has no visible chips.                                  |
-| `railMenu`    | no       | —                              | Another group's id: the rail lists this group in that group's menu, under its own heading, rather than as its own entry. Ignored when that group isn't shown. |
+| `railMenu`    | no       | —                              | Another group's id: the rail lists this group in that group's menu, under its own heading, rather than as its own entry. Ignored when that group isn't shown or has a `railTitle`. |
+| `railTitle`   | no       | —                              | A short label, max 24 characters: the rail lists the group's chips one by one under it, rather than as one entry. |
+| `tag`         | no       | —                              | `{text, tone, icon}`: a pill beside the section heading naming the kind of data its apps hold, such as "Identified". `text` max 24 characters; `tone` as for chips, default `slate`, and also colors the `railTitle`; `icon` optional. |
 | `footerLink`  | no       | —                              | A link in the section heading, and beside the group's heading in a rail menu: `{text, url}`, opened in a new tab, or `{text, link}` with a chip destination (see [links](#links)), so a Scout service opens inside the launchpad under the section's rail entry. A launchpad from before `link` drops a `{text, link}` footerLink with a diagnostic. |
 
 Several documents may define the same group id (two services can both put chips in
@@ -297,14 +300,14 @@ see is exactly what renders:
 | ![document-text](../images/launchpad/icons/document-text.svg) | `document-text` | ![download](../images/launchpad/icons/download.svg) | `download` | ![external-link](../images/launchpad/icons/external-link.svg) | `external-link` |
 | ![eye](../images/launchpad/icons/eye.svg) | `eye` | ![film](../images/launchpad/icons/film.svg) | `film` | ![folder](../images/launchpad/icons/folder.svg) | `folder` |
 | ![github](../images/launchpad/icons/github.svg) | `github` | ![globe](../images/launchpad/icons/globe.svg) | `globe` | ![grafana](../images/launchpad/icons/grafana.svg) | `grafana` |
-| ![heart](../images/launchpad/icons/heart.svg) | `heart` | ![imaging](../images/launchpad/icons/imaging.svg) | `imaging` | ![jupyter](../images/launchpad/icons/jupyter.svg) | `jupyter` |
-| ![key](../images/launchpad/icons/key.svg) | `key` | ![kubernetes](../images/launchpad/icons/kubernetes.svg) | `kubernetes` | ![lightning-bolt](../images/launchpad/icons/lightning-bolt.svg) | `lightning-bolt` |
-| ![link](../images/launchpad/icons/link.svg) | `link` | ![mail](../images/launchpad/icons/mail.svg) | `mail` | ![minio](../images/launchpad/icons/minio.svg) | `minio` |
-| ![photograph](../images/launchpad/icons/photograph.svg) | `photograph` | ![postgresql](../images/launchpad/icons/postgresql.svg) | `postgresql` | ![puzzle](../images/launchpad/icons/puzzle.svg) | `puzzle` |
-| ![python](../images/launchpad/icons/python.svg) | `python` | ![search](../images/launchpad/icons/search.svg) | `search` | ![server](../images/launchpad/icons/server.svg) | `server` |
-| ![shield-check](../images/launchpad/icons/shield-check.svg) | `shield-check` | ![sparkles](../images/launchpad/icons/sparkles.svg) | `sparkles` | ![table](../images/launchpad/icons/table.svg) | `table` |
-| ![temporal](../images/launchpad/icons/temporal.svg) | `temporal` | ![terminal](../images/launchpad/icons/terminal.svg) | `terminal` | ![upload](../images/launchpad/icons/upload.svg) | `upload` |
-| ![user-group](../images/launchpad/icons/user-group.svg) | `user-group` |  |  |  |  |
+| ![heart](../images/launchpad/icons/heart.svg) | `heart` | ![identification](../images/launchpad/icons/identification.svg) | `identification` | ![imaging](../images/launchpad/icons/imaging.svg) | `imaging` |
+| ![jupyter](../images/launchpad/icons/jupyter.svg) | `jupyter` | ![key](../images/launchpad/icons/key.svg) | `key` | ![kubernetes](../images/launchpad/icons/kubernetes.svg) | `kubernetes` |
+| ![lightning-bolt](../images/launchpad/icons/lightning-bolt.svg) | `lightning-bolt` | ![link](../images/launchpad/icons/link.svg) | `link` | ![mail](../images/launchpad/icons/mail.svg) | `mail` |
+| ![minio](../images/launchpad/icons/minio.svg) | `minio` | ![photograph](../images/launchpad/icons/photograph.svg) | `photograph` | ![postgresql](../images/launchpad/icons/postgresql.svg) | `postgresql` |
+| ![puzzle](../images/launchpad/icons/puzzle.svg) | `puzzle` | ![python](../images/launchpad/icons/python.svg) | `python` | ![search](../images/launchpad/icons/search.svg) | `search` |
+| ![server](../images/launchpad/icons/server.svg) | `server` | ![shield-check](../images/launchpad/icons/shield-check.svg) | `shield-check` | ![sparkles](../images/launchpad/icons/sparkles.svg) | `sparkles` |
+| ![table](../images/launchpad/icons/table.svg) | `table` | ![temporal](../images/launchpad/icons/temporal.svg) | `temporal` | ![terminal](../images/launchpad/icons/terminal.svg) | `terminal` |
+| ![upload](../images/launchpad/icons/upload.svg) | `upload` | ![user-group](../images/launchpad/icons/user-group.svg) | `user-group` |  |  |
 
 <!-- generated:icons:end -->
 
@@ -330,6 +333,7 @@ composited over the real dark card surface, exactly as the browser renders it:
 | ![violet light](../images/launchpad/tones/violet.svg) | ![violet dark](../images/launchpad/tones/violet-dark.svg) | `violet` | `bg-violet-50` `dark:bg-violet-950/40` | `text-violet-600` `dark:text-violet-400` |
 | ![rose light](../images/launchpad/tones/rose.svg) | ![rose dark](../images/launchpad/tones/rose-dark.svg) | `rose` | `bg-rose-50` `dark:bg-rose-950/40` | `text-rose-600` `dark:text-rose-400` |
 | ![cyan light](../images/launchpad/tones/cyan.svg) | ![cyan dark](../images/launchpad/tones/cyan-dark.svg) | `cyan` | `bg-cyan-50` `dark:bg-cyan-950/40` | `text-cyan-600` `dark:text-cyan-400` |
+| ![teal light](../images/launchpad/tones/teal.svg) | ![teal dark](../images/launchpad/tones/teal-dark.svg) | `teal` | `bg-teal-50` `dark:bg-teal-950/40` | `text-teal-600` `dark:text-teal-400` |
 | ![red light](../images/launchpad/tones/red.svg) | ![red dark](../images/launchpad/tones/red-dark.svg) | `red` | `bg-red-50` `dark:bg-red-950/40` | `text-red-600` `dark:text-red-400` |
 | ![orange light](../images/launchpad/tones/orange.svg) | ![orange dark](../images/launchpad/tones/orange-dark.svg) | `orange` | `bg-orange-50` `dark:bg-orange-950/40` | `text-orange-500` `dark:text-orange-400` |
 | ![slate light](../images/launchpad/tones/slate.svg) | ![slate dark](../images/launchpad/tones/slate-dark.svg) | `slate` | `bg-slate-100` `dark:bg-slate-800` | `text-slate-600` `dark:text-slate-300` |
