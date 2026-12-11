@@ -498,8 +498,10 @@ k3s_cluster:
     # xnat_site_id: SCOUT
     # xnat_admin_email: admin@your-org.example
     #
-    # Outbound mail relay; defaults to in-cluster MailHog. Point at your org relay
-    # for prod:
+    # XNAT's outbound mail is off by default: Scout's approval emails, in-app
+    # notifications and Grafana alerts cover what it sends. To turn it on, through
+    # in-cluster MailHog by default or your org relay for prod:
+    # xnat_smtp_enabled: true
     # xnat_smtp_host: mailhog-service.mailhog
     # xnat_smtp_port: '1025'
     #
