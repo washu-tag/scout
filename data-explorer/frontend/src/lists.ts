@@ -16,6 +16,7 @@ import type {
   Recent,
   Worklist,
   WorklistItem,
+  WorklistKind,
 } from './types';
 
 const LISTS_KEY = 'scout-data-explorer-worklists';
@@ -37,7 +38,15 @@ function readLists(): StoredWorklist[] {
   }
 }
 
-export const legacyWorklists = readLists;
+const TASKS: readonly string[] = ['qc', 'annotate', 'process'] satisfies WorklistKind[];
+
+/** Worklists saved only in this browser. Ones without a current task are dropped from storage. */
+export const legacyWorklists = () => {
+  const all = readLists();
+  const stale = all.filter((w) => !TASKS.includes(w.kind)).map((w) => w.id);
+  if (stale.length) dropLegacyWorklists(stale);
+  return all.filter((w) => !stale.includes(w.id));
+};
 
 export const dropLegacyWorklists = (ids: string[]) => {
   try {
@@ -261,7 +270,7 @@ export function localLists(
       const w: StoredWorklist = {
         id,
         name: body.name,
-        kind: body.kind || 'review',
+        kind: body.kind,
         command: body.command || null,
         ask: body.ask || '',
         filter: body.filter || {},

@@ -2838,6 +2838,28 @@ tr.sel td {
   background: var(--sel);
   box-shadow: inset 3px 0 0 var(--btn);
 }
+.qc-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+  font: inherit;
+}
+.qc-name {
+  font-weight: 600;
+}
+.qc-open:hover .qc-name,
+.qc-open[aria-current] .qc-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .qc-thumb {
   flex: none;
   width: 56px;
@@ -2969,23 +2991,59 @@ td.pick {
   background-position: right 10px center;
   font-size: 13px;
 }
+.combo {
+  position: relative;
+}
 .suggest {
   display: flex;
   flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  padding: 6px;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 4px 12px;
-  margin-top: -4px;
+  border-radius: 12px;
+  background: var(--bar);
+  color: var(--ink-2);
+}
+.combo .suggest {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  left: -1px;
+  right: -1px;
+  max-height: 280px;
+  overflow-y: auto;
+  box-shadow: var(--shadow-lg);
 }
 .suggest button.li {
+  width: 100%;
+  gap: 10px;
+  padding: 6px 10px;
   border: 0;
+  border-radius: 8px;
   background: transparent;
   text-align: left;
   cursor: pointer;
-  width: 100%;
+  color: var(--ink-2);
 }
-.suggest button.li:hover {
-  color: var(--indigo-text);
+.suggest button.li:hover:not(:disabled),
+.suggest button.li:focus-visible {
+  background: var(--hover);
+}
+.suggest button.li:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.suggest .avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 12px;
+}
+.suggest .row-main {
+  gap: 1px;
+}
+.suggest > p {
+  padding: 6px 10px;
 }
 @media (max-width: 640px) {
   .assign-bar {
@@ -4244,11 +4302,6 @@ button.col[disabled] {
 }
 .start .chips {
   gap: 6px;
-}
-.start-note {
-  margin: -4px 0 6px;
-  font-size: 12.5px;
-  line-height: 1.45;
 }
 .recent-finds {
   display: flex;

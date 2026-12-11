@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from './http';
-import { localDownload, localLists } from './lists';
+import { legacyWorklists, localDownload, localLists } from './lists';
 
 const me = { username: 'mlin', name: 'Mei Lin' };
 const directory = [
@@ -51,9 +51,9 @@ describe('worklists kept in this browser', () => {
   it('starts the work over when the task changes', async () => {
     const { lists, id } = await create(['E1']);
     await lists.setItem(id, 'E1', { state: 'done', result: { verdict: 'fail' } });
-    await lists.updateList(id, { kind: 'review' });
+    await lists.updateList(id, { kind: 'annotate' });
     const w = await lists.list(id);
-    expect(w.kind).toBe('review');
+    expect(w.kind).toBe('annotate');
     expect(w.items[0]).toMatchObject({ state: 'todo', result: null });
   });
 
@@ -72,6 +72,24 @@ describe('worklists kept in this browser', () => {
     const other = localLists({ username: 'tnguyen', name: 'Tuan Nguyen' }, directory, null);
     expect(await other.lists()).toEqual([]);
     await expect(other.list(id)).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe('worklists saved only in this browser before server storage', () => {
+  it('drops the ones without a current task', () => {
+    const key = 'scout-data-explorer-worklists';
+    localStorage.setItem(
+      key,
+      JSON.stringify([
+        { id: 'a', kind: 'review', items: [] },
+        { id: 'b', items: [] },
+        { id: 'c', kind: 'qc', items: [] },
+      ]),
+    );
+    expect(legacyWorklists().map((w) => w.id)).toEqual(['c']);
+    expect(JSON.parse(localStorage.getItem(key) || '[]').map((w: { id: string }) => w.id)).toEqual([
+      'c',
+    ]);
   });
 });
 

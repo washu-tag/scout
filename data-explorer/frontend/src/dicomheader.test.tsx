@@ -62,7 +62,7 @@ describe('the DICOM header', () => {
       'RequestAttributesSequence',
       'SharedFunctionalGroupsSequence',
     ]);
-    expect(screen.getByText('5 tags · from one image of this series in XNAT')).toBeVisible();
+    expect(screen.getByText('5 tags · from one image of this series')).toBeVisible();
     expect(row('ReferencedImageSequence')).toHaveTextContent('2 items');
     expect(row('ReferencedPerformedProcedureStepSequence')).toHaveTextContent('Empty');
     expect(
@@ -105,7 +105,7 @@ describe('the DICOM header', () => {
       'Item 1',
       'CodeMeaning',
     ]);
-    expect(screen.getByText('1 of 5 tags · from one image of this series in XNAT')).toBeVisible();
+    expect(screen.getByText('1 of 5 tags · from one image of this series')).toBeVisible();
     expect(row('RequestAttributesSequence')).toHaveClass('dh-ctx');
     expect(row('ScheduledProtocolCodeSequence')).toHaveClass('dh-ctx');
     expect(row('Lung screening')).not.toHaveClass('dh-ctx');
@@ -141,7 +141,7 @@ describe('the DICOM header', () => {
       'Item 2',
       'ReferencedSOPInstanceUID',
     ]);
-    expect(screen.getByText('2 of 5 tags · from one image of this series in XNAT')).toBeVisible();
+    expect(screen.getByText('2 of 5 tags · from one image of this series')).toBeVisible();
   });
 
   it('copies the matches with their sequences and items, one > per level', async () => {

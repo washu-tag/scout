@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
-KINDS = ("review", "qc", "annotate", "process")
+KINDS = ("qc", "annotate", "process")
 ROLES = ("owner", "reader")
 PROJECT_ROLES = ("owner", "member", "collaborator")
 STATES = ("todo", "done", "skipped")
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS people (
 CREATE TABLE IF NOT EXISTS worklists (
     id uuid PRIMARY KEY,
     name text NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('review', 'qc', 'annotate', 'process')),
+    kind text NOT NULL CHECK (kind IN ('qc', 'annotate', 'process')),
     command jsonb,
     ask text NOT NULL DEFAULT '',
     filter jsonb NOT NULL DEFAULT '{}',
@@ -105,6 +105,20 @@ CREATE TABLE IF NOT EXISTS access_requests (
     asked_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project, username)
 );
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'worklists_kind_check'
+        AND pg_get_constraintdef(oid) LIKE '%review%'
+    ) THEN
+        DELETE FROM events WHERE worklist_id IN (SELECT id FROM worklists WHERE kind = 'review');
+        DELETE FROM worklists WHERE kind = 'review';
+        ALTER TABLE worklists DROP CONSTRAINT worklists_kind_check;
+        ALTER TABLE worklists ADD CONSTRAINT worklists_kind_check
+            CHECK (kind IN ('qc', 'annotate', 'process'));
+    END IF;
+END $$;
 """
 
 
@@ -383,7 +397,7 @@ class Store:
         self, username: str, body: dict, project_of: dict[str, str]
     ) -> str:
         name = _text(body.get("name"), 200, "name", empty=False)
-        kind = body.get("kind") or "review"
+        kind = body.get("kind")
         if kind not in KINDS:
             raise _bad("That is not a valid task.")
         command = _command(kind, body.get("command"))
@@ -600,20 +614,23 @@ class Store:
                 command = _command(kind, changes.get("command"))
                 old = await (
                     await conn.execute(
-                        "SELECT kind FROM worklists WHERE id = %s FOR UPDATE", (wid,)
-                    )
-                ).fetchone()
-                await conn.execute(
-                    "UPDATE worklists SET kind = %s, command = %s,"
-                    " launched_at = CASE WHEN kind = %s THEN launched_at END WHERE id = %s",
-                    (kind, Jsonb(command) if command else None, kind, wid),
-                )
-                if old["kind"] != kind:
-                    await conn.execute(
-                        "UPDATE items SET state = 'todo', done_by = NULL, done_at = NULL,"
-                        " result = NULL WHERE worklist_id = %s",
+                        """SELECT kind, command, launched_at IS NOT NULL OR EXISTS (
+                               SELECT 1 FROM items WHERE worklist_id = w.id
+                               AND (state <> 'todo' OR coalesce(result, 'null') <> 'null')
+                           ) AS started
+                           FROM worklists w WHERE id = %s FOR UPDATE""",
                         (wid,),
                     )
+                ).fetchone()
+                if old["started"] and (old["kind"], old["command"]) != (kind, command):
+                    raise HTTPException(
+                        409,
+                        "Work has started on this worklist, so its task can't change.",
+                    )
+                await conn.execute(
+                    "UPDATE worklists SET kind = %s, command = %s WHERE id = %s",
+                    (kind, Jsonb(command) if command else None, wid),
+                )
                 await self._event(
                     conn,
                     wid,

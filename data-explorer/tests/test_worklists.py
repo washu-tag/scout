@@ -8,7 +8,7 @@ from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
-from data_explorer_app.worklists import Store
+from data_explorer_app.worklists import SCHEMA, Store
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -86,7 +86,12 @@ def db():
 
 
 @pytest.fixture
-def as_user(db, tmp_path, xnat_access):
+def settings():
+    return {}
+
+
+@pytest.fixture
+def as_user(db, tmp_path, xnat_access, settings):
     (tmp_path / "index.html").write_text("<p>Data Explorer</p>")
     app = create_app(
         Settings(
@@ -94,6 +99,7 @@ def as_user(db, tmp_path, xnat_access):
             session_secret="s" * 32,
             static_dir=tmp_path,
             database_url=db,
+            **settings,
         )
     )
     who = {"name": "alice"}
@@ -146,7 +152,11 @@ def test_only_sessions_the_creator_can_see(as_user):
     bob = as_user("bob")
     response = bob.post(
         "/api/worklists",
-        json={"name": "x", "items": [{"session": "E1"}, {"session": "E3"}]},
+        json={
+            "name": "x",
+            "kind": "qc",
+            "items": [{"session": "E1"}, {"session": "E3"}],
+        },
     )
     assert response.status_code == 404
 
@@ -268,7 +278,11 @@ def test_two_readers_never_claim_the_same_session(db):
         await store.open()
         wid = await store.create(
             "alice",
-            {"name": "x", "items": [{"session": f"E{n}"} for n in range(20)]},
+            {
+                "name": "x",
+                "kind": "qc",
+                "items": [{"session": f"E{n}"} for n in range(20)],
+            },
             {f"E{n}": "P" for n in range(20)},
         )
         readers = [f"reader{n}" for n in range(10)]
@@ -292,7 +306,9 @@ def test_next_rechecks_membership_after_the_visibility_lookup(db):
         await store.open()
         try:
             wid = await store.create(
-                "alice", {"name": "x", "items": [{"session": "E1"}]}, {"E1": "P1"}
+                "alice",
+                {"name": "x", "kind": "qc", "items": [{"session": "E1"}]},
+                {"E1": "P1"},
             )
             await store.share("alice", wid, "bob", "reader")
 
@@ -319,7 +335,7 @@ def test_next_takes_own_items_then_unassigned_ones_after_the_current_session(db)
         everyone = set(ids)
         wid = await store.create(
             "alice",
-            {"name": "x", "items": [{"session": s} for s in ids]},
+            {"name": "x", "kind": "qc", "items": [{"session": s} for s in ids]},
             {s: "P" for s in ids},
         )
         for name in ("bob", "carol"):
@@ -341,13 +357,9 @@ def test_next_takes_own_items_then_unassigned_ones_after_the_current_session(db)
     assert asyncio.run(run()) == ["E5", "E1", "E3", "E4", "E7", "E0"]
 
 
-def test_changing_the_task_clears_progress(as_user):
-    wid = make(as_user("alice"))
+def test_the_task_changes_until_work_starts(as_user):
     alice = as_user("alice")
-    alice.put(
-        f"/api/worklists/{wid}/items/E1",
-        json={"state": "done", "result": {"verdict": "pass"}},
-    )
+    wid = make(alice)
     assert (
         alice.patch(f"/api/worklists/{wid}", json={"kind": "process"}).status_code
         == 400
@@ -361,8 +373,28 @@ def test_changing_the_task_clears_progress(as_user):
     )
     w = alice.get(f"/api/worklists/{wid}").json()
     assert w["kind"] == "process" and w["command"]["wrapperId"] == 4
-    assert {i["state"] for i in w["items"]} == {"todo"}
-    assert w["items"][0]["result"] is None
+
+
+@pytest.mark.parametrize(
+    "work",
+    [
+        ("put", "items/E1", {"state": "done", "result": {"verdict": "pass"}}),
+        ("put", "items/E1", {"state": "todo", "result": {"scans": {"1": "usable"}}}),
+        ("put", "items/E1", {"state": "skipped"}),
+        ("patch", "", {"launched": True, "count": 1}),
+    ],
+)
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_the_task_is_fixed_once_work_starts(as_user, work):
+    alice = as_user("alice")
+    wid = make(alice)
+    method, path, body = work
+    url = f"/api/worklists/{wid}/{path}".rstrip("/")
+    assert getattr(alice, method)(url, json=body).status_code == 200
+    refused = alice.patch(f"/api/worklists/{wid}", json={"kind": "annotate"})
+    assert refused.status_code == 409
+    assert alice.patch(f"/api/worklists/{wid}", json={"kind": "qc"}).status_code == 200
+    assert alice.get(f"/api/worklists/{wid}").json()["kind"] == "qc"
 
 
 def test_a_worklist_keeps_an_owner(as_user):
@@ -398,7 +430,7 @@ def test_people_directory(as_user):
 def test_owners_add_sessions_without_duplicates(as_user):
     alice = as_user("alice")
     response = alice.post(
-        "/api/worklists", json={"name": "x", "items": [{"session": "E1"}]}
+        "/api/worklists", json={"name": "x", "kind": "qc", "items": [{"session": "E1"}]}
     )
     wid = response.json()["id"]
     added = alice.post(
@@ -653,6 +685,65 @@ def test_a_split_hands_out_only_sessions_the_owner_can_see(as_user):
         f"/api/worklists/{wid}/assign", json={"sessions": ["E3"], "assignee": "carol"}
     )
     assert refused.status_code == 400
+
+
+def test_a_worklist_cant_be_review(as_user):
+    alice = as_user("alice")
+    body = {"name": "Old", "items": [{"session": "E1"}]}
+    assert alice.post("/api/worklists", json=body).status_code == 400
+    for extra in ({"kind": "review"}, {"kind": "review", "moved": True}):
+        assert alice.post("/api/worklists", json={**body, **extra}).status_code == 400
+    wid = alice.post("/api/worklists", json={**body, "kind": "qc"}).json()["id"]
+    assert (
+        alice.patch(f"/api/worklists/{wid}", json={"kind": "review"}).status_code == 400
+    )
+
+
+def test_starting_up_removes_review_worklists(db):
+    old = SCHEMA[: SCHEMA.index("DO $$")].replace(
+        "CHECK (kind IN ('qc', 'annotate', 'process'))",
+        "CHECK (kind IN ('review', 'qc', 'annotate', 'process'))",
+    )
+    with psycopg.connect(db, autocommit=True) as conn:
+        conn.execute(old)
+        for wid, kind in (
+            ("00000000-0000-0000-0000-000000000001", "review"),
+            ("00000000-0000-0000-0000-000000000002", "qc"),
+        ):
+            conn.execute(
+                "INSERT INTO worklists (id, name, kind, created_by) VALUES (%s, 'x', %s, 'alice')",
+                (wid, kind),
+            )
+            conn.execute(
+                "INSERT INTO members (worklist_id, username, role, added_by)"
+                " VALUES (%s, 'alice', 'owner', 'alice')",
+                (wid,),
+            )
+            conn.execute(
+                "INSERT INTO items (worklist_id, session_id, project, position)"
+                " VALUES (%s, 'E1', 'P1', 0)",
+                (wid,),
+            )
+            conn.execute(
+                "INSERT INTO events (worklist_id, actor, action) VALUES (%s, 'alice', 'created')",
+                (wid,),
+            )
+
+    async def start():
+        store = Store(db)
+        await store.open()
+        await store.close()
+
+    asyncio.run(start())
+    asyncio.run(start())
+    with psycopg.connect(db, autocommit=True) as conn:
+        for table in ("worklists", "members", "items", "events"):
+            ids = conn.execute(
+                f"SELECT DISTINCT {'id' if table == 'worklists' else 'worklist_id'}::text FROM {table}"
+            ).fetchall()
+            assert ids == [("00000000-0000-0000-0000-000000000002",)], table
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("UPDATE worklists SET kind = 'review' WHERE kind = 'qc'")
 
 
 def test_a_worklist_asks_xnat_about_its_own_sessions_only(as_user, xnat_access):
