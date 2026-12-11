@@ -1,9 +1,8 @@
 ---
-# Deploys Squid forward proxy as a system service on the staging node
-# Used to provide air-gapped Keycloak with outbound access to IdP endpoints
-#
-# Allowed domains are computed automatically from configured IdPs by reading
-# keycloak_microsoft_client_id and keycloak_gh_client_id from the server group.
+# Deploys Squid forward proxy as a system service on the staging node, with a port and
+# allowlist per kind of client: identity providers (Keycloak, from the server group's IdP
+# settings), ACME (cert-manager, from its TLS settings) and model gateways
+# (squid_llm_domains, for notebooks and Open WebUI).
 
 - name: Read IdP configuration from production cluster
   ansible.builtin.set_fact:
@@ -19,19 +18,42 @@
     _uses_cert_manager_acme: "{{ _server_tls_mode == 'cert_manager' }}"
     _acmedns_domain: "{{ (_server_acmedns_host | urlsplit('hostname')) if _server_acmedns_host | length > 0 else '' }}"
 
-- name: Compute allowed domains from configured IdPs and cert-manager settings
+- name: Compute each port's allowed domains
   ansible.builtin.set_fact:
-    _squid_allowed_domains: >-
-      {{ (squid_microsoft_domains if _has_microsoft_idp | bool else [])
-       + (squid_github_domains if _has_github_idp | bool else [])
-       + (squid_letsencrypt_domains if _uses_cert_manager_acme | bool else [])
-       + ([_acmedns_domain] if (_uses_cert_manager_acme | bool and _acmedns_domain | length > 0) else [])
-       + squid_extra_allowed_domains }}
+    _squid_ports:
+      - name: idp
+        port: '{{ squid_port }}'
+        domains: >-
+          {{ (squid_microsoft_domains if _has_microsoft_idp | bool else [])
+           + (squid_github_domains if _has_github_idp | bool else [])
+           + squid_extra_allowed_domains }}
+      - name: acme
+        port: '{{ squid_acme_port }}'
+        domains: >-
+          {{ (squid_letsencrypt_domains if _uses_cert_manager_acme | bool else [])
+           + ([_acmedns_domain] if (_uses_cert_manager_acme | bool and _acmedns_domain | length > 0) else []) }}
+      - name: llm
+        port: '{{ squid_llm_port }}'
+        domains: '{{ squid_llm_domains }}'
+
+- name: Compute the domains Squid allows on any port
+  ansible.builtin.set_fact:
+    _squid_allowed_domains: "{{ _squid_ports | map(attribute='domains') | flatten | unique }}"
+
+- name: Point model gateway domains at the LLM port
+  when:
+    - squid_extra_allowed_domains | length > 0
+    - squid_llm_domains | length == 0
+  ansible.builtin.debug:
+    msg: >-
+      squid_extra_allowed_domains ({{ squid_extra_allowed_domains | join(', ') }}) is allowed only
+      on the identity-provider port ({{ squid_port }}). Notebooks and Open WebUI use the LLM port
+      ({{ squid_llm_port }}), so list model gateway domains in squid_llm_domains instead.
 
 - name: Skip Squid when no domains need proxying
   when: _squid_allowed_domains | length == 0
   ansible.builtin.debug:
-    msg: 'No IdP domains configured and no extra domains specified — skipping Squid deployment'
+    msg: 'No IdP, ACME, model gateway or extra domains to allow — skipping Squid deployment'
 
 - name: Find the addresses Squid serves
   when: _squid_allowed_domains | length > 0
@@ -64,5 +86,6 @@
       ansible.builtin.debug:
         msg: |
           Squid forward proxy deployed successfully!
-          Listening on port {{ squid_port }}
-          Allowed domains: {{ _squid_allowed_domains | join(', ') }}
+          {% for p in _squid_ports if p.domains %}
+          Port {{ p.port }} ({{ p.name }}): {{ p.domains | join(', ') }}
+          {% endfor %}

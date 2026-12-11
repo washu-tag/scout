@@ -75,7 +75,7 @@ open_webui_trust_traefik_ca: false
 
 # Air-gapped clusters route OWUI's outbound HTTPS (external model APIs) through
 # the staging Squid proxy. Only HTTPS_PROXY is set, so http:// calls never use it.
-open_webui_https_proxy: '{{ squid_proxy_url }}'
+open_webui_https_proxy: '{{ squid_llm_proxy_url }}'
 open_webui_no_proxy: >-
   {{ (squid_no_proxy + [server_hostname, '.' ~ server_hostname]) | unique | join(',') }}
 
@@ -225,7 +225,7 @@ open_webui_bootstrap_name: 'Scout Deploy Bot'
 # External OpenAI-compatible model APIs; shape documented at `openaiConnections`
 # in helm/open-webui-bootstrap/values.yaml. Secret values go in
 # open_webui_openai_connection_secrets (vault). Air-gapped clusters also need
-# each url and tokenUrl host in squid_extra_allowed_domains.
+# each url and tokenUrl host in squid_llm_domains.
 open_webui_openai_connections: []
 open_webui_openai_connection_secrets: {}
 

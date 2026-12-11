@@ -73,7 +73,7 @@ This requirement exists because air-gapped installations download SELinux packag
 ### Network Connectivity
 
 - Production nodes → Staging Harbor (HTTPS, typically port 443 but configurable in the inventory)
-- Production nodes → Staging Squid proxy (TCP port 3128, for IdP authentication)
+- Production nodes → Staging Squid proxy (TCP port 3128 for IdP authentication; 3129 for ACME certificates when cert-manager uses ACME; 3131 for model gateways when `squid_llm_domains` is set)
 - Ansible control → Staging K8s API (port 6443)
 - Ansible control → Production K8s API (port 6443)
 - Ansible control → All nodes (SSH, port 22)
@@ -309,36 +309,41 @@ Harbor acts as a transparent caching proxy for container registries:
 
 ### Squid Forward Proxy
 
-Squid is installed as a system service on the staging node to provide outbound HTTPS access for services on the air-gapped production cluster that need to reach external APIs — specifically, Keycloak's server-to-server calls to external identity provider (IdP) OAuth endpoints.
+Squid is installed as a system service on the staging node to provide outbound HTTPS access for services on the air-gapped production cluster that need to reach external APIs: Keycloak's calls to external identity providers (IdPs), cert-manager's ACME certificate requests, and notebooks' and Open WebUI's calls to model gateways.
 
 **How it works:**
 
-1. Squid listens on port 3128 on the staging node with a strict domain allowlist
-2. Keycloak on the production cluster is configured to route IdP traffic through the proxy
+1. Squid listens on a separate port for each kind of client, each with its own strict domain allowlist, so a client can reach only the domains its port allows
+2. Each client on the production cluster is configured to use its own port
 3. Squid permits HTTPS CONNECT requests only to allowed domains, and only from the production cluster's nodes, denying all other traffic
 4. Domains are matched by name only, so a request to a bare IP address is denied even if the address's reverse DNS name is an allowed domain
 
-**Allowed domains** are computed automatically from your IdP configuration:
+**Ports and allowed domains:**
 
-| IdP configured | Domains allowed |
-|----------------|-----------------|
-| `keycloak_microsoft_client_id` | `login.microsoftonline.com`, `graph.microsoft.com` |
-| `keycloak_gh_client_id` | `github.com`, `api.github.com` |
+| Port | Clients | Domains allowed |
+|------|---------|-----------------|
+| 3128 (`squid_port`) | Keycloak | `login.microsoftonline.com` and `graph.microsoft.com` when `keycloak_microsoft_client_id` is set; `github.com` and `api.github.com` when `keycloak_gh_client_id` is set; plus `squid_extra_allowed_domains` |
+| 3129 (`squid_acme_port`) | cert-manager | The Let's Encrypt ACME hosts and your acme-dns host, when `tls_mode: cert_manager` |
+| 3131 (`squid_llm_port`) | Notebooks, Open WebUI | `squid_llm_domains` |
+
+Squid opens a port only when its allowlist has domains.
 
 **Keycloak integration:**
 
 When `air_gapped: true` and an external IdP is configured, the Keycloak Ansible role automatically configures Keycloak's `spi-connections-http-client-default-proxy-mappings` SPI to route IdP traffic through Squid. No manual configuration is needed.
 
-**Adding extra domains:**
+**Model gateways and extra domains:**
 
-To allow additional outbound access through the proxy (e.g., for Azure OpenAI API), set `squid_extra_allowed_domains` in your staging inventory vars:
+List the model gateways that notebooks and Open WebUI call, such as a coding-agent gateway or an external OpenAI-compatible API, in `squid_llm_domains` in your staging inventory vars, along with the token endpoint of any gateway that needs one, such as `login.microsoftonline.com` for a gateway that takes Microsoft Entra ID tokens. `squid_extra_allowed_domains` adds domains to Keycloak's port only:
 
 ```yaml
 staging:
   vars:
-    squid_extra_allowed_domains:
-      - api.openai.com
+    squid_llm_domains:
+      - aiapi.wustl.edu
 ```
+
+A model gateway listed in `squid_extra_allowed_domains` before Squid had separate ports must move to `squid_llm_domains`; `make install-staging` warns when `squid_extra_allowed_domains` is set and `squid_llm_domains` isn't.
 
 **Allowed clients:**
 
@@ -356,7 +361,46 @@ staging:
 
 **Network requirements:**
 
-Production cluster nodes must be able to reach the staging node on port 3128 (TCP). Add this to the network connectivity requirements alongside the existing Harbor registry access.
+Production cluster nodes must be able to reach the staging node on each port Squid opens (TCP): 3128, plus 3129 when cert-manager uses ACME and 3131 when `squid_llm_domains` is set. Add these to the network connectivity requirements alongside the existing Harbor registry access.
+
+(staging-guard)=
+### Staging Guard
+
+Every pod reaches Squid from its node's address, so Squid can't tell pods apart. NetworkPolicies decide which pods reach the staging node at all: each namespace the deploy creates gets a `staging-guard` policy that allows egress anywhere but the staging node, and each client gets its own ports on it back:
+
+| Pods | Staging node port |
+|------|-------------------|
+| Keycloak server, when an external IdP is set | Squid's IdP port (3128) |
+| cert-manager controller | Squid's ACME port (3129) |
+| Open WebUI, and its bootstrap Job and token-refresh CronJob | Squid's LLM port (3131) |
+| Notebooks | Squid's LLM port; Nexus (443), when `package_proxy_mode: nexus` |
+| XNAT, when plugins download from Nexus | Nexus (443) |
+| Grafana | Harbor (443), for its plugins |
+
+Squid keeps a port closed when its allowlist is empty. Image pulls are made by the nodes, not pods, so they need no port.
+
+**Staging node addresses:** the guard has to block every address pods could reach the staging node at, not just the one its names resolve to. The deploy blocks, and prints:
+
+- every IPv4 address the staging node's names resolve to on the first server node, which uses the same DNS as pods: the Squid host, `harbor.<staging host>` and `nexus.<staging host>`;
+- the staging node's own addresses, read from it over SSH, such as a VPN's (Tailscale) that no name resolves to. Its Kubernetes pod and service networks (`staging_guard_ignore_cidrs`) are left out;
+- `staging_guard_addresses`, for any route the staging node can't report, such as a NAT address:
+
+```yaml
+k3s_cluster:
+  vars:
+    staging_guard_addresses:
+      - 203.0.113.10
+```
+
+Rerun the deploy after any of these change. A reverse proxy that forwards the staging node's Harbor or Nexus names (e.g. a site-wide HTTPS proxy) is another route, but its address serves other sites too, so don't block it here: make the proxy refuse the cluster's addresses, or stop it forwarding those names. To check a site, try each address from a pod in a guarded namespace; none should answer.
+
+**Pods with their own egress policy:** policies combine as a union, so the guard would widen a pod whose own egress policy is tighter. Such pods carry the label `scout.xnat.org/own-egress-policy` to leave the guard, and their own rules leave out the staging node: notebooks and the XNAT role reconciler do. JupyterHub's hub and proxy allow every address by default, so their rules leave out the staging node too. In any other namespace, such as a Pluggable App's, the guard selects every pod and ignores the label; Scout's own namespaces are listed in `scout_namespaces`.
+
+**Notebook egress:** with the guard, notebooks reach the staging node's ports from their own rule, so `jupyter_egress_allow_cidr` is needed only for other private hosts, and opens them on every port. It never opens the staging node: a CIDR that covers it leaves it out.
+
+**Namespaces the deploy didn't create** have no guard. The Grafana alert *Namespace Without Staging Guard* fires for any namespace with running pods and no `staging-guard` policy, for example one created by hand or by an operator. Pods using the host's network aren't subject to NetworkPolicies and reach the staging node as their node.
+
+A Pluggable App whose chart includes its own broad egress policy (for example to `0.0.0.0/0`) widens its pods past the guard, since policies combine as a union.
 
 ### K3s Artifact Distribution
 
@@ -400,7 +444,7 @@ When upgrading k3s or other components:
 ### Network Isolation
 
 Air-gapped mode prevents production nodes from accessing the internet, but:
-- Production nodes still need access to staging Harbor
+- Production nodes still need access to staging Harbor, and pods reach the staging node only as described in {ref}`staging-guard`
 - Ansible control node needs access to K8s APIs
 - This is not a completely isolated environment (no external network access)
 

@@ -121,7 +121,6 @@
     helm_chart_name: keycloak-config-cli
     helm_chart_ref: '{{ keycloak_config_cli_helm_chart_ref }}'
     helm_chart_namespace: '{{ keycloak_namespace }}'
-    helm_chart_create_namespace: true
     helm_chart_wait: true
     helm_chart_timeout: '5m'
     helm_chart_values: '{{ keycloak_config_cli_values }}'

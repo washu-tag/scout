@@ -18,6 +18,18 @@
     helm_repo_url: https://charts.jetstack.io
     helm_chart_values: "{{ {'installCRDs': true} | combine(cert_manager_extra_helm_values, recursive=true) }}"
 
+- name: Let the cert-manager controller reach Squid's ACME port
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: staging_client
+  vars:
+    ns: '{{ cert_manager_namespace }}'
+    staging_client: cert-manager
+    staging_client_pod_labels:
+      app.kubernetes.io/name: cert-manager
+      app.kubernetes.io/component: controller
+    staging_client_ports: "{{ [cert_manager_http_proxy | urlsplit('port')] if cert_manager_http_proxy | length > 0 else [] }}"
+
 # Publishes CA certificates into ConfigMaps (ADR 0045). It reads its sources from
 # the trust namespace, where cert-manager keeps the scout-ca Secret.
 - name: Deploy trust-manager

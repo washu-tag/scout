@@ -3,8 +3,12 @@
 # Deploys Squid as a system package on the staging node
 # Domain lists (squid_microsoft_domains, squid_github_domains) are defined in scout_common
 
-# Additional domains to allow through the proxy (user-configurable)
+# Additional domains to allow on the identity-provider port, alongside Keycloak's IdPs
 squid_extra_allowed_domains: []
+
+# Model gateway domains (e.g. aiapi.wustl.edu), allowed only on the LLM port that
+# notebooks and Open WebUI use
+squid_llm_domains: []
 
 # IPs or subnets Squid serves. Empty: each k3s_cluster node's address on its route to
 # the staging node, which pods reach Squid from. Set it where that's wrong, e.g. behind

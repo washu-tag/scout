@@ -11,6 +11,10 @@
 #   - xnat-role-reconciler (xnat): holds an XNAT Administrator credential, so
 #                   it may reach only Keycloak and XNAT, and only Prometheus's
 #                   namespace may reach its metrics port.
+#   - staging-guard (every Scout namespace, air-gapped): pods may reach
+#                   anything but the staging node, which is a stand-in address
+#                   in CI (STAGING_IP), with STAGING_CONTROL_IP unguarded.
+#                   JupyterHub's own egress rules leave it out too.
 #
 # Spins up short-lived pods in different namespaces / with different labels
 # and confirms each can or can't reach its target. Runs all test pods in
@@ -60,6 +64,15 @@ OAUTH2_PROXY_PORT=80
 OAUTH2_PROXY_PATH=/ping
 XNAT_ROLE_RECONCILER_LABELS='app.kubernetes.io/name=xnat-role-reconciler,app.kubernetes.io/instance=xnat-role-reconciler'
 XNAT_ROLE_RECONCILER=deployment/xnat-role-reconciler
+STAGING_IP=${STAGING_IP:-192.0.2.10}
+STAGING_CONTROL_IP=${STAGING_CONTROL_IP:-192.0.2.20}
+# Where the stand-in serves Harbor and Nexus's HTTPS port (on a k3s node, servicelb holds 443).
+STAGING_HTTPS_PORT=${STAGING_HTTPS_PORT:-443}
+OWN_EGRESS_LABEL='scout.xnat.org/own-egress-policy=true'
+SCOUT_NAMESPACES='scout-core scout-data scout-extractor scout-analytics scout-operators scout-monitoring kube-system xnat'
+# A new pod's egress is open until kube-router applies its policies, so tests
+# expecting a denied egress from a new pod wait this long first.
+EGRESS_SETTLE_SECONDS=15
 
 # Test groups can be filtered via --include for split CI runs where not
 # every target service is deployed. Empty = run all groups.
@@ -73,6 +86,10 @@ XNAT_ROLE_RECONCILER=deployment/xnat-role-reconciler
 #   xnat-role-reconciler — needs XNAT, Keycloak, oauth2-proxy, the running
 #                       reconciler and a scout-monitoring namespace, so it runs
 #                       only when --include names it. smoke-test-xnat.
+#   staging-guard     — needs the guard deployed and HTTP servers on STAGING_IP and
+#                       STAGING_CONTROL_IP ports STAGING_HTTPS_PORT, 3128, 3129 and 3131, so it
+#                       runs only when --include names it.
+#   staging-guard-jupyter — the same, for JupyterHub's pods; only when named.
 INCLUDE_GROUPS=""
 
 while [[ $# -gt 0 ]]; do
@@ -87,8 +104,9 @@ Usage: $(basename "$0") [--include <groups>]
 
   --include <groups>   Comma-separated test groups to run (default: all).
                        Available: trino-rw, opa-trino, report-viewer-ingress,
-                       trino-https, trino-apps, xnat-role-reconciler (only
-                       when named).
+                       trino-https, trino-apps; xnat-role-reconciler,
+                       staging-guard and staging-guard-jupyter only when
+                       named.
 
 Examples:
   $(basename "$0")
@@ -119,7 +137,8 @@ include_group() {
 # we suppress the exit with || true and let curl produce the code.
 # __SCHEME__/__HOST__/__PORT__/__PATH__ are substituted per-test at launch time.
 # -k because reachability, not the certificate, is under test.
-RETRY_LOOP_TMPL='for i in $(seq 1 20); do
+RETRY_LOOP_TMPL='sleep __DELAY__
+for i in $(seq 1 20); do
   code=$(curl -ksS -o /dev/null --max-time 2 -w "%{http_code}" \
     "__SCHEME__://__HOST__:__PORT____PATH__" 2>/dev/null) || true
   if [ "$code" = "200" ]; then
@@ -149,9 +168,10 @@ for _ in range(20):
 print("RESULT=" + code)'
 
 # ── Test queue ────────────────────────────────────────────────────────────────
-# Parallel arrays. queue_test args: name namespace expected [labels] [host] [port] [path] [scheme]
-# host/port/path default to the trino-rw target, and scheme to http, when omitted. labels
-# "exec:<resource>" runs the test in that existing pod, which needs python3.
+# Parallel arrays. queue_test args: name namespace expected [labels] [host] [port] [path] [scheme] [delay]
+# host/port/path default to the trino-rw target, scheme to http, and delay (seconds before
+# the first try) to 0, when omitted. labels "exec:<resource>" runs the test in that existing
+# pod, which needs python3.
 NAMES=()
 NAMESPACES=()
 EXPECTED=()
@@ -160,6 +180,7 @@ HOSTS=()
 PORTS=()
 PATHS=()
 SCHEMES=()
+DELAYS=()
 
 queue_test() {
   NAMES+=("$1")
@@ -170,6 +191,7 @@ queue_test() {
   PORTS+=("${6:-$TRINO_RW_PORT}")
   PATHS+=("${7:-$TRINO_RW_PATH}")
   SCHEMES+=("${8:-http}")
+  DELAYS+=("${9:-0}")
 }
 
 # trino-rw: only hl7-transformer may reach it on port 8080
@@ -232,6 +254,31 @@ if [[ ",$INCLUDE_GROUPS," == *",xnat-role-reconciler,"* ]]; then
   queue_test xrr-metrics-from-monitoring scout-monitoring 200 ''            "$XRR_IP" 8080 /metrics
 fi
 
+# staging-guard: every Scout namespace blocks every port on the staging node, but
+# nothing else; a pod labelled as having its own egress policy is left to it.
+if [[ ",$INCLUDE_GROUPS," == *",staging-guard,"* ]]; then
+  for ns in $SCOUT_NAMESPACES; do
+    $KUBECTL get namespace "$ns" >/dev/null 2>&1 || continue
+    queue_test "guard-$ns"        "$ns"      000 ''                  "$STAGING_IP" "$STAGING_HTTPS_PORT" / http "$EGRESS_SETTLE_SECONDS"
+  done
+  for port in 3128 3129 3131; do
+    queue_test "guard-core-$port" scout-core 000 ''                  "$STAGING_IP" "$port" / http "$EGRESS_SETTLE_SECONDS"
+  done
+  queue_test guard-core-elsewhere scout-core 200 ''                  "$STAGING_CONTROL_IP" "$STAGING_HTTPS_PORT" /
+  queue_test guard-core-opted-out scout-core 200 "$OWN_EGRESS_LABEL" "$STAGING_IP" "$STAGING_HTTPS_PORT" /
+fi
+
+# staging-guard-jupyter: JupyterHub's hub, proxy and notebooks have their own egress
+# policies, which the guard can't narrow, so their rules leave out the staging node.
+if [[ ",$INCLUDE_GROUPS," == *",staging-guard-jupyter,"* ]]; then
+  for component in hub proxy singleuser-server; do
+    labels="app=jupyterhub,component=$component,release=jupyter"
+    [ "$component" = singleuser-server ] && labels="$labels,$OWN_EGRESS_LABEL"
+    queue_test "guard-jupyter-$component"           scout-analytics 000 "$labels" "$STAGING_IP" "$STAGING_HTTPS_PORT" / http "$EGRESS_SETTLE_SECONDS"
+    queue_test "guard-jupyter-$component-elsewhere" scout-analytics 200 "$labels" "$STAGING_CONTROL_IP" "$STAGING_HTTPS_PORT" /
+  done
+fi
+
 if [ "${#NAMES[@]}" -eq 0 ]; then
   echo "No tests selected (--include=$INCLUDE_GROUPS); nothing to run." >&2
   exit 2
@@ -277,6 +324,7 @@ for i in "${!NAMES[@]}"; do
   loop=${loop//__HOST__/${HOSTS[$i]}}
   loop=${loop//__PORT__/${PORTS[$i]}}
   loop=${loop//__PATH__/${PATHS[$i]}}
+  loop=${loop//__DELAY__/${DELAYS[$i]}}
 
   (
     if $KUBECTL run "$name" -n "$namespace" --restart=Never --request-timeout=30s \

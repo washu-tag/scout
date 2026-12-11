@@ -16,11 +16,11 @@
   when: dcm4chee_expose_management_console | bool
 
 - name: Create Dcm4chee namespace
-  kubernetes.core.k8s:
-    name: '{{ dcm4chee_namespace }}'
-    api_version: v1
-    kind: Namespace
-    state: present
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: namespace
+  vars:
+    ns: '{{ dcm4chee_namespace }}'
 
 - name: Create PersistentVolumeClaims for DCM4chee volumes
   kubernetes.core.k8s:

@@ -461,7 +461,7 @@ jobs:
       - name: 'Unit tests: filter plugins'
         shell: bash
         run: cd ansible && pytest tests/unit/filter_plugins/ -v
-      - name: 'Ansible tests: staging CA, Ollama model storage, Squid config, XNAT role reconciler, XNAT REST API calls, Helm chart download retry'
+      - name: 'Ansible tests: staging CA, Ollama model storage, Squid config, staging guard, XNAT role reconciler, XNAT REST API calls, Helm chart download retry'
         shell: bash
         run: |
           cd ansible
@@ -469,6 +469,7 @@ jobs:
           ansible-playbook -i tests/unit/roles/grafana-ca-inventory.yaml tests/unit/roles/grafana-ca.yaml
           ansible-playbook -i localhost, tests/unit/roles/ollama-model-storage.yaml
           ansible-playbook -i localhost, tests/unit/roles/squid-config.yaml
+          ansible-playbook -i localhost, tests/unit/roles/staging-guard.yaml
           export ANSIBLE_COLLECTIONS_PATH=tests/unit/collections
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler-tasks.yaml
@@ -1264,14 +1265,14 @@ jobs:
             # '+' runs playbooks concurrently (.github/scripts/run-playbooks.sh).
             # lake follows auth here: with SSO on, MinIO's IAM waits for Keycloak.
             playbooks: k3s traefik postgres valkey auth lake trino superset+chatbot+report-viewer+launchpad
-            netpol_include: '--include trino-rw,opa-trino,report-viewer-ingress,trino-https,trino-apps'
+            netpol_include: '--include trino-rw,opa-trino,report-viewer-ingress,trino-https,trino-apps,staging-guard'
             minio_sso: true
           - side: notebooks
             # testuser.jupyter is the per-user singleuser pod ingress
             subdomains: jupyter,grafana,keycloak,auth,testuser.jupyter
             san_extra: ',DNS:*.jupyter.scout.test'
             playbooks: k3s traefik postgres valkey auth+lake trino jupyter+monitor+launchpad
-            netpol_include: '--include trino-rw,opa-trino,trino-https'
+            netpol_include: '--include trino-rw,opa-trino,trino-https,staging-guard,staging-guard-jupyter'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 'Generate TLS certificates and configure /etc/hosts'
@@ -1312,6 +1313,10 @@ jobs:
             yq -i '.k3s_cluster.vars.minio_oidc_enabled = true
               | .k3s_cluster.vars.minio_trust_traefik_ca = true' ansible/inventory.yaml
           fi
+          # CI isn't air-gapped, so the staging guard blocks a stand-in address
+          # (started before the NetworkPolicy tests).
+          yq -i '.k3s_cluster.vars.staging_guard_enabled = true
+            | .k3s_cluster.vars.staging_guard_addresses = ["192.0.2.10"]' ansible/inventory.yaml
       - name: 'ansible-galaxy dependencies'
         shell: bash
         run: cd ansible && sudo -E /opt/pipx_bin/ansible-galaxy install -r collections/requirements.yaml
@@ -1543,10 +1548,33 @@ jobs:
       # Each side includes the policy groups for what it deploys (matrix.netpol_include).
       # TODO: add jupyter-singleuser egress tests once the JupyterHub singleuser
       # pod-selector labels are settled.
+      # The staging guard's stand-in staging node (192.0.2.10) and an unguarded
+      # address (192.0.2.20), each serving HTTP on the staging node's ports, with
+      # 9443 for HTTPS: k3s's servicelb forwards 443 on every node address to Traefik.
+      - name: 'Start the stand-in staging node'
+        shell: bash
+        run: |
+          sudo ip link add standin type dummy
+          sudo ip addr add 192.0.2.10/32 dev standin
+          sudo ip addr add 192.0.2.20/32 dev standin
+          sudo ip link set standin up
+          mkdir -p /tmp/standin
+          for ip in 192.0.2.10 192.0.2.20; do
+            for port in 9443 3128 3129 3131; do
+              sudo nohup python3 -m http.server "$port" --bind "$ip" --directory /tmp/standin \
+                >/dev/null 2>&1 &
+            done
+          done
+          for ip in 192.0.2.10 192.0.2.20; do
+            for port in 9443 3128 3129 3131; do
+              timeout 30 sh -c "until curl -fsS -o /dev/null http://$ip:$port/; do sleep 1; done"
+            done
+          done
       - name: 'NetworkPolicy tests'
         shell: bash
         env:
           NETPOL_INCLUDE: ${{ matrix.netpol_include }}
+          STAGING_HTTPS_PORT: 9443
         run: KUBECTL='sudo -E kubectl' bash tests/network/network-policy-tests.sh $NETPOL_INCLUDE
       - name: 'Debug - pod status'
         if: failure()
