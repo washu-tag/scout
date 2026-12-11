@@ -24,11 +24,13 @@ USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade openssl libssl3t64 \
         curl libcurl4t64 libcurl3t64-gnutls ca-certificates apt libapt-pkg7.0 libbrotli1 \
+        libc6 libc-bin libc-dev-bin libc6-dev libc-gconv-modules-extra locales libdbus-1-3 \
     && curl -fsSL --retry 3 --retry-all-errors -o /tmp/code-server.deb \
         "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/code-server_${CODE_SERVER_VERSION}_${TARGETARCH}.deb" \
     && apt-get install -y --no-install-recommends /tmp/code-server.deb ttyd tmux \
-        vim ripgrep fd-find jq bubblewrap \
+        vim ripgrep fd-find jq bubblewrap socat \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
+    && ln -s /usr/lib/code-server/lib/node /usr/local/bin/node \
     && rm -rf /tmp/code-server.deb /var/lib/apt/lists/* \
     && f=/usr/share/texlive/tlpkg/installer/curl/curl-ca-bundle.crt \
     && { [ ! -e "$f" ] || ln -sf /etc/ssl/certs/ca-certificates.crt "$f"; }
@@ -82,6 +84,7 @@ RUN export HOME=/tmp/ext-home \
 
 COPY helm/scout-notebook/code-server.yaml /etc/code-server/config.yaml
 ENV CODE_SERVER_CONFIG=/etc/code-server/config.yaml
+COPY helm/scout-notebook/vscode-telemetry-off.sh /usr/local/bin/before-notebook.d/20vscode-telemetry-off.sh
 COPY helm/scout-notebook/tmux.conf /etc/tmux.conf
 COPY helm/scout-notebook/codex-config.toml /etc/codex/config.toml
 COPY helm/scout-notebook/jupyter_server_config.json /usr/local/etc/jupyter/jupyter_server_config.json
