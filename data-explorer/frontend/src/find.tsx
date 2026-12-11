@@ -562,7 +562,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
           <p className="lede">
             {'Search across '}
             {fmt.plural(projects.filter((p) => p.role !== 'none').length, 'project')}
-            {' you can open. Describe what you need, or start from a filter below.'}
+            {' you can open.'}
           </p>
           {askBox}
           {readingNote}
@@ -653,9 +653,6 @@ export function Find({ ctx }: { ctx: Ctx }) {
           <section className="panel start" aria-label="Scan type">
             <h3>Scan type contains</h3>
             <ScanWords f={f} update={update} />
-            <p className="muted start-note">
-              Matched against each scan's type, usually its series description.
-            </p>
             <h3>Label, subject or accession</h3>
             <div className="field">
               <Icon name="search" size={14} />
@@ -673,7 +670,6 @@ export function Find({ ctx }: { ctx: Ctx }) {
             <div className="sec-h">
               <div>
                 <h2>Recent searches</h2>
-                <span className="sub">Kept in this browser</span>
               </div>
               <button
                 className="link"
@@ -1041,7 +1037,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
                 {slow && (
                   <p className="reading" role="status">
                     <span className="spin sm" aria-hidden="true" />
-                    Searching XNAT. A broad search or a scan type takes a few seconds…
+                    Searching XNAT…
                   </p>
                 )}
                 <Skeleton rows={8} label="Loading results" />

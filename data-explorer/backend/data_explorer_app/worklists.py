@@ -16,6 +16,8 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from .process import check_inputs
 
 KINDS = ("review", "qc", "annotate", "process")
+# The tasks a new worklist may take; Review stays valid for ones moved from a browser.
+NEW_KINDS = ("qc", "annotate", "process")
 # What a processing worklist's command runs on: each session, or scans in each session.
 LEVELS = ("session", "scan")
 ROLES = ("owner", "reader")
@@ -398,8 +400,8 @@ class Store:
         self, username: str, body: dict, project_of: dict[str, str]
     ) -> str:
         name = _text(body.get("name"), 200, "name", empty=False)
-        kind = body.get("kind") or "review"
-        if kind not in KINDS:
+        kind = body.get("kind")
+        if kind not in (KINDS if body.get("moved") is True else NEW_KINDS):
             raise _bad("That is not a valid task.")
         command = _command(kind, body.get("command"))
         ask = _text(body.get("ask") or "", 500, "request")
@@ -628,29 +630,27 @@ class Store:
                 await self._event(conn, wid, username, "renamed", detail={"name": name})
             if "kind" in changes:
                 kind = changes["kind"]
-                if kind not in KINDS:
+                if kind not in NEW_KINDS:
                     raise _bad("That is not a valid task.")
                 command = _command(kind, changes.get("command"))
                 old = await (
                     await conn.execute(
-                        "SELECT kind FROM worklists WHERE id = %s FOR UPDATE", (wid,)
-                    )
-                ).fetchone()
-                await conn.execute(
-                    "UPDATE worklists SET kind = %s, command = %s,"
-                    " launched_at = CASE WHEN kind = %s THEN launched_at END WHERE id = %s",
-                    (kind, Jsonb(command) if command else None, kind, wid),
-                )
-                if old["kind"] != kind:
-                    await conn.execute(
-                        "UPDATE items SET state = 'todo', done_by = NULL, done_at = NULL,"
-                        " result = NULL WHERE worklist_id = %s",
+                        """SELECT kind, command, launched_at IS NOT NULL OR EXISTS (
+                               SELECT 1 FROM items WHERE worklist_id = w.id
+                               AND (state <> 'todo' OR coalesce(result, 'null') <> 'null')
+                           ) AS started
+                           FROM worklists w WHERE id = %s FOR UPDATE""",
                         (wid,),
                     )
+                ).fetchone()
+                if old["started"] and (old["kind"], old["command"]) != (kind, command):
+                    raise HTTPException(
+                        409,
+                        "Work has started on this worklist, so its task can't change.",
+                    )
                 await conn.execute(
-                    "UPDATE items SET launched_by = NULL, launched_at = NULL"
-                    " WHERE worklist_id = %s",
-                    (wid,),
+                    "UPDATE worklists SET kind = %s, command = %s WHERE id = %s",
+                    (kind, Jsonb(command) if command else None, wid),
                 )
                 await self._event(
                     conn,

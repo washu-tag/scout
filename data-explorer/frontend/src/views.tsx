@@ -172,8 +172,7 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
         <section className="sec">
           <div className="sec-h">
             <div>
-              <h2>Pick up where you left off</h2>
-              <span className="sub">Sessions you opened recently</span>
+              <h2>Recent sessions</h2>
             </div>
           </div>
           {picks.length > 0 && (
@@ -236,7 +235,6 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
               {attention
                 ? `${attention} need${attention === 1 ? 's' : ''} a decision before archiving. `
                 : ''}
-              Received from scanners and uploads into projects you can add data to.
             </p>
           </span>
           <span className="link">
@@ -716,7 +714,6 @@ export function People({ ctx, project }: { ctx: Ctx; project: Project }) {
     setVersion((v) => v + 1);
     return true;
   };
-  const admin = ctx.me.launchpadUrl ? ctx.me.launchpadUrl.replace(/\/$/, '') + '/admin/users' : '';
   return (
     <div className="wrap" style={{ gap: '20px', paddingTop: '20px' }}>
       <div className="p-row">
@@ -748,19 +745,6 @@ export function People({ ctx, project }: { ctx: Ctx; project: Project }) {
             </button>
           ))}
         </div>
-        <span className="muted" style={{ fontSize: '13px', maxWidth: '60ch' }}>
-          {
-            "Project roles decide who can open this project's data in XNAT. Scout sign-in and data-access attributes live in "
-          }
-          {admin ? (
-            <a className="link" href={admin} target="_top">
-              User administration
-            </a>
-          ) : (
-            'User administration'
-          )}
-          .
-        </span>
         {owner && tab === 'members' && (
           <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => setAdding(true)}>
             <Icon name="plus" />
@@ -960,7 +944,7 @@ function AddPeople({
           </div>
         ) : (
           <>
-            <div className="field">
+            <div className="field combo">
               <input
                 id="people-q"
                 autoFocus
@@ -972,36 +956,35 @@ function AddPeople({
                   if (!ev.target.value.trim()) setFound([]);
                 }}
               />
-            </div>
-            {q.trim() && (
-              <div className="suggest" role="listbox" aria-label="People">
-                {suggestions.map((p) => (
-                  <button
-                    key={p.username}
-                    className="li"
-                    role="option"
-                    aria-selected={false}
-                    disabled={p.xnat === false}
-                    onClick={() => setWho(p)}
-                  >
-                    <Avatar name={p.name || p.username} />
-                    <span className="row-main">
-                      <span style={{ fontWeight: 600 }}>{p.name || p.username}</span>
-                      <span className="row-l2">
-                        {p.username}
-                        {p.xnat === false ? ' · no XNAT account yet' : ''}
+              {q.trim() && (
+                <div className="suggest" role="listbox" aria-label="People">
+                  {suggestions.map((p) => (
+                    <button
+                      key={p.username}
+                      className="li"
+                      role="option"
+                      aria-selected={false}
+                      disabled={p.xnat === false}
+                      onClick={() => setWho(p)}
+                    >
+                      <Avatar name={p.name || p.username} />
+                      <span className="row-main">
+                        <span style={{ fontWeight: 600 }}>{p.name || p.username}</span>
+                        <span className="row-l2">
+                          {p.username}
+                          {p.xnat === false ? ' · no XNAT account yet' : ''}
+                        </span>
                       </span>
-                    </span>
-                  </button>
-                ))}
-                {!suggestions.length && (
-                  <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-                    No one by that name who isn't already here has opened Data Explorer. People
-                    appear once they have.
-                  </p>
-                )}
-              </div>
-            )}
+                    </button>
+                  ))}
+                  {!suggestions.length && (
+                    <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
+                      No one by that name has opened Data Explorer yet.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           </>
         )}
       </div>
@@ -1189,7 +1172,7 @@ export function Incoming({ ctx, project }: { ctx: Ctx; project?: Project }) {
         ) : (
           <div className="panel empty">
             <Tile tone="emerald" icon="inbox" />
-            <span>Nothing waiting. New sessions appear here while they are being received.</span>
+            <span>Nothing waiting.</span>
           </div>
         ))}
       {open && <IncomingDrawer ctx={ctx} row={open} onClose={() => setOpen(null)} onDone={done} />}
@@ -1256,7 +1239,7 @@ function IncomingDrawer({
       `Archived ${row.name} into ${row.project}${chosen ? ' under ' + chosen : ''}.`,
     );
   const remove = () => {
-    if (confirm(`Delete ${row.name} from Incoming? Its images are removed from XNAT's prearchive.`))
+    if (confirm(`Delete ${row.name} and its images from Incoming?`))
       run(() => api.deleteIncoming(row), `Deleted ${row.name}.`);
   };
   const tone = row.status === 'ERROR' ? 'rose' : row.status === 'CONFLICT' ? 'amber' : 'indigo';
@@ -1509,7 +1492,7 @@ function useSessionFiles(ctx: Ctx, sessions: Session[] | null) {
         : null,
   };
 }
-const OUTSIDE = 'It opens in a new tab.';
+const OUTSIDE = 'Opens in a new tab.';
 type Phase =
   | { step: 'choose' }
   | { step: 'preparing' }
@@ -1687,7 +1670,6 @@ export function DownloadModal({
             {'Gathering '}
             {fmt.plural(scanCount, 'scan')}
           </h3>
-          <p className="muted">XNAT is building the list of files for your zip.</p>
         </div>
       ) : phase.step === 'tab' ? (
         (() => {
@@ -1746,18 +1728,13 @@ export function DownloadModal({
                 </span>
               )}
               {line && <p className="muted num">{line}</p>}
-              {!done && !cancelled && (
+              {!done && !cancelled && !on && (
                 <p className="muted dl-note">
-                  You can close this and keep working.
-                  {!on && (
-                    <>
-                      {" If you don't see it, "}
-                      <a href={phase.url} target="_blank" rel="noopener">
-                        open the download tab
-                      </a>
-                      .
-                    </>
-                  )}
+                  {"If you don't see it, "}
+                  <a href={phase.url} target="_blank" rel="noopener">
+                    open the download tab
+                  </a>
+                  .
                 </p>
               )}
             </div>
@@ -1771,10 +1748,7 @@ export function DownloadModal({
           <p className="muted">
             {phase.size ? `${fmt.bytes(phase.size)} · ` : ''}
             {fmt.plural(sessions.length, 'session')}
-            {'. '}
-            {phase.sample
-              ? 'Sample data has no files.'
-              : "Your browser shows its progress. You can keep working; closing this doesn't stop it."}
+            {phase.sample ? '. Sample data has no files.' : ''}
           </p>
         </div>
       ) : (
@@ -1829,7 +1803,7 @@ export function DownloadModal({
             {fmt.bytes(estimate)}
             {'. '}
             {folder
-              ? `Saves file by file to a folder you choose, with progress, and picks up where it stopped.${live ? ' ' + OUTSIDE : ''}`
+              ? `Resumes if it stops.${live ? ' ' + OUTSIDE : ''}`
               : `Splits into zips of about 2 GB.`}
           </>
         ) : (
@@ -2035,14 +2009,12 @@ export function DownloadModal({
             </div>
             {scale > 1 && (
               <p className="muted dl-note">
-                {'Scan types come from '}
+                {'Scan types from '}
                 {fmt.num(plans.data.sampled)}
                 {' of '}
                 {fmt.num(sessions.length)}
-                {' sessions picked at random. '}
-                {exact
-                  ? "The total is XNAT's exact size for all of them."
-                  : 'XNAT is working out the exact total…'}
+                {' sessions, picked at random.'}
+                {exact ? '' : ' Working out the exact total…'}
               </p>
             )}
           </div>

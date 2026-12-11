@@ -514,12 +514,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
               </span>
             ))}
           </nav>
-          <Pill
-            tone="violet"
-            title="Data Explorer is still being built. Some features are missing, and some may change."
-          >
-            Early access
-          </Pill>
+          <Pill tone="violet">Early access</Pill>
           {!live && <Pill tone="amber">Sample data</Pill>}
           <button className="searchbtn" aria-label="Search" onClick={() => setPalette(true)}>
             <Icon name="search" />
