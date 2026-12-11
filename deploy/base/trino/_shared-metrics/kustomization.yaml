@@ -26,21 +26,22 @@ patches:
               startDelaySeconds: 30
               ssl: false
               lowercaseOutputName: false
-              # Only the beans the Trino Grafana dashboard reads. Unfiltered, every scrape walks all
-              # ~7,500 metric families and a coordinator scrape can hit a 10s scrape timeout.
+              # Only the beans the Trino Grafana dashboard reads; unfiltered, a coordinator scrape can
+              # exceed a 10s timeout. Mirrored in ansible/roles/trino (defaults, values*.yaml.j2).
               includeObjectNames:
                 - "java.lang:type=Memory"
                 - "trino.execution:name=QueryManager"
                 - "trino.execution.executor.dedicated:*"
                 - "trino.memory:*"
-            # The chart sets none. Unfiltered, a coordinator's exporter grew to 230-500Mi; the limit
-            # also caps the exporter's JVM heap, and an OOM restarts only the sidecar.
+                - "io.trino.filesystem.s3:*"
+            # Unbounded, a coordinator's exporter reached 500Mi; with a limit its JVM sizes the heap
+            # from the container (a quarter of the limit), not the node.
             resources:
               requests:
                 cpu: 25m
-                memory: 256Mi
+                memory: 128Mi
               limits:
-                memory: 768Mi
+                memory: 512Mi
       - op: add
         path: /spec/values/coordinator/annotations
         value:
