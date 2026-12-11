@@ -1612,10 +1612,16 @@
       {{- /* Adds aud=xnat to access tokens, and through its clientScopeMappings
           entry puts xnat-access in scope, so the token passes both of the openid
           plugin's bearer gates. Any client whose users call XNAT's REST API
-          needs this scope either in its default or optional scopes. */}}
+          needs this scope either in its default or optional scopes.
+
+          The second mapper also adds XNAT's URL, so a client can check that a
+          token was issued for the server it is about to send it to. The name
+          stays: the plugin accepts it, and a token exchange's `audience`
+          parameter takes only a client ID, so apps still exchange with
+          audience=xnat (and get a token that carries xnat alone). */}}
       {
         "name": "xnat-audience",
-        "description": "Adds aud=xnat to access tokens for clients calling XNAT",
+        "description": "Adds aud=xnat and XNAT's URL to access tokens for clients calling XNAT",
         "protocol": "openid-connect",
         "attributes": {
           "include.in.token.scope": "false",
@@ -1629,6 +1635,19 @@
             "consentRequired": false,
             "config": {
               "included.custom.audience": "xnat",
+              "id.token.claim": "false",
+              "access.token.claim": "true",
+              "introspection.token.claim": "true",
+              "lightweight.claim": "false"
+            }
+          },
+          {
+            "name": "xnat-url-audience-mapper",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-audience-mapper",
+            "consentRequired": false,
+            "config": {
+              "included.custom.audience": "https://xnat.$(env:server_hostname)",
               "id.token.claim": "false",
               "access.token.claim": "true",
               "introspection.token.claim": "true",
