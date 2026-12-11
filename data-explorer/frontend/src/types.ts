@@ -341,6 +341,8 @@ export interface Launched {
   messages: string[];
   /** The sessions XNAT took a run for. */
   sessions?: string[];
+  /** When the launch started, by this browser's clock. */
+  at?: number;
 }
 
 export interface Filter {

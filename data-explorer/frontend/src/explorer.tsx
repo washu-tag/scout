@@ -14,7 +14,7 @@ import type { Ctx } from './ctx';
 import { fmt, parseDate, reflow, sortedBy, stripLabel } from './format';
 import { isInactive, projectRoles, shownProject, xnatProject, xnatSubject } from './inactive';
 import { remember } from './lists';
-import { RunOnSession } from './process';
+import { RunCommand, SessionRuns, launchSummary, type Pending } from './runs';
 import type { Go, ProjectTab } from './route';
 import { defaultWindow, drawSlice, drawTile, montageTiles, windowsFor } from './slices';
 import type {
@@ -1538,7 +1538,7 @@ export function QualitySelect({ ctx, session, scan }: { ctx: Ctx; session: Sessi
   );
 }
 
-export type SessionTab = 'scans' | 'files' | 'derived';
+export type SessionTab = 'scans' | 'files' | 'derived' | 'runs';
 
 export function SessionDetail({
   ctx,
@@ -1567,6 +1567,7 @@ export function SessionDetail({
   const [header, setHeader] = useState<Scan | null>(null);
   const [adding, setAdding] = useState(false);
   const [running, setRunning] = useState(false);
+  const [pending, setPending] = useState<Pending | null>(null);
   const inProject = ctx.route.view === 'project';
   const groups = files.data || [];
   const total = groups.reduce((a, g) => a + g.size, 0);
@@ -1590,6 +1591,7 @@ export function SessionDetail({
     ['scans', 'Scans', scans.data?.length],
     ['files', 'Files', files.data ? nFiles : undefined],
     ['derived', 'Derived data', extras.data ? x.assessors.length : undefined],
+    ['runs', 'Runs', undefined],
   ];
   return (
     <div className="detail-in s-detail">
@@ -1643,7 +1645,7 @@ export function SessionDetail({
               Download
             </button>
           )}
-          {ctx.me.canLaunch && ctx.route.view !== 'worklist' && (
+          {ctx.me.canLaunch && (
             <button className="btn" onClick={() => setRunning(true)}>
               <Icon name="orchestrator" />
               Run a command
@@ -1839,6 +1841,17 @@ export function SessionDetail({
         </div>
       )}
       {tab === 'files' && <Files ctx={ctx} session={session} scans={scans.data} files={files} />}
+      {tab === 'runs' && (
+        <SessionRuns
+          ctx={ctx}
+          session={session}
+          pending={pending}
+          onLaunched={(p, r) => {
+            setPending(p);
+            ctx.toast(launchSummary(r));
+          }}
+        />
+      )}
       {tab === 'derived' && (
         <div className="panel">
           {x.assessors.length ? (
@@ -1865,7 +1878,23 @@ export function SessionDetail({
         </div>
       )}
       {adding && <AddToWorklist ctx={ctx} ids={[session.id]} onClose={() => setAdding(false)} />}
-      {running && <RunOnSession ctx={ctx} session={session} onClose={() => setRunning(false)} />}
+      {running && (
+        <RunCommand
+          ctx={ctx}
+          sessions={[session]}
+          onLaunched={(command, r) => {
+            setRunning(false);
+            setPending({
+              wrapperId: command.wrapperId,
+              label: command.label,
+              at: r.at || Date.now(),
+            });
+            setTab('runs');
+            ctx.toast(launchSummary(r));
+          }}
+          onClose={() => setRunning(false)}
+        />
+      )}
       {ws && <WorkstationModal ctx={ctx} session={session} onClose={() => setWs(false)} />}
       {header && (
         <DicomHeaderModal

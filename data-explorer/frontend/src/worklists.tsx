@@ -14,8 +14,10 @@ import { isNonImage } from './scans';
 import { projectRoles, xnatProject } from './inactive';
 import { dropLegacyWorklists, legacyWorklists, type StoredWorklist } from './lists';
 import {
+  COMPLETE_AGAIN,
   CommandPicker,
   LaunchDialog,
+  STARTING_MS,
   sameCommand,
   RUN,
   RunList,
@@ -130,12 +132,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** The full filter a saved worklist was made from: older ones may have kept only some fields. */
 const fullFilter = (f: Partial<Filter> | null | undefined): Filter => ({ ...EMPTY_FILTER, ...f });
 
-// How long a launch from here waits for its run to show in XNAT, which starts runs from a queue.
-// A run that fails before it starts leaves none behind.
-const STARTING_MS = 5 * 60 * 1000;
 const RERUN = ['Failed', 'Cancelled', 'Did not start'];
-const COMPLETE_AGAIN =
-  'Each of these already has a complete run. Running again adds another set of output in XNAT.';
 /** A processing item's state: from its runs XNAT shows the reader, else from its last launch from
  this worklist, since XNAT shows a member only their own runs. */
 function runState(me: string, it: Item, runs: Run[] | undefined): [string, Tone, RunPhase] {

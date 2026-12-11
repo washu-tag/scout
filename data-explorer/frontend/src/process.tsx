@@ -316,7 +316,13 @@ export function LaunchDialog({
       patch.inputs = overrides;
     if (onScans && !only && filter.trim() !== (command.scans || '')) patch.scans = filter.trim();
     setBusy(true);
-    const total: Launched = { launched: 0, failed: 0, messages: [], sessions: [] };
+    const total: Launched = {
+      launched: 0,
+      failed: 0,
+      messages: [],
+      sessions: [],
+      at: Date.now(),
+    };
     let list: Target[] = [];
     try {
       if (canEdit && onSave && Object.keys(patch).length && !(await onSave(patch))) {
@@ -352,6 +358,7 @@ export function LaunchDialog({
           failed: list.length - total.launched,
           messages: [errorText(e), ...total.messages],
           sessions: total.sessions,
+          at: total.at,
         });
       else {
         ctx.toast(errorText(e));
@@ -623,6 +630,11 @@ const clock = (at: number | string | null, seconds = true) =>
         ...(seconds ? { second: '2-digit' } : {}),
       });
 
+// How long a launch waits for its run to show in XNAT, which starts runs from a queue. A run that
+// fails before it starts leaves none behind.
+export const STARTING_MS = 5 * 60 * 1000;
+export const COMPLETE_AGAIN =
+  'Each of these already has a complete run. Running again adds another set of output in XNAT.';
 export const isLive = (r: Run) => RUN(r.status)[2] === 'live';
 /** Runs by scan, then newest first. */
 export const byScan = (runs: Run[]) =>
@@ -1015,69 +1027,6 @@ export function CommandPicker({
         />
       )}
     </div>
-  );
-}
-
-/** Runs a command on one session outside any worklist: choose the command, then its inputs. */
-export function RunOnSession({
-  ctx,
-  session,
-  onClose,
-}: {
-  ctx: Ctx;
-  session: Session;
-  onClose: () => void;
-}) {
-  const [command, setCommand] = useState<WorklistCommand | null>(null);
-  const [next, setNext] = useState(false);
-  if (next && command)
-    return (
-      <LaunchDialog
-        ctx={ctx}
-        command={command}
-        sessions={[session]}
-        what={`On ${session.label}.`}
-        canEdit
-        onLaunched={(r) => {
-          onClose();
-          ctx.toast(
-            r.launched
-              ? `Launched ${fmt.plural(r.launched, 'run')}. The output appears under Files when it finishes.`
-              : `XNAT did not start it: ${r.messages[0] || 'see XNAT'}`,
-          );
-        }}
-        onClose={() => setNext(false)}
-      />
-    );
-  return (
-    <Modal
-      title={`Run a command on ${session.label}`}
-      wide
-      onClose={onClose}
-      foot={
-        <>
-          <span className="muted" style={{ fontSize: '13px' }}>
-            Next, set the command's inputs.
-          </span>
-          <span className="actions">
-            <button className="btn" onClick={onClose}>
-              Cancel
-            </button>
-            <button className="btn primary" disabled={!command} onClick={() => setNext(true)}>
-              Next
-            </button>
-          </span>
-        </>
-      }
-    >
-      <CommandPicker
-        ctx={ctx}
-        sessions={[session]}
-        command={command}
-        setCommand={setCommand}
-        name="run-cmd"
-      />
-    </Modal>
   );
 }
 

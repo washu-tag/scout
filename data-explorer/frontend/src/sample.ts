@@ -1295,7 +1295,7 @@ export function sampleApi(): Api {
         message,
         by,
       });
-      const history = [step('Created', r.at)];
+      const history = [step('Created', r.at, '', db.me.username)];
       if (Date.now() - r.at >= 4000 && (!r.killed || r.killed - r.at >= 4000))
         history.push(step('Running', r.at + 4000));
       if (r.killed)

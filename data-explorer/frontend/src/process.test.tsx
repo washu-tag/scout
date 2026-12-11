@@ -599,3 +599,94 @@ it("labels a session's runs by when and by whom they were launched", async () =>
     expect.stringMatching(/^Launched Dec 11, 7:25.*by you$/),
   ]);
 });
+
+async function openSessionPage(api: Api, s: Session) {
+  render(<App api={api} me={await api.me()} />);
+  const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+  await act(async () => fireEvent.click(project));
+  const subjects = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
+  const subject = await within(subjects).findByText(s.subjectLabel, {}, { timeout: 3000 });
+  await act(async () => fireEvent.click(subject));
+  const row = await screen.findByText(s.label, {}, { timeout: 3000 });
+  await act(async () => fireEvent.click(row));
+}
+
+describe("a session's runs", () => {
+  it('list every command run on the session, newest first, outside any worklist', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    const scan = (await api.scans(s.id))[1];
+    await api.launch(4, 'session', [{ session: s.id }], { command: 'ls' });
+    await new Promise((r) => setTimeout(r, 20));
+    await api.launch(9, 'scan', [{ session: s.id, scan: scan.id }]);
+    await openSessionPage(api, s);
+    const tab = await screen.findByRole('tab', { name: /^Runs/ }, { timeout: 3000 });
+    await act(async () => fireEvent.click(tab));
+    const runs = await screen.findByRole('generic', { name: 'Runs' }, { timeout: 3000 });
+    await waitFor(() =>
+      expect(within(runs).getAllByText(/debug-session|dcm2niix/)).toHaveLength(2),
+    );
+    const rows = within(runs).getAllByRole('button', { name: /^(debug-session|dcm2niix)/ });
+    expect(rows[0]).toHaveAccessibleName(new RegExp(`^dcm2niix\\s*· Scan ${scan.id}`));
+    expect(rows[1]).toHaveAccessibleName(/^debug-session\s*· Launched .* by you/);
+  });
+
+  it('show a launch from the session page at once, then its run', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    await openSessionPage(api, s);
+    const run = await screen.findByRole('button', { name: 'Run a command' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(run));
+    const picker = await screen.findByRole('dialog', { name: `Run a command on ${s.label}` });
+    const debug = await within(picker).findByRole('radio', { name: /^debug-session/ });
+    await act(async () => fireEvent.click(debug));
+    await act(async () => fireEvent.click(within(picker).getByRole('button', { name: 'Next' })));
+    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
+    await within(dialog).findByLabelText(/^command/, {}, { timeout: 3000 });
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 1 session' })),
+    );
+    const panel = await screen.findByRole(
+      'generic',
+      { name: 'Runs on this session' },
+      { timeout: 3000 },
+    );
+    expect(
+      await within(panel).findByRole(
+        'button',
+        { name: /^debug-session\s*· Launched/ },
+        { timeout: 4000 },
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('run again with the inputs a run ran with', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    await api.launch(4, 'session', [{ session: s.id }], { command: 'ls /input' });
+    api.runs = async () => [
+      {
+        id: 1,
+        session: s.id,
+        wrapperId: 4,
+        commandId: 1,
+        root: 'session',
+        at: 1,
+        launched: 1,
+        status: 'Failed',
+        user: 'arivera',
+      },
+    ];
+    await openSessionPage(api, s);
+    const tab = await screen.findByRole('tab', { name: /^Runs/ }, { timeout: 3000 });
+    await act(async () => fireEvent.click(tab));
+    const row = await screen.findByRole('button', { name: /^debug-session/ }, { timeout: 3000 });
+    await act(async () => fireEvent.click(row));
+    const again = await screen.findByRole('button', { name: 'Run again' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(again));
+    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
+    expect(await within(dialog).findByLabelText(/^command/, {}, { timeout: 3000 })).toHaveValue(
+      'ls /input',
+    );
+  });
+});
