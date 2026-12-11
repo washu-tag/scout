@@ -370,9 +370,10 @@ image versions are pinned in `group_vars/all/versions.yaml`.
 Startup and readiness use the unauthenticated `/xapi/siteConfig/buildInfo`
 endpoint; liveness checks the TCP listener.
 
-`keycloak_xnat_client_secret`, `xnat_postgres_password`, and
-`xnat_admin_password` are **required** when `enable_xnat` is true; the role
-fails the deploy if any is unset. `xnat_admin_password` seeds XNAT's `admin`
+`keycloak_xnat_client_secret`, `xnat_postgres_password`, `xnat_admin_password`, and
+`xnat_lake_reader_password` are **required** when `enable_xnat` is true; the role
+fails the deploy if any is unset. `xnat_lake_reader_password` belongs to the read-only
+database role that the lake loader signs in with (`../xnat_lake_loader/README.md`). `xnat_admin_password` seeds XNAT's `admin`
 account at first boot (`[system] defaultAdminPassword`), so the default
 `admin:admin` never survives a fresh deployment.
 

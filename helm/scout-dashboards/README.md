@@ -24,6 +24,25 @@ so it runs on every install and upgrade. Its pod template carries a
 `checksum/config` annotation tied to the rendered ConfigMap, which makes the
 hash visible in the manifest diff.
 
+## Databases
+
+Trino serves each connection one zone of the lake, so the chart defines one
+Superset database per zone. A dashboard or dataset belongs to one database, and
+so reads one zone; in SQL Lab the database picker chooses the zone.
+
+| Database            | Zone     | Created                                           |
+| ------------------- | -------- | ------------------------------------------------- |
+| Scout Data Lake     | clinical | always                                            |
+| Scout Research Lake | research | when `researchDatabase.enabled` (default `false`) |
+
+Enable the research database only where the research schemas exist; the
+`superset` Ansible role enables it when `enable_xnat` is true. Enabling it also
+installs the `imaging` bundle (the Imaging Overview dashboard). The Gamma role is
+granted the `gammaSchemaAccess` schema of Scout Data Lake and the
+`researchDatabase.gammaSchemaAccess` schemas (default `research` and `access`) of
+Scout Research Lake. Disabling the research database later leaves it, and its
+grants, in Superset; delete it in the Superset UI.
+
 ## File layout
 
 Built-in dashboards are partitioned by **bundle** — each bundle is a
@@ -34,14 +53,21 @@ files/analytics/
 ├── metadata.yaml
 ├── charts/
 │   ├── core/         # 10 charts on the Scout main dashboard
-│   └── quality/      #  8 charts on the Quality & TAT dashboard
+│   ├── quality/      #  8 charts on the Quality & TAT dashboard
+│   └── imaging/      #  7 charts on the Imaging Overview dashboard
 ├── dashboards/
 │   ├── core/
-│   └── quality/
+│   ├── quality/
+│   └── imaging/
 └── datasets/
-    └── Scout_Data_Lake/
-        └── core/         # reports_latest, reports_dx, reports (raw scale)
+    ├── Scout_Data_Lake/
+    │   └── core/         # reports_latest, reports_dx, reports (raw scale)
+    └── Scout_Research_Lake/
+        └── imaging/      # studies, series (schema research)
 ```
+
+A dataset sits under the directory named after its database, as in Superset's
+own export layout.
 
 `values.yaml` enables bundles by name:
 
@@ -49,6 +75,11 @@ files/analytics/
 bundles:
   enabled: [core]   # add quality to install it too
 ```
+
+The `imaging` bundle is the exception: its datasets belong to Scout Research
+Lake, so `researchDatabase.enabled` installs it and listing it in
+`bundles.enabled` has no effect. Its counts cover only the XNAT projects the
+viewer may read.
 
 The chart's templates iterate the list and `.Files.Glob` only the matching
 subdirs into the ConfigMap, so unselected bundles are simply not packaged.

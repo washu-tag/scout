@@ -1,6 +1,6 @@
 """Query-result cache in Valkey (#806).
 
-A key covers the user and query plus the user's permissions fingerprint from OPA
+A key covers the user, zone and query plus the user's permissions fingerprint from OPA
 (their bundle record and the policy revision) and the Delta version of every
 table the query reads, so a permission, policy or data change makes older
 entries unreachable and the TTL removes them. Trino's planner names the input
@@ -205,7 +205,7 @@ def _spawn(coro: Any) -> asyncio.Task:
     return task
 
 
-def _data_version(user: str, sql: str) -> str | None:
+def _data_version(user: str, sql: str, zone: str) -> str | None:
     """The versions of `sql`'s input tables, from what's already known; anything
     missing or stale is looked up in the background, so no request waits on it.
     None while a lookup is outstanding or when the query can't be versioned."""
@@ -216,7 +216,7 @@ def _data_version(user: str, sql: str) -> str | None:
     if tables is None:
         retry = now - resolved_at > settings.cache_version_refresh_seconds
         if retry and sql not in _resolving:
-            _resolving[sql] = _spawn(_resolve_tables(user, sql))
+            _resolving[sql] = _spawn(_resolve_tables(user, sql, zone))
         return None
     # The timer keeps versions already read fresh; only never-read ones (or ones
     # whose first read failed) are fetched here.
@@ -258,14 +258,14 @@ def _explainable(sql: str) -> str:
     return sql
 
 
-async def _resolve_tables(user: str, sql: str) -> None:
+async def _resolve_tables(user: str, sql: str, zone: str) -> None:
     tables = None
     try:
         # safe: sql is this user's own saved search, which /rows also runs as
         # them; EXPLAIN only plans it, and OPA is the AuthZ boundary
         # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         _cols, rows = await trino_client.execute(
-            f"EXPLAIN (TYPE IO, FORMAT JSON) {_explainable(sql)}", user=user
+            f"EXPLAIN (TYPE IO, FORMAT JSON) {_explainable(sql)}", user=user, zone=zone
         )
         plan = json.loads(next(iter(rows[0].values())))
         names: set[_Table] = set()
@@ -441,16 +441,23 @@ def _decode(blob: bytes) -> Any:
 
 
 async def lookup(
-    op: str, user: str, sql: str, *parts: Any, item_id: str = ""
+    op: str,
+    user: str,
+    sql: str,
+    *parts: Any,
+    item_id: str = "",
+    zone: str | None = None,
 ) -> Lookup:
-    """Find a cached result for this user's `sql`; `parts` covers anything else
-    the result depends on. Call just before running the query: whether a result
-    may be stored depends on the user bundle's age at this point. A hit is
-    logged with `item_id`, since it never reaches Trino or OPA's decision log."""
-    found = Lookup(op=op, user=user, sql=sql, parts=parts)
+    """Find a cached result for this user's `sql` run in `zone` (None means
+    `settings.trino_zone`); `parts` covers anything else the result depends on.
+    Call just before running the query: whether a result may be stored depends
+    on the user bundle's age at this point. A hit is logged with `item_id`,
+    since it never reaches Trino or OPA's decision log."""
+    zone = zone or settings.trino_zone
+    found = Lookup(op=op, user=user, sql=sql, parts=(zone, *parts))
     if enabled():
         fingerprint = await _fingerprint(user)
-        version = _data_version(user, sql)
+        version = _data_version(user, sql, zone)
         if fingerprint is None:
             metrics.CACHE_LOOKUPS.labels(op=op, result="unavailable").inc()
             return found
@@ -463,7 +470,7 @@ async def lookup(
             found.known = _trusted_versions(time.monotonic())
             metrics.CACHE_LOOKUPS.labels(op=op, result="cold").inc()
         else:
-            found.digest = _digest(user, found.fingerprint, version, sql, *parts)
+            found.digest = _digest(user, found.fingerprint, version, sql, *found.parts)
             found.value = await _get(op, found.key)
             if found.value is not None:
                 # No SQL or uploaded IDs: either can carry patient identifiers.

@@ -17,6 +17,7 @@ Skills with detailed guidance are listed separately. Load any matching skills an
 - **Following a patient across reports?** Use the matching epic view, `reports_latest_epic_view` or `reports_curated_epic_view`. It adds `scout_patient_id`, `resolved_epic_mrn` and `resolved_mpi`. Epic views leave out reports whose patient identifiers conflict, so tell the user when you use one.
 - **One row per diagnosis:** `reports_dx` and `reports_dx_epic_view` add `diagnosis_id`, `diagnosis_code`, `diagnosis_code_text` and `diagnosis_code_coding_system` to every report column.
 - Never query the base `reports` table.
+- **XNAT data:** some sites also copy XNAT into `research.*` and `access.*` tables. Those are the research zone and the report tables are the clinical zone. A query reads one zone, and the two are never joined. Load `scout-research-tables` before querying them.
 
 ## Columns
 

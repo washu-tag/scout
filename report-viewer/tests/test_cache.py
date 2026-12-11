@@ -60,7 +60,7 @@ class _Env:
         fp = self.fingerprints.get(user, f"fp-{user}")
         return None if fp is None else (fp, self.published_ms)
 
-    def data_version(self, user: str, sql: str) -> str | None:
+    def data_version(self, user: str, sql: str, zone: str) -> str | None:
         return self.version
 
 
@@ -113,6 +113,15 @@ def test_key_covers_user_query_fingerprint_and_version(env, monkeypatch):
     env.fingerprints["alice"] = "fp-a"
     env.version = "v2"
     assert base != asyncio.run(key())
+
+
+def test_key_covers_the_zone(env):
+    async def key(zone: str | None = None) -> str:
+        return (await cache.lookup("plot", "alice", "SELECT 1", None, zone=zone)).key
+
+    clinical = asyncio.run(key())
+    assert clinical == asyncio.run(key("clinical"))
+    assert clinical != asyncio.run(key("research"))
 
 
 def test_stored_straight_after_the_query_once_the_bundle_is_old_enough(env):
@@ -200,10 +209,14 @@ class _FakeDelta:
         self.views: list[str] = []
         self.filtered: set[str] = set()
         self.users: list[str | None] = []
+        self.zones: list[str | None] = []
 
-    async def execute(self, sql: str, user: str | None = None, **_: Any):
+    async def execute(
+        self, sql: str, user: str | None = None, zone: str | None = None, **_: Any
+    ):
         self.calls.append(sql)
         self.users.append(user)
+        self.zones.append(zone)
         if self.fail:
             raise RuntimeError("trino down")
         if sql.startswith("EXPLAIN"):
@@ -255,12 +268,12 @@ def _version(sql: str) -> str | None:
 
     async def go():
         cold = sql not in cache._tables
-        if cache._data_version("alice", sql) is not None:
+        if cache._data_version("alice", sql, "clinical") is not None:
             assert not cold, "a query never seen runs uncached"
         await cache.wait_pending()
-        cache._data_version("alice", sql)
+        cache._data_version("alice", sql, "clinical")
         await cache.wait_pending()
-        return cache._data_version("alice", sql)
+        return cache._data_version("alice", sql, "clinical")
 
     return asyncio.run(go())
 
@@ -668,6 +681,27 @@ def test_filtered_history_is_never_recorded_as_a_version(delta):
     delta.filtered = {"reports_report_patient_mapping"}
     assert _version(_VIEW_SQL) is None
     assert ("delta", "default", "reports_report_patient_mapping") not in cache._versions
+
+
+def test_a_research_query_is_planned_in_its_zone_and_runs_uncached(live, delta):
+    """Report Viewer's `$history` read of a research table returns no rows, so
+    the query has no version to key on."""
+    sql = "SELECT * FROM research.studies"
+    delta.inputs[sql] = [("delta", "research", "studies")]
+    delta.filtered = {"studies"}
+
+    async def go():
+        first = await cache.lookup("plot", "alice", sql, zone="research")
+        cache.remember(first, [1])
+        await cache.wait_pending()
+        return await cache.lookup("plot", "alice", sql, zone="research")
+
+    again = asyncio.run(go())
+    ran = list(zip(delta.calls, delta.zones))
+    assert [z for c, z in ran if c.startswith("EXPLAIN")] == ["research"]
+    assert [z for c, z in ran if "$history" in c] == [None]
+    assert again.digest is None and again.value is None
+    assert live.data == {}
 
 
 def test_versions_not_read_recently_are_not_trusted(live, delta, monkeypatch):

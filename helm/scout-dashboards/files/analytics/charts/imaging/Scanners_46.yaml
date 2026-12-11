@@ -1,0 +1,39 @@
+slice_name: Scanners
+description: Scans by the scanner manufacturer and model XNAT recorded for them.
+certified_by: null
+certification_details: null
+viz_type: table
+params:
+  datasource: 8__table
+  viz_type: table
+  slice_id: 46
+  query_mode: aggregate
+  groupby:
+    - manufacturer
+    - manufacturer_model
+  metrics:
+    - count
+  all_columns: []
+  percent_metrics: []
+  adhoc_filters: []
+  order_by_cols: []
+  row_limit: 100
+  server_pagination: false
+  server_page_length: 25
+  order_desc: true
+  include_search: false
+  show_totals: false
+  table_timestamp_format: smart_date
+  show_cell_bars: true
+  color_pn: true
+  comparison_color_scheme: Green
+  comparison_type: values
+  extra_form_data: {}
+  dashboards:
+    - 3
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: fdcabea9-328c-49c7-bbc6-4f4ce0b789d6
+version: 1.0.0
+dataset_uuid: 166b636f-82c1-45a0-bc72-869be75a2b57

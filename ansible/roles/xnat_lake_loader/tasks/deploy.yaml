@@ -1,0 +1,94 @@
+---
+# The contract first: the worker reads nothing else. The Job creates the views as
+# XNAT's database owner, grants them to the reader role the xnat role declared,
+# and fails the release if the reader can read anything of XNAT's own.
+- name: Install the XNAT data contract
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: deploy_helm_chart
+  vars:
+    helm_chart_name: '{{ xnat_lake_loader_contract_helm_release_name }}'
+    helm_chart_ref: '{{ xnat_lake_loader_helm_chart_ref }}'
+    helm_chart_namespace: '{{ xnat_namespace }}'
+    helm_chart_create_namespace: false
+    helm_chart_values: "{{ lookup('template', 'contract.values.yaml.j2') | from_yaml }}"
+    helm_chart_wait: true
+    helm_chart_timeout: 10m
+
+- name: Read the reader's credentials
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: '{{ xnat_lake_reader_secret }}'
+    namespace: '{{ xnat_namespace }}'
+  register: xnat_lake_loader_reader_secret
+  no_log: true
+
+# Only the reader's credentials leave XNAT's namespace; the owner's stay there.
+- name: Copy the reader's credentials to the loader's namespace
+  no_log: true
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: '{{ xnat_lake_reader_secret }}'
+        namespace: '{{ xnat_lake_loader_namespace }}'
+      type: kubernetes.io/basic-auth
+      data: '{{ xnat_lake_loader_reader_secret.resources[0].data }}'
+
+# The archive's claim lives in XNAT's namespace, so the loader mounts the volume
+# behind it: the same folder on the same node, or the same NFS export.
+- name: Look up XNAT's archive claim
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: PersistentVolumeClaim
+    name: '{{ xnat_lake_loader_archive_claim }}'
+    namespace: '{{ xnat_namespace }}'
+  register: xnat_lake_loader_archive_pvc
+
+- name: Look up the volume behind XNAT's archive claim
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: PersistentVolume
+    name: '{{ xnat_lake_loader_archive_pvc.resources[0].spec.volumeName }}'
+  register: xnat_lake_loader_archive_pv
+
+- name: Work out how to mount XNAT's archive
+  vars:
+    _spec: '{{ xnat_lake_loader_archive_pv.resources[0].spec }}'
+    _path: "{{ (_spec.local | default(_spec.hostPath | default({}))).path | default('') }}"
+    _hostnames: >-
+      {{ _spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions | default([])
+         | selectattr('key', 'equalto', 'kubernetes.io/hostname') | map(attribute='values') | flatten }}
+  ansible.builtin.set_fact:
+    xnat_lake_loader_archive_volume: >-
+      {{ {'nfs': {'server': _spec.nfs.server, 'path': _spec.nfs.path, 'readOnly': true}} if _spec.nfs is defined
+         else ({'hostPath': {'path': _path, 'type': 'Directory'}} if _path | length > 0 else {}) }}
+    xnat_lake_loader_node_selector: >-
+      {{ {'kubernetes.io/hostname': _hostnames[0]} if (_spec.nfs is not defined and _hostnames | length == 1) else {} }}
+
+- name: Stop if XNAT's archive can't be mounted from outside its namespace
+  ansible.builtin.assert:
+    that:
+      - xnat_lake_loader_archive_volume | length > 0
+    fail_msg: >-
+      The volume behind {{ xnat_namespace }}/{{ xnat_lake_loader_archive_claim }} is neither a
+      folder on one node nor an NFS export, so the loader can't mount it by itself. Create a
+      read-only claim for the same storage in {{ xnat_lake_loader_namespace }} and set
+      xnat_lake_loader_archive_volume to {persistentVolumeClaim: {claimName: <its name>}}.
+    quiet: true
+
+- name: Deploy the XNAT lake loader
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: deploy_helm_chart
+  vars:
+    helm_chart_name: '{{ xnat_lake_loader_helm_release_name }}'
+    helm_chart_ref: '{{ xnat_lake_loader_helm_chart_ref }}'
+    helm_chart_namespace: '{{ xnat_lake_loader_namespace }}'
+    helm_chart_create_namespace: false
+    helm_chart_values: "{{ lookup('template', 'values.yaml.j2') | from_yaml }}"
+    helm_chart_wait: true
+    helm_chart_timeout: 5m

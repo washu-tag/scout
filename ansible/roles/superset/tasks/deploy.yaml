@@ -210,3 +210,5 @@
         caConfigMap: scout-internal-ca
       bundles:
         enabled: '{{ scout_dashboard_bundles }}'
+      researchDatabase:
+        enabled: '{{ enable_xnat | default(false) | bool }}'

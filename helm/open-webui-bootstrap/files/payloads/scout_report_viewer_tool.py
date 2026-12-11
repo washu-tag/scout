@@ -221,6 +221,7 @@ class Tools:
         file_id: Optional[str] = None,
         id_column: Optional[str] = None,
         id_header: Optional[str] = None,
+        zone: Optional[str] = None,
         __event_emitter__: Optional[Callable[[Any], Awaitable[None]]] = None,
         __oauth_token__: Any = None,
         __event_call__: Optional[Callable[[Any], Awaitable[Any]]] = None,
@@ -251,6 +252,9 @@ class Tools:
             CSV header.
         :param id_header: Optional, file mode only. The CSV column holding the
             IDs.
+        :param zone: Optional. `"clinical"` (default) for report tables,
+            `"research"` for `research.*` and `access.*` tables. File mode
+            is always clinical.
         :return: A one-line confirmation plus the chart's internal handle
             (keep it in mind for a later `scout_get_chart_data` call). The
             chart is rendered for the user above your message, next to
@@ -300,17 +304,15 @@ class Tools:
                     metadata=__metadata__,
                 )
             else:
-                plot = await self._request(
-                    "POST",
-                    "/api/plots",
-                    auth,
-                    json={
-                        "sql": sql,
-                        "vega_lite_spec": spec,
-                        "sql_explanation": sql_explanation or "",
-                        "owui_chat_id": _chat_id(__metadata__),
-                    },
-                )
+                payload: dict[str, Any] = {
+                    "sql": sql,
+                    "vega_lite_spec": spec,
+                    "sql_explanation": sql_explanation or "",
+                    "owui_chat_id": _chat_id(__metadata__),
+                }
+                if zone:
+                    payload["zone"] = zone
+                plot = await self._request("POST", "/api/plots", auth, json=payload)
         except ServiceTimeoutError:
             await self._emit(__event_emitter__, "Chart timed out", done=True)
             return (
@@ -323,7 +325,7 @@ class Tools:
                 __event_emitter__, self._status_error(exc, "Chart failed"), done=True
             )
             error = self._error_text(exc, "Error building chart")
-            if isinstance(exc, SessionExpiredError):
+            if isinstance(exc, SessionExpiredError) or exc.status == 409:
                 return error
             return f"{error}\n\nFix the SQL or the spec and call scout_chart_sql again."
         await self._emit(__event_emitter__, "Chart created", done=True)
@@ -398,6 +400,7 @@ class Tools:
         __event_call__: Optional[Callable[[Any], Awaitable[Any]]] = None,
         __request__: Any = None,
         __user__: Optional[dict] = None,
+        __metadata__: Optional[dict] = None,
     ) -> Any:
         """Fetch the SQL, explanation and rows behind a chart already in this
         conversation, to analyse it. Use the handle the user names, or your
@@ -412,7 +415,13 @@ class Tools:
         auth = _Auth(__oauth_token__, __event_call__, __request__, __user__)
         await self._emit(__event_emitter__, "Reading chart data…", done=False)
         try:
-            plot = await self._request("GET", f"/api/plots/{chart_id}", auth)
+            chat_id = _chat_id(__metadata__)
+            plot = await self._request(
+                "GET",
+                f"/api/plots/{chart_id}",
+                auth,
+                params={"owui_chat_id": chat_id} if chat_id else None,
+            )
         except ReportViewerServiceError as exc:
             await self._emit(
                 __event_emitter__,
@@ -429,6 +438,7 @@ class Tools:
         file_id: Optional[str] = None,
         id_column: Optional[str] = None,
         id_header: Optional[str] = None,
+        zone: Optional[str] = None,
         __event_emitter__: Optional[Callable[[Any], Awaitable[None]]] = None,
         __oauth_token__: Any = None,
         __event_call__: Optional[Callable[[Any], Awaitable[Any]]] = None,
@@ -449,6 +459,9 @@ class Tools:
         :param id_column: Optional (file mode only).
         :param id_header: Optional (file mode only). The CSV column name
             holding the IDs.
+        :param zone: Optional. `"clinical"` (default) for report tables,
+            `"research"` for `research.*` and `access.*` tables. File mode
+            is always clinical.
         :return: Markdown table of rows for direct inclusion in your
             prose reply.
         """
@@ -463,11 +476,15 @@ class Tools:
                 auth=auth,
                 metadata=__metadata__,
             )
+        payload: dict[str, Any] = {"sql": sql}
+        if zone:
+            payload["zone"] = zone
+        chat_id = _chat_id(__metadata__)
+        if chat_id:
+            payload["owui_chat_id"] = chat_id
         await self._emit(__event_emitter__, "Running query…", done=False)
         try:
-            agg = await self._request(
-                "POST", "/api/reports/query", auth, json={"sql": sql}
-            )
+            agg = await self._request("POST", "/api/reports/query", auth, json=payload)
         except ReportViewerServiceError as exc:
             await self._emit(
                 __event_emitter__, self._status_error(exc, "Query failed"), done=True
@@ -653,6 +670,7 @@ class Tools:
         __event_call__: Optional[Callable[[Any], Awaitable[Any]]] = None,
         __request__: Any = None,
         __user__: Optional[dict] = None,
+        __metadata__: Optional[dict] = None,
     ) -> Any:
         """Fetch full report content (text, sections, diagnoses,
         metadata) by identifier.
@@ -677,6 +695,9 @@ class Tools:
         payload: dict[str, Any] = {"ids": ids, "id_column": id_column}
         if table:
             payload["table"] = table
+        chat_id = _chat_id(__metadata__)
+        if chat_id:
+            payload["owui_chat_id"] = chat_id
         try:
             result = await self._request(
                 "POST", "/api/reports/read", auth, json=payload
@@ -936,9 +957,14 @@ class Tools:
 
     @staticmethod
     def _error_text(exc: ReportViewerServiceError, prefix: str) -> str:
-        """A SessionExpiredError message is already complete and
-        user-facing; other failures get the caller's context prefix."""
-        return str(exc) if isinstance(exc, SessionExpiredError) else f"{prefix}: {exc}"
+        """A SessionExpiredError message, or a 409's (the chat works in the
+        other zone), is already complete and user-facing; other failures get
+        the caller's context prefix."""
+        if isinstance(exc, SessionExpiredError):
+            return str(exc)
+        if exc.status == 409 and exc.detail:
+            return exc.detail
+        return f"{prefix}: {exc}"
 
     @staticmethod
     def _status_error(exc: ReportViewerServiceError, what: str) -> str:
@@ -948,7 +974,7 @@ class Tools:
             return str(exc)
         if isinstance(exc, ServiceTimeoutError):
             return "Timed out, try a narrower query"
-        if exc.status == 413 and exc.detail:
+        if exc.status in (409, 413) and exc.detail:
             return exc.detail  # already written for the user
         if exc.status == 404:
             return "Not found"

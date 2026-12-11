@@ -186,7 +186,7 @@ def _token_lifetime(jwt_token: str, expires_in: int | None) -> int:
 _default_cache = _SvcTokenCache()
 
 
-def _new_conn(user: str | None) -> Any:
+def _new_conn(user: str | None, zone: str | None = None) -> Any:
     token = _default_cache.get()
     return trino_connect(
         host=settings.trino_host,
@@ -197,13 +197,14 @@ def _new_conn(user: str | None) -> Any:
         user=user,
         catalog=settings.trino_catalog,
         schema=settings.trino_schema,
+        extra_credential=[("zone", zone or settings.trino_zone)],
         auth=JWTAuthentication(token),
     )
 
 
 @contextmanager
-def _connect(user: str | None) -> Iterator[Any]:
-    conn = _new_conn(user)
+def _connect(user: str | None, zone: str | None = None) -> Iterator[Any]:
+    conn = _new_conn(user, zone)
     try:
         yield conn
     finally:
@@ -219,8 +220,9 @@ def _execute_sync(
     params: list | tuple | None,
     progress_key: str | None = None,
     handle: QueryHandle | None = None,
+    zone: str | None = None,
 ) -> tuple[list[str], list[list[Any]]]:
-    with _connect(user) as conn:
+    with _connect(user, zone) as conn:
         cur = conn.cursor(
             stats_callback=(
                 (lambda stats: progress.report(progress_key, stats))
@@ -289,8 +291,11 @@ async def execute(
     params: list | tuple | None = None,
     progress_key: str | None = None,
     handle: QueryHandle | None = None,
+    zone: str | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Run `sql` against Trino. `params` is bound positionally (`?`).
+
+    `zone` is the zone the connection reads; None means `settings.trino_zone`.
 
     With `progress_key`, live Trino stats are published there for the
     duration of the query (see `progress`).
@@ -302,7 +307,7 @@ async def execute(
     """
     try:
         columns, raw_rows = await asyncio.to_thread(
-            _execute_sync, sql, user, params, progress_key, handle
+            _execute_sync, sql, user, params, progress_key, handle, zone
         )
     finally:
         if progress_key:
@@ -319,11 +324,14 @@ async def execute_with_timeout(
     timeout_s: float,
     user: str | None = None,
     params: list | tuple | None = None,
+    zone: str | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """execute(), cancelled at Trino after `timeout_s` (raising TimeoutError) or
     when the caller is cancelled."""
     handle = QueryHandle()
-    task = asyncio.ensure_future(execute(sql, user=user, params=params, handle=handle))
+    task = asyncio.ensure_future(
+        execute(sql, user=user, params=params, handle=handle, zone=zone)
+    )
     try:
         return await asyncio.wait_for(asyncio.shield(task), timeout_s)
     except (asyncio.TimeoutError, asyncio.CancelledError):
@@ -382,6 +390,7 @@ async def stream(
     user: str | None = None,
     params: list | tuple | None = None,
     chunk_size: int = 1000,
+    zone: str | None = None,
 ) -> AsyncIterator[tuple[list[str], list[dict[str, Any]]]]:
     """Stream one query as (columns, rows) batches: a single Trino scan
     paged with fetchmany, versus execute()'s buffered fetchall. The
@@ -390,7 +399,7 @@ async def stream(
     """
 
     def _open() -> tuple[Any, Any, list[str]]:
-        conn = _new_conn(user)
+        conn = _new_conn(user, zone)
         cur = conn.cursor()
         if params:
             cur.execute(sql, params)

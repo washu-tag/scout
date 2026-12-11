@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -106,6 +106,9 @@ EPIC_VIEW_TABLES: frozenset[str] = frozenset(
 )
 
 
+Zone = Literal["clinical", "research"]
+
+
 class CreateSearchRequest(BaseModel):
     sql: str = Field(
         ...,
@@ -158,6 +161,11 @@ class QueryRequest(BaseModel):
     not a search viewer."""
 
     sql: str = Field(..., description="Trino SQL to execute.")
+    zone: Zone | None = Field(default=None, description="Zone the SQL's tables are in.")
+    owui_chat_id: str | None = Field(
+        default=None,
+        description="The OWUI conversation ID, which works in one zone.",
+    )
 
 
 class QueryResponse(BaseModel):
@@ -205,6 +213,10 @@ class ReadReportsRequest(BaseModel):
             "reports_curated_epic_view, reports_latest, "
             "reports_latest_epic_view."
         ),
+    )
+    owui_chat_id: str | None = Field(
+        default=None,
+        description="The OWUI conversation ID, when the caller is a chat.",
     )
 
 
@@ -273,6 +285,7 @@ class PlotRequest(BaseModel):
     vega_lite_spec: dict[str, Any]
     sql_explanation: str = ""
     owui_chat_id: str = ""
+    zone: Zone | None = None
 
 
 class PlotResponse(BaseModel):

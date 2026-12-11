@@ -437,6 +437,8 @@ This section documents all files containing version strings. The Release Workflo
 | `keycloak-fragment-reconciler/VERSION` | entire file | `latest` |
 | `xnat-role-reconciler/pyproject.toml` | `version` | `0.0.dev0` |
 | `xnat-role-reconciler/VERSION` | entire file | `latest` |
+| `extractor/xnat-lake-loader/pyproject.toml` | `version` | `0.0.dev0` |
+| `extractor/xnat-lake-loader/VERSION` | entire file | `latest` |
 | `examples/xnat-explore-poc/pyproject.toml` | `version` | `0.0.dev0` |
 | `examples/xnat-explore-poc/VERSION` | entire file | `latest` |
 
@@ -475,6 +477,7 @@ This section documents all files containing version strings. The Release Workflo
 | `helm/extractor/hl7-transformer/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 | `helm/extractor/hl7log-extractor/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 | `helm/hl7-listener/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
+| `helm/extractor/xnat-lake-loader/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 
 **Charts for External Applications** (do NOT update `appVersion`):
 

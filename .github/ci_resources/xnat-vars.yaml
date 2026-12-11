@@ -7,6 +7,7 @@ keycloak_xnat_client_secret: ci-secret-xnat
 keycloak_xnat_role_reconciler_svc_client_secret: ci-secret-svc-xnat-role-reconciler
 xnat_postgres_password: xnat123
 xnat_admin_password: ci-xnat-admin-password
+xnat_lake_reader_password: ci-xnat-lake-reader-password
 # Quotes, a backslash and a dollar sign check that the deploy passes the
 # password to XNAT intact.
 xnat_role_reconciler_xnat_password: 'ci-xnat-role-reconciler-''"\$-password'

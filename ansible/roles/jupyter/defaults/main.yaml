@@ -160,6 +160,24 @@ jupyter_interfaces:
         kubespawner_override:
           default_url: '/terminal/'
 
+# Added to every profile where the lake has research tables (enable_xnat): the zone the
+# server's queries read. Elsewhere servers read the clinical zone.
+jupyter_zones:
+  zone:
+    display_name: 'Data'
+    choices:
+      research:
+        display_name: 'Research'
+        default: true
+        kubespawner_override:
+          environment:
+            SCOUT_ZONE: research
+      clinical:
+        display_name: 'Clinical'
+        kubespawner_override:
+          environment:
+            SCOUT_ZONE: clinical
+
 # Egress network policy: allow singleuser pods to reach an external CIDR
 # By default, JupyterHub's network policy blocks egress to private IP ranges
 # (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) while allowing public internet.

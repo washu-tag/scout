@@ -3,7 +3,7 @@
 #
 # Covers these policies:
 #   - trino-rw      (scout-extractor): write-path Trino, restricted to the
-#                   hl7-transformer pods on port 8080.
+#                   hl7-transformer and xnat-lake-loader pods on port 8080.
 #   - opa-trino     (scout-analytics): the AuthZ decision engine, restricted
 #                   to the trino-analytics coordinator and Report Viewer on
 #                   port 8181.
@@ -194,12 +194,14 @@ queue_test() {
   DELAYS+=("${9:-0}")
 }
 
-# trino-rw: only hl7-transformer may reach it on port 8080
+# trino-rw: only hl7-transformer and xnat-lake-loader may reach it on port 8080
 if include_group "trino-rw"; then
   queue_test nb-test               scout-analytics 000
   queue_test chat-test              scout-analytics 000 'app.kubernetes.io/name=open-webui'
   queue_test extractor-rando        scout-extractor 000
   queue_test transformer-impostor   scout-extractor 200 'app.kubernetes.io/name=hl7-transformer'
+  queue_test loader-impostor        scout-extractor 200 'app.kubernetes.io/name=xnat-lake-loader'
+  queue_test loader-elsewhere       scout-analytics 000 'app.kubernetes.io/name=xnat-lake-loader'
   # The retired Voilà playbooks' allowance is gone.
   queue_test voila-rw-impostor      scout-analytics 000 'app.kubernetes.io/name=voila'
 fi

@@ -1,3 +1,4 @@
 tests/
+extractor/xnat-lake-loader/integration/
 docs/
 *.md

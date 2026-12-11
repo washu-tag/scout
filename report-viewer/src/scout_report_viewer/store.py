@@ -137,6 +137,7 @@ class PlotStore:
         sql: str,
         spec: dict[str, Any],
         owner_sub: str,
+        zone: str,
         sql_explanation: str | None = None,
         owui_chat_id: str | None = None,
         uploaded_ids: list[str] | None = None,
@@ -148,8 +149,8 @@ class PlotStore:
                         """
                         INSERT INTO plots
                           (id, sql, sql_explanation, spec, uploaded_ids,
-                           owner_sub, owui_chat_id)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                           owner_sub, owui_chat_id, zone)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                         """,
                         (
                             plot_id,
@@ -159,6 +160,7 @@ class PlotStore:
                             uploaded_ids,
                             owner_sub,
                             owui_chat_id or "",
+                            zone,
                         ),
                     )
                 await conn.commit()
@@ -202,7 +204,7 @@ class PlotStore:
                     await cur.execute(
                         """
                         SELECT id, sql, sql_explanation, spec, uploaded_ids,
-                               owner_sub, owui_chat_id, created_at
+                               owner_sub, owui_chat_id, zone, created_at
                         FROM plots
                         WHERE id = %s AND owner_sub = %s
                         """,
@@ -211,7 +213,17 @@ class PlotStore:
                     row = await cur.fetchone()
         if row is None:
             return None
-        id_, sql, explanation, spec, uploaded_ids, owner, chat_id, created_at = row
+        (
+            id_,
+            sql,
+            explanation,
+            spec,
+            uploaded_ids,
+            owner,
+            chat_id,
+            zone,
+            created_at,
+        ) = row
         return {
             "id": id_,
             "sql": sql,
@@ -220,8 +232,55 @@ class PlotStore:
             "uploaded_ids": uploaded_ids,
             "owner_sub": owner,
             "owui_chat_id": chat_id or "",
+            "zone": zone,
             "created_at": created_at,
         }
+
+
+class ChatZoneStore:
+    """The zone each chat works in, fixed by its first successful request."""
+
+    def __init__(self, pool: AsyncConnectionPool) -> None:
+        self._pool = pool
+
+    async def get(self, owner_sub: str, chat_id: str) -> str | None:
+        with metrics.time_postgres("get_chat_zone"):
+            async with self._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        SELECT zone FROM chat_zones
+                        WHERE owner_sub = %s AND owui_chat_id = %s
+                        """,
+                        (owner_sub, chat_id),
+                    )
+                    row = await cur.fetchone()
+        return row[0] if row else None
+
+    async def pin(self, owner_sub: str, chat_id: str, zone: str) -> str:
+        """Fix the chat's zone if it has none. Returns the zone it has now."""
+        with metrics.time_postgres("pin_chat_zone"):
+            async with self._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        INSERT INTO chat_zones (owner_sub, owui_chat_id, zone)
+                        VALUES (%s, %s, %s)
+                        ON CONFLICT (owner_sub, owui_chat_id) DO NOTHING
+                        """,
+                        (owner_sub, chat_id, zone),
+                    )
+                    await cur.execute(
+                        """
+                        SELECT zone FROM chat_zones
+                        WHERE owner_sub = %s AND owui_chat_id = %s
+                        """,
+                        (owner_sub, chat_id),
+                    )
+                    row = await cur.fetchone()
+                await conn.commit()
+        assert row is not None
+        return row[0]
 
 
 _CHOICE_TIMEOUT_S = 2.0
@@ -305,6 +364,12 @@ def get_store(pool: AsyncConnectionPool = Depends(get_pool)) -> SearchStore:
 
 def get_plot_store(pool: AsyncConnectionPool = Depends(get_pool)) -> PlotStore:
     return PlotStore(pool)
+
+
+def get_chat_zone_store(
+    pool: AsyncConnectionPool = Depends(get_pool),
+) -> ChatZoneStore:
+    return ChatZoneStore(pool)
 
 
 def get_upload_choice_store(

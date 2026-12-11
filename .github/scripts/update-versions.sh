@@ -142,6 +142,11 @@ update_file "xnat-role-reconciler/pyproject.toml" \
     "\\1$PYTHON_VERSION\\2" \
     "pyproject.toml version"
 
+update_file "extractor/xnat-lake-loader/pyproject.toml" \
+    '^(version = ")[^"]+(")'  \
+    "\\1$PYTHON_VERSION\\2" \
+    "pyproject.toml version"
+
 update_file "examples/xnat-explore-poc/pyproject.toml" \
     '^(version = ")[^"]+(")'  \
     "\\1$PYTHON_VERSION\\2" \
@@ -158,6 +163,9 @@ echo "  - VERSION file: keycloak-fragment-reconciler/VERSION"
 
 echo "$DOCKER_TAG" > "xnat-role-reconciler/VERSION"
 echo "  - VERSION file: xnat-role-reconciler/VERSION"
+
+echo "$DOCKER_TAG" > "extractor/xnat-lake-loader/VERSION"
+echo "  - VERSION file: extractor/xnat-lake-loader/VERSION"
 
 echo "$DOCKER_TAG" > "examples/xnat-explore-poc/VERSION"
 echo "  - VERSION file: examples/xnat-explore-poc/VERSION"

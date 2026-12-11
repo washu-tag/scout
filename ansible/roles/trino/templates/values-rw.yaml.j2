@@ -1,6 +1,7 @@
 # Trino RW (admin) instance — small Trino used by the hl7-transformer
-# to issue view DDL. Ingress is restricted via the chart's built-in
-# NetworkPolicy support (see networkPolicy section below).
+# to issue view DDL, and by the xnat-lake-loader to register its tables.
+# Ingress is restricted via the chart's built-in NetworkPolicy support
+# (see networkPolicy section below).
 #
 # Differences from the user-facing Trino:
 #   - delta.security is NOT read-only (writes allowed)
@@ -80,6 +81,7 @@ worker:
 catalogs:
   delta: |
     connector.name=delta_lake
+    delta.register-table-procedure.enabled=true
     hive.metastore.uri={{ hive_metastore_endpoint }}
     fs.native-s3.enabled=true
     s3.region={{ s3_region }}
@@ -96,7 +98,7 @@ catalogs:
 # Restrict ingress to trino-rw pods. The chart automatically allows
 # Trino pods to communicate with each other when networkPolicy is enabled,
 # so we only need to declare external allowances here. Two of them:
-#   - hl7-transformer pods in the extractor namespace (port 8080)
+#   - hl7-transformer and xnat-lake-loader pods in the extractor namespace (port 8080)
 #   - prometheus server pod in the monitoring namespace (port 5556)
 #
 # The Prometheus rule assumes the prometheus-community/prometheus chart's
@@ -113,6 +115,12 @@ networkPolicy:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: hl7-transformer
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: '{{ extractor_namespace }}'
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: xnat-lake-loader
       ports:
         - port: 8080
           protocol: TCP

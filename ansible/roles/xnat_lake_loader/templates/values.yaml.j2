@@ -1,0 +1,56 @@
+image:
+  repository: '{{ xnat_lake_loader_image_repository }}'
+  tag: '{{ xnat_lake_loader_image_tag }}'
+  pullPolicy: '{{ xnat_lake_loader_image_pull_policy }}'
+envFrom:
+{% if not aws_deployment %}
+  - secretRef:
+      name: s3-secret
+{% endif %}
+  - configMapRef:
+      name: s3-env
+  - secretRef:
+      name: postgres-secret
+env:
+  - name: XNAT_DB_HOST
+    value: '{{ xnat_lake_loader_xnat_db_host }}'
+  - name: XNAT_DB_NAME
+    value: '{{ xnat_postgres_db }}'
+  - name: XNAT_DB_USER
+    valueFrom:
+      secretKeyRef:
+        name: '{{ xnat_lake_reader_secret }}'
+        key: username
+  - name: XNAT_DB_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: '{{ xnat_lake_reader_secret }}'
+        key: password
+  - name: XNAT_AUTH_METHOD
+    value: '{{ xnat_lake_loader_auth_method }}'
+  - name: XNAT_AUTH_PROVIDER
+    value: '{{ xnat_lake_loader_auth_provider }}'
+  - name: LAKE_ROOT
+    value: "{{ delta_lake_path | regex_replace('^s3a://', 's3://') }}"
+  - name: TEMPORAL_ADDRESS
+    value: 'temporal-internal-frontend.{{ scout_extractor_namespace }}:7236'
+  - name: TEMPORAL_NAMESPACE
+    value: default
+  - name: TRINO_HOST
+    value: '{{ trino_rw_endpoint_host }}'
+  - name: TRINO_PORT
+    value: '{{ trino_rw_endpoint_port | string }}'
+  - name: INCREMENTAL_EVERY_SECONDS
+    value: '{{ xnat_lake_loader_incremental_every_seconds | string }}'
+  - name: RECONCILE_CRON
+    value: '{{ xnat_lake_loader_reconcile_cron }}'
+archive:
+  mountPath: '{{ xnat_lake_loader_archive_mount_path }}'
+  volume: {{ xnat_lake_loader_archive_volume | to_json }}
+nodeSelector: {{ xnat_lake_loader_node_selector | default({}) | to_json }}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  supplementalGroups: [{{ xnat_lake_loader_archive_gid | int }}]
+resources: {{ xnat_lake_loader_resources | to_json }}
