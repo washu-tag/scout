@@ -198,10 +198,7 @@ export function ViewerModal({
         {ctx.api.mode === 'sample' ? (
           <div className="viewer-frame sample">
             <Icon name="eye" size={28} />
-            <p>
-              XNAT's viewer opens here on this session's images. Annotations saved in it are stored
-              in XNAT as ROI collections.
-            </p>
+            <p>XNAT's viewer opens here on this session's images.</p>
             <button className="btn" disabled={saved} onClick={save}>
               {saved ? 'ROI collection saved' : 'Save an ROI collection'}
             </button>
@@ -329,9 +326,7 @@ export function WorkstationModal({
       }
     >
       <p className="muted" style={{ margin: 0 }}>
-        Your browser asks to open XNAT Workstation, the desktop viewer, at this{' '}
-        {scan ? 'scan' : 'session'}. If nothing opens, your copy can't open links yet: open it
-        yourself, then
+        If XNAT Workstation doesn't open this {scan ? 'scan' : 'session'}, open it yourself, then:
       </p>
       <ol className="ws-steps">
         <li>
@@ -489,7 +484,7 @@ export function DicomHeader({ ctx, session, scan }: { ctx: Ctx; session: Session
           ? (s ? `${fmt.num(matches)} of ${fmt.plural(total, 'tag')}` : fmt.plural(total, 'tag')) +
             ' · '
           : ''}
-        from one image of this series in XNAT
+        from one image of this series
       </p>
       {tags.loading && <Loading what="the DICOM header" />}
       {tags.error && <Failed error={tags.error} />}
@@ -686,7 +681,7 @@ function ProjectBar({
               label={`Combines ${fmt.plural(parts.length, 'project')}`}
               cls="pill t-cyan btn-pill"
               width={300}
-              head="Projects marked inactive in XNAT, shown as one. Open one in the legacy view:"
+              head="Open an inactive project in the legacy view:"
               items={parts.map((p) => ({
                 label: ctx.counts?.[p.id]
                   ? `${p.id} · ${fmt.plural(ctx.counts[p.id].total, 'session')}`
@@ -768,7 +763,7 @@ function NoAccess({ ctx, project }: { ctx: Ctx; project: Project }) {
     try {
       await ctx.api.requestAccess(project.id, 'collaborator', note.trim());
       setSent(true);
-      ctx.toast('Access requested. The project owners see it under People.');
+      ctx.toast('Access requested.');
     } catch (e) {
       ctx.toast((e as Error).message);
     }
@@ -809,8 +804,7 @@ function NoAccess({ ctx, project }: { ctx: Ctx; project: Project }) {
           </div>
           <div className="note t-slate">
             <Icon name="shield" />
-            You can see this project exists because it is protected. Its subjects and images stay
-            hidden until an owner adds you.
+            You don't have access to this project.
           </div>
           {!asked && !mine.loading && (
             <div className="field" style={{ width: '100%' }}>
@@ -1197,9 +1191,7 @@ export function Gone({ what, id, error }: { what: string; id: string; error?: Er
       <span>
         {`This ${what} (`}
         <span className="mono">{id}</span>
-        {
-          ") is no longer visible to you. It may have been deleted, or moved to a project you can't open."
-        }
+        {') is no longer visible to you.'}
       </span>
     </div>
   );
@@ -1510,9 +1502,7 @@ export function QualitySelect({ ctx, session, scan }: { ctx: Ctx; session: Sessi
   if (ctx.api.mode === 'live' && role !== 'owner' && role !== 'member')
     return (
       <Pill tone={QTONE[q] || 'slate'}>
-        <span title="Quality in XNAT. Project members and owners can change it.">
-          {q[0].toUpperCase() + q.slice(1)}
-        </span>
+        <span>{q[0].toUpperCase() + q.slice(1)}</span>
       </Pill>
     );
   return (

@@ -4267,11 +4267,6 @@ button.col[disabled] {
 .start .chips {
   gap: 6px;
 }
-.start-note {
-  margin: -4px 0 6px;
-  font-size: 12.5px;
-  line-height: 1.45;
-}
 .recent-finds {
   display: flex;
   flex-direction: column;
