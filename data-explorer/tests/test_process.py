@@ -531,8 +531,8 @@ def test_a_runs_detail_never_carries_its_environment_or_secrets(monkeypatch):
         "name": "output",
         "label": "DEBUG_OUTPUT",
         "type": "Resource",
-        "created": None,
     }
+    assert found["status"] == "Failed (Killed)"
     assert [h["status"] for h in found["history"]] == [
         "Created",
         "kill",
@@ -721,6 +721,7 @@ def test_runs_say_when_and_how_each_was_launched(monkeypatch):
         "at": 1700000050000,
         "launched": 1700000030000,
         "user": "jsmith",
+        "backend": "",
     }
     assert found[1]["launched"] is None
 
@@ -734,6 +735,8 @@ def test_a_commands_wrappers_name_its_runs(monkeypatch):
             "xnat": [
                 {"id": 4, "name": "debug-session", "label": "Debug a session"},
                 {"id": 5, "name": "debug-scan"},
+                {"id": 6, "name": "debug-file-session", "label": "Debug - file"},
+                {"id": 7, "name": "debug-file-scan", "label": "Debug - file"},
             ],
         },
     )
@@ -742,6 +745,16 @@ def test_a_commands_wrappers_name_its_runs(monkeypatch):
     assert found == [
         {"wrapperId": 4, "name": "debug-session", "label": "Debug a session"},
         {"wrapperId": 5, "name": "debug-scan", "label": "debug-scan"},
+        {
+            "wrapperId": 6,
+            "name": "debug-file-session",
+            "label": "Debug - file (debug-file-session)",
+        },
+        {
+            "wrapperId": 7,
+            "name": "debug-file-scan",
+            "label": "Debug - file (debug-file-scan)",
+        },
     ]
     with pytest.raises(HTTPException):
         asyncio.run(process.wrappers(Settings(), "t", True))
@@ -766,3 +779,31 @@ def test_a_runs_launch_time_may_come_as_a_date_string(monkeypatch):
     fake_get(monkeypatch, [run])
     [found] = asyncio.run(process.runs(Settings(), "t", "P1"))
     assert found["launched"] == "2026-12-11T09:00:00.000+0000"
+
+
+def test_a_cancelled_run_stays_cancelled_when_kubernetes_reports_it_failed(monkeypatch):
+    run = {
+        "id": 21,
+        "wrapper-id": 4,
+        "status": "Failed",
+        "backend": "kubernetes",
+        "inputs": [
+            {
+                "type": "wrapper-external",
+                "name": "session",
+                "value": "/archive/experiments/E1",
+            }
+        ],
+        "history": [
+            {"status": "Created", "time-recorded": "2026-12-11T17:58:49.892+0000"},
+            {"status": "kill", "time-recorded": "2026-12-11T17:58:54.351+0000"},
+            {"status": "Failed", "time-recorded": "2026-12-11T17:59:24.934+0000"},
+        ],
+    }
+    failed = {**run, "id": 22, "history": run["history"][:1] + run["history"][2:]}
+    fake_get(monkeypatch, [run, failed])
+    found = asyncio.run(process.runs(Settings(), "t", "P1"))
+    assert [(r["status"], r["backend"]) for r in found] == [
+        ("Failed (Killed)", "kubernetes"),
+        ("Failed", "kubernetes"),
+    ]

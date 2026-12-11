@@ -73,7 +73,8 @@ and namespace use the `data-explorer` id too.
   its Runs tab lists every run on the session that XNAT shows the user, of any command and
   launcher, newest first, each with its details, log, cancel and Run again, which starts from the
   inputs the run ran with where XNAT shows them. A launch from the page shows there at once, as
-  starting, until XNAT makes its run. Runs are named from `/xapi/commands/{id}` and dated by the
+  starting, until XNAT makes its run. Runs are named from `/xapi/commands/{id}`, with the
+  wrapper's name added where two of a command's wrappers share a label, and dated by the
   first entry of their history, which Container Service writes when it makes the run. The Runs
   page (`/runs`, in the top bar where launching is on) lists the runs XNAT shows the user in up
   to 25 of their projects, owned ones first, one `/xapi/projects/{p}/containers` read each, and
@@ -100,14 +101,18 @@ and namespace use the `data-explorer` id too.
   is refused before the launch. Launching is a same-origin JSON POST, sent with the user's token,
   off unless `processing.launch=true`. Opening a run shows its stdout or stderr from Container
   Service's `logSince`, which reads a live run's log and, once the run is over, the saved file; a
-  live run's log is followed every few seconds from where the last read ended. A log over 1 MiB
+  live run's log is followed every few seconds from where the last read ended. A run on the
+  Kubernetes backend has one log, stdout and stderr together, which Container Service gives as
+  stdout, so the page shows that log alone. A log over 1 MiB
   is offered as a link to XNAT instead, and of a log it follows the page keeps the last 1 MiB.
   Container Service lets a run's launcher, the project's owners and site data admins read its
   log; anyone else is told so. A running run can be cancelled, one at a time or every running
   run in a worklist, after a confirmation (`/xapi/projects/{p}/containers/{id}/kill`, also off
   unless `processing.launch=true`); Container Service allows it to the launcher, the project's
   owners and site data admins and answers anyone else 401. A cancelled run shows as Cancelled
-  and is rerun with the failed ones. A session lists every run on it, not only the latest, and
+  and is rerun with the failed ones: Container Service marks it `Failed (Killed)`, and when the
+  Kubernetes backend then reports it `Failed`, the `kill` in its history still names it
+  cancelled. A session lists every run on it, not only the latest, and
   an opened run shows who launched it, its image, exit code, inputs, outputs and status history
   from `/xapi/containers/{id}`. The backend picks those fields one by one: the environment
   (`XNAT_USER` with the alias token, `XNAT_PASS`, which Container Service shows as `******`),

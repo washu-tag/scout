@@ -307,6 +307,8 @@ export interface Run {
   /** The command input it ran on, as session or scan. */
   root?: string;
   image?: string;
+  /** Container Service's backend for the run, such as kubernetes. */
+  backend?: string;
 }
 
 /** Part of a run's log: all of it when ``whole``, else what came after the last poll. */
@@ -331,7 +333,7 @@ export interface RunDetail {
   exitCode: string | null;
   redacted: boolean;
   inputs: { name: string; value: string }[];
-  outputs: { name: string; label: string; type: string; created: string | null }[];
+  outputs: { name: string; label: string; type: string }[];
   history: { status: string; at: number | string | null; message: string; by: string | null }[];
 }
 

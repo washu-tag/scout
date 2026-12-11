@@ -1369,7 +1369,6 @@ export function sampleApi(): Api {
               name: 'output',
               label: output,
               type: 'Resource',
-              created: status === 'Complete' ? `${target}/resources/${output}` : null,
             },
           ],
           history,

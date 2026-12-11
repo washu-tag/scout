@@ -33,7 +33,7 @@ export const RUN = (status: string | null | undefined): [string, Tone, RunPhase]
     ? ['Not run', 'slate', 'none']
     : /^complete/i.test(status)
       ? ['Complete', 'emerald', 'final']
-      : /^killed/i.test(status)
+      : /^(?:killed|failed \(killed\))/i.test(status)
         ? ['Cancelled', 'amber', 'final']
         : /^(?:failed|died|error)/i.test(status)
           ? ['Failed', 'rose', 'final']
@@ -564,7 +564,8 @@ interface Shown {
   error: Error | null;
 }
 
-/** A run's stdout or stderr, followed while the run goes on. */
+/** A run's stdout or stderr, followed while the run goes on. Kubernetes keeps both in one log,
+ which Container Service gives as stdout. */
 export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
   const [file, setFile] = useState<LogFile>('stdout');
   const [log, setLog] = useState<Shown | null>(null);
@@ -611,19 +612,23 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
   return (
     <div className="run-log">
       <div className="p-row">
-        <div className="seg" role="tablist" aria-label="Log">
-          {(['stdout', 'stderr'] as const).map((f) => (
-            <button
-              key={f}
-              role="tab"
-              aria-selected={file === f}
-              className={file === f ? 'on' : ''}
-              onClick={() => setFile(f)}
-            >
-              {f}
-            </button>
-          ))}
-        </div>
+        {run.backend === 'kubernetes' ? (
+          <span className="label">Log, stdout and stderr together</span>
+        ) : (
+          <div className="seg" role="tablist" aria-label="Log">
+            {(['stdout', 'stderr'] as const).map((f) => (
+              <button
+                key={f}
+                role="tab"
+                aria-selected={file === f}
+                className={file === f ? 'on' : ''}
+                onClick={() => setFile(f)}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+        )}
         {shown && !shown.done && (
           <span className="muted" style={{ fontSize: '13px' }}>
             Following the run…
@@ -880,9 +885,7 @@ export function RunDetails({ ctx, run }: { ctx: Ctx; run: Run }) {
                 {d.outputs.map((o) => (
                   <li key={o.name}>
                     <b>{o.label || o.name}</b>
-                    <span className="muted">
-                      {` ${o.type}${o.created ? ', made in XNAT' : ', not made'}`}
-                    </span>
+                    <span className="muted">{` ${o.type}`}</span>
                   </li>
                 ))}
               </ul>

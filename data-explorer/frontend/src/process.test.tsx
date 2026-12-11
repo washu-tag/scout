@@ -242,6 +242,38 @@ describe('run logs', () => {
     ).toBeInTheDocument();
   });
 
+  it('show one log for a run on Kubernetes, which keeps stdout and stderr together', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    await processList(api, [s]);
+    api.runs = async () => [
+      {
+        id: 7,
+        session: s.id,
+        wrapperId: 4,
+        at: Date.now(),
+        status: 'Failed',
+        backend: 'kubernetes',
+      },
+    ];
+    const log = vi.fn<Api['runLog']>().mockResolvedValue({
+      text: 'boom\n',
+      since: null,
+      done: true,
+      whole: true,
+      tooLarge: false,
+    });
+    api.runLog = log;
+    await openList(api);
+    const row = await screen.findByText(s.label, {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(row));
+    const panel = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
+    expect(await within(panel).findByText('boom')).toBeInTheDocument();
+    expect(within(panel).getByText('Log, stdout and stderr together')).toBeInTheDocument();
+    expect(within(panel).queryByRole('tab', { name: 'stderr' })).toBeNull();
+    expect(log.mock.calls.map((c) => c[1])).toEqual(['stdout']);
+  });
+
   it('offer a log too large to show in XNAT instead', async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);
@@ -274,6 +306,20 @@ describe('cancelling', () => {
     const panel = screen.getByRole('region', { name: 'Processing' });
     expect(await within(panel).findByText('Cancelled', {}, { timeout: 3000 })).toBeInTheDocument();
     ask.mockRestore();
+  });
+
+  it('show a run stopped on request as cancelled, as XNAT names it', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    await processList(api, [s]);
+    api.runs = async () => [
+      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), status: 'Failed (Killed)' },
+    ];
+    await openList(api);
+    const row = await screen.findByText(s.label, {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(row));
+    const panel = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
+    expect(await within(panel).findByText('Cancelled', {}, { timeout: 3000 })).toBeInTheDocument();
   });
 
   it('stops every running run in a worklist and says what XNAT refused', async () => {

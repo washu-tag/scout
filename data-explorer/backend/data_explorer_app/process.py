@@ -5,7 +5,7 @@ XNAT decides who may see or launch what."""
 
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from fastapi import HTTPException
 
@@ -95,6 +95,18 @@ def _container(container_id) -> str:
     return _check(str(container_id), _CONTAINER, "run")
 
 
+def _status(c: dict) -> str:
+    """A run's status, kept "Failed (Killed)" once someone cancelled it: Container Service names it
+    so at the kill, then the Kubernetes backend reports the stopped run as plainly Failed.
+    """
+    status = _text(c.get("status"), 100)
+    killed = any(
+        isinstance(h, dict) and h.get("status") == "kill"
+        for h in c.get("history") or []
+    )
+    return "Failed (Killed)" if killed and status.startswith("Failed") else status
+
+
 async def detail(settings: Settings, token: str, container_id) -> dict:
     """What a run ran with and made: its image, inputs, outputs, status history and exit code,
     picked from Container Service's record field by field. The environment, mounts, command
@@ -126,7 +138,7 @@ async def detail(settings: Settings, token: str, container_id) -> dict:
     codes = [h.get("exitCode") for h in history if h.get("exitCode")]
     return {
         "id": found.get("id"),
-        "status": _text(found.get("status"), 100),
+        "status": _status(found),
         "at": found.get("status-time"),
         "user": _text(found.get("user-id"), 200),
         "image": _text(found.get("docker-image")),
@@ -138,7 +150,6 @@ async def detail(settings: Settings, token: str, container_id) -> dict:
                 "name": _text(o.get("name"), 200),
                 "label": _text(o.get("label"), 200),
                 "type": _text(o.get("type"), 100),
-                "created": _text(o.get("created"), 1000) or None,
             }
             for o in found.get("outputs") or []
             if isinstance(o, dict)
@@ -377,17 +388,19 @@ async def runs(settings: Settings, token: str, project: str) -> list[dict]:
                 "commandId": c.get("command-id"),
                 "root": _text(on[0], 100),
                 "image": _text(c.get("docker-image")),
-                "status": c.get("status") or "",
+                "status": _status(c),
                 "at": c.get("status-time"),
                 "launched": min(times) if times else None,
                 "user": _text(c.get("user-id"), 200),
+                "backend": _text(c.get("backend"), 40),
             }
         )
     return out
 
 
 async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:
-    """The names of a command's wrappers, to label its runs."""
+    """The names of a command's wrappers, to label its runs. A label two wrappers share gets
+    each wrapper's name after it."""
     if (
         not isinstance(command_id, int)
         or isinstance(command_id, bool)
@@ -395,14 +408,21 @@ async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:
     ):
         raise HTTPException(400, "That is not a valid command.")
     found = await _json(settings, token, f"/xapi/commands/{command_id}", {})
-    return [
-        {
-            "wrapperId": w.get("id"),
-            "name": _text(w.get("name"), 200),
-            "label": _text(w.get("label"), 200) or _text(w.get("name"), 200),
-        }
+    named = [
+        (w.get("id"), _text(w.get("name"), 200), _text(w.get("label"), 200))
         for w in (found.get("xnat") if isinstance(found, dict) else None) or []
         if isinstance(w, dict) and isinstance(w.get("id"), int)
+    ]
+    shared = Counter(label for _, _, label in named if label)
+    return [
+        {
+            "wrapperId": wid,
+            "name": name,
+            "label": (
+                f"{label} ({name})" if shared[label] > 1 and name else label or name
+            ),
+        }
+        for wid, name, label in named
     ]
 
 
