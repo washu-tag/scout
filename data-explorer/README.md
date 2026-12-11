@@ -69,7 +69,14 @@ and namespace use the `data-explorer` id too.
   launcher, newest first, each with its details, log, cancel and Run again, which starts from the
   inputs the run ran with where XNAT shows them. A launch from the page shows there at once, as
   starting, until XNAT makes its run. Runs are named from `/xapi/commands/{id}` and dated by the
-  first entry of their history, which Container Service writes when it makes the run. A
+  first entry of their history, which Container Service writes when it makes the run. The Runs
+  page (`/runs`, in the top bar where launching is on) lists the runs XNAT shows the user in up
+  to 25 of their projects, owned ones first, one `/xapi/projects/{p}/containers` read each, and
+  says how many projects it left out; it never uses Container Service's site-wide listings. Runs
+  are grouped by launch: one command by one person, each run made within three minutes of the
+  last, since Container Service gives a launch no ID its runs carry and makes them one after
+  another from a queue. Each launch can cancel its running runs and rerun its failed ones, with
+  status and command filters. A
   project's owners see a Settings link on each command where they choose one: it turns the
   command on or off for the project (`/xapi/projects/{p}/wrappers/{id}/enabled` or `/disabled`)
   and sets the project's defaults for its inputs (`.../config`). Container Service keeps one

@@ -690,3 +690,105 @@ describe("a session's runs", () => {
     );
   });
 });
+
+describe('the runs page', () => {
+  const T = new Date(2026, 11, 11, 8, 0).getTime();
+  const MIN = 60_000;
+  async function withRuns(api: Api) {
+    const [a, b] = await someSessions(api, 2);
+    const run = (
+      id: number,
+      session: Session,
+      launched: number,
+      status: string,
+      user = 'arivera',
+      wrapperId = 4,
+    ) => ({
+      id,
+      session: session.id,
+      wrapperId,
+      commandId: 1,
+      root: 'session',
+      at: launched,
+      launched,
+      status,
+      user,
+    });
+    const runs = [
+      run(1, a, T, 'Complete'),
+      run(2, b, T + MIN, 'Failed'),
+      run(3, a, T + 30 * MIN, 'Running'),
+      run(4, b, T + 31 * MIN, 'Complete', 'mlin'),
+    ];
+    api.runs = async (p) => (p === 'PULM_NODULE' ? runs : []);
+    return [a, b];
+  }
+
+  it('groups runs by launch, newest first, and filters them', async () => {
+    const api = sampleApi();
+    const [a, b] = await withRuns(api);
+    render(<App api={api} me={await api.me()} />);
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
+    const launches = await screen.findAllByRole(
+      'region',
+      { name: 'debug-session launch' },
+      { timeout: 3000 },
+    );
+    expect(launches.map((l) => l.querySelector('.run-launch')!.textContent)).toEqual([
+      expect.stringMatching(/1 run on 1 session · launched Dec 11, 8:31 AM by mlin$/),
+      expect.stringMatching(/1 run on 1 session · launched Dec 11, 8:30 AM by you$/),
+      expect.stringMatching(/2 runs on 2 sessions · launched Dec 11, 8:00 AM by you$/),
+    ]);
+    expect(within(launches[2]).getByRole('button', { name: 'Rerun 1 failed' })).toBeInTheDocument();
+    expect(
+      within(launches[1]).getByRole('button', { name: 'Cancel 1 running' }),
+    ).toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Failed' })));
+    const failed = screen.getAllByRole('region', { name: 'debug-session launch' });
+    expect(failed).toHaveLength(1);
+    await act(async () =>
+      fireEvent.click(within(failed[0]).getByRole('button', { name: /2 runs/ })),
+    );
+    expect(within(failed[0]).getByText(b.label)).toBeInTheDocument();
+    expect(within(failed[0]).queryByText(a.label)).not.toBeInTheDocument();
+  });
+
+  it('reruns the failed runs of a launch', async () => {
+    const api = sampleApi();
+    const [, b] = await withRuns(api);
+    const launch = vi.spyOn(api, 'launch');
+    render(<App api={api} me={await api.me()} />);
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
+    const rerun = await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 3000 });
+    await waitFor(() => expect(rerun).toBeEnabled());
+    await act(async () => fireEvent.click(rerun));
+    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
+    await within(dialog).findByLabelText(/^command/, {}, { timeout: 3000 });
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 1 session' })),
+    );
+    await waitFor(() => expect(launch).toHaveBeenCalledWith(4, 'session', [{ session: b.id }], {}));
+  });
+
+  it('reads at most 25 projects and says how many it left out', async () => {
+    const api = sampleApi();
+    const base = (await api.projects())[0];
+    api.projects = async () =>
+      Array.from({ length: 30 }, (_, n) => ({
+        ...base,
+        id: `P${n}`,
+        name: `Project ${n}`,
+        role: 'member' as const,
+      }));
+    const runs = vi.fn<Api['runs']>().mockResolvedValue([]);
+    api.runs = runs;
+    render(<App api={api} me={await api.me()} />);
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
+    expect(
+      await screen.findByText(
+        /Runs from 25 projects you own or work in are listed; 5 more projects are left out/,
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(runs).toHaveBeenCalledTimes(25));
+  });
+});

@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Ctx } from './ctx';
 import { fmt } from './format';
-import { xnatProject } from './inactive';
+import { INACTIVE, projectRoles, xnatProject } from './inactive';
 import {
   COMPLETE_AGAIN,
   CommandPicker,
@@ -12,13 +12,15 @@ import {
   RUN,
   RunList,
   STARTING_MS,
+  cancelRuns,
   isLive,
   launchedBy,
+  unfinished,
   useScanNames,
   when,
 } from './process';
-import type { InputValues, Launched, Run, Session, WorklistCommand } from './types';
-import { Failed, Icon, Loading, Modal, useLoad } from './ui';
+import type { InputValues, Launched, Run, Session, Tone, WorklistCommand } from './types';
+import { Failed, Icon, Loading, Modal, Pill, useLoad, useSessions } from './ui';
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export const ms = (at: number | string | null | undefined) =>
@@ -45,8 +47,15 @@ export function useCommandNames(ctx: Ctx, runs: Run[]) {
 }
 
 /** The command a run ran, to launch again with the inputs it ran with where XNAT shows them. */
-export async function commandOf(ctx: Ctx, r: Run, label: string): Promise<WorklistCommand> {
+export async function commandOf(ctx: Ctx, r: Run, fallback: string): Promise<WorklistCommand> {
   let inputs: InputValues = {};
+  let label = fallback;
+  try {
+    const named = r.commandId ? await ctx.api.commandWrappers(r.commandId) : [];
+    label = named.find((w) => w.wrapperId === r.wrapperId)?.label || fallback;
+  } catch {
+    // Named as the list names it.
+  }
   try {
     const d = await ctx.api.runDetail(r.id);
     if (!d.redacted) inputs = Object.fromEntries(d.inputs.map((i) => [i.name, i.value]));
@@ -271,3 +280,360 @@ export function RunCommand({
     </Modal>
   );
 }
+
+/* ---------- the runs page ---------- */
+// The most projects whose runs the page reads, one listing each.
+export const RUNS_PROJECTS = 25;
+// Runs of one command by one person made within this of each other count as one launch: XNAT
+// makes a launch's runs one after another from a queue.
+const LAUNCH_GAP_MS = 3 * 60 * 1000;
+// How far a launch's runs may seem to precede it, for the clocks of this browser and XNAT.
+const SKEW_MS = 2 * 60 * 1000;
+const ORDER = ['owner', 'member', 'collaborator', 'viewer'];
+type Placed = Run & { project: string };
+interface Launch {
+  key: string;
+  wrapperId: number;
+  user: string;
+  from: number;
+  runs: Placed[];
+}
+const STATUS: [string, string, (r: Run) => boolean][] = [
+  ['all', 'All', () => true],
+  ['running', 'Running', isLive],
+  ['failed', 'Failed', (r) => RUN(r.status)[0] === 'Failed'],
+  ['cancelled', 'Cancelled', (r) => RUN(r.status)[0] === 'Cancelled'],
+  ['complete', 'Complete', (r) => RUN(r.status)[0] === 'Complete'],
+];
+
+async function inTurn<T, U>(items: T[], n: number, fn: (x: T) => Promise<U>): Promise<U[]> {
+  const out: U[] = [];
+  for (let i = 0; i < items.length; i += n)
+    out.push(...(await Promise.all(items.slice(i, i + n).map(fn))));
+  return out;
+}
+
+/** Runs grouped by launch: one command by one person, made close together. */
+export function launches(runs: Placed[]): Launch[] {
+  const open = new Map<string, Launch>();
+  const out: Launch[] = [];
+  for (const r of [...runs].sort((a, b) => launchedAt(a) - launchedAt(b))) {
+    const key = `${r.user || ''}|${r.wrapperId}`;
+    const cur = open.get(key);
+    const at = launchedAt(r);
+    if (cur && at - launchedAt(cur.runs[cur.runs.length - 1]) <= LAUNCH_GAP_MS) cur.runs.push(r);
+    else {
+      const l = {
+        key: `${key}|${at}`,
+        wrapperId: r.wrapperId,
+        user: r.user || '',
+        from: at,
+        runs: [r],
+      };
+      open.set(key, l);
+      out.push(l);
+    }
+  }
+  return out.sort(
+    (a, b) => launchedAt(b.runs[b.runs.length - 1]) - launchedAt(a.runs[a.runs.length - 1]),
+  );
+}
+
+/** The runs XNAT shows the user across their projects, grouped by launch, newest first. */
+export function RunsPage({ ctx }: { ctx: Ctx }) {
+  const roles = projectRoles(ctx.projects);
+  const all = [...roles]
+    .filter(([id, role]) => id !== INACTIVE && role !== 'none')
+    .sort((a, b) => ORDER.indexOf(a[1]) - ORDER.indexOf(b[1]))
+    .map(([id]) => id);
+  const projects = all.slice(0, RUNS_PROJECTS);
+  const [tick, setTick] = useState(0);
+  const [status, setStatus] = useState('all');
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const [rerun, setRerun] = useState<{
+    command: WorklistCommand;
+    sessions: Session[];
+    only?: Record<string, string[]>;
+  } | null>(null);
+  const [cancelling, setCancelling] = useState<string | null>(null);
+  const command = ctx.route.command;
+  const since = ctx.route.since;
+  const got = useLoad(
+    async () => {
+      const lists = await inTurn(projects, 4, (p) =>
+        ctx.api.runs(p).then(
+          (l) => ({ p, runs: l.map((r): Placed => ({ ...r, project: p })), failed: false }),
+          () => ({ p, runs: [] as Placed[], failed: true }),
+        ),
+      );
+      return {
+        runs: lists.flatMap((l) => l.runs),
+        failed: lists.filter((l) => l.failed).map((l) => l.p),
+      };
+    },
+    [projects.join()],
+    { refresh: tick, keep: true },
+  );
+  const runs = useMemo(() => got.data?.runs || [], [got.data]);
+  const ids = useMemo(
+    () => [...new Set([...runs].sort(newestFirst).map((r) => r.session))].slice(0, 1000),
+    [runs],
+  );
+  const known = useSessions(ctx.api, ids);
+  const label = useCommandNames(ctx, runs);
+  const shown = (r: Run) =>
+    (STATUS.find(([k]) => k === status) || STATUS[0])[2](r) &&
+    (!command || r.wrapperId === command) &&
+    (!since || launchedAt(r) >= since - SKEW_MS) &&
+    (!since || r.user === ctx.me.username);
+  const groups = launches(runs)
+    .map((l) => ({ ...l, shown: l.runs.filter(shown) }))
+    .filter((l) => l.shown.length);
+  const waiting = !!since && got.data && !groups.length && recent(since);
+  const live = waiting || runs.some(isLive);
+  const mode = ctx.api.mode;
+  useEffect(() => {
+    if (!live) return undefined;
+    const t = setTimeout(() => setTick((n) => n + 1), mode === 'sample' ? 2000 : 10000);
+    return () => clearTimeout(t);
+  }, [live, got.data, mode]);
+  const commands = [...new Map(runs.map((r) => [r.wrapperId, label(r)])).entries()].sort((a, b) =>
+    a[1].localeCompare(b[1]),
+  );
+  const who = (u: string) => (u === ctx.me.username ? 'you' : u);
+  const nameOf = (r: Run) => known.map.get(r.session)?.label || r.session;
+  const rerunLaunch = async (l: Launch) => {
+    const failed = latestOf(l.runs).filter((r) => unfinished(r.status));
+    const sessions = [...new Set(failed.map((r) => r.session))]
+      .map((id) => known.map.get(id))
+      .filter((s): s is Session => !!s);
+    if (!sessions.length) return ctx.toast('None of these sessions is visible to you now.');
+    const only = failed.some((r) => r.scan)
+      ? Object.fromEntries(
+          sessions.map((s) => [
+            s.id,
+            failed.filter((r) => r.session === s.id && r.scan).map((r) => r.scan!),
+          ]),
+        )
+      : undefined;
+    setRerun({ command: await commandOf(ctx, failed[0], label(failed[0])), sessions, only });
+  };
+  const rerunOne = async (r: Placed) => {
+    const s = known.map.get(r.session);
+    if (!s) return ctx.toast('This session is not visible to you now.');
+    setRerun({
+      command: await commandOf(ctx, r, label(r)),
+      sessions: [s],
+      only: r.scan ? { [s.id]: [r.scan] } : undefined,
+    });
+  };
+  const cancelLaunch = async (l: Launch) => {
+    const going = l.runs.filter(isLive);
+    if (!confirm(`Cancel ${fmt.plural(going.length, 'run')}? XNAT stops each one.`)) return;
+    setCancelling(l.key);
+    const done = await cancelRuns(
+      ctx,
+      going.map((r) => ({ project: r.project, run: r })),
+    );
+    setCancelling(null);
+    ctx.toast(
+      `Cancelled ${fmt.plural(done.done, 'run')}.${done.refused ? ` XNAT did not let you cancel ${done.refused}: ${done.reason}` : ''}`,
+    );
+    setTick((n) => n + 1);
+  };
+  return (
+    <div className="wrap" style={{ gap: '16px' }}>
+      <div className="wl-tools">
+        <div className="seg" role="tablist" aria-label="Status">
+          {STATUS.map(([k, l]) => (
+            <button
+              key={k}
+              role="tab"
+              aria-selected={status === k}
+              className={status === k ? 'on' : ''}
+              onClick={() => setStatus(k)}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+        <select
+          className="select sm"
+          aria-label="Command"
+          value={command || ''}
+          onChange={(ev) =>
+            ctx.nav({ view: 'runs', command: Number(ev.target.value) || undefined, since })
+          }
+        >
+          <option value="">Every command</option>
+          {commands.map(([id, l]) => (
+            <option key={id} value={id}>
+              {l}
+            </option>
+          ))}
+        </select>
+        <button className="btn sm" onClick={() => setTick((n) => n + 1)}>
+          Refresh
+        </button>
+      </div>
+      {since && (
+        <div className="note t-indigo" style={{ alignItems: 'center' }}>
+          <Icon name="orchestrator" />
+          <span style={{ flex: 1 }}>
+            {`Runs you launched since ${new Date(since).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`}
+            {command ? ` of ${commands.find(([id]) => id === command)?.[1] || 'this command'}` : ''}
+            .{waiting && ' XNAT starts runs from a queue; they show here as it makes them.'}
+          </span>
+          <button className="btn sm" onClick={() => ctx.nav({ view: 'runs' })}>
+            Show every run
+          </button>
+        </div>
+      )}
+      {all.length > projects.length && (
+        <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
+          {`Runs from ${fmt.plural(projects.length, 'project')} you own or work in are listed; ${fmt.plural(all.length - projects.length, 'more project')} ${all.length - projects.length === 1 ? 'is' : 'are'} left out.`}
+        </p>
+      )}
+      {got.data?.failed.length ? (
+        <div className="note t-amber">
+          <Icon name="alert" />
+          {`XNAT did not list the runs in ${got.data.failed.join(', ')}.`}
+        </div>
+      ) : null}
+      {got.error && <Failed error={got.error} />}
+      {!got.data && <Loading what="your runs" />}
+      {got.data && !groups.length && !waiting && (
+        <div className="panel empty">
+          <Icon name="orchestrator" />
+          <span>
+            No runs here that XNAT shows you. XNAT shows you the runs you launched and, in projects
+            you own, everyone's.
+          </span>
+        </div>
+      )}
+      {groups.map((l) => {
+        const last = latestOf(l.runs);
+        const going = l.runs.filter(isLive).length;
+        const failed = last.filter((r) => unfinished(r.status)).length;
+        const sessions = new Set(l.runs.map((r) => r.session)).size;
+        const expanded = open.has(l.key) || groups.length === 1 || !!since;
+        const counts = new Map<string, [number, Tone]>();
+        for (const r of last) {
+          const [k, tone] = RUN(r.status);
+          counts.set(k, [(counts.get(k)?.[0] || 0) + 1, tone]);
+        }
+        return (
+          <section
+            key={l.key}
+            className="panel task-panel"
+            aria-label={`${label(l.runs[0])} launch`}
+          >
+            <div className="p-row">
+              <button
+                className="link run-launch"
+                aria-expanded={expanded}
+                onClick={() =>
+                  setOpen((s) => {
+                    const x = new Set(s);
+                    if (x.has(l.key)) x.delete(l.key);
+                    else x.add(l.key);
+                    return x;
+                  })
+                }
+              >
+                <Icon name={expanded ? 'down' : 'right'} size={14} />
+                <b>{label(l.runs[0])}</b>
+                <span className="muted">
+                  {` · ${fmt.plural(l.runs.length, 'run')} on ${fmt.plural(sessions, 'session')} · launched ${new Date(l.from).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} by ${who(l.user)}`}
+                </span>
+              </button>
+              <span className="actions">
+                {[...counts].map(([k, [n, tone]]) => (
+                  <Pill key={k} tone={tone} dot>
+                    {`${k} ${n}`}
+                  </Pill>
+                ))}
+                {ctx.me.canLaunch && going > 0 && (
+                  <button
+                    className="btn sm"
+                    disabled={cancelling === l.key}
+                    onClick={() => cancelLaunch(l)}
+                  >
+                    {`Cancel ${fmt.num(going)} running`}
+                  </button>
+                )}
+                {ctx.me.canLaunch && failed > 0 && (
+                  <button
+                    className="btn sm primary"
+                    disabled={known.loading}
+                    onClick={() => rerunLaunch(l)}
+                  >
+                    {`Rerun ${fmt.num(failed)} failed`}
+                  </button>
+                )}
+              </span>
+            </div>
+            {expanded && (
+              <RunList
+                ctx={ctx}
+                runs={[...l.shown].sort(
+                  (a, b) =>
+                    nameOf(a).localeCompare(nameOf(b)) ||
+                    (a.scan ?? '').localeCompare(b.scan ?? '', undefined, { numeric: true }) ||
+                    newestFirst(a, b),
+                )}
+                what={(r) => (
+                  <>
+                    <b>{nameOf(r)}</b>
+                    {r.scan && <span>{` · Scan ${r.scan}`}</span>}
+                    <span className="muted">{` · ${launchedBy(ctx, r)}`}</span>
+                  </>
+                )}
+                place={(r) => `the run on ${nameOf(r)}${r.scan ? ` scan ${r.scan}` : ''}`}
+                project={(r) => (r as Placed).project}
+                canAct={ctx.me.canLaunch}
+                onChanged={() => setTick((n) => n + 1)}
+                onRerun={(r) => rerunOne(r as Placed)}
+              />
+            )}
+          </section>
+        );
+      })}
+      {rerun && (
+        <LaunchDialog
+          ctx={ctx}
+          command={rerun.command}
+          sessions={rerun.sessions}
+          only={rerun.only}
+          what={`On ${fmt.plural(rerun.sessions.length, 'session')}, again.`}
+          canEdit
+          onLaunched={(r) => {
+            setRerun(null);
+            ctx.toast(launchSummary(r));
+            setTick((n) => n + 1);
+          }}
+          onClose={() => setRerun(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The latest run of each command on each session or scan. */
+const latestOf = <T extends Run>(runs: T[]) => {
+  const seen = new Set<string>();
+  return [...runs].sort(newestFirst).filter((r) => {
+    const key = `${r.wrapperId}:${r.session}:${r.scan ?? ''}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+/** In the top bar: opens the runs page. */
+export const RunsButton = ({ ctx }: { ctx: Ctx }) => (
+  <button className="btn" onClick={() => ctx.nav({ view: 'runs' })} aria-label="Runs" title="Runs">
+    <Icon name="orchestrator" />
+    <span className="tl">Runs</span>
+  </button>
+);

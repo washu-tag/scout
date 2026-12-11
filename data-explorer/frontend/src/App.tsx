@@ -8,6 +8,7 @@ import { Find } from './find';
 import { fmt } from './format';
 import { INACTIVE } from './inactive';
 import { fromPath, normalize, toPath, type Go, type Route } from './route';
+import { RunsButton, RunsPage } from './runs';
 import type { Api, Me, Project, Session } from './types';
 import {
   Failed,
@@ -40,11 +41,13 @@ const TITLES: Partial<Record<Route['view'], string>> = {
   find: 'Find sessions · Data Explorer',
   download: 'Download · Data Explorer',
   downloads: 'Downloads · Data Explorer',
+  runs: 'Runs · Data Explorer',
 };
 
 function fromUrl(me: Me): Route {
   const r = fromPath(location.pathname, location.search);
-  return me.showDownloads || (r.view !== 'download' && r.view !== 'downloads')
+  return (me.showDownloads || (r.view !== 'download' && r.view !== 'downloads')) &&
+    (me.canLaunch || r.view !== 'runs')
     ? r
     : { view: 'home' };
 }
@@ -232,6 +235,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   if (route.view === 'find') crumbs.push({ key: 'find', label: 'Find sessions' });
   if (route.view === 'download') crumbs.push({ key: 'download', label: 'Download' });
   if (route.view === 'downloads') crumbs.push({ key: 'downloads', label: 'Downloads' });
+  if (route.view === 'runs') crumbs.push({ key: 'runs', label: 'Runs' });
   if (worklist)
     crumbs.push({
       key: 'worklist',
@@ -400,6 +404,12 @@ export default function App({ api, me }: { api: Api; me: Me }) {
         <DownloadsPage ctx={ctx} />
       </div>
     );
+  else if (route.view === 'runs')
+    body = (
+      <div className="page">
+        <RunsPage key={route.k} ctx={ctx} />
+      </div>
+    );
   else if (route.view === 'download') body = null;
   else if (route.view === 'worklist') body = <WorklistPage ctx={ctx} />;
   else
@@ -517,6 +527,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
             <kbd>⌘K</kbd>
           </button>
           {me.showDownloads && <DownloadsButton ctx={ctx} />}
+          {me.canLaunch && <RunsButton ctx={ctx} />}
           <WorklistsButton ctx={ctx} />
           <span className="bar-actions" ref={setBarSlot} />
           {projects && route.view !== 'find' && (

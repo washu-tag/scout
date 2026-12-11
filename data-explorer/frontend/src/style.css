@@ -2893,6 +2893,11 @@ tr.sel td {
   font-size: 13px;
   line-height: 1.6;
 }
+.run-launch {
+  min-width: 0;
+  color: var(--ink);
+  text-align: left;
+}
 .run-what {
   min-width: 0;
   overflow: hidden;
