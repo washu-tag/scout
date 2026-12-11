@@ -500,6 +500,7 @@ export function liveApi(): Api {
       getJson<RunLog>(
         `/api/process/runs/${enc(String(id))}/log/${file}${since ? `?${qs({ since })}` : ''}`,
       ),
+    kill: (project, id) => send('POST', `/api/process/runs/${enc(String(id))}/kill`, { project }),
     launch: (wrapperId, root, targets, inputs) =>
       send('POST', '/api/process/launch', {
         wrapperId,

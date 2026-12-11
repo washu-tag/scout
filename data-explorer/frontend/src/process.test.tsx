@@ -247,3 +247,59 @@ describe('run logs', () => {
     expect(within(panel).getByText('Open it in XNAT')).toBeInTheDocument();
   });
 });
+
+describe('cancelling', () => {
+  it('stops one run from its session, after asking', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    await processList(api, [s]);
+    await api.launch(4, 'session', [{ session: s.id }]);
+    const kill = vi.spyOn(api, 'kill');
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await openList(api);
+    const row = await screen.findByText(s.label, {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(row));
+    const cancel = await screen.findByRole(
+      'button',
+      { name: 'Cancel the run on session' },
+      { timeout: 3000 },
+    );
+    await act(async () => fireEvent.click(cancel));
+    expect(ask).toHaveBeenCalledWith(expect.stringMatching(/^Cancel the run on /));
+    await waitFor(() => expect(kill).toHaveBeenCalledWith(s.project, 1));
+    const panel = screen.getByRole('region', { name: 'Processing' });
+    expect(await within(panel).findByText('Cancelled', {}, { timeout: 3000 })).toBeInTheDocument();
+    ask.mockRestore();
+  });
+
+  it('stops every running run in a worklist and says what XNAT refused', async () => {
+    const api = sampleApi();
+    const sessions = await someSessions(api, 3);
+    await processList(api, sessions);
+    await api.launch(
+      4,
+      'session',
+      sessions.map((s) => ({ session: s.id })),
+    );
+    api.kill = vi
+      .fn<Api['kill']>()
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: true })
+      .mockRejectedValueOnce(new ApiError(403, 'XNAT did not let you cancel this run.'));
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await openList(api);
+    const cancel = await screen.findByRole(
+      'button',
+      { name: 'Cancel 3 running' },
+      { timeout: 3000 },
+    );
+    await act(async () => fireEvent.click(cancel));
+    expect(
+      await screen.findByText(
+        'Cancelled 2 runs. XNAT did not let you cancel 1: XNAT did not let you cancel this run.',
+      ),
+    ).toBeInTheDocument();
+    expect(api.kill).toHaveBeenCalledTimes(3);
+    ask.mockRestore();
+  });
+});

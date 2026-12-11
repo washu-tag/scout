@@ -44,6 +44,7 @@ PUBLIC_PREFIXES = ("/auth/", "/healthz", "/readyz", "/api/")
 # cannot send, from a signed-in session, with a body of at most MAX_BODY_BYTES.
 MAX_BODY_BYTES = 1024 * 1024
 LAUNCH_PATH = "/api/process/launch"
+RUNS_PATH = "/api/process/runs"
 LISTS_PATH = "/api/worklists"
 PREPARE_PATH = "/api/archive/prepare"
 DOWNLOADS_PATH = "/api/downloads"
@@ -122,6 +123,8 @@ def writable(request: Request, app_origin: str) -> bool:
     elif path.startswith(DOWNLOADS_PATH + "/"):
         allowed = method == "PATCH"
     elif path.startswith(VIEWER_PATH + "/"):
+        allowed = method == "POST"
+    elif path.startswith(RUNS_PATH + "/") and path.endswith("/kill"):
         allowed = method == "POST"
     elif path.startswith(SCANS_PATH + "/") and path.endswith("/quality"):
         allowed = method == "PUT"
@@ -862,7 +865,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         }
 
-    @app.get("/api/process/runs")
+    @app.get(RUNS_PATH)
     async def process_runs(user: CurrentUser, project: str):
         return {
             "runs": await process.runs(
@@ -870,7 +873,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         }
 
-    @app.get("/api/process/runs/{container}/log/{file}")
+    @app.get(RUNS_PATH + "/{container}/log/{file}")
     async def process_log(
         container: str,
         file: str,
@@ -878,6 +881,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         since: str | None = Query(None, max_length=40),
     ):
         return await process.log(app.state.settings, user.token, container, file, since)
+
+    @app.post(RUNS_PATH + "/{container}/kill")
+    async def process_kill(
+        container: str, user: CurrentUser, project: str = Body(embed=True)
+    ):
+        await process.kill(app.state.settings, user.token, project, container)
+        return {"ok": True}
 
     @app.post(LAUNCH_PATH)
     async def process_launch(

@@ -1,6 +1,7 @@
 import asyncio
 import json
 
+import httpx
 import pytest
 from data_explorer_app import process, projects, search, xnat
 from data_explorer_app.app import create_app
@@ -405,3 +406,60 @@ def test_a_large_log_or_a_refusal_says_so_plainly(monkeypatch):
         asyncio.run(process.log(Settings(), "t", 12, "stderr", None))
     assert exc.value.status_code == 403
     assert "launched it" in exc.value.detail
+
+
+def test_a_run_is_cancelled_in_its_project_as_the_user(monkeypatch):
+    posted = []
+
+    async def fake_post(settings, token, path):
+        posted.append(path)
+
+    monkeypatch.setattr(xnat, "post", fake_post)
+    on = Settings(allow_launch=True)
+    asyncio.run(process.kill(on, "t", "P1", 12))
+    assert posted == ["/xapi/projects/P1/containers/12/kill"]
+    for project, run in (("..", 12), ("P1", "12/../13"), ("P1", "x")):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(process.kill(on, "t", project, run))
+        assert exc.value.status_code == 400
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(process.kill(Settings(), "t", "P1", 12))
+    assert exc.value.status_code == 403
+    assert posted == ["/xapi/projects/P1/containers/12/kill"]
+
+
+def test_a_refused_cancel_says_who_may(monkeypatch):
+    def respond(request):
+        return httpx.Response(
+            401, text="User cannot terminate this container or service"
+        )
+
+    monkeypatch.setattr(
+        xnat,
+        "_client",
+        lambda settings, token, timeout: httpx.AsyncClient(
+            base_url="https://xnat.test", transport=httpx.MockTransport(respond)
+        ),
+    )
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(process.kill(Settings(allow_launch=True), "t", "P1", 12))
+    assert exc.value.status_code == 403
+    assert "launched it" in exc.value.detail
+
+
+def test_a_cancel_needs_a_same_origin_json_post(monkeypatch):
+    posted = []
+
+    async def fake_post(settings, token, path):
+        posted.append(path)
+
+    monkeypatch.setattr(xnat, "post", fake_post)
+    client = as_jsmith(monkeypatch)
+    url = "/api/process/runs/12/kill"
+    assert client.post(url, json={"project": "P1"}).json() == {"ok": True}
+    assert (
+        client.post(url, json={"project": "P1"}, headers={"origin": "x"}).status_code
+        == 405
+    )
+    assert client.get(url).status_code == 404
+    assert posted == ["/xapi/projects/P1/containers/12/kill"]

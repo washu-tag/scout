@@ -13,7 +13,18 @@ import { fmt, iso } from './format';
 import { isNonImage } from './scans';
 import { projectRoles, xnatProject } from './inactive';
 import { dropLegacyWorklists, legacyWorklists, type StoredWorklist } from './lists';
-import { LaunchDialog, RUN, RunList, latest, summary, tallyOf, when } from './process';
+import {
+  LaunchDialog,
+  RUN,
+  RunList,
+  cancelRuns,
+  isLive,
+  latest,
+  summary,
+  tallyOf,
+  unfinished,
+  when,
+} from './process';
 import type {
   Activity as ActivityEntry,
   Api,
@@ -1276,6 +1287,7 @@ function Overview({
   const go = (id: string) => ctx.nav({ view: 'worklist', worklist: w.id, session: id });
   const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
   const [launching, setLaunching] = useState<Session[] | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [modal, setModal] = useState<'share' | 'task' | null>(null);
   const [show, setShow] = useState<Show>('all');
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
@@ -1289,19 +1301,41 @@ function Overview({
       : [];
   const failed =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => RUN(summary(runMap.get(i.id))?.status)[0] === 'Failed')
+      ? w.items.filter((i) => unfinished(summary(runMap.get(i.id))?.status))
       : [];
+  const ended = new Set(failed.map((i) => RUN(summary(runMap?.get(i.id))?.status)[0]));
   const toLaunch = notRun.length ? notRun : failed;
-  // A scan command reruns only the scans whose last run failed.
+  // A scan command reruns only the scans whose last run did not finish.
   const failedScans = (ids: string[]) =>
     Object.fromEntries(
       ids.map((id) => [
         id,
         latest(runMap?.get(id))
-          .filter((r) => RUN(r.status)[0] === 'Failed' && r.scan)
+          .filter((r) => unfinished(r.status) && r.scan)
           .map((r) => r.scan!),
       ]),
     );
+  const running =
+    w.kind === 'process' && runMap
+      ? w.items.flatMap((i) => {
+          const s = known.map.get(i.id);
+          return s
+            ? latest(runMap.get(i.id))
+                .filter(isLive)
+                .map((run) => ({ project: xnatProject(s), run }))
+            : [];
+        })
+      : [];
+  const cancelAll = async () => {
+    if (!confirm(`Cancel ${fmt.plural(running.length, 'run')}? XNAT stops each one.`)) return;
+    setCancelling(true);
+    const got = await cancelRuns(ctx, running);
+    setCancelling(false);
+    ctx.toast(
+      `Cancelled ${fmt.plural(got.done, 'run')}.${got.refused ? ` XNAT did not let you cancel ${got.refused}: ${got.reason}` : ''}`,
+    );
+    runs.reload();
+  };
   const counts = (list: string[]) => {
     const m: Record<string, number> = {};
     for (const x of list) m[x] = (m[x] || 0) + 1;
@@ -1561,6 +1595,11 @@ function Overview({
             <button className="btn" onClick={runs.reload}>
               Refresh
             </button>
+            {ctx.me.canLaunch && running.length > 0 && (
+              <button className="btn" disabled={cancelling} onClick={cancelAll}>
+                {cancelling ? 'Cancelling…' : `Cancel ${fmt.num(running.length)} running`}
+              </button>
+            )}
             {ctx.me.canLaunch ? (
               (toLaunch.length > 0 || !runs.runs) && (
                 <button
@@ -1570,7 +1609,7 @@ function Overview({
                 >
                   {notRun.length || !runs.runs
                     ? `Launch on ${fmt.plural(Math.min(notRun.length, 200), 'session')}`
-                    : `Rerun ${fmt.num(Math.min(failed.length, 200))} failed`}
+                    : `Rerun ${fmt.num(Math.min(failed.length, 200))} ${ended.size > 1 ? 'failed or cancelled' : ended.has('Cancelled') ? 'cancelled' : 'failed'}`}
                 </button>
               )
             ) : (
@@ -1856,7 +1895,7 @@ function Overview({
           what={
             notRun.length
               ? `On ${fmt.plural(launching.length, 'session')} not run yet.`
-              : `On ${fmt.plural(launching.length, 'session')} whose last run failed.`
+              : `On ${fmt.plural(launching.length, 'session')} whose last run did not finish.`
           }
           canEdit={owner}
           onSave={(patch) => wl.update(patch)}
@@ -2468,7 +2507,7 @@ function ProcessPanel({
   const all = runs.runs?.get(session.id) || [];
   const onScans = w.command?.level === 'scan';
   const failedScans = latest(all)
-    .filter((r) => RUN(r.status)[0] === 'Failed' && r.scan)
+    .filter((r) => unfinished(r.status) && r.scan)
     .map((r) => r.scan!);
   const failedRun = latest(all).find((r) => RUN(r.status)[0] === 'Failed')?.id;
   const runStatus = run?.status;
@@ -2501,11 +2540,11 @@ function ProcessPanel({
               Check now
             </button>
           )}
-          {w.command && ctx.me.canLaunch && (!run || RUN(run.status)[0] === 'Failed') && (
+          {w.command && ctx.me.canLaunch && (!run || unfinished(run.status)) && (
             <button className="btn sm primary" onClick={() => setLaunching(true)}>
               {run
                 ? onScans && failedScans.length
-                  ? 'Rerun failed scans'
+                  ? 'Rerun unfinished scans'
                   : 'Run again'
                 : 'Run on this session'}
             </button>
@@ -2521,7 +2560,7 @@ function ProcessPanel({
               ? 'Running in XNAT. This updates by itself.'
               : RUN(run.status)[0] === 'Complete'
                 ? 'Finished. Its output is listed under Files below.'
-                : `The run ended with status “${run.status}”. Its log is below.`}
+                : `The run ended with status “${run.status}”.${run.id === failedRun ? ' Its log is below.' : ''}`}
       </p>
       {all.length > 0 && (
         <RunList
@@ -2530,6 +2569,8 @@ function ProcessPanel({
           session={session}
           runs={all}
           open={failedRun}
+          canCancel={ctx.me.canLaunch}
+          onChanged={runs.reload}
         />
       )}
       {launching && w.command && (

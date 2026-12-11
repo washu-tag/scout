@@ -91,6 +91,27 @@ def _container(container_id) -> str:
     return _check(str(container_id), _CONTAINER, "run")
 
 
+async def kill(settings: Settings, token: str, project: str, container_id) -> None:
+    """Stops a run. Container Service lets its launcher, the project's owners and site data
+    admins do it, and answers anyone else 401."""
+    if not settings.allow_launch:
+        raise HTTPException(403, "Processing is turned off for Data Explorer here.")
+    path = (
+        f"/xapi/projects/{_check(project, _ID, 'project')}"
+        f"/containers/{_container(container_id)}/kill"
+    )
+    try:
+        await xnat.post(settings, token, path)
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            raise HTTPException(
+                403,
+                "XNAT did not let you cancel this run. The person who launched it, the"
+                " project's owners and site data admins can.",
+            ) from None
+        raise
+
+
 async def log(
     settings: Settings, token: str, container_id, file: str, since: str | None
 ) -> dict:

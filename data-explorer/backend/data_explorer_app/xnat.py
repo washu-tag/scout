@@ -263,6 +263,12 @@ async def put_fields(
         raise _refused(response.status_code, response.content)
 
 
+async def post(settings: Settings, token: str, path: str) -> None:
+    """POSTs with no body as the user, for an action XNAT answers with nothing to read. Callers
+    build the path from checked values."""
+    await _send(settings, token, "POST", path)
+
+
 async def change_member(
     settings: Settings, token: str, method: str, project: str, group: str, login: str
 ) -> None:

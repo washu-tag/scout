@@ -588,6 +588,8 @@ export interface Api extends ListStore {
   ): Promise<CommandInput[]>;
   runs(project: string): Promise<Run[]>;
   runLog(id: Run['id'], file: LogFile, since?: string | null): Promise<RunLog>;
+  /** Stops a run; XNAT lets its launcher, the project's owners and site data admins. */
+  kill(project: string, id: Run['id']): Promise<unknown>;
   launch(
     wrapperId: number,
     root: string,

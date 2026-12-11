@@ -769,12 +769,14 @@ interface SampleRun {
   wrapperId: number;
   at: number;
   inputs: InputValues;
+  killed?: number;
 }
 export function sampleApi(): Api {
   const db = buildSample();
   const runs: SampleRun[] = [];
   // A simulated run: queued a few seconds, running up to 20, then complete (about one in nine fails).
   const runStatus = (r: SampleRun) => {
+    if (r.killed) return 'Killed';
     const key = r.session + (r.scan || '');
     const t = (Date.now() - r.at) / 1000;
     return t < 4
@@ -808,8 +810,8 @@ export function sampleApi(): Api {
               ? [`wrote /output/${r.inputs['output-file'] || 'out.txt'}`]
               : []),
           ];
-    const seconds = Math.floor((Date.now() - r.at) / 1000) - 4;
-    return status === 'Running'
+    const seconds = Math.floor(((r.killed ?? Date.now()) - r.at) / 1000) - 4;
+    return status === 'Running' || status === 'Killed'
       ? lines.slice(0, Math.max(0, seconds))
       : status === 'Created'
         ? []
@@ -1229,7 +1231,7 @@ export function sampleApi(): Api {
             session: r.session,
             scan: r.scan ?? null,
             wrapperId: r.wrapperId,
-            at: r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
+            at: r.killed ?? r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
             status: runStatus(r),
           })),
         150,
@@ -1238,7 +1240,7 @@ export function sampleApi(): Api {
       const r = runs.find((x) => String(x.id) === String(id));
       if (!r) return Promise.reject(new ApiError(404, 'Not found in XNAT.'));
       const lines = runLines(r, file);
-      const done = ['Complete', 'Failed'].includes(runStatus(r));
+      const done = ['Complete', 'Failed', 'Killed'].includes(runStatus(r));
       const from = since && !done ? Number(since) : 0;
       return wait(
         {
@@ -1253,6 +1255,12 @@ export function sampleApi(): Api {
         },
         120,
       );
+    },
+    kill: (_project, id) => {
+      const r = runs.find((x) => String(x.id) === String(id));
+      if (!r) return Promise.reject(new ApiError(404, 'Not found in XNAT.'));
+      if (['Created', 'Running'].includes(runStatus(r))) r.killed = Date.now();
+      return wait({ ok: true }, 200);
     },
     launch: (wrapperId, root, targets, inputs) => {
       for (const t of targets)

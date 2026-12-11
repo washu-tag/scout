@@ -28,13 +28,18 @@ export const RUN = (status: string | null | undefined): [string, Tone, RunPhase]
     ? ['Not run', 'slate', 'none']
     : /^complete/i.test(status)
       ? ['Complete', 'emerald', 'final']
-      : /^(?:failed|killed|died|error)/i.test(status)
-        ? ['Failed', 'rose', 'final']
-        : /^(?:running|finalizing)/i.test(status)
-          ? ['Running', 'indigo', 'live']
-          : /^(?:created|pending|waiting|queued|staging)/i.test(status)
-            ? ['Queued', 'indigo', 'live']
-            : [status, 'slate', 'final'];
+      : /^killed/i.test(status)
+        ? ['Cancelled', 'amber', 'final']
+        : /^(?:failed|died|error)/i.test(status)
+          ? ['Failed', 'rose', 'final']
+          : /^(?:running|finalizing)/i.test(status)
+            ? ['Running', 'indigo', 'live']
+            : /^(?:created|pending|waiting|queued|staging)/i.test(status)
+              ? ['Queued', 'indigo', 'live']
+              : [status, 'slate', 'final'];
+/** A run that ended without finishing, so it may be run again: failed or cancelled. */
+export const unfinished = (status: string | null | undefined) =>
+  ['Failed', 'Cancelled'].includes(RUN(status)[0]);
 export const when = (at: number | string | null | undefined) =>
   at == null
     ? ''
@@ -52,15 +57,11 @@ export const latest = (runs: Run[] | undefined): Run[] => {
     return true;
   });
 };
-/** The run that stands for a session's state: one still going, else one that failed, else the
- newest. */
+/** The run that stands for a session's state: one still going, else one that did not finish,
+ else the newest. */
 export const summary = (runs: Run[] | undefined): Run | undefined => {
   const l = latest(runs);
-  return (
-    l.find((r) => RUN(r.status)[2] === 'live') ||
-    l.find((r) => RUN(r.status)[0] === 'Failed') ||
-    l[0]
-  );
+  return l.find((r) => RUN(r.status)[2] === 'live') || l.find((r) => unfinished(r.status)) || l[0];
 };
 /** Each status's count among the latest runs, as words: "Complete 2 · Running 1". */
 export const tallyOf = (runs: Run[]) => {
@@ -409,7 +410,7 @@ export function LaunchDialog({
           </label>
           {only ? (
             <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
-              Only the scans whose last run failed.
+              Only the scans whose last run did not finish.
             </p>
           ) : (
             <div className="inp">
@@ -596,6 +597,25 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
   );
 }
 
+export const isLive = (r: Run) => RUN(r.status)[2] === 'live';
+
+/** Cancels runs one after another: how many XNAT stopped, how many it refused, and why. */
+export async function cancelRuns(ctx: Ctx, list: { project: string; run: Run }[]) {
+  let done = 0;
+  let refused = 0;
+  let reason = '';
+  for (const { project, run } of list) {
+    try {
+      await ctx.api.kill(project, run.id);
+      done++;
+    } catch (e) {
+      refused++;
+      reason ||= errorText(e);
+    }
+  }
+  return { done, refused, reason };
+}
+
 /** Every run on a session, each with what it ran on: by scan, then newest first. Opening one
  shows its log. */
 export function RunList({
@@ -603,14 +623,20 @@ export function RunList({
   session,
   runs,
   open: first,
+  canCancel,
+  onChanged,
 }: {
   ctx: Ctx;
   session: Session;
   runs: Run[];
   /** The run shown open at first. */
   open?: Run['id'];
+  canCancel: boolean;
+  /** After a run was cancelled. */
+  onChanged: () => void;
 }) {
   const [open, setOpen] = useState<Run['id'] | null>(first ?? null);
+  const [busy, setBusy] = useState(false);
   const onScans = runs.some((r) => r.scan);
   const scans = useLoad(
     () => (onScans ? ctx.api.scans(session.id) : Promise.resolve(null)),
@@ -622,36 +648,54 @@ export function RunList({
   const sorted = [...runs].sort((a, b) =>
     order(a).localeCompare(order(b), undefined, { numeric: true }),
   );
+  const cancel = async (r: Run) => {
+    if (!confirm(`Cancel the run on ${r.scan ? `scan ${r.scan}` : session.label}? XNAT stops it.`))
+      return;
+    setBusy(true);
+    const got = await cancelRuns(ctx, [{ project: xnatProject(session), run: r }]);
+    setBusy(false);
+    ctx.toast(got.done ? 'Cancelled.' : got.reason);
+    onChanged();
+  };
   return (
     <div className="run-list" aria-label="Runs">
       {sorted.map((r) => {
         const [label, tone] = RUN(r.status);
         const on = open === r.id;
+        const what = r.scan ? `Scan ${r.scan}` : 'Session';
         return (
           <div key={r.id} className={`run-item${newest.has(r.id) ? '' : ' old'}`}>
-            <button
-              className="run-row"
-              aria-expanded={on}
-              onClick={() => setOpen(on ? null : r.id)}
-            >
-              <Icon name={on ? 'down' : 'right'} size={14} />
-              <span className="run-what">
-                {r.scan ? (
-                  <>
-                    {`Scan ${r.scan}`}
-                    {named.get(r.scan) && <span className="muted"> {named.get(r.scan)}</span>}
-                  </>
-                ) : (
-                  'Session'
-                )}
-              </span>
-              <Pill tone={tone} dot>
-                {label}
-              </Pill>
-              <span className="muted num" style={{ marginLeft: 'auto' }}>
-                {fmt.rel(when(r.at))}
-              </span>
-            </button>
+            <div className="run-head">
+              <button
+                className="run-row"
+                aria-expanded={on}
+                onClick={() => setOpen(on ? null : r.id)}
+              >
+                <Icon name={on ? 'down' : 'right'} size={14} />
+                <span className="run-what">
+                  {what}
+                  {r.scan && named.get(r.scan) && (
+                    <span className="muted"> {named.get(r.scan)}</span>
+                  )}
+                </span>
+                <Pill tone={tone} dot>
+                  {label}
+                </Pill>
+                <span className="muted num" style={{ marginLeft: 'auto' }}>
+                  {fmt.rel(when(r.at))}
+                </span>
+              </button>
+              {canCancel && isLive(r) && (
+                <button
+                  className="btn sm"
+                  disabled={busy}
+                  aria-label={`Cancel the run on ${what.toLowerCase()}`}
+                  onClick={() => cancel(r)}
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
             {on && (
               <div className="run-more">
                 <LogView ctx={ctx} run={r} />
