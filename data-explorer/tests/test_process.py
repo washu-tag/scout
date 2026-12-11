@@ -312,7 +312,7 @@ def test_runs_name_the_scan_a_scan_command_ran_on(monkeypatch):
             container(4, "/archive/experiments/E1/resources/NIFTI"),
         ],
     )
-    found = asyncio.run(process.runs(Settings(), "t", "P1", "jsmith"))
+    found = asyncio.run(process.runs(Settings(), "t", "P1"))
     assert [(r["id"], r["session"], r["scan"]) for r in found] == [
         (1, "E1", "3"),
         (2, "E1", None),
@@ -560,3 +560,30 @@ def test_another_users_run_shows_only_what_xnat_leaves_in(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(process.detail(Settings(), "t", "12/../env"))
     assert exc.value.status_code == 400
+
+
+def test_a_launch_names_the_sessions_xnat_took(monkeypatch):
+    async def fake_post(settings, token, path, body):
+        paths = json.loads(body["scan"])
+        return {
+            "successes": [{"params": {"scan": p, "command": "ls"}} for p in paths[:2]],
+            "failures": [{"message": "no", "params": {"scan": p}} for p in paths[2:]],
+        }
+
+    monkeypatch.setattr(xnat, "post_json", fake_post)
+    result = asyncio.run(
+        process.launch(
+            Settings(allow_launch=True),
+            "t",
+            5,
+            "scan",
+            [("E1", "3"), ("E1", "4"), ("E2", "3")],
+            {"E1": "P1", "E2": "P1"},
+        )
+    )
+    assert result == {
+        "launched": 2,
+        "failed": 1,
+        "messages": ["no"],
+        "sessions": ["E1"],
+    }

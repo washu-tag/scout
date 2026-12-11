@@ -1233,6 +1233,7 @@ export function sampleApi(): Api {
             wrapperId: r.wrapperId,
             at: r.killed ?? r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
             status: runStatus(r),
+            user: db.me.username,
           })),
         150,
       ),
@@ -1326,7 +1327,15 @@ export function sampleApi(): Api {
     launch: (wrapperId, root, targets, inputs) => {
       for (const t of targets)
         runs.push({ id: runs.length + 1, ...t, wrapperId, at: Date.now(), inputs: inputs || {} });
-      return wait({ launched: targets.length, failed: 0, messages: [] }, 500);
+      return wait(
+        {
+          launched: targets.length,
+          failed: 0,
+          messages: [],
+          sessions: [...new Set(targets.map((t) => t.session))],
+        },
+        500,
+      );
     },
     annotated: (eid) => {
       const x = db.extras[eid] || (db.extras[eid] = { assessors: [], resources: [] });

@@ -128,7 +128,7 @@ def test_an_encoded_dot_segment_never_reaches_xnat(xnat_calls):
 
 def test_processing_takes_a_project_id_not_a_dot_segment():
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(process.runs(Settings(), "t", "..", "alice"))
+        asyncio.run(process.runs(Settings(), "t", ".."))
     assert exc.value.status_code == 400
 
 

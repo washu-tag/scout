@@ -309,7 +309,7 @@ export function LaunchDialog({
       patch.inputs = overrides;
     if (onScans && !only && filter.trim() !== (command.scans || '')) patch.scans = filter.trim();
     setBusy(true);
-    const total: Launched = { launched: 0, failed: 0, messages: [] };
+    const total: Launched = { launched: 0, failed: 0, messages: [], sessions: [] };
     let list: Target[] = [];
     try {
       if (canEdit && onSave && Object.keys(patch).length && !(await onSave(patch))) {
@@ -335,6 +335,7 @@ export function LaunchDialog({
         total.launched += r.launched;
         total.failed += r.failed;
         total.messages.push(...r.messages);
+        total.sessions!.push(...(r.sessions || []));
       }
       onLaunched(total);
     } catch (e) {
@@ -343,6 +344,7 @@ export function LaunchDialog({
           launched: total.launched,
           failed: list.length - total.launched,
           messages: [errorText(e), ...total.messages],
+          sessions: total.sessions,
         });
       else {
         ctx.toast(errorText(e));
@@ -634,6 +636,7 @@ export function RunList({
   session,
   runs,
   open: first,
+  name = (u) => u,
   canCancel,
   onChanged,
 }: {
@@ -642,6 +645,8 @@ export function RunList({
   runs: Run[];
   /** The run shown open at first. */
   open?: Run['id'];
+  /** How to name a launcher. */
+  name?: (username: string) => string;
   canCancel: boolean;
   /** After a run was cancelled. */
   onChanged: () => void;
@@ -692,6 +697,9 @@ export function RunList({
                 <Pill tone={tone} dot>
                   {label}
                 </Pill>
+                {r.user && r.user !== ctx.me.username && (
+                  <span className="muted">by {name(r.user)}</span>
+                )}
                 <span className="muted num" style={{ marginLeft: 'auto' }}>
                   {clock(r.at, false)}
                 </span>

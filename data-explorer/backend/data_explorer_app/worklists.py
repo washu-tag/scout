@@ -101,6 +101,8 @@ ALTER TABLE downloads ADD COLUMN IF NOT EXISTS bytes_done bigint;
 ALTER TABLE downloads ADD COLUMN IF NOT EXISTS failed integer;
 ALTER TABLE downloads ADD COLUMN IF NOT EXISTS updated_at timestamptz;
 ALTER TABLE people ADD COLUMN IF NOT EXISTS xnat_at timestamptz;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS launched_by text;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS launched_at timestamptz;
 CREATE TABLE IF NOT EXISTS access_requests (
     project text NOT NULL,
     username text NOT NULL,
@@ -561,6 +563,8 @@ class Store:
                     "doneBy": i["done_by"],
                     "doneAt": _iso(i["done_at"]),
                     "result": i["result"],
+                    "launchedBy": i["launched_by"],
+                    "launchedAt": _iso(i["launched_at"]),
                 }
                 for i in shown
             ],
@@ -585,8 +589,20 @@ class Store:
                 count = body.get("count") or 0
                 if not isinstance(count, int) or isinstance(count, bool) or count < 0:
                     raise HTTPException(400, "A launch count is a whole number.")
+                sessions = body.get("sessions") or []
+                if (
+                    not isinstance(sessions, list)
+                    or len(sessions) > MAX_ITEMS
+                    or not all(isinstance(s, str) for s in sessions)
+                ):
+                    raise _bad("Name the sessions launched from this worklist.")
                 await conn.execute(
                     "UPDATE worklists SET launched_at = now() WHERE id = %s", (wid,)
+                )
+                await conn.execute(
+                    "UPDATE items SET launched_by = %s, launched_at = now()"
+                    " WHERE worklist_id = %s AND session_id = ANY(%s)",
+                    (username, wid, sessions),
                 )
                 await self._event(
                     conn,
@@ -631,6 +647,11 @@ class Store:
                         " result = NULL WHERE worklist_id = %s",
                         (wid,),
                     )
+                await conn.execute(
+                    "UPDATE items SET launched_by = NULL, launched_at = NULL"
+                    " WHERE worklist_id = %s",
+                    (wid,),
+                )
                 await self._event(
                     conn,
                     wid,

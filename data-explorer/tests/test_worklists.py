@@ -741,3 +741,29 @@ def test_a_scan_command_keeps_the_scans_it_runs_on(as_user):
         },
     )
     assert refused.status_code == 400
+
+
+def test_members_see_who_launched_each_session(as_user):
+    alice = as_user("alice")
+    alice.app.state.settings.allow_launch = True
+    wid = make(alice, kind="process", command=DEBUG)
+    alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
+    launched = alice.patch(
+        f"/api/worklists/{wid}",
+        json={"launched": True, "count": 2, "sessions": ["E1", "E2", "E9"]},
+    )
+    assert launched.status_code == 200
+    items = {
+        i["id"]: i for i in as_user("bob").get(f"/api/worklists/{wid}").json()["items"]
+    }
+    assert items["E1"]["launchedBy"] == "alice" and items["E1"]["launchedAt"]
+    assert items["E4"]["launchedBy"] is None
+    alice = as_user("alice")
+    bad = alice.patch(
+        f"/api/worklists/{wid}", json={"launched": True, "count": 1, "sessions": "E1"}
+    )
+    assert bad.status_code == 400
+    other = {**DEBUG, "wrapperId": 5, "label": "debug-scan"}
+    alice.patch(f"/api/worklists/{wid}", json={"kind": "process", "command": other})
+    items = alice.get(f"/api/worklists/{wid}").json()["items"]
+    assert {i["launchedBy"] for i in items} == {None}

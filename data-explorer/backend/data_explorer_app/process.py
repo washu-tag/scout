@@ -1,7 +1,7 @@
 """XNAT Container Service for processing worklists: the commands a user may run on a kind of
-session, the inputs a command takes, the runs that user launched, and launching one command on
-many sessions. Every call goes out with the user's own token, so XNAT decides who may see or
-launch what."""
+session or scan, the inputs a command takes, the runs XNAT shows the user, their logs and
+details, and launching or cancelling runs. Every call goes out with the user's own token, so
+XNAT decides who may see or launch what."""
 
 import json
 import re
@@ -337,16 +337,15 @@ async def inputs(
     return out
 
 
-async def runs(
-    settings: Settings, token: str, project: str, username: str
-) -> list[dict]:
-    """The project's containers that this user launched, each with the session, and the scan
-    for a scan's run, it ran on."""
+async def runs(settings: Settings, token: str, project: str) -> list[dict]:
+    """The project's containers XNAT shows this user, each with who launched it and the
+    session, and the scan for a scan's run, it ran on. XNAT shows a user the runs they launched,
+    and every run in a project they own."""
     project = _check(project, _ID, "project")
     found = await _json(settings, token, f"/xapi/projects/{project}/containers", {})
     out = []
     for c in found if isinstance(found, list) else []:
-        if not isinstance(c, dict) or c.get("user-id") != username:
+        if not isinstance(c, dict):
             continue
         on = next(
             (
@@ -367,6 +366,7 @@ async def runs(
                     "wrapperId": c.get("wrapper-id"),
                     "status": c.get("status") or "",
                     "at": c.get("status-time"),
+                    "user": _text(c.get("user-id"), 200),
                 }
             )
     return out
@@ -402,7 +402,7 @@ async def launch(
                 404, f"{_check(sid, _ID, 'session')} is not in your XNAT projects."
             )
         by_project[project_of[sid]].append(_target(sid, scan))
-    launched, failed = 0, []
+    launched, failed, sessions = 0, [], {}
     for project, paths in by_project.items():
         body = {**chosen, root: json.dumps(paths)}
         path = f"/xapi/projects/{_check(project, _ID, 'project')}/wrappers/{wrapper_id}"
@@ -410,11 +410,21 @@ async def launch(
             settings, token, f"{path}/root/{root}/bulklaunch", body
         )
         report = report if isinstance(report, dict) else {}
-        launched += len(report.get("successes") or [])
+        successes = [s for s in report.get("successes") or [] if isinstance(s, dict)]
+        launched += len(successes)
+        for s in successes:
+            params = s.get("params") if isinstance(s.get("params"), dict) else {}
+            if m := _TARGET.search(str(params.get(root) or "")):
+                sessions[m.group(1)] = True
         failed += [
             str(f.get("message") or "")[:200]
             for f in report.get("failures") or []
             if isinstance(f, dict)
         ]
     messages = list(dict.fromkeys(failed))[:5]
-    return {"launched": launched, "failed": len(failed), "messages": messages}
+    return {
+        "launched": launched,
+        "failed": len(failed),
+        "messages": messages,
+        "sessions": list(sessions),
+    }

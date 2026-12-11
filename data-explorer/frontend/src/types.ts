@@ -299,6 +299,8 @@ export interface Run {
   wrapperId: number;
   at: number | string;
   status: string;
+  /** Who launched it. */
+  user?: string;
 }
 
 /** Part of a run's log: all of it when ``whole``, else what came after the last poll. */
@@ -331,6 +333,8 @@ export interface Launched {
   launched: number;
   failed: number;
   messages: string[];
+  /** The sessions XNAT took a run for. */
+  sessions?: string[];
 }
 
 export interface Filter {
@@ -421,6 +425,9 @@ export interface WorklistItem {
   doneBy: string | null;
   doneAt: string | null;
   result: ItemResult;
+  /** On a processing worklist: who last launched the command on it from here, and when. */
+  launchedBy?: string | null;
+  launchedAt?: string | null;
 }
 
 export interface Member {
@@ -467,6 +474,7 @@ export interface NewWorklist {
 export interface WorklistPatch {
   launched?: boolean;
   count?: number;
+  sessions?: string[];
   name?: string;
   kind?: WorklistKind;
   command?: WorklistCommand | null;

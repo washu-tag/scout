@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx, Worklists } from './ctx';
-import { Gone, ScanView, SessionDetail } from './explorer';
+import { Gone, OutLink, ScanView, SessionDetail, xnatHref } from './explorer';
 import { EMPTY_FILTER } from './filters';
 import { describeFilter } from './find';
 import { fmt, iso } from './format';
@@ -25,6 +25,7 @@ import {
   unfinished,
   when,
 } from './process';
+import type { RunPhase } from './process';
 import type {
   Activity as ActivityEntry,
   Api,
@@ -126,9 +127,23 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** The full filter a saved worklist was made from: older ones may have kept only some fields. */
 const fullFilter = (f: Partial<Filter> | null | undefined): Filter => ({ ...EMPTY_FILTER, ...f });
 
-function status(w: LoadedWorklist, it: Item, run?: Run | null): [string, Tone] {
+// How long a launch from here waits for its run to show in XNAT, which starts runs from a queue.
+// A run that fails before it starts leaves none behind.
+const STARTING_MS = 5 * 60 * 1000;
+const RERUN = ['Failed', 'Cancelled', 'Did not start'];
+/** A processing item's state: from its runs XNAT shows the reader, else from its last launch from
+ this worklist, since XNAT shows a member only their own runs. */
+function runState(me: string, it: Item, runs: Run[] | undefined): [string, Tone, RunPhase] {
+  const run = summary(runs);
+  if (run || !it.launchedBy) return RUN(run?.status);
+  if (it.launchedBy !== me) return ['Launched', 'slate', 'final'];
+  return Date.now() - Date.parse(it.launchedAt || '') < STARTING_MS
+    ? ['Starting', 'indigo', 'live']
+    : ['Did not start', 'rose', 'final'];
+}
+function status(w: LoadedWorklist, it: Item, runs: Run[] | undefined, me: string): [string, Tone] {
   if (w.kind === 'process') {
-    const [l, t] = RUN(run && run.status);
+    const [l, t] = runState(me, it, runs);
     return [l, t];
   }
   if (it.state === 'skipped') return ['Skipped', 'amber'];
@@ -138,10 +153,10 @@ function status(w: LoadedWorklist, it: Item, run?: Run | null): [string, Tone] {
   if (w.kind === 'annotate') return ['Annotated', 'emerald'];
   return ['Done', 'emerald'];
 }
-function progress(w: LoadedWorklist, runs: RunMap | null) {
+function progress(w: LoadedWorklist, runs: RunMap | null, me: string) {
   const done =
     w.kind === 'process'
-      ? w.items.filter((i) => RUN(summary(runs?.get(i.id))?.status)[2] === 'final').length
+      ? w.items.filter((i) => runState(me, i, runs?.get(i.id))[2] === 'final').length
       : w.items.filter((i) => i.state !== 'todo').length;
   return {
     done,
@@ -215,8 +230,8 @@ function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
       setError(null);
     }, setError);
   }, [api, projectKey, wrapperId, tick, launchedAt]);
-  const live =
-    !!runs && [...runs.values()].some((l) => latest(l).some((r) => RUN(r.status)[2] === 'live'));
+  const me = ctx.me.username;
+  const live = !!runs && !!w && w.items.some((i) => runState(me, i, runs.get(i.id))[2] === 'live');
   const mode = api.mode;
   useEffect(() => {
     if (!live) return;
@@ -1283,7 +1298,7 @@ function Overview({
   const me = ctx.me.username;
   const owner = w.role === 'owner';
   const shared = ctx.api.listsWhere() !== 'browser';
-  const p = progress(w, runs.runs);
+  const p = progress(w, runs.runs, ctx.me.username);
   const go = (id: string) => ctx.nav({ view: 'worklist', worklist: w.id, session: id });
   const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
   const [launching, setLaunching] = useState<Session[] | null>(null);
@@ -1295,25 +1310,30 @@ function Overview({
   const runMap = runs.runs;
   const onScans = w.command?.level === 'scan';
   const goneIds = new Set(known.missing);
+  const stateOf = (i: Item) => runState(me, i, runMap?.get(i.id));
   const notRun =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => known.map.has(i.id) && !runMap.get(i.id)?.length)
+      ? w.items.filter((i) => known.map.has(i.id) && stateOf(i)[0] === 'Not run')
       : [];
   const failed =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => unfinished(summary(runMap.get(i.id))?.status))
+      ? w.items.filter((i) => known.map.has(i.id) && RERUN.includes(stateOf(i)[0]))
       : [];
-  const ended = new Set(failed.map((i) => RUN(summary(runMap?.get(i.id))?.status)[0]));
+  const ended = new Set(
+    failed.map((i) => (stateOf(i)[0] === 'Cancelled' ? 'cancelled' : 'failed')),
+  );
   const toLaunch = notRun.length ? notRun : failed;
   // A scan command reruns only the scans whose last run did not finish.
   const failedScans = (ids: string[]) =>
     Object.fromEntries(
-      ids.map((id) => [
-        id,
-        latest(runMap?.get(id))
-          .filter((r) => unfinished(r.status) && r.scan)
-          .map((r) => r.scan!),
-      ]),
+      ids
+        .map((id) => [
+          id,
+          latest(runMap?.get(id))
+            .filter((r) => unfinished(r.status) && r.scan)
+            .map((r) => r.scan!),
+        ])
+        .filter(([, scans]) => scans.length),
     );
   const running =
     w.kind === 'process' && runMap
@@ -1343,8 +1363,8 @@ function Overview({
   };
   const tally =
     w.kind === 'process'
-      ? counts(w.items.map((i) => RUN(summary(runMap?.get(i.id))?.status)[0]))
-      : counts(w.items.map((i) => status(w, i)[0]));
+      ? counts(w.items.map((i) => stateOf(i)[0]))
+      : counts(w.items.map((i) => status(w, i, undefined, me)[0]));
   const todo = w.items.filter((i) => i.state === 'todo');
   const n: Record<Show, number> = {
     all: w.items.length,
@@ -1416,7 +1436,7 @@ function Overview({
     );
   const launched = (r: Launched) => {
     setLaunching(null);
-    wl.update({ launched: true, count: r.launched });
+    wl.update({ launched: true, count: r.launched, sessions: r.sessions });
     ctx.toast(
       `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}`,
     );
@@ -1574,7 +1594,7 @@ function Overview({
             <p className="muted" style={{ margin: '4px 0 0', fontSize: '13.5px' }}>
               {w.command && (w.command.description || '').replace(/([^.!?])$/, '$1.')}
               {
-                " Runs listed are the XNAT containers you launched. Their output appears under each session's Files."
+                " XNAT shows you the runs you launched and, in projects you own, everyone's. Their output appears under each session's Files."
               }
             </p>
             <div className="stats" style={{ marginTop: '10px', alignItems: 'center' }}>
@@ -1609,7 +1629,7 @@ function Overview({
                 >
                   {notRun.length || !runs.runs
                     ? `Launch on ${fmt.plural(Math.min(notRun.length, 200), 'session')}`
-                    : `Rerun ${fmt.num(Math.min(failed.length, 200))} ${ended.size > 1 ? 'failed or cancelled' : ended.has('Cancelled') ? 'cancelled' : 'failed'}`}
+                    : `Rerun ${fmt.num(Math.min(failed.length, 200))} ${ended.size > 1 ? 'failed or cancelled' : ended.has('cancelled') ? 'cancelled' : 'failed'}`}
                 </button>
               )
             ) : (
@@ -1768,7 +1788,7 @@ function Overview({
               <th>Session</th>
               <th>Project</th>
               <th>Exam date</th>
-              {multi && <th>Assigned to</th>}
+              {multi && <th>{w.kind === 'process' ? 'Launched by' : 'Assigned to'}</th>}
               {w.kind === 'qc' && (
                 <>
                   <th>Scans flagged</th>
@@ -1789,11 +1809,16 @@ function Overview({
                 : (runMap?.get(it.id)?.length || 0) > 1
                   ? fmt.plural(runMap!.get(it.id)!.length, 'run')
                   : '';
-              const [l, t] = status(w, it, run);
+              const [l, t] = status(w, it, runMap?.get(it.id), me);
               const flagged = it.qc
                 ? Object.values(it.qc.scans || {}).filter((v) => v !== 'usable').length
                 : null;
-              const by = it.state !== 'todo' ? it.doneBy : it.assignee;
+              const by =
+                w.kind === 'process'
+                  ? run?.user || it.launchedBy
+                  : it.state !== 'todo'
+                    ? it.doneBy
+                    : it.assignee;
               return (
                 <tr key={it.id} className={s ? 'click' : ''} onClick={() => s && go(it.id)}>
                   {owner && (
@@ -2012,7 +2037,7 @@ function Runner({
   const item: Item | undefined = w.items[i];
   const session = ctx.route.session ? known.map.get(ctx.route.session) : undefined;
   const [rev, setRev] = useState(0);
-  const p = progress(w, runs.runs);
+  const p = progress(w, runs.runs, ctx.me.username);
   const nav = ctx.nav;
   const wid = w.id;
   const go = useCallback(
@@ -2081,8 +2106,13 @@ function Runner({
       </div>
     );
   const run = summary(runs.runs?.get(item.id));
-  const [label, tone] = status(w, item, run);
-  const by = item.state !== 'todo' ? item.doneBy : item.assignee;
+  const [label, tone] = status(w, item, runs.runs?.get(item.id), me);
+  const by =
+    w.kind === 'process'
+      ? run?.user || item.launchedBy
+      : item.state !== 'todo'
+        ? item.doneBy
+        : item.assignee;
   const actions =
     w.kind === 'process' ? null : theirs ? (
       <span className="muted" style={{ fontSize: '13px' }}>
@@ -2164,7 +2194,7 @@ function Runner({
           <span className="who sm">
             <Avatar name={nameOf(w, by)} accent={by === me} />
             <span className="muted" style={{ fontSize: '13px' }}>
-              {item.state !== 'todo' ? 'by ' : ''}
+              {item.state !== 'todo' || w.kind === 'process' ? 'by ' : ''}
               {by === me ? 'You' : nameOf(w, by)}
             </span>
           </span>
@@ -2223,6 +2253,7 @@ function Runner({
                 <ProcessPanel
                   ctx={ctx}
                   wl={wl}
+                  item={item}
                   session={session}
                   run={run}
                   runs={runs}
@@ -2494,6 +2525,7 @@ function AnnotatePanel({
 function ProcessPanel({
   ctx,
   wl,
+  item,
   session,
   run,
   runs,
@@ -2501,6 +2533,7 @@ function ProcessPanel({
 }: {
   ctx: Ctx;
   wl: OpenWorklist;
+  item: Item;
   session: Session;
   run: Run | undefined;
   runs: Runs;
@@ -2509,6 +2542,7 @@ function ProcessPanel({
   const w = wl.w;
   const [launching, setLaunching] = useState(false);
   const all = runs.runs?.get(session.id) || [];
+  const [state, , phase] = runState(ctx.me.username, item, all);
   const onScans = w.command?.level === 'scan';
   const failedScans = latest(all)
     .filter((r) => unfinished(r.status) && r.scan)
@@ -2522,10 +2556,11 @@ function ProcessPanel({
   }, [runStatus, refresh]);
   const launched = (r: Launched) => {
     setLaunching(false);
-    wl.update({ launched: true, count: r.launched });
+    wl.update({ launched: true, count: r.launched, sessions: r.sessions });
     ctx.toast(r.launched > 1 ? `Launched ${fmt.plural(r.launched, 'run')}.` : 'Launched.');
     runs.reload();
   };
+  const since = fmt.rel(item.launchedAt);
   return (
     <section className="panel task-panel" aria-label="Processing">
       <div className="p-row">
@@ -2539,25 +2574,31 @@ function ProcessPanel({
               {fmt.rel(when(run.at))}
             </span>
           )}
-          {RUN(runStatus)[2] !== 'final' && (
+          {phase !== 'final' && (
             <button className="btn sm" onClick={runs.reload}>
               Check now
             </button>
           )}
-          {w.command && ctx.me.canLaunch && (!run || unfinished(run.status)) && (
+          {w.command && ctx.me.canLaunch && (state === 'Not run' || RERUN.includes(state)) && (
             <button className="btn sm primary" onClick={() => setLaunching(true)}>
-              {run
-                ? onScans && failedScans.length
+              {state === 'Not run'
+                ? 'Run on this session'
+                : onScans && failedScans.length
                   ? 'Rerun unfinished scans'
-                  : 'Run again'
-                : 'Run on this session'}
+                  : 'Run again'}
             </button>
           )}
         </span>
       </div>
       <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
         {!run
-          ? 'Not run on this session yet.'
+          ? state === 'Starting'
+            ? `Launched ${since}. XNAT starts runs from a queue; this updates by itself.`
+            : state === 'Did not start'
+              ? `Launched ${since}, but XNAT has no run for it, so it failed before it started. The session's history in the legacy view says why. `
+              : state === 'Launched'
+                ? `${nameOf(w, item.launchedBy)} launched it ${since}. XNAT shows a run only to the person who launched it and the project's owners.`
+                : 'Not run on this session yet.'
           : onScans
             ? `Last run on each scan: ${tallyOf(latest(all))}.`
             : RUN(run.status)[2] === 'live'
@@ -2565,6 +2606,15 @@ function ProcessPanel({
               : RUN(run.status)[0] === 'Complete'
                 ? 'Finished. Its output is listed under Files below.'
                 : `The run ended with status “${run.status}”.${run.id === failedRun ? ' Its log is below.' : ''}`}
+        {state === 'Did not start' && (
+          <OutLink
+            ctx={ctx}
+            href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
+            cls="link"
+          >
+            Open the legacy view
+          </OutLink>
+        )}
       </p>
       {all.length > 0 && (
         <RunList
@@ -2573,6 +2623,7 @@ function ProcessPanel({
           session={session}
           runs={all}
           open={failedRun}
+          name={(u) => (u === ctx.me.username ? 'you' : nameOf(w, u) || u)}
           canCancel={ctx.me.canLaunch}
           onChanged={runs.reload}
         />

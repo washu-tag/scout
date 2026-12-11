@@ -280,6 +280,11 @@ export function localLists(
       const w = get(id);
       if (patch.launched) {
         w.launchedAt = now();
+        for (const i of w.items)
+          if (patch.sessions?.includes(i.id)) {
+            i.launchedBy = me.username;
+            i.launchedAt = now();
+          }
         log(w, 'launched', null, { sessions: patch.count || 0 });
       }
       if (['name', 'kind', 'inputs', 'scans'].some((k) => k in patch)) owner(w);
@@ -300,6 +305,7 @@ export function localLists(
         }
         w.kind = patch.kind;
         w.command = patch.kind === 'process' ? patch.command || null : null;
+        w.items = w.items.map((i) => ({ ...i, launchedBy: null, launchedAt: null }));
         log(w, 'task', null, { kind: w.kind, command: w.command && w.command.label });
       }
       for (const key of ['inputs', 'scans'] as const) {

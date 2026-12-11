@@ -355,3 +355,61 @@ describe('run details', () => {
     expect(screen.getByText('mlin')).toBeInTheDocument();
   });
 });
+
+describe('shared processing worklists', () => {
+  // Marks items as launched from the worklist by someone, as the server would keep it.
+  function launchedBy(id: string, who: Record<string, [string, number]>) {
+    const lists = JSON.parse(localStorage.getItem('scout-data-explorer-worklists') || '[]');
+    for (const w of lists)
+      if (w.id === id)
+        for (const i of w.items)
+          if (who[i.id]) {
+            i.launchedBy = who[i.id][0];
+            i.launchedAt = new Date(Date.now() - who[i.id][1]).toISOString();
+          }
+    localStorage.setItem('scout-data-explorer-worklists', JSON.stringify(lists));
+  }
+
+  it('show who launched a session and do not offer to launch it again', async () => {
+    let api = sampleApi();
+    const me = await api.me();
+    const sessions = await someSessions(api, 2);
+    const { id } = await processList(api, sessions);
+    await api.share(id, 'mlin', 'owner');
+    await api.share(id, me.username, 'reader');
+    launchedBy(id, { [sessions[0].id]: ['mlin', 60_000] });
+    api = sampleApi();
+    await openList(api);
+    expect(
+      await screen.findByRole('button', { name: 'Launch on 1 session' }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    const row = screen.getByText(sessions[0].label).closest('tr')!;
+    expect(within(row).getByText('Launched')).toBeInTheDocument();
+    expect(within(row).getByText('Mei Lin')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Launched by' })).toBeInTheDocument();
+    expect(screen.getByText(/XNAT shows you the runs you launched/)).toBeInTheDocument();
+  });
+
+  it('wait for your own launch to start, then offer to run it again', async () => {
+    let api = sampleApi();
+    const me = await api.me();
+    const sessions = await someSessions(api, 2);
+    const { id } = await processList(api, sessions);
+    launchedBy(id, {
+      [sessions[0].id]: [me.username, 30_000],
+      [sessions[1].id]: [me.username, 30 * 60_000],
+    });
+    api = sampleApi();
+    await openList(api);
+    const first = (await screen.findByText(sessions[0].label, {}, { timeout: 3000 })).closest(
+      'tr',
+    )!;
+    expect(within(first).getByText('Starting')).toBeInTheDocument();
+    const second = screen.getByText(sessions[1].label).closest('tr')!;
+    expect(within(second).getByText('Did not start')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Launch on/ })).not.toBeInTheDocument();
+  });
+});

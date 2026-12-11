@@ -572,7 +572,7 @@ def test_launch_groups_by_the_users_own_projects(monkeypatch):
         ["E1", "E2", "E3", "E1"],
         {"E1": "P1", "E2": "P2", "E3": "P1"},
     )
-    assert result == {"launched": 3, "failed": 0, "messages": []}
+    assert result == {"launched": 3, "failed": 0, "messages": [], "sessions": []}
     assert calls == [
         (
             "/xapi/projects/P1/wrappers/4/root/session/bulklaunch",
@@ -614,7 +614,7 @@ def test_subjects_in_inactive_projects_merge_only_when_the_site_says_so(monkeypa
     assert me()["mergeInactiveSubjects"] is True
 
 
-def test_runs_keep_only_the_session_and_status(monkeypatch):
+def test_runs_keep_who_launched_them_the_session_and_status(monkeypatch):
     import asyncio
 
     from data_explorer_app import process
@@ -632,15 +632,17 @@ def test_runs_keep_only_the_session_and_status(monkeypatch):
         )
 
     monkeypatch.setattr(xnat, "fetch", fake_fetch)
-    assert asyncio.run(process.runs(Settings(), "t", "P1", "jsmith")) == [
+    assert asyncio.run(process.runs(Settings(), "t", "P1")) == [
         {
-            "id": 7,
+            "id": n,
             "session": "E1",
             "scan": None,
             "wrapperId": 4,
             "status": "Complete",
             "at": 1700000000000,
+            "user": user,
         }
+        for n, user in ((7, "jsmith"), (8, "alice"))
     ]
 
 
