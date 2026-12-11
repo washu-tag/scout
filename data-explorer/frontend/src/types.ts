@@ -152,7 +152,7 @@ export interface Scan {
   modality: string;
   note: string;
   uid: string;
-  // XNAT's scan type, such as xnat:mrScanData; the sample site leaves it out.
+  // XNAT's scan type, such as xnat:mrScanData.
   xsiType?: string;
   live?: boolean;
   kind?: string;
@@ -343,6 +343,8 @@ export interface Launched {
   sessions?: string[];
   /** When the launch started, by this browser's clock. */
   at?: number;
+  /** Scans the choice picked whose type XNAT doesn't take the command for, left out. */
+  skipped?: number;
 }
 
 export interface Filter {

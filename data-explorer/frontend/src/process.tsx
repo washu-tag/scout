@@ -1,13 +1,14 @@
 /* XNAT Container Service: choosing and launching a command, following its runs with their logs and
  details, and a project owner's settings for it. Every call goes to XNAT as the signed-in user, so
  XNAT decides what they may see and run. */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Ctx } from './ctx';
 import { OutLink, xnatHref } from './explorer';
 import { fmt } from './format';
 import { projectRoles, xnatProject } from './inactive';
 import type {
+  Api,
   Command,
   CommandInput,
   CommandLevel,
@@ -80,6 +81,30 @@ const settable = (i: CommandInput) => i.type !== 'password' && i.type !== 'other
 // Scan IDs Data Explorer sends to Container Service; XNAT allows others, such as ones with spaces.
 const SCAN_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
 const LAUNCH_MAX = 200;
+// The scan types one launch asks XNAT about; scans of any others are skipped.
+const TYPES_PER_LAUNCH = 40;
+
+/** Whether XNAT lists a command for a scan's type in a project, which it does for the command's
+ own types and their children. Asked once per type; a type XNAT doesn't know takes no command. A
+ scan whose type XNAT didn't give is kept. */
+export function typeCheck(api: Api, wrapperId: number) {
+  const asked = new Map<string, Promise<boolean>>();
+  return (project: string, scan: Scan): Promise<boolean> => {
+    if (!scan.xsiType) return Promise.resolve(true);
+    const key = `${project}|${scan.xsiType}`;
+    if (!asked.has(key)) {
+      if (asked.size >= TYPES_PER_LAUNCH) return Promise.resolve(false);
+      asked.set(
+        key,
+        api.commands(project, scan.xsiType).then(
+          (l) => l.some((c) => c.wrapperId === wrapperId),
+          () => false,
+        ),
+      );
+    }
+    return asked.get(key)!;
+  };
+}
 
 /** The scans a filter picks: every scan when it is empty, else those whose type or series
  description holds one of its comma-separated words. */
@@ -250,16 +275,24 @@ export function LaunchDialog({
 }) {
   const onScans = command.level === 'scan';
   const first = sessions.slice(0, 10);
+  const fits = useMemo(() => typeCheck(ctx.api, command.wrapperId), [ctx.api, command.wrapperId]);
   const picked = useLoad(async () => {
-    if (!onScans) return first.length ? { session: first[0], scans: [] as Scan[] } : null;
+    if (!onScans)
+      return first.length
+        ? { session: first[0], scans: [] as Scan[], fit: new Set<string>() }
+        : null;
     for (const s of first) {
       const scans = (await ctx.api.scans(s.id)).filter((x) => SCAN_ID.test(x.id));
-      if (scans.length) return { session: s, scans };
+      const ok = await Promise.all(scans.map((x) => fits(xnatProject(s), x)));
+      const fit = new Set(scans.filter((_, n) => ok[n]).map((x) => x.id));
+      if (fit.size) return { session: s, scans, fit };
     }
     return null;
-  }, [onScans, first.map((s) => s.id).join()]);
+  }, [onScans, command.wrapperId, first.map((s) => s.id).join()]);
   const sample = picked.data?.session;
-  const sampleScan = onScans ? picked.data?.scans[0]?.id : undefined;
+  const sampleScan = onScans
+    ? picked.data?.scans.find((x) => picked.data!.fit.has(x.id))?.id
+    : undefined;
   const project = sample ? xnatProject(sample) : '';
   const got = useLoad(
     () =>
@@ -281,25 +314,29 @@ export function LaunchDialog({
   const pname = ctx.projects.find((p) => p.id === project)?.name ?? project;
   const runsOn = (s: Session, scan: Scan) =>
     only?.[s.id] ? only[s.id].includes(scan.id) : picks(filter, scan);
-  const matching = sample && picked.data ? picked.data.scans.filter((x) => runsOn(sample, x)) : [];
-  const targets = async (): Promise<Target[]> => {
-    if (!onScans) return sessions.map((s) => ({ session: s.id }));
+  const words = sample && picked.data ? picked.data.scans.filter((x) => runsOn(sample, x)) : [];
+  const matching = words.filter((x) => picked.data!.fit.has(x.id));
+  // With the scans the words pick whose type XNAT doesn't list the command for, left out.
+  const targets = async (): Promise<{ list: Target[]; skipped: number }> => {
+    if (!onScans) return { list: sessions.map((s) => ({ session: s.id })), skipped: 0 };
     const out: Target[] = [];
+    let skipped = 0;
     for (let i = 0; i < sessions.length; i += 6) {
       if (sessions.length > 6)
         setProgress(`Finding scans in ${fmt.num(i)} of ${fmt.num(sessions.length)} sessions…`);
       const found = await Promise.all(
-        sessions
-          .slice(i, i + 6)
-          .map(async (s) =>
-            (await ctx.api.scans(s.id))
-              .filter((x) => SCAN_ID.test(x.id) && runsOn(s, x))
-              .map((x) => ({ session: s.id, scan: x.id })),
-          ),
+        sessions.slice(i, i + 6).map(async (s) => {
+          const picks = (await ctx.api.scans(s.id)).filter(
+            (x) => SCAN_ID.test(x.id) && runsOn(s, x),
+          );
+          const ok = await Promise.all(picks.map((x) => fits(xnatProject(s), x)));
+          skipped += ok.filter((x) => !x).length;
+          return picks.filter((_, n) => ok[n]).map((x) => ({ session: s.id, scan: x.id }));
+        }),
       );
       out.push(...found.flat());
     }
-    return out;
+    return { list: out, skipped };
   };
   const launch = async () => {
     const overrides: InputValues = {};
@@ -329,9 +366,13 @@ export function LaunchDialog({
         setBusy(false);
         return;
       }
-      list = await targets();
+      const chosen = await targets();
+      list = chosen.list;
+      const skipped = (total.skipped = chosen.skipped);
       if (!list.length) {
-        ctx.toast('No scan in these sessions matches.');
+        ctx.toast(
+          `No scan in these sessions matches.${skipped ? ` ${fmt.plural(skipped, 'scan')} matched, but XNAT doesn't take their type for this command.` : ''}`,
+        );
         setBusy(false);
         setProgress('');
         return;
@@ -461,6 +502,12 @@ export function LaunchDialog({
                   .map((x) => `${x.id} ${x.type || x.desc}`.trim())
                   .join(', ')}${matching.length > 6 ? '…' : ''}`}
               .
+              {words.length > matching.length &&
+                ` ${fmt.plural(words.length - matching.length, 'more scan')} ${words.length - matching.length === 1 ? 'matches' : 'match'}, but XNAT doesn't take ${words.length - matching.length === 1 ? 'its' : 'their'} type for ${command.label}: ${words
+                  .filter((x) => !picked.data!.fit.has(x.id))
+                  .map((x) => `${x.id} ${x.type || x.desc}`.trim())
+                  .slice(0, 3)
+                  .join(', ')}.`}
             </p>
           )}
         </div>
@@ -888,6 +935,30 @@ export const sameCommand = (a: WorklistCommand | null, b: WorklistCommand | null
 // lists a command made for scans only when asked about a scan type.
 const scanType = (xsiType: string) =>
   /SessionData$/.test(xsiType) ? xsiType.replace(/SessionData$/, 'ScanData') : '';
+// Sessions whose scans are read for their types, and the most types asked about per project.
+const SAMPLED = 20;
+const TYPES_PER_PROJECT = 10;
+
+/** The scan types to ask XNAT about, by project: those of the scans in a few sessions of each
+ project and session type, else the type that goes with the session type. */
+async function scanTypes(api: Api, sessions: Session[], pairs: [string, string][]) {
+  const per = Math.max(1, Math.floor(SAMPLED / Math.max(1, pairs.length)));
+  const out = new Map<string, Set<string>>();
+  await Promise.all(
+    pairs.map(async ([p, x]) => {
+      const some = sessions.filter((s) => xnatProject(s) === p && s.xsiType === x).slice(0, per);
+      const read = await Promise.all(some.map((s) => api.scans(s.id).catch(() => [] as Scan[])));
+      const found = read
+        .flat()
+        .map((sc) => sc.xsiType || '')
+        .filter(Boolean);
+      const set = out.get(p) || new Set<string>();
+      for (const t of found.length ? found : [scanType(x)].filter(Boolean)) set.add(t);
+      out.set(p, set);
+    }),
+  );
+  return new Map([...out].map(([p, s]) => [p, [...s].sort().slice(0, TYPES_PER_PROJECT)]));
+}
 
 /** The commands XNAT lets the user run on these sessions or their scans, for each project and
  session type among the first of them, the most widely enabled first. */
@@ -921,35 +992,40 @@ export function CommandPicker({
   const roles = projectRoles(ctx.projects);
   const owned = [...new Set(pairs.map(([p]) => p))].filter((p) => roles.get(p) === 'owner');
   const commands = useLoad<PickedCommand[]>(
-    () =>
-      Promise.all(
-        pairs.flatMap(([p, x]) =>
-          (
-            [
-              ['session', x],
-              ['scan', scanType(x)],
-            ] as [CommandLevel, string][]
-          )
-            .filter(([, t]) => t)
-            .map(([level, t]) =>
-              ctx.api.commands(p, t).then((l) => l.map((c) => ({ ...c, where: p, level }))),
-            ),
+    async () => {
+      const types = await scanTypes(ctx.api, sessions, pairs);
+      const asks: [string, CommandLevel, string][] = [
+        ...pairs.map(([p, x]): [string, CommandLevel, string] => [p, 'session', x]),
+        ...[...types].flatMap(([p, ts]) =>
+          ts.map((t): [string, CommandLevel, string] => [p, 'scan', t]),
         ),
-      ).then((lists) => {
-        const m = new Map<string, PickedCommand>();
-        for (const c of lists.flat()) {
-          if (!c.root) continue;
-          const key = `${c.level}:${c.wrapperId}`;
-          const cur = m.get(key) || { ...c, on: 0, off: [], in: [] };
-          if (c.enabled) {
-            cur.on++;
-            if (!cur.in.includes(c.where)) cur.in.push(c.where);
-          } else if (!cur.off.includes(c.where)) cur.off.push(c.where);
-          m.set(key, cur);
-        }
-        return [...m.values()].sort((a, b) => b.on - a.on || a.label.localeCompare(b.label));
-      }),
-    [pairs.map((x) => x.join('|')).join()],
+      ];
+      const lists = await Promise.all(
+        asks.map(([p, level, t]) => {
+          const got = ctx.api.commands(p, t).then((l) => l.map((c) => ({ ...c, where: p, level })));
+          return level === 'scan' ? got.catch(() => []) : got;
+        }),
+      );
+      const m = new Map<string, PickedCommand>();
+      for (const c of lists.flat()) {
+        if (!c.root) continue;
+        const key = `${c.level}:${c.wrapperId}`;
+        const cur = m.get(key) || { ...c, on: 0, off: [], in: [] };
+        if (c.enabled) {
+          if (!cur.in.includes(c.where)) cur.in.push(c.where);
+          cur.on = cur.in.length;
+        } else if (!cur.off.includes(c.where)) cur.off.push(c.where);
+        m.set(key, cur);
+      }
+      return [...m.values()].sort((a, b) => b.on - a.on || a.label.localeCompare(b.label));
+    },
+    [
+      pairs.map((x) => x.join('|')).join(),
+      sessions
+        .slice(0, SAMPLED)
+        .map((s) => s.id)
+        .join(),
+    ],
     { refresh: rev, keep: true },
   );
   useEffect(() => {

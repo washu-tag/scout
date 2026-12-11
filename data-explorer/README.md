@@ -57,8 +57,13 @@ and namespace use the `data-explorer` id too.
   minutes shows as "Did not start" and is offered for a rerun: Container Service starts runs
   from a queue, and one that fails before it starts leaves no container, only an entry in the
   session's history in the legacy view. Commands come from asking XNAT what runs on each session
-  type and on its scan type (`xnat:mrScanData` for `xnat:mrSessionData`), since XNAT lists a
-  command made for scans only for a scan type. A scan command runs once per scan, on every scan
+  type and on each scan type, since XNAT lists a command made for scans only for a scan type (and
+  its children). The scan types are those the scans of up to 20 of the chosen sessions hold, at
+  most 10 per project; where none of a project's sessions could be read, the type that goes with
+  the session type (`xnat:mrScanData` for `xnat:mrSessionData`). A type XNAT doesn't know counts
+  as having no commands. A launch sends only the scans whose type XNAT lists the command for,
+  asking once per type and at most 40 types a launch, and says how many it left out. A scan
+  command runs once per scan, on every scan
   of each session or on those whose type or series description holds one of the words the owner
   keeps on the worklist; rerunning one runs only the scans whose last run failed. Scans whose IDs
   hold spaces or commas are left out. A worklist launches on every session not run yet, then

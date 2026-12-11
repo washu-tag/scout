@@ -73,7 +73,7 @@ export async function commandOf(ctx: Ctx, r: Run, fallback: string): Promise<Wor
 
 /** What a launch did, in a sentence. */
 export const launchSummary = (r: Launched) =>
-  `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}`;
+  `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}${r.skipped ? ` ${fmt.plural(r.skipped, 'scan')} left out: XNAT doesn't take ${r.skipped === 1 ? 'its' : 'their'} type for this command.` : ''}`;
 
 /** A launch from here whose runs XNAT has not shown yet. */
 export interface Pending {

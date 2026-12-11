@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import type { Ctx } from './ctx';
+import { CommandPicker } from './process';
 import { ApiError } from './http';
 import { sampleApi } from './sample';
 import type { Api, Session } from './types';
@@ -846,4 +848,79 @@ it('runs a command on selected sessions and links to their runs', async () => {
   );
   expect(launches).toHaveLength(1);
   expect(within(launches[0]).getByText(/2 runs on 2 sessions/)).toBeInTheDocument();
+});
+
+describe('scan types', () => {
+  it('offer commands written for the scan types the sessions hold', async () => {
+    const api = sampleApi();
+    const asked = vi.spyOn(api, 'commands');
+    await api.createList({
+      name: 'Debug runs',
+      items: (await someSessions(api)).map((s) => ({ session: s.id })),
+    });
+    await openList(api);
+    const change = await screen.findByRole('button', { name: 'Change task' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(change));
+    const dialog = await screen.findByRole('dialog', { name: 'Change task' });
+    await act(async () => fireEvent.click(within(dialog).getByLabelText(/Process/)));
+    expect(
+      await within(dialog).findByRole('radio', { name: /^dose-report/ }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(asked).toHaveBeenCalledWith('PULM_NODULE', 'xnat:srScanData');
+    expect(asked).toHaveBeenCalledWith('PULM_NODULE', 'xnat:ctScanData');
+  });
+
+  it("treat a scan type XNAT doesn't know as having no commands", async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    const custom = { ...s, xsiType: 'xnat:fooSessionData' };
+    api.scans = async () => [];
+    const asked = vi.spyOn(api, 'commands');
+    const ctx = { api, me: await api.me(), projects: await api.projects() } as unknown as Ctx;
+    render(<CommandPicker ctx={ctx} sessions={[custom]} command={null} setCommand={() => {}} />);
+    expect(
+      await screen.findByRole('radio', { name: /^debug-session/ }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(asked).toHaveBeenCalledWith(s.project, 'xnat:fooScanData');
+    expect(screen.queryByText('XNAT answered 500.')).not.toBeInTheDocument();
+  });
+
+  it("leave out scans whose type the command doesn't take, and say how many", async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    await processList(api, [s], { command: DCM });
+    const scans = await api.scans(s.id);
+    const dose = scans.filter((x) => x.xsiType === 'xnat:srScanData');
+    expect(dose.length).toBeGreaterThan(0);
+    const launch = vi.spyOn(api, 'launch');
+    await openList(api);
+    const button = await screen.findByRole(
+      'button',
+      { name: 'Launch on 1 session' },
+      { timeout: 3000 },
+    );
+    await act(async () => fireEvent.click(button));
+    const dialog = await screen.findByRole('dialog', { name: 'Run dcm2niix' });
+    expect(
+      await within(dialog).findByText(
+        /more scans? matche?s?, but XNAT doesn't take (its|their) type for dcm2niix/,
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeInTheDocument();
+    await within(dialog).findByLabelText(/^Write a BIDS sidecar/, {}, { timeout: 3000 });
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 1 session' })),
+    );
+    await waitFor(() => expect(launch).toHaveBeenCalled(), { timeout: 3000 });
+    const sent = launch.mock.calls[0][2].map((t) => t.scan);
+    expect(sent).toEqual(scans.filter((x) => x.xsiType !== 'xnat:srScanData').map((x) => x.id));
+    expect(
+      await screen.findByText(
+        new RegExp(`${dose.length} scans? left out: XNAT doesn't take`),
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeInTheDocument();
+  });
 });

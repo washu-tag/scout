@@ -712,11 +712,34 @@ const SAMPLE_COMMANDS: Command[] = [
     root: 'scan',
     enabled: true,
   },
+  {
+    wrapperId: 11,
+    name: 'dose-report',
+    label: 'dose-report',
+    description: "Read the radiation dose from a scanner's dose report",
+    image: 'xnat/dose-reader:1.0',
+    root: 'scan',
+    enabled: true,
+  },
 ];
-// Commands whose context is a scan type, so XNAT lists them for scans and not for sessions.
-const SCAN_COMMANDS = new Set([5, 9]);
+// The types each wrapper runs on, as its contexts; XNAT also matches their children, and every scan
+// type is a child of xnat:imageScanData.
+const CONTEXTS: Record<number, string[]> = {
+  4: ['xnat:imageSessionData'],
+  5: ['xnat:imageScanData'],
+  9: ['xnat:mrScanData', 'xnat:ctScanData', 'xnat:petScanData'],
+  11: ['xnat:srScanData'],
+};
+const SCAN_TYPES: Record<string, string> = {
+  MR: 'xnat:mrScanData',
+  CT: 'xnat:ctScanData',
+  PT: 'xnat:petScanData',
+  SR: 'xnat:srScanData',
+  OT: 'xnat:otherDicomScanData',
+};
+const KNOWN_SCAN_TYPES = new Set([...Object.values(SCAN_TYPES), 'xnat:scScanData']);
 // The XNAT command each wrapper belongs to.
-const COMMAND_OF: Record<number, number> = { 4: 1, 5: 1, 9: 2 };
+const COMMAND_OF: Record<number, number> = { 4: 1, 5: 1, 9: 2, 11: 3 };
 const textInput = (
   name: string,
   value: string,
@@ -1075,7 +1098,13 @@ export function sampleApi(): Api {
         180,
       );
     },
-    scans: (eid) => wait(db.scans[eid] || []),
+    scans: (eid) =>
+      wait(
+        (db.scans[eid] || []).map((s) => ({
+          ...s,
+          xsiType: SCAN_TYPES[s.modality] || 'xnat:otherDicomScanData',
+        })),
+      ),
     scanResources: (eid, sid) => {
       const s = (db.scans[eid] || []).find((x) => x.id === sid);
       if (!s) return wait([]);
@@ -1227,13 +1256,18 @@ export function sampleApi(): Api {
     recordsZips: () => true,
     archiveUrl: () => null,
     refresh: () => {},
-    commands: (project, xsiType) =>
-      wait(
-        SAMPLE_COMMANDS.filter(
-          (c) => /ScanData$/.test(xsiType) === SCAN_COMMANDS.has(c.wrapperId),
-        ).map((c) => ({ ...c, enabled: !off.has(`${project}:${c.wrapperId}`) })),
+    commands: (project, xsiType) => {
+      const scan = /ScanData$/.test(xsiType);
+      if (scan && !KNOWN_SCAN_TYPES.has(xsiType))
+        return Promise.reject(new ApiError(502, 'XNAT answered 500.'));
+      const parents = scan ? [xsiType, 'xnat:imageScanData'] : [xsiType, 'xnat:imageSessionData'];
+      return wait(
+        SAMPLE_COMMANDS.filter((c) => CONTEXTS[c.wrapperId].some((t) => parents.includes(t))).map(
+          (c) => ({ ...c, enabled: !off.has(`${project}:${c.wrapperId}`) }),
+        ),
         200,
-      ),
+      );
+    },
     commandInputs: (project, wrapperId) => {
       const set = defaults[`${project}:${wrapperId}`] || {};
       return wait(

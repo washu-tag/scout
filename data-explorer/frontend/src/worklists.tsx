@@ -33,6 +33,7 @@ import {
   when,
 } from './process';
 import type { RunPhase } from './process';
+import { launchSummary } from './runs';
 import type {
   Activity as ActivityEntry,
   Api,
@@ -1324,9 +1325,7 @@ function Overview({
   const launched = (r: Launched) => {
     setLaunching(null);
     wl.update({ launched: true, count: r.launched, sessions: r.sessions });
-    ctx.toast(
-      `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}`,
-    );
+    ctx.toast(launchSummary(r));
     runs.reload();
   };
   const assign = async (assignee: string | null) => {
@@ -2455,7 +2454,7 @@ function ProcessPanel({
   const launched = (r: Launched) => {
     setLaunching(false);
     wl.update({ launched: true, count: r.launched, sessions: r.sessions });
-    ctx.toast(r.launched > 1 ? `Launched ${fmt.plural(r.launched, 'run')}.` : 'Launched.');
+    ctx.toast(launchSummary(r));
     runs.reload();
   };
   const since = fmt.rel(item.launchedAt);
