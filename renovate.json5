@@ -61,8 +61,17 @@
     // Keycloak pins the wrapper version it tests; it moves with the server bump (note below).
     {
       "matchManagers": ["gradle"],
+      "matchFileNames": ["keycloak/event-listener/build.gradle"],
       "matchPackageNames": ["software.amazon.jdbc:aws-advanced-jdbc-wrapper"],
       "enabled": false
+    },
+    {
+      "matchDepNames": ["apache/hive"],
+      "versioning": "regex:^standalone-metastore-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "matchDepNames": ["eclipse-temurin"],
+      "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)_(?<build>\\d+)-(?<compatibility>jre-ubi9-minimal)$"
     },
     {
       "matchDepNames": ["quay.io/jupyter/scipy-notebook"],
@@ -392,9 +401,8 @@
       ],
       "datasourceTemplate": "docker"
     }
-    // The scout-dashboards and hive-metastore Chart.yaml appVersion managers were
-    // removed: those appVersions are now non-resolving placeholders stamped at
-    // publish (chart-app-version.sh), and the real pins live once in versions.yaml
-    // (hive_image_tag) and helm/superset/VERSION, tracked by the managers above.
+    // The scout-dashboards Chart.yaml appVersion manager was removed: that appVersion
+    // is now a non-resolving placeholder stamped at publish (chart-app-version.sh), and
+    // the real pin lives once in helm/superset/VERSION, tracked by the managers above.
   ]
 }

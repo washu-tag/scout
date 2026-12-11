@@ -33,3 +33,19 @@ patches:
       - op: replace
         path: /spec/values/envFrom/0/secretRef/name
         value: hive-metastore-readonly-secret
+      # SELECT-only, so it starts after the write metastore upgrades the schema, skips
+      # the upgrade itself, and names the write metastore as Hive's housekeeping leader.
+      - op: add
+        path: /spec/dependsOn
+        value:
+          - name: hive-metastore
+      - op: add
+        path: /spec/values/env/-
+        value:
+          name: IS_RESUME
+          value: 'true'
+      - op: add
+        path: /spec/values/env/-
+        value:
+          name: SERVICE_OPTS
+          value: -Dmetastore.housekeeping.leader.election=host -Dmetastore.housekeeping.leader.hostname=hive-metastore

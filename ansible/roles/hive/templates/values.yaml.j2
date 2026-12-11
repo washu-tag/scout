@@ -1,5 +1,6 @@
 image:
-  tag: '{{ hive_image_tag }}'
+  repository: '{{ hive_metastore_image_repository }}'
+  tag: '{{ hive_metastore_image_tag }}'
 
 fullnameOverride: '{{ hive_fullname_override | default("") }}'
 
@@ -33,33 +34,14 @@ env:
     value: '{{ s3_region }}'
   - name: HIVE_METASTORE_USERS_IN_ADMIN_ROLE
     value: 'admin'
-  # All of these empty values must be present
-  - name: GOOGLE_CLOUD_KEY_FILE_PATH
-    value: ''
-  - name: AZURE_ADL_CLIENT_ID
-    value: ''
-  - name: AZURE_ADL_CREDENTIAL
-    value: ''
-  - name: AZURE_ADL_REFRESH_URL
-    value: ''
-  - name: AZURE_ABFS_STORAGE_ACCOUNT
-    value: ''
-  - name: AZURE_ABFS_ACCESS_KEY
-    value: ''
-  - name: AZURE_WASB_STORAGE_ACCOUNT
-    value: ''
-  - name: AZURE_ABFS_OAUTH
-    value: ''
-  - name: AZURE_ABFS_OAUTH_TOKEN_PROVIDER
-    value: ''
-  - name: AZURE_ABFS_OAUTH_CLIENT_ID
-    value: ''
-  - name: AZURE_ABFS_OAUTH_SECRET
-    value: ''
-  - name: AZURE_ABFS_OAUTH_ENDPOINT
-    value: ''
-  - name: AZURE_WASB_ACCESS_KEY
-    value: ''
+{% if hive_readonly | default(false) %}
+  # SELECT-only: skip the schema upgrade, and name the write metastore as Hive's
+  # housekeeping leader.
+  - name: IS_RESUME
+    value: 'true'
+  - name: SERVICE_OPTS
+    value: '-Dmetastore.housekeeping.leader.election=host -Dmetastore.housekeeping.leader.hostname={{ hive_metastore_instance }}'
+{% endif %}
 
 envFrom:
   - secretRef:

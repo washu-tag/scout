@@ -7,7 +7,7 @@ replicaCount: 1
 
 # This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
 image:
-  repository: starburstdata/hive
+  repository: ghcr.io/washu-tag/hive-metastore
   # This sets the pull policy for images.
   pullPolicy: IfNotPresent
   # Empty -> defaults to the chart appVersion, so the version is defined once.
@@ -120,19 +120,14 @@ mode: on-prem
 # aws only. S3 adds an SSE-S3 header (an SCP or bucket policy may demand one); NONE sends
 # none, so the bucket default (SSE-S3 or SSE-KMS) applies.
 sseType: NONE
-# Follows the Hadoop version the image ships.
-coreSitePath: /opt/hadoop-3.3.6/etc/hadoop/core-site.xml
+# aws only: the image's core-site template, which the entrypoint renders at start.
+coreSitePath: /opt/hive/conf/core-site.xml.template
 
 nodeSelector: {}
 
 tolerations: []
 
 affinity: {}
-
-# Append the cloud-provider env stubs the image entrypoint requires (empty in the
-# on-prem/MinIO path) so callers don't restate them. Default false: a caller that
-# still lists the stubs in env (e.g. the Ansible role) must not double them.
-cloudEnvStubs: false
 
 env:
   - name: HIVE_METASTORE_DRIVER

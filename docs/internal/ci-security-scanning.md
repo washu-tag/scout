@@ -298,6 +298,8 @@ vulnerabilities:
 
 Images without a `.trivyignore.yaml` in their subproject directory run with no suppressions.
 
+`hive-metastore` is Apache's release image with Scout's jars and config added, so its `.trivyignore.rego` gates only what Scout changes: the OS packages, which the Dockerfile upgrades, and the jars under `opt/hive/auxlib/`. The Hive and Hadoop jars under `opt/hive/lib/` and `opt/hadoop/` are Apache's build; their fixes arrive with a new `apache/hive` tag.
+
 ### Suppressing a whole package family (Rego ignore-policy)
 
 Some packages produce recurring, non-actionable findings that can't be pinned to a short list of CVE IDs — most notably `linux-libc-dev`, onto which Trivy maps the entire upstream Linux **kernel** CVE stream. That package ships only C headers (no runtime code) and containers run on the host kernel, so those CVEs aren't exploitable in the image, but new batches publish constantly and each re-appears as a fresh alert. Enumerating them by ID in `.trivyignore.yaml` is endless churn.
