@@ -102,10 +102,10 @@ function SessionEnded({ onSignIn }: { onSignIn: () => void }) {
           id="session-ended-title"
           className="text-lg font-semibold text-slate-900 dark:text-slate-100"
         >
-          Your Scout session ended
+          Your XNAT session ended
         </h2>
         <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-          Sign in again to keep working. Apps open in Scout reload afterwards.
+          Sign in again to keep working. Open apps reload afterwards.
         </p>
         <button
           type="button"
@@ -676,8 +676,8 @@ export default function ShellClient({
           </button>
           <Link
             href="/"
-            title="Scout home"
-            aria-label="Scout home"
+            title="XNAT home"
+            aria-label="XNAT home"
             aria-current={pathname === '/' ? 'page' : undefined}
             onClick={closeMenus}
             className="flex h-11 min-w-0 items-center gap-2 rounded-lg px-1 no-underline hover:opacity-80 transition-opacity"
@@ -694,15 +694,15 @@ export default function ShellClient({
         <nav
           id="scout-nav"
           ref={navRef}
-          aria-label="Scout"
+          aria-label="XNAT"
           className={`flex h-full w-[72px] flex-col items-center gap-1 overflow-y-auto border-r [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-slate-200 bg-white py-3 dark:border-slate-800 dark:bg-slate-900 max-sm:fixed max-sm:top-12 max-sm:bottom-0 max-sm:left-0 max-sm:z-30 max-sm:h-auto max-sm:w-72 max-sm:items-stretch max-sm:px-3 max-sm:shadow-xl ${
             drawerOpen ? '' : 'max-sm:hidden'
           }`}
         >
           <Link
             href="/"
-            title="Scout home"
-            aria-label="Scout home"
+            title="XNAT home"
+            aria-label="XNAT home"
             aria-current={pathname === '/' ? 'page' : undefined}
             onClick={closeMenus}
             className="mb-2 flex flex-col items-center gap-1 rounded-md no-underline hover:opacity-80 transition-opacity max-sm:hidden"

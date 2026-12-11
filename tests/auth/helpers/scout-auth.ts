@@ -63,7 +63,7 @@ export async function openInFrame(page: Page, url: string): Promise<FrameLocator
   const home = `https://${process.env.SCOUT_HOSTNAME}/`;
   await page.goto(home, { waitUntil: 'domcontentloaded' });
   await page.waitForURL(home, { timeout: 60000 });
-  await page.getByRole('navigation', { name: 'Scout' }).waitFor({ timeout: 60000 });
+  await page.getByRole('navigation', { name: 'XNAT' }).waitFor({ timeout: 60000 });
   await page.evaluate((src) => {
     const frame = document.createElement('iframe');
     frame.id = 'service-under-test';

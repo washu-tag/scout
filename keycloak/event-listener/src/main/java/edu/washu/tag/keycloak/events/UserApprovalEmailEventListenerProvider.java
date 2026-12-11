@@ -242,7 +242,7 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
         try {
             EmailTemplateProvider emailTemplateProvider = session.getProvider(EmailTemplateProvider.class);
             emailTemplateProvider.setRealm(realm).setUser(user);
-            String subject = "Scout Approval Pending";
+            String subject = "XNAT Approval Pending";
             String bodyTemplate = "email-user-pending.ftl";
             emailTemplateProvider.send(subject, bodyTemplate, bodyAttributes);
             log.infof("Pending approval email sent to user: %s, email: %s", user.getUsername(), user.getEmail());
@@ -260,8 +260,8 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
             // Prefix the site so admins managing multiple Scout environments can
             // tell from the inbox which one a request is for.
             String subject = getScoutSite()
-                    .map(site -> "[" + site + "] New Scout User Approval Required")
-                    .orElse("New Scout User Approval Required");
+                    .map(site -> "[" + site + "] New XNAT User Approval Required")
+                    .orElse("New XNAT User Approval Required");
             // Deep-link the admin straight to the launchpad approval page for this user.
             getApprovalUrl(user).ifPresent(url -> bodyAttributes.put(EMAIL_TEMPLATE_PARAMETER_APPROVAL_URL, url));
             String plaintextBody = freeMarker.processTemplate(bodyAttributes, "text/email-admin-approval.ftl", theme);
@@ -285,7 +285,7 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
         try {
             EmailTemplateProvider emailTemplateProvider = session.getProvider(EmailTemplateProvider.class);
             emailTemplateProvider.setRealm(realm).setUser(user);
-            String subject = "Welcome to Scout";
+            String subject = "Welcome to XNAT";
             String bodyTemplate = "email-user-enabled.ftl";
             emailTemplateProvider.send(subject, bodyTemplate, bodyAttributes);
             log.infof("Approval email sent to user: %s, email: %s", user.getUsername(), user.getEmail());
@@ -298,7 +298,7 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
         try {
             EmailTemplateProvider emailTemplateProvider = session.getProvider(EmailTemplateProvider.class);
             emailTemplateProvider.setRealm(realm).setUser(user);
-            String subject = "Scout Account Disabled";
+            String subject = "XNAT Account Disabled";
             String bodyTemplate = "email-user-disabled.ftl";
             emailTemplateProvider.send(subject, bodyTemplate, bodyAttributes);
             log.infof("Disabled email sent to user: %s, email: %s", user.getUsername(), user.getEmail());

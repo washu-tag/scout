@@ -598,17 +598,17 @@ function ConfirmFooter({
 }) {
   const copy = {
     promote: {
-      text: `Promote ${display} to admin? This grants full Keycloak realm-admin, not just Scout app admin.`,
+      text: `Promote ${display} to admin? This grants full Keycloak realm-admin, not just XNAT admin.`,
       label: 'Promote',
       danger: false,
     },
     demote: {
-      text: `Remove ${display}'s admin role? They keep their Scout access.`,
+      text: `Remove ${display}'s admin role? They keep their XNAT access.`,
       label: 'Demote',
       danger: false,
     },
     offboard: {
-      text: `Remove all of ${display}'s Scout access? They return to the Pending list.`,
+      text: `Remove all of ${display}'s XNAT access? They return to the Pending list.`,
       label: 'Remove access',
       danger: true,
     },

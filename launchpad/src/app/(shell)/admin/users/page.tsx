@@ -4,7 +4,7 @@ import UsersClient from './UsersClient';
 export const dynamic = 'force-dynamic';
 
 export const metadata = {
-  title: 'User Approval · Scout',
+  title: 'User Approval · XNAT',
 };
 
 export default function ApprovalsPage() {

@@ -9,7 +9,7 @@
 {
     "enabled": true,
     "realm": "{{ .Values.realmName }}",
-    "displayName": "{{ .Values.realmName | title }}",
+    "displayName": "XNAT",
     {{- /* userProfileEnabled gates whether keycloak-config-cli imports the
         userProfile block below. Without this realm attribute, the importer
         logs "skipping profile import" and the userProfile section is

@@ -96,7 +96,7 @@ smtp:
   host: mailhog-service.mailhog
   port: '1025'
   from: example@example.com
-  fromDisplayName: Scout
+  fromDisplayName: XNAT
   replyTo: ''
   replyToDisplayName: ''
   envelopeFrom: ''

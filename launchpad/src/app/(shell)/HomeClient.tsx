@@ -28,7 +28,7 @@ export default function HomeClient({ model, environment, deployerName }: HomeCli
         <header className="flex flex-col gap-2.5">
           <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-indigo-700 dark:text-indigo-300">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
-            Scout · {environment}
+            XNAT · {environment}
           </span>
           <h1 className="text-3xl sm:text-4xl tall:sm:text-[2.75rem] leading-[1.05] font-semibold tracking-tight text-slate-900 dark:text-slate-100">
             Welcome{firstName ? `, ${firstName}` : ''}.

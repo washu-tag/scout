@@ -17,7 +17,7 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
     await requestOrigin(),
     unframedHosts(),
   );
-  return chip ? { title: `${chip.title} · Scout` } : {};
+  return chip ? { title: `${chip.title} · XNAT` } : {};
 }
 
 // The shell layout renders the app's frame; this route only guards the id. Without a
