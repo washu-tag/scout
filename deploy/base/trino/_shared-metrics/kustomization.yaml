@@ -26,6 +26,21 @@ patches:
               startDelaySeconds: 30
               ssl: false
               lowercaseOutputName: false
+              # Only the beans the Trino Grafana dashboard reads. Unfiltered, every scrape walks all
+              # ~7,500 metric families and a coordinator scrape can hit a 10s scrape timeout.
+              includeObjectNames:
+                - "java.lang:type=Memory"
+                - "trino.execution:name=QueryManager"
+                - "trino.execution.executor.dedicated:*"
+                - "trino.memory:*"
+            # The chart sets none. Unfiltered, a coordinator's exporter grew to 230-500Mi; the limit
+            # also caps the exporter's JVM heap, and an OOM restarts only the sidecar.
+            resources:
+              requests:
+                cpu: 25m
+                memory: 256Mi
+              limits:
+                memory: 768Mi
       - op: add
         path: /spec/values/coordinator/annotations
         value:
