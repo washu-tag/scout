@@ -720,3 +720,24 @@ def test_owners_keep_the_inputs_a_processing_worklist_launches_with(as_user):
     assert (
         alice.patch(f"/api/worklists/{review}", json={"inputs": {}}).status_code == 400
     )
+
+
+def test_a_scan_command_keeps_the_scans_it_runs_on(as_user):
+    alice = as_user("alice")
+    scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
+    wid = make(alice, kind="process", command=scan)
+    patched = alice.patch(f"/api/worklists/{wid}", json={"scans": "T1, flair"})
+    assert patched.status_code == 200
+    w = alice.get(f"/api/worklists/{wid}").json()
+    assert w["command"]["level"] == "scan" and w["command"]["scans"] == "T1, flair"
+    assert w["activity"][0]["action"] == "scans"
+    refused = alice.post(
+        "/api/worklists",
+        json={
+            "name": "x",
+            "kind": "process",
+            "command": {**scan, "level": "subject"},
+            "items": [{"session": "E1"}],
+        },
+    )
+    assert refused.status_code == 400

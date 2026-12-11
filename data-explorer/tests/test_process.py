@@ -2,7 +2,7 @@ import asyncio
 import json
 
 import pytest
-from data_explorer_app import process, search, xnat
+from data_explorer_app import process, projects, search, xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.oidc import SESSION_COOKIE
@@ -154,7 +154,7 @@ def launch(monkeypatch, chosen, sessions=("E1",)):
             "t",
             4,
             "session",
-            list(sessions),
+            [(s, None) for s in sessions],
             {s: "P1" for s in sessions},
             chosen,
         )
@@ -201,7 +201,15 @@ def as_jsmith(monkeypatch, placed=None):
     async def lookup(viewer, ids):
         return {i: {"project": p} for i, p in (placed or {}).items() if i in ids}
 
+    async def listed(settings, token):
+        return [{"id": p, "name": p, "role": "owner"} for p in (placed or {}).values()]
+
+    async def types(settings, token):
+        return ["xnat:mrSessionData"]
+
     monkeypatch.setattr(search, "placed", lookup)
+    monkeypatch.setattr(projects, "projects", listed)
+    monkeypatch.setattr(search, "session_types", types)
     app = create_app(Settings(session_secret="x" * 32, allow_launch=True))
     app.dependency_overrides[get_user] = lambda: User(username="jsmith", token="t")
     client = TestClient(app, headers=ORIGIN)
@@ -229,3 +237,106 @@ def test_the_page_reads_inputs_and_launches_with_them(monkeypatch):
     )
     assert response.json()["launched"] == 1
     assert sent == [{"command": "pwd", "session": '["/archive/experiments/E1"]'}]
+
+
+def test_a_scan_command_launches_on_each_scan_in_its_sessions_project(monkeypatch):
+    calls = []
+
+    async def fake_post(settings, token, path, body):
+        calls.append((path, body))
+        return {"successes": [{}] * len(json.loads(body["scan"])), "failures": []}
+
+    monkeypatch.setattr(xnat, "post_json", fake_post)
+    targets = [("E1", "3"), ("E1", "4"), ("E2", "3"), ("E1", "3")]
+    result = asyncio.run(
+        process.launch(
+            Settings(allow_launch=True),
+            "t",
+            5,
+            "scan",
+            targets,
+            {"E1": "P1", "E2": "P2"},
+        )
+    )
+    assert result["launched"] == 3
+    assert calls == [
+        (
+            "/xapi/projects/P1/wrappers/5/root/scan/bulklaunch",
+            {
+                "scan": json.dumps(
+                    [
+                        "/archive/experiments/E1/scans/3",
+                        "/archive/experiments/E1/scans/4",
+                    ]
+                )
+            },
+        ),
+        (
+            "/xapi/projects/P2/wrappers/5/root/scan/bulklaunch",
+            {"scan": json.dumps(["/archive/experiments/E2/scans/3"])},
+        ),
+    ]
+    for scan in ("AXIAL CHEST", "../4", ""):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(
+                process.launch(
+                    Settings(allow_launch=True),
+                    "t",
+                    5,
+                    "scan",
+                    [("E1", scan)],
+                    {"E1": "P1"},
+                )
+            )
+        assert exc.value.status_code == 400
+
+
+def test_runs_name_the_scan_a_scan_command_ran_on(monkeypatch):
+    def container(n, value):
+        return {
+            "id": n,
+            "user-id": "jsmith",
+            "wrapper-id": 5,
+            "status": "Running",
+            "status-time": 1700000000000,
+            "inputs": [{"type": "wrapper-external", "name": "scan", "value": value}],
+        }
+
+    fake_get(
+        monkeypatch,
+        [
+            container(1, "/archive/experiments/E1/scans/3"),
+            container(2, "/archive/experiments/E1"),
+            container(3, "/archive/experiments/E1/scans/AX CHEST"),
+            container(4, "/archive/experiments/E1/resources/NIFTI"),
+        ],
+    )
+    found = asyncio.run(process.runs(Settings(), "t", "P1", "jsmith"))
+    assert [(r["id"], r["session"], r["scan"]) for r in found] == [
+        (1, "E1", "3"),
+        (2, "E1", None),
+    ]
+
+
+def test_the_page_launches_on_scans_it_can_read(monkeypatch):
+    client = as_jsmith(monkeypatch, {"E1": "P1"})
+    sent = []
+
+    async def fake_post(settings, token, path, body):
+        sent.append((path, body))
+        return {"successes": [{}], "failures": []}
+
+    monkeypatch.setattr(xnat, "post_json", fake_post)
+    body = {"wrapperId": 5, "root": "scan", "scans": [{"session": "E1", "scan": "3"}]}
+    response = client.post("/api/process/launch", json=body)
+    assert response.json().get("launched") == 1, response.text
+    assert sent == [
+        (
+            "/xapi/projects/P1/wrappers/5/root/scan/bulklaunch",
+            {"scan": '["/archive/experiments/E1/scans/3"]'},
+        )
+    ]
+    other = {**body, "scans": [{"session": "E9", "scan": "3"}]}
+    assert client.post("/api/process/launch", json=other).status_code == 404
+    none = {"wrapperId": 5, "root": "scan"}
+    assert client.post("/api/process/launch", json=none).status_code == 400

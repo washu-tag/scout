@@ -283,9 +283,19 @@ export interface CommandInput {
 /** Input values by name, as Container Service takes them. */
 export type InputValues = Record<string, string>;
 
+/** What a command runs on: a session, or one of its scans. */
+export type CommandLevel = 'session' | 'scan';
+/** Where one run goes: a session, or a scan in it. */
+export interface Target {
+  session: string;
+  scan?: string;
+}
+
 export interface Run {
   id: number | string;
   session: string;
+  /** The scan a scan command ran on. */
+  scan?: string | null;
   wrapperId: number;
   at: number | string;
   status: string;
@@ -338,8 +348,12 @@ export interface WorklistCommand {
   name?: string;
   description?: string;
   image?: string;
+  level?: CommandLevel;
   /** Values that differ from the project's defaults. Never a password. */
   inputs?: InputValues;
+  /** For a scan command: the words a scan's type or series description holds to be run on, comma
+      separated; every scan when empty. */
+  scans?: string;
 }
 
 export interface Counts {
@@ -431,6 +445,7 @@ export interface WorklistPatch {
   kind?: WorklistKind;
   command?: WorklistCommand | null;
   inputs?: InputValues;
+  scans?: string;
 }
 
 export interface Person {
@@ -558,12 +573,13 @@ export interface Api extends ListStore {
     wrapperId: number,
     root: string,
     session: string,
+    scan?: string,
   ): Promise<CommandInput[]>;
   runs(project: string): Promise<Run[]>;
   launch(
     wrapperId: number,
     root: string,
-    sessions: string[],
+    targets: Target[],
     inputs?: InputValues,
   ): Promise<Launched>;
   annotated?(session: string): void;

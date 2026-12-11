@@ -4,8 +4,19 @@ import { useState } from 'react';
 import type { Ctx } from './ctx';
 import { fmt } from './format';
 import { xnatProject } from './inactive';
-import type { CommandInput, InputValues, Launched, Session, Tone, WorklistCommand } from './types';
-import { Failed, Icon, Loading, Modal, useLoad } from './ui';
+import type {
+  CommandInput,
+  InputValues,
+  Launched,
+  Run,
+  Scan,
+  Session,
+  Target,
+  Tone,
+  WorklistCommand,
+  WorklistPatch,
+} from './types';
+import { Failed, Icon, Loading, Modal, Pill, useLoad } from './ui';
 
 export type RunPhase = 'none' | 'final' | 'live';
 // Container Service's statuses. One it doesn't list here shows as XNAT gave it and counts as over,
@@ -28,9 +39,51 @@ export const when = (at: number | string | null | undefined) =>
     : new Date(typeof at === 'number' ? at : String(at).replace(' ', 'T')).toISOString();
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** A session's runs, newest first, as the latest on each thing they ran on: the session itself,
+ or each scan. */
+export const latest = (runs: Run[] | undefined): Run[] => {
+  const seen = new Set<string>();
+  return (runs || []).filter((r) => {
+    const key = r.scan ?? '';
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+/** The run that stands for a session's state: one still going, else one that failed, else the
+ newest. */
+export const summary = (runs: Run[] | undefined): Run | undefined => {
+  const l = latest(runs);
+  return (
+    l.find((r) => RUN(r.status)[2] === 'live') ||
+    l.find((r) => RUN(r.status)[0] === 'Failed') ||
+    l[0]
+  );
+};
+/** Each status's count among the latest runs, as words: "Complete 2 · Running 1". */
+export const tallyOf = (runs: Run[]) => {
+  const m = new Map<string, number>();
+  for (const r of runs) m.set(RUN(r.status)[0], (m.get(RUN(r.status)[0]) || 0) + 1);
+  return [...m].map(([l, n]) => `${l} ${n}`).join(' · ');
+};
+
 // Container Service refuses a value holding any of these.
 const ILLEGAL = [';', '&&', '||', '`', '('];
 const settable = (i: CommandInput) => i.type !== 'password' && i.type !== 'other';
+// Scan IDs Data Explorer sends to Container Service; XNAT allows others, such as ones with spaces.
+const SCAN_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
+const LAUNCH_MAX = 200;
+
+/** The scans a filter picks: every scan when it is empty, else those whose type or series
+ description holds one of its comma-separated words. */
+export const picks = (filter: string, scan: Scan) => {
+  const words = filter
+    .split(',')
+    .map((w) => w.trim().toLowerCase())
+    .filter(Boolean);
+  const names = `${scan.type} ${scan.desc}`.toLowerCase();
+  return !words.length || words.some((w) => names.includes(w));
+};
 
 /** Why these values can't be launched, in words; none when they can. */
 export function blockers(inputs: CommandInput[], value: (i: CommandInput) => string): string[] {
@@ -157,13 +210,15 @@ function InputField({
   );
 }
 
-/** Launches a command on sessions, after showing the inputs it takes for the first of them. The
- values that differ from the defaults are sent with every run; with ``onSave`` they are also kept
- for the next launch. A password is sent once and never kept. */
+/** Launches a command on sessions, or on the scans it picks in each, after showing the inputs it
+ takes for the first of them. Values that differ from the defaults go with every run; with
+ ``onSave`` they, and the choice of scans, are kept for the next launch. A password is sent once
+ and never kept. More than LAUNCH_MAX runs go to XNAT in turn. */
 export function LaunchDialog({
   ctx,
   command,
   sessions,
+  only,
   what,
   canEdit,
   onSave,
@@ -173,32 +228,69 @@ export function LaunchDialog({
   ctx: Ctx;
   command: WorklistCommand;
   sessions: Session[];
+  /** For a scan command: exactly these scans of a session, whatever the choice of scans. */
+  only?: Record<string, string[]>;
   /** What this launch is, as a sentence. */
   what: string;
-  /** May change the inputs; otherwise only a password can be typed. */
+  /** May change the inputs and scans; otherwise only a password can be typed. */
   canEdit: boolean;
-  onSave?: (inputs: InputValues) => Promise<unknown>;
+  onSave?: (patch: Pick<WorklistPatch, 'inputs' | 'scans'>) => Promise<unknown>;
   onLaunched: (r: Launched) => void;
   onClose: () => void;
 }) {
-  const sample = sessions[0];
+  const onScans = command.level === 'scan';
+  const first = sessions.slice(0, 10);
+  const picked = useLoad(async () => {
+    if (!onScans) return first.length ? { session: first[0], scans: [] as Scan[] } : null;
+    for (const s of first) {
+      const scans = (await ctx.api.scans(s.id)).filter((x) => SCAN_ID.test(x.id));
+      if (scans.length) return { session: s, scans };
+    }
+    return null;
+  }, [onScans, first.map((s) => s.id).join()]);
+  const sample = picked.data?.session;
+  const sampleScan = onScans ? picked.data?.scans[0]?.id : undefined;
   const project = sample ? xnatProject(sample) : '';
   const got = useLoad(
     () =>
       sample
-        ? ctx.api.commandInputs(project, command.wrapperId, command.root, sample.id)
-        : Promise.resolve([]),
-    [project, command.wrapperId, command.root, sample?.id],
+        ? ctx.api.commandInputs(project, command.wrapperId, command.root, sample.id, sampleScan)
+        : Promise.resolve(null),
+    [project, command.wrapperId, command.root, sample?.id, sampleScan],
   );
   const [values, setValues] = useState<InputValues>(() => ({ ...command.inputs }));
   const [secrets, setSecrets] = useState<InputValues>({});
+  const [filter, setFilter] = useState(command.scans || '');
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState('');
   const inputs = got.data || [];
   const shown = (i: CommandInput) =>
     i.type === 'password' ? (secrets[i.name] ?? '') : (values[i.name] ?? i.default);
   const problems = got.data ? blockers(inputs, shown) : [];
   const several = new Set(sessions.map(xnatProject)).size > 1;
   const pname = ctx.projects.find((p) => p.id === project)?.name ?? project;
+  const runsOn = (s: Session, scan: Scan) =>
+    only?.[s.id] ? only[s.id].includes(scan.id) : picks(filter, scan);
+  const matching = sample && picked.data ? picked.data.scans.filter((x) => runsOn(sample, x)) : [];
+  const targets = async (): Promise<Target[]> => {
+    if (!onScans) return sessions.map((s) => ({ session: s.id }));
+    const out: Target[] = [];
+    for (let i = 0; i < sessions.length; i += 6) {
+      if (sessions.length > 6)
+        setProgress(`Finding scans in ${fmt.num(i)} of ${fmt.num(sessions.length)} sessions…`);
+      const found = await Promise.all(
+        sessions
+          .slice(i, i + 6)
+          .map(async (s) =>
+            (await ctx.api.scans(s.id))
+              .filter((x) => SCAN_ID.test(x.id) && runsOn(s, x))
+              .map((x) => ({ session: s.id, scan: x.id })),
+          ),
+      );
+      out.push(...found.flat());
+    }
+    return out;
+  };
   const launch = async () => {
     const overrides: InputValues = {};
     for (const i of inputs.filter(settable))
@@ -206,26 +298,54 @@ export function LaunchDialog({
         overrides[i.name] = values[i.name];
     const typed = Object.fromEntries(Object.entries(secrets).filter(([, v]) => v));
     const kept = command.inputs || {};
-    const changed =
+    const patch: Pick<WorklistPatch, 'inputs' | 'scans'> = {};
+    if (
       Object.keys(overrides).length !== Object.keys(kept).length ||
-      Object.entries(overrides).some(([k, v]) => kept[k] !== v);
+      Object.entries(overrides).some(([k, v]) => kept[k] !== v)
+    )
+      patch.inputs = overrides;
+    if (onScans && !only && filter.trim() !== (command.scans || '')) patch.scans = filter.trim();
     setBusy(true);
+    const total: Launched = { launched: 0, failed: 0, messages: [] };
+    let list: Target[] = [];
     try {
-      if (canEdit && onSave && changed && !(await onSave(overrides))) {
+      if (canEdit && onSave && Object.keys(patch).length && !(await onSave(patch))) {
         setBusy(false);
         return;
       }
-      onLaunched(
-        await ctx.api.launch(
+      list = await targets();
+      if (!list.length) {
+        ctx.toast('No scan in these sessions matches.');
+        setBusy(false);
+        setProgress('');
+        return;
+      }
+      for (let i = 0; i < list.length; i += LAUNCH_MAX) {
+        if (list.length > LAUNCH_MAX)
+          setProgress(`Launched ${fmt.num(i)} of ${fmt.num(list.length)}…`);
+        const r = await ctx.api.launch(
           command.wrapperId,
           command.root,
-          sessions.map((s) => s.id),
+          list.slice(i, i + LAUNCH_MAX),
           { ...overrides, ...typed },
-        ),
-      );
+        );
+        total.launched += r.launched;
+        total.failed += r.failed;
+        total.messages.push(...r.messages);
+      }
+      onLaunched(total);
     } catch (e) {
-      ctx.toast(errorText(e));
-      setBusy(false);
+      if (total.launched)
+        onLaunched({
+          launched: total.launched,
+          failed: list.length - total.launched,
+          messages: [errorText(e), ...total.messages],
+        });
+      else {
+        ctx.toast(errorText(e));
+        setBusy(false);
+        setProgress('');
+      }
     }
   };
   const field = (i: CommandInput) => (
@@ -251,11 +371,12 @@ export function LaunchDialog({
       foot={
         <>
           <span className="muted" style={{ fontSize: '13px' }}>
-            {!canEdit
-              ? "The worklist's owners set its inputs."
-              : onSave
-                ? 'Inputs you change are kept on the worklist for the next launch. A password never is.'
-                : ''}
+            {progress ||
+              (!canEdit
+                ? "The worklist's owners set what it runs with."
+                : onSave
+                  ? 'What you change is kept on the worklist for the next launch. A password never is.'
+                  : '')}
           </span>
           <span className="actions">
             <button className="btn" onClick={onClose}>
@@ -263,7 +384,7 @@ export function LaunchDialog({
             </button>
             <button
               className="btn primary"
-              disabled={busy || !got.data || problems.length > 0 || !sessions.length}
+              disabled={busy || !got.data || problems.length > 0}
               onClick={launch}
             >
               {busy ? 'Launching…' : `Launch on ${fmt.plural(sessions.length, 'session')}`}
@@ -274,14 +395,62 @@ export function LaunchDialog({
     >
       <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
         {what}
+        {onScans && ' It runs on scans, one run each.'}
         {' Each run creates output in XNAT.'}
         {several &&
           ` Defaults shown are ${pname}'s. Inputs left as they are use each project's own.`}
       </p>
+      {onScans && (
+        <div>
+          <label className="label" htmlFor="run-scans">
+            Scans
+          </label>
+          {only ? (
+            <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
+              Only the scans whose last run failed.
+            </p>
+          ) : (
+            <div className="inp">
+              <div className="field">
+                <input
+                  id="run-scans"
+                  autoComplete="off"
+                  placeholder="Every scan"
+                  value={filter}
+                  disabled={busy || !canEdit}
+                  onChange={(ev) => setFilter(ev.target.value)}
+                />
+              </div>
+              <span className="inp-about">
+                Words a scan's type or series description holds, separated by commas, such as T1,
+                FLAIR. Leave it empty to run on every scan.
+              </span>
+            </div>
+          )}
+          {sample && picked.data && (
+            <p className="muted" style={{ margin: '8px 0 0', fontSize: '13px' }}>
+              {`In ${sample.label}: ${matching.length} of ${fmt.plural(picked.data.scans.length, 'scan')}`}
+              {matching.length > 0 &&
+                `, ${matching
+                  .slice(0, 6)
+                  .map((x) => `${x.id} ${x.type || x.desc}`.trim())
+                  .join(', ')}${matching.length > 6 ? '…' : ''}`}
+              .
+            </p>
+          )}
+        </div>
+      )}
       <div>
         <span className="label">Inputs</span>
-        {got.loading && <Loading what="the command's inputs" />}
+        {(picked.loading || got.loading) && <Loading what="the command's inputs" />}
         {got.error && <Failed error={got.error} />}
+        {picked.data === null && !picked.loading && (
+          <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
+            {onScans
+              ? 'None of the first sessions has a scan to read the inputs from.'
+              : 'There is no session to run on.'}
+          </p>
+        )}
         {got.data && !inputs.length && (
           <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
             This command has no inputs to set.
@@ -309,5 +478,47 @@ export function LaunchDialog({
         </div>
       ))}
     </Modal>
+  );
+}
+
+/** Every run on a session, each with what it ran on: by scan, then newest first. */
+export function RunList({ ctx, session, runs }: { ctx: Ctx; session: Session; runs: Run[] }) {
+  const onScans = runs.some((r) => r.scan);
+  const scans = useLoad(
+    () => (onScans ? ctx.api.scans(session.id) : Promise.resolve(null)),
+    [onScans, session.id],
+  );
+  const named = new Map((scans.data || []).map((s) => [s.id, s.type || s.desc]));
+  const newest = new Set(latest(runs).map((r) => r.id));
+  const order = (r: Run) => r.scan ?? '';
+  const sorted = [...runs].sort((a, b) =>
+    order(a).localeCompare(order(b), undefined, { numeric: true }),
+  );
+  return (
+    <div className="run-list" aria-label="Runs">
+      {sorted.map((r) => {
+        const [label, tone] = RUN(r.status);
+        return (
+          <div key={r.id} className={`run-row${newest.has(r.id) ? '' : ' old'}`}>
+            <span className="run-what">
+              {r.scan ? (
+                <>
+                  {`Scan ${r.scan}`}
+                  {named.get(r.scan) && <span className="muted"> {named.get(r.scan)}</span>}
+                </>
+              ) : (
+                'Session'
+              )}
+            </span>
+            <Pill tone={tone} dot>
+              {label}
+            </Pill>
+            <span className="muted num" style={{ marginLeft: 'auto' }}>
+              {fmt.rel(when(r.at))}
+            </span>
+          </div>
+        );
+      })}
+    </div>
   );
 }

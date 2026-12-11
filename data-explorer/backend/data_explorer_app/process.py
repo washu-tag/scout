@@ -14,7 +14,10 @@ from .settings import Settings
 
 _ID = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
 _XSI = re.compile(r"^[A-Za-z0-9_]{1,32}:[A-Za-z0-9_]{1,64}$")
-_SESSION = re.compile(r"/experiments/([A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127})")
+_TARGET = re.compile(
+    r"/experiments/([A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127})"
+    r"(?:/scans/([A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}))?$"
+)
 _INPUT = re.compile(r"^[A-Za-z0-9_.\-]{1,100}$")
 MAX_LAUNCH = 200
 MAX_INPUTS = 50
@@ -177,28 +180,30 @@ async def inputs(
 async def runs(
     settings: Settings, token: str, project: str, username: str
 ) -> list[dict]:
-    """The project's containers that this user launched."""
+    """The project's containers that this user launched, each with the session, and the scan
+    for a scan's run, it ran on."""
     project = _check(project, _ID, "project")
     found = await _json(settings, token, f"/xapi/projects/{project}/containers", {})
     out = []
     for c in found if isinstance(found, list) else []:
         if not isinstance(c, dict) or c.get("user-id") != username:
             continue
-        session = next(
+        on = next(
             (
-                m.group(1)
+                m
                 for i in c.get("inputs") or []
                 if isinstance(i, dict)
                 and i.get("type") == "wrapper-external"
-                and (m := _SESSION.search(str(i.get("value") or "")))
+                and (m := _TARGET.search(str(i.get("value") or "")))
             ),
             None,
         )
-        if session:
+        if on:
             out.append(
                 {
                     "id": c.get("id"),
-                    "session": session,
+                    "session": on.group(1),
+                    "scan": on.group(2),
                     "wrapperId": c.get("wrapper-id"),
                     "status": c.get("status") or "",
                     "at": c.get("status-time"),
@@ -212,13 +217,13 @@ async def launch(
     token: str,
     wrapper_id: int,
     root: str,
-    sessions: list[str],
+    targets: list[tuple[str, str | None]],
     project_of: dict[str, str],
     chosen: dict | None = None,
 ) -> dict:
-    """Launches one wrapper on each session, one bulk launch per project, with the same input
-    values for every run. Sessions are placed in projects from a lookup as the user, never from
-    the request."""
+    """Launches one wrapper on each target, a session or one of its scans, one bulk launch per
+    project, with the same input values for every run. Sessions are placed in projects from a
+    lookup as the user, never from the request."""
     if not settings.allow_launch:
         raise HTTPException(
             403, "Launching XNAT processing is turned off for Data Explorer here."
@@ -226,18 +231,20 @@ async def launch(
     wrapper_id = _wrapper(wrapper_id)
     root = _check(root, _ID, "command input")
     chosen = check_inputs(chosen, root)
-    if not sessions or len(sessions) > MAX_LAUNCH:
-        raise HTTPException(400, f"Launch on one to {MAX_LAUNCH} sessions at a time.")
+    if not targets or len(targets) > MAX_LAUNCH:
+        raise HTTPException(
+            400, f"Launch on one to {MAX_LAUNCH} sessions or scans at a time."
+        )
     by_project: dict[str, list[str]] = defaultdict(list)
-    for sid in dict.fromkeys(sessions):
+    for sid, scan in dict.fromkeys(targets):
         if sid not in project_of:
             raise HTTPException(
                 404, f"{_check(sid, _ID, 'session')} is not in your XNAT projects."
             )
-        by_project[project_of[sid]].append(sid)
+        by_project[project_of[sid]].append(_target(sid, scan))
     launched, failed = 0, []
-    for project, ids in by_project.items():
-        body = {**chosen, root: json.dumps([_target(sid) for sid in ids])}
+    for project, paths in by_project.items():
+        body = {**chosen, root: json.dumps(paths)}
         path = f"/xapi/projects/{_check(project, _ID, 'project')}/wrappers/{wrapper_id}"
         report = await xnat.post_json(
             settings, token, f"{path}/root/{root}/bulklaunch", body

@@ -13,11 +13,12 @@ import { fmt, iso } from './format';
 import { isNonImage } from './scans';
 import { projectRoles, xnatProject } from './inactive';
 import { dropLegacyWorklists, legacyWorklists, type StoredWorklist } from './lists';
-import { LaunchDialog, RUN, when } from './process';
+import { LaunchDialog, RUN, RunList, latest, summary, tallyOf, when } from './process';
 import type {
   Activity as ActivityEntry,
   Api,
   Command,
+  CommandLevel,
   Filter,
   ItemResult,
   ItemState,
@@ -126,10 +127,10 @@ function status(w: LoadedWorklist, it: Item, run?: Run | null): [string, Tone] {
   if (w.kind === 'annotate') return ['Annotated', 'emerald'];
   return ['Done', 'emerald'];
 }
-function progress(w: LoadedWorklist, runs: Map<string, Run> | null) {
+function progress(w: LoadedWorklist, runs: RunMap | null) {
   const done =
     w.kind === 'process'
-      ? w.items.filter((i) => RUN(runs?.get(i.id)?.status)[2] === 'final').length
+      ? w.items.filter((i) => RUN(summary(runs?.get(i.id))?.status)[2] === 'final').length
       : w.items.filter((i) => i.state !== 'todo').length;
   return {
     done,
@@ -168,8 +169,10 @@ const normalize = (w: Worklist | LoadedWorklist): LoadedWorklist => ({
 });
 
 /* ---------- runs from XNAT, for processing worklists ---------- */
+/** A worklist's runs by session, newest first. */
+type RunMap = Map<string, Run[]>;
 function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
-  const [runs, setRuns] = useState<Map<string, Run> | null>(null);
+  const [runs, setRuns] = useState<RunMap | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
   const api = ctx.api;
@@ -193,17 +196,16 @@ function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
   useEffect(() => {
     if (!projectKey || wrapperId == null) return;
     Promise.all(projectKey.split(',').map((p) => api.runs(p))).then((lists) => {
-      const m = new Map<string, Run>();
+      const m: RunMap = new Map();
       for (const r of lists.flat())
-        if (r.wrapperId === wrapperId) {
-          const cur = m.get(r.session);
-          if (!cur || (Number(r.id) || 0) > (Number(cur.id) || 0)) m.set(r.session, r);
-        }
+        if (r.wrapperId === wrapperId) m.set(r.session, [...(m.get(r.session) || []), r]);
+      for (const l of m.values()) l.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
       setRuns(m);
       setError(null);
     }, setError);
   }, [api, projectKey, wrapperId, tick, launchedAt]);
-  const live = !!runs && [...runs.values()].some((r) => RUN(r.status)[2] === 'live');
+  const live =
+    !!runs && [...runs.values()].some((l) => latest(l).some((r) => RUN(r.status)[2] === 'live'));
   const mode = api.mode;
   useEffect(() => {
     if (!live) return;
@@ -215,8 +217,13 @@ function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
 type Runs = ReturnType<typeof useRuns>;
 
 /* ---------- the task for each session ---------- */
-type PickedCommand = Command & { where: string; on: number; off: string[] };
-const asCommand = (c: Command | undefined): WorklistCommand | null =>
+type PickedCommand = Command & {
+  where: string;
+  level: CommandLevel;
+  on: number;
+  off: string[];
+};
+const asCommand = (c: PickedCommand | undefined): WorklistCommand | null =>
   c
     ? {
         wrapperId: c.wrapperId,
@@ -225,8 +232,15 @@ const asCommand = (c: Command | undefined): WorklistCommand | null =>
         description: c.description,
         image: c.image,
         root: c.root,
+        ...(c.level === 'scan' ? { level: c.level } : {}),
       }
     : null;
+const sameCommand = (a: WorklistCommand | null, b: WorklistCommand | null) =>
+  !!a && !!b && a.wrapperId === b.wrapperId && (a.level || 'session') === (b.level || 'session');
+// The scan type that goes with a session type, as xnat:mrScanData with xnat:mrSessionData. XNAT
+// lists a command made for scans only when asked about a scan type.
+const scanType = (xsiType: string) =>
+  /SessionData$/.test(xsiType) ? xsiType.replace(/SessionData$/, 'ScanData') : '';
 function TaskPicker({
   ctx,
   sessions,
@@ -257,27 +271,34 @@ function TaskPicker({
       kind !== 'process'
         ? Promise.resolve(null)
         : Promise.all(
-            pairs.map(([p, x]) =>
-              ctx.api.commands(p, x).then((l) => l.map((c) => ({ ...c, where: p }))),
+            pairs.flatMap(([p, x]) =>
+              (
+                [
+                  ['session', x],
+                  ['scan', scanType(x)],
+                ] as [CommandLevel, string][]
+              )
+                .filter(([, t]) => t)
+                .map(([level, t]) =>
+                  ctx.api.commands(p, t).then((l) => l.map((c) => ({ ...c, where: p, level }))),
+                ),
             ),
           ).then((lists) => {
-            const m = new Map<number, PickedCommand>();
+            const m = new Map<string, PickedCommand>();
             for (const c of lists.flat()) {
               if (!c.root) continue;
-              const cur = m.get(c.wrapperId) || { ...c, on: 0, off: [] };
+              const key = `${c.level}:${c.wrapperId}`;
+              const cur = m.get(key) || { ...c, on: 0, off: [] };
               if (c.enabled) cur.on++;
-              else cur.off.push(c.where);
-              m.set(c.wrapperId, cur);
+              else if (!cur.off.includes(c.where)) cur.off.push(c.where);
+              m.set(key, cur);
             }
             return [...m.values()].sort((a, b) => b.on - a.on || a.label.localeCompare(b.label));
           }),
     [kind, pairs.map((x) => x.join('|')).join()],
   );
   useEffect(() => {
-    if (
-      commands.data &&
-      !commands.data.some((c) => c.on && command && c.wrapperId === command.wrapperId)
-    )
+    if (commands.data && !commands.data.some((c) => c.on && sameCommand(asCommand(c), command)))
       setCommand(asCommand(commands.data.find((c) => c.on)));
   }, [commands.data, command, setCommand]);
   return (
@@ -315,32 +336,41 @@ function TaskPicker({
           {commands.data &&
             (commands.data.length ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {commands.data.map((c) => (
-                  <label
-                    key={c.wrapperId}
-                    className={`radio-card${command && command.wrapperId === c.wrapperId ? ' on' : ''}`}
-                  >
-                    <input
-                      type="radio"
-                      name="wl-cmd"
-                      disabled={!c.on}
-                      checked={!!command && command.wrapperId === c.wrapperId}
-                      onChange={() => setCommand(asCommand(c))}
-                    />
-                    <span>
-                      <b>
-                        {c.label}{' '}
-                        <span className="mono muted" style={{ fontWeight: 400, fontSize: '12px' }}>
-                          {c.image}
-                        </span>
-                      </b>
+                {commands.data.map((c) => {
+                  const on = sameCommand(asCommand(c), command);
+                  return (
+                    <label
+                      key={`${c.level}:${c.wrapperId}`}
+                      className={`radio-card${on ? ' on' : ''}`}
+                    >
+                      <input
+                        type="radio"
+                        name="wl-cmd"
+                        disabled={!c.on}
+                        checked={on}
+                        onChange={() => setCommand(asCommand(c))}
+                      />
                       <span>
-                        {c.description}
-                        {c.off.length ? ` Not enabled in ${c.off.join(', ')}.` : ''}
+                        <b>
+                          {c.label}{' '}
+                          <span
+                            className="mono muted"
+                            style={{ fontWeight: 400, fontSize: '12px' }}
+                          >
+                            {c.image}
+                          </span>
+                        </b>
+                        <span>
+                          {c.description.replace(/([^.!?])$/, '$1.')}
+                          {c.level === 'scan'
+                            ? ' Runs on the scans you choose in each session.'
+                            : ''}
+                          {c.off.length ? ` Not enabled in ${c.off.join(', ')}.` : ''}
+                        </span>
                       </span>
-                    </span>
-                  </label>
-                ))}
+                    </label>
+                  );
+                })}
               </div>
             ) : (
               <div className="note t-amber">
@@ -639,9 +669,7 @@ function ChangeTask({
   const [kind, setKind] = useState<WorklistKind>(was);
   const [command, setCommand] = useState<WorklistCommand | null>(w.command || null);
   const started = w.items.filter((i) => i.state !== 'todo').length;
-  const unchanged =
-    kind === was &&
-    (kind !== 'process' || (command && w.command && command.wrapperId === w.command.wrapperId));
+  const unchanged = kind === was && (kind !== 'process' || sameCommand(command, w.command || null));
   const blocked = unchanged || (kind === 'process' && !command);
   const save = async () => {
     if (
@@ -1253,16 +1281,27 @@ function Overview({
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const k = KINDS[w.kind] || KINDS.review;
   const runMap = runs.runs;
+  const onScans = w.command?.level === 'scan';
   const goneIds = new Set(known.missing);
   const notRun =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => known.map.has(i.id) && !runMap.get(i.id))
+      ? w.items.filter((i) => known.map.has(i.id) && !runMap.get(i.id)?.length)
       : [];
   const failed =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => RUN(runMap.get(i.id)?.status)[0] === 'Failed')
+      ? w.items.filter((i) => RUN(summary(runMap.get(i.id))?.status)[0] === 'Failed')
       : [];
   const toLaunch = notRun.length ? notRun : failed;
+  // A scan command reruns only the scans whose last run failed.
+  const failedScans = (ids: string[]) =>
+    Object.fromEntries(
+      ids.map((id) => [
+        id,
+        latest(runMap?.get(id))
+          .filter((r) => RUN(r.status)[0] === 'Failed' && r.scan)
+          .map((r) => r.scan!),
+      ]),
+    );
   const counts = (list: string[]) => {
     const m: Record<string, number> = {};
     for (const x of list) m[x] = (m[x] || 0) + 1;
@@ -1270,7 +1309,7 @@ function Overview({
   };
   const tally =
     w.kind === 'process'
-      ? counts(w.items.map((i) => RUN(runMap?.get(i.id)?.status)[0]))
+      ? counts(w.items.map((i) => RUN(summary(runMap?.get(i.id))?.status)[0]))
       : counts(w.items.map((i) => status(w, i)[0]));
   const todo = w.items.filter((i) => i.state === 'todo');
   const n: Record<Show, number> = {
@@ -1705,7 +1744,8 @@ function Overview({
             {rows.map(([it, i]) => {
               const s = known.map.get(it.id);
               const gone = goneIds.has(it.id);
-              const run = runMap?.get(it.id);
+              const run = summary(runMap?.get(it.id));
+              const scans = onScans ? latest(runMap?.get(it.id)).length : 0;
               const [l, t] = status(w, it, run);
               const flagged = it.qc
                 ? Object.values(it.qc.scans || {}).filter((v) => v !== 'usable').length
@@ -1730,6 +1770,11 @@ function Overview({
                     <Pill tone={t} dot>
                       {l}
                     </Pill>
+                    {scans > 0 && (
+                      <div className="muted" style={{ fontSize: '12.5px', marginTop: '4px' }}>
+                        {fmt.plural(scans, 'scan')}
+                      </div>
+                    )}
                   </td>
                   <td style={{ fontWeight: 600 }}>
                     {s ? s.label : <span className="mono">{it.id}</span>}
@@ -1807,13 +1852,14 @@ function Overview({
           ctx={ctx}
           command={w.command}
           sessions={launching}
+          only={onScans && !notRun.length ? failedScans(launching.map((s) => s.id)) : undefined}
           what={
             notRun.length
               ? `On ${fmt.plural(launching.length, 'session')} not run yet.`
               : `On ${fmt.plural(launching.length, 'session')} whose last run failed.`
           }
           canEdit={owner}
-          onSave={(inputs) => wl.update({ inputs })}
+          onSave={(patch) => wl.update(patch)}
           onLaunched={launched}
           onClose={() => setLaunching(null)}
         />
@@ -1872,6 +1918,8 @@ function Activity({ ctx, w, known }: { ctx: Ctx; w: LoadedWorklist; known: Known
         return `launched ${fmt.plural(d.sessions || 0, 'run')}`;
       case 'inputs':
         return "changed the command's inputs";
+      case 'scans':
+        return 'changed the scans the command runs on';
       default:
         return e.action;
     }
@@ -1989,7 +2037,7 @@ function Runner({
         </div>
       </div>
     );
-  const run = runs.runs?.get(item.id);
+  const run = summary(runs.runs?.get(item.id));
   const [label, tone] = status(w, item, run);
   const by = item.state !== 'todo' ? item.doneBy : item.assignee;
   const actions =
@@ -2417,16 +2465,21 @@ function ProcessPanel({
 }) {
   const w = wl.w;
   const [launching, setLaunching] = useState(false);
+  const all = runs.runs?.get(session.id) || [];
+  const onScans = w.command?.level === 'scan';
+  const failedScans = latest(all)
+    .filter((r) => RUN(r.status)[0] === 'Failed' && r.scan)
+    .map((r) => r.scan!);
   const runStatus = run?.status;
   const prev = useRef(runStatus);
   useEffect(() => {
     if (runStatus && prev.current !== runStatus && RUN(runStatus)[2] === 'final') refresh();
     prev.current = runStatus;
   }, [runStatus, refresh]);
-  const launched = () => {
+  const launched = (r: Launched) => {
     setLaunching(false);
-    wl.update({ launched: true, count: 1 });
-    ctx.toast('Launched.');
+    wl.update({ launched: true, count: r.launched });
+    ctx.toast(r.launched > 1 ? `Launched ${fmt.plural(r.launched, 'run')}.` : 'Launched.');
     runs.reload();
   };
   return (
@@ -2449,7 +2502,11 @@ function ProcessPanel({
           )}
           {w.command && ctx.me.canLaunch && (!run || RUN(run.status)[0] === 'Failed') && (
             <button className="btn sm primary" onClick={() => setLaunching(true)}>
-              {run ? 'Run again' : 'Run on this session'}
+              {run
+                ? onScans && failedScans.length
+                  ? 'Rerun failed scans'
+                  : 'Run again'
+                : 'Run on this session'}
             </button>
           )}
         </span>
@@ -2457,11 +2514,13 @@ function ProcessPanel({
       <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
         {!run
           ? 'Not run on this session yet.'
-          : RUN(run.status)[2] === 'live'
-            ? 'Running in XNAT. This updates by itself.'
-            : RUN(run.status)[0] === 'Complete'
-              ? 'Finished. Its output is listed under Files below.'
-              : `The run ended with status “${run.status}”. `}
+          : onScans
+            ? `Last run on each scan: ${tallyOf(latest(all))}. `
+            : RUN(run.status)[2] === 'live'
+              ? 'Running in XNAT. This updates by itself.'
+              : RUN(run.status)[0] === 'Complete'
+                ? 'Finished. Its output is listed under Files below.'
+                : `The run ended with status “${run.status}”. `}
         {run && RUN(run.status)[2] !== 'live' && RUN(run.status)[0] !== 'Complete' && (
           <OutLink
             ctx={ctx}
@@ -2472,14 +2531,16 @@ function ProcessPanel({
           </OutLink>
         )}
       </p>
+      {all.length > 0 && <RunList ctx={ctx} session={session} runs={all} />}
       {launching && w.command && (
         <LaunchDialog
           ctx={ctx}
           command={w.command}
           sessions={[session]}
+          only={onScans && failedScans.length ? { [session.id]: failedScans } : undefined}
           what={`On ${session.label}${run ? ', again' : ''}.`}
           canEdit={w.role === 'owner'}
-          onSave={(inputs) => wl.update({ inputs })}
+          onSave={(patch) => wl.update(patch)}
           onLaunched={launched}
           onClose={() => setLaunching(false)}
         />

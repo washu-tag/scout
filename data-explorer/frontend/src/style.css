@@ -2811,6 +2811,34 @@ tr.sel td {
   gap: 12px;
   border-color: var(--indigo-line);
 }
+/* Runs on a session, in its processing panel. */
+.run-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.run-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 13.5px;
+}
+.run-row:first-child {
+  border-top: 0;
+}
+.run-row.old {
+  opacity: 0.7;
+}
+.run-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* A command's inputs, in the launch dialog. */
 .inputs {
   display: flex;

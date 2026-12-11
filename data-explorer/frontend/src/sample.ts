@@ -693,7 +693,27 @@ const SAMPLE_COMMANDS: Command[] = [
     root: 'session',
     enabled: true,
   },
+  {
+    wrapperId: 5,
+    name: 'debug-scan',
+    label: 'debug-scan',
+    description: 'Run the debug container with a scan mounted and create an output resource',
+    image: 'busybox:latest',
+    root: 'scan',
+    enabled: true,
+  },
+  {
+    wrapperId: 9,
+    name: 'dcm2niix-scan',
+    label: 'dcm2niix',
+    description: "Convert a scan's DICOM to NIfTI, with a BIDS sidecar",
+    image: 'xnat/dcm2niix:1.0',
+    root: 'scan',
+    enabled: true,
+  },
 ];
+// Commands whose context is a scan type, so XNAT lists them for scans and not for sessions.
+const SCAN_COMMANDS = new Set([5, 9]);
 const textInput = (
   name: string,
   value: string,
@@ -710,29 +730,57 @@ const textInput = (
   hasDefault: !!value,
   ...more,
 });
+const DEBUG_INPUTS = [
+  textInput('command', 'echo hello world', {
+    required: true,
+    description: 'The shell command the container runs.',
+  }),
+  textInput('output-file', 'out.txt', {
+    description: 'The file in /output that takes its output.',
+  }),
+];
 const SAMPLE_INPUTS: Record<number, CommandInput[]> = {
-  4: [
-    textInput('command', 'echo hello world', {
-      required: true,
-      description: 'The shell command the container runs.',
+  4: DEBUG_INPUTS,
+  5: DEBUG_INPUTS,
+  9: [
+    textInput('bids', 'true', {
+      type: 'boolean',
+      label: 'Write a BIDS sidecar',
+      description: 'A JSON file of the scan parameters next to each image.',
     }),
-    textInput('output-file', 'out.txt', {
-      description: 'The file in /output that takes its output.',
+    textInput('compression', 'y', {
+      type: 'select-one',
+      label: 'Compression',
+      options: ['y', 'n', 'i'],
+      description: 'y compresses with gzip, i uses pigz, n leaves it uncompressed.',
+    }),
+    textInput('other-options', '', {
+      label: 'Other options',
+      advanced: true,
+      description: 'More dcm2niix flags, as typed on its command line.',
     }),
   ],
 };
+interface SampleRun {
+  id: number;
+  session: string;
+  scan?: string;
+  wrapperId: number;
+  at: number;
+  inputs: InputValues;
+}
 export function sampleApi(): Api {
   const db = buildSample();
-  const runs: Record<string, { id: number; wrapperId: number; at: number; inputs: InputValues }> =
-    {};
+  const runs: SampleRun[] = [];
   // A simulated run: queued a few seconds, running up to 20, then complete (about one in nine fails).
-  const runStatus = (session: string, r: { wrapperId: number; at: number }) => {
+  const runStatus = (r: SampleRun) => {
+    const key = r.session + (r.scan || '');
     const t = (Date.now() - r.at) / 1000;
     return t < 4
       ? 'Created'
-      : t < 12 + (session.charCodeAt(session.length - 2) % 10)
+      : t < 12 + (key.charCodeAt(key.length - 2) % 10)
         ? 'Running'
-        : (session.charCodeAt(session.length - 1) + r.wrapperId) % 9 === 0
+        : (key.charCodeAt(key.length - 1) + r.wrapperId + r.id) % 9 === 0
           ? 'Failed'
           : 'Complete';
   };
@@ -1098,16 +1146,28 @@ export function sampleApi(): Api {
           r.size ?? 0,
           (i) => `scan_${i + 1}_qc.gif`,
         );
-      if (runs[eid] && runStatus(eid, runs[eid]) === 'Complete')
-        add(
-          'session',
-          '',
-          'debug-session',
-          `/data/experiments/${eid}/resources/debug-session`,
-          1,
-          2048,
-          () => 'output.txt',
-        );
+      const made = new Set<string>();
+      for (const r of runs) {
+        const cmd = SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!;
+        const key = `${r.scan ?? ''}:${r.wrapperId}`;
+        if (r.session !== eid || made.has(key) || runStatus(r) !== 'Complete') continue;
+        made.add(key);
+        const base = `/data/experiments/${eid}${r.scan ? `/scans/${r.scan}` : ''}/resources`;
+        if (r.wrapperId === 9)
+          add('scan', r.scan!, 'NIFTI', `${base}/NIFTI`, 2, 6e6, (i) =>
+            i ? `${r.scan}.json` : `${r.scan}.nii.gz`,
+          );
+        else
+          add(
+            r.scan ? 'scan' : 'session',
+            r.scan || '',
+            cmd.name,
+            `${base}/${cmd.name}`,
+            1,
+            2048,
+            () => 'output.txt',
+          );
+      }
       return wait(groups, 150);
     },
     downloadUrl: () => null,
@@ -1124,31 +1184,30 @@ export function sampleApi(): Api {
     recordsZips: () => true,
     archiveUrl: () => null,
     refresh: () => {},
-    commands: () => wait(SAMPLE_COMMANDS, 200),
+    commands: (_project, xsiType) =>
+      wait(
+        SAMPLE_COMMANDS.filter((c) => /ScanData$/.test(xsiType) === SCAN_COMMANDS.has(c.wrapperId)),
+        200,
+      ),
     commandInputs: (_project, wrapperId) => wait(SAMPLE_INPUTS[wrapperId] || [], 250),
     runs: (project) =>
       wait(
-        Object.entries(runs)
-          .filter(([id]) => db.sessions.find((x) => x.id === id)?.project === project)
-          .map(([session, r]) => ({
+        runs
+          .filter((r) => db.sessions.find((x) => x.id === r.session)?.project === project)
+          .map((r) => ({
             id: r.id,
-            session,
+            session: r.session,
+            scan: r.scan ?? null,
             wrapperId: r.wrapperId,
             at: r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
-            status: runStatus(session, r),
+            status: runStatus(r),
           })),
         150,
       ),
-    launch: (wrapperId, root, sessions, inputs) => {
-      let n = 0;
-      for (const id of sessions)
-        runs[id] = {
-          id: ++n + Object.keys(runs).length,
-          wrapperId,
-          at: Date.now(),
-          inputs: inputs || {},
-        };
-      return wait({ launched: sessions.length, failed: 0, messages: [] }, 500);
+    launch: (wrapperId, root, targets, inputs) => {
+      for (const t of targets)
+        runs.push({ id: runs.length + 1, ...t, wrapperId, at: Date.now(), inputs: inputs || {} });
+      return wait({ launched: targets.length, failed: 0, messages: [] }, 500);
     },
     annotated: (eid) => {
       const x = db.extras[eid] || (db.extras[eid] = { assessors: [], resources: [] });

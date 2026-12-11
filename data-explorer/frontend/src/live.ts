@@ -484,20 +484,25 @@ export function liveApi(): Api {
             )
           ).commands,
       ),
-    commandInputs: (project, wrapperId, root, session) =>
-      fresh(
-        `inputs:${project}:${wrapperId}:${session}`,
-        async () =>
-          (
-            await getJson<{ inputs: CommandInput[] }>(
-              `/api/process/inputs?${qs({ project, wrapperId: String(wrapperId), root, session })}`,
-            )
-          ).inputs,
-      ),
+    commandInputs: (project, wrapperId, root, session, scan) =>
+      fresh(`inputs:${project}:${wrapperId}:${session}:${scan ?? ''}`, async () => {
+        const q = { project, wrapperId: String(wrapperId), root, session };
+        return (
+          await getJson<{ inputs: CommandInput[] }>(
+            `/api/process/inputs?${qs(scan === undefined ? q : { ...q, scan })}`,
+          )
+        ).inputs;
+      }),
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
-    launch: (wrapperId, root, sessions, inputs) =>
-      send('POST', '/api/process/launch', { wrapperId, root, sessions, inputs: inputs || {} }),
+    launch: (wrapperId, root, targets, inputs) =>
+      send('POST', '/api/process/launch', {
+        wrapperId,
+        root,
+        sessions: targets.filter((t) => t.scan === undefined).map((t) => t.session),
+        scans: targets.filter((t) => t.scan !== undefined),
+        inputs: inputs || {},
+      }),
     listsWhere: () => (shared() ? 'server' : 'browser'),
     downloadUrl: (path, zip) => `/api/download${path}${zip ? '?format=zip' : ''}`,
     text: (path) => getJson<FileText>(`/api/text${path}`),

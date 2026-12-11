@@ -58,7 +58,7 @@ describe('launching a command', () => {
       expect(launch).toHaveBeenCalledWith(
         4,
         'session',
-        sessions.map((s) => s.id),
+        sessions.map((s) => ({ session: s.id })),
         { command: 'ls /input' },
       ),
     );
@@ -95,10 +95,93 @@ describe('launching a command', () => {
     const dialog = await launchDialog(/^Launch on 2 sessions/);
     expect(within(dialog).getByLabelText(/^command/)).toHaveValue('pwd');
     expect(within(dialog).getByLabelText(/^command/)).toBeDisabled();
-    expect(within(dialog).getByText("The worklist's owners set its inputs.")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("The worklist's owners set what it runs with."),
+    ).toBeInTheDocument();
     await act(async () =>
       fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 2 sessions' })),
     );
     expect(launch.mock.calls[0][3]).toEqual({ command: 'pwd' });
+  });
+});
+
+const DCM = { wrapperId: 9, label: 'dcm2niix', root: 'scan', level: 'scan' as const };
+
+describe('commands made for scans', () => {
+  it('are offered beside session commands and keep their level', async () => {
+    const api = sampleApi();
+    const sessions = await someSessions(api);
+    const { id } = await api.createList({
+      name: 'Debug runs',
+      items: sessions.map((s) => ({ session: s.id })),
+    });
+    await openList(api);
+    const change = await screen.findByRole('button', { name: 'Change task' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(change));
+    const dialog = await screen.findByRole('dialog', { name: 'Change task' });
+    await act(async () => fireEvent.click(within(dialog).getByLabelText(/Process/)));
+    const scanCommand = await within(dialog).findByRole(
+      'radio',
+      { name: /^dcm2niix .*Runs on the scans you choose/ },
+      { timeout: 3000 },
+    );
+    expect(within(dialog).getByRole('radio', { name: /^debug-session/ })).toBeInTheDocument();
+    await act(async () => fireEvent.click(scanCommand));
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Change task' })),
+    );
+    await waitFor(async () => expect((await api.list(id)).command?.level).toBe('scan'));
+  });
+
+  it('run on the scans the owner picks, and the choice is kept', async () => {
+    const api = sampleApi();
+    const sessions = await someSessions(api);
+    const { id } = await processList(api, sessions, { command: DCM });
+    const launch = vi.spyOn(api, 'launch');
+    await openList(api);
+    const button = await screen.findByRole(
+      'button',
+      { name: /^Launch on 2 sessions/ },
+      { timeout: 3000 },
+    );
+    await act(async () => fireEvent.click(button));
+    const dialog = await screen.findByRole('dialog', { name: 'Run dcm2niix' });
+    await within(dialog).findByLabelText(/^Write a BIDS sidecar/, {}, { timeout: 3000 });
+    fireEvent.change(within(dialog).getByLabelText('Scans'), { target: { value: 'lung, MIP' } });
+    const scans = await Promise.all(sessions.map((s) => api.scans(s.id)));
+    const picked = scans[0].filter((x) => /lung|mip/i.test(`${x.type} ${x.desc}`));
+    expect(
+      within(dialog).getByText(
+        new RegExp(`^In ${sessions[0].label}: ${picked.length} of ${scans[0].length} scans`),
+      ),
+    ).toBeInTheDocument();
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 2 sessions' })),
+    );
+    const targets = sessions.flatMap((s, n) =>
+      scans[n]
+        .filter((x) => /lung|mip/i.test(`${x.type} ${x.desc}`))
+        .map((x) => ({ session: s.id, scan: x.id })),
+    );
+    await waitFor(() => expect(launch).toHaveBeenCalledWith(9, 'scan', targets, {}));
+    expect((await api.list(id)).command?.scans).toBe('lung, MIP');
+  });
+
+  it("list every scan's run on the session", async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    await processList(api, [s], { command: DCM });
+    const scans = await api.scans(s.id);
+    await api.launch(
+      9,
+      'scan',
+      scans.slice(0, 2).map((x) => ({ session: s.id, scan: x.id })),
+    );
+    await openList(api);
+    const row = await screen.findByText(s.label, {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(row));
+    const runs = await screen.findByRole('generic', { name: 'Runs' }, { timeout: 3000 });
+    for (const x of scans.slice(0, 2))
+      expect(within(runs).getByText(`Scan ${x.id}`)).toBeInTheDocument();
   });
 });

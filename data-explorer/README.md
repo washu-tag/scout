@@ -50,7 +50,13 @@ and namespace use the `data-explorer` id too.
   CSV, not written to XNAT), **Annotate** (opens the XNAT viewer and reads ROI collections back from
   XNAT), or **Process** (an XNAT Container Service command run on every session, below).
 - **Processing** runs XNAT Container Service commands as the signed-in user. Run status is read
-  from the containers the user launched. Before a launch the page reads the command's inputs from
+  from the containers the user launched. Commands come from asking XNAT what runs on each session
+  type and on its scan type (`xnat:mrScanData` for `xnat:mrSessionData`), since XNAT lists a
+  command made for scans only for a scan type. A scan command runs once per scan, on every scan
+  of each session or on those whose type or series description holds one of the words the owner
+  keeps on the worklist; rerunning one runs only the scans whose last run failed. Scans whose IDs
+  hold spaces or commas are left out. More than 200 runs go to XNAT 200 at a time. Before a
+  launch the page reads the command's inputs from
   Container Service's bulk launcher for one of the sessions and shows the ones a user may set,
   with that project's defaults. Values that differ from the defaults go with every run, and
   owners' changes are kept on the worklist for the next launch; a password's value is never read

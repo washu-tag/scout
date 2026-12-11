@@ -875,16 +875,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user: CurrentUser,
         wrapper_id: int = Body(alias="wrapperId"),
         root: str = Body(),
-        sessions: list[str] = Body(max_length=process.MAX_LAUNCH),
+        sessions: list[str] = Body([], max_length=process.MAX_LAUNCH),
+        scans: list[dict[str, str]] = Body([], max_length=process.MAX_LAUNCH),
         inputs: dict[str, str] | None = Body(None),
     ):
+        targets = [(s, None) for s in sessions] + [
+            (t.get("session"), t.get("scan")) for t in scans
+        ]
         return await process.launch(
             app.state.settings,
             user.token,
             wrapper_id,
             root,
-            sessions,
-            await project_of(user, sessions),
+            targets,
+            await project_of(user, [s for s, _ in targets]),
             inputs,
         )
 

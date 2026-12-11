@@ -552,7 +552,9 @@ def run_launch(monkeypatch, settings, sessions, project_of):
 
     monkeypatch.setattr(xnat, "post_json", fake_post)
     result = asyncio.run(
-        process.launch(settings, "t", 4, "session", sessions, project_of)
+        process.launch(
+            settings, "t", 4, "session", [(s, None) for s in sessions], project_of
+        )
     )
     return result, calls
 
@@ -634,6 +636,7 @@ def test_runs_keep_only_the_session_and_status(monkeypatch):
         {
             "id": 7,
             "session": "E1",
+            "scan": None,
             "wrapperId": 4,
             "status": "Complete",
             "at": 1700000000000,

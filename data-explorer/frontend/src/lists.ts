@@ -282,7 +282,7 @@ export function localLists(
         w.launchedAt = now();
         log(w, 'launched', null, { sessions: patch.count || 0 });
       }
-      if ('name' in patch || 'kind' in patch || 'inputs' in patch) owner(w);
+      if (['name', 'kind', 'inputs', 'scans'].some((k) => k in patch)) owner(w);
       if (patch.name !== undefined) {
         w.name = patch.name;
         log(w, 'renamed', null, { name: patch.name });
@@ -302,11 +302,12 @@ export function localLists(
         w.command = patch.kind === 'process' ? patch.command || null : null;
         log(w, 'task', null, { kind: w.kind, command: w.command && w.command.label });
       }
-      if (patch.inputs !== undefined) {
+      for (const key of ['inputs', 'scans'] as const) {
+        if (patch[key] === undefined) continue;
         if (w.kind !== 'process' || !w.command)
           fail(400, 'Only a processing worklist has command inputs.');
-        w.command = { ...w.command!, inputs: patch.inputs };
-        log(w, 'inputs', null, null);
+        w.command = { ...w.command!, [key]: patch[key] };
+        log(w, key, null, null);
       }
       return done({ ok: true });
     },
