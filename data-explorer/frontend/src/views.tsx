@@ -943,7 +943,7 @@ function AddPeople({
           </div>
         ) : (
           <>
-            <div className="field">
+            <div className="field combo">
               <input
                 id="people-q"
                 autoFocus
@@ -955,35 +955,35 @@ function AddPeople({
                   if (!ev.target.value.trim()) setFound([]);
                 }}
               />
-            </div>
-            {q.trim() && (
-              <div className="suggest" role="listbox" aria-label="People">
-                {suggestions.map((p) => (
-                  <button
-                    key={p.username}
-                    className="li"
-                    role="option"
-                    aria-selected={false}
-                    disabled={p.xnat === false}
-                    onClick={() => setWho(p)}
-                  >
-                    <Avatar name={p.name || p.username} />
-                    <span className="row-main">
-                      <span style={{ fontWeight: 600 }}>{p.name || p.username}</span>
-                      <span className="row-l2">
-                        {p.username}
-                        {p.xnat === false ? ' · no XNAT account yet' : ''}
+              {q.trim() && (
+                <div className="suggest" role="listbox" aria-label="People">
+                  {suggestions.map((p) => (
+                    <button
+                      key={p.username}
+                      className="li"
+                      role="option"
+                      aria-selected={false}
+                      disabled={p.xnat === false}
+                      onClick={() => setWho(p)}
+                    >
+                      <Avatar name={p.name || p.username} />
+                      <span className="row-main">
+                        <span style={{ fontWeight: 600 }}>{p.name || p.username}</span>
+                        <span className="row-l2">
+                          {p.username}
+                          {p.xnat === false ? ' · no XNAT account yet' : ''}
+                        </span>
                       </span>
-                    </span>
-                  </button>
-                ))}
-                {!suggestions.length && (
-                  <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-                    No one by that name has opened Data Explorer yet.
-                  </p>
-                )}
-              </div>
-            )}
+                    </button>
+                  ))}
+                  {!suggestions.length && (
+                    <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
+                      No one by that name has opened Data Explorer yet.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           </>
         )}
       </div>
