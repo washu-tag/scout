@@ -360,11 +360,14 @@ async def runs(settings: Settings, token: str, project: str) -> list[dict]:
         )
         if not on:
             continue
-        times = [
-            h["time-recorded"]
+        recorded = [
+            h.get("time-recorded")
             for h in c.get("history") or []
-            if isinstance(h, dict) and isinstance(h.get("time-recorded"), int)
+            if isinstance(h, dict)
         ]
+        times = [
+            t for t in recorded if isinstance(t, int) and not isinstance(t, bool)
+        ] or [t for t in recorded if isinstance(t, str) and len(t) <= 40]
         out.append(
             {
                 "id": c.get("id"),

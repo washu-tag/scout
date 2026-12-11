@@ -745,3 +745,24 @@ def test_a_commands_wrappers_name_its_runs(monkeypatch):
     ]
     with pytest.raises(HTTPException):
         asyncio.run(process.wrappers(Settings(), "t", True))
+
+
+def test_a_runs_launch_time_may_come_as_a_date_string(monkeypatch):
+    run = {
+        "id": 3,
+        "wrapper-id": 4,
+        "inputs": [
+            {
+                "type": "wrapper-external",
+                "name": "session",
+                "value": "/archive/experiments/E1",
+            }
+        ],
+        "history": [
+            {"status": "Running", "time-recorded": "2026-12-11T09:00:05.000+0000"},
+            {"status": "Created", "time-recorded": "2026-12-11T09:00:00.000+0000"},
+        ],
+    }
+    fake_get(monkeypatch, [run])
+    [found] = asyncio.run(process.runs(Settings(), "t", "P1"))
+    assert found["launched"] == "2026-12-11T09:00:00.000+0000"
