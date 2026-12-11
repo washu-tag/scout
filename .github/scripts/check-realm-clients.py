@@ -9,7 +9,10 @@ off, each as a string and as a boolean) and requires that:
   when on and no xnat client role when off;
 - the XNAT role reconciler's Keycloak client is confidential with only a service
   account, and both that account and the client's token scope hold only
-  realm-management view-users.
+  realm-management view-users;
+- the realm role legacy-xnat exists only when on, goes to exactly the groups in
+  legacyXnatGroups (scout-admin by default, plus ci/legacy-xnat-groups-values.yaml),
+  and is put in the `roles` client scope.
 """
 
 import json
@@ -21,6 +24,8 @@ import yaml
 
 CHART = Path("helm/keycloak-config-cli")
 CASES = ("off-string", "off-bool", "on-string", "on-bool")
+LEGACY = "legacy-xnat"
+LEGACY_SCOPE = [{"clientScope": "roles", "roles": [LEGACY]}]
 XNAT_CLIENTS = {"xnat", "xnat-tools", "xnat_role_reconciler_svc"}
 RECONCILER = "xnat_role_reconciler_svc"
 VIEW_USERS = ["view-users"]
@@ -34,8 +39,8 @@ RECONCILER_CLIENT = {
 }
 
 
-def realm(case: str) -> dict:
-    values = CHART / "ci" / f"xnat-{case}-values.yaml"
+def realm(case: str, values: Path | None = None) -> dict:
+    values = values or CHART / "ci" / f"xnat-{case}-values.yaml"
     out = subprocess.run(
         ["helm", "template", "t", str(CHART), "-f", str(values)],
         check=True,
@@ -55,6 +60,33 @@ def client_ids(realm: dict) -> list[str]:
 def xnat_group_roles(realm: dict, group: str) -> list[str] | None:
     found = [g for g in realm.get("groups", []) if g.get("name") == group]
     return (found[0].get("clientRoles") or {}).get("xnat") if found else None
+
+
+def legacy_holders(realm: dict) -> set[str]:
+    return {
+        g["name"]
+        for g in realm.get("groups", [])
+        if LEGACY in (g.get("realmRoles") or [])
+    }
+
+
+def legacy_problems(realms: dict[str, dict], groups: dict) -> list[str]:
+    found = []
+    for case, holders in (("off-string", set()), ("on-string", {"scout-admin"})):
+        declared = LEGACY in [r["name"] for r in realms[case]["roles"]["realm"]]
+        if declared != bool(holders) or legacy_holders(realms[case]) != holders:
+            found.append(f"{case}: {LEGACY} must go to exactly {sorted(holders)}")
+    if realms["on-string"].get("scopeMappings") != LEGACY_SCOPE:
+        found.append(
+            f"enableXnat on must map {LEGACY} into the roles client scope only"
+        )
+    if "scopeMappings" in realms["off-string"]:
+        found.append("enableXnat off must not render scopeMappings")
+    if legacy_holders(groups) != {"scout-admin", "data-manager"}:
+        found.append(
+            f"legacyXnatGroups: {LEGACY} went to {sorted(legacy_holders(groups))}"
+        )
+    return found
 
 
 def problems(realms: dict[str, dict]) -> list[str]:
@@ -98,7 +130,9 @@ def problems(realms: dict[str, dict]) -> list[str]:
 
 def main() -> int:
     try:
-        found = problems({case: realm(case) for case in CASES})
+        realms = {case: realm(case) for case in CASES}
+        groups = realm("groups", CHART / "ci" / "legacy-xnat-groups-values.yaml")
+        found = problems(realms) + legacy_problems(realms, groups)
     except subprocess.CalledProcessError:
         found = ["helm template failed; the chart render step shows the error"]
     except ValueError as exc:

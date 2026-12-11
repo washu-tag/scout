@@ -54,6 +54,11 @@ keycloak_terms_localizations: {}
 # prefix), display_name and description (optional, shown in the console).
 keycloak_site_groups: []
 
+# Groups whose members see XNAT's own pages: the Legacy XNAT launchpad chip and Data
+# Explorer's links into them. Names are scout-admin, scout-user (everyone) or a group
+# in keycloak_site_groups. Only used with enable_xnat.
+keycloak_legacy_xnat_groups: [scout-admin]
+
 # keycloak_token_lifespan (the Scout-wide 8h SSO session) lives in
 # scout_common/defaults so the launchpad role can share the same value; these
 # client-level lifespans derive from it.

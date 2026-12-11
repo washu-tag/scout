@@ -1,0 +1,6 @@
+# Legacy XNAT for admins and a site group; the other site group must not get the role.
+enableXnat: true
+siteGroups:
+  - name: data-manager
+  - name: xnat-form-manager
+legacyXnatGroups: [scout-admin, data-manager]

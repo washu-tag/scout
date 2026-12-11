@@ -1258,6 +1258,16 @@ keycloak_site_groups:
 A name is lowercase letters, digits and hyphens, and cannot start with `scout-`. Removing a
 group from the list leaves it in Keycloak; delete it in the Keycloak admin console.
 
+Only members of the groups in `keycloak_legacy_xnat_groups` see XNAT's own pages: the Legacy
+XNAT chip on the launchpad and Data Explorer's links into them. The list defaults to
+`[scout-admin]`. Add a site group, or `scout-user` to show them to everyone; `make install-auth`
+gives those groups the Keycloak realm role `legacy-xnat`. This hides links only: who can sign
+in to XNAT doesn't change.
+
+```yaml
+keycloak_legacy_xnat_groups: [scout-admin, data-manager]
+```
+
 The `xnat_role_reconciler` role README has the details and the runbook for its alerts.
 
 Plugins beyond the bundled openid plugin are **additive**: entries in `xnat_plugins` are installed *in addition to* the role's `xnat_plugins_default` (which carries the required openid plugin), so you never repeat or risk dropping it. Each entry names a source (`file`, `url`, `coordinates`, `s3`, or `image`) and optional config files — see the `xnat` role README.
@@ -1273,8 +1283,8 @@ xnat_plugin_s3_secret_access_key: $(echo -n ... | ansible-vault encrypt_string -
 The remaining XNAT variables have sane defaults and only need to be set to override them:
 
 ```yaml
-# The name Scout shows users for this XNAT (default: XNAT Core Services)
-xnat_site_name: XNAT Core Services
+# The name Scout shows users for this XNAT (default: Legacy XNAT)
+xnat_site_name: Legacy XNAT
 
 # The description on XNAT's launchpad chip, which is titled xnat_site_name. The
 # chip sits in the launchpad's Research data section, which launchpad_imaging_group_title

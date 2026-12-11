@@ -121,6 +121,10 @@ siteGroups: []
 #  - name: xnat-form-manager
 #    display_name: Form managers
 #    description: Can build and publish custom forms in XNAT
+# Groups whose members see XNAT's own pages: the Legacy XNAT launchpad chip and Data
+# Explorer's links into them. Each holds the realm role legacy-xnat. Names are
+# scout-admin, scout-user (everyone) or a group in siteGroups. Only with enableXnat.
+legacyXnatGroups: [scout-admin]
 
 secrets: {}
 #  KEYCLOAK_PASSWORD:

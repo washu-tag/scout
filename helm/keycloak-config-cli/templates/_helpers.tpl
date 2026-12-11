@@ -77,6 +77,23 @@ and hyphens, no `scout-` prefix (Scout's own groups), and no repeats.
 {{- end }}
 
 {{/*
+legacyXnatGroups as a JSON list, after checking that each names scout-admin, scout-user
+or a group in siteGroups.
+*/}}
+{{- define "keycloak-config-cli.legacyXnatGroups" -}}
+{{- $known := list "scout-admin" "scout-user" -}}
+{{- range $group := include "keycloak-config-cli.siteGroups" . | fromJsonArray -}}
+{{- $known = append $known $group.name -}}
+{{- end -}}
+{{- range $name := .Values.legacyXnatGroups -}}
+{{- if not (has ($name | toString) $known) -}}
+{{- fail (printf "legacyXnatGroups: %q is not scout-admin, scout-user or a group in siteGroups" ($name | toString)) -}}
+{{- end -}}
+{{- end -}}
+{{- .Values.legacyXnatGroups | default list | toJson -}}
+{{- end }}
+
+{{/*
 Create chart name and version as used by the chart label.
 */}}
 {{- define "keycloak-config-cli.chart" -}}

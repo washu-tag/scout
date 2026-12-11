@@ -87,7 +87,16 @@
           "description": "Scout admin tier; app client roles compose into this",
           "clientRole": false,
           "attributes": {}
-        }
+        }{{- if eq (.Values.enableXnat | toString) "true" }},
+        {{- /* A capability, granted to the groups in legacyXnatGroups: the launchpad and
+            Data Explorer show XNAT's own pages only to holders. It hides links and
+            grants nothing; XNAT's own access check stays xnat-access. */}}
+        {
+          "name": "legacy-xnat",
+          "description": "Sees links to XNAT's own pages",
+          "clientRole": false,
+          "attributes": {}
+        }{{- end }}
       ],
       "client": {
         "oauth2-proxy": [
@@ -261,6 +270,10 @@
         ]{{- end }}
       }
     },
+    {{- $legacyXnat := list }}
+    {{- if eq (.Values.enableXnat | toString) "true" }}
+    {{- $legacyXnat = include "keycloak-config-cli.legacyXnatGroups" . | fromJsonArray }}
+    {{- end }}
     "groups": [
       {
         "name": "scout-admin",
@@ -268,7 +281,7 @@
             `policy: [consoleAdmin]` attribute. Its value now lives as a MinIO
             client role, granted below. */}}
         "attributes": {},
-        "realmRoles": ["scout-admin"],
+        "realmRoles": ["scout-admin"{{ if has "scout-admin" $legacyXnat }}, "legacy-xnat"{{ end }}],
         "clientRoles": {
           "oauth2-proxy": [
             "oauth2-proxy-user"
@@ -313,7 +326,7 @@
       },
       {
         "name": "scout-user",
-        "realmRoles": ["scout-user"],
+        "realmRoles": ["scout-user"{{ if has "scout-user" $legacyXnat }}, "legacy-xnat"{{ end }}],
         "clientRoles": {
           "oauth2-proxy": [
             "oauth2-proxy-user"
@@ -341,6 +354,11 @@
       {{- range $group := include "keycloak-config-cli.siteGroups" . | fromJsonArray }},
       {
         "name": {{ $group.name | toJson }},
+        {{- /* Listed in full when XNAT is on, so a group dropped from legacyXnatGroups
+            loses the role. */}}
+        {{- if eq ($.Values.enableXnat | toString) "true" }}
+        "realmRoles": [{{ if has $group.name $legacyXnat }}"legacy-xnat"{{ end }}],
+        {{- end }}
         "attributes": {
           "scoutManagedBy": ["site"],
           "scoutDisplayName": [{{ $group.display_name | default $group.name | toJson }}]
@@ -1354,6 +1372,16 @@
         }
       ]
     },
+    {{- if eq (.Values.enableXnat | toString) "true" }}
+    {{- /* Every client links the `roles` scope by default, so this puts legacy-xnat in
+        every token's realm_access.roles for its holders, fragment clients included. */}}
+    "scopeMappings": [
+      {
+        "clientScope": "roles",
+        "roles": ["legacy-xnat"]
+      }
+    ],
+    {{- end }}
     {{- /* With fullScopeAllowed: false, a client is not implicitly in
         scope for the roles it defines, which is why every role-owning client
         gets an explicit self-mapping here. */}}

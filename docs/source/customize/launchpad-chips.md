@@ -55,8 +55,9 @@ groups: [] # section definitions (only when introducing a section)
 
 A document with any other `apiVersion` or `kind` is skipped. Unknown fields inside a
 known version are ignored (with a logged warning), so a newer document still renders its
-basics on an older launchpad. The one exception is [`users`](#chips-for-named-users),
-which needs `apiVersion: launchpad.scout.xnat.org/v1alpha2`.
+basics on an older launchpad. The exceptions are [`users`](#chips-for-named-users),
+which needs `apiVersion: launchpad.scout.xnat.org/v1alpha2` or later, and
+[`roles`](#chips-for-role-holders), which needs `v1alpha3`.
 
 ## Chip fields
 
@@ -78,7 +79,8 @@ which needs `apiVersion: launchpad.scout.xnat.org/v1alpha2`.
 | `weight`         | no       | `100`     | Lower renders first; ties break by title, then id.                                                                                               |
 | `audience`       | no       | `user`    | `user` (any authenticated user) or `admin`. This is display filtering only — your service must still enforce its own access.                     |
 | `enabled`        | no       | `true`    | Set `false` to hide a shipped chip without deleting the ConfigMap (useful when your chart gates the chip on a value).                            |
-| `users`          | no       | —         | `v1alpha2` documents only. Usernames that see the chip; nobody else does. See [chips for named users](#chips-for-named-users).                  |
+| `users`          | no       | —         | `v1alpha2` or later documents only. Usernames that see the chip; nobody else does. See [chips for named users](#chips-for-named-users).         |
+| `roles`          | no       | —         | `v1alpha3` documents only. Keycloak realm roles; only users holding one of them see the chip. See [chips for role holders](#chips-for-role-holders). |
 
 A `stage` sits on the top edge of a card or tile, and after the title in a row; a `badge`
 stays beside the title:
@@ -88,8 +90,8 @@ stays beside the title:
 Invalid values in the optional presentation fields fall back to their defaults (the
 chip still renders, and the problem is reported — see
 [troubleshooting](#troubleshooting)). A chip without a valid `id`, `title`, and `link`
-is skipped entirely — and so is a chip with an invalid `audience`, `enabled`, `users`
-or `sandbox`: visibility and the sandbox fail closed, because a typo there must not
+is skipped entirely — and so is a chip with an invalid `audience`, `enabled`, `users`,
+`roles` or `sandbox`: visibility and the sandbox fail closed, because a typo there must not
 widen who sees the chip or drop its sandbox.
 
 ### Chips for named users
@@ -115,11 +117,33 @@ chips:
     users: [alice, bob]
 ```
 
-`users` is only valid in a `v1alpha2` document: a launchpad from before `users` existed
-skips the whole document instead of showing its chips to everyone, and a `v1alpha1`
+`users` is only valid in a `v1alpha2` or later document: a launchpad from before `users`
+existed skips the whole document instead of showing its chips to everyone, and a `v1alpha1`
 chip that sets `users` is skipped. Keep a service's other chips in a `v1alpha1` document
 (a separate data key) so they still render on older launchpads. Like `audience`, this
 only decides who sees the chip; your service must still check who may open the link.
+
+### Chips for role holders
+
+A chip with `roles` shows only to users holding one of the listed Keycloak realm roles,
+matched exactly. The launchpad reads a user's realm roles from their access token when they
+sign in, so a role shows up only if the realm puts it in the launchpad's token scope, and a
+change takes effect at the next sign-in. XNAT's own chip works this way, with the role
+`legacy-xnat`:
+
+```yaml
+apiVersion: launchpad.scout.xnat.org/v1alpha3
+kind: Catalog
+chips:
+  - id: xnat
+    title: Legacy XNAT
+    link: { subdomain: xnat }
+    group: imaging
+    roles: [legacy-xnat]
+```
+
+`roles` needs a `v1alpha3` document, for the same reason `users` needs `v1alpha2`. Being an
+admin doesn't widen it, and like `audience` it only decides who sees the chip.
 
 ### Links
 
@@ -350,8 +374,9 @@ and reports the rest. Checks, in the order problems actually occur:
 2. **YAML syntax error** — the whole document is skipped and the diagnostic includes
    line and column.
 3. **Wrong `apiVersion` or `kind`** — the document is skipped.
-4. **Chip missing `id`/`title`/valid `link`, with an invalid `audience`, `enabled` or
-   `users`, or with `users` in a `v1alpha1` document** — that chip is skipped.
+4. **Chip missing `id`/`title`/valid `link`, with an invalid `audience`, `enabled`,
+   `users` or `roles`, or with `users` or `roles` in a document older than they need** —
+   that chip is skipped.
 5. **Bad optional presentation field** (unknown icon or tone, overlong text) — the
    chip renders with defaults and the coercion is reported.
 

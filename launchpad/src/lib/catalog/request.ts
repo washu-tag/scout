@@ -48,5 +48,15 @@ export async function requestModel({ anyAudience = false } = {}): Promise<Render
     process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_DEV_ADMIN === 'true';
   const session = await getServerSession(authOptions);
   const isAdmin = anyAudience || devAdmin || session?.user?.isAdmin === true;
-  return assemble(await loadCatalog(), { origin, isAdmin, username: session?.user?.username });
+  // Dev-only, comma-separated: the realm roles a signed-out dev server acts as holding.
+  const devRoles =
+    process.env.NODE_ENV === 'development' && process.env.DEV_ROLES !== undefined
+      ? process.env.DEV_ROLES.split(',').filter(Boolean)
+      : undefined;
+  return assemble(await loadCatalog(), {
+    origin,
+    isAdmin,
+    username: session?.user?.username,
+    roles: devRoles ?? session?.user?.roles,
+  });
 }
