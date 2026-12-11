@@ -1217,7 +1217,7 @@ function Overview({
         })
       : [];
   const cancelAll = async () => {
-    if (!confirm(`Cancel ${fmt.plural(running.length, 'run')}? XNAT stops each one.`)) return;
+    if (!confirm(`Cancel ${fmt.plural(running.length, 'run')}?`)) return;
     setCancelling(true);
     const got = await cancelRuns(ctx, running);
     setCancelling(false);
@@ -1458,9 +1458,6 @@ function Overview({
             </h3>
             <p className="muted" style={{ margin: '4px 0 0', fontSize: '13.5px' }}>
               {w.command && (w.command.description || '').replace(/([^.!?])$/, '$1.')}
-              {
-                " XNAT shows you the runs you launched and, in projects you own, everyone's. Their output appears under each session's Files."
-              }
             </p>
             <div className="stats" style={{ marginTop: '10px', alignItems: 'center' }}>
               <Bar pct={p.pct} label={`${p.done} of ${p.total} finished`} />
@@ -2472,18 +2469,18 @@ function ProcessPanel({
       <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
         {!run
           ? state === 'Starting'
-            ? `Launched ${since}. XNAT starts runs from a queue; this updates by itself.`
+            ? `Launched ${since}. Waiting to start.`
             : state === 'Did not start'
-              ? `Launched ${since}, but XNAT has no run for it, so it failed before it started. The session's history in the legacy view says why. `
+              ? `Launched ${since}, but it didn't start. `
               : state === 'Launched'
-                ? `${nameOf(w, item.launchedBy)} launched it ${since}. XNAT shows a run only to the person who launched it and the project's owners.`
+                ? `${nameOf(w, item.launchedBy)} launched it ${since}.`
                 : 'Not run on this session yet.'
           : onScans
             ? `Last run on each scan: ${tallyOf(latest(all))}.`
             : RUN(run.status)[2] === 'live'
-              ? 'Running in XNAT. This updates by itself.'
+              ? 'Running.'
               : RUN(run.status)[0] === 'Complete'
-                ? 'Finished. Its output is listed under Files below.'
+                ? 'Finished.'
                 : `The run ended with status “${run.status}”.${run.id === failedRun ? ' Its log is below.' : ''}`}
         {state === 'Did not start' && (
           <OutLink
@@ -2491,7 +2488,7 @@ function ProcessPanel({
             href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
             cls="link"
           >
-            Open the legacy view
+            See why in the legacy view
           </OutLink>
         )}
       </p>

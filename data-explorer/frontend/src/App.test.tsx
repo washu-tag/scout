@@ -292,7 +292,7 @@ describe('the sample site', () => {
     api.runs = async () => [{ id: 1, session: s.id, wrapperId: 7, at: Date.now(), status }];
     await openInWorklist(api, me, 'Debug runs', s.label);
     const card = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
-    await within(card).findByText(/^(Finished|The run ended|Running in XNAT)/);
+    await within(card).findByText(/^(Finished\.|The run ended|Running\.)/);
     expect(within(card).queryByRole('button', { name: 'Check now' }) !== null).toBe(shown);
   });
 

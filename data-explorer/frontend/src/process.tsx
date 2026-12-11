@@ -127,8 +127,7 @@ export function blockers(inputs: CommandInput[], value: (i: CommandInput) => str
         out.push(`Data Explorer can't set ${i.label}. Launch this command from XNAT.`);
     } else if (i.required && !v && !(i.type === 'password' && i.hasDefault))
       out.push(`${i.label} needs a value.`);
-    else if (ILLEGAL.some((s) => v.includes(s)))
-      out.push(`${i.label} can't hold ; && || \` or (. XNAT refuses them.`);
+    else if (ILLEGAL.some((s) => v.includes(s))) out.push(`${i.label} can't hold ; && || \` or (.`);
   }
   return out;
 }
@@ -222,7 +221,7 @@ function InputField({
         </select>
       ) : input.type === 'other' ? (
         <span className="muted" style={{ fontSize: '13px' }}>
-          Data Explorer can't set this input. XNAT uses its default.
+          Data Explorer can't set this input.
         </span>
       ) : (
         <div className="field">
@@ -310,8 +309,6 @@ export function LaunchDialog({
   const shown = (i: CommandInput) =>
     i.type === 'password' ? (secrets[i.name] ?? '') : (values[i.name] ?? i.default);
   const problems = got.data ? blockers(inputs, shown) : [];
-  const several = new Set(sessions.map(xnatProject)).size > 1;
-  const pname = ctx.projects.find((p) => p.id === project)?.name ?? project;
   const runsOn = (s: Session, scan: Scan) =>
     only?.[s.id] ? only[s.id].includes(scan.id) : picks(filter, scan);
   const words = sample && picked.data ? picked.data.scans.filter((x) => runsOn(sample, x)) : [];
@@ -371,7 +368,7 @@ export function LaunchDialog({
       const skipped = (total.skipped = chosen.skipped);
       if (!list.length) {
         ctx.toast(
-          `No scan in these sessions matches.${skipped ? ` ${fmt.plural(skipped, 'scan')} matched, but XNAT doesn't take their type for this command.` : ''}`,
+          `No scan in these sessions matches.${skipped ? ` ${fmt.plural(skipped, 'scan')} matched, but this command doesn't take their type.` : ''}`,
         );
         setBusy(false);
         setProgress('');
@@ -431,12 +428,7 @@ export function LaunchDialog({
       foot={
         <>
           <span className="muted" style={{ fontSize: '13px' }}>
-            {progress ||
-              (!canEdit
-                ? "The worklist's owners set what it runs with."
-                : onSave
-                  ? 'What you change is kept on the worklist for the next launch. A password never is.'
-                  : '')}
+            {progress}
           </span>
           <span className="actions">
             <button className="btn" onClick={onClose}>
@@ -455,10 +447,7 @@ export function LaunchDialog({
     >
       <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
         {what}
-        {onScans && ' It runs on scans, one run each.'}
-        {' Each run creates output in XNAT.'}
-        {several &&
-          ` Defaults shown are ${pname}'s. Inputs left as they are use each project's own.`}
+        {onScans && ' One run per scan.'}
       </p>
       {warn && (
         <div className="note t-amber">
@@ -488,8 +477,7 @@ export function LaunchDialog({
                 />
               </div>
               <span className="inp-about">
-                Words a scan's type or series description holds, separated by commas, such as T1,
-                FLAIR. Leave it empty to run on every scan.
+                Comma-separated, such as T1, FLAIR. Leave empty for every scan.
               </span>
             </div>
           )}
@@ -503,7 +491,7 @@ export function LaunchDialog({
                   .join(', ')}${matching.length > 6 ? '…' : ''}`}
               .
               {words.length > matching.length &&
-                ` ${fmt.plural(words.length - matching.length, 'more scan')} ${words.length - matching.length === 1 ? 'matches' : 'match'}, but XNAT doesn't take ${words.length - matching.length === 1 ? 'its' : 'their'} type for ${command.label}: ${words
+                ` ${fmt.plural(words.length - matching.length, 'more scan')} ${words.length - matching.length === 1 ? 'matches' : 'match'}, but ${command.label} doesn't take ${words.length - matching.length === 1 ? 'its' : 'their'} type: ${words
                   .filter((x) => !picked.data!.fit.has(x.id))
                   .map((x) => `${x.id} ${x.type || x.desc}`.trim())
                   .slice(0, 3)
@@ -613,7 +601,7 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
     <div className="run-log">
       <div className="p-row">
         {run.backend === 'kubernetes' ? (
-          <span className="label">Log, stdout and stderr together</span>
+          <span className="label">Log</span>
         ) : (
           <div className="seg" role="tablist" aria-label="Log">
             {(['stdout', 'stderr'] as const).map((f) => (
@@ -654,7 +642,7 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
       )}
       {shown?.cut && (
         <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-          Earlier lines are left out. This shows the last 1 MiB.
+          Showing the last 1 MiB.
         </p>
       )}
       {shown &&
@@ -685,8 +673,7 @@ const clock = (at: number | string | null, seconds = true) =>
 // How long a launch waits for its run to show in XNAT, which starts runs from a queue. A run that
 // fails before it starts leaves none behind.
 export const STARTING_MS = 5 * 60 * 1000;
-export const COMPLETE_AGAIN =
-  'Each of these already has a complete run. Running again adds another set of output in XNAT.';
+export const COMPLETE_AGAIN = 'Each of these already has a complete run.';
 export const isLive = (r: Run) => RUN(r.status)[2] === 'live';
 /** Runs by scan, then newest first. */
 export const byScan = (runs: Run[]) =>
@@ -770,7 +757,7 @@ export function RunList({
       .map((r) => r.id),
   );
   const cancel = async (r: Run) => {
-    if (!confirm(`Cancel ${place(r)}? XNAT stops it.`)) return;
+    if (!confirm(`Cancel ${place(r)}?`)) return;
     setBusy(true);
     const got = await cancelRuns(ctx, [{ project: project(r), run: r }]);
     setBusy(false);
@@ -860,8 +847,7 @@ export function RunDetails({ ctx, run }: { ctx: Ctx; run: Run }) {
       </dl>
       {d.redacted ? (
         <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-          XNAT shows what a run ran with and made only to the person who launched it and the
-          project's owners.
+          This run's details aren't shown to you.
         </p>
       ) : (
         <>
@@ -1090,8 +1076,7 @@ export function CommandPicker({
         ) : (
           <div className="note t-amber">
             <Icon name="alert" />
-            XNAT has no container command for these kinds of session. A site administrator adds
-            commands in XNAT.
+            No container command for these kinds of session.
           </div>
         ))}
       {settings && (
@@ -1163,13 +1148,7 @@ function CommandSettings({
     }
   };
   const toggle = async (next: boolean) => {
-    if (
-      !next &&
-      !confirm(
-        `Turn off ${command.label} for ${pname}? No one can run it on this project's sessions until an owner turns it back on.`,
-      )
-    )
-      return;
+    if (!next && !confirm(`Turn off ${command.label} for ${pname}?`)) return;
     if (
       await act(
         () => ctx.api.setCommandEnabled(project, command.wrapperId, next),
@@ -1198,9 +1177,7 @@ function CommandSettings({
       onClose={onClose}
       foot={
         <>
-          <span className="muted" style={{ fontSize: '13px' }}>
-            Applies to everyone who runs it in this project, from Data Explorer or XNAT.
-          </span>
+          <span />
           <span className="actions">
             <button className="btn" onClick={onClose}>
               Done
@@ -1228,9 +1205,6 @@ function CommandSettings({
           />
           <b>On for this project</b>
         </label>
-        <span className="inp-about">
-          While it is off, no one can run it on this project's sessions.
-        </span>
       </div>
       <div>
         <span className="label">Defaults for this project</span>
@@ -1258,7 +1232,7 @@ function CommandSettings({
       {unsafe.map((i) => (
         <div key={i.name} className="note t-amber">
           <Icon name="alert" />
-          {`${i.label} can't hold ; && || \` or (. XNAT refuses them.`}
+          {`${i.label} can't hold ; && || \` or (.`}
         </div>
       ))}
     </Modal>

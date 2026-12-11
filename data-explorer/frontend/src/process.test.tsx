@@ -98,9 +98,6 @@ describe('launching a command', () => {
     const dialog = await launchDialog(/^Launch on 2 sessions/);
     expect(within(dialog).getByLabelText(/^command/)).toHaveValue('pwd');
     expect(within(dialog).getByLabelText(/^command/)).toBeDisabled();
-    expect(
-      within(dialog).getByText("The worklist's owners set what it runs with."),
-    ).toBeInTheDocument();
     await act(async () =>
       fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 2 sessions' })),
     );
@@ -269,7 +266,7 @@ describe('run logs', () => {
     await act(async () => fireEvent.click(row));
     const panel = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
     expect(await within(panel).findByText('boom')).toBeInTheDocument();
-    expect(within(panel).getByText('Log, stdout and stderr together')).toBeInTheDocument();
+    expect(within(panel).getByText('Log', { selector: '.label' })).toBeInTheDocument();
     expect(within(panel).queryByRole('tab', { name: 'stderr' })).toBeNull();
     expect(log.mock.calls.map((c) => c[1])).toEqual(['stdout']);
   });
@@ -374,7 +371,7 @@ describe('run details', () => {
     expect(within(runs).getByText('Created')).toBeInTheDocument();
   });
 
-  it("say so when XNAT keeps another person's run to themselves", async () => {
+  it("say so when another person's run details are hidden", async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);
     await processList(api, [s]);
@@ -399,9 +396,7 @@ describe('run details', () => {
     await act(async () => fireEvent.click(item));
     const row = await screen.findByRole('button', { name: /^Launched/ }, { timeout: 3000 });
     await act(async () => fireEvent.click(row));
-    expect(
-      await screen.findByText(/XNAT shows what a run ran with and made only/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("This run's details aren't shown to you.")).toBeInTheDocument();
     expect(screen.getByText('mlin')).toBeInTheDocument();
   });
 });
@@ -437,7 +432,6 @@ describe('shared processing worklists', () => {
     expect(within(row).getByText('Launched')).toBeInTheDocument();
     expect(within(row).getByText('Mei Lin')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Launched by' })).toBeInTheDocument();
-    expect(screen.getByText(/XNAT shows you the runs you launched/)).toBeInTheDocument();
   });
 
   it('wait for your own launch to start, then offer to run it again', async () => {
@@ -968,7 +962,7 @@ describe('scan types', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Run dcm2niix' });
     expect(
       await within(dialog).findByText(
-        /more scans? matche?s?, but XNAT doesn't take (its|their) type for dcm2niix/,
+        /more scans? matche?s?, but dcm2niix doesn't take (its|their) type/,
         {},
         { timeout: 3000 },
       ),
@@ -982,7 +976,7 @@ describe('scan types', () => {
     expect(sent).toEqual(scans.filter((x) => x.xsiType !== 'xnat:srScanData').map((x) => x.id));
     expect(
       await screen.findByText(
-        new RegExp(`${dose.length} scans? left out: XNAT doesn't take`),
+        new RegExp(`${dose.length} scans? left out: this command doesn.t take`),
         {},
         { timeout: 3000 },
       ),

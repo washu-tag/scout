@@ -73,7 +73,7 @@ export async function commandOf(ctx: Ctx, r: Run, fallback: string): Promise<Wor
 
 /** What a launch did, in a sentence. */
 export const launchSummary = (r: Launched) =>
-  `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}${r.skipped ? ` ${fmt.plural(r.skipped, 'scan')} left out: XNAT doesn't take ${r.skipped === 1 ? 'its' : 'their'} type for this command.` : ''}`;
+  `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}${r.skipped ? ` ${fmt.plural(r.skipped, 'scan')} left out: this command doesn't take ${r.skipped === 1 ? 'its' : 'their'} type.` : ''}`;
 
 /** A launch from here whose runs XNAT has not shown yet. */
 export interface Pending {
@@ -143,18 +143,14 @@ export function SessionRuns({
   };
   return (
     <div className="panel task-panel" aria-label="Runs on this session">
-      <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
-        XNAT shows you the runs you launched and, in projects you own, everyone's. Output appears
-        under Files.
-      </p>
       {got.error && <Failed error={got.error} />}
       {!got.data && got.loading && <Loading what="the runs" />}
       {waiting && (
         <div className="note t-indigo">
           <Icon name="orchestrator" />
           {starting
-            ? `${pending!.label}: launched ${fmt.rel(new Date(pending!.at).toISOString())}. XNAT starts runs from a queue; it appears here when it starts.`
-            : `${pending!.label}: XNAT has no run for the launch yet, so it may have failed before it started. The session's history in the legacy view says why.`}
+            ? `${pending!.label}: launched ${fmt.rel(new Date(pending!.at).toISOString())}. Waiting to start.`
+            : `${pending!.label}: launched, but it didn't start.`}
         </div>
       )}
       {got.data &&
@@ -185,7 +181,7 @@ export function SessionRuns({
         ) : (
           !waiting && (
             <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
-              No runs on this session that XNAT shows you.
+              No runs on this session.
             </p>
           )
         ))}
@@ -429,7 +425,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   };
   const cancelLaunch = async (l: Launch) => {
     const going = l.runs.filter(isLive);
-    if (!confirm(`Cancel ${fmt.plural(going.length, 'run')}? XNAT stops each one.`)) return;
+    if (!confirm(`Cancel ${fmt.plural(going.length, 'run')}?`)) return;
     setCancelling(l.key);
     const done = await cancelRuns(
       ctx,
@@ -481,7 +477,6 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
           <Icon name="orchestrator" />
           <span style={{ flex: 1 }}>
             {`Runs${command ? ` of ${commands.find(([id]) => id === command)?.[1] || 'this command'}` : ''} you launched since ${new Date(since).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.`}
-            {waiting && ' XNAT starts runs from a queue; they show here as it makes them.'}
           </span>
           <button className="btn sm" onClick={() => ctx.nav({ view: 'runs' })}>
             Show every run
@@ -504,10 +499,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       {got.data && !groups.length && !waiting && (
         <div className="panel empty">
           <Icon name="orchestrator" />
-          <span>
-            No runs here that XNAT shows you. XNAT shows you the runs you launched and, in projects
-            you own, everyone's.
-          </span>
+          <span>No runs here.</span>
         </div>
       )}
       {groups.map((l) => {
@@ -667,9 +659,7 @@ export function RunOnSelection({
       onClose={onClose}
       foot={
         <>
-          <span className="muted" style={{ fontSize: '13px' }}>
-            XNAT starts runs from a queue. Their output appears under each session's Files.
-          </span>
+          <span />
           <span className="actions">
             <button className="btn" onClick={onClose}>
               Done
@@ -688,7 +678,7 @@ export function RunOnSelection({
       }
     >
       <p style={{ margin: 0 }}>
-        {`${launchSummary(r)} ${r.sessions?.length ? `XNAT took runs for ${fmt.plural(r.sessions.length, 'session')}.` : ''}`}
+        {`${launchSummary(r)}${r.sessions?.length ? ` On ${fmt.plural(r.sessions.length, 'session')}.` : ''}`}
       </p>
     </Modal>
   );
