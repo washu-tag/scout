@@ -5,7 +5,7 @@ catalog that fills the page (ADR 0034):
 
 - **`templates/configmap-catalog.yaml`** — the launchpad's *own* chips (the core,
   imaging, admin and more section definitions, Analytics, Notebooks, Users; the
-  imaging (Research data) section's title and description come from `catalog.imaging.*`), mounted
+  imaging (Research) section's title and description come from `catalog.imaging.*`), mounted
   directly into the pod at `/app/config/catalog`. The direct mount is the
   availability floor: the kubelet guarantees it exists, so the core page renders
   even when discovery is broken.

@@ -17,11 +17,6 @@ export interface ChipBadge {
   tone: ToneName;
 }
 
-// A pill beside a section's heading, naming the kind of data its apps hold.
-export interface GroupTag extends ChipBadge {
-  icon?: string;
-}
-
 // A section heading's link: `url` opens in a new tab; `link` is a chip destination.
 export interface FooterLink {
   text: string;
@@ -72,7 +67,6 @@ export interface Group {
   railMenu?: string;
   // When set, the rail lists the group's chips one by one under this label.
   railTitle?: string;
-  tag?: GroupTag;
   footerLink?: FooterLink;
   source: string;
   // Lower ranks win when two documents define the same group id. The mounted
@@ -132,7 +126,6 @@ export interface RenderGroup {
   audience: Audience;
   railMenu?: string;
   railTitle?: string;
-  tag?: GroupTag;
   chips: RenderChip[];
   footerLink?: RenderFooterLink;
 }

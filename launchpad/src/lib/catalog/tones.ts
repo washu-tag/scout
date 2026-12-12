@@ -59,14 +59,6 @@ export const TONES = {
     hoverBorder: 'hover:border-cyan-200 dark:hover:border-cyan-900/60',
     hoverShadow: 'hover:shadow-cyan-200/50 dark:hover:shadow-cyan-500/15',
   },
-  teal: {
-    iconBg: 'bg-teal-50 border-teal-100 dark:bg-teal-950/40 dark:border-teal-900/50',
-    icon: 'text-teal-600 dark:text-teal-400',
-    badgeText: 'text-teal-700 dark:text-teal-400',
-    cta: 'text-teal-600 dark:text-teal-400',
-    hoverBorder: 'hover:border-teal-200 dark:hover:border-teal-900/60',
-    hoverShadow: 'hover:shadow-teal-200/50 dark:hover:shadow-teal-500/15',
-  },
   red: {
     iconBg: 'bg-red-50 border-red-100 dark:bg-red-950/40 dark:border-red-900/50',
     icon: 'text-red-600 dark:text-red-400',

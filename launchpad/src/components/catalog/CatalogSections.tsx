@@ -7,7 +7,7 @@ import { ChipBadge } from '@/components/catalog/ChipBadge';
 import { ChipStage } from '@/components/catalog/ChipStage';
 import { ChipAnchor } from '@/components/shell/ChipAnchor';
 import { TONES } from '@/lib/catalog/tones';
-import type { GroupTag, RenderChip, RenderGroup, RenderModel } from '@/lib/catalog/types';
+import type { RenderChip, RenderGroup, RenderModel } from '@/lib/catalog/types';
 
 // Tailwind classes must be enumerable at build time: column counts resolve
 // through these literal maps, never string interpolation (ADR 0034).
@@ -230,38 +230,25 @@ const ChipCarousel = ({ group, half }: { group: RenderGroup; half: boolean }) =>
   );
 };
 
-const GroupTagPill = ({ tag }: { tag: GroupTag }) => {
-  const tone = TONES[tag.tone];
-  const Icon = tag.icon ? ICONS[tag.icon] : undefined;
-  return (
-    <span
-      className={`inline-flex flex-none items-center gap-1.5 self-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${tone.iconBg} ${tone.badgeText}`}
-    >
-      {Icon && <Icon className="text-sm" aria-hidden="true" />}
-      {tag.text}
-    </span>
-  );
-};
-
 const GroupSection = ({ group, half }: { group: RenderGroup; half: boolean }) => (
-  <section className="flex min-w-0 flex-col gap-3">
-    <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 pb-3 border-b border-slate-200 dark:border-slate-800">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+  <section className="flex min-w-0 flex-col gap-4">
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-3">
+        <h2 className="flex-none text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
           {group.title}
         </h2>
-        {group.tag && <GroupTagPill tag={group.tag} />}
-        {group.description && <span className={`text-sm ${MUTED}`}>{group.description}</span>}
+        <span aria-hidden="true" className="h-px min-w-6 flex-1 bg-slate-300 dark:bg-slate-700" />
+        {group.footerLink && (
+          <ChipAnchor
+            chip={group.footerLink.chip}
+            className="inline-flex flex-none items-center gap-1.5 text-sm font-medium text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-indigo-200 no-underline"
+          >
+            {group.footerLink.text}
+            <HiArrowRight />
+          </ChipAnchor>
+        )}
       </div>
-      {group.footerLink && (
-        <ChipAnchor
-          chip={group.footerLink.chip}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-indigo-200 no-underline"
-        >
-          {group.footerLink.text}
-          <HiArrowRight />
-        </ChipAnchor>
-      )}
+      {group.description && <p className={`m-0 text-[15px] ${MUTED}`}>{group.description}</p>}
     </div>
 
     {group.layout === 'cards' && (

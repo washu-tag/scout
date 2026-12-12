@@ -1287,7 +1287,7 @@ The remaining XNAT variables have sane defaults and only need to be set to overr
 xnat_site_name: Legacy XNAT
 
 # The description on XNAT's launchpad chip, which is titled xnat_site_name. The
-# chip sits in the launchpad's Research data section, which launchpad_imaging_group_title
+# chip sits in the launchpad's Research section, which launchpad_imaging_group_title
 # and launchpad_imaging_group_description rename.
 xnat_launchpad_description: Store, organize, and process imaging studies
 
