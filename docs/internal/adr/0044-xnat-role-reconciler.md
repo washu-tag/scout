@@ -1,6 +1,16 @@
 # ADR 0044: XNAT Site Roles Follow Keycloak Groups Through a Scout Reconciler
 
-**Date:** 2026-12 **Status:** Proposed **Decision Owner:** TAG Team
+**Date:** 2026-12 **Status:** Accepted **Decision Owner:** TAG Team
+
+> **Amended by ADR 0049:** the reconciler also creates, disables and enables XNAT accounts
+> so that a managed account is enabled while its user is an enabled approved Scout user
+> (*account sync*), switched off by default. Requirement 10 and the load figures gain the
+> reads and XNAT requests of account sync. While account sync is live, a pending user
+> usually gets an account at a following Keycloak check instead of at a first sign-in, ADR
+> 0049's blocked-user alert replaces the pending-user alert, a reused Keycloak username
+> usually no longer reaches the old account, and the consequences below for a grant to a
+> pending user, for script-only users, and for the accounts of deleted or renamed users no
+> longer hold.
 
 ## Context
 
@@ -89,6 +99,8 @@ Requirements:
     mapping is skipped for an undefined XNAT site role, the two XNAT site settings that
     name protected accounts while a mapping is in dry-run, the start-up fill and the
     daily refresh (all defined in section How the reconciler works).
+    (Amended by ADR 0049: account sync adds its reads and its create, enable and
+    disable requests.)
 11. Correct a mapped XNAT site role granted or removed by hand on a managed account
     within about a minute, and a change to an account's auth links within a day.
 
@@ -127,14 +139,19 @@ Keycloak auth link.
 
 The login cannot prove which Keycloak user an account belongs to. The Keycloak usernames
 `j@d` and `j_d` both give the login `j_d`, and an account migrated from an older login
-pattern or linked by hand has a login unrelated to the Keycloak username. The reconciler
+pattern or linked by hand has a login unrelated to the Keycloak username. XNAT compares
+logins case-sensitively while Keycloak stores usernames in lowercase, so a local account
+`JDoe` does not hold the derived login `jdoe`, and the openid plugin creates a second
+account `jdoe` at the user's first sign-in. The reconciler
 therefore finds a counted member's XNAT account by the auth links in the in-memory copy,
 whatever the account's login.
 
 A pending user usually stops being pending at the first sign-in to XNAT. A user stays
 pending when another XNAT account already has the login that the openid plugin derives
 from the Keycloak username, or when no valid login can be derived; both cases need an
-operator, and an alert says so.
+operator, and an alert says so. (Amended by ADR 0049: while account sync is
+live, the reconciler creates the account at a following Keycloak check, unless the user
+is one of ADR 0049's blocked users.)
 
 ### How the reconciler works
 
@@ -383,7 +400,8 @@ alerts, each with a runbook entry, fire when:
 - a removal has been due for 15 minutes, 3 changes to one mapped XNAT site role failed
   within 30 minutes, or 4 XNAT reads failed within an hour;
 - a mapping has been skipped for 5 minutes, or a pending user has needed an operator for
-  an hour;
+  an hour (Amended by ADR 0049: while account sync is live, ADR 0049's blocked-user
+  alert replaces this alert);
 - no start-up fill or daily refresh has completed for 26 hours;
 - dry-run has had planned changes for 90% of the last 24 hours;
 - the pod restarted 3 times within 30 minutes, or the reconciler hit an unexpected error.
@@ -407,7 +425,9 @@ alerts, each with a runbook entry, fire when:
 - Identity is the Keycloak username, not the Keycloak user ID: a new Keycloak user who
   reuses a deleted user's username signs in to the old XNAT account (openid plugin
   behavior), and the reconciler grants the old XNAT account each mapped XNAT site role of
-  a mapping in which the new user is a counted member.
+  a mapping in which the new user is a counted member. (Amended by ADR 0049: while account
+  sync is live, the old account is disabled about a minute after the deletion and stays
+  disabled, with no XNAT site role granted, apart from the cases ADR 0049 accepts.)
 - The reconciler never changes a local account that holds a mapped XNAT site role, for
   example one an administrator created before being demoted (section Operations).
 - From outside the cluster, a request with the reconciler's XNAT password reaches XNAT
@@ -429,6 +449,8 @@ alerts, each with a runbook entry, fire when:
   XNAT requests per affected account, one at a time. A grant to a pending user (including
   a user whose first XNAT sign-in came after the last daily refresh) takes effect up to
   15 minutes after the later of the user becoming a counted member and that sign-in.
+  (Amended by ADR 0049: while account sync is live, the grant comes a Keycloak
+  check after account sync creates the account.)
 - A mapped XNAT site role granted or removed in XNAT through its pages or REST API, by
   hand or by another tool, is corrected within about a minute, at the next holder read. A
   change to an account's auth links is picked up at the daily refresh, except on an
@@ -438,7 +460,9 @@ alerts, each with a runbook entry, fire when:
   account waits for the daily refresh.
 - Right after a start-up (every upgrade restarts the pod), and while XNAT or Keycloak is
   slow or unavailable, a removal can be delayed.
-- XNAT load: 1,440 requests a day per mapping for the holder read, about one per XNAT
+- XNAT load (Amended by ADR 0049: plus account sync's reads and its create, enable and
+  disable requests):
+  1,440 requests a day per mapping for the holder read, about one per XNAT
   account a day for the daily refresh, up to 96 a day for the pending-user read, and a
   few per change. Three more reads normally send nothing: up to 96 a day for each holder
   recorded as local other than a protected account, up to 1,440 a day while a mapping is
@@ -465,11 +489,15 @@ alerts, each with a runbook entry, fire when:
 - A counted member who has used XNAT only with a Keycloak token from a script (the openid
   plugin's bearer-token sign-in, which Scout configures not to create accounts) has no
   XNAT account and gets the XNAT site role after the first browser sign-in.
+  (Amended by ADR 0049: while account sync is live, such a user gets an
+  account unless ADR 0049 makes the user a blocked user.)
 - Disabling XNAT accounts whose Keycloak user was deleted or renamed is out of scope; the
   reconciler removes their mapped XNAT site roles, and nobody can sign in to such an
   account through Keycloak until a Keycloak user takes the username in its Keycloak auth
   link. An XNAT alias token or open XNAT session of the account keeps working until the
-  alias token expires or the XNAT session ends.
+  alias token expires or the XNAT session ends. (Amended by ADR 0049: while account sync
+  is live, the reconciler disables such accounts, and XNAT then refuses their alias
+  tokens.)
 - Direct edits and restores of XNAT's database are corrected within a minute for mapped
   XNAT site roles, and at the daily refresh, or at once after a reconciler restart (the
   runbook asks for one after a restore), for auth links. More than one XNAT replica is
