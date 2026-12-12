@@ -12,7 +12,7 @@ import { isInactive } from './inactive';
 import type { Go } from './route';
 import { isRoutine } from './scans';
 import { drawSlice } from './slices';
-import type { Api, ModalityCounts, Project, ProjectRole, Scan, Session, Tone } from './types';
+import type { Api, Dir, ModalityCounts, Project, ProjectRole, Scan, Session, Tone } from './types';
 
 const P: Record<string, string> = {
   users:
@@ -818,6 +818,39 @@ export function projectTotal(
   if (!counts) return null;
   if (p.parts) return p.parts.reduce((a, x) => a + (counts[x.id]?.total || 0), 0);
   return counts[p.id]?.total ?? null;
+}
+
+/** A page number that goes back to the first page whenever ``key`` changes. */
+export function usePage(key: string): [number, (page: number) => void] {
+  const [paged, setPaged] = useState({ key, page: 1 });
+  return [paged.key === key ? paged.page : 1, (page) => setPaged({ key, page })];
+}
+
+/** A column heading that sorts by its column: ``first`` on the first click, then the other way. */
+export function SortTh<C extends string>({
+  col,
+  sort,
+  setSort,
+  first = 'asc',
+  cls,
+  children,
+}: {
+  col: C;
+  sort: [C, Dir];
+  setSort: (sort: [C, Dir]) => void;
+  first?: Dir;
+  cls?: string;
+  children: ReactNode;
+}) {
+  const on = sort[0] === col;
+  return (
+    <th className={cls} aria-sort={on ? (sort[1] === 'asc' ? 'ascending' : 'descending') : 'none'}>
+      <button onClick={() => setSort([col, on ? (sort[1] === 'asc' ? 'desc' : 'asc') : first])}>
+        {children}
+        {on && <span style={{ fontSize: '10px' }}>{sort[1] === 'asc' ? '▲' : '▼'}</span>}
+      </button>
+    </th>
+  );
 }
 
 /** Numbered pages: where the rows shown sit in the total, and the way to the others. */

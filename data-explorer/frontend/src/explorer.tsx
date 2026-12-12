@@ -49,6 +49,7 @@ import {
   useDebounced,
   useEscape,
   useLoad,
+  usePage,
   useSlow,
 } from './ui';
 import type { Loaded } from './ui';
@@ -861,9 +862,7 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
   const [text, setText] = useState('');
   const q = useDebounced(text.trim(), 400);
   const [sort, setSort] = useState<'inserted' | 'label'>('inserted');
-  const listKey = `${project.id}|${q}|${sort}`;
-  const [paged, setPaged] = useState({ key: listKey, page: 1 });
-  const page = paged.key === listKey ? paged.page : 1;
+  const [page, setPage] = usePage(`${project.id}|${q}|${sort}`);
   const subjects = useLoad(
     () =>
       api.projectSubjects(project.id, {
@@ -1043,7 +1042,7 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
               size={subjects.data.size || SUBJECTS_PAGE}
               total={subjects.data.total}
               label="subject"
-              onPage={(p) => setPaged({ key: listKey, page: p })}
+              onPage={setPage}
             />
           </div>
         )}
