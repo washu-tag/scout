@@ -328,6 +328,7 @@ def test_an_xnat_answer_over_the_size_cap_is_refused(monkeypatch, call):
 WRITES = {
     "post_json": lambda s: xnat.post_json(s, "t", "/xapi/archive/downloadwithsize", {}),
     "put_fields": lambda s: xnat.put_fields(s, "t", "/data/experiments/E1/scans/2", {}),
+    "post": lambda s: xnat.post(s, "t", "/xapi/projects/P1/containers/12/kill"),
     "change_member": lambda s: xnat.change_member(
         s, "t", "PUT", "P1", "P1_member", "bob"
     ),
