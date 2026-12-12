@@ -14,3 +14,6 @@ const context = new Proxy(
   },
 );
 HTMLCanvasElement.prototype.getContext = (() => context) as never;
+
+// jsdom lays nothing out, so it has no scrolling to do.
+Element.prototype.scrollIntoView = () => {};

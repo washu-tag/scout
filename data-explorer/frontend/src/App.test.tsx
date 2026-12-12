@@ -334,8 +334,9 @@ describe('the sample site', () => {
     expect(second).toHaveAttribute('aria-current', 'page');
 
     await act(async () => fireEvent.keyDown(window, { key: 'k' }));
-    await act(async () => fireEvent.keyDown(window, { key: 'o' }));
     expect(first).toHaveAttribute('aria-current', 'page');
+    await act(async () => fireEvent.keyDown(window, { key: '1' }));
+    expect(second).toHaveAttribute('aria-current', 'page');
   });
 
   it('links a session in a worklist to its project', async () => {

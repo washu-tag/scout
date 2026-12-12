@@ -2185,6 +2185,25 @@ function QcPanel({
   }));
   const [note, setNote] = useState((item.qc && item.qc.note) || '');
   const [at, setAt] = useState(0);
+  const open = ctx.route.scan;
+  const rows = useRef<HTMLDivElement>(null);
+  // The cursor starts on the open scan, such as one in a link.
+  const [placed, setPlaced] = useState<string | undefined>();
+  const opened = list.findIndex((s) => s.id === open);
+  if (open !== placed && opened >= 0) {
+    setPlaced(open);
+    setAt(opened);
+  }
+  useEffect(() => {
+    rows.current?.children[at]?.scrollIntoView({ block: 'nearest' });
+  }, [at, open]);
+  // While a scan is open, moving the cursor opens the scan it lands on.
+  const move = (n: number) => {
+    const to = Math.max(0, Math.min(list.length - 1, n));
+    setAt(to);
+    if (open && list[to] && list[to].id !== open)
+      ctx.nav({ ...ctx.route, scan: list[to].id }, true);
+  };
   const value = (s: Scan) =>
     ratings[s.id] || ctx.quality[session.id + '/' + s.id] || s.quality || '';
   const role = projectRoles(ctx.projects).get(xnatProject(session));
@@ -2212,7 +2231,7 @@ function QcPanel({
       const k = ev.key.toLowerCase();
       if (k === 'j' || k === 'k') {
         ev.preventDefault();
-        setAt((a) => Math.max(0, Math.min(list.length - 1, a + (k === 'j' ? 1 : -1))));
+        move(at + (k === 'j' ? 1 : -1));
       }
       if (k === 'o' && list[at]) {
         ev.preventDefault();
@@ -2221,7 +2240,7 @@ function QcPanel({
       if (['1', '2', '3'].includes(k) && list[at]) {
         ev.preventDefault();
         rate(list[at], QUALITY[+k - 1][0]);
-        setAt((a) => Math.min(list.length - 1, a + 1));
+        move(at + 1);
       }
       if (k === 'p' && item.state === 'todo') {
         ev.preventDefault();
@@ -2258,7 +2277,7 @@ function QcPanel({
       </div>
       {scans.loading && <Loading what="scans" />}
       {scans.error && <Failed error={scans.error} />}
-      <div className="qc-list">
+      <div className={`qc-list${open ? ' open' : ''}`} ref={rows}>
         {list.map((s, n) => (
           <div key={s.id} className={`qc-row${n === at ? ' on' : ''}`} onClick={() => setAt(n)}>
             <button
