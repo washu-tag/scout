@@ -3,9 +3,9 @@ import type { FormEvent } from 'react';
 import { Meters, Years, modColor } from './charts';
 import type { Ctx } from './ctx';
 import { EMPTY_FILTER, findRequest, hasCriteria } from './filters';
-import { ROLE, fmt, iso } from './format';
+import { MEMBER_ROLES, ROLE, fmt, iso } from './format';
 import { ApiError, errorText } from './http';
-import { shownProject } from './inactive';
+import { countsOf, shownProject } from './inactive';
 import type {
   Api,
   Dir,
@@ -27,7 +27,6 @@ import { AddToWorklist } from './worklists';
 
 type Chip = [label: string, patch: Partial<Filter>];
 type ListKey = 'projects' | 'modalities' | 'roles';
-const ROLES = ['owner', 'member', 'collaborator'] as const;
 
 interface Reading {
   ask: string;
@@ -241,7 +240,7 @@ function ProjectPicker({
   return (
     <div className="picker">
       <div className="field">
-        <Icon name="search" size={14} />
+        <Icon name="search" />
         <input
           aria-label="Find a project to search in"
           placeholder={placeholder}
@@ -294,7 +293,7 @@ function ScanWords({ f, update }: { f: Filter; update: (patch: Partial<Filter>) 
   };
   return (
     <form onSubmit={add} className="field">
-      <Icon name="scan" size={14} />
+      <Icon name="scan" />
       <input
         aria-label="Word a scan type should contain"
         placeholder={f.scanTerms.length ? 'Another word, then Enter' : 'T1, DWI, FLAIR…'}
@@ -336,16 +335,14 @@ export function Find({ ctx }: { ctx: Ctx }) {
   const [picked, setPicked] = useState('');
   const site = useMemo(() => {
     const n: Record<string, number> = { MR: 0, CT: 0, PT: 0 };
-    for (const p of projects)
-      if (p.role !== 'none')
-        for (const id of p.parts ? p.parts.map((x) => x.id) : [p.id]) {
-          const c = ctx.counts?.[id];
-          if (c) {
-            n.MR += c.MR;
-            n.CT += c.CT;
-            n.PT += c.PET;
-          }
-        }
+    for (const p of projects) {
+      const c = p.role !== 'none' && countsOf(p, ctx.counts);
+      if (c) {
+        n.MR += c.MR;
+        n.CT += c.CT;
+        n.PT += c.PET;
+      }
+    }
     return ctx.counts ? n : null;
   }, [projects, ctx.counts]);
   const slow = useSlow(found.loading && !found.page ? reqKey : null, 1200);
@@ -481,7 +478,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
       }}
       role="search"
     >
-      <Icon name="search" size={18} />
+      <Icon name="search" />
       <label className="sr" htmlFor="ask-q">
         Describe the sessions you need
       </label>
@@ -618,7 +615,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
             />
             <h3>Your role</h3>
             <div className="chips">
-              {ROLES.map((r) => (
+              {MEMBER_ROLES.map((r) => (
                 <button key={r} className="chip" onClick={() => update({ roles: [r] })}>
                   {ROLE[r].label}
                 </button>
@@ -630,7 +627,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
             <ScanWords f={f} update={update} />
             <h3>Label, subject or accession</h3>
             <div className="field">
-              <Icon name="search" size={14} />
+              <Icon name="search" />
               <input
                 aria-label="Label, subject or accession number"
                 placeholder="Part of a label"
@@ -718,7 +715,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
             aria-label={`Remove ${label}`}
           >
             {label}
-            <Icon name="x" size={13} />
+            <Icon name="x" />
           </button>
         ))}
         <button className="link" style={{ fontSize: '13px' }} onClick={clear}>
@@ -751,7 +748,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
               <div className="chips add-chips" role="group" aria-label="Add a modality">
                 {otherMods.map((m) => (
                   <button key={m} className="chip sm" onClick={() => toggle('modalities')(m)}>
-                    <Icon name="plus" size={12} />
+                    <Icon name="plus" />
                     {m}
                   </button>
                 ))}
@@ -807,7 +804,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
           <section className="facet">
             <h3 className="facet-h">Your role</h3>
             <div className="chips add-chips">
-              {ROLES.map((r) => (
+              {MEMBER_ROLES.map((r) => (
                 <button
                   key={r}
                   className={`chip sm${f.roles.includes(r) ? ' on' : ''}`}
@@ -831,7 +828,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
                     onClick={() => update({ scanTerms: f.scanTerms.filter((x) => x !== t) })}
                   >
                     {t}
-                    <Icon name="x" size={12} />
+                    <Icon name="x" />
                   </button>
                 ))}
               </div>
@@ -892,7 +889,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
             </div>
             <div className="actions">
               <div className="field" style={{ width: '240px', padding: '4px 10px' }}>
-                <Icon name="search" size={14} />
+                <Icon name="search" />
                 <input
                   aria-label="Filter results"
                   placeholder="Label, subject, accession"

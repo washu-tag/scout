@@ -2,7 +2,7 @@
    project and subject for calls to XNAT. Subjects stay apart unless the site says the subject labels
    in these projects name the patient, as when they hold studies filed by patient ID; then a
    patient filed in several of them is one subject here. */
-import type { Project, ProjectRole, Session } from './types';
+import type { ModalityCounts, Project, ProjectRole, Session } from './types';
 
 /** Not a valid XNAT project ID, so it never names a real one. */
 export const INACTIVE = '~inactive';
@@ -26,6 +26,21 @@ export const projectRoles = (projects: Project[]) =>
 /** The ID the page shows a project under: Inactive projects for a project inside it. */
 export const shownProject = (id: string, projects: Project[]) =>
   projects.find((p) => p.parts?.some((x) => x.id === id))?.id ?? id;
+
+/** A project's counts, Inactive projects adding up the projects inside. */
+export const countsOf = (
+  p: Pick<Project, 'id' | 'parts'>,
+  counts: Record<string, ModalityCounts> | null | undefined,
+): ModalityCounts | null => {
+  if (!counts) return null;
+  if (!p.parts) return counts[p.id] || null;
+  const sum: ModalityCounts = { MR: 0, CT: 0, PET: 0, other: 0, total: 0 };
+  for (const x of p.parts) {
+    const c = counts[x.id];
+    if (c) (Object.keys(sum) as (keyof ModalityCounts)[]).forEach((k) => (sum[k] += c[k] || 0));
+  }
+  return sum;
+};
 
 /** The XNAT projects inside Inactive projects. */
 export const inactiveParts = (projects: Project[]) =>

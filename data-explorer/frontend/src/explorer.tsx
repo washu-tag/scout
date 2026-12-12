@@ -186,13 +186,13 @@ export function ViewerModal({
               aria-label="Close the viewer"
               title="Close (Esc)"
             >
-              <Icon name="x" size={18} />
+              <Icon name="x" />
             </button>
           </span>
         </div>
         {ctx.api.mode === 'sample' ? (
           <div className="viewer-frame sample">
-            <Icon name="eye" size={28} />
+            <Icon name="eye" />
             <p>XNAT's viewer opens here on this session's images.</p>
             <button className="btn" disabled={saved} onClick={save}>
               {saved ? 'ROI collection saved' : 'Save an ROI collection'}
@@ -209,7 +209,7 @@ export function ViewerModal({
           </div>
         ) : !ready.data?.viewable ? (
           <div className="viewer-frame sample">
-            <Icon name="eye" size={28} />
+            <Icon name="eye" />
             <p>None of this session's scans can be shown in XNAT's viewer.</p>
           </div>
         ) : (
@@ -519,7 +519,7 @@ export function DicomHeader({ ctx, session, scan }: { ctx: Ctx; session: Session
                           aria-expanded={open}
                           aria-label={`${open ? 'Hide' : 'Show'} the ${t.fields ? 'fields' : 'items'} in ${t.name || t.tag}`}
                         >
-                          <Icon name={open ? 'down' : 'right'} size={14} />
+                          <Icon name={open ? 'down' : 'right'} />
                         </button>
                       )}
                       {t.tag}
@@ -679,9 +679,9 @@ function ProjectBar({
                 onSelect: () => openOut(ctx, xnatHref(ctx, `/data/projects/${p.id}?format=html`)),
               }))}
             >
-              <Icon name="layers" size={13} />
+              <Icon name="layers" />
               {`Combines ${fmt.plural(parts.length, 'project')}`}
-              <Icon name="down" size={12} />
+              <Icon name="down" />
             </MenuButton>
           )}
         </div>
@@ -695,7 +695,7 @@ function ProjectBar({
           {total != null && <span className="num">{fmt.plural(total, 'session')}</span>}
           {project.access && (
             <span className="p-access">
-              <Icon name="lock" size={13} />
+              <Icon name="lock" />
               {project.access[0].toUpperCase() + project.access.slice(1)}
             </span>
           )}
@@ -1289,7 +1289,7 @@ function ProjectOverview({
               onClick={() => ctx.nav({ project: project.id, tab: 'sessions' })}
             >
               {`All ${fmt.plural(data.total, 'session')}`}
-              <Icon name="right" size={14} />
+              <Icon name="right" />
             </button>
           </h3>
           {recent.map((s) => (
@@ -1643,7 +1643,7 @@ export function SessionDetail({
         <div className="chips">
           {x.assessors.map((a) => (
             <Pill key={a.id} tone={a.tone}>
-              <Icon name="layers" size={13} />
+              <Icon name="layers" />
               {a.type}
             </Pill>
           ))}
@@ -1669,7 +1669,7 @@ export function SessionDetail({
           href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
           cls="link tab-link"
         >
-          <Icon name="external" size={14} />
+          <Icon name="external" />
           Legacy view
         </OutLink>
       </div>
@@ -2129,7 +2129,7 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
           title={`All scans in ${session.label}`}
           onClick={() => ctx.nav({ ...ctx.route, scan: undefined })}
         >
-          <Icon name="left" size={18} />
+          <Icon name="left" />
         </button>
         <div className="sv-title">
           <h2 className="trunc">
@@ -2439,7 +2439,7 @@ function Stage({ ctx, session, scan }: { ctx: Ctx; session: Session; scan: Scan 
               aria-pressed={seg}
               onClick={() => setSeg(!seg)}
             >
-              <Icon name="layers" size={14} />
+              <Icon name="layers" />
               Segmentation
             </button>
           )}

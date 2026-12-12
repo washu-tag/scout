@@ -12,15 +12,14 @@ import {
   useDownloadFeed,
 } from './downloads';
 import { OutLink, xnatHref } from './explorer';
-import { ROLE, fmt, sortedBy } from './format';
+import { MEMBER_ROLES, ROLE, ROLE_ORDER, fmt, sortedBy } from './format';
 import { errorText } from './http';
-import { isInactive, projectRoles } from './inactive';
+import { countsOf, isInactive, projectRoles } from './inactive';
 import { isMr, isRoutine } from './scans';
 import type {
   Dir,
   DownloadPlan,
   FileGroup,
-  ModalityCounts,
   Person,
   Prearchived,
   Project,
@@ -59,27 +58,9 @@ import { AddToWorklist, WorklistCards } from './worklists';
 
 /* ---------- home ---------- */
 type ProjectCol = 'name' | 'size' | 'role';
-const ROLE_RANK: Record<ProjectRole, number> = {
-  owner: 0,
-  member: 1,
-  collaborator: 2,
-  viewer: 3,
-  none: 4,
-};
-
-/** A project's counts, Inactive projects adding up the projects inside. */
-const countsOf = (
-  p: Project,
-  counts: Record<string, ModalityCounts> | null,
-): ModalityCounts | null => {
-  if (!counts) return null;
-  if (!p.parts) return counts[p.id] || null;
-  const sum: ModalityCounts = { MR: 0, CT: 0, PET: 0, other: 0, total: 0 };
-  for (const x of p.parts) {
-    const c = counts[x.id];
-    if (c) (Object.keys(sum) as (keyof ModalityCounts)[]).forEach((k) => (sum[k] += c[k] || 0));
-  }
-  return sum;
+const roleRank = (r: ProjectRole) => {
+  const i = ROLE_ORDER.indexOf(r);
+  return i < 0 ? ROLE_ORDER.length : i;
 };
 
 export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
@@ -116,7 +97,7 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
     );
     const byName = sortedBy(list, (p) => p.name, 1);
     if (c === 'name') return d > 0 ? byName : byName.reverse();
-    const key = (p: Project) => (c === 'size' ? size(p) : (ROLE_RANK[p.role] ?? 5));
+    const key = (p: Project) => (c === 'size' ? size(p) : roleRank(p.role));
     return [...byName].sort((a, b) => (key(a) - key(b)) * (c === 'size' ? d : -d));
   }, [all, q, role, sort, counts]);
   const tally = all.reduce<Record<string, number>>(
@@ -189,7 +170,7 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
           )}
           {recent.missing.length > 0 && (
             <p className="muted gone">
-              <Icon name="lock" size={14} />
+              <Icon name="lock" />
               {fmt.plural(recent.missing.length, 'session')}
               {' you opened recently '}
               {recent.missing.length === 1 ? 'is' : 'are'}
@@ -238,12 +219,7 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
         </div>
         <div className="p-row">
           <div className="seg" role="tablist" aria-label="Your role">
-            {[
-              ['all', 'All'],
-              ['owner', 'Owner'],
-              ['member', 'Member'],
-              ['collaborator', 'Collaborator'],
-            ].map(([k, l]) => (
+            {[['all', 'All'], ...MEMBER_ROLES.map((r) => [r, ROLE[r].label])].map(([k, l]) => (
               <button
                 key={k}
                 role="tab"
@@ -759,7 +735,7 @@ function RolePicker({
 }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }} role="radiogroup">
-      {(['owner', 'member', 'collaborator'] as const).map((k) => (
+      {MEMBER_ROLES.map((k) => (
         <label key={k} className={`radio-card${role === k ? ' on' : ''}`}>
           <input
             type="radio"
@@ -1818,7 +1794,7 @@ export function DownloadModal({
                     aria-pressed={chosenFmts.has(k)}
                     onClick={() => toggle(chosenFmts, setFmts, k)}
                   >
-                    <Icon name={chosenFmts.has(k) ? 'check' : 'plus'} size={14} />
+                    <Icon name={chosenFmts.has(k) ? 'check' : 'plus'} />
                     <b>{FORMAT_NAMES[k] || k}</b>
                     <span className="muted num">{fmt.bytes(n * scale)}</span>
                   </button>
@@ -1992,7 +1968,7 @@ export function Tray({ ctx }: { ctx: Ctx }) {
           >
             <span className="tl">Clear</span>
             <span className="ti">
-              <Icon name="x" size={16} />
+              <Icon name="x" />
             </span>
           </button>
           {ctx.me.showDownloads && (

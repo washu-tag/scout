@@ -1,5 +1,6 @@
 /* Live XNAT, read through the app's own proxy as the signed-in user. */
 import { vocabulary, parseAsk } from './filters';
+import { MEMBER_ROLES } from './format';
 import { INACTIVE, foldInactive, foldSession, inactiveParts, xnatProject } from './inactive';
 import { ApiError, getJson, send, uuid } from './http';
 import { readRecent, remoteLists } from './lists';
@@ -30,8 +31,6 @@ import type {
   SubjectQuery,
 } from './types';
 
-// XNAT's own project groups; a site's custom group shows as its name, with viewing rights.
-const PROJECT_GROUPS = ['owner', 'member', 'collaborator'] as const;
 // Annotations made in XNAT's viewer.
 const ROI_COLLECTION = 'icr:roiCollectionData';
 /** How long, in ms, a page of sessions or a session looked up is used again without asking. */
@@ -370,7 +369,8 @@ export function liveApi(): Api {
             login: u.login || '',
             name: [u.firstname, u.lastname].filter(Boolean).join(' ') || u.login || '',
             email: u.email || '',
-            role: PROJECT_GROUPS.find((g) => u.GROUP_ID === `${pid}_${g}`) || 'viewer',
+            // A site's custom group shows as its name, with viewing rights.
+            role: MEMBER_ROLES.find((g) => u.GROUP_ID === `${pid}_${g}`) || 'viewer',
             group: u.displayname,
           }),
         ),

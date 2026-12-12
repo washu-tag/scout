@@ -488,7 +488,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
                   <span className="lbl trunc">{c.label}</span>
                   {(c.items || c.search) && (
                     <span className="chev">
-                      <Icon name="down" size={12} />
+                      <Icon name="down" />
                     </span>
                   )}
                 </button>

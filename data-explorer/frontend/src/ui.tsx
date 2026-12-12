@@ -8,7 +8,7 @@ import type {
   RefObject,
 } from 'react';
 import { MOD_TONE, ROLE, fmt } from './format';
-import { isInactive } from './inactive';
+import { countsOf, isInactive } from './inactive';
 import type { Go } from './route';
 import { isRoutine } from './scans';
 import { drawSlice } from './slices';
@@ -50,12 +50,13 @@ const P: Record<string, string> = {
   more: 'M6 12a1 1 0 1 0-2 0 1 1 0 1 0 2 0zM13 12a1 1 0 1 0-2 0 1 1 0 1 0 2 0zM20 12a1 1 0 1 0-2 0 1 1 0 1 0 2 0z',
   desktop: 'M3 4h18v12H3zM8 20h8M12 16v4',
 };
-export function Icon({ name, size }: { name: string; size?: number }) {
+/** Sized by the font size around it. */
+export function Icon({ name }: { name: string }) {
   return (
     <svg
       className="i"
-      width={size || 16}
-      height={size || 16}
+      width={16}
+      height={16}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -73,7 +74,7 @@ export const Tile = ({ tone, icon, size }: { tone?: Tone; icon: string; size?: n
     className={`tile t-${tone || 'indigo'}`}
     style={size ? { width: size, height: size } : undefined}
   >
-    <Icon name={icon} size={size ? Math.round(size * 0.48) : 20} />
+    <Icon name={icon} />
   </span>
 );
 /** A project's tile: one colour for every project the user can open, a gray lock for the rest. */
@@ -266,7 +267,7 @@ export function Drawer({
         <div className="drawer-h">
           {head}
           <button className="btn ghost icon" onClick={onClose} aria-label="Close">
-            <Icon name="x" size={18} />
+            <Icon name="x" />
           </button>
         </div>
         <div className="drawer-b">{children}</div>
@@ -302,7 +303,7 @@ export function Modal({
         <div className="modal-h">
           <h2>{title}</h2>
           <button className="btn ghost icon" onClick={onClose} aria-label="Close">
-            <Icon name="x" size={18} />
+            <Icon name="x" />
           </button>
         </div>
         <div className="modal-b">{children}</div>
@@ -811,14 +812,10 @@ export function useSessions(api: Api, ids: readonly string[]) {
 }
 
 /** A project's session count from XNAT's counts, Inactive projects adding up its parts. */
-export function projectTotal(
+export const projectTotal = (
   p: Pick<Project, 'id' | 'parts'>,
   counts: Record<string, ModalityCounts> | null | undefined,
-): number | null {
-  if (!counts) return null;
-  if (p.parts) return p.parts.reduce((a, x) => a + (counts[x.id]?.total || 0), 0);
-  return counts[p.id]?.total ?? null;
-}
+): number | null => countsOf(p, counts)?.total ?? null;
 
 /** A page number that goes back to the first page whenever ``key`` changes. */
 export function usePage(key: string): [number, (page: number) => void] {

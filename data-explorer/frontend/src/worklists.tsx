@@ -163,7 +163,7 @@ const KindPill = ({ kind }: { kind: WorklistKind }) => {
   const k = KINDS[kind];
   return (
     <Pill tone={k.tone}>
-      <Icon name={k.icon} size={13} />
+      <Icon name={k.icon} />
       {k.label}
     </Pill>
   );
@@ -306,7 +306,7 @@ function TaskPicker({
                 />
                 <span>
                   <b>
-                    <Icon name={v.icon} size={14} /> {v.label}
+                    <Icon name={v.icon} /> {v.label}
                   </b>
                   <span>{v.about}</span>
                 </span>
@@ -577,7 +577,7 @@ export function AddToWorklist({
           />
           <span>
             <b>
-              <Icon name="plus" size={14} />
+              <Icon name="plus" />
               {' New worklist'}
             </b>
           </span>
@@ -594,7 +594,7 @@ export function AddToWorklist({
               />
               <span>
                 <b>
-                  <Icon name={k.icon} size={14} /> {w.name}
+                  <Icon name={k.icon} /> {w.name}
                 </b>
                 <span>
                   {k.label}
@@ -838,7 +838,7 @@ function ShareModal({ ctx, wl, onClose }: { ctx: Ctx; wl: OpenWorklist; onClose:
                     title="Remove"
                     onClick={() => wl.unshare(m.username)}
                   >
-                    <Icon name="x" size={16} />
+                    <Icon name="x" />
                   </button>
                 )}
           </div>
@@ -1419,7 +1419,7 @@ function Overview({
             <KindPill kind={w.kind} />
             {multi && (
               <Pill tone="slate">
-                <Icon name="users" size={13} />
+                <Icon name="users" />
                 {'Shared · '}
                 {owner ? 'owner' : 'reader'}
               </Pill>
