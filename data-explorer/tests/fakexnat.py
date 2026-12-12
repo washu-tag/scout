@@ -170,7 +170,15 @@ class FakeXnat:
             return httpx.Response(500, text="no such element")
         try:
             keys = {h: self.key(root, f) for f, h in fields}
-            items = [i for i in items if where is None or self.where(root, where, i)]
+            items = [
+                i
+                for i in items
+                if where is None
+                or any(
+                    self.where(root, where, i, scan)
+                    for scan in getattr(i, "scans", None) or [None]
+                )
+            ]
             rows = [
                 {
                     "key": self.item_id(i),
@@ -271,14 +279,15 @@ class FakeXnat:
             "PROJECT": s.project,
         }[f]
 
-    def where(self, root: str, node, item) -> bool:
+    def where(self, root: str, node, item, scan: str | None) -> bool:
+        """On one row of XNAT's join, a session with one of its scans: XNAT joins a session's
+        scans once per search, so every scan-type criterion tests that one scan."""
         method = node.get("method")
         results = []
-        scans = []
         for child in node:
             tag = child.tag.split("}")[1]
             if tag == "child_set":
-                results.append(self.where(root, child, item))
+                results.append(self.where(root, child, item, scan))
                 continue
             path = child.find("xdat:schema_field", NS).text
             op = child.find("xdat:comparison_type", NS).text
@@ -286,11 +295,10 @@ class FakeXnat:
             if op == "IN":
                 raise AssertionError("the backend must never use IN")
             if path == f"{root}/scans/scan/type":
-                scans.append(value)
+                assert op == "LIKE", op
+                results.append(scan is not None and like(value, scan))
                 continue
             results.append(self.test(root, path, op, value, item))
-        if scans:
-            results.append(any(all(like(v, t) for v in scans) for t in item.scans))
         return all(results) if method == "AND" else any(results)
 
     def test(self, root, path, op, value, item) -> bool:

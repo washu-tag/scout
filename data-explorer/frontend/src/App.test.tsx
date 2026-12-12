@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { fmt } from './format';
 import { ApiError } from './http';
 import { FRESH_MS, liveApi } from './live';
 import { sampleApi } from './sample';
@@ -975,6 +976,25 @@ describe('the live site', () => {
     );
   });
 
+  it('opens a Find for all of its scan types from the address', async () => {
+    const calls = server({ 'POST /api/find': found('t1', [E3]) });
+    const filter = { scanTerms: ['t1 mprage', 'flair'], scanAll: true };
+    history.pushState(null, '', '/find?f=' + encodeURIComponent(JSON.stringify(filter)));
+    render(<App api={liveApi()} me={me} />);
+    expect(await screen.findByText('Beta_E3')).toBeInTheDocument();
+    const match = screen.getByRole('radiogroup', { name: 'Scan types to match' });
+    expect(within(match).getByRole('radio', { name: 'All' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    const posts = () => calls.filter((c) => c.method === 'POST' && c.url === '/api/find');
+    expect(posts()[0].body).toMatchObject({ scan: ['t1 mprage', 'flair'], scanAll: true });
+    await act(async () => fireEvent.click(within(match).getByRole('radio', { name: 'Any' })));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1].body).not.toHaveProperty('scanAll');
+    expect(location.search).not.toContain('scanAll');
+  });
+
   it('clears previous Find rows when a role filter leaves no projects', async () => {
     const calls = server({ 'POST /api/find': found('t1', [E3]) });
     history.pushState(null, '', '/find?f=' + encodeURIComponent('{"modalities":["MR"]}'));
@@ -1368,6 +1388,68 @@ describe('Find', () => {
     expect(await screen.findByText('51–100 of 304 sessions', {}, { timeout: 3000 })).toBeVisible();
     expect(searched).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('offers any or all once two scan types are picked, and keeps the choice in the search', async () => {
+    const api = sampleApi();
+    const count = async (scan: string[], scanAll?: boolean) =>
+      (await api.find({ scan, scanAll })).total;
+    const [chest, thin] = [await count(['axial chest']), await count(['5mm'])];
+    const either = await count(['axial chest', '5mm']);
+    const both = await count(['axial chest', '5mm'], true);
+    expect(both).toBeGreaterThan(0);
+    expect(both).toBeLessThan(either);
+    expect(both).toBeLessThanOrEqual(Math.min(chest, thin));
+    expect(either).toBeGreaterThanOrEqual(Math.max(chest, thin));
+    const searched = vi.spyOn(api, 'find');
+    render(<App api={api} me={await api.me()} />);
+    const go = await screen.findByRole('button', { name: 'Find sessions' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(go));
+    const addScan = async (words: string) => {
+      const box = screen.getAllByLabelText('Words a scan type should contain')[0];
+      fireEvent.change(box, { target: { value: words } });
+      await act(async () => fireEvent.submit(box.closest('form')!));
+    };
+    const shows = (n: number) =>
+      within(screen.getByRole('region', { name: 'Results' })).findAllByText(
+        fmt.plural(n, 'session'),
+        {},
+        { timeout: 3000 },
+      );
+    const match = () => screen.queryByRole('radiogroup', { name: 'Scan types to match' });
+    await addScan('Axial Chest');
+    expect(match()).toBeNull();
+    await shows(chest);
+    await addScan('5MM');
+    expect(within(match()!).getByRole('radio', { name: 'Any' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(searched.mock.lastCall![0]).toMatchObject({ scan: ['axial chest', '5mm'] });
+    expect(searched.mock.lastCall![0]).not.toHaveProperty('scanAll');
+    await shows(either);
+
+    await act(async () => fireEvent.click(within(match()!).getByRole('radio', { name: 'All' })));
+    expect(searched.mock.lastCall![0]).toMatchObject({
+      scan: ['axial chest', '5mm'],
+      scanAll: true,
+    });
+    await shows(both);
+    const inUse = screen.getByLabelText('Filters in use');
+    expect(within(inUse).getByRole('button', { name: 'Remove All scan types' })).toBeVisible();
+
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Remove scan type 5mm' })),
+    );
+    expect(match()).toBeNull();
+    await shows(chest);
+    await addScan('lung');
+    expect(within(match()!).getByRole('radio', { name: 'Any' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(searched.mock.lastCall![0]).toMatchObject({ scan: ['axial chest', 'lung'] });
+    expect(searched.mock.lastCall![0]).not.toHaveProperty('scanAll');
   });
 
   it('turns a request into filters, then results', async () => {

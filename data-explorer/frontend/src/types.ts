@@ -124,6 +124,7 @@ export interface FindRequest {
   q?: string;
   accession?: 'present' | 'missing' | string;
   scan?: string[];
+  scanAll?: boolean;
   addedSince?: string;
   sort?: SessionSort;
   dir?: Dir;
@@ -287,7 +288,10 @@ export interface Filter {
   yearTo: number | null;
   addedWithinDays: number | null;
   accession: 'with' | 'without' | null;
+  /** Each a scan's type: the words typed together are all in one scan's type. */
   scanTerms: string[];
+  /** A scan for every one of scanTerms, not for any one of them. */
+  scanAll?: boolean;
   /** Words a session label, subject label or accession number contains. */
   q?: string;
   unmapped?: string[];

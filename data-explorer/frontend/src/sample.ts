@@ -772,10 +772,16 @@ export function sampleApi(): Api {
   };
   const dated = (s: Session, from?: string, to?: string) =>
     (!from || (s.date || '') >= from) && (!to || (!!s.date && s.date <= to));
-  const scanned = (id: string, terms: string[]) =>
-    terms.every((t) =>
-      (db.scans[id] || []).some((x) => x.type.toLowerCase().includes(t.toLowerCase())),
-    );
+  const scanned = (id: string, terms: string[], all?: boolean) => {
+    const has = (entry: string) =>
+      (db.scans[id] || []).some((x) =>
+        entry
+          .toLowerCase()
+          .split(/\s+/)
+          .every((w) => x.type.toLowerCase().includes(w)),
+      );
+    return all ? terms.every(has) : terms.some(has);
+  };
   const matches = (r: FindRequest) => (s: Session) =>
     (!r.projects?.length || r.projects.includes(xnatProject(s))) &&
     (!r.modalities?.length || r.modalities.includes(s.modality)) &&
@@ -788,7 +794,7 @@ export function sampleApi(): Api {
           ? !s.accession
           : s.accession.includes(r.accession))) &&
     (!r.addedSince || s.inserted >= r.addedSince) &&
-    (!r.scan?.length || scanned(s.id, r.scan));
+    (!r.scan?.length || scanned(s.id, r.scan, r.scanAll));
   const inProject = (pid: string, q: SessionQuery) =>
     sessionsOf(pid).filter(
       (s) =>

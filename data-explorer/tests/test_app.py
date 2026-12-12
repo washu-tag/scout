@@ -530,8 +530,14 @@ def test_interpreted_filters_keep_only_known_values():
         "addedWithinDays": None,
         "accession": None,
         "scanTerms": ["chest"],
+        "scanAll": False,
         "unmapped": ["with contrast"],
     }
+    both = {"scan_terms": ["T1", "flair"], "scan_all": True}
+    assert llm.clean(both, vocab)["scanAll"] is True
+    assert llm.clean({**both, "scan_terms": ["t1", "x'"]}, vocab)["scanAll"] is False
+    assert llm.clean({**both, "scan_all": "yes"}, vocab)["scanAll"] is False
+    assert "scan_all" in llm.schema(vocab)["required"]
 
 
 def test_the_xnat_proxy_takes_no_scan_type_filter():

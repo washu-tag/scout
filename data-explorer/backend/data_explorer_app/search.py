@@ -70,6 +70,8 @@ WORDS_HELP = (
 )
 SCAN_TERM = re.compile(r"^[a-z0-9][a-z0-9 ._/+-]{0,39}$")
 MAX_SCAN_TERMS = 5
+# The most sessions a Find that wants every scan type narrows to and then searches by ID.
+ALL_SCANS_MAX = 5000
 MODALITY = re.compile(r"^[A-Z0-9]{1,16}(\\[A-Z0-9]{1,16})?$")
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_LOOKUP = 1000
@@ -124,8 +126,14 @@ def scan_terms(values: Any) -> tuple[str, ...]:
         or len(terms) > MAX_SCAN_TERMS
         or not all(isinstance(t, str) and SCAN_TERM.fullmatch(t) for t in terms)
     ):
-        raise bad(f"Give one to {MAX_SCAN_TERMS} words to look for in scan types.")
+        raise bad(f"Give one to {MAX_SCAN_TERMS} scan types to look for.")
     return tuple(dict.fromkeys(terms))
+
+
+def scan_all(value: Any) -> bool:
+    if value not in (None, True, False):
+        raise bad("Match any or all of the scan types.")
+    return bool(value)
 
 
 def modalities(values: Any) -> tuple[str, ...]:
@@ -170,6 +178,10 @@ def either(items: Iterable[str]) -> str:
     return f'<xdat:child_set method="OR">{"".join(items)}</xdat:child_set>'
 
 
+def every(items: Iterable[str]) -> str:
+    return f'<xdat:child_set method="AND">{"".join(items)}</xdat:child_set>'
+
+
 def bundle(root: str, columns: list[Column], where: list[str]) -> str:
     """An XML search, with a bundle ID of its own each time, so searches made at once stay
     apart. Kept short: Postgres cuts table names at 63 characters."""
@@ -207,6 +219,15 @@ def in_projects(root: str, projects: Iterable[str]) -> str:
 
 def any_id(root: str, ids: Iterable[str]) -> str:
     return either(criterion(f"{root}/ID", "=", i) for i in ids)
+
+
+def scan_type(xsi: str, entry: str) -> str:
+    """A scan whose type holds every word of the entry. XNAT joins a session's scans once per
+    search, so every scan-type criterion in a search tests the same scan."""
+    return every(
+        criterion(f"{xsi}/scans/scan/type", "LIKE", f"%{w}%")
+        for w in dict.fromkeys(entry.split())
+    )
 
 
 def session_columns(xsi: str, project: str | None = None) -> list[Column]:
@@ -255,9 +276,13 @@ class Filters:
     words: str = ""
     accession: str = ""
     scan: tuple[str, ...] = ()
+    # A scan for every entry, possibly different scans, rather than a scan for any of them.
+    scan_all: bool = False
     added_since: str = ""
 
     def where(self, xsi: str, shared_labels: bool = False) -> list[str]:
+        """The criteria for one session type; with `scan_all`, all but the scan types, which
+        `all_scans_parts` searches one by one."""
         out = []
         if self.projects:
             out.append(in_projects(xsi, self.projects))
@@ -283,10 +308,8 @@ class Filters:
             out.append(criterion(f"{xsi}/dcmAccessionNumber", "IS NULL"))
         elif self.accession:
             out.append(contains([f"{xsi}/dcmAccessionNumber"], self.accession))
-        # One scan join, so every word must be in the same scan's type.
-        out += [
-            criterion(f"{xsi}/scans/scan/type", "LIKE", f"%{t}%") for t in self.scan
-        ]
+        if self.scan and not self.scan_all:
+            out.append(either(scan_type(xsi, entry) for entry in self.scan))
         if self.added_since:
             out.append(criterion(f"{xsi}.INSERT_DATE", ">=", self.added_since))
         return out
@@ -371,6 +394,7 @@ class Part:
     id: str
     total: int
     keys: dict[str, str]
+    where: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -485,7 +509,78 @@ async def build_part(
     search_id = str(found.get("ID") or "")
     if not search_id or "id" not in keys:
         raise HTTPException(502, "XNAT did not save the search.")
-    return Part(root, search_id, xnat.count(found.get("totalRecords")), keys)
+    return Part(root, search_id, xnat.count(found.get("totalRecords")), keys, where)
+
+
+async def _with_every_scan(viewer: Viewer, xsi: str, filters: Filters) -> list[str]:
+    """The sessions of one type with a scan for each of the filters' scan types, possibly
+    different scans: one search per scan type. The scan types matching few enough sessions to
+    read whole are intersected; one matching more is checked by ID against what is left.
+    """
+    where, columns = filters.where(xsi), [Column(xsi, f"{xsi}/ID", "id")]
+
+    async def matching(entry: str) -> tuple[int, set[str]]:
+        found = await xnat.search(
+            viewer.settings,
+            viewer.token,
+            bundle(xsi, columns, where + [scan_type(xsi, entry)]),
+            {"cache": "true", "limit": str(ALL_SCANS_MAX + 1)},
+        )
+        keys = xnat.columns(found)
+        if "id" not in keys:
+            raise HTTPException(502, "XNAT did not save the search.")
+        ids = {str(r.get(keys["id"]) or "") for r in xnat.results(found)} - {""}
+        return xnat.count(found.get("totalRecords")), ids
+
+    async def among(entry: str, ids: set[str]) -> set[str]:
+        found = await asyncio.gather(
+            *(
+                search_rows(
+                    viewer, xsi, columns, [scan_type(xsi, entry), any_id(xsi, c)]
+                )
+                for c in _chunks(sorted(ids), MAX_LOOKUP)
+            )
+        )
+        return {str(r.get("id") or "") for rows in found for r in rows} & ids
+
+    found = await asyncio.gather(*map(matching, filters.scan))
+    whole = [ids for total, ids in found if total <= ALL_SCANS_MAX]
+    if not whole:
+        raise too_many_for_all()
+    held = set.intersection(*whole)
+    for entry, (total, _) in zip(filters.scan, found, strict=True):
+        if total > ALL_SCANS_MAX and held:
+            held = await among(entry, held)
+    return sorted(held)
+
+
+def too_many_for_all() -> HTTPException:
+    return bad(
+        f"Matching all scan types works on up to {ALL_SCANS_MAX:,} sessions."
+        " Add a filter or choose Any."
+    )
+
+
+async def all_scans_parts(viewer: Viewer, filters: Filters) -> list[Part]:
+    """A Find's saved searches when it wants every scan type: the sessions found to have them,
+    by ID, at most MAX_LOOKUP to a search, since XNAT can't join a session's scans twice in one
+    search."""
+
+    async def one(xsi: str) -> tuple[str, list[str]]:
+        return xsi, await _with_every_scan(viewer, xsi, filters)
+
+    found = await per_type(viewer.types, one)
+    if sum(len(ids) for _, ids in found) > ALL_SCANS_MAX:
+        raise too_many_for_all()
+    return list(
+        await asyncio.gather(
+            *(
+                build_part(viewer, xsi, session_columns(xsi), [any_id(xsi, chunk)])
+                for xsi, ids in found
+                for chunk in _chunks(ids, MAX_LOOKUP)
+            )
+        )
+    )
 
 
 async def opened(
@@ -826,11 +921,7 @@ async def relabel(viewer: Viewer, sessions: list[dict], prefer: Iterable[str]) -
 
 
 async def learn_shared(
-    viewer: Viewer,
-    saved: Saved,
-    where: Callable[[str], list[str]],
-    homes: Iterable[str],
-    shown_in: Iterable[str],
+    viewer: Viewer, saved: Saved, homes: Iterable[str], shown_in: Iterable[str]
 ) -> None:
     """Learns, once per build, which sessions in a cross-project view show under a project
     other than their own, and their labels in one of `shown_in`, so its pages and sorts need
@@ -855,7 +946,7 @@ async def learn_shared(
                     Column(xsi, f"{xsi}/ID", "id"),
                     Column(xsi, f"{xsi}/subject_ID", "subject"),
                 ],
-                where(xsi) + not_theirs,
+                part.where + not_theirs,
             ),
             {"cache": "true", "limit": str(SHARED_MAX + 1)},
         )
