@@ -702,7 +702,7 @@ export async function cancelRuns(ctx: Ctx, list: { project: string; run: Run }[]
 
 /** When a run was launched and by whom, as its row says it. */
 export const launchedBy = (ctx: Ctx, r: Run, name: (username: string) => string = (u) => u) =>
-  `Launched ${clock(r.launched ?? r.at, false)}${r.user ? ` by ${r.user === ctx.me.username ? 'you' : name(r.user)}` : ''}`;
+  `Launched ${clock(r.launched ?? r.at, false)}${r.user ? ` by ${r.user === (ctx.me.xnatLogin ?? ctx.me.username) ? 'you' : name(r.user)}` : ''}`;
 
 /** A session's scans by ID, named by type or series description. */
 export function useScanNames(ctx: Ctx, session: Session | undefined, on: boolean) {
@@ -828,7 +828,7 @@ export function RunDetails({ ctx, run }: { ctx: Ctx; run: Run }) {
       <dl className="run-facts">
         <div>
           <dt>Launched by</dt>
-          <dd>{d.user === ctx.me.username ? 'You' : d.user}</dd>
+          <dd>{d.user === (ctx.me.xnatLogin ?? ctx.me.username) ? 'You' : d.user}</dd>
         </div>
         <div>
           <dt>Image</dt>
@@ -884,7 +884,7 @@ export function RunDetails({ ctx, run }: { ctx: Ctx; run: Run }) {
                 {d.history.map((h, n) => (
                   <li key={n}>
                     <span className="muted num">{clock(h.at)}</span> <b>{h.status}</b>
-                    {h.by && ` by ${h.by === ctx.me.username ? 'you' : h.by}`}
+                    {h.by && ` by ${h.by === (ctx.me.xnatLogin ?? ctx.me.username) ? 'you' : h.by}`}
                     {h.message && <span className="muted">{` ${h.message}`}</span>}
                   </li>
                 ))}

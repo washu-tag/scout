@@ -380,7 +380,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
     (STATUS.find(([k]) => k === status) || STATUS[0])[2](r) &&
     (!command || r.wrapperId === command) &&
     (!since || launchedAt(r) >= since - SKEW_MS) &&
-    (!since || r.user === ctx.me.username);
+    (!since || r.user === (ctx.me.xnatLogin ?? ctx.me.username));
   const groups = launches(runs)
     .map((l) => ({ ...l, shown: l.runs.filter(shown) }))
     .filter((l) => l.shown.length);
@@ -395,7 +395,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const commands = [...new Map(runs.map((r) => [r.wrapperId, label(r)])).entries()].sort((a, b) =>
     a[1].localeCompare(b[1]),
   );
-  const who = (u: string) => (u === ctx.me.username ? 'you' : u);
+  const who = (u: string) => (u === (ctx.me.xnatLogin ?? ctx.me.username) ? 'you' : u);
   const nameOf = (r: Run) => known.map.get(r.session)?.label || r.session;
   const rerunLaunch = async (l: Launch) => {
     const failed = latestOf(l.runs).filter((r) => unfinished(r.status));

@@ -4205,6 +4205,25 @@ button.col[disabled] {
 .scan-chips {
   padding: 0 4px 10px;
 }
+.facet-hrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.facet-hrow .facet-h {
+  margin: 0;
+}
+.seg.sm {
+  padding: 2px;
+  border-radius: 8px;
+}
+.seg.sm button {
+  padding: 2px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+}
 .facet-more {
   margin: 4px 6px 0;
   font-size: 13px;

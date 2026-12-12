@@ -584,6 +584,8 @@ export function People({ ctx, project }: { ctx: Ctx; project: Project }) {
   const members: PersonRow[] = people.data || [];
   const pending: PersonRow[] = reqs.data || [];
   const list = tab === 'members' ? members : pending;
+  // Members carry their XNAT login, requests their Scout username.
+  const mine = tab === 'members' ? (ctx.me.xnatLogin ?? ctx.me.username) : ctx.me.username;
   // XNAT's member listing has no join dates and a request no email; their columns show only with data.
   const emails = list.some((p) => p.email);
   const dates = tab === 'requests' || list.some((p) => p.since);
@@ -661,7 +663,7 @@ export function People({ ctx, project }: { ctx: Ctx; project: Project }) {
                       <div>
                         <div style={{ fontWeight: 600 }}>
                           {p.name}
-                          {p.login === ctx.me.username && (
+                          {p.login === mine && (
                             <>
                               {' '}
                               <span className="muted" style={{ fontWeight: 400 }}>
@@ -780,7 +782,9 @@ function AddPeople({
     const t = setTimeout(() => api.findPeople(q).then(setFound, () => setFound([])), 200);
     return () => clearTimeout(t);
   }, [q, api]);
-  const suggestions = found.filter((p) => !members.some((m) => m.login === p.username));
+  const suggestions = found.filter(
+    (p) => !members.some((m) => m.login === (p.login ?? p.username)),
+  );
   const add = async () => {
     if (!who) return;
     setBusy(true);
@@ -955,7 +959,7 @@ function PersonDrawer({
     <>
       <button
         className="btn danger"
-        disabled={busy || person.login === ctx.me.username}
+        disabled={busy || person.login === (ctx.me.xnatLogin ?? ctx.me.username)}
         onClick={() =>
           run(
             api.removeMember(project.id, person.login),

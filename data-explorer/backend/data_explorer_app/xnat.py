@@ -21,6 +21,7 @@ XNAT_ID = re.compile(rf"^{ID}$")
 # into _ when it names the XNAT account of a Keycloak username.
 PROJECT_ID = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 USERNAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.'@\-]{0,63}$")
+_OUTSIDE_LOGIN = re.compile(r"[^a-zA-Z0-9\-_'.]")
 XSI_TYPE = re.compile(r"^[A-Za-z0-9_]{1,32}:[A-Za-z0-9_]{1,64}$")
 # Scan IDs and resource labels are free text in XNAT, so they may hold spaces and commas too.
 _LABEL = r"[A-Za-z0-9_\-][A-Za-z0-9_.,\- ]{0,127}"
@@ -71,6 +72,13 @@ NO_ACCOUNT = "no xnat account is mapped"
 UNREACHABLE = "XNAT is not reachable right now."
 CONFLICT = "XNAT refused this request."
 NOT_JSON = "XNAT did not return JSON."
+
+
+def login(username: str) -> str:
+    """The XNAT account of a Scout username, as the openid plugin names it from Keycloak's
+    preferred_username (OpenIdUserResolver.sanitizeUsername): jane@wustl.edu is
+    jane_wustl.edu. An XNAT login maps to itself."""
+    return _OUTSIDE_LOGIN.sub("_", username)
 
 
 def _client(

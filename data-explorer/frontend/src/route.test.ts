@@ -34,6 +34,16 @@ describe('routes', () => {
     });
   });
 
+  it('keeps all scan types in the address, and leaves it out for any', () => {
+    const filter = { ...EMPTY_FILTER, scanTerms: ['t1 mprage', 'flair'], scanAll: true };
+    const path = toPath(normalize({ view: 'find', filter }));
+    const [pathname, search] = path.split('?');
+    expect(fromPath(pathname, search).filter).toEqual(filter);
+    const any = toPath(normalize({ view: 'find', filter: { ...filter, scanAll: undefined } }));
+    expect(any).not.toContain('scanAll');
+    expect(fromPath('/find', any.split('?')[1]).filter?.scanAll).toBeUndefined();
+  });
+
   it('ignores a filter that is not JSON', () => {
     expect(fromPath('/find', 'f=%7Bnope')).toEqual({
       view: 'find',

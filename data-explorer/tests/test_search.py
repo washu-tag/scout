@@ -470,11 +470,90 @@ def test_find_needs_a_filter_and_its_token_expires(fake):
     assert exc.value.status_code == 410
 
 
-def test_find_matches_every_scan_word_in_one_scan(fake):
+def test_find_matches_every_word_of_a_scan_type_in_one_scan(fake):
     v, s = viewer(), search.Searches()
-    assert run(views.find(v, s, {"scan": ["chest", "contrast"]}))["total"] == 5
-    assert run(views.find(v, s, {"scan": ["t1", "flair"]}))["total"] == 0
+    assert run(views.find(v, s, {"scan": ["chest contrast"]}))["total"] == 5
+    assert run(views.find(v, s, {"scan": ["contrast chest"]}))["total"] == 5
+    assert run(views.find(v, s, {"scan": ["t1 flair"]}))["total"] == 0
     assert run(views.find(v, s, {"scan": ["t1"], "projects": ["P1"]}))["total"] == 6
+
+
+def test_scan_types_are_any_of_them_in_one_search():
+    where = Filters(scan=("t1 axial", "flair")).where(MR)
+    (either,) = (
+        ET.fromstring(f'<w xmlns:xdat="{NS["xdat"]}">{x}</w>')[0] for x in where
+    )
+    assert either.get("method") == "OR"
+    entries = [
+        [c.find("xdat:value", NS).text for c in s.findall("xdat:criteria", NS)]
+        for s in either.findall("xdat:child_set", NS)
+    ]
+    assert [s.get("method") for s in either] == ["AND", "AND"]
+    assert entries == [["%t1%", "%axial%"], ["%flair%"]]
+    assert Filters(scan=("t1", "flair"), scan_all=True).where(MR) == []
+
+
+def test_find_matches_any_or_all_scan_types(fake):
+    v, s = viewer(), search.Searches()
+
+    def total(body):
+        return run(views.find(v, s, body))["total"]
+
+    assert total({"scan": ["t1", "chest"]}) == 11
+    assert total({"scan": ["t1", "chest"], "scanAll": False}) == 11
+    assert total({"scan": ["t1", "flair"], "scanAll": True}) == 6
+    assert total({"scan": ["t1 axial", "flair"], "scanAll": True}) == 6
+    assert total({"scan": ["t1", "chest"], "scanAll": True}) == 0
+    assert total({"scan": ["t1"], "scanAll": True}) == 6
+    assert total({"scan": ["t1", "flair"], "scanAll": True, "modalities": ["CT"]}) == 0
+
+
+@pytest.fixture
+def dwi(fake):
+    """Two P1 MR sessions and one CT with a DWI scan, the CT with a T1 too."""
+    for sid in ("E00", "E02"):
+        fake.sessions[sid].scans = ["T1 AXIAL", "FLAIR", "DWI B1000"]
+    fake.sessions["E01"].scans = ["CT CHEST W CONTRAST", "DWI", "T1 AXIAL"]
+    return fake
+
+
+def test_all_scan_types_narrow_by_id_and_page_sort_and_count(dwi, monkeypatch):
+    monkeypatch.setattr(search, "ALL_SCANS_MAX", 3)
+    monkeypatch.setattr(search, "MAX_LOOKUP", 1)
+    v, s = viewer(), search.Searches()
+    body = {"scan": ["dwi", "t1"], "scanAll": True, "size": 1}
+    out = run(views.find(v, s, body))
+    assert out["total"] == 3 and [r["id"] for r in out["rows"]] == ["E00"]
+    assert out["facets"]["modality"] == [
+        {"value": "MR", "count": 2},
+        {"value": "CT", "count": 1},
+    ]
+    pages = [run(views.find_page(v, s, out["token"], n, None, None)) for n in (2, 3)]
+    assert [p["rows"][0]["id"] for p in pages] == ["E01", "E02"]
+    asc = run(views.find_page(v, s, out["token"], 1, "date", "asc"))
+    assert [r["id"] for r in asc["rows"]] == ["E02"]
+    assert len(s.by_token("alice", out["token"]).parts) == 3
+    scan_sets = [b.count('<xdat:child_set method="AND">') for b in dwi.posts]
+    assert max(scan_sets) == 1
+    by_id = [
+        b
+        for b in dwi.posts
+        if f"<xdat:schema_field>{MR}/ID<" in b and "scans/scan/type" in b
+    ]
+    assert len(by_id) == 2 and all("%t1%" in b for b in by_id)
+
+
+@pytest.mark.parametrize("most", [1, 2])
+def test_all_scan_types_past_the_cap_ask_for_a_narrower_search(dwi, monkeypatch, most):
+    monkeypatch.setattr(search, "ALL_SCANS_MAX", most)
+    with pytest.raises(HTTPException) as exc:
+        run(
+            views.find(
+                viewer(), search.Searches(), {"scan": ["dwi", "t1"], "scanAll": True}
+            )
+        )
+    assert exc.value.status_code == 400
+    assert "Add a filter or choose Any" in exc.value.detail
 
 
 @pytest.mark.parametrize("second_size", [2, 3])
@@ -924,6 +1003,7 @@ def test_typed_text_outside_the_safe_set_never_reaches_xnat(fake, text):
         {"from": "01/01/2020"},
         {"addedSince": "yesterday"},
         {"scan": ["a", "b", "c", "d", "e", "f"]},
+        {"scan": ["t1", "flair"], "scanAll": "yes"},
         {"q": "ok", "sort": "password"},
         {"q": "ok", "size": 1000},
     ],
