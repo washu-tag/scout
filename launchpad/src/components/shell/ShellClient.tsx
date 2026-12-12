@@ -248,6 +248,17 @@ export default function ShellClient({
     );
     setLoaded((ids) => ids.filter((other) => other !== id));
   }, []);
+  // Keys go to the app that's showing as soon as it's ready, not to the page around it, unless
+  // the person is typing or choosing in the launchpad itself.
+  const activeId = active?.id;
+  const activeReady = !!activeId && loaded.includes(activeId);
+  useEffect(() => {
+    if (!activeId || !activeReady) return;
+    const typing = document.activeElement?.closest(
+      'input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]',
+    );
+    if (!typing) frames.current.get(activeId)?.focus();
+  }, [activeId, activeReady]);
   if (active && activeSrc && recent[recent.length - 1] !== active.id) {
     const keep = recentApps(recent, active.id, MAX_OPEN_APPS);
     const kept = opened.filter((entry) => keep.includes(entry.chip.id));
