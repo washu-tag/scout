@@ -741,7 +741,8 @@
           "profile",
           "roles",
           "basic",
-          "email"
+          "email"{{- if eq (.Values.enableXnat | toString) "true" }},
+          "legacy-xnat"{{- end }}
         ],
         "optionalClientScopes": [
           "address",
@@ -1373,11 +1374,19 @@
       ]
     },
     {{- if eq (.Values.enableXnat | toString) "true" }}
-    {{- /* Every client links the `roles` scope by default, so this puts legacy-xnat in
-        every token's realm_access.roles for its holders, fragment clients included. */}}
+    {{- /* Puts legacy-xnat in the role scope of tokens that carry these client scopes, so
+        `roles` adds it to realm_access.roles. Keycloak applies a client scope that has
+        role scope mappings only for users holding one of those roles, so never map a
+        role into a scope that everyone needs, such as `roles` itself. The launchpad
+        links legacy-xnat by default; Data Explorer reads it from its xnat-audience
+        token, a scope already limited to xnat-access holders. */}}
     "scopeMappings": [
       {
-        "clientScope": "roles",
+        "clientScope": "legacy-xnat",
+        "roles": ["legacy-xnat"]
+      },
+      {
+        "clientScope": "xnat-audience",
         "roles": ["legacy-xnat"]
       }
     ],
@@ -1637,6 +1646,17 @@
         ]
       },
       {{- if eq (.Values.enableXnat | toString) "true" }}
+      {{- /* Only brings the legacy-xnat role into scope for its holders (scopeMappings). */}}
+      {
+        "name": "legacy-xnat",
+        "description": "Puts the legacy-xnat role in tokens of users who hold it",
+        "protocol": "openid-connect",
+        "attributes": {
+          "include.in.token.scope": "false",
+          "display.on.consent.screen": "false"
+        },
+        "protocolMappers": []
+      },
       {{- /* Adds aud=xnat to access tokens, and through its clientScopeMappings
           entry puts xnat-access in scope, so the token passes both of the openid
           plugin's bearer gates. Any client whose users call XNAT's REST API

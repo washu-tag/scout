@@ -12,7 +12,10 @@ off, each as a string and as a boolean) and requires that:
   realm-management view-users;
 - the realm role legacy-xnat exists only when on, goes to exactly the groups in
   legacyXnatGroups (scout-admin by default, plus ci/legacy-xnat-groups-values.yaml),
-  and is put in the `roles` client scope.
+  and is mapped only into its own client scope, which the launchpad links by default,
+  and xnat-audience. Keycloak applies a client scope that has role mappings only to
+  users holding one of them, so a role mapped into `roles` strips every other user's
+  roles from their tokens.
 """
 
 import json
@@ -25,7 +28,10 @@ import yaml
 CHART = Path("helm/keycloak-config-cli")
 CASES = ("off-string", "off-bool", "on-string", "on-bool")
 LEGACY = "legacy-xnat"
-LEGACY_SCOPE = [{"clientScope": "roles", "roles": [LEGACY]}]
+LEGACY_SCOPE = [
+    {"clientScope": LEGACY, "roles": [LEGACY]},
+    {"clientScope": "xnat-audience", "roles": [LEGACY]},
+]
 XNAT_CLIENTS = {"xnat", "xnat-tools", "xnat_role_reconciler_svc"}
 RECONCILER = "xnat_role_reconciler_svc"
 VIEW_USERS = ["view-users"]
@@ -78,10 +84,19 @@ def legacy_problems(realms: dict[str, dict], groups: dict) -> list[str]:
             found.append(f"{case}: {LEGACY} must go to exactly {sorted(holders)}")
     if realms["on-string"].get("scopeMappings") != LEGACY_SCOPE:
         found.append(
-            f"enableXnat on must map {LEGACY} into the roles client scope only"
+            f"enableXnat on must map {LEGACY} into its own scope and xnat-audience only"
         )
     if "scopeMappings" in realms["off-string"]:
         found.append("enableXnat off must not render scopeMappings")
+    for case in ("off-string", "on-string"):
+        clients = realms[case]["clients"]
+        launchpad = next(c for c in clients if c["clientId"] == "launchpad")
+        if (LEGACY in launchpad.get("defaultClientScopes", [])) != (
+            case == "on-string"
+        ):
+            found.append(
+                f"{case}: the launchpad must link the {LEGACY} scope only when on"
+            )
     if legacy_holders(groups) != {"scout-admin", "data-manager"}:
         found.append(
             f"legacyXnatGroups: {LEGACY} went to {sorted(legacy_holders(groups))}"

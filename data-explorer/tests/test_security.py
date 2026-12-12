@@ -8,7 +8,7 @@ import httpx
 import pytest
 from data_explorer_app import process, projects, report, search, spool, xnat
 from data_explorer_app.app import create_app
-from data_explorer_app.auth import XNAT_SCOPE, TokenVerifier, User, get_user
+from data_explorer_app.auth import XNAT_SCOPE, User, get_user
 from data_explorer_app.oidc import LOGIN_COOKIE, SESSION_COOKIE, OidcClient
 from data_explorer_app.settings import Settings
 from fastapi import HTTPException
@@ -111,54 +111,26 @@ def test_xnat_calls_carry_a_token_exchanged_for_xnat(xnat_calls):
     assert xnat_calls[0][2] == "Bearer xnat-token"
 
 
-def signed_token(claims):
-    """An access token for Data Explorer signed by a throwaway key, and a verifier holding it."""
-    import time
-
+def unsigned_token(claims):
     import jwt
-    from cryptography.hazmat.primitives.asymmetric import rsa
 
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    settings = Settings()
-    now = int(time.time())
-    token = jwt.encode(
-        {
-            "iss": settings.oidc_issuer,
-            "exp": now + 60,
-            "sub": "u1",
-            "azp": settings.client_id,
-            "typ": "Bearer",
-            "preferred_username": "alice",
-            **claims,
-        },
-        key,
-        algorithm="RS256",
-    )
-    verifier = TokenVerifier(settings)
-    verifier.jwks = type(
-        "Keys",
-        (),
-        {
-            "get_signing_key_from_jwt": lambda self, t: type(
-                "K", (), {"key": key.public_key()}
-            )()
-        },
-    )()
-    return token, verifier
+    return jwt.encode(claims, "k" * 32, algorithm="HS256")
 
 
 @pytest.mark.parametrize(
-    "claims, roles",
+    "token, roles",
     [
-        ({"realm_access": {"roles": ["legacy-xnat"]}}, {"legacy-xnat"}),
-        ({}, set()),
-        ({"realm_access": {"roles": "legacy-xnat"}}, set()),
-        ({"realm_access": {"roles": ["a", 7]}}, {"a"}),
+        (unsigned_token({"realm_access": {"roles": ["legacy-xnat"]}}), {"legacy-xnat"}),
+        (unsigned_token({}), set()),
+        (unsigned_token({"realm_access": {"roles": "legacy-xnat"}}), set()),
+        (unsigned_token({"realm_access": {"roles": ["a", 7]}}), {"a"}),
+        ("not-a-token", set()),
     ],
 )
-def test_the_signed_in_user_carries_the_realm_roles_in_the_token(claims, roles):
-    token, verifier = signed_token(claims)
-    assert verifier.verify(token).roles == roles
+def test_the_realm_roles_come_from_the_xnat_token(token, roles):
+    from data_explorer_app.auth import realm_roles
+
+    assert realm_roles(token) == roles
 
 
 def test_the_page_offers_xnat_s_own_pages_only_to_legacy_xnat_holders(xnat_calls):
@@ -169,20 +141,18 @@ def test_the_page_offers_xnat_s_own_pages_only_to_legacy_xnat_holders(xnat_calls
             return "app-token", None
 
         async def exchange_for(token, scope, refused):
-            return "xnat-token"
+            return unsigned_token({"realm_access": {"roles": roles}})
 
         app.state.oidc.access_token = access_token
         app.state.oidc.exchange_for = exchange_for
-        app.state.verifier.verify = lambda token: User(
-            username="alice", token=token, roles=frozenset(roles)
-        )
+        app.state.verifier.verify = lambda token: User(username="alice", token=token)
         client = TestClient(app)
         client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
         return client.get("/api/me").json()["legacyXnat"]
 
-    assert me({"legacy-xnat"}) is True
-    assert me(set()) is False
-    assert me({"Legacy-XNAT"}) is False
+    assert me(["legacy-xnat"]) is True
+    assert me([]) is False
+    assert me(["Legacy-XNAT"]) is False
 
 
 @pytest.mark.parametrize(

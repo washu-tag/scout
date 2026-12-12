@@ -29,7 +29,7 @@ class User:
     token: str = field(repr=False)
     # The app's own access token, which other Scout services' tokens are exchanged from.
     app_token: str = field(default="", repr=False)
-    # Keycloak realm roles in the app's token scope.
+    # Keycloak realm roles in the XNAT token's scope.
     roles: frozenset[str] = frozenset()
 
 
@@ -73,17 +73,23 @@ class TokenVerifier:
             or not username
         ):
             raise HTTPException(SIGN_IN_STATUS, SIGN_IN_AGAIN)
-        realm = claims.get("realm_access")
-        roles = realm.get("roles") if isinstance(realm, dict) else None
-        return User(
-            username=username,
-            token=token,
-            roles=frozenset(
-                r
-                for r in (roles if isinstance(roles, list) else [])
-                if isinstance(r, str)
-            ),
+        return User(username=username, token=token)
+
+
+def realm_roles(token: str) -> frozenset[str]:
+    """The realm roles in a token straight from Keycloak's token endpoint, so not verified
+    again. The legacy-xnat role reaches only the XNAT token: the realm maps it into
+    xnat-audience, a scope limited to its holders and xnat-access holders."""
+    try:
+        realm = jwt.decode(token, options={"verify_signature": False}).get(
+            "realm_access"
         )
+    except jwt.PyJWTError:
+        return frozenset()
+    roles = realm.get("roles") if isinstance(realm, dict) else None
+    if not isinstance(roles, list):
+        return frozenset()
+    return frozenset(r for r in roles if isinstance(r, str))
 
 
 def session_cookie(response: Response, settings: Settings, value: str | None) -> None:
@@ -141,7 +147,7 @@ async def get_user(request: Request, response: Response) -> User:
         username=user.username,
         token=xnat_token,
         app_token=access_token,
-        roles=user.roles,
+        roles=realm_roles(xnat_token),
     )
 
 
