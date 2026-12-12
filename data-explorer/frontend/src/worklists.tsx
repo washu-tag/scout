@@ -1444,7 +1444,10 @@ function Overview({
             </button>
           )}
           {owner && (
-            <span title={started ? "Work has started, so the task can't change." : undefined}>
+            <span
+              title={started ? "Work has started, so the task can't change." : undefined}
+              style={{ display: 'flex' }}
+            >
               <button className="btn" disabled={started} onClick={() => setModal('task')}>
                 <Icon name={k.icon} />
                 Change task
