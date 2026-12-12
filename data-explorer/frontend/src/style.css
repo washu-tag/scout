@@ -1,7 +1,6 @@
 /* Layout: a breadcrumb bar whose crumbs switch siblings, then either a page (home, tables) or a
    three-pane explorer (subjects | sessions | detail) that keeps the whole hierarchy on screen.
-   Tokens (--host-*) match the other apps in the launchpad shell, tones follow the launchpad's
-   closed palette. */
+   Tones follow the launchpad's closed palette. */
 :root {
   --ground: #f8fafc;
   --bar: #ffffff;
@@ -1520,7 +1519,7 @@ kbd {
   overflow-wrap: anywhere;
 }
 
-/* Project overview */
+/* Project overview: stats and the latest exams */
 .ov-stats {
   display: grid;
   gap: 12px;
@@ -2845,7 +2844,7 @@ td.pick {
   opacity: 0.75;
 }
 
-/* viewer modal, incoming count, selection bar */
+/* viewer modal, a button's count */
 .viewer-wrap {
   padding: 2vh 16px 16px;
 }
@@ -3977,7 +3976,7 @@ button.col[disabled] {
   font-size: 13px;
 }
 
-/* Project overview */
+/* Project overview: the page and its rows */
 .ov-page {
   gap: 20px;
 }
@@ -3990,7 +3989,7 @@ button.col[disabled] {
   border-radius: 8px;
 }
 
-/* Find: an inviting start, then filters beside the results */
+/* Find's start page, facet headings and the project picker */
 .find-start {
   gap: 28px;
   max-width: 1120px;

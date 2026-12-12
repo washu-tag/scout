@@ -488,7 +488,6 @@ export function SaveWorklist({
   );
 }
 
-// From the selection bar: start a worklist with the selected sessions, or add them to one you own.
 // Adds sessions to a new worklist or one the user owns: from the selection bar, or from Find,
 // which passes all its results (and the request and filters behind them) for a new worklist.
 export function AddToWorklist({
