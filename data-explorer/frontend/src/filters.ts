@@ -55,6 +55,7 @@ export function findRequest(f: Filter, projects: Project[]): FindRequest | null 
   if (f.q?.trim()) req.q = f.q.trim();
   if (f.accession) req.accession = f.accession === 'with' ? 'present' : 'missing';
   if (f.scanTerms.length) req.scan = f.scanTerms;
+  if (f.scanAll && f.scanTerms.length > 1) req.scanAll = true;
   if (f.addedWithinDays) {
     const t = new Date();
     t.setDate(t.getDate() - f.addedWithinDays);
@@ -96,6 +97,17 @@ const STOP = new Set([
   'prior',
   'no',
   'not',
+  'or',
+  'with',
+  'showing',
+  'scan',
+  'scans',
+  'from',
+  'in',
+  'since',
+  'after',
+  'before',
+  'added',
 ]);
 const UNITS: Record<string, number> = { day: 1, week: 7, month: 30, year: 365 };
 
@@ -147,13 +159,25 @@ export function parseAsk(q: string, vocab: Vocabulary): Filter {
     )
       f.projects.push(id);
   for (const mm of text.matchAll(/"([^"]{2,40})"/g)) f.scanTerms.push(mm[1].trim());
+  const scanWord = (w: string) => {
+    if (!STOP.has(w) && !MOD_WORDS.some((entry) => named(entry, ` ${w} `, ` ${w} `)))
+      f.scanTerms.push(w);
+  };
+  // "with T1 and FLAIR" asks for both scans, "with T1 or FLAIR" for either.
+  const joins = new Set<string>();
   for (const mm of text.matchAll(
     /\b(?:with|showing)\s+(?:an?\s+|the\s+)?([a-z0-9][a-z0-9-]{1,30})/g,
   )) {
-    const w = mm[1];
-    if (!STOP.has(w) && !MOD_WORDS.some((entry) => named(entry, ` ${w} `, ` ${w} `)))
-      f.scanTerms.push(w);
+    scanWord(mm[1]);
+    const next = /\s*(?:scans?\b)?\s*,?\s*(and|or)?\s+(?:an?\s+|the\s+)?([a-z0-9][a-z0-9-]{1,30})/y;
+    next.lastIndex = mm.index! + mm[0].length;
+    let n: RegExpExecArray | null;
+    while ((n = next.exec(text)) && (n[1] || n[0].includes(','))) {
+      if (n[1]) joins.add(n[1]);
+      scanWord(n[2]);
+    }
   }
   f.scanTerms = [...new Set(f.scanTerms)].slice(0, 3);
+  if (f.scanTerms.length > 1 && joins.has('and') && !joins.has('or')) f.scanAll = true;
   return f;
 }

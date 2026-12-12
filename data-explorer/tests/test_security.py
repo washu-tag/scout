@@ -172,6 +172,23 @@ def test_project_members_and_worklist_shares_take_one_username_rule(login, valid
             assert exc.value.status_code == 400
 
 
+@pytest.mark.parametrize(
+    ("username", "login"),
+    [
+        ("jsmith", "jsmith"),
+        ("jane@wustl.edu", "jane_wustl.edu"),
+        ("o'brien-2_x.y", "o'brien-2_x.y"),
+        ("a+b c/d", "a_b_c_d"),
+        ("zoë", "zo_"),
+    ],
+)
+def test_a_scout_username_maps_to_the_xnat_login_the_openid_plugin_makes(
+    username, login
+):
+    assert xnat.login(username) == login
+    assert xnat.login(login) == login
+
+
 def test_a_write_without_a_session_is_refused_before_its_body_is_read(origin):
     client = TestClient(create_app(Settings(session_secret="x" * 32)))
     response = client.post(

@@ -52,6 +52,23 @@ describe('reading a request without a language model', () => {
     expect(none.accession).toBe('without');
     expect(parseAsk('CTs with follow-up', vocab).scanTerms).toEqual([]);
   });
+
+  it('reads "and" between scan types as all of them and "or" as any', () => {
+    const both = parseAsk('brain MRI with T1 and FLAIR from 2024', vocab);
+    expect(both.scanTerms).toEqual(['t1', 'flair']);
+    expect(both.scanAll).toBe(true);
+    expect(both.yearFrom).toBe(2024);
+    const either = parseAsk('MRI with a T1 or a FLAIR scan', vocab);
+    expect(either.scanTerms).toEqual(['t1', 'flair']);
+    expect(either.scanAll).toBeUndefined();
+    const listed = parseAsk('MRI with a T1 scan, DWI and SWI', vocab);
+    expect(listed.scanTerms).toEqual(['t1', 'dwi', 'swi']);
+    expect(listed.scanAll).toBe(true);
+    const one = parseAsk('CT with contrast and no accession', vocab);
+    expect([one.scanTerms, one.scanAll, one.accession]).toEqual([[], undefined, 'without']);
+    expect(parseAsk('MRI with T1 and in 2024', vocab)).toMatchObject({ scanTerms: ['t1'] });
+    expect(parseAsk('MRI with T1 and in 2024', vocab).scanAll).toBeUndefined();
+  });
 });
 
 describe("Find's request", () => {
@@ -100,6 +117,15 @@ describe("Find's request", () => {
       scan: ['t1'],
       q: 'PN',
     });
+  });
+
+  it('asks for all scan types only when there are two or more', () => {
+    const two = { ...EMPTY_FILTER, scanTerms: ['t1 mprage', 'flair'], scanAll: true };
+    expect(findRequest(two, inactive)).toEqual({ scan: ['t1 mprage', 'flair'], scanAll: true });
+    expect(findRequest({ ...two, scanAll: undefined }, inactive)).toEqual({
+      scan: ['t1 mprage', 'flair'],
+    });
+    expect(findRequest({ ...two, scanTerms: ['flair'] }, inactive)).toEqual({ scan: ['flair'] });
   });
 
   it('turns a role into the projects held in it, and into nothing when none are', () => {

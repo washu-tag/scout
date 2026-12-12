@@ -327,6 +327,7 @@ def find_filters(viewer: Viewer, body: dict) -> Filters:
     accession = body.get("accession")
     if accession not in (None, "", "present", "missing"):
         accession = search.words(accession, "accession number")
+    scan = search.scan_terms(body.get("scan"))
     return Filters(
         projects=tuple(dict.fromkeys(projects)),
         modalities=search.modalities(body.get("modalities")),
@@ -334,7 +335,8 @@ def find_filters(viewer: Viewer, body: dict) -> Filters:
         end=search.iso_date(body.get("to"), "to date"),
         words=search.words(body.get("q")),
         accession=accession or "",
-        scan=search.scan_terms(body.get("scan")),
+        scan=scan,
+        scan_all=search.scan_all(body.get("scanAll")) and len(scan) > 1,
         added_since=search.iso_date(body.get("addedSince"), "added-since date"),
     )
 
@@ -367,13 +369,15 @@ def _learn_shared(viewer: Viewer, saved: search.Saved) -> None:
         saved.shared = {}
         return
     saved.learning = asyncio.create_task(
-        search.learn_shared(viewer, saved, saved.filters.where, others, shown_in)
+        search.learn_shared(viewer, saved, others, shown_in)
     )
     saved.learning.add_done_callback(lambda t: t.cancelled() or t.exception())
 
 
 def _find_build(viewer: Viewer, filters: Filters):
     async def build() -> list[search.Part]:
+        if filters.scan_all:
+            return await search.all_scans_parts(viewer, filters)
         return await search.per_type(
             viewer.types,
             lambda xsi: build_part(

@@ -12,6 +12,8 @@ export type ProjectRole = 'owner' | 'member' | 'collaborator' | 'viewer' | 'none
 
 export interface Me {
   username: string;
+  /** The XNAT login the openid plugin made from username, as XNAT's member lists name it. */
+  xnatLogin?: string;
   name: string;
   xnatUrl: string;
   launchpadUrl: string;
@@ -126,6 +128,7 @@ export interface FindRequest {
   q?: string;
   accession?: 'present' | 'missing' | string;
   scan?: string[];
+  scanAll?: boolean;
   addedSince?: string;
   sort?: SessionSort;
   dir?: Dir;
@@ -289,7 +292,10 @@ export interface Filter {
   yearTo: number | null;
   addedWithinDays: number | null;
   accession: 'with' | 'without' | null;
+  /** Each a scan's type: the words typed together are all in one scan's type. */
   scanTerms: string[];
+  /** A scan for every one of scanTerms, not for any one of them. */
+  scanAll?: boolean;
   /** Words a session label, subject label or accession number contains. */
   q?: string;
   unmapped?: string[];
@@ -416,6 +422,8 @@ export interface WorklistPatch {
 
 export interface Person {
   username: string;
+  /** Their XNAT account, as Me.xnatLogin. */
+  login?: string;
   name: string;
   /** XNAT has answered as them, so they have an account a project owner can add. */
   xnat?: boolean;

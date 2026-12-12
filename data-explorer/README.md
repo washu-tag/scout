@@ -35,9 +35,11 @@ and namespace use the `data-explorer` id too.
 - **Find** searches every session the user can open, once at least one filter is set. A
   request in plain words goes to the site's language model (an Ollama or OpenAI-style API),
   which only picks among the user's own projects and modalities, and returns ordinary facet
-  filters; without a model, the page reads requests by keyword matching. Scan words match a
-  scan's type (usually its series description), every word in the same scan; XNAT does the
-  matching when the search runs.
+  filters; without a model, the page reads requests by keyword matching. Each scan type typed
+  in matches a scan's type (usually its series description), every word in the same scan, and
+  a session matches any of them or, when the user picks All, all of them, in different scans
+  or not. XNAT joins a session's scans once per search, so All searches each scan type alone,
+  then searches the sessions found in every one by ID, up to 5,000 of them.
 - **Reports** are off unless `trino.enabled=true`. A session's report is fetched only when the
   user clicks Show report, since report text isn't de-identified while the images are; the app
   reads only the report text and its findings and impression sections, nothing else from the

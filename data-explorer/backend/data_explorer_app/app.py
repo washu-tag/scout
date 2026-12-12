@@ -349,6 +349,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
         return {
             "username": user.username,
+            "xnatLogin": xnat.login(user.username),
             "name": name,
             "sharedWorklists": bool(app.state.lists),
             "xnatUrl": settings.xnat_url,
@@ -618,23 +619,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return found["role"]
 
     async def set_role(user, project: str, login: str, role: str) -> None:
+        """`login` is a Scout username or the XNAT login of a project member."""
         settings = app.state.settings
+        account = xnat.login(login)
         current = await members.roles(settings, user.token, project)
-        if login not in current and not (
+        if account not in current and not (
             app.state.lists and await app.state.lists.knows_xnat(login)
         ):
             raise HTTPException(
                 409,
                 "This person has no XNAT account yet. Ask them to open Data Explorer once.",
             )
-        await members.set_role(settings, user.token, project, login, role, current)
+        await members.set_role(settings, user.token, project, account, role, current)
         access_changed(user.username, login)
 
     def access_changed(owner: str, login: str) -> None:
         app.state.projects.drop(owner)
-        app.state.projects.drop(login)
-        app.state.types.drop(login)
-        app.state.searches.drop_user(login)
+        account = xnat.login(login)
+        cached = app.state.projects.keys()
+        for name in {login, *(k for k in cached if xnat.login(k) == account)}:
+            app.state.projects.drop(name)
+            app.state.types.drop(name)
+            app.state.searches.drop_user(name)
 
     @app.put(PROJECTS_PATH + "/{project}/members/{login}")
     async def set_member(
@@ -649,7 +655,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         members.check(project, login)
         settings = app.state.settings
         current = await members.roles(settings, user.token, project)
-        await members.remove(settings, user.token, project, login, current)
+        await members.remove(settings, user.token, project, xnat.login(login), current)
         access_changed(user.username, login)
         return {"removed": login}
 
@@ -832,7 +838,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def process_runs(user: CurrentUser, project: str):
         return {
             "runs": await process.runs(
-                app.state.settings, user.token, project, user.username
+                app.state.settings, user.token, project, xnat.login(user.username)
             )
         }
 

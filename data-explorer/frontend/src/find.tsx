@@ -85,6 +85,11 @@ function rememberFind(f: Filter, ask?: string) {
   }
 }
 
+const withoutScan = (f: Filter, v: string): Partial<Filter> => {
+  const scanTerms = f.scanTerms.filter((x) => x !== v);
+  return scanTerms.length > 1 ? { scanTerms } : { scanTerms, scanAll: undefined };
+};
+
 // One line per applied filter, so the request's reading can be checked and undone piece by piece.
 function applied(f: Filter, projects: Project[]) {
   const name = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
@@ -120,9 +125,8 @@ function applied(f: Filter, projects: Project[]) {
       f.accession === 'with' ? 'Has an accession number' : 'No accession number',
       { accession: null },
     ]);
-  f.scanTerms.forEach((v) =>
-    out.push([`Scan type contains “${v}”`, { scanTerms: f.scanTerms.filter((x) => x !== v) }]),
-  );
+  f.scanTerms.forEach((v) => out.push([`Scan type contains “${v}”`, withoutScan(f, v)]));
+  if (f.scanAll && f.scanTerms.length > 1) out.push(['All scan types', { scanAll: undefined }]);
   if (f.q?.trim())
     out.push([`Label, subject or accession contains “${f.q.trim()}”`, { q: undefined }]);
   return out;
@@ -295,8 +299,8 @@ function ScanWords({ f, update }: { f: Filter; update: (patch: Partial<Filter>) 
     <form onSubmit={add} className="field">
       <Icon name="scan" />
       <input
-        aria-label="Word a scan type should contain"
-        placeholder={f.scanTerms.length ? 'Another word, then Enter' : 'T1, DWI, FLAIR…'}
+        aria-label="Words a scan type should contain"
+        placeholder={f.scanTerms.length ? 'Another scan type, then Enter' : 'T1, DWI, FLAIR…'}
         value={term}
         onChange={(ev) => setTerm(ev.target.value)}
       />
@@ -361,6 +365,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
         const next: Filter = {
           ...EMPTY_FILTER,
           ...rest,
+          scanAll: rest.scanAll || undefined,
           projects: rest.projects?.length ? rest.projects : f.projects,
           q: f.q,
         };
@@ -817,15 +822,32 @@ export function Find({ ctx }: { ctx: Ctx }) {
             </div>
           </section>
           <section className="facet">
-            <h3 className="facet-h">Scan type contains</h3>
+            <div className="facet-hrow">
+              <h3 className="facet-h">Scan type contains</h3>
+              {f.scanTerms.length > 1 && (
+                <span className="seg sm" role="radiogroup" aria-label="Scan types to match">
+                  {([false, true] as const).map((all) => (
+                    <button
+                      key={String(all)}
+                      role="radio"
+                      aria-checked={!!f.scanAll === all}
+                      className={!!f.scanAll === all ? 'on' : ''}
+                      onClick={() => update({ scanAll: all || undefined })}
+                    >
+                      {all ? 'All' : 'Any'}
+                    </button>
+                  ))}
+                </span>
+              )}
+            </div>
             {f.scanTerms.length > 0 && (
               <div className="chips add-chips scan-chips">
                 {f.scanTerms.map((t) => (
                   <button
                     key={t}
                     className="chip on sm"
-                    aria-label={`Remove scan word ${t}`}
-                    onClick={() => update({ scanTerms: f.scanTerms.filter((x) => x !== t) })}
+                    aria-label={`Remove scan type ${t}`}
+                    onClick={() => update(withoutScan(f, t))}
                   >
                     {t}
                     <Icon name="x" />
