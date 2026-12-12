@@ -21,7 +21,7 @@ data:
     kind: Catalog
     groups:
       - id: core
-        title: Clinical data
+        title: Clinical
         description: Radiology reports
         icon: cube
         weight: 10
@@ -29,9 +29,8 @@ data:
         maxColumns: 1
         width: half
         railTitle: Clinical
-        tag: { text: Identified, tone: amber, icon: identification }
       - id: imaging
-        title: {{ .Values.catalog.imaging.title | default "Research data" | quote }}
+        title: {{ .Values.catalog.imaging.title | default "Research" | quote }}
         description: {{ .Values.catalog.imaging.description | default "Imaging studies in research projects" | quote }}
         icon: photograph
         weight: 15
@@ -39,7 +38,6 @@ data:
         maxColumns: 1
         width: half
         railTitle: Research
-        tag: { text: Research, tone: teal, icon: beaker }
       - id: admin
         title: Admin Tools
         description: Infrastructure and user management

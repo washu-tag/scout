@@ -631,13 +631,12 @@ export default function ShellClient({
   const listedChips = (section: ShellSection) =>
     section.chips.length === 1 ? sectionChip(section) : section.chips.map((chip) => railChip(chip));
 
+  // Under the block's rule on the rail; in the phone drawer, a rule follows the label instead.
   const railHeading = (section: ShellSection) =>
     section.railTitle && (
       <p
         aria-hidden="true"
-        className={`w-full px-1 pb-0.5 text-center text-[10px] font-bold uppercase leading-tight tracking-[0.08em] max-sm:px-2 max-sm:text-left max-sm:text-[11px] ${
-          section.tag ? TONES[section.tag.tone].badgeText : 'text-slate-500 dark:text-slate-400'
-        }`}
+        className="w-full px-1 pb-0.5 text-center text-[11px] font-semibold leading-tight text-slate-600 dark:text-slate-400 max-sm:flex max-sm:items-center max-sm:gap-2.5 max-sm:px-2 max-sm:pb-1 max-sm:text-left max-sm:text-[13px] max-sm:after:h-px max-sm:after:flex-1 max-sm:after:bg-slate-300 max-sm:after:content-[''] dark:max-sm:after:bg-slate-700"
       >
         {section.railTitle}
       </p>
@@ -731,7 +730,11 @@ export default function ShellClient({
             <div
               role={primary.railTitle ? 'group' : undefined}
               aria-label={primary.railTitle}
-              className="flex w-full flex-col items-center gap-1 border-t border-slate-200 pt-2 dark:border-slate-800 max-sm:border-t-0 max-sm:pt-0"
+              className={`flex w-full flex-col items-center gap-1 border-t pt-2 max-sm:border-t-0 max-sm:pt-0 ${
+                primary.railTitle
+                  ? 'border-slate-300 dark:border-slate-700'
+                  : 'border-slate-200 dark:border-slate-800'
+              }`}
             >
               {railHeading(primary)}
               {listedChips(primary)}
@@ -744,7 +747,7 @@ export default function ShellClient({
                 key={block.listed.id}
                 role="group"
                 aria-label={block.listed.railTitle}
-                className="flex w-full flex-col items-center gap-1 border-t border-slate-200 pt-2 dark:border-slate-800"
+                className="flex w-full flex-col items-center gap-1 border-t border-slate-300 pt-2 dark:border-slate-700 max-sm:border-t-0 max-sm:pt-4"
               >
                 {railHeading(block.listed)}
                 {listedChips(block.listed)}

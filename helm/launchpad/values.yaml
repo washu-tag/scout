@@ -34,7 +34,7 @@ catalog:
     sizeLimit: 10Mi
   # The research section (group id `imaging`), where XNAT and other research
   # imaging services put their chips. Sites may rename it; the id is fixed. Empty
-  # values fall back to "Research data" and "Imaging studies in research projects".
+  # values fall back to "Research" and "Imaging studies in research projects".
   imaging:
     title: ''
     description: ''

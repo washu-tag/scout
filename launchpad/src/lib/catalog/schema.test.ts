@@ -199,59 +199,31 @@ describe('validateDocument', () => {
     assert.match(result.diagnostics[0].message, /invalid footerLink/);
   });
 
-  it('accepts a group tag and railTitle, and drops invalid ones with diagnostics', () => {
+  it('accepts a railTitle, and drops an invalid one with a diagnostic', () => {
     const result = validateDocument(
       doc({
         groups: [
-          {
-            id: 'a',
-            title: 'A',
-            railTitle: ' Clinical ',
-            tag: { text: 'Identified', tone: 'amber', icon: 'identification' },
-          },
-          { id: 'b', title: 'B', tag: { text: 'Research' } },
+          { id: 'a', title: 'A', railTitle: ' Clinical ' },
+          { id: 'b', title: 'B', railTitle: 'x'.repeat(25) },
         ],
       }),
       SOURCE,
     );
     assert.deepStrictEqual(
-      result.groups.map((g) => [g.railTitle, g.tag]),
-      [
-        ['Clinical', { text: 'Identified', tone: 'amber', icon: 'identification' }],
-        [undefined, { text: 'Research', tone: 'slate' }],
-      ],
+      result.groups.map((g) => g.railTitle),
+      ['Clinical', undefined],
     );
-    assert.deepStrictEqual(result.diagnostics, []);
+    assert.strictEqual(result.diagnostics.length, 1);
+    assert.match(result.diagnostics[0].message, /invalid railTitle/);
+  });
 
-    const invalid = validateDocument(
-      doc({
-        groups: [
-          {
-            id: 'a',
-            title: 'A',
-            railTitle: 'x'.repeat(25),
-            tag: { text: 'Research', tone: 'pink', icon: 'nope', color: 'teal' },
-          },
-          { id: 'b', title: 'B', tag: 'Research' },
-        ],
-      }),
+  it('ignores a group tag, which is no longer a field, with a diagnostic', () => {
+    const result = validateDocument(
+      doc({ groups: [{ id: 'a', title: 'A', tag: { text: 'Research' } }] }),
       SOURCE,
     );
-    assert.strictEqual(invalid.groups.length, 2);
-    assert.strictEqual(invalid.groups[0].railTitle, undefined);
-    assert.partialDeepStrictEqual(invalid.groups[0].tag, { text: 'Research', tone: 'slate' });
-    assert.strictEqual(invalid.groups[0].tag?.icon, undefined);
-    assert.strictEqual(invalid.groups[1].tag, undefined);
-    const messages = invalid.diagnostics.map((d) => d.message).join('\n');
-    for (const field of [
-      /invalid railTitle/,
-      /invalid tag\.tone/,
-      /invalid tag\.icon/,
-      /"color"/,
-      /invalid tag /,
-    ]) {
-      assert.match(messages, field);
-    }
+    assert.strictEqual(result.groups.length, 1);
+    assert.match(result.diagnostics[0].message, /unknown field "tag"/);
   });
 
   it('takes a footerLink with a chip destination instead of a url, not both', () => {

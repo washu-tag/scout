@@ -19,7 +19,7 @@ scout_env: ''
 deployer_name: ''
 
 # Title and description of the launchpad's research section (group id `imaging`),
-# which holds XNAT's chip. Empty keeps the chart's "Research data" and "Imaging
+# which holds XNAT's chip. Empty keeps the chart's "Research" and "Imaging
 # studies in research projects".
 launchpad_imaging_group_title: ''
 launchpad_imaging_group_description: ''

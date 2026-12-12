@@ -1,6 +1,6 @@
 import type { Origin } from './assemble';
 import { DEFAULT_ICON } from './icons';
-import type { Audience, GroupTag, RenderChip, RenderFooterLink, RenderModel } from './types';
+import type { Audience, RenderChip, RenderFooterLink, RenderModel } from './types';
 
 export interface ShellSection {
   id: string;
@@ -9,7 +9,6 @@ export interface ShellSection {
   audience: Audience;
   railMenu?: string;
   railTitle?: string;
-  tag?: GroupTag;
   chips: RenderChip[];
   // Sections whose chips the rail lists in this one's menu, ahead of its own.
   nested?: ShellSection[];
@@ -39,7 +38,7 @@ export function shellSections(model: RenderModel): ShellSection[] {
       return true;
     });
     if (chips.length > 0) {
-      const { id, title, icon, audience, railMenu, railTitle, tag, footerLink: footer } = group;
+      const { id, title, icon, audience, railMenu, railTitle, footerLink: footer } = group;
       const link = footer?.chip.kind === 'service' ? footer.chip : undefined;
       sections.push({
         id,
@@ -48,7 +47,6 @@ export function shellSections(model: RenderModel): ShellSection[] {
         audience,
         railMenu,
         ...(railTitle ? { railTitle } : {}),
-        ...(tag ? { tag } : {}),
         chips,
         ...(link ? { link } : {}),
         ...(footer ? { footer } : {}),

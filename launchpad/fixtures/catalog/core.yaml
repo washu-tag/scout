@@ -5,7 +5,7 @@ apiVersion: launchpad.scout.xnat.org/v1alpha1
 kind: Catalog
 groups:
   - id: core
-    title: Clinical data
+    title: Clinical
     description: Radiology reports
     icon: cube
     weight: 10
@@ -13,9 +13,8 @@ groups:
     maxColumns: 1
     width: half
     railTitle: Clinical
-    tag: { text: Identified, tone: amber, icon: identification }
   - id: imaging
-    title: Research data
+    title: Research
     description: Imaging studies in research projects
     icon: photograph
     weight: 15
@@ -23,7 +22,6 @@ groups:
     maxColumns: 1
     width: half
     railTitle: Research
-    tag: { text: Research, tone: teal, icon: beaker }
   - id: admin
     title: Admin Tools
     description: Infrastructure and user management
