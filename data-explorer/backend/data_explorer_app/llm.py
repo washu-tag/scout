@@ -11,10 +11,10 @@ from typing import Any
 import httpx
 from fastapi import HTTPException
 
+from .members import ROLES
 from .search import INACTIVE_ID, MAX_SCAN_TERMS, SCAN_TERM
 from .settings import Settings
 
-ROLES = ["owner", "member", "collaborator"]
 MAX_PROJECTS = 400
 _NOTE = re.compile(r"[\r\n\t]+")
 

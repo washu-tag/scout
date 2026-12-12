@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { FormEvent } from 'react';
 import { Meters, Years, modColor } from './charts';
 import type { Ctx } from './ctx';
 import { EMPTY_FILTER, findRequest, hasCriteria } from './filters';
-import { ROLE, fmt, iso } from './format';
-import { ApiError } from './http';
-import { shownProject } from './inactive';
+import { MEMBER_ROLES, ROLE, fmt, iso } from './format';
+import { ApiError, errorText } from './http';
+import { countsOf, shownProject } from './inactive';
 import type {
   Api,
   Dir,
@@ -17,7 +17,8 @@ import type {
   SessionPage,
   SessionSort,
 } from './types';
-import { Failed, Icon, Mod, Pager, Skeleton, Tile, projectTotal, useSlow } from './ui';
+import { COLUMNS, PAGE, SELECT_MAX, SelectAllNote, SessionTable } from './sessiontable';
+import { Failed, Icon, Pager, Skeleton, Tile, projectTotal, usePage, useSlow } from './ui';
 import { AddToWorklist } from './worklists';
 
 /* Finding sessions across every project. Find starts from nothing and shows results only once a
@@ -26,7 +27,6 @@ import { AddToWorklist } from './worklists';
 
 type Chip = [label: string, patch: Partial<Filter>];
 type ListKey = 'projects' | 'modalities' | 'roles';
-const ROLES = ['owner', 'member', 'collaborator'] as const;
 
 interface Reading {
   ask: string;
@@ -37,8 +37,6 @@ interface Reading {
   error?: unknown;
 }
 
-const PAGE = 50;
-const SELECT_MAX = 1000;
 const MODALITIES = ['MR', 'CT', 'PT', 'US', 'XA', 'CR', 'DX'];
 const ADDED: [number, string][] = [
   [7, 'Last 7 days'],
@@ -216,29 +214,6 @@ function useFind(
 }
 
 /* ---------- pieces ---------- */
-function SortTh({
-  col,
-  sort,
-  setSort,
-  children,
-}: {
-  col: SessionSort;
-  sort: [SessionSort, Dir];
-  setSort: (sort: [SessionSort, Dir]) => void;
-  children: ReactNode;
-}) {
-  const on = sort[0] === col;
-  const first: Dir = col === 'date' || col === 'inserted' ? 'desc' : 'asc';
-  return (
-    <th aria-sort={on ? (sort[1] === 'asc' ? 'ascending' : 'descending') : 'none'}>
-      <button onClick={() => setSort([col, on ? (sort[1] === 'asc' ? 'desc' : 'asc') : first])}>
-        {children}
-        {on && <span style={{ fontSize: '10px' }}>{sort[1] === 'asc' ? '▲' : '▼'}</span>}
-      </button>
-    </th>
-  );
-}
-
 function ProjectPicker({
   ctx,
   chosen,
@@ -265,7 +240,7 @@ function ProjectPicker({
   return (
     <div className="picker">
       <div className="field">
-        <Icon name="search" size={14} />
+        <Icon name="search" />
         <input
           aria-label="Find a project to search in"
           placeholder={placeholder}
@@ -318,7 +293,7 @@ function ScanWords({ f, update }: { f: Filter; update: (patch: Partial<Filter>) 
   };
   return (
     <form onSubmit={add} className="field">
-      <Icon name="scan" size={14} />
+      <Icon name="scan" />
       <input
         aria-label="Word a scan type should contain"
         placeholder={f.scanTerms.length ? 'Another word, then Enter' : 'T1, DWI, FLAIR…'}
@@ -354,23 +329,20 @@ export function Find({ ctx }: { ctx: Ctx }) {
 
   const req = useMemo(() => (hasCriteria(f) ? findRequest(f, projects) : undefined), [f, projects]);
   const reqKey = JSON.stringify(req ?? null) + sort.join();
-  const [paged, setPaged] = useState({ key: reqKey, page: 1 });
-  const page = paged.key === reqKey ? paged.page : 1;
+  const [page, setPage] = usePage(reqKey);
   const found = useFind(api, req, sort, page);
   const empty = !hasCriteria(f);
   const [picked, setPicked] = useState('');
   const site = useMemo(() => {
     const n: Record<string, number> = { MR: 0, CT: 0, PT: 0 };
-    for (const p of projects)
-      if (p.role !== 'none')
-        for (const id of p.parts ? p.parts.map((x) => x.id) : [p.id]) {
-          const c = ctx.counts?.[id];
-          if (c) {
-            n.MR += c.MR;
-            n.CT += c.CT;
-            n.PT += c.PET;
-          }
-        }
+    for (const p of projects) {
+      const c = p.role !== 'none' && countsOf(p, ctx.counts);
+      if (c) {
+        n.MR += c.MR;
+        n.CT += c.CT;
+        n.PT += c.PET;
+      }
+    }
     return ctx.counts ? n : null;
   }, [projects, ctx.counts]);
   const slow = useSlow(found.loading && !found.page ? reqKey : null, 1200);
@@ -451,8 +423,6 @@ export function Find({ ctx }: { ctx: Ctx }) {
   const none = hasCriteria(f) && req === null;
   const rows = found.page?.rows || [];
   const total = none ? 0 : (found.search?.total ?? found.page?.total ?? 0);
-  const ids = rows.map((r) => r.id);
-  const pageSel = ids.length > 0 && ids.every((id) => ctx.sel.has(id));
   const pname = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
   const examples =
     api.mode === 'sample'
@@ -463,7 +433,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
     try {
       return await found.ids();
     } catch (e) {
-      ctx.toast((e as Error).message);
+      ctx.toast(errorText(e));
       return null;
     } finally {
       setBusy(false);
@@ -495,7 +465,9 @@ export function Find({ ctx }: { ctx: Ctx }) {
   }, [facets, projects]);
   const [allProjects, setAllProjects] = useState(false);
   const mods = facets?.modality || [];
-  const otherMods = f.modalities.length ? MODALITIES.filter((m) => !f.modalities.includes(m)) : [];
+  const otherMods = f.modalities.length
+    ? MODALITIES.filter((m) => !f.modalities.includes(m) && !mods.some((x) => x.value === m))
+    : [];
 
   const askBox = (
     <form
@@ -506,7 +478,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
       }}
       role="search"
     >
-      <Icon name="search" size={18} />
+      <Icon name="search" />
       <label className="sr" htmlFor="ask-q">
         Describe the sessions you need
       </label>
@@ -643,7 +615,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
             />
             <h3>Your role</h3>
             <div className="chips">
-              {ROLES.map((r) => (
+              {MEMBER_ROLES.map((r) => (
                 <button key={r} className="chip" onClick={() => update({ roles: [r] })}>
                   {ROLE[r].label}
                 </button>
@@ -655,7 +627,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
             <ScanWords f={f} update={update} />
             <h3>Label, subject or accession</h3>
             <div className="field">
-              <Icon name="search" size={14} />
+              <Icon name="search" />
               <input
                 aria-label="Label, subject or accession number"
                 placeholder="Part of a label"
@@ -743,7 +715,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
             aria-label={`Remove ${label}`}
           >
             {label}
-            <Icon name="x" size={13} />
+            <Icon name="x" />
           </button>
         ))}
         <button className="link" style={{ fontSize: '13px' }} onClick={clear}>
@@ -776,7 +748,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
               <div className="chips add-chips" role="group" aria-label="Add a modality">
                 {otherMods.map((m) => (
                   <button key={m} className="chip sm" onClick={() => toggle('modalities')(m)}>
-                    <Icon name="plus" size={12} />
+                    <Icon name="plus" />
                     {m}
                   </button>
                 ))}
@@ -832,7 +804,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
           <section className="facet">
             <h3 className="facet-h">Your role</h3>
             <div className="chips add-chips">
-              {ROLES.map((r) => (
+              {MEMBER_ROLES.map((r) => (
                 <button
                   key={r}
                   className={`chip sm${f.roles.includes(r) ? ' on' : ''}`}
@@ -856,7 +828,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
                     onClick={() => update({ scanTerms: f.scanTerms.filter((x) => x !== t) })}
                   >
                     {t}
-                    <Icon name="x" size={12} />
+                    <Icon name="x" />
                   </button>
                 ))}
               </div>
@@ -917,7 +889,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
             </div>
             <div className="actions">
               <div className="field" style={{ width: '240px', padding: '4px 10px' }}>
-                <Icon name="search" size={14} />
+                <Icon name="search" />
                 <input
                   aria-label="Filter results"
                   placeholder="Label, subject, accession"
@@ -937,101 +909,49 @@ export function Find({ ctx }: { ctx: Ctx }) {
               </button>
             </div>
           </div>
-          {pageSel && total > ids.length && picked === reqKey && (
-            <div className="note t-indigo sel-note">
-              <Icon name="check" />
-              <span>
-                {total > SELECT_MAX
-                  ? `The first ${fmt.num(SELECT_MAX)} of ${fmt.num(total)} matching sessions are selected.`
-                  : `All ${fmt.plural(total, 'matching session')} are selected.`}
-              </span>
-            </div>
-          )}
-          {pageSel && total > ids.length && picked !== reqKey && (
-            <div className="note t-indigo sel-note">
-              <Icon name="check" />
-              <span>
-                {'The '}
-                {fmt.plural(ids.length, 'session')}
-                {' on this page are selected. '}
-                <button className="link" disabled={busy} onClick={selectAll}>
-                  {busy
-                    ? 'Selecting…'
-                    : total > SELECT_MAX
-                      ? `Select the first ${fmt.num(SELECT_MAX)} of ${fmt.num(total)} matching`
-                      : `Select all ${fmt.num(total)} matching`}
-                </button>
-              </span>
-            </div>
-          )}
+          <SelectAllNote
+            ctx={ctx}
+            rows={rows}
+            total={total}
+            busy={busy}
+            selected={picked === reqKey}
+            onSelectAll={selectAll}
+          />
           {found.error && <Failed error={found.error} />}
-          <div className={`tbl${found.stale ? ' busy' : ''}`}>
-            <table>
-              <thead>
-                <tr>
-                  <th style={{ width: '1%' }}>
-                    <input
-                      type="checkbox"
-                      className="check"
-                      aria-label="Select the sessions on this page"
-                      checked={pageSel}
-                      disabled={!ids.length}
-                      onChange={() => ctx.toggleSel(ids, !pageSel)}
-                    />
-                  </th>
-                  <SortTh col="label" sort={sort} setSort={setSort}>
-                    Session
-                  </SortTh>
-                  <th>Project</th>
-                  <SortTh col="modality" sort={sort} setSort={setSort}>
-                    Modality
-                  </SortTh>
-                  <SortTh col="date" sort={sort} setSort={setSort}>
-                    Exam date
-                  </SortTh>
-                  <th>Accession</th>
-                  <SortTh col="inserted" sort={sort} setSort={setSort}>
-                    Added
-                  </SortTh>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr
-                    key={r.id}
-                    className={`click${ctx.sel.has(r.id) ? ' sel' : ''}`}
-                    onClick={() =>
-                      ctx.nav({ project: r.project, subject: r.subjectId, session: r.id })
-                    }
-                  >
-                    <td onClick={(ev) => ev.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        className="check"
-                        aria-label={`Select ${r.label}`}
-                        checked={ctx.sel.has(r.id)}
-                        onChange={() => ctx.toggleSel([r.id])}
-                      />
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{r.label}</div>
-                      <div className="muted" style={{ fontSize: '12.5px' }}>
-                        {r.subjectLabel}
-                      </div>
-                    </td>
-                    <td className="trunc" style={{ maxWidth: '200px' }}>
-                      {pname(r.project)}
-                    </td>
-                    <td>
-                      <Mod m={r.modality} />
-                    </td>
-                    <td className="num">{fmt.date(r.date)}</td>
-                    <td className="mono muted">{r.accession || '—'}</td>
-                    <td className="muted">{fmt.rel(r.inserted)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <SessionTable
+            ctx={ctx}
+            rows={rows}
+            columns={[
+              {
+                head: 'Session',
+                sort: 'label',
+                cell: (r) => (
+                  <td>
+                    <div style={{ fontWeight: 600 }}>{r.label}</div>
+                    <div className="muted" style={{ fontSize: '12.5px' }}>
+                      {r.subjectLabel}
+                    </div>
+                  </td>
+                ),
+              },
+              {
+                head: 'Project',
+                cell: (r) => (
+                  <td className="trunc" style={{ maxWidth: '200px' }}>
+                    {pname(r.project)}
+                  </td>
+                ),
+              },
+              COLUMNS.modality,
+              COLUMNS.date,
+              COLUMNS.accession,
+              COLUMNS.added,
+            ]}
+            sort={sort}
+            setSort={setSort}
+            onOpen={(r) => ctx.nav({ project: r.project, subject: r.subjectId, session: r.id })}
+            busy={found.stale}
+          >
             {!found.page && !found.error && !none && (
               <>
                 {slow && (
@@ -1053,13 +973,13 @@ export function Find({ ctx }: { ctx: Ctx }) {
                 </span>
               </div>
             )}
-          </div>
+          </SessionTable>
           {found.page && total > 0 && (
             <Pager
               page={found.page.page}
               size={found.page.size || PAGE}
               total={total}
-              onPage={(p) => setPaged({ key: reqKey, page: p })}
+              onPage={setPage}
             />
           )}
         </section>

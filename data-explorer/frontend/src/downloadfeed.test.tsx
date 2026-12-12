@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
-import { DownloadsPage } from './downloads';
+import { DownloadsButton, DownloadsPage } from './downloads';
+import { normalize, toPath, type Go } from './route';
 import { sampleApi } from './sample';
 import type { Api, DownloadRecord } from './types';
 import { DownloadModal } from './views';
@@ -37,6 +38,7 @@ const ctxOf = (api: Partial<Api>) =>
   ({
     api,
     nav: () => {},
+    href: (r: Go) => toPath(normalize(r)),
     toast: () => {},
     toggleSel: () => {},
   }) as unknown as Ctx;
@@ -175,5 +177,40 @@ describe('the downloads list', () => {
     await tick(10_000);
     expect(query.mock.calls.length).toBe(looks);
     expect(screen.getByText('Finished')).toBeInTheDocument();
+  });
+});
+
+describe('the Downloads button', () => {
+  const button = () => screen.getByRole('button', { name: /^Downloads/ });
+  const report = (id: string, s: number) =>
+    tab.postMessage({ id, status: 'running', bytesDone: 500 * (s + 1), bytesTotal: 10000 });
+
+  it("keeps a running download's percentage between reports when it can't see the tab's lock", async () => {
+    render(<DownloadsButton ctx={ctxOf({})} />);
+    const texts: string[] = [];
+    for (let s = 0; s < 8; s++) {
+      report('a', s);
+      await arrive();
+      for (let i = 0; i < 11; i++) {
+        texts.push(button().textContent || '');
+        await tick(100);
+      }
+    }
+    expect(texts.filter((t) => !t.endsWith('%'))).toEqual([]);
+
+    tab.postMessage({ id: 'a', status: 'done', bytesDone: 10000, bytesTotal: 10000 });
+    await arrive();
+    expect(button()).toHaveTextContent(/^Downloads$/);
+  });
+
+  it('lets the percentage go soon after the download tab closes', async () => {
+    held.add(LOCK + 'a');
+    render(<DownloadsButton ctx={ctxOf({})} />);
+    report('a', 0);
+    await arrive();
+    expect(button()).toHaveTextContent('5%');
+    held.delete(LOCK + 'a');
+    await tick(10_000);
+    expect(button()).toHaveTextContent(/^Downloads$/);
   });
 });

@@ -21,7 +21,7 @@ REFUSED = "Sign-in refused the report lookup."
 COLUMNS = ("report_text", "report_section_findings", "report_section_impression")
 
 
-def _run(settings: Settings, token: str, sql: str, params: list, many: bool = False):
+def _run(settings: Settings, token: str, sql: str, params: list):
     if not settings.trino_host:
         raise HTTPException(404, NOT_SET_UP)
     session = requests.Session()
@@ -40,7 +40,7 @@ def _run(settings: Settings, token: str, sql: str, params: list, many: bool = Fa
     try:
         cursor = conn.cursor()
         cursor.execute(sql, params)
-        return cursor.fetchall() if many else cursor.fetchone()
+        return cursor.fetchone()
     except trino.exceptions.HttpError as exc:
         # trino's client words these "error <status>: <body>".
         answered = re.match(r"error (\d{3})\b", str(exc))

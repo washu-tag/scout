@@ -13,15 +13,19 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
+from . import xnat
+from .members import ROLES as PROJECT_ROLES
+
 KINDS = ("qc", "annotate", "process")
 ROLES = ("owner", "reader")
-PROJECT_ROLES = ("owner", "member", "collaborator")
 STATES = ("todo", "done", "skipped")
 QUALITY = ("usable", "questionable", "unusable")
 MAX_ITEMS = 1000
 MAX_JSON = 16 * 1024
-USERNAME = re.compile(r"^[A-Za-z0-9_.@-]{1,128}$")
 NOT_SHARED = "This worklist does not exist or is not shared with you."
+# What a call to the store raises while Postgres is out of reach.
+OUTAGES = (PoolTimeout, psycopg.OperationalError)
+UNAVAILABLE = "Worklist storage is temporarily unavailable."
 # Which of these sessions the reader's XNAT access shows, asked of XNAT as the reader.
 Visible = Callable[[list[str]], Awaitable[set[str]]]
 
@@ -122,10 +126,6 @@ END $$;
 """
 
 
-def unavailable() -> HTTPException:
-    return HTTPException(503, "Worklist storage is temporarily unavailable.")
-
-
 def _bad(message: str) -> HTTPException:
     return HTTPException(400, message)
 
@@ -147,7 +147,7 @@ def _json(value, what: str):
 
 
 def _username(value) -> str:
-    if not isinstance(value, str) or not USERNAME.match(value):
+    if not isinstance(value, str) or not xnat.USERNAME.match(value):
         raise _bad("That is not a valid username.")
     return value
 
@@ -1038,10 +1038,3 @@ async def get_download(store: "Store", username: str, download_id: str) -> dict:
     if not row:
         raise HTTPException(404, "This download does not exist.")
     return _download(row)
-
-
-async def guarded(call):
-    try:
-        return await call
-    except (PoolTimeout, psycopg.OperationalError):
-        raise unavailable() from None

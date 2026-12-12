@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { Ctx } from './ctx';
 import { fmt } from './format';
-import { endedSession } from './http';
+import { endedSession, errorText } from './http';
 import { xnatProject } from './inactive';
 import type {
   DownloadMode,
+  DownloadPlan,
   DownloadProgress,
   DownloadRecord,
   DownloadStatus,
@@ -64,8 +65,6 @@ const WORKERS = 6;
 const RETRIES = [1000, 3000, 8000];
 export const canPickFolder = () => typeof directoryPicker() === 'function';
 export const ZIP_LIMIT = PART_BYTES;
-
-const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const safe = (s: string | null | undefined) => {
   const v = String(s || '')
@@ -364,11 +363,45 @@ const leftText = (sec: number | null | undefined) =>
       : sec < 5400
         ? `about ${Math.round(sec / 60)} minutes left`
         : `about ${(sec / 3600).toFixed(1)} hours left`;
-// Opens a download where it runs: its own tab, or this page with sample data.
-export const openDownloadTab = (ctx: Ctx, id: string) => {
-  if (ctx.api.mode === 'sample') ctx.nav({ view: 'download', download: id });
-  else window.open(`/downloads/${encodeURIComponent(id)}`, '_blank', 'noopener');
+// Opens a download where it runs: a new tab or this one, or this page with sample data.
+export const openDownloadTab = (ctx: Ctx, id: string, how: 'tab' | 'here' = 'tab') => {
+  const go = { view: 'download', download: id } as const;
+  if (ctx.api.mode === 'sample') ctx.nav(go);
+  else if (how === 'here') location.assign(ctx.href(go));
+  else window.open(ctx.href(go), '_blank', 'noopener');
 };
+
+/** Follows a link as the user's click would: a file to save, a new tab or the top window. */
+export function clickLink(
+  href: string,
+  attrs: Partial<Pick<HTMLAnchorElement, 'download' | 'target' | 'rel'>> = {},
+) {
+  const a = Object.assign(document.createElement('a'), { href }, attrs);
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/** A download record's plan, without its ID, mode and progress. */
+export const planOf = (d: DownloadPlan): DownloadPlan => ({
+  sessions: d.sessions,
+  scanTypes: d.scanTypes,
+  formats: d.formats,
+  layout: d.layout,
+  simplified: d.simplified,
+});
+
+/** Has XNAT build the zip, then saves it; with sample data there is no file. */
+export async function downloadArchive(
+  ctx: Ctx,
+  plan: DownloadPlan & { part?: boolean },
+  name: string,
+) {
+  const r = await ctx.api.prepareArchive(plan);
+  const href = ctx.api.archiveUrl(r.id, name);
+  if (href) clickLink(href, { download: name });
+  return { size: r.size, href };
+}
 
 interface RunProps {
   ctx: Ctx;
@@ -586,7 +619,7 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
     try {
       await into(await directoryPicker()!({ id: 'data-explorer-downloads', mode: 'readwrite' }));
     } catch (e) {
-      if (!(e instanceof Error && e.name === 'AbortError')) ctx.toast(why(e));
+      if (!(e instanceof Error && e.name === 'AbortError')) ctx.toast(errorText(e));
     }
   };
   // Writing to the saved folder again needs the user's click when the browser asks.
@@ -595,7 +628,7 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
       if (!saved || (await saved.requestPermission!({ mode: 'readwrite' })) !== 'granted') return;
       run(undefined, (await into(saved)).root);
     } catch (e) {
-      ctx.toast(why(e));
+      ctx.toast(errorText(e));
     }
   };
   type Dirs = Map<string, Promise<FileSystemDirectoryHandle>>;
@@ -683,7 +716,7 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
         } catch (err) {
           if (abort.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
           if (s.auth || attempt >= RETRIES.length) {
-            s.failed.set(k, why(err));
+            s.failed.set(k, errorText(err));
             if (s.auth) abort.abort();
             return;
           }
@@ -789,7 +822,7 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
       await folder!.dir.removeEntry(name, { recursive: true });
       setRemoved(true);
     } catch (e) {
-      ctx.toast(`The folder could not be deleted: ${why(e)}`);
+      ctx.toast(`The folder could not be deleted: ${errorText(e)}`);
     }
   };
   if (state === 'done' && !failed.length)
@@ -997,27 +1030,11 @@ function PartsRun({ ctx, job, sessions, plan, name, report }: RunProps) {
     const fileName = `${name}-part-${String(i + 1).padStart(2, '0')}-of-${String(parts.length).padStart(2, '0')}.zip`;
     setStatus((x) => ({ ...x, [i]: 'preparing' }));
     try {
-      const r = await ctx.api.prepareArchive({
-        sessions: parts[i].ids,
-        scanTypes: job.scanTypes,
-        formats: job.formats,
-        layout: job.layout,
-        simplified: job.simplified,
-        part: true,
-      });
-      const href = ctx.api.archiveUrl(r.id, fileName);
-      if (href) {
-        const a = document.createElement('a');
-        a.href = href;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }
+      await downloadArchive(ctx, { ...planOf(job), sessions: parts[i].ids, part: true }, fileName);
       setStatus((x) => ({ ...x, [i]: 'started' }));
     } catch (e) {
       setStatus((x) => ({ ...x, [i]: 'failed' }));
-      ctx.toast(why(e));
+      ctx.toast(errorText(e));
     }
   };
   const next = parts.findIndex((_, i) => !status[i]);
@@ -1100,19 +1117,14 @@ function Finished({ ctx, job, name }: { ctx: Ctx; job: DownloadRecord; name: str
     setStarting(true);
     try {
       const { id } = await ctx.api.createDownload({
-        sessions: job.sessions,
-        scanTypes: job.scanTypes,
-        formats: job.formats,
-        layout: job.layout,
-        simplified: job.simplified,
+        ...planOf(job),
         mode: job.mode,
         id: ctx.api.downloadId(),
       });
-      if (ctx.api.mode === 'sample') ctx.nav({ view: 'download', download: id });
-      else location.assign(`/downloads/${encodeURIComponent(id)}`);
+      openDownloadTab(ctx, id, 'here');
     } catch (e) {
       setStarting(false);
-      ctx.toast(why(e));
+      ctx.toast(errorText(e));
     }
   };
   const files = job.filesTotal ?? job.filesDone ?? 0;
@@ -1393,26 +1405,11 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
   const again = async (d: Row) => {
     const name = `data-explorer-${d.sessions.length}-sessions.zip`;
     try {
-      const r = await ctx.api.prepareArchive({
-        sessions: d.sessions,
-        scanTypes: d.scanTypes,
-        formats: d.formats,
-        layout: d.layout,
-        simplified: d.simplified,
-      });
-      const href = ctx.api.archiveUrl(r.id, name);
-      if (href) {
-        const a = document.createElement('a');
-        a.href = href;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }
+      const { href } = await downloadArchive(ctx, planOf(d), name);
       ctx.toast(href ? 'The zip is downloading.' : 'Sample data has no files.');
       setRev((n) => n + 1);
     } catch (e) {
-      ctx.toast(why(e));
+      ctx.toast(errorText(e));
     }
   };
   const rows = (list.data || []).map((d) => withFeed(d, feed));
@@ -1528,13 +1525,38 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
   );
 }
 
+// Each download's last running report, kept until it ends or goes quiet for RECENT. A page that
+// can't see the download tab's lock loses the download between reports, and a pause or retry
+// reports without progress; neither should flip the top bar back to "Downloads".
+function useSteadyRunning(feed: Feed) {
+  const kept = useRef(new Map<string, { m: FeedMessage; at: number }>());
+  const [, wake] = useState(0);
+  const now = Date.now();
+  for (const m of feed.messages.values()) {
+    const k = kept.current.get(m.id);
+    if (FINAL.has(m.status)) kept.current.delete(m.id);
+    else if (!isLive(feed, m.id, now)) continue;
+    else if (m.status === 'running' && m.bytesTotal) kept.current.set(m.id, { m, at: m.heard });
+    else if (k) kept.current.set(m.id, { m: k.m, at: m.heard });
+  }
+  for (const [id, k] of kept.current) if (now - k.at >= RECENT) kept.current.delete(id);
+  const running = [...kept.current.values()].map((k) => k.m);
+  const due = Math.min(...[...kept.current.values()].map((k) => k.at + RECENT - now));
+  useEffect(() => {
+    if (!Number.isFinite(due)) return undefined;
+    const t = setTimeout(() => wake((n) => n + 1), Math.max(0, due) + 1);
+    return () => clearTimeout(t);
+  }, [due]);
+  return running;
+}
+
 // In the top bar: shows progress while a download runs in another tab, and opens the list.
 export function DownloadsButton({ ctx }: { ctx: Ctx }) {
   const feed = useDownloadFeed();
   const active = [...feed.messages.values()].filter(
     (m) => isLive(feed, m.id) && !FINAL.has(m.status),
   );
-  const running = active.filter((m) => m.status === 'running' && m.bytesTotal);
+  const running = useSteadyRunning(feed);
   const pct = running.length
     ? Math.floor(
         (100 * running.reduce((a, m) => a + (m.bytesDone || 0), 0)) /
@@ -1543,7 +1565,7 @@ export function DownloadsButton({ ctx }: { ctx: Ctx }) {
     : null;
   return (
     <button
-      className={`btn dlbtn${active.length ? ' on' : ''}`}
+      className={`btn dlbtn${active.length || running.length ? ' on' : ''}`}
       onClick={() => ctx.nav({ view: 'downloads' })}
       aria-label={pct != null ? `Downloads, ${pct}% done` : 'Downloads'}
       title="Downloads"

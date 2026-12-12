@@ -1,5 +1,5 @@
 """How the backend reads XNAT's and Trino's answers: session modalities, error statuses, the
-openid plugin's no-account page and scan types."""
+openid plugin's no-account page, scan types, search columns and counts."""
 
 import pytest
 import trino
@@ -62,3 +62,29 @@ def test_the_openid_plugins_no_account_page_is_read_in_any_case():
 )
 def test_scan_types_may_hold_digits(xsi):
     assert SCAN_XSI.match(xsi)
+
+
+def test_a_search_column_without_a_header_or_key_is_left_out():
+    found = {
+        "Columns": [{"header": "id", "key": "a_id"}, {"key": "b"}, {"header": "c"}, 1]
+    }
+    assert xnat.columns(found) == {"id": "a_id"}
+
+
+@pytest.mark.parametrize(
+    ("value", "number"), [(7, 7), ("12", 12), (" 3 ", 3), (None, 0), ("x", 0), (-2, 0)]
+)
+def test_xnats_counts_are_read_leniently(value, number):
+    assert xnat.count(value) == number
+
+
+def test_a_listing_that_is_not_json_is_xnats_fault(monkeypatch):
+    import asyncio
+
+    async def fetch(settings, token, path, query, limit):
+        return b"{not json", "application/json"
+
+    monkeypatch.setattr(xnat, "fetch", fetch)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(xnat.rows(Settings(), "t", "/data/projects", {}))
+    assert (exc.value.status_code, exc.value.detail) == (502, xnat.NOT_JSON)

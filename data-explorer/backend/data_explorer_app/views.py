@@ -2,6 +2,7 @@
 project's sessions and subjects, a subject's sessions, Find and the quick search."""
 
 import asyncio
+import dataclasses
 from typing import Any
 
 from fastapi import HTTPException
@@ -10,7 +11,6 @@ from . import search, xnat
 from .search import (
     INACTIVE_ID,
     SUBJECT,
-    XNAT_ID,
     Filters,
     Searches,
     Viewer,
@@ -245,10 +245,7 @@ async def _listing(viewer: Viewer, path: str, params: dict[str, str]) -> list[di
             if again.status_code != 404:
                 raise
             found = {}
-    result = (
-        found.get("ResultSet", {}).get("Result", []) if isinstance(found, dict) else []
-    )
-    return [r for r in result if isinstance(r, dict)]
+    return xnat.result_rows(found)
 
 
 async def _experiments(viewer: Viewer, path: str, params: dict[str, str]) -> list[dict]:
@@ -269,7 +266,7 @@ async def subject_sessions(viewer: Viewer, project: str, subject: str) -> dict:
     scope = viewer.project_scope(project)
     if project == INACTIVE_ID:
         return {"rows": await _inactive_subject_sessions(viewer, scope, subject)}
-    if not XNAT_ID.fullmatch(subject):
+    if not xnat.XNAT_ID.fullmatch(subject):
         raise HTTPException(404, "Not found in XNAT.")
     path = f"/data/projects/{project}/subjects/{subject}/experiments"
     sessions, labelled = await asyncio.gather(
@@ -292,7 +289,7 @@ async def _inactive_subject_sessions(
     """A subject in Inactive projects: an XNAT subject ID, or when the site merges subjects by
     label, `label:` and the label, for that subject in every inactive project."""
     label = subject.removeprefix("label:") if subject.startswith("label:") else None
-    if not XNAT_ID.fullmatch(label if label is not None else subject):
+    if not xnat.XNAT_ID.fullmatch(label if label is not None else subject):
         raise HTTPException(404, "Not found in XNAT.")
 
     async def one(xsi: str) -> list[dict]:
@@ -387,6 +384,23 @@ def _find_build(viewer: Viewer, filters: Filters):
     return build
 
 
+async def _modalities_to_add(
+    viewer: Viewer, searches: Searches, filters: Filters
+) -> list | None:
+    """The modality facet of the same Find without its modalities, so the ones not picked
+    keep their counts and picking one adds its sessions. None when the modalities are the
+    only filter: that search would be every session."""
+    rest = dataclasses.replace(filters, modalities=())
+    if not filters.modalities or not rest.any():
+        return None
+    key = (viewer.username, "find", rest)
+    saved = await search.opened(
+        searches, key, viewer.username, _find_build(viewer, rest), True
+    )
+    saved.filters = rest
+    return (await search.facets(viewer, saved, ("modality",)))["modality"]
+
+
 async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
     filters = find_filters(viewer, body)
     if not filters.any():
@@ -401,10 +415,13 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
         searches, key, viewer.username, _find_build(viewer, filters), True
     )
     saved.filters = filters
-    rows, found = await asyncio.gather(
+    rows, found, modality = await asyncio.gather(
         search.page(viewer, saved, sort, desc, 1, size),
         search.facets(viewer, saved, FIND_FACETS),
+        _modalities_to_add(viewer, searches, filters),
     )
+    if modality is not None:
+        found = {**found, "modality": modality}
     if len(filters.projects) == 1:
         found = {
             **found,

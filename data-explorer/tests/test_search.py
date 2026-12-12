@@ -9,18 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 from data_explorer_app import projects, search, views
-from data_explorer_app.app import create_app
-from data_explorer_app.auth import User, get_user
-from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.search import Filters, Viewer
 from data_explorer_app.settings import Settings
 from fakexnat import NS, FakeXnat, Session, install
 from fakexnat import User as XnatUser
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
 
 MR, CT = "xnat:mrSessionData", "xnat:ctSessionData"
-ORIGIN = {"origin": "https://data-explorer.localtest.me:9443"}
 
 
 def sessions() -> list[Session]:
@@ -386,6 +381,25 @@ def test_a_rebuild_runs_as_the_latest_request_with_its_session_types(fake, monke
     both = page(replace(viewer(), token="alice-2"))
     assert {r["xsiType"] for r in mr_only["rows"]} == {MR}
     assert {r["xsiType"] for r in both["rows"]} == {MR, CT}
+
+
+def test_a_finds_modality_facet_counts_the_modalities_it_could_add(fake):
+    found = run(
+        views.find(
+            viewer(), search.Searches(), {"modalities": ["CT"], "projects": ["P1"]}
+        )
+    )
+    assert {r["xsiType"] for r in found["rows"]} == {CT}
+    counts = {f["value"]: f["count"] for f in found["facets"]["modality"]}
+    both = run(
+        views.find(
+            viewer(),
+            search.Searches(),
+            {"modalities": ["CT", "MR"], "projects": ["P1"]},
+        )
+    )
+    assert counts["MR"] > 0
+    assert counts["CT"] + counts["MR"] == both["total"]
 
 
 def test_a_finds_pages_rebuild_as_the_latest_request(fake):
@@ -806,11 +820,10 @@ def test_counts_are_one_site_wide_copy_fresh_for_five_minutes(fake, monkeypatch)
     assert run(scenario()) == 1
 
 
-def test_counts_endpoint_answers_only_the_callers_projects(fake):
-    client = app_client("bob")
-    found = client.get("/api/projects/counts").json()
+def test_counts_endpoint_answers_only_the_callers_projects(fake, signed_in):
+    found = signed_in("bob").get("/api/projects/counts").json()
     assert list(found["counts"]) == ["P2"] and found["built"]
-    alice = app_client("alice").get("/api/projects/counts").json()["counts"]
+    alice = signed_in("alice").get("/api/projects/counts").json()["counts"]
     assert alice["~inactive"] == {"MR": 1, "CT": 1, "PET": 0, "other": 0, "total": 2}
     assert set(alice) == {"P1", "P2", "P3", "PI", "PJ", "~inactive"}
 
@@ -977,16 +990,8 @@ def test_an_underscore_is_kept_and_matches_like_xnat_does(fake):
 # Endpoints.
 
 
-def app_client(username: str, settings: Settings | None = None) -> TestClient:
-    app = create_app(settings or Settings(session_secret="x" * 32))
-    app.dependency_overrides[get_user] = lambda: User(username=username, token=username)
-    client = TestClient(app, headers=ORIGIN)
-    client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
-    return client
-
-
-def test_the_endpoints_serve_each_view(fake):
-    client = app_client("alice")
+def test_the_endpoints_serve_each_view(fake, signed_in):
+    client = signed_in("alice")
     listed = client.get("/api/projects").json()["projects"]
     assert [p["id"] for p in listed] == ["P1", "P2", "P3", "~inactive"]
     assert "sessions" not in listed[0] and "subjects" not in listed[0]
@@ -1010,6 +1015,7 @@ def test_the_endpoints_serve_each_view(fake):
     assert [s["id"] for s in looked["sessions"]] == ["E01", "E90"]
     assert client.get("/api/sessions/E01").json()["label"] == "L01"
     assert client.get("/api/sessions/E99").status_code == 404
+    assert client.get("/api/sessions/E01'x").status_code == 404
     found = client.post("/api/find", json={"q": "L0", "size": 2}).json()
     assert found["total"] == 10
     again = client.get(f"/api/find/{found['token']}?page=2").json()
@@ -1027,8 +1033,8 @@ def test_the_endpoints_serve_each_view(fake):
     assert client.get("/api/quick?q=x").status_code == 422
 
 
-def test_select_all_on_a_project_reuses_the_views_searches(fake):
-    client = app_client("alice")
+def test_select_all_on_a_project_reuses_the_views_searches(fake, signed_in):
+    client = signed_in("alice")
     query = "modality=CT&modality=MR&from=2024-01-01&sort=label&dir=asc"
     page = client.get(f"/api/projects/P1/sessions?{query}&size=2").json()
     posts = len(fake.posts)
@@ -1076,7 +1082,9 @@ def test_quick_puts_labels_starting_with_the_words_first(fake):
     ]
 
 
-def test_interpret_takes_its_words_from_the_project_list_and_counts(fake, monkeypatch):
+def test_interpret_takes_its_words_from_the_project_list_and_counts(
+    fake, monkeypatch, signed_in
+):
     from data_explorer_app import llm
 
     seen = {}
@@ -1086,7 +1094,7 @@ def test_interpret_takes_its_words_from_the_project_list_and_counts(fake, monkey
         return {"filter": {}, "model": "m"}
 
     monkeypatch.setattr(llm, "interpret", interpret)
-    client = app_client("alice")
+    client = signed_in("alice")
     assert client.get("/api/find/interpret?q=chest ct").status_code == 200
     # Not P3, which alice can only ask to join: Find takes only projects she can open.
     assert seen["projects"] == [
@@ -1098,15 +1106,15 @@ def test_interpret_takes_its_words_from_the_project_list_and_counts(fake, monkey
     assert not [c for c in fake.calls if c[1] == "/data/experiments"]
 
 
-def test_the_index_endpoints_are_gone(fake):
-    client = app_client("alice")
+def test_the_index_endpoints_are_gone(fake, signed_in):
+    client = signed_in("alice")
     assert client.get("/api/sessions").status_code == 404
     assert client.get("/api/find/scans?term=t1").status_code == 410
     assert "X-Index-Age" not in client.get("/api/projects").headers
 
 
-def test_find_and_lookup_take_only_same_origin_json(fake):
-    client = app_client("alice")
+def test_find_and_lookup_take_only_same_origin_json(fake, signed_in, origin):
+    client = signed_in("alice")
     client.headers.pop("origin")
     assert client.post("/api/find", json={"q": "L0"}).status_code == 405
     assert client.post("/api/sessions/lookup", json={"ids": ["E01"]}).status_code == 405
@@ -1114,7 +1122,7 @@ def test_find_and_lookup_take_only_same_origin_json(fake):
         client.post(
             "/api/find",
             content="q=L0",
-            headers={**ORIGIN, "content-type": "text/plain"},
+            headers={**origin, "content-type": "text/plain"},
         ).status_code
         == 405
     )

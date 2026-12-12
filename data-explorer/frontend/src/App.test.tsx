@@ -257,6 +257,23 @@ describe('the sample site', () => {
     expect(within(open).queryByText('Complete')).not.toBeInTheDocument();
   });
 
+  it('marks worklists as experimental on the home page and on each worklist', async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    const sessions = await someSessions(api);
+    await api.createList({ kind: 'qc', name: 'Solo QC', items: [{ session: sessions[0].id }] });
+    render(<App api={api} me={me} />);
+    const notice = (await screen.findByText('Experimental feature', {}, { timeout: 3000 })).closest(
+      '.note',
+    );
+    expect(notice).toHaveTextContent(
+      'Worklists may be removed completely or fundamentally changed in a subsequent version.',
+    );
+    await act(async () => fireEvent.click(await screen.findByText('Solo QC')));
+    await screen.findByRole('heading', { name: 'Solo QC' });
+    expect(screen.getByText('Experimental feature')).toBeVisible();
+  });
+
   it.each([
     ['from Find', { ask: 'CT exams', filter: { modalities: ['CT'] } }, true],
     ['from a selection', {}, false],
@@ -305,6 +322,7 @@ describe('the sample site', () => {
     await api.createList({ name: 'Solo QC', kind: 'qc', items: [{ session: s.id }] });
     await openInWorklist(api, me, 'Solo QC', s.label);
     const panel = await screen.findByRole('region', { name: 'Scan QC' }, { timeout: 3000 });
+    expect(panel).toHaveFocus();
     const [first, second] = await within(panel).findAllByRole(
       'button',
       { name: /^Open scan / },
@@ -317,8 +335,9 @@ describe('the sample site', () => {
     expect(second).toHaveAttribute('aria-current', 'page');
 
     await act(async () => fireEvent.keyDown(window, { key: 'k' }));
-    await act(async () => fireEvent.keyDown(window, { key: 'o' }));
     expect(first).toHaveAttribute('aria-current', 'page');
+    await act(async () => fireEvent.keyDown(window, { key: '1' }));
+    expect(second).toHaveAttribute('aria-current', 'page');
   });
 
   it("links to XNAT's own pages only for holders of the legacy-xnat role", async () => {
@@ -1068,6 +1087,41 @@ describe('the live site', () => {
     noFullListing(calls);
   });
 
+  it('moves a worklist saved in this browser to the server with its results', async () => {
+    localStorage.setItem(
+      'scout-data-explorer-worklists',
+      JSON.stringify([
+        {
+          id: 'old',
+          name: 'Kept here',
+          kind: 'qc',
+          items: [
+            { id: 'E1', state: 'done', result: { verdict: 'fail', found: 2 } },
+            { id: 'E2', state: 'done', qc: { verdict: 'pass' } },
+          ],
+        },
+      ]),
+    );
+    const calls = server({ 'GET /api/worklists': { worklists: [] }, 'POST /api/worklists': {} });
+    render(<App api={liveApi()} me={me} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST' && c.url === '/api/worklists')?.body).toEqual({
+        name: 'Kept here',
+        kind: 'qc',
+        command: null,
+        ask: '',
+        filter: {},
+        items: [
+          { session: 'E1', state: 'done', result: { verdict: 'fail', found: 2 } },
+          { session: 'E2', state: 'done', result: { verdict: 'pass' } },
+        ],
+      }),
+    );
+    expect(await screen.findByText('Moved 1 worklist.')).toBeVisible();
+    expect(localStorage.getItem('scout-data-explorer-worklists')).toBeNull();
+  });
+
   it('asks XNAT for subjects and sessions from the palette, after a pause in typing', async () => {
     const calls = server({
       'GET /api/quick': {
@@ -1268,6 +1322,25 @@ describe('Find', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Clear all' })));
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.getByRole('region', { name: 'Recent searches' })).toHaveTextContent('MR');
+  });
+
+  it('keeps offering the other modalities once one is picked, and adds their sessions', async () => {
+    await toFind();
+    const projects = screen.getByRole('region', { name: 'Projects' });
+    await act(async () =>
+      fireEvent.click(within(projects).getByRole('button', { name: /^LI-RADS Progression/ })),
+    );
+    await screen.findByText(/of 119 sessions$/, {}, { timeout: 3000 });
+    const meters = () => screen.getByRole('group', { name: 'Modality' });
+    await act(async () => fireEvent.click(within(meters()).getByRole('button', { name: /^CT/ })));
+    await waitFor(
+      () => expect(screen.getByText(/^1–\d+ of \d+ sessions$/)).not.toHaveTextContent(/of 119 /),
+      { timeout: 3000 },
+    );
+    const mr = await within(meters()).findByRole('button', { name: /^MR/ }, { timeout: 3000 });
+    expect(mr).toHaveAttribute('aria-pressed', 'false');
+    await act(async () => fireEvent.click(mr));
+    expect(await screen.findByText(/of 119 sessions$/, {}, { timeout: 3000 })).toBeVisible();
   });
 
   it('pages the results and selects every session they hold', async () => {
