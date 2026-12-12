@@ -207,7 +207,7 @@ SENDS = {
         s, "t", "/data/experiments/E1/scans/..", {"xsiType": "xnat:ctScanData"}
     ),
     "post_json": lambda s: xnat.post_json(s, "t", "/xapi/projects/./P1", {}),
-    "send": lambda s: xnat._send(s, "t", "DELETE", "/data/projects/P1/users/../x"),
+    "write": lambda s: xnat._write(s, "t", "DELETE", "/data/projects/P1/users/../x"),
     "viewer": lambda s: xnat.prepare_viewer(s, "t", "P1", ".."),
     "zip": lambda s: xnat.stream_zip(
         s, "t", "/data/experiments/E1/resources/../files?format=zip", "x.zip"

@@ -301,7 +301,16 @@ def test_saved_searches_are_kept_per_user_within_bounds(monkeypatch):
     assert searches.get(("c", 1)) is None
 
 
-def test_an_xnat_answer_over_the_size_cap_is_refused(monkeypatch):
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda s: xnat.search(s, "t", "<x/>", {}),
+        lambda s: xnat.post_json(s, "t", "/xapi/archive/downloadwithsize", {}),
+        lambda s: xnat.prepare_viewer(s, "t", "P1", "E1"),
+    ],
+    ids=["search", "post_json", "viewer"],
+)
+def test_an_xnat_answer_over_the_size_cap_is_refused(monkeypatch, call):
     import asyncio
 
     import httpx
@@ -311,9 +320,47 @@ def test_an_xnat_answer_over_the_size_cap_is_refused(monkeypatch):
 
     mock_xnat(monkeypatch, handler)
     with pytest.raises(HTTPException) as caught:
-        asyncio.run(xnat.search(Settings(max_json_bytes=MIB), "t", "<x/>", {}))
+        asyncio.run(call(Settings(max_json_bytes=MIB)))
     assert caught.value.status_code == 502
     assert caught.value.detail == "The XNAT response is too large."
+
+
+WRITES = {
+    "post_json": lambda s: xnat.post_json(s, "t", "/xapi/archive/downloadwithsize", {}),
+    "put_fields": lambda s: xnat.put_fields(s, "t", "/data/experiments/E1/scans/2", {}),
+    "change_member": lambda s: xnat.change_member(
+        s, "t", "PUT", "P1", "P1_member", "bob"
+    ),
+    "archive": lambda s: xnat.archive(s, "t", "P1", "20260101_1", "S1", False, None),
+    "delete_incoming": lambda s: xnat.delete_incoming(s, "t", "P1", "20260101_1", "S1"),
+}
+
+
+@pytest.mark.parametrize("write", WRITES.values(), ids=WRITES.keys())
+def test_xnat_refusing_a_write_as_a_conflict_is_a_conflict(monkeypatch, write):
+    import asyncio
+
+    import httpx
+
+    mock_xnat(monkeypatch, lambda request: httpx.Response(409, text="conflict"))
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(write(Settings()))
+    assert (caught.value.status_code, caught.value.detail) == (409, xnat.CONFLICT)
+
+
+@pytest.mark.parametrize("name", WRITES.keys())
+def test_only_an_archive_takes_xnats_redirect_as_done(monkeypatch, name):
+    import asyncio
+
+    import httpx
+
+    mock_xnat(monkeypatch, lambda request: httpx.Response(303, text="/data/E1"))
+    if name == "archive":
+        assert asyncio.run(WRITES[name](Settings())) is None
+    else:
+        with pytest.raises(HTTPException) as caught:
+            asyncio.run(WRITES[name](Settings()))
+        assert caught.value.status_code == 502
 
 
 def test_rest_sessions_fall_back_to_fewer_columns_only_when_xnat_refuses_them(

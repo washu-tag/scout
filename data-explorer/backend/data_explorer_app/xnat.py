@@ -62,6 +62,8 @@ SEARCH_ID = re.compile(r"^[A-Za-z0-9_@\-][A-Za-z0-9_.@\-]{0,199}$")
 SEARCH_COLUMN = re.compile(r"^[a-z0-9_]{1,200}$")
 # From the openid plugin's error page, which has no structured field for it.
 NO_ACCOUNT = "no xnat account is mapped"
+UNREACHABLE = "XNAT is not reachable right now."
+CONFLICT = "XNAT would not do this as the session is. Its log says why."
 
 
 def _client(
@@ -76,6 +78,11 @@ def _client(
         follow_redirects=False,
         trust_env=False,
     )
+
+
+def _slow(settings: Settings) -> httpx.Timeout:
+    """For calls XNAT may take minutes to answer: as long as a download may wait."""
+    return httpx.Timeout(settings.timeout_seconds, read=settings.download_read_timeout)
 
 
 class TooLarge(HTTPException):
@@ -132,13 +139,13 @@ async def _read(
     method: str,
     url: str,
     limit: int,
-    content: bytes | None = None,
-    headers: dict[str, str] | None = None,
+    timeout: httpx.Timeout | None = None,
+    **request,
 ) -> tuple[int, bytes, str]:
-    async with _client(settings, token, settings.timeout_seconds) as client:
+    async with _client(settings, token, timeout or settings.timeout_seconds) as client:
         try:
             async with client.stream(
-                method, no_dot_segments(url), content=content, headers=headers
+                method, no_dot_segments(url), **request
             ) as upstream:
                 body = bytearray()
                 async for chunk in upstream.aiter_bytes():
@@ -150,8 +157,29 @@ async def _read(
                     upstream.headers.get("content-type", "").split(";")[0].strip()
                 )
         except httpx.RequestError:
-            raise HTTPException(503, "XNAT is not reachable right now.") from None
+            raise HTTPException(503, UNREACHABLE) from None
     return status, bytes(body), content_type
+
+
+async def _write(
+    settings: Settings,
+    token: str,
+    method: str,
+    path: str,
+    ok: tuple[int, ...] = (200, 201),
+    timeout: httpx.Timeout | None = None,
+    **request,
+) -> bytes:
+    """Changes something in XNAT as the user and returns XNAT's answer. Callers build the path
+    and values from checked input; nothing here takes a path from the browser."""
+    status, body, _ = await _read(
+        settings, token, method, path, settings.max_json_bytes, timeout, **request
+    )
+    if status in ok:
+        return body
+    if status == 409:
+        raise HTTPException(409, CONFLICT)
+    raise _refused(status, body)
 
 
 async def fetch(
@@ -200,8 +228,8 @@ async def search(
         "POST",
         url,
         settings.max_json_bytes,
-        xml.encode(),
-        {"content-type": "text/xml"},
+        content=xml.encode(),
+        headers={"content-type": "text/xml"},
     )
     if status != 200:
         raise _refused(status, body)
@@ -232,18 +260,10 @@ async def saved_search(
 
 
 async def post_json(settings: Settings, token: str, path: str, body: dict):
-    """POSTs JSON as the user and returns XNAT's JSON answer. Callers build the path from
-    checked values; nothing here takes a path from the browser."""
-    no_dot_segments(path)
-    async with _client(settings, token, settings.timeout_seconds) as client:
-        try:
-            response = await client.post(path, json=body)
-        except httpx.RequestError:
-            raise HTTPException(503, "XNAT is not reachable right now.") from None
-    if response.status_code not in (200, 201):
-        raise _refused(response.status_code, response.content)
+    """POSTs JSON as the user and returns XNAT's JSON answer."""
+    answer = await _write(settings, token, "POST", path, json=body)
     try:
-        return response.json()
+        return json.loads(answer)
     except ValueError:
         raise HTTPException(502, "XNAT did not return JSON.") from None
 
@@ -251,16 +271,8 @@ async def post_json(settings: Settings, token: str, path: str, body: dict):
 async def put_fields(
     settings: Settings, token: str, path: str, fields: dict[str, str]
 ) -> None:
-    """Sets fields on an existing XNAT item as the user, leaving its other fields as they are.
-    Callers build the path and fields from checked values."""
-    no_dot_segments(path)
-    async with _client(settings, token, settings.timeout_seconds) as client:
-        try:
-            response = await client.put(path, params=fields)
-        except httpx.RequestError:
-            raise HTTPException(503, "XNAT is not reachable right now.") from None
-    if response.status_code not in (200, 201):
-        raise _refused(response.status_code, response.content)
+    """Sets fields on an existing XNAT item as the user, leaving its other fields as they are."""
+    await _write(settings, token, "PUT", path, params=fields)
 
 
 async def change_member(
@@ -271,30 +283,7 @@ async def change_member(
     path = "/data/projects/{}/users/{}/{}".format(
         *(quote(part, safe="") for part in (project, group, login))
     )
-    await _send(settings, token, method, path)
-
-
-async def _send(
-    settings: Settings,
-    token: str,
-    method: str,
-    path: str,
-    params: dict[str, str] | None = None,
-    timeout: httpx.Timeout | float | None = None,
-) -> None:
-    no_dot_segments(path)
-    async with _client(settings, token, timeout or settings.timeout_seconds) as client:
-        try:
-            response = await client.request(method, path, params=params)
-        except httpx.RequestError:
-            raise HTTPException(503, "XNAT is not reachable right now.") from None
-    # XNAT answers an archive into an auto-archiving project with a redirect to the session.
-    if response.status_code not in (200, 201, 303):
-        if response.status_code == 409:
-            raise HTTPException(
-                409, "XNAT would not do this as the session is. Its log says why."
-            )
-        raise _refused(response.status_code, response.content)
+    await _write(settings, token, method, path)
 
 
 def _incoming(project: str, timestamp: str, name: str) -> str:
@@ -322,16 +311,22 @@ async def archive(
         params["dest"] = (
             f"/archive/projects/{quote(project, safe='')}/subjects/{subject}"
         )
-    timeout = httpx.Timeout(
-        settings.timeout_seconds, read=settings.download_read_timeout
+    await _write(
+        settings,
+        token,
+        "POST",
+        "/data/services/archive",
+        # XNAT answers an archive into an auto-archiving project with a redirect to the session.
+        ok=(200, 201, 303),
+        timeout=_slow(settings),
+        params=params,
     )
-    await _send(settings, token, "POST", "/data/services/archive", params, timeout)
 
 
 async def delete_incoming(
     settings: Settings, token: str, project: str, timestamp: str, name: str
 ) -> None:
-    await _send(
+    await _write(
         settings, token, "DELETE", "/data" + _incoming(project, timestamp, name)
     )
 
@@ -342,40 +337,37 @@ async def prepare_viewer(
     """Readies XNAT's viewer for a session as XNAT's own session page does: the viewer reads a
     description of the session that XNAT writes on first use, as JSON or, for sessions XNAT
     serves over DICOMweb, as DICOMweb metadata."""
-    timeout = httpx.Timeout(
-        settings.timeout_seconds, read=settings.download_read_timeout
-    )
-    ids = no_dot_segments(
-        f"/projects/{quote(project, safe='')}/experiments/{quote(session, safe='')}"
-    )
-    async with _client(settings, token, timeout) as client:
+    slow = _slow(settings)
+    ids = f"/projects/{quote(project, safe='')}/experiments/{quote(session, safe='')}"
 
-        async def ensure(path: str) -> None:
-            exists = await client.get(path + "/exists")
-            if exists.status_code == 404:
-                exists = await client.post(path)
-            if exists.status_code not in (200, 201):
-                raise _refused(exists.status_code, exists.content)
+    async def read(path: str, **request) -> tuple[int, bytes]:
+        status, body, _ = await _read(
+            settings, token, "GET", path, settings.max_json_bytes, slow, **request
+        )
+        return status, body
 
-        try:
-            await ensure("/xapi/viewer" + ids)
-            described = await client.get(
-                "/xapi/viewer" + ids, headers={"accept": "application/json"}
-            )
-            if described.status_code != 200:
-                raise _refused(described.status_code, described.content)
-            if len(described.content) > settings.max_json_bytes:
-                raise HTTPException(502, "The XNAT response is too large.")
-            body = described.json() if described.content else {}
-            if not isinstance(body, dict):
-                raise HTTPException(502, "XNAT did not describe the session.")
-            if body.get("isDicomWeb"):
-                await ensure("/xapi/viewerDicomweb" + ids)
-                return {"viewable": True}
-        except httpx.RequestError:
-            raise HTTPException(503, "XNAT is not reachable right now.") from None
-        except ValueError:
-            raise HTTPException(502, "XNAT did not return JSON.") from None
+    async def ensure(path: str) -> None:
+        status, body = await read(path + "/exists")
+        if status == 404:
+            await _write(settings, token, "POST", path, timeout=slow)
+        elif status not in (200, 201):
+            raise _refused(status, body)
+
+    await ensure("/xapi/viewer" + ids)
+    status, described = await read(
+        "/xapi/viewer" + ids, headers={"accept": "application/json"}
+    )
+    if status != 200:
+        raise _refused(status, described)
+    try:
+        body = json.loads(described) if described else {}
+    except ValueError:
+        raise HTTPException(502, "XNAT did not return JSON.") from None
+    if not isinstance(body, dict):
+        raise HTTPException(502, "XNAT did not describe the session.")
+    if body.get("isDicomWeb"):
+        await ensure("/xapi/viewerDicomweb" + ids)
+        return {"viewable": True}
     studies = body.get("studies") or []
     viewable = any(
         series.get("instances")
@@ -460,7 +452,7 @@ async def text(settings: Settings, token: str, path: str) -> dict:
                         break
                 status = upstream.status_code
         except httpx.RequestError:
-            raise HTTPException(503, "XNAT is not reachable right now.") from None
+            raise HTTPException(503, UNREACHABLE) from None
     if status != 200:
         raise _refused(status, bytes(body))
     if len(body) > TEXT_BYTES:
@@ -478,16 +470,12 @@ async def _stream(
     settings: Settings, token: str, url: str, name: str, media_type: str
 ) -> StreamingResponse:
     no_dot_segments(url)
-    client = _client(
-        settings,
-        token,
-        httpx.Timeout(settings.timeout_seconds, read=settings.download_read_timeout),
-    )
+    client = _client(settings, token, _slow(settings))
     try:
         upstream = await client.send(client.build_request("GET", url), stream=True)
     except httpx.RequestError:
         await client.aclose()
-        raise HTTPException(503, "XNAT is not reachable right now.") from None
+        raise HTTPException(503, UNREACHABLE) from None
     if upstream.status_code != 200:
         body = bytearray()
         async for chunk in upstream.aiter_bytes():
