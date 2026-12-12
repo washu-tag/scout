@@ -43,7 +43,7 @@ export async function signInToScout(page: Page, targetUrl: string, user: TestUse
 }
 
 async function acceptScoutTermsIfPresent(page: Page): Promise<void> {
-  const heading = page.getByRole('heading', { name: 'Scout Terms of Use' });
+  const heading = page.getByRole('heading', { name: 'XNAT Terms of Use' });
   if (!(await heading.isVisible({ timeout: 3000 }).catch(() => false))) {
     return;
   }

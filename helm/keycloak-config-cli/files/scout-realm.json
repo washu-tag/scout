@@ -1244,7 +1244,7 @@
         },
         {
           "name": "scout_terms_hash_accepted",
-          "displayName": "Scout Terms of Use — accepted hash",
+          "displayName": "XNAT Terms of Use — accepted hash",
           "permissions": {
             "view": ["admin"],
             "edit": ["admin"]
@@ -1254,7 +1254,7 @@
         },
         {
           "name": "scout_terms_accepted_at",
-          "displayName": "Scout Terms of Use — accepted at (epoch seconds)",
+          "displayName": "XNAT Terms of Use — accepted at (epoch seconds)",
           "permissions": {
             "view": ["admin"],
             "edit": ["admin"]
@@ -1484,7 +1484,7 @@
     "requiredActions": [
       {
         "alias": "SCOUT_TERMS",
-        "name": "Accept Scout Terms of Use",
+        "name": "Accept XNAT Terms of Use",
         "providerId": "SCOUT_TERMS",
         "enabled": true,
         "defaultAction": false,
