@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
 import { DownloadsButton, DownloadsPage } from './downloads';
+import { normalize, toPath, type Go } from './route';
 import { sampleApi } from './sample';
 import type { Api, DownloadRecord } from './types';
 import { DownloadModal } from './views';
@@ -37,6 +38,7 @@ const ctxOf = (api: Partial<Api>) =>
   ({
     api,
     nav: () => {},
+    href: (r: Go) => toPath(normalize(r)),
     toast: () => {},
     toggleSel: () => {},
   }) as unknown as Ctx;

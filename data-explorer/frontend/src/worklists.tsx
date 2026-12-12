@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx, Worklists } from './ctx';
+import { clickLink } from './downloads';
 import { Gone, OutLink, ScanView, SessionDetail, xnatHref } from './explorer';
 import { EMPTY_FILTER } from './filters';
 import { errorText } from './http';
@@ -1183,12 +1184,7 @@ function csv(rows: unknown[][]) {
 }
 function saveFile(name: string, text: string, toast: (text: string) => void) {
   try {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    clickLink(URL.createObjectURL(new Blob([text], { type: 'text/csv' })), { download: name });
   } catch {
     toast('This browser blocked the download.');
   }

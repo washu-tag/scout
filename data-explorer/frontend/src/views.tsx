@@ -4,7 +4,14 @@ import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
 import { TypeBar, TypeLegend, modColor, splitCounts } from './charts';
-import { ZIP_LIMIT, canPickFolder, isLive, useDownloadFeed } from './downloads';
+import {
+  ZIP_LIMIT,
+  canPickFolder,
+  downloadArchive,
+  isLive,
+  openDownloadTab,
+  useDownloadFeed,
+} from './downloads';
 import { OutLink, xnatHref } from './explorer';
 import { ROLE, fmt, sortedBy } from './format';
 import { errorText } from './http';
@@ -1624,33 +1631,23 @@ export function DownloadModal({
             sessions.map((s) => s.id),
             false,
           );
-          ctx.nav({ view: 'download', download: id });
+          openDownloadTab(ctx, id);
         },
         (e) => setPhase({ step: 'error', message: errorText(e) }),
       );
       return;
     }
-    const url = `/downloads/${encodeURIComponent(id)}`;
-    window.open(url, '_blank', 'noopener');
-    setPhase({ step: 'tab', url, id });
+    openDownloadTab(ctx, id);
+    setPhase({ step: 'tab', url: ctx.href({ view: 'download', download: id }), id });
     saving.catch((e) => setPhase({ step: 'error', message: errorText(e) }));
   };
   const start = async () => {
     setPhase({ step: 'preparing' });
     try {
-      const r = await ctx.api.prepareArchive(plan());
+      const { size, href } = await downloadArchive(ctx, plan(), name);
       if (ctx.api.recordsZips())
-        ctx.api.createDownload({ ...plan(), mode: 'zip', size: r.size || null }).catch(() => {});
-      const href = ctx.api.archiveUrl(r.id, name);
-      if (href) {
-        const a = document.createElement('a');
-        a.href = href;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }
-      setPhase({ step: 'started', size: r.size || estimate, sample: !href });
+        ctx.api.createDownload({ ...plan(), mode: 'zip', size: size || null }).catch(() => {});
+      setPhase({ step: 'started', size: size || estimate, sample: !href });
     } catch (e) {
       setPhase({ step: 'error', message: errorText(e) });
     }

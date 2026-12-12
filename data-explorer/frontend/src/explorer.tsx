@@ -10,6 +10,7 @@ import type {
   SetStateAction,
 } from 'react';
 import { Meters, Timeline, Years, modColor } from './charts';
+import { clickLink } from './downloads';
 import type { Ctx } from './ctx';
 import { fmt, parseDate, reflow, sortedBy, stripLabel } from './format';
 import { errorText } from './http';
@@ -56,15 +57,7 @@ import { AddToWorklist } from './worklists';
 
 const LAUNCHPAD_ACK_MS = 500;
 
-function newTab(href: string) {
-  const a = document.createElement('a');
-  a.href = href;
-  a.target = '_blank';
-  a.rel = 'noopener';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
+const newTab = (href: string) => clickLink(href, { target: '_blank', rel: 'noopener' });
 
 // Opens another Scout page inside the launchpad when framed. The launchpad answers `scout:opened`
 // for a page one of its tiles owns and stays silent otherwise; then the page opens in a new tab.
@@ -272,12 +265,7 @@ export function openWorkstation(ctx: Ctx, s: Session, scan: Scan | undefined, sh
     opened = true;
   };
   window.addEventListener('blur', onBlur, { once: true });
-  const a = document.createElement('a');
-  a.href = workstationHref(ctx, s, scan);
-  a.target = '_top';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  clickLink(workstationHref(ctx, s, scan), { target: '_top' });
   window.setTimeout(() => {
     window.removeEventListener('blur', onBlur);
     if (!opened) show();

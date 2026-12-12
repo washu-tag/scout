@@ -6,6 +6,7 @@ import { endedSession, errorText } from './http';
 import { xnatProject } from './inactive';
 import type {
   DownloadMode,
+  DownloadPlan,
   DownloadProgress,
   DownloadRecord,
   DownloadStatus,
@@ -362,11 +363,45 @@ const leftText = (sec: number | null | undefined) =>
       : sec < 5400
         ? `about ${Math.round(sec / 60)} minutes left`
         : `about ${(sec / 3600).toFixed(1)} hours left`;
-// Opens a download where it runs: its own tab, or this page with sample data.
-export const openDownloadTab = (ctx: Ctx, id: string) => {
-  if (ctx.api.mode === 'sample') ctx.nav({ view: 'download', download: id });
-  else window.open(`/downloads/${encodeURIComponent(id)}`, '_blank', 'noopener');
+// Opens a download where it runs: a new tab or this one, or this page with sample data.
+export const openDownloadTab = (ctx: Ctx, id: string, how: 'tab' | 'here' = 'tab') => {
+  const go = { view: 'download', download: id } as const;
+  if (ctx.api.mode === 'sample') ctx.nav(go);
+  else if (how === 'here') location.assign(ctx.href(go));
+  else window.open(ctx.href(go), '_blank', 'noopener');
 };
+
+/** Follows a link as the user's click would: a file to save, a new tab or the top window. */
+export function clickLink(
+  href: string,
+  attrs: Partial<Pick<HTMLAnchorElement, 'download' | 'target' | 'rel'>> = {},
+) {
+  const a = Object.assign(document.createElement('a'), { href }, attrs);
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/** A download record's plan, without its ID, mode and progress. */
+export const planOf = (d: DownloadPlan): DownloadPlan => ({
+  sessions: d.sessions,
+  scanTypes: d.scanTypes,
+  formats: d.formats,
+  layout: d.layout,
+  simplified: d.simplified,
+});
+
+/** Has XNAT build the zip, then saves it; with sample data there is no file. */
+export async function downloadArchive(
+  ctx: Ctx,
+  plan: DownloadPlan & { part?: boolean },
+  name: string,
+) {
+  const r = await ctx.api.prepareArchive(plan);
+  const href = ctx.api.archiveUrl(r.id, name);
+  if (href) clickLink(href, { download: name });
+  return { size: r.size, href };
+}
 
 interface RunProps {
   ctx: Ctx;
@@ -995,23 +1030,7 @@ function PartsRun({ ctx, job, sessions, plan, name, report }: RunProps) {
     const fileName = `${name}-part-${String(i + 1).padStart(2, '0')}-of-${String(parts.length).padStart(2, '0')}.zip`;
     setStatus((x) => ({ ...x, [i]: 'preparing' }));
     try {
-      const r = await ctx.api.prepareArchive({
-        sessions: parts[i].ids,
-        scanTypes: job.scanTypes,
-        formats: job.formats,
-        layout: job.layout,
-        simplified: job.simplified,
-        part: true,
-      });
-      const href = ctx.api.archiveUrl(r.id, fileName);
-      if (href) {
-        const a = document.createElement('a');
-        a.href = href;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }
+      await downloadArchive(ctx, { ...planOf(job), sessions: parts[i].ids, part: true }, fileName);
       setStatus((x) => ({ ...x, [i]: 'started' }));
     } catch (e) {
       setStatus((x) => ({ ...x, [i]: 'failed' }));
@@ -1098,16 +1117,11 @@ function Finished({ ctx, job, name }: { ctx: Ctx; job: DownloadRecord; name: str
     setStarting(true);
     try {
       const { id } = await ctx.api.createDownload({
-        sessions: job.sessions,
-        scanTypes: job.scanTypes,
-        formats: job.formats,
-        layout: job.layout,
-        simplified: job.simplified,
+        ...planOf(job),
         mode: job.mode,
         id: ctx.api.downloadId(),
       });
-      if (ctx.api.mode === 'sample') ctx.nav({ view: 'download', download: id });
-      else location.assign(`/downloads/${encodeURIComponent(id)}`);
+      openDownloadTab(ctx, id, 'here');
     } catch (e) {
       setStarting(false);
       ctx.toast(errorText(e));
@@ -1391,22 +1405,7 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
   const again = async (d: Row) => {
     const name = `data-explorer-${d.sessions.length}-sessions.zip`;
     try {
-      const r = await ctx.api.prepareArchive({
-        sessions: d.sessions,
-        scanTypes: d.scanTypes,
-        formats: d.formats,
-        layout: d.layout,
-        simplified: d.simplified,
-      });
-      const href = ctx.api.archiveUrl(r.id, name);
-      if (href) {
-        const a = document.createElement('a');
-        a.href = href;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }
+      const { href } = await downloadArchive(ctx, planOf(d), name);
       ctx.toast(href ? 'The zip is downloading.' : 'Sample data has no files.');
       setRev((n) => n + 1);
     } catch (e) {
