@@ -5,8 +5,10 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx, Worklists } from './ctx';
+import { clickLink } from './downloads';
 import { Gone, OutLink, ScanView, SessionDetail, xnatHref } from './explorer';
 import { EMPTY_FILTER } from './filters';
+import { errorText } from './http';
 import { describeFilter } from './find';
 import { fmt, iso } from './format';
 import { isNonImage } from './scans';
@@ -58,7 +60,6 @@ type RunPhase = 'none' | 'final' | 'live';
 /** An item with its QC result and annotation count read out of ``result``. */
 type Item = WorklistItem & { qc: QcResult | null; found: number };
 type LoadedWorklist = Omit<Worklist, 'items'> & { items: Item[] };
-type LegacyItem = WorklistItem & { qc?: ItemResult; found?: unknown };
 type ItemBody = { state: ItemState; result?: ItemResult };
 interface PanelHandle {
   verdict?: (v: 'pass' | 'fail') => void;
@@ -120,7 +121,6 @@ const nameOf = (w: { members: Member[] } | null, username: string | null | undef
 };
 const youOr = (ctx: Ctx, w: { members: Member[] }, username: string | null | undefined) =>
   username === ctx.me.username ? 'you' : nameOf(w, username);
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** The full filter a saved worklist was made from: older ones may have kept only some fields. */
 const fullFilter = (f: Partial<Filter> | null | undefined): Filter => ({ ...EMPTY_FILTER, ...f });
 
@@ -163,7 +163,7 @@ const KindPill = ({ kind }: { kind: WorklistKind }) => {
   const k = KINDS[kind];
   return (
     <Pill tone={k.tone}>
-      <Icon name={k.icon} size={13} />
+      <Icon name={k.icon} />
       {k.label}
     </Pill>
   );
@@ -306,7 +306,7 @@ function TaskPicker({
                 />
                 <span>
                   <b>
-                    <Icon name={v.icon} size={14} /> {v.label}
+                    <Icon name={v.icon} /> {v.label}
                   </b>
                   <span>{v.about}</span>
                 </span>
@@ -365,11 +365,6 @@ function TaskPicker({
 }
 
 /* ---------- saving ---------- */
-const WHERE: Record<ReturnType<Api['listsWhere']>, string> = {
-  server: '',
-  browser: 'Saved in this browser.',
-  sample: 'Sample data, saved in this browser.',
-};
 export function SaveWorklist({
   ctx,
   ids,
@@ -429,7 +424,7 @@ export function SaveWorklist({
       foot={
         <>
           <span className="muted" style={{ fontSize: '13px' }}>
-            {WHERE[ctx.api.listsWhere()]}
+            {ctx.api.mode === 'sample' && 'Sample data, saved in this browser.'}
           </span>
           <span className="actions">
             <button className="btn" onClick={onClose}>
@@ -493,7 +488,6 @@ export function SaveWorklist({
   );
 }
 
-// From the selection bar: start a worklist with the selected sessions, or add them to one you own.
 // Adds sessions to a new worklist or one the user owns: from the selection bar, or from Find,
 // which passes all its results (and the request and filters behind them) for a new worklist.
 export function AddToWorklist({
@@ -582,7 +576,7 @@ export function AddToWorklist({
           />
           <span>
             <b>
-              <Icon name="plus" size={14} />
+              <Icon name="plus" />
               {' New worklist'}
             </b>
           </span>
@@ -599,7 +593,7 @@ export function AddToWorklist({
               />
               <span>
                 <b>
-                  <Icon name={k.icon} size={14} /> {w.name}
+                  <Icon name={k.icon} /> {w.name}
                 </b>
                 <span>
                   {k.label}
@@ -843,7 +837,7 @@ function ShareModal({ ctx, wl, onClose }: { ctx: Ctx; wl: OpenWorklist; onClose:
                     title="Remove"
                     onClick={() => wl.unshare(m.username)}
                   >
-                    <Icon name="x" size={16} />
+                    <Icon name="x" />
                   </button>
                 )}
           </div>
@@ -856,7 +850,7 @@ function ShareModal({ ctx, wl, onClose }: { ctx: Ctx; wl: OpenWorklist; onClose:
 /* ---------- home cards ---------- */
 function MoveLocal({ ctx }: { ctx: Ctx }) {
   const [legacy, setLegacy] = useState<StoredWorklist[]>(() =>
-    ctx.api.listsWhere() === 'server' ? legacyWorklists() : [],
+    ctx.api.mode === 'live' ? legacyWorklists() : [],
   );
   const [busy, setBusy] = useState(false);
   if (!legacy.length) return null;
@@ -874,11 +868,7 @@ function MoveLocal({ ctx }: { ctx: Ctx }) {
       const items = w.items
         .filter((i) => seen.has(i.id))
         .slice(0, MAX_ITEMS)
-        .map((i: LegacyItem) => ({
-          session: i.id,
-          state: i.state || 'todo',
-          result: i.qc || (i.found ? { found: i.found } : null),
-        }));
+        .map((i) => ({ session: i.id, state: i.state || 'todo', result: i.result }));
       if (!items.length) {
         moved.push(w.id);
         continue;
@@ -986,11 +976,7 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
         <div>
           <h2>Worklists</h2>
           <span className="sub">
-            {mine
-              ? `${fmt.plural(mine, 'session')} assigned to you`
-              : ctx.api.listsWhere() === 'browser'
-                ? 'Saved in this browser'
-                : 'Yours and shared with you'}
+            {mine ? `${fmt.plural(mine, 'session')} assigned to you` : 'Yours and shared with you'}
           </span>
         </div>
       </div>
@@ -1079,7 +1065,7 @@ function useWorklist(ctx: Ctx, id: string) {
     load();
   }, [load]);
   useEffect(() => {
-    if (api.listsWhere() !== 'server') return undefined;
+    if (api.mode !== 'live') return undefined;
     const t = setInterval(() => {
       if (document.visibilityState === 'visible') load();
     }, 15000);
@@ -1197,12 +1183,7 @@ function csv(rows: unknown[][]) {
 }
 function saveFile(name: string, text: string, toast: (text: string) => void) {
   try {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    clickLink(URL.createObjectURL(new Blob([text], { type: 'text/csv' })), { download: name });
   } catch {
     toast('This browser blocked the download.');
   }
@@ -1246,7 +1227,6 @@ function Overview({
   const w = wl.w;
   const me = ctx.me.username;
   const owner = w.role === 'owner';
-  const shared = ctx.api.listsWhere() !== 'browser';
   const p = progress(w, runs.runs);
   const go = (id: string) => ctx.nav({ view: 'worklist', worklist: w.id, session: id });
   const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
@@ -1438,7 +1418,7 @@ function Overview({
             <KindPill kind={w.kind} />
             {multi && (
               <Pill tone="slate">
-                <Icon name="users" size={13} />
+                <Icon name="users" />
                 {'Shared · '}
                 {owner ? 'owner' : 'reader'}
               </Pill>
@@ -1448,16 +1428,14 @@ function Overview({
           <p className="lede">{lede}</p>
         </div>
         <div className="actions">
-          {shared && (
-            <button className="btn" onClick={() => setModal('share')}>
-              <span className="faces">
-                {w.members.slice(0, 3).map((m) => (
-                  <Avatar key={m.username} name={m.name || m.username} />
-                ))}
-              </span>
-              {owner ? 'Share' : 'People'}
-            </button>
-          )}
+          <button className="btn" onClick={() => setModal('share')}>
+            <span className="faces">
+              {w.members.slice(0, 3).map((m) => (
+                <Avatar key={m.username} name={m.name || m.username} />
+              ))}
+            </span>
+            {owner ? 'Share' : 'People'}
+          </button>
           {owner && (
             <span
               title={started ? "Work has started, so the task can't change." : undefined}
@@ -2158,11 +2136,6 @@ function Runner({
   );
 }
 
-const KEPT: Record<ReturnType<Api['listsWhere']>, string> = {
-  server: '',
-  browser: ' · kept in this browser',
-  sample: '',
-};
 function QcPanel({
   ctx,
   item,
@@ -2347,7 +2320,6 @@ function QcPanel({
         </div>
         <span className="muted" style={{ fontSize: '13px' }}>
           {flagged ? `${fmt.plural(flagged, 'scan')} flagged` : 'No scans flagged'}
-          {KEPT[ctx.api.listsWhere()]}
         </span>
       </div>
     </section>

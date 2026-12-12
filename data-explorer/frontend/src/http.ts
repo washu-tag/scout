@@ -1,3 +1,6 @@
+/** What went wrong, as a message to show. */
+export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,

@@ -4,6 +4,7 @@ import { iso, sortedBy } from './format';
 import { ApiError, uuid } from './http';
 import { INACTIVE, foldInactive, xnatProject } from './inactive';
 import { localDownload, localLists, readRecent, type StoredWorklist } from './lists';
+import { mulberry } from './slices';
 import type {
   AccessRequest,
   WorklistItem,
@@ -170,16 +171,6 @@ function sampleHeader(s: Session, scan: Scan, subject: SampleSubject | undefined
         ]
       : []),
   ];
-}
-
-function mulberry(a: number) {
-  return function () {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 type ScanTemplate = [id: string, desc: string, type: string, frames: number, kind: string];
@@ -425,7 +416,6 @@ function buildSample(): SampleDb {
     me: {
       username: PEOPLE[0][0],
       name: PEOPLE[0][1],
-      site: 'demo',
       xnatUrl: 'https://xnat.example.org',
       launchpadUrl: '',
       canLaunch: true,
@@ -830,7 +820,6 @@ export function sampleApi(): Api {
   };
   return {
     ...lists,
-    listsWhere: () => 'sample',
     mode: 'sample',
     me: () => wait(db.me, 10),
     projects: () =>

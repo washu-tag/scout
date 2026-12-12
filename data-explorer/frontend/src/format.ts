@@ -140,3 +140,7 @@ export const ROLE: Record<ProjectRole, { label: string; tone: Tone; can: string 
     can: 'Only the description is visible. Ask an owner for access.',
   },
 };
+/** Every project role, most access first. */
+export const ROLE_ORDER = Object.keys(ROLE) as ProjectRole[];
+/** The roles that are XNAT's own project groups, which an owner gives. */
+export const MEMBER_ROLES = ['owner', 'member', 'collaborator'] as const;
