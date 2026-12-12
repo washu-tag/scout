@@ -81,6 +81,14 @@ describe('worklists kept in this browser', () => {
     expect(await lists.assign(id, { split: true })).toEqual({ assigned: 3 });
   });
 
+  it("takes the usernames XNAT takes, and Keycloak's @", async () => {
+    const { lists, id } = await create();
+    for (const who of ["o'brien", 'm.lin@example.org'])
+      await expect(lists.share(id, who, 'reader')).resolves.toEqual({ ok: true });
+    for (const who of ['.mlin', '1mlin', 'a'.repeat(65)])
+      await expect(lists.share(id, who, 'reader')).rejects.toMatchObject({ status: 400 });
+  });
+
   it('hides worklists from people they are not shared with', async () => {
     const { id } = await create();
     const other = localLists({ username: 'tnguyen', name: 'Tuan Nguyen' }, directory, null);

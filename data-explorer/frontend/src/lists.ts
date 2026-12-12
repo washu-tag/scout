@@ -386,7 +386,7 @@ export function localLists(
     share: async (id, who, role) => {
       const w = get(id);
       owner(w);
-      if (!/^[A-Za-z0-9_.@-]{1,128}$/.test(who)) fail(400, 'That is not a valid username.');
+      if (!/^[A-Za-z][A-Za-z0-9_.'@-]{0,63}$/.test(who)) fail(400, 'That is not a valid username.');
       if (role !== 'owner') keepOwner(w, who);
       const known = directory.find((p) => p.username === who);
       const m = w.members.find((x) => x.username === who);
