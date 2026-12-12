@@ -30,11 +30,11 @@ and namespace use the `data-explorer` id too.
   character, as XNAT can't escape it. Project counts come from one search for the whole site,
   kept for five minutes, and each user sees only their own projects' counts.
 - **Find** searches every session the user can open, once at least one filter is set. A
-  request in plain words goes to the site's language model (an Ollama API), which only picks
-  among the user's own projects and modalities, and returns ordinary facet filters; without a
-  model, the page reads requests by keyword matching. Scan words match a scan's type (usually
-  its series description), every word in the same scan; XNAT does the matching when the
-  search runs.
+  request in plain words goes to the site's language model (an Ollama or OpenAI-style API),
+  which only picks among the user's own projects and modalities, and returns ordinary facet
+  filters; without a model, the page reads requests by keyword matching. Scan words match a
+  scan's type (usually its series description), every word in the same scan; XNAT does the
+  matching when the search runs.
 - **Reports** are off unless `trino.enabled=true`. A session's report is fetched only when the
   user clicks Show report, since report text isn't de-identified while the images are; the app
   reads only the report text and its findings and impression sections, nothing else from the
@@ -46,7 +46,7 @@ and namespace use the `data-explorer` id too.
   next session (their own first, then unassigned, claimed so two readers never get the same one)
   and work it. A worklist stores session references only, and every read is narrowed to the
   sessions the reader's own XNAT access shows, so sharing a worklist never shares images. Each
-  has a kind: **Review**, **Scan QC** (ratings and pass/fail kept in the worklist, exported as
+  has a kind: **Scan QC** (ratings and pass/fail kept in the worklist, exported as
   CSV, not written to XNAT), **Annotate** (opens the XNAT viewer and reads ROI collections back from
   XNAT), or **Process** (an XNAT Container Service command run on every session; run status is
   read from the containers the user launched). Launching is a same-origin JSON POST, sent with
