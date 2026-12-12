@@ -1,16 +1,10 @@
 import pytest
 from data_explorer_app import xnat
 from data_explorer_app.app import create_app
-from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import MIB, Settings
+from fakexnat import mock_xnat
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-
-
-def signed_in(app, client):
-    """A session cookie, which writes need before the user is looked up."""
-    client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
-    return client
 
 
 @pytest.fixture
@@ -315,13 +309,7 @@ def test_an_xnat_answer_over_the_size_cap_is_refused(monkeypatch):
     def handler(request):
         return httpx.Response(200, content=b'{"ResultSet": {}}' + b" " * MIB)
 
-    monkeypatch.setattr(
-        xnat,
-        "_client",
-        lambda settings, token, timeout: httpx.AsyncClient(
-            base_url="http://xnat", transport=httpx.MockTransport(handler)
-        ),
-    )
+    mock_xnat(monkeypatch, handler)
     with pytest.raises(HTTPException) as caught:
         asyncio.run(xnat.search(Settings(max_json_bytes=MIB), "t", "<x/>", {}))
     assert caught.value.status_code == 502
@@ -383,12 +371,7 @@ def run_download(monkeypatch, path, params=None, upstream=None):
             200, content=b"PK..", headers={"content-length": "4"}
         )
 
-    def fake_client(settings, token, timeout):
-        return httpx.AsyncClient(
-            base_url="http://xnat", transport=httpx.MockTransport(handler)
-        )
-
-    monkeypatch.setattr(xnat, "_client", fake_client)
+    mock_xnat(monkeypatch, handler)
 
     async def scenario():
         response = await xnat.download(Settings(), "t", path, params or {})
@@ -513,7 +496,7 @@ def test_the_xnat_proxy_takes_no_scan_type_filter():
             )
 
 
-def test_launch_needs_same_origin_json(client):
+def test_launch_needs_same_origin_json(client, origin):
     url = "/api/process/launch"
     body = {"wrapperId": 4, "root": "session", "sessions": ["E1"]}
     assert client.post(url, json=body).status_code == 405
@@ -523,17 +506,11 @@ def test_launch_needs_same_origin_json(client):
         client.post(
             url,
             content="wrapperId=4",
-            headers={
-                "origin": "https://data-explorer.localtest.me:9443",
-                "content-type": "application/x-www-form-urlencoded",
-            },
+            headers={**origin, "content-type": "application/x-www-form-urlencoded"},
         ).status_code
         == 405
     )
-    same = client.post(
-        url, json=body, headers={"origin": "https://data-explorer.localtest.me:9443"}
-    )
-    assert same.status_code == 440
+    assert client.post(url, json=body, headers=origin).status_code == 440
 
 
 def run_launch(monkeypatch, settings, sessions, project_of):
@@ -586,30 +563,18 @@ def test_launch_groups_by_the_users_own_projects(monkeypatch):
     assert exc.value.status_code == 404
 
 
-def test_the_page_shows_downloads_unless_the_site_hides_them(monkeypatch):
-    from data_explorer_app.auth import User, get_user
-
-    def me():
-        app = create_app(Settings(session_secret="x" * 32))
-        app.dependency_overrides[get_user] = lambda: User(username="jsmith", token="t")
-        return TestClient(app).get("/api/me").json()
-
-    assert me()["showDownloads"] is True
+def test_the_page_shows_downloads_unless_the_site_hides_them(monkeypatch, signed_in):
+    assert signed_in().get("/api/me").json()["showDownloads"] is True
     monkeypatch.setenv("DATA_EXPLORER_SHOW_DOWNLOADS", "false")
-    assert me()["showDownloads"] is False
+    assert signed_in().get("/api/me").json()["showDownloads"] is False
 
 
-def test_subjects_in_inactive_projects_merge_only_when_the_site_says_so(monkeypatch):
-    from data_explorer_app.auth import User, get_user
-
-    def me():
-        app = create_app(Settings(session_secret="x" * 32))
-        app.dependency_overrides[get_user] = lambda: User(username="jsmith", token="t")
-        return TestClient(app).get("/api/me").json()
-
-    assert me()["mergeInactiveSubjects"] is False
+def test_subjects_in_inactive_projects_merge_only_when_the_site_says_so(
+    monkeypatch, signed_in
+):
+    assert signed_in().get("/api/me").json()["mergeInactiveSubjects"] is False
     monkeypatch.setenv("DATA_EXPLORER_MERGE_INACTIVE_SUBJECTS", "true")
-    assert me()["mergeInactiveSubjects"] is True
+    assert signed_in().get("/api/me").json()["mergeInactiveSubjects"] is True
 
 
 def test_runs_keep_only_the_session_and_status(monkeypatch):
@@ -641,8 +606,7 @@ def test_runs_keep_only_the_session_and_status(monkeypatch):
     ]
 
 
-def test_worklist_writes_need_same_origin(client):
-    same = {"origin": "https://data-explorer.localtest.me:9443"}
+def test_worklist_writes_need_same_origin(client, origin):
     assert client.post("/api/worklists", json={}).status_code == 405
     assert (
         client.patch(
@@ -654,16 +618,16 @@ def test_worklist_writes_need_same_origin(client):
         client.post(
             "/api/worklists",
             content="name=x",
-            headers={**same, "content-type": "application/x-www-form-urlencoded"},
+            headers={**origin, "content-type": "application/x-www-form-urlencoded"},
         ).status_code
         == 405
     )
-    assert client.delete("/api/worklists/x", headers=same).status_code == 440
+    assert client.delete("/api/worklists/x", headers=origin).status_code == 440
     assert (
-        client.put("/api/worklists/x/items/E1", json={}, headers=same).status_code
+        client.put("/api/worklists/x/items/E1", json={}, headers=origin).status_code
         == 440
     )
-    assert client.delete("/api/xnat/data/projects", headers=same).status_code == 405
+    assert client.delete("/api/xnat/data/projects", headers=origin).status_code == 405
 
 
 def test_openai_style_model_gets_a_json_schema_and_the_key(monkeypatch):
@@ -792,15 +756,10 @@ def test_archive_streams_one_zip_with_a_safe_name(monkeypatch):
     assert exc.value.status_code == 404
 
 
-def test_prepare_needs_same_origin_json(client):
+def test_prepare_needs_same_origin_json(client, origin):
     url = "/api/archive/prepare"
     assert client.post(url, json={}).status_code == 405
-    assert (
-        client.post(
-            url, json={}, headers={"origin": "https://data-explorer.localtest.me:9443"}
-        ).status_code
-        == 440
-    )
+    assert client.post(url, json={}, headers=origin).status_code == 440
 
 
 @pytest.mark.parametrize(
@@ -830,12 +789,11 @@ def test_hashed_bundles_cache_and_the_page_does_not(client, tmp_path):
     assert client.get("/").headers["cache-control"] == "no-cache"
 
 
-def test_download_progress_needs_same_origin(client):
-    same = {"origin": "https://data-explorer.localtest.me:9443"}
+def test_download_progress_needs_same_origin(client, origin):
     assert client.patch("/api/downloads/x", json={}).status_code == 405
-    assert client.patch("/api/downloads/x", json={}, headers=same).status_code == 440
-    assert client.post("/api/archive/size", json={}, headers=same).status_code == 440
-    assert client.put("/api/downloads/x", json={}, headers=same).status_code == 405
+    assert client.patch("/api/downloads/x", json={}, headers=origin).status_code == 440
+    assert client.post("/api/archive/size", json={}, headers=origin).status_code == 440
+    assert client.put("/api/downloads/x", json={}, headers=origin).status_code == 405
 
 
 def fake_xnat(monkeypatch, routes):
@@ -848,12 +806,7 @@ def fake_xnat(monkeypatch, routes):
         status, body = routes[f"{request.method} {request.url.path}"]
         return httpx.Response(status, json=body)
 
-    def fake_client(settings, token, timeout):
-        return httpx.AsyncClient(
-            base_url="http://xnat", transport=httpx.MockTransport(handler)
-        )
-
-    monkeypatch.setattr(xnat, "_client", fake_client)
+    mock_xnat(monkeypatch, handler)
     return calls
 
 
@@ -897,61 +850,10 @@ def test_the_viewer_uses_dicomweb_when_xnat_says_so(monkeypatch):
     assert calls[-1] == f"POST /xapi/viewerDicomweb{base}"
 
 
-def only_these_sessions(monkeypatch, readable: dict[str, str]) -> list[list[str]]:
-    """The signed-in user can read exactly these sessions ({id: project}); returns the ID
-    lists each lookup asked XNAT about."""
-    from data_explorer_app import projects, search
-
-    asked = []
-
-    async def listed(settings, token):
-        return [
-            {"id": p, "name": p, "role": "owner"}
-            for p in sorted(set(readable.values()))
-        ]
-
-    async def types(settings, token):
-        return ["xnat:ctSessionData"]
-
-    async def lookup(viewer, ids):
-        ids = search.session_ids(ids)
-        asked.append(ids)
-        return [
-            {
-                "id": i,
-                "label": f"{i}_CT",
-                "project": readable[i],
-                "subjectId": f"S{i}",
-                "subjectLabel": f"SUBJ_{i}",
-                "date": "2020-01-01",
-                "modality": "CT",
-                "accession": f"A{i}",
-                "type": "",
-                "inserted": "",
-                "xsiType": "xnat:ctSessionData",
-            }
-            for i in ids
-            if i in readable
-        ]
-
-    monkeypatch.setattr(projects, "projects", listed)
-    monkeypatch.setattr(search, "session_types", types)
-    monkeypatch.setattr(search, "lookup", lookup)
-    return asked
-
-
-def as_jsmith():
-    from data_explorer_app.auth import User, get_user
-
-    app = create_app(Settings(session_secret="x" * 32, allow_launch=True))
-    app.dependency_overrides[get_user] = lambda: User(username="jsmith", token="t")
-    client = signed_in(app, TestClient(app))
-    client.headers.update({"origin": "https://data-explorer.localtest.me:9443"})
-    return client
-
-
-def test_downloads_name_sessions_from_a_lookup_of_only_those_asked(monkeypatch):
-    asked = only_these_sessions(monkeypatch, {"E1": "P1", "E2": "P2"})
+def test_downloads_name_sessions_from_a_lookup_of_only_those_asked(
+    monkeypatch, signed_in, readable
+):
+    asked = readable({"jsmith": {"E1": "P1", "E2": "P2"}})
     sent = []
 
     async def fake_post(settings, token, path, body):
@@ -959,7 +861,7 @@ def test_downloads_name_sessions_from_a_lookup_of_only_those_asked(monkeypatch):
         return {"id": "jsmith-1", "size": 10}
 
     monkeypatch.setattr(xnat, "post_json", fake_post)
-    client = as_jsmith()
+    client = signed_in()
     body = {"sessions": ["E1", "E2"], "scanTypes": ["CT"], "formats": ["DICOM"]}
     assert client.post("/api/archive/size", json=body).json() == {"size": 10}
     assert sent[0]["sessions"] == ["P1:SUBJ_E1:E1_CT:E1", "P2:SUBJ_E2:E2_CT:E2"]
@@ -973,8 +875,10 @@ def test_downloads_name_sessions_from_a_lookup_of_only_those_asked(monkeypatch):
     )
 
 
-def test_the_viewer_and_a_launch_are_only_for_sessions_the_user_can_read(monkeypatch):
-    only_these_sessions(monkeypatch, {"E1": "P1", "E2": "P2"})
+def test_the_viewer_and_a_launch_are_only_for_sessions_the_user_can_read(
+    monkeypatch, signed_in, readable
+):
+    readable({"jsmith": {"E1": "P1", "E2": "P2"}})
     readied, launched = [], []
 
     async def prepare_viewer(settings, token, project, session):
@@ -987,7 +891,7 @@ def test_the_viewer_and_a_launch_are_only_for_sessions_the_user_can_read(monkeyp
 
     monkeypatch.setattr(xnat, "prepare_viewer", prepare_viewer)
     monkeypatch.setattr(xnat, "post_json", fake_post)
-    client = as_jsmith()
+    client = signed_in(allow_launch=True)
     assert client.post("/api/viewer/E2", json={}).json() == {"viewable": True}
     assert client.post("/api/viewer/E9", json={}).status_code == 404
     assert client.post("/api/viewer/E1'x", json={}).status_code == 404
@@ -1004,10 +908,8 @@ def test_the_viewer_and_a_launch_are_only_for_sessions_the_user_can_read(monkeyp
     assert refused.status_code == 404
 
 
-def test_scan_quality_is_written_to_xnat_as_the_user(monkeypatch):
-    from data_explorer_app.auth import User, get_user
-
-    only_these_sessions(monkeypatch, {"E1": "P1"})
+def test_scan_quality_is_written_to_xnat_as_the_user(monkeypatch, signed_in, readable):
+    readable({"jsmith": {"E1": "P1"}})
 
     async def rows(settings, token, path, params):
         assert path == "/data/experiments/E1/scans"
@@ -1020,66 +922,49 @@ def test_scan_quality_is_written_to_xnat_as_the_user(monkeypatch):
 
     monkeypatch.setattr(xnat, "rows", rows)
     monkeypatch.setattr(xnat, "put_fields", put_fields)
-    app = create_app(Settings(session_secret="x" * 32))
-    app.dependency_overrides[get_user] = lambda: User(username="jsmith", token="t")
-    client = signed_in(app, TestClient(app))
-    same = {"origin": "https://data-explorer.localtest.me:9443"}
+    client = signed_in()
     url = "/api/scans/E1/2/quality"
-    assert client.put(url, json={"quality": "usable"}, headers=same).json() == {
-        "quality": "usable"
-    }
+    assert client.put(url, json={"quality": "usable"}).json() == {"quality": "usable"}
     assert sent == {
         "path": "/data/experiments/E1/scans/2",
         "fields": {"xsiType": "xnat:ctScanData", "xnat:ctScanData/quality": "usable"},
-        "token": "t",
+        "token": "jsmith",
     }
-    assert client.put(url, json={"quality": "great"}, headers=same).status_code == 400
+    assert client.put(url, json={"quality": "great"}).status_code == 400
     assert (
-        client.put(
-            "/api/scans/E9/2/quality", json={"quality": "usable"}, headers=same
-        ).status_code
+        client.put("/api/scans/E9/2/quality", json={"quality": "usable"}).status_code
         == 404
     )
     assert (
-        client.put(
-            "/api/scans/E1/7/quality", json={"quality": "usable"}, headers=same
-        ).status_code
+        client.put("/api/scans/E1/7/quality", json={"quality": "usable"}).status_code
         == 404
     )
+    assert client.post(url, json={"quality": "usable"}).status_code == 405
+    client.headers.pop("origin")
     assert client.put(url, json={"quality": "usable"}).status_code == 405
-    assert client.post(url, json={"quality": "usable"}, headers=same).status_code == 405
     assert client.post("/api/viewer/E1", json={}).status_code == 405
 
 
-def test_incoming_sessions_are_archived_and_deleted_in_xnat_as_the_user(monkeypatch):
+def test_incoming_sessions_are_archived_and_deleted_in_xnat_as_the_user(
+    monkeypatch, signed_in
+):
     import httpx
-    from data_explorer_app.auth import User, get_user
 
     calls = []
 
     def handler(request):
+        assert request.headers["authorization"] == "Bearer jsmith"
         calls.append((request.method, request.url.path, dict(request.url.params)))
         if request.url.params.get("src", "").endswith("/BAD"):
             return httpx.Response(409, text="conflict")
         return httpx.Response(200, text="/data/experiments/E1\r\n")
 
-    def fake_client(settings, token, timeout):
-        assert token == "t"
-        return httpx.AsyncClient(
-            base_url="http://xnat", transport=httpx.MockTransport(handler)
-        )
-
-    monkeypatch.setattr(xnat, "_client", fake_client)
-    app = create_app(Settings(session_secret="x" * 32))
-    app.dependency_overrides[get_user] = lambda: User(username="jsmith", token="t")
-    client = signed_in(app, TestClient(app))
-    same = {"origin": "https://data-explorer.localtest.me:9443"}
+    mock_xnat(monkeypatch, handler)
+    client = signed_in()
     base = "/api/incoming/P1/20260101_101010123/S1_MR"
-    assert client.post(base + "/archive", json={}, headers=same).status_code == 200
-    assert client.post(
-        base + "/archive", json={"merge": True, "subject": "S1"}, headers=same
-    ).json()
-    assert client.delete(base, headers=same).status_code == 200
+    assert client.post(base + "/archive", json={}).status_code == 200
+    assert client.post(base + "/archive", json={"merge": True, "subject": "S1"}).json()
+    assert client.delete(base).status_code == 200
     src = "/prearchive/projects/P1/20260101_101010123/S1_MR"
     assert calls == [
         ("POST", "/data/services/archive", {"src": src}),
@@ -1095,19 +980,10 @@ def test_incoming_sessions_are_archived_and_deleted_in_xnat_as_the_user(monkeypa
         ("DELETE", "/data" + src, {}),
     ]
     bad = "/api/incoming/P1/20260101_101010123/BAD/archive"
-    assert client.post(bad, json={}, headers=same).status_code == 409
-    assert (
-        client.post(
-            base + "/archive", json={"subject": "../x"}, headers=same
-        ).status_code
-        == 400
-    )
-    assert (
-        client.post(
-            "/api/incoming/P1/now/S1_MR/archive", json={}, headers=same
-        ).status_code
-        == 404
-    )
+    assert client.post(bad, json={}).status_code == 409
+    assert client.post(base + "/archive", json={"subject": "../x"}).status_code == 400
+    assert client.post("/api/incoming/P1/now/S1_MR/archive", json={}).status_code == 404
+    client.headers.pop("origin")
     assert client.post(base + "/archive", json={}).status_code == 405
     assert client.delete(base).status_code == 405
 

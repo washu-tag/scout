@@ -3,7 +3,7 @@ import os
 
 import psycopg
 import pytest
-from data_explorer_app import projects, search, xnat
+from data_explorer_app import xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.oidc import SESSION_COOKIE
@@ -13,7 +13,6 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 DATABASE_URL = os.environ.get("DATA_EXPLORER_TEST_DATABASE_URL")
-ORIGIN = {"origin": "https://data-explorer.localtest.me:9443"}
 pytestmark = pytest.mark.skipif(
     not DATABASE_URL, reason="DATA_EXPLORER_TEST_DATABASE_URL is not set"
 )
@@ -34,40 +33,8 @@ PROJECT_ROLES = {
 
 
 @pytest.fixture
-def xnat_access(monkeypatch):
-    """XNAT as each user sees it: their projects and the sessions in ACCESS. Returns the ID
-    lists each lookup asked about."""
-    asked = []
-
-    async def listed(settings, token):
-        return [
-            {"id": p, "name": p, "role": r}
-            for p, r in PROJECT_ROLES.get(token, {}).items()
-        ]
-
-    async def types(settings, token):
-        return ["xnat:mrSessionData"]
-
-    async def lookup(viewer, ids):
-        ids = search.session_ids(ids)
-        asked.append(ids)
-        mine = ACCESS.get(viewer.username, {})
-        return [
-            {
-                "id": i,
-                "project": mine[i],
-                "label": i,
-                "subjectId": "S",
-                "subjectLabel": "S",
-            }
-            for i in ids
-            if i in mine
-        ]
-
-    monkeypatch.setattr(projects, "projects", listed)
-    monkeypatch.setattr(search, "session_types", types)
-    monkeypatch.setattr(search, "lookup", lookup)
-    return asked
+def xnat_access(readable):
+    return readable(ACCESS, PROJECT_ROLES)
 
 
 def sees(ids):
@@ -91,7 +58,7 @@ def settings():
 
 
 @pytest.fixture
-def as_user(db, tmp_path, xnat_access, settings):
+def as_user(db, tmp_path, xnat_access, settings, origin):
     (tmp_path / "index.html").write_text("<p>Data Explorer</p>")
     app = create_app(
         Settings(
@@ -106,7 +73,7 @@ def as_user(db, tmp_path, xnat_access, settings):
     app.dependency_overrides[get_user] = lambda: User(
         username=who["name"], token=who["name"]
     )
-    with TestClient(app, follow_redirects=False, headers=ORIGIN) as client:
+    with TestClient(app, follow_redirects=False, headers=origin) as client:
         client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
 
         def switch(name):

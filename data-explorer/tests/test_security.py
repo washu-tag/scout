@@ -6,49 +6,14 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from data_explorer_app import process, projects, report, search, spool, xnat
+from data_explorer_app import process, report, spool, xnat
 from data_explorer_app.app import create_app
-from data_explorer_app.auth import XNAT_SCOPE, User, get_user
+from data_explorer_app.auth import XNAT_SCOPE, User
 from data_explorer_app.oidc import LOGIN_COOKIE, SESSION_COOKIE, OidcClient
 from data_explorer_app.settings import Settings
+from fakexnat import mock_xnat
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-
-ORIGIN = {"origin": "https://data-explorer.localtest.me:9443"}
-
-
-def session(sid="E1", project="P1", accession="A1", date="2016-03-04"):
-    return {
-        "id": sid,
-        "label": "S1_CT",
-        "project": project,
-        "subjectId": "SUBJ1",
-        "subjectLabel": "S1",
-        "date": date,
-        "modality": "CT",
-        "accession": accession,
-        "type": "",
-        "inserted": "",
-        "xsiType": "xnat:ctSessionData",
-    }
-
-
-@pytest.fixture
-def fake_lookup(monkeypatch):
-    """alice can read E1 in P1, and nothing else."""
-
-    async def listed(settings, token):
-        return [{"id": "P1", "name": "P1", "role": "owner"}]
-
-    async def types(settings, token):
-        return ["xnat:ctSessionData"]
-
-    async def lookup(viewer, ids):
-        return [session(i) for i in search.session_ids(ids) if i == "E1"]
-
-    monkeypatch.setattr(projects, "projects", listed)
-    monkeypatch.setattr(search, "session_types", types)
-    monkeypatch.setattr(search, "lookup", lookup)
 
 
 @pytest.fixture
@@ -61,26 +26,8 @@ def xnat_calls(monkeypatch):
         )
         return httpx.Response(200, json={"ResultSet": {"Result": []}})
 
-    monkeypatch.setattr(
-        xnat,
-        "_client",
-        lambda settings, token, timeout=None: httpx.AsyncClient(
-            base_url="http://xnat",
-            headers={"Authorization": f"Bearer {token}"},
-            transport=httpx.MockTransport(handler),
-        ),
-    )
+    mock_xnat(monkeypatch, handler)
     return calls
-
-
-def as_alice(settings=None):
-    app = create_app(settings or Settings(session_secret="x" * 32))
-    app.dependency_overrides[get_user] = lambda: User(
-        username="alice", token="xnat-token", app_token="app-token"
-    )
-    client = TestClient(app, follow_redirects=False)
-    client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
-    return app, client
 
 
 def test_sign_in_asks_for_the_app_alone():
@@ -120,8 +67,8 @@ def test_the_xnat_proxy_refuses_dot_segments(path):
     assert exc.value.status_code == 404
 
 
-def test_an_encoded_dot_segment_never_reaches_xnat(xnat_calls):
-    _, client = as_alice()
+def test_an_encoded_dot_segment_never_reaches_xnat(xnat_calls, signed_in):
+    client = signed_in("alice")
     assert client.get("/api/xnat/data/projects/%2E%2E/users").status_code == 404
     assert xnat_calls == []
 
@@ -132,67 +79,71 @@ def test_processing_takes_a_project_id_not_a_dot_segment():
     assert exc.value.status_code == 400
 
 
-def test_a_write_without_a_session_is_refused_before_its_body_is_read():
+def test_a_write_without_a_session_is_refused_before_its_body_is_read(origin):
     client = TestClient(create_app(Settings(session_secret="x" * 32)))
     response = client.post(
         "/api/worklists",
         content=b'{"name": ',
-        headers={**ORIGIN, "content-type": "application/json"},
+        headers={**origin, "content-type": "application/json"},
     )
     assert response.status_code == 440
 
 
-def test_an_oversized_body_is_refused():
-    _, client = as_alice()
+def test_an_oversized_body_is_refused(signed_in):
     body = b'{"name": "' + b"x" * (2 * 1024 * 1024) + b'"}'
-    response = client.post(
+    response = signed_in("alice").post(
         "/api/worklists",
         content=body,
-        headers={**ORIGIN, "content-type": "application/json"},
+        headers={"content-type": "application/json"},
     )
     assert response.status_code == 413
 
 
-def test_proxied_images_are_not_cached(monkeypatch):
+def test_proxied_images_are_not_cached(monkeypatch, signed_in):
     async def fetch(settings, token, path, query, limit):
         return b"\x89PNG", "image/png"
 
     monkeypatch.setattr(xnat, "fetch", fetch)
-    _, client = as_alice()
+    client = signed_in("alice")
     response = client.get("/api/xnat/xapi/experiments/E1/scan/2/snapshot/4X4")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
 
 
-def run_report(monkeypatch, session):
-    asked = []
+@pytest.fixture
+def run_report(monkeypatch, signed_in, readable):
+    """alice, who can read E1 in P1 and nothing else, asks for a session's report."""
+    readable({"alice": {"E1": "P1"}})
 
-    def lookup(settings, token, accession, year):
-        asked.append((token, accession, year))
-        return {"report_text": "text"}
+    def run(session):
+        asked = []
 
-    monkeypatch.setattr(report, "lookup", lookup)
-    app, client = as_alice(Settings(session_secret="x" * 32, trino_host="trino"))
+        def lookup(settings, token, accession, year):
+            asked.append((token, accession, year))
+            return {"report_text": "text"}
 
-    async def exchange_for(token, scope, refused):
-        assert (token, scope) == ("app-token", report.SCOPE)
-        return "trino-token"
+        monkeypatch.setattr(report, "lookup", lookup)
+        client = signed_in("alice", trino_host="trino")
 
-    app.state.oidc.exchange_for = exchange_for
-    return client.get("/api/report", params={"session": session}), asked
+        async def exchange_for(token, scope, refused):
+            assert (token, scope) == ("app-token", report.SCOPE)
+            return "trino-token"
+
+        client.app.state.oidc.exchange_for = exchange_for
+        return client.get("/api/report", params={"session": session}), asked
+
+    return run
 
 
-def test_a_report_is_read_for_the_users_own_session(fake_lookup, monkeypatch):
-    response, asked = run_report(monkeypatch, "E1")
+def test_a_report_is_read_for_the_users_own_session(run_report):
+    response, asked = run_report("E1")
     assert response.status_code == 200
-    assert asked == [("trino-token", "A1", 2016)]
+    assert asked == [("trino-token", "AE1", 2020)]
 
 
-def test_a_report_is_never_read_for_a_session_the_user_cannot_read(
-    fake_lookup, monkeypatch
-):
+def test_a_report_is_never_read_for_a_session_the_user_cannot_read(run_report):
     for sid in ("E9", "E1' OR", "../E1"):
-        response, asked = run_report(monkeypatch, sid)
+        response, asked = run_report(sid)
         assert response.status_code == 404
         assert asked == []
 
@@ -314,21 +265,13 @@ def xnat_file(monkeypatch):
 
         return httpx.Response(served["status"], content=chunks())
 
-    monkeypatch.setattr(
-        xnat,
-        "_client",
-        lambda settings, token, timeout=None: httpx.AsyncClient(
-            base_url="http://xnat",
-            headers={"Authorization": f"Bearer {token}"},
-            transport=httpx.MockTransport(handler),
-        ),
-    )
+    mock_xnat(monkeypatch, handler)
     return served
 
 
-def test_a_text_preview_is_the_users_file_as_json_text(xnat_file):
+def test_a_text_preview_is_the_users_file_as_json_text(xnat_file, signed_in):
     xnat_file["body"] = b"<script>alert(1)</script>\n"
-    _, client = as_alice()
+    client = signed_in("alice")
     response = client.get("/api/text" + TEXT_PATH, params={"format": "zip"})
     assert response.status_code == 200
     assert response.json() == {
@@ -339,7 +282,7 @@ def test_a_text_preview_is_the_users_file_as_json_text(xnat_file):
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["x-content-type-options"] == "nosniff"
     [sent] = xnat_file["requests"]
-    assert sent.headers["authorization"] == "Bearer xnat-token"
+    assert sent.headers["authorization"] == "Bearer alice"
     assert sent.url.raw_path == (
         b"/data/experiments/E1/scans/2/resources/debug/files/run%201/out.txt"
     )
@@ -355,9 +298,8 @@ def test_a_text_preview_is_the_users_file_as_json_text(xnat_file):
         "/xapi/users",
     ],
 )
-def test_a_text_preview_takes_only_a_path_a_download_could(xnat_file, path):
-    _, client = as_alice()
-    assert client.get("/api/text" + path).status_code == 404
+def test_a_text_preview_takes_only_a_path_a_download_could(xnat_file, signed_in, path):
+    assert signed_in("alice").get("/api/text" + path).status_code == 404
     assert xnat_file["requests"] == []
 
 
