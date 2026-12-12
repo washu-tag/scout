@@ -345,7 +345,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "username": user.username,
             "name": name,
             "sharedWorklists": bool(app.state.lists),
-            "site": settings.site_name,
             "xnatUrl": settings.xnat_url,
             "launchpadUrl": settings.launchpad_url,
             "canLaunch": settings.allow_launch,
