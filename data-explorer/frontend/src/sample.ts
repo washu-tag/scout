@@ -830,7 +830,6 @@ export function sampleApi(): Api {
   };
   return {
     ...lists,
-    listsWhere: () => 'sample',
     mode: 'sample',
     me: () => wait(db.me, 10),
     projects: () =>

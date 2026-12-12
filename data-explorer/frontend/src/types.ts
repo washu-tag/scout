@@ -18,7 +18,6 @@ export interface Me {
   launchpadUrl: string;
   canLaunch: boolean;
   showDownloads: boolean;
-  sharedWorklists?: boolean;
   /** Scout's reports can be searched here. */
   reports?: boolean;
   /** Subjects that share a label across inactive projects are one subject. */
@@ -536,7 +535,6 @@ export interface Api extends ListStore {
   runs(project: string): Promise<Run[]>;
   launch(wrapperId: number, root: string, sessions: string[]): Promise<Launched>;
   annotated?(session: string): void;
-  listsWhere(): 'server' | 'browser' | 'sample';
   downloadUrl(path: string, zip?: boolean): string | null;
   /** A small file from the Files listing, decoded as UTF-8 text. */
   text(path: string): Promise<FileText>;

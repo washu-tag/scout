@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from './http';
 import { legacyWorklists, localDownload, localLists } from './lists';
+import type { WorklistKind } from './types';
 
 const me = { username: 'mlin', name: 'Mei Lin' };
 const directory = [
@@ -48,13 +49,26 @@ describe('worklists kept in this browser', () => {
     expect(await lists.addItems(id, ['E1', 'E2', 'E2'])).toEqual({ added: 1 });
   });
 
-  it('starts the work over when the task changes', async () => {
+  it('changes the task only until work starts, as the server does', async () => {
     const { lists, id } = await create(['E1']);
-    await lists.setItem(id, 'E1', { state: 'done', result: { verdict: 'fail' } });
     await lists.updateList(id, { kind: 'annotate' });
+    await lists.setItem(id, 'E1', { state: 'done', result: { found: 1 } });
+    await expect(lists.updateList(id, { kind: 'qc' })).rejects.toMatchObject({ status: 409 });
     const w = await lists.list(id);
     expect(w.kind).toBe('annotate');
-    expect(w.items[0]).toMatchObject({ state: 'todo', result: null });
+    expect(w.items[0]).toMatchObject({ state: 'done', result: { found: 1 } });
+  });
+
+  it('takes only the tasks the server takes', async () => {
+    localStorage.setItem(
+      'scout-data-explorer-worklists',
+      JSON.stringify([{ id: 'r', name: 'Old', kind: 'review', items: [] }]),
+    );
+    const lists = localLists(me, directory, null);
+    expect(await lists.lists()).toEqual([]);
+    await expect(
+      lists.createList({ name: 'R', kind: 'review' as WorklistKind, items: [{ session: 'E1' }] }),
+    ).rejects.toMatchObject({ status: 400 });
   });
 
   it('keeps an owner and refuses unknown assignees', async () => {
@@ -89,6 +103,28 @@ describe('worklists saved only in this browser before server storage', () => {
     expect(legacyWorklists().map((w) => w.id)).toEqual(['c']);
     expect(JSON.parse(localStorage.getItem(key) || '[]').map((w: { id: string }) => w.id)).toEqual([
       'c',
+    ]);
+  });
+
+  it("reads each item's QC result and annotation count, in either saved shape", () => {
+    localStorage.setItem(
+      'scout-data-explorer-worklists',
+      JSON.stringify([
+        {
+          id: 'c',
+          kind: 'qc',
+          items: [
+            { id: 'E1', state: 'done', qc: { verdict: 'fail' } },
+            { id: 'E2', state: 'done', found: 2 },
+            { id: 'E3', state: 'done', result: { verdict: 'pass', found: 1 } },
+          ],
+        },
+      ]),
+    );
+    expect(legacyWorklists()[0].items.map((i) => i.result)).toEqual([
+      { verdict: 'fail' },
+      { found: 2 },
+      { verdict: 'pass', found: 1 },
     ]);
   });
 });

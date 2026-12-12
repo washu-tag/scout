@@ -58,7 +58,6 @@ type RunPhase = 'none' | 'final' | 'live';
 /** An item with its QC result and annotation count read out of ``result``. */
 type Item = WorklistItem & { qc: QcResult | null; found: number };
 type LoadedWorklist = Omit<Worklist, 'items'> & { items: Item[] };
-type LegacyItem = WorklistItem & { qc?: ItemResult; found?: unknown };
 type ItemBody = { state: ItemState; result?: ItemResult };
 interface PanelHandle {
   verdict?: (v: 'pass' | 'fail') => void;
@@ -365,11 +364,6 @@ function TaskPicker({
 }
 
 /* ---------- saving ---------- */
-const WHERE: Record<ReturnType<Api['listsWhere']>, string> = {
-  server: '',
-  browser: 'Saved in this browser.',
-  sample: 'Sample data, saved in this browser.',
-};
 export function SaveWorklist({
   ctx,
   ids,
@@ -429,7 +423,7 @@ export function SaveWorklist({
       foot={
         <>
           <span className="muted" style={{ fontSize: '13px' }}>
-            {WHERE[ctx.api.listsWhere()]}
+            {ctx.api.mode === 'sample' && 'Sample data, saved in this browser.'}
           </span>
           <span className="actions">
             <button className="btn" onClick={onClose}>
@@ -856,7 +850,7 @@ function ShareModal({ ctx, wl, onClose }: { ctx: Ctx; wl: OpenWorklist; onClose:
 /* ---------- home cards ---------- */
 function MoveLocal({ ctx }: { ctx: Ctx }) {
   const [legacy, setLegacy] = useState<StoredWorklist[]>(() =>
-    ctx.api.listsWhere() === 'server' ? legacyWorklists() : [],
+    ctx.api.mode === 'live' ? legacyWorklists() : [],
   );
   const [busy, setBusy] = useState(false);
   if (!legacy.length) return null;
@@ -874,11 +868,7 @@ function MoveLocal({ ctx }: { ctx: Ctx }) {
       const items = w.items
         .filter((i) => seen.has(i.id))
         .slice(0, MAX_ITEMS)
-        .map((i: LegacyItem) => ({
-          session: i.id,
-          state: i.state || 'todo',
-          result: i.qc || (i.found ? { found: i.found } : null),
-        }));
+        .map((i) => ({ session: i.id, state: i.state || 'todo', result: i.result }));
       if (!items.length) {
         moved.push(w.id);
         continue;
@@ -986,11 +976,7 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
         <div>
           <h2>Worklists</h2>
           <span className="sub">
-            {mine
-              ? `${fmt.plural(mine, 'session')} assigned to you`
-              : ctx.api.listsWhere() === 'browser'
-                ? 'Saved in this browser'
-                : 'Yours and shared with you'}
+            {mine ? `${fmt.plural(mine, 'session')} assigned to you` : 'Yours and shared with you'}
           </span>
         </div>
       </div>
@@ -1079,7 +1065,7 @@ function useWorklist(ctx: Ctx, id: string) {
     load();
   }, [load]);
   useEffect(() => {
-    if (api.listsWhere() !== 'server') return undefined;
+    if (api.mode !== 'live') return undefined;
     const t = setInterval(() => {
       if (document.visibilityState === 'visible') load();
     }, 15000);
@@ -1246,7 +1232,6 @@ function Overview({
   const w = wl.w;
   const me = ctx.me.username;
   const owner = w.role === 'owner';
-  const shared = ctx.api.listsWhere() !== 'browser';
   const p = progress(w, runs.runs);
   const go = (id: string) => ctx.nav({ view: 'worklist', worklist: w.id, session: id });
   const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
@@ -1448,16 +1433,14 @@ function Overview({
           <p className="lede">{lede}</p>
         </div>
         <div className="actions">
-          {shared && (
-            <button className="btn" onClick={() => setModal('share')}>
-              <span className="faces">
-                {w.members.slice(0, 3).map((m) => (
-                  <Avatar key={m.username} name={m.name || m.username} />
-                ))}
-              </span>
-              {owner ? 'Share' : 'People'}
-            </button>
-          )}
+          <button className="btn" onClick={() => setModal('share')}>
+            <span className="faces">
+              {w.members.slice(0, 3).map((m) => (
+                <Avatar key={m.username} name={m.name || m.username} />
+              ))}
+            </span>
+            {owner ? 'Share' : 'People'}
+          </button>
           {owner && (
             <span
               title={started ? "Work has started, so the task can't change." : undefined}
@@ -2158,11 +2141,6 @@ function Runner({
   );
 }
 
-const KEPT: Record<ReturnType<Api['listsWhere']>, string> = {
-  server: '',
-  browser: ' · kept in this browser',
-  sample: '',
-};
 function QcPanel({
   ctx,
   item,
@@ -2347,7 +2325,6 @@ function QcPanel({
         </div>
         <span className="muted" style={{ fontSize: '13px' }}>
           {flagged ? `${fmt.plural(flagged, 'scan')} flagged` : 'No scans flagged'}
-          {KEPT[ctx.api.listsWhere()]}
         </span>
       </div>
     </section>

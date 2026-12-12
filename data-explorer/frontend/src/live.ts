@@ -2,7 +2,7 @@
 import { vocabulary, parseAsk } from './filters';
 import { INACTIVE, foldInactive, foldSession, inactiveParts, xnatProject } from './inactive';
 import { ApiError, getJson, send, uuid } from './http';
-import { LIST_CALLS, localDownload, localLists, readRecent, remoteLists } from './lists';
+import { readRecent, remoteLists } from './lists';
 import type {
   AccessRequest,
   Api,
@@ -13,7 +13,6 @@ import type {
   FileText,
   Found,
   Interpreted,
-  ListStore,
   Me,
   ModalityCounts,
   Prearchived,
@@ -208,23 +207,9 @@ export function liveApi(): Api {
   const qs = (o: Record<string, string>) => new URLSearchParams(o).toString();
   const enc = encodeURIComponent;
   let me: Me | null = null;
-  const shared = () => !!me?.sharedWorklists;
-
-  const remote = remoteLists();
-  let local: ListStore | null = null;
-  const store = () =>
-    shared()
-      ? remote
-      : (local = local || localLists(me || { username: 'you', name: 'You' }, [], null));
-  const lists = Object.fromEntries(
-    LIST_CALLS.map((k) => [
-      k,
-      (...a: unknown[]) => (store()[k] as (...b: unknown[]) => unknown)(...a),
-    ]),
-  ) as unknown as ListStore;
 
   const api: Api = {
-    ...lists,
+    ...remoteLists(),
     mode: 'live',
     me: () => once('me', async () => (me = await getJson<Me>('/api/me'))),
     projects: (renew) => {
@@ -487,27 +472,19 @@ export function liveApi(): Api {
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
     launch: (wrapperId, root, sessions) =>
       send('POST', '/api/process/launch', { wrapperId, root, sessions }),
-    listsWhere: () => (shared() ? 'server' : 'browser'),
     downloadUrl: (path, zip) => `/api/download${path}${zip ? '?format=zip' : ''}`,
     text: (path) => getJson<FileText>(`/api/text${path}`),
     prepareArchive: (body) => send('POST', '/api/archive/prepare', body),
     // The page names a download before saving it, so the tab can open within the click.
-    downloadId: () => (shared() ? uuid() : 'local-' + uuid()),
-    createDownload: (plan) =>
-      shared() ? send('POST', '/api/downloads', plan) : localDownload.create(plan),
+    downloadId: () => uuid(),
+    createDownload: (plan) => send('POST', '/api/downloads', plan),
     listDownloads: async () =>
-      shared()
-        ? (await getJson<{ downloads: DownloadRecord[] }>('/api/downloads')).downloads
-        : localDownload.list(),
-    updateDownload: (id, patch) =>
-      id.startsWith('local-')
-        ? localDownload.update(id, patch)
-        : send('PATCH', `/api/downloads/${enc(id)}`, patch),
+      (await getJson<{ downloads: DownloadRecord[] }>('/api/downloads')).downloads,
+    updateDownload: (id, patch) => send('PATCH', `/api/downloads/${enc(id)}`, patch),
     archiveSize: (plan) => send('POST', '/api/archive/size', plan),
-    recordsZips: () => !shared(),
+    recordsZips: () => false,
     // The tab can ask before the page that opened it has finished saving the plan.
     getDownload: async (id) => {
-      if (id.startsWith('local-')) return localDownload.get(id);
       for (let i = 0; ; i++) {
         try {
           return await getJson<DownloadRecord>(`/api/downloads/${enc(id)}`);
