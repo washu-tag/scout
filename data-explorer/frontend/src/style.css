@@ -1,7 +1,7 @@
-/* Layout: the launchpad shell (72px rail) around one Scout app. Inside: a breadcrumb bar whose
-   crumbs switch siblings, then either a page (home, tables) or a three-pane explorer
-   (subjects | sessions | detail) that keeps the whole hierarchy on screen. Tokens (--host-*) match
-   the other apps in the launchpad shell, tones follow the launchpad's closed palette. */
+/* Layout: a breadcrumb bar whose crumbs switch siblings, then either a page (home, tables) or a
+   three-pane explorer (subjects | sessions | detail) that keeps the whole hierarchy on screen.
+   Tokens (--host-*) match the other apps in the launchpad shell, tones follow the launchpad's
+   closed palette. */
 :root {
   --ground: #f8fafc;
   --bar: #ffffff;
@@ -59,11 +59,6 @@
   --slate-line: #e2e8f0;
   --slate-ink: #475569;
   --slate-text: #334155;
-  --leaf1: #f59e0b;
-  --leaf2: #10b981;
-  --leaf3: #4f46e5;
-  --logo-bg: #eef2ff;
-  --logo-ring: #c7d2fe;
   --font: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
   --c-mr: #7c3aed;
@@ -75,7 +70,7 @@
   --gut: 16px;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
+  :root {
     --ground: #0b1120;
     --bar: #0f172a;
     --ink: #e8edf5;
@@ -129,80 +124,11 @@
     --slate-line: #334155;
     --slate-ink: #cbd5e1;
     --slate-text: #e2e8f0;
-    --leaf1: #fbbf24;
-    --leaf2: #34d399;
-    --leaf3: #818cf8;
-    --logo-bg: #1a1b40;
-    --logo-ring: #2e2c6e;
     --c-mr: #8b5cf6;
     --c-one: #818cf8;
     --c-dim: #475569;
     color-scheme: dark;
   }
-}
-:root[data-theme='dark'] {
-  --ground: #0b1120;
-  --bar: #0f172a;
-  --ink: #e8edf5;
-  --ink-2: #c2cbd9;
-  --muted: #94a3b8;
-  --line: #24304a;
-  --line-soft: #1a2438;
-  --sep: #334155;
-  --hover: #1e293b;
-  --sel: #1e1b4b;
-  --accent: #a5b4fc;
-  --accent-soft: #1e1b4b;
-  --btn: #4f46e5;
-  --btn-hover: #6366f1;
-  --shadow: none;
-  --shadow-hover: 0 6px 16px rgba(0, 0, 0, 0.35);
-  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.5);
-  --scrim: rgba(2, 6, 23, 0.6);
-  --tray-bg: #1e293b;
-  --tray-ink: #f8fafc;
-  --tray-muted: #cbd5e1;
-  --indigo-bg: rgba(30, 27, 75, 0.55);
-  --indigo-line: rgba(49, 46, 129, 0.6);
-  --indigo-ink: #818cf8;
-  --indigo-text: #c7d2fe;
-  --emerald-bg: rgba(2, 44, 34, 0.55);
-  --emerald-line: rgba(6, 78, 59, 0.6);
-  --emerald-ink: #34d399;
-  --emerald-text: #a7f3d0;
-  --amber-bg: rgba(69, 26, 3, 0.55);
-  --amber-line: rgba(120, 53, 15, 0.6);
-  --amber-ink: #fbbf24;
-  --amber-text: #fde68a;
-  --violet-bg: rgba(46, 16, 101, 0.55);
-  --violet-line: rgba(76, 29, 149, 0.6);
-  --violet-ink: #a78bfa;
-  --violet-text: #ddd6fe;
-  --cyan-bg: rgba(8, 51, 68, 0.55);
-  --cyan-line: rgba(22, 78, 99, 0.6);
-  --cyan-ink: #22d3ee;
-  --cyan-text: #a5f3fc;
-  --rose-bg: rgba(76, 5, 25, 0.55);
-  --rose-line: rgba(136, 19, 55, 0.6);
-  --rose-ink: #fb7185;
-  --rose-text: #fecdd3;
-  --orange-bg: rgba(67, 20, 7, 0.55);
-  --orange-line: rgba(124, 45, 18, 0.6);
-  --orange-ink: #fb923c;
-  --orange-text: #fed7aa;
-  --slate-bg: #1e293b;
-  --slate-line: #334155;
-  --slate-ink: #cbd5e1;
-  --slate-text: #e2e8f0;
-  --leaf1: #fbbf24;
-  --leaf2: #34d399;
-  --leaf3: #818cf8;
-  --logo-bg: #1a1b40;
-  --logo-ring: #2e2c6e;
-  --c-mr: #8b5cf6;
-  --c-one: #818cf8;
-  --c-dim: #475569;
-  color-scheme: dark;
 }
 @media (min-width: 641px) {
   :root {
@@ -320,83 +246,6 @@ svg.i {
   display: flex;
   height: 100%;
 }
-.rail {
-  flex: none;
-  width: 72px;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 12px 0;
-  background: var(--bar);
-  border-right: 1px solid var(--line);
-  overflow-y: auto;
-}
-.rail-brand {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding-bottom: 8px;
-  border: 0;
-  background: none;
-  cursor: pointer;
-}
-.rail-brand span {
-  font-size: 10px;
-  color: var(--muted);
-}
-.rail-sep {
-  width: 40px;
-  height: 1px;
-  background: var(--line);
-  margin: 4px 0;
-  flex: none;
-}
-.rail-item {
-  width: 64px;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 4px;
-  border: 0;
-  border-radius: 12px;
-  background: transparent;
-  cursor: pointer;
-}
-.rail-item:hover,
-.rail-item.on {
-  background: var(--hover);
-}
-.rail-ico {
-  width: 36px;
-  height: 36px;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  font-size: 20px;
-  color: var(--t-ink, var(--muted));
-}
-.rail-item.on .rail-ico.toned {
-  background: var(--t-bg);
-  border-color: var(--t-line);
-}
-.rail-lbl {
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.15;
-  text-align: center;
-  color: var(--muted);
-}
-.rail-item.on .rail-lbl {
-  color: var(--ink);
-}
 .avatar {
   display: flex;
   align-items: center;
@@ -416,10 +265,9 @@ svg.i {
 }
 .menu {
   position: fixed;
-  left: 76px;
   z-index: 30;
   width: 320px;
-  max-width: calc(100vw - 92px);
+  max-width: calc(100vw - 16px);
   box-sizing: border-box;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -431,14 +279,6 @@ svg.i {
   padding: 6px 10px 8px;
   font-size: 12.5px;
   line-height: 1.45;
-  color: var(--muted);
-}
-.menu-h {
-  padding: 6px 10px 4px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
   color: var(--muted);
 }
 .menu-item {
@@ -459,12 +299,6 @@ svg.i {
 .menu-item:hover,
 .menu-item.on {
   background: var(--hover);
-}
-.menu-item .tile {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  font-size: 16px;
 }
 .menu-item small {
   display: block;
@@ -2525,24 +2359,27 @@ tr.sel td {
   font-size: 12px;
   color: var(--muted);
 }
-.tray {
+.tray,
+.toast {
   position: fixed;
-  z-index: 35;
   left: 50%;
-  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
-  transform: translateX(calc(-50% + 36px));
+  transform: translateX(-50%);
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  max-width: calc(100vw - 104px);
+  max-width: calc(100vw - 32px);
   box-sizing: border-box;
-  padding: 8px 8px 8px 16px;
-  border-radius: 14px;
   background: var(--tray-bg);
   color: var(--tray-ink);
   box-shadow: var(--shadow-lg);
   animation: rise 0.2s ease-out;
+}
+.tray {
+  z-index: 35;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 8px 8px 16px;
+  border-radius: 14px;
 }
 .tray .muted {
   color: var(--tray-muted);
@@ -2560,23 +2397,12 @@ tr.sel td {
   border-color: var(--btn);
 }
 .toast {
-  position: fixed;
   z-index: 60;
-  left: 50%;
   bottom: calc(84px + env(safe-area-inset-bottom, 0px));
-  transform: translateX(calc(-50% + 36px));
-  display: flex;
-  align-items: center;
   gap: 8px;
-  max-width: calc(100vw - 104px);
-  box-sizing: border-box;
   padding: 10px 16px;
   border-radius: 10px;
-  background: var(--tray-bg);
-  color: var(--tray-ink);
   font-size: 14px;
-  box-shadow: var(--shadow-lg);
-  animation: rise 0.2s ease-out;
 }
 .toast svg {
   color: #34d399;

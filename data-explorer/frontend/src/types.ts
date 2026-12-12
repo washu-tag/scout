@@ -13,7 +13,6 @@ export type ProjectRole = 'owner' | 'member' | 'collaborator' | 'viewer' | 'none
 export interface Me {
   username: string;
   name: string;
-  site?: string;
   xnatUrl: string;
   launchpadUrl: string;
   canLaunch: boolean;

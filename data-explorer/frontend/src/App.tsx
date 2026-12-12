@@ -15,7 +15,6 @@ import {
   Loading,
   Palette,
   Pill,
-  Rail,
   Switcher,
   Toast,
   projectTotal,
@@ -64,7 +63,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   const [palette, setPalette] = useState(false);
   const [download, setDownload] = useState<{ ids: string[]; scanType?: string } | null>(null);
   const [viewer, setViewer] = useState<{ session: Session; after?: () => void } | null>(null);
-  const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
   const [crumb, setCrumb] = useState<{ key: string; rect: DOMRect } | null>(null);
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const timer = useRef(0);
@@ -149,11 +147,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       }),
     [],
   );
-  const theme = () => {
-    const d = !dark;
-    setDark(d);
-    document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light');
-  };
 
   const ctx: Ctx = {
     api,
@@ -452,9 +445,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   const open = crumb && crumbs.find((x) => x.key === crumb.key);
   return (
     <div className="shell">
-      {!live && (
-        <Rail me={me} dark={dark} onTheme={theme} toast={showToast} goHome={() => nav({})} />
-      )}
       <div className="app">
         <div className="topbar">
           <nav className="crumbs" aria-label="Breadcrumb">

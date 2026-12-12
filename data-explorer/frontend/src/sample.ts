@@ -425,7 +425,6 @@ function buildSample(): SampleDb {
     me: {
       username: PEOPLE[0][0],
       name: PEOPLE[0][1],
-      site: 'demo',
       xnatUrl: 'https://xnat.example.org',
       launchpadUrl: '',
       canLaunch: true,

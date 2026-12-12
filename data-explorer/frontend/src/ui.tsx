@@ -1,10 +1,9 @@
-/* Shared pieces, drawn like the launchpad: tone tiles, pills, the rail, drawers and dialogs. */
+/* Shared pieces, drawn like the launchpad: tone tiles, pills, drawers and dialogs. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   DependencyList,
   KeyboardEvent as ReactKeyboardEvent,
-  MouseEvent as ReactMouseEvent,
   ReactNode,
   RefObject,
 } from 'react';
@@ -13,22 +12,14 @@ import { isInactive } from './inactive';
 import type { Go } from './route';
 import { isRoutine } from './scans';
 import { drawSlice } from './slices';
-import type { Api, Me, ModalityCounts, Project, ProjectRole, Scan, Session, Tone } from './types';
+import type { Api, ModalityCounts, Project, ProjectRole, Scan, Session, Tone } from './types';
 
 const P: Record<string, string> = {
-  chat: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
-  analytics: 'M3 3v18h18M8 16v-5M13 16V8M18 16v-8',
-  notebooks: 'M8 9l-4 3 4 3M16 9l4 3-4 3M14 5l-4 14',
-  apps: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
-  admin:
-    'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 12h2M18 12h2M12 4v2M12 18v2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M6.3 17.7l1.4-1.4M16.3 7.7l1.4-1.4',
   users:
     'M9 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-5-6.7',
-  xnat: 'M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0zM12 3v18M3 12h18',
   imaging:
     'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 8a4 6 0 0 0 8 0M7 13c1 4 9 4 10 0M12 7v10',
   orchestrator: 'M3 3h6v6H3zM15 15h6v6h-6zM6 9v3a3 3 0 0 0 3 3h6',
-  monitor: 'M3 12h4l3 8 4-16 3 8h4',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5',
   filter: 'M4 5h16l-6 7.5V19l-4-2v-4.5z',
   down: 'M6 9l6 6 6-6',
@@ -50,9 +41,6 @@ const P: Record<string, string> = {
   user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21a8 8 0 0 1 16 0',
   session: 'M4 4h16v16H4zM4 9h16M9 9v11',
   scan: 'M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M8 12a4 4 0 1 0 8 0 4 4 0 0 0-8 0z',
-  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
-  moon: 'M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z',
-  out: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11',
   alert: 'M12 3l10 18H2zM12 10v5M12 18v.5',
   plus: 'M12 5v14M5 12h14',
   grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
@@ -523,184 +511,6 @@ export function Palette({
         </div>
       </div>
     </div>
-  );
-}
-
-// The launchpad's rail, drawn only when this page is not already inside the launchpad.
-const RAIL_TOP: [string, string, Tone][] = [
-  ['Chat', 'chat', 'emerald'],
-  ['Analytics', 'analytics', 'amber'],
-  ['Notebooks', 'notebooks', 'indigo'],
-];
-const MENUS: Record<string, [string, string, string, Tone, boolean?][]> = {
-  Apps: [
-    ['Data Explorer', 'Find, review and work through imaging studies', 'imaging', 'cyan', true],
-    ['Legacy XNAT', 'Review imaging studies in XNAT', 'xnat', 'slate'],
-  ],
-  'Admin Tools': [
-    ['Users', 'Approve and manage Scout users', 'users', 'indigo'],
-    ['Orchestrator', 'Ingest workflows', 'orchestrator', 'cyan'],
-    ['Monitor', 'Dashboards and logs', 'monitor', 'orange'],
-  ],
-};
-export function Rail({
-  me,
-  onTheme,
-  dark,
-  toast,
-  goHome,
-}: {
-  me: Me;
-  onTheme: () => void;
-  dark: boolean;
-  toast: (text: string) => void;
-  goHome: () => void;
-}) {
-  const [menu, setMenu] = useState<string | null>(null);
-  const [top, setTop] = useState<number | null>(0);
-  useEffect(() => {
-    if (!menu) return;
-    const f = (ev: MouseEvent) => {
-      if (!(ev.target as Element).closest('.menu, .rail')) setMenu(null);
-    };
-    document.addEventListener('mousedown', f);
-    return () => document.removeEventListener('mousedown', f);
-  }, [menu]);
-  const open = (name: string) => (ev: ReactMouseEvent) => {
-    const r = ev.currentTarget.getBoundingClientRect();
-    setTop(name === 'account' ? null : Math.min(r.top, window.innerHeight - 280));
-    setMenu(menu === name ? null : name);
-  };
-  return (
-    <nav className="rail" aria-label="Scout">
-      <button className="rail-brand" onClick={goHome} aria-label="Scout home">
-        <svg width="36" height="36" viewBox="0 0 120 120" aria-hidden="true">
-          <rect
-            x="1.5"
-            y="1.5"
-            width="117"
-            height="117"
-            rx="25"
-            fill="var(--logo-bg)"
-            stroke="var(--logo-ring)"
-            strokeWidth="3"
-          />
-          <g transform="translate(14 12) scale(0.78)">
-            <path
-              fill="var(--leaf1)"
-              d="M10 106C19 104 24 95 24 82V73C24 64 32 58 45 57V89C45 101 35 106 10 106Z"
-            />
-            <path
-              fill="var(--leaf2)"
-              d="M35 106C45 104 50 93 50 77V55C50 44 59 37 74 35V85C74 99 62 106 35 106Z"
-            />
-            <path
-              fill="var(--leaf3)"
-              d="M62 106C73 104 78 91 78 71V35C78 22 88 13 105 11V80C105 97 92 106 62 106Z"
-            />
-          </g>
-        </svg>
-        <span>{(me && me.site) || 'scout'}</span>
-      </button>
-      <div className="rail-sep" />
-      {RAIL_TOP.map(([n, i, t]) => (
-        <button
-          key={n}
-          className="rail-item"
-          onClick={() => toast(`${n} opens here in the launchpad.`)}
-        >
-          <span className={`rail-ico toned t-${t}`}>
-            <Icon name={i} size={20} />
-          </span>
-          <span className="rail-lbl">{n}</span>
-        </button>
-      ))}
-      <div className="rail-sep" />
-      {Object.keys(MENUS).map((n) => (
-        <button
-          key={n}
-          className={`rail-item${n === 'Apps' || menu === n ? ' on' : ''}`}
-          aria-expanded={menu === n}
-          onClick={open(n)}
-        >
-          <span className="rail-ico">
-            <Icon name={n === 'Apps' ? 'apps' : 'admin'} size={20} />
-          </span>
-          <span className="rail-lbl">{n}</span>
-        </button>
-      ))}
-      <div style={{ flex: 1 }} />
-      <button
-        className={`rail-item${menu === 'account' ? ' on' : ''}`}
-        onClick={open('account')}
-        aria-label="Account"
-      >
-        <Avatar name={(me && me.name) || 'You'} />
-        <span className="rail-lbl">{((me && me.name) || 'You').split(' ')[0]}</span>
-      </button>
-      {menu && menu !== 'account' && (
-        <div className="menu" role="menu" style={{ top: top + 'px' }}>
-          <div className="menu-h">{menu}</div>
-          {MENUS[menu].map(([n, d, i, t, cur]) => (
-            <button
-              key={n}
-              role="menuitem"
-              className={`menu-item${cur ? ' on' : ''}`}
-              onClick={() => {
-                setMenu(null);
-                if (!cur) toast(`${n} opens here in the launchpad.`);
-              }}
-            >
-              <span className={`tile t-${t}`}>
-                <Icon name={i} />
-              </span>
-              <span className="row-main">
-                <span style={{ fontWeight: 500 }}>{n}</span>
-                <small>{d}</small>
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-      {menu === 'account' && (
-        <div className="menu" role="menu" style={{ bottom: '12px' }}>
-          <div
-            style={{
-              padding: '4px 10px 8px',
-              borderBottom: '1px solid var(--line)',
-              marginBottom: '4px',
-            }}
-          >
-            <div style={{ fontWeight: 600 }}>{me && me.name}</div>
-            <div className="muted" style={{ fontSize: '12px' }}>
-              {me && me.username}
-            </div>
-          </div>
-          <button
-            role="menuitem"
-            className="menu-item"
-            onClick={() => {
-              onTheme();
-              setMenu(null);
-            }}
-          >
-            <Icon name={dark ? 'sun' : 'moon'} />
-            {dark ? 'Light mode' : 'Dark mode'}
-          </button>
-          <button
-            role="menuitem"
-            className="menu-item"
-            onClick={() => {
-              setMenu(null);
-              toast('Sign out ends your Scout session.');
-            }}
-          >
-            <Icon name="out" />
-            Sign out
-          </button>
-        </div>
-      )}
-    </nav>
   );
 }
 
