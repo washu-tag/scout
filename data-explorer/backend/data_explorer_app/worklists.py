@@ -14,10 +14,10 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from . import xnat
+from .members import ROLES as PROJECT_ROLES
 
 KINDS = ("qc", "annotate", "process")
 ROLES = ("owner", "reader")
-PROJECT_ROLES = ("owner", "member", "collaborator")
 STATES = ("todo", "done", "skipped")
 QUALITY = ("usable", "questionable", "unusable")
 MAX_ITEMS = 1000

@@ -24,11 +24,10 @@ from . import (
     worklists,
     xnat,
 )
-from .auth import CurrentUser, TokenVerifier, session_cookie
+from .auth import CurrentUser, TokenVerifier, read_session, session_cookie
 from .oidc import (
     LOGIN_COOKIE,
     LOGIN_MAX_AGE,
-    SESSION_COOKIE,
     SIGN_IN_AGAIN,
     SIGN_IN_STATUS,
     Cookies,
@@ -60,7 +59,6 @@ SUBJECT = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 STATE = re.compile(r"^[A-Za-z0-9_\-]{43}$")
 # Sign-ins a browser may have under way at once, one per tab or frame.
 LOGIN_PENDING = 4
-QUALITIES = ("usable", "questionable", "unusable")
 SCAN_XSI = re.compile(r"^[a-z]+:[A-Za-z0-9]+ScanData$")
 STRICT_TRANSPORT_SECURITY = "max-age=31536000"
 # How long a user's project list and session types are reused before XNAT is asked again.
@@ -191,9 +189,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app_origin = app.state.settings.app_url.rstrip("/")
 
     def signed_in(request: Request) -> bool:
-        session = app.state.cookies.open(
-            request.cookies.get(SESSION_COOKIE), app.state.settings.session_max_age
-        )
+        session = read_session(request)
         return bool(session and session.get("rt"))
 
     @app.middleware("http")
@@ -335,12 +331,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/me")
     async def me(request: Request, user: CurrentUser):
-        session = (
-            app.state.cookies.open(
-                request.cookies.get(SESSION_COOKIE), app.state.settings.session_max_age
-            )
-            or {}
-        )
+        session = read_session(request) or {}
         settings = app.state.settings
         name = session.get("name") or user.username
         if app.state.lists:
@@ -480,7 +471,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session_id: str, scan_id: str, user: CurrentUser, body: dict = Body()
     ):
         quality = body.get("quality")
-        if quality not in QUALITIES:
+        if quality not in worklists.QUALITY:
             raise HTTPException(400, "Quality is usable, questionable or unusable.")
         await one_session(user, session_id)
         settings = app.state.settings
@@ -748,12 +739,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/sessions/{session_id}")
     async def get_session(session_id: str, user: CurrentUser):
-        if not xnat.XNAT_ID.fullmatch(session_id):
-            raise HTTPException(404, "This session is not in your XNAT projects.")
-        found = await search.lookup(await viewer(user), [session_id])
-        if not found:
-            raise HTTPException(404, "This session is not in your XNAT projects.")
-        return found[0]
+        return await one_session(user, session_id)
 
     @app.get(FIND_PATH + "/interpret")
     async def interpret(
@@ -917,8 +903,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.patch(LISTS_PATH + "/{wid}")
     async def update_worklist(wid: str, user: CurrentUser, body: dict = Body()):
-        if "launched" in body and not app.state.settings.allow_launch:
-            raise HTTPException(403, "Launching is off on this site.")
+        if "launched" in body:
+            process.require_launch(app.state.settings)
         await lists().update(user.username, wid, body)
         return {"ok": True}
 

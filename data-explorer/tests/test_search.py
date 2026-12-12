@@ -1015,6 +1015,7 @@ def test_the_endpoints_serve_each_view(fake, signed_in):
     assert [s["id"] for s in looked["sessions"]] == ["E01", "E90"]
     assert client.get("/api/sessions/E01").json()["label"] == "L01"
     assert client.get("/api/sessions/E99").status_code == 404
+    assert client.get("/api/sessions/E01'x").status_code == 404
     found = client.post("/api/find", json={"q": "L0", "size": 2}).json()
     assert found["total"] == 10
     again = client.get(f"/api/find/{found['token']}?page=2").json()

@@ -15,6 +15,13 @@ _SESSION = re.compile(rf"/experiments/({xnat.ID})")
 MAX_LAUNCH = 200
 
 
+def require_launch(settings: Settings) -> None:
+    if not settings.allow_launch:
+        raise HTTPException(
+            403, "Launching XNAT processing is turned off for Data Explorer here."
+        )
+
+
 def _check(value: str, pattern: re.Pattern, what: str) -> str:
     if not isinstance(value, str) or not pattern.match(value):
         raise HTTPException(400, f"That is not a valid {what}.")
@@ -94,10 +101,7 @@ async def launch(
 ) -> dict:
     """Launches one wrapper on each session, one bulk launch per project. Sessions are placed in
     projects from a lookup as the user, never from the request."""
-    if not settings.allow_launch:
-        raise HTTPException(
-            403, "Launching XNAT processing is turned off for Data Explorer here."
-        )
+    require_launch(settings)
     if not isinstance(wrapper_id, int) or wrapper_id <= 0:
         raise HTTPException(400, "That is not a valid command.")
     root = _check(root, xnat.XNAT_ID, "command input")

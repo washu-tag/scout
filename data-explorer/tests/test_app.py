@@ -147,7 +147,7 @@ def test_report_reads_only_the_text_and_its_sections(monkeypatch):
 
     queries = []
 
-    def run(settings, token, sql, params, many=False):
+    def run(settings, token, sql, params):
         queries.append(sql)
         return ("text", "findings", "impression")
 
