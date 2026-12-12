@@ -162,8 +162,7 @@ async def detail(settings: Settings, token: str, container_id) -> dict:
 async def kill(settings: Settings, token: str, project: str, container_id) -> None:
     """Stops a run. Container Service lets its launcher, the project's owners and site data
     admins do it, and answers anyone else 401."""
-    if not settings.allow_launch:
-        raise HTTPException(403, "Processing is turned off for Data Explorer here.")
+    require_launch(settings)
     path = (
         f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}"
         f"/containers/{_container(container_id)}/kill"
@@ -486,8 +485,7 @@ async def _as_owner(call):
 
 
 def _settings_path(settings: Settings, project: str, wrapper_id) -> str:
-    if not settings.allow_launch:
-        raise HTTPException(403, "Processing is turned off for Data Explorer here.")
+    require_launch(settings)
     project = _check(project, xnat.PROJECT_ID, "project")
     return f"/xapi/projects/{project}/wrappers/{_wrapper(wrapper_id)}"
 
