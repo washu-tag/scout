@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from data_explorer_app import xnat
 from data_explorer_app.app import create_app
@@ -530,8 +532,14 @@ def test_interpreted_filters_keep_only_known_values():
         "addedWithinDays": None,
         "accession": None,
         "scanTerms": ["chest"],
+        "scanAll": False,
         "unmapped": ["with contrast"],
     }
+    both = {"scan_terms": ["T1", "flair"], "scan_all": True}
+    assert llm.clean(both, vocab)["scanAll"] is True
+    assert llm.clean({**both, "scan_terms": ["t1", "x'"]}, vocab)["scanAll"] is False
+    assert llm.clean({**both, "scan_all": "yes"}, vocab)["scanAll"] is False
+    assert "scan_all" in llm.schema(vocab)["required"]
 
 
 def test_the_xnat_proxy_takes_no_scan_type_filter():
@@ -651,6 +659,20 @@ def test_runs_keep_only_the_session_and_status(monkeypatch):
             "at": 1700000000000,
         }
     ]
+
+
+def test_runs_are_the_ones_the_users_xnat_login_launched(monkeypatch, signed_in):
+    async def fake_fetch(settings, token, path, query, limit):
+        runs = [
+            {"id": n, "user-id": who, "status": "Complete", "inputs": [session]}
+            for n, who in ((1, "jane_wustl.edu"), (2, "jane@wustl.edu"), (3, "jo"))
+        ]
+        return json.dumps(runs).encode(), "application/json"
+
+    session = {"type": "wrapper-external", "value": "/archive/experiments/E1"}
+    monkeypatch.setattr(xnat, "fetch", fake_fetch)
+    response = signed_in("jane@wustl.edu").get("/api/process/runs?project=P1")
+    assert [r["id"] for r in response.json()["runs"]] == [1]
 
 
 def test_worklist_writes_need_same_origin(client, origin):

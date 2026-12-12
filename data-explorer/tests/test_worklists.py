@@ -31,7 +31,10 @@ PROJECT_ROLES = {
     "bob": {"P1": "member"},
     "carol": {"P1": "none"},
     "dave": {},
+    "jane@wustl.edu": {"P1": "none"},
 }
+# A Keycloak username the openid plugin turns into the XNAT login jane_wustl.edu.
+JANE = "jane@wustl.edu"
 
 
 @pytest.fixture
@@ -391,9 +394,12 @@ def test_people_directory(as_user):
     alice.get("/api/me")
     as_user("bob").get("/api/me")
     found = as_user("alice").get("/api/people?q=bo").json()["people"]
-    assert found == [{"username": "bob", "name": "bob", "xnat": False}]
+    assert found == [{"username": "bob", "login": "bob", "name": "bob", "xnat": False}]
     as_user("bob").get("/api/projects")
     assert alice.get("/api/people?q=bo").json()["people"][0]["xnat"] is True
+    as_user(JANE).get("/api/me")
+    [jane] = alice.get("/api/people?q=jane@").json()["people"]
+    assert (jane["username"], jane["login"]) == (JANE, "jane_wustl.edu")
 
 
 def test_owners_add_sessions_without_duplicates(as_user):
@@ -687,6 +693,57 @@ def test_a_change_of_access_drops_that_persons_cached_projects_and_searches(
         ("searches", "carol"),
     ]:
         assert dropped.count(key) == 2
+
+
+def test_an_email_username_is_added_approved_and_changed_as_its_xnat_login(
+    as_user, groups
+):
+    held, calls = groups
+    me = as_user(JANE).get("/api/me").json()
+    assert (me["username"], me["xnatLogin"]) == (JANE, "jane_wustl.edu")
+    as_user(JANE).get("/api/projects")
+    asked = as_user(JANE).post("/api/projects/P1/access", json={"role": "member"})
+    assert asked.status_code == 200, asked.text
+    alice = as_user("alice")
+    waiting = alice.get("/api/projects/P1/access").json()["requests"]
+    assert [r["username"] for r in waiting] == [JANE]
+    approved = alice.post(f"/api/projects/P1/access/{JANE}", json={"approve": True})
+    assert approved.status_code == 200, approved.text
+    assert held["jane_wustl.edu"] == {"member"} and JANE not in held
+    assert alice.get("/api/projects/P1/access").json()["requests"] == []
+
+    again = alice.put(f"/api/projects/P1/members/{JANE}", json={"role": "owner"})
+    assert again.status_code == 200, again.text
+    listed = alice.put(
+        "/api/projects/P1/members/jane_wustl.edu", json={"role": "collaborator"}
+    )
+    assert listed.status_code == 200, listed.text
+    assert held["jane_wustl.edu"] == {"collaborator"}
+    assert alice.delete("/api/projects/P1/members/jane_wustl.edu").status_code == 200
+    assert "jane_wustl.edu" not in held
+
+    calls.clear()
+    added = as_user("alice").put(
+        f"/api/projects/P1/members/{JANE}", json={"role": "member"}
+    )
+    assert added.status_code == 200, added.text
+    assert calls == [("PUT", "P1_member", "jane_wustl.edu")]
+
+
+def test_a_change_to_an_xnat_login_drops_the_scout_users_caches(as_user, groups):
+    held, _ = groups
+    held["jane_wustl.edu"] = {"member"}
+    as_user(JANE).get("/api/projects")
+    state = as_user("alice").app.state
+    dropped = []
+    state.types.drop = lambda key: dropped.append(("types", key))
+    state.searches.drop_user = lambda key: dropped.append(("searches", key))
+    changed = as_user("alice").put(
+        "/api/projects/P1/members/jane_wustl.edu", json={"role": "collaborator"}
+    )
+    assert changed.status_code == 200, changed.text
+    assert ("types", JANE) in dropped and ("searches", JANE) in dropped
+    assert JANE not in state.projects.keys()
 
 
 def test_a_split_hands_out_only_sessions_the_owner_can_see(as_user):
