@@ -3,7 +3,8 @@
  own, everyone's. */
 import { useEffect, useMemo, useState } from 'react';
 import type { Ctx } from './ctx';
-import { fmt } from './format';
+import { ROLE_ORDER, fmt } from './format';
+import { errorText } from './http';
 import { INACTIVE, projectRoles, xnatProject } from './inactive';
 import {
   COMPLETE_AGAIN,
@@ -22,7 +23,6 @@ import {
 import type { InputValues, Launched, Run, Session, Tone, WorklistCommand } from './types';
 import { Failed, Icon, Loading, Modal, Pill, useLoad, useSessions } from './ui';
 
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export const ms = (at: number | string | null | undefined) =>
   at == null ? 0 : Date.parse(when(at));
 /** When a run was launched, or its last change where XNAT gave no history. */
@@ -285,7 +285,6 @@ export const RUNS_PROJECTS = 25;
 const LAUNCH_GAP_MS = 3 * 60 * 1000;
 // How far a launch's runs may seem to precede it, for the clocks of this browser and XNAT.
 const SKEW_MS = 2 * 60 * 1000;
-const ORDER = ['owner', 'member', 'collaborator', 'viewer'];
 type Placed = Run & { project: string };
 interface Launch {
   key: string;
@@ -340,7 +339,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const roles = projectRoles(ctx.projects);
   const all = [...roles]
     .filter(([id, role]) => id !== INACTIVE && role !== 'none')
-    .sort((a, b) => ORDER.indexOf(a[1]) - ORDER.indexOf(b[1]))
+    .sort((a, b) => ROLE_ORDER.indexOf(a[1]) - ROLE_ORDER.indexOf(b[1]))
     .map(([id]) => id);
   const projects = all.slice(0, RUNS_PROJECTS);
   const [tick, setTick] = useState(0);

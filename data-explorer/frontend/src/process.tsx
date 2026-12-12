@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import type { Ctx } from './ctx';
 import { OutLink, xnatHref } from './explorer';
 import { fmt } from './format';
+import { errorText } from './http';
 import { projectRoles, xnatProject } from './inactive';
 import type {
   Api,
@@ -49,7 +50,6 @@ export const when = (at: number | string | null | undefined) =>
   at == null
     ? ''
     : new Date(typeof at === 'number' ? at : String(at).replace(' ', 'T')).toISOString();
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** A session's runs, newest first, as the latest on each thing they ran on: the session itself,
  or each scan. */
