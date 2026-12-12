@@ -23,21 +23,12 @@ def _check(value: str, pattern: re.Pattern, what: str) -> str:
     return value
 
 
-async def _json(settings: Settings, token: str, path: str, query: dict[str, str]):
-    body, content_type = await xnat.fetch(
-        settings, token, path, query, settings.max_json_bytes
-    )
-    if content_type != "application/json":
-        raise HTTPException(502, "XNAT did not return JSON.")
-    return json.loads(body)
-
-
 async def commands(
     settings: Settings, token: str, project: str, xsi_type: str
 ) -> list[dict]:
     project = _check(project, _ID, "project")
     xsi_type = _check(xsi_type, _XSI, "session type")
-    found = await _json(
+    found = await xnat.json_get(
         settings,
         token,
         f"/xapi/projects/{project}/commands/available",
@@ -65,7 +56,9 @@ async def runs(
 ) -> list[dict]:
     """The project's containers that this user launched."""
     project = _check(project, _ID, "project")
-    found = await _json(settings, token, f"/xapi/projects/{project}/containers", {})
+    found = await xnat.json_get(
+        settings, token, f"/xapi/projects/{project}/containers", {}
+    )
     out = []
     for c in found if isinstance(found, list) else []:
         if not isinstance(c, dict) or c.get("user-id") != username:

@@ -246,10 +246,7 @@ async def _listing(viewer: Viewer, path: str, params: dict[str, str]) -> list[di
             if again.status_code != 404:
                 raise
             found = {}
-    result = (
-        found.get("ResultSet", {}).get("Result", []) if isinstance(found, dict) else []
-    )
-    return [r for r in result if isinstance(r, dict)]
+    return xnat.result_rows(found)
 
 
 async def _experiments(viewer: Viewer, path: str, params: dict[str, str]) -> list[dict]:

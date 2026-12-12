@@ -64,11 +64,7 @@ async def prepare(
     )
     if not isinstance(found, dict) or not CATALOG.match(str(found.get("id") or "")):
         raise HTTPException(502, "XNAT did not prepare the download.")
-    try:
-        size = int(found.get("size") or 0)
-    except ValueError:
-        size = 0
-    return {"id": found["id"], "size": size}
+    return {"id": found["id"], "size": xnat.count(found.get("size"))}
 
 
 async def archive(settings: Settings, token: str, catalog_id: str, name: str):

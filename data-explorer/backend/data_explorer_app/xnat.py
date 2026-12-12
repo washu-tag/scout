@@ -64,6 +64,7 @@ SEARCH_COLUMN = re.compile(r"^[a-z0-9_]{1,200}$")
 NO_ACCOUNT = "no xnat account is mapped"
 UNREACHABLE = "XNAT is not reachable right now."
 CONFLICT = "XNAT would not do this as the session is. Its log says why."
+NOT_JSON = "XNAT did not return JSON."
 
 
 def _client(
@@ -202,8 +203,43 @@ async def json_get(
         settings, token, path, query, settings.max_json_bytes
     )
     if content_type != "application/json":
-        raise HTTPException(502, "XNAT did not return JSON.")
-    return json.loads(body)
+        raise HTTPException(502, NOT_JSON)
+    return _loads(body)
+
+
+def _loads(body: bytes):
+    try:
+        return json.loads(body)
+    except ValueError:
+        raise HTTPException(502, NOT_JSON) from None
+
+
+def result_rows(data) -> list[dict]:
+    """The rows of a REST listing: its ResultSet's results."""
+    found = data.get("ResultSet") if isinstance(data, dict) else None
+    return results(found) if isinstance(found, dict) else []
+
+
+def results(found: dict) -> list[dict]:
+    """A ResultSet's rows."""
+    return [r for r in found.get("Result") or [] if isinstance(r, dict)]
+
+
+def columns(found: dict) -> dict[str, str]:
+    """The key of each column of a search's ResultSet, by the header the search gave it."""
+    return {
+        str(c["header"]): str(c["key"])
+        for c in found.get("Columns") or []
+        if isinstance(c, dict) and c.get("header") and c.get("key")
+    }
+
+
+def count(value) -> int:
+    """A count or size from XNAT, which may come as text; 0 when it isn't one."""
+    try:
+        return max(0, int(str(value or "0").strip() or 0))
+    except ValueError:
+        return 0
 
 
 def _result_set(body: bytes) -> dict:
@@ -261,11 +297,7 @@ async def saved_search(
 
 async def post_json(settings: Settings, token: str, path: str, body: dict):
     """POSTs JSON as the user and returns XNAT's JSON answer."""
-    answer = await _write(settings, token, "POST", path, json=body)
-    try:
-        return json.loads(answer)
-    except ValueError:
-        raise HTTPException(502, "XNAT did not return JSON.") from None
+    return _loads(await _write(settings, token, "POST", path, json=body))
 
 
 async def put_fields(
@@ -359,10 +391,7 @@ async def prepare_viewer(
     )
     if status != 200:
         raise _refused(status, described)
-    try:
-        body = json.loads(described) if described else {}
-    except ValueError:
-        raise HTTPException(502, "XNAT did not return JSON.") from None
+    body = _loads(described) if described else {}
     if not isinstance(body, dict):
         raise HTTPException(502, "XNAT did not describe the session.")
     if body.get("isDicomWeb"):
@@ -391,7 +420,7 @@ async def get(
             raise HTTPException(502, "XNAT did not return an image.")
         return Response(body, media_type=content_type)
     if content_type != "application/json":
-        raise HTTPException(502, "XNAT did not return JSON.")
+        raise HTTPException(502, NOT_JSON)
     return Response(body, media_type="application/json")
 
 
@@ -399,16 +428,8 @@ async def rows(
     settings: Settings, token: str, path: str, params: dict[str, str]
 ) -> list[dict]:
     """The ResultSet rows of an XNAT listing."""
-    body, content_type = await fetch(
-        settings, token, path, check_request(path, params), settings.max_json_bytes
-    )
-    if content_type != "application/json":
-        raise HTTPException(502, "XNAT did not return JSON.")
-    data = json.loads(body)
-    result = (
-        data.get("ResultSet", {}).get("Result", []) if isinstance(data, dict) else []
-    )
-    return [r for r in result if isinstance(r, dict)]
+    data = await json_get(settings, token, path, check_request(path, params))
+    return result_rows(data)
 
 
 def _file_segments(path: str) -> list[str]:
