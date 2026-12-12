@@ -3,15 +3,10 @@ import json
 
 import httpx
 import pytest
-from data_explorer_app import process, projects, search, xnat
-from data_explorer_app.app import create_app
-from data_explorer_app.auth import User, get_user
-from data_explorer_app.oidc import SESSION_COOKIE
+from data_explorer_app import process, xnat
 from data_explorer_app.settings import Settings
+from fakexnat import mock_xnat
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
-
-ORIGIN = {"origin": "https://data-explorer.localtest.me:9443"}
 
 # What Container Service's bulk launcher answers for dev05's debug-session wrapper.
 LAUNCH_UI = {
@@ -198,29 +193,21 @@ def test_a_launch_refuses_inputs_xnat_would_refuse_or_that_change_the_target(
     assert exc.value.status_code == 400
 
 
-def as_jsmith(monkeypatch, placed=None):
-    async def lookup(viewer, ids):
-        return {i: {"project": p} for i, p in (placed or {}).items() if i in ids}
+@pytest.fixture
+def as_jsmith(signed_in, readable):
+    """Signed in as jsmith where launching is on, reading the sessions in `placed`,
+    {session: project}."""
 
-    async def listed(settings, token):
-        return [{"id": p, "name": p, "role": "owner"} for p in (placed or {}).values()]
+    def client(placed=None):
+        readable({"jsmith": placed or {}})
+        return signed_in(allow_launch=True)
 
-    async def types(settings, token):
-        return ["xnat:mrSessionData"]
-
-    monkeypatch.setattr(search, "placed", lookup)
-    monkeypatch.setattr(projects, "projects", listed)
-    monkeypatch.setattr(search, "session_types", types)
-    app = create_app(Settings(session_secret="x" * 32, allow_launch=True))
-    app.dependency_overrides[get_user] = lambda: User(username="jsmith", token="t")
-    client = TestClient(app, headers=ORIGIN)
-    client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
     return client
 
 
-def test_the_page_reads_inputs_and_launches_with_them(monkeypatch):
+def test_the_page_reads_inputs_and_launches_with_them(monkeypatch, as_jsmith):
     asked = fake_get(monkeypatch, LAUNCH_UI)
-    client = as_jsmith(monkeypatch, {"E1": "P1"})
+    client = as_jsmith({"E1": "P1"})
     query = "project=P1&wrapperId=4&root=session&session=E1"
     found = client.get(f"/api/process/inputs?{query}").json()["inputs"]
     assert [i["name"] for i in found] == ["command", "output-file", "token"]
@@ -319,8 +306,8 @@ def test_runs_name_the_scan_a_scan_command_ran_on(monkeypatch):
     ]
 
 
-def test_the_page_launches_on_scans_it_can_read(monkeypatch):
-    client = as_jsmith(monkeypatch, {"E1": "P1"})
+def test_the_page_launches_on_scans_it_can_read(monkeypatch, as_jsmith):
+    client = as_jsmith({"E1": "P1"})
     sent = []
 
     async def fake_post(settings, token, path, body):
@@ -434,27 +421,21 @@ def test_a_refused_cancel_says_who_may(monkeypatch):
             401, text="User cannot terminate this container or service"
         )
 
-    monkeypatch.setattr(
-        xnat,
-        "_client",
-        lambda settings, token, timeout: httpx.AsyncClient(
-            base_url="https://xnat.test", transport=httpx.MockTransport(respond)
-        ),
-    )
+    mock_xnat(monkeypatch, respond)
     with pytest.raises(HTTPException) as exc:
         asyncio.run(process.kill(Settings(allow_launch=True), "t", "P1", 12))
     assert exc.value.status_code == 403
     assert "launched it" in exc.value.detail
 
 
-def test_a_cancel_needs_a_same_origin_json_post(monkeypatch):
+def test_a_cancel_needs_a_same_origin_json_post(monkeypatch, as_jsmith):
     posted = []
 
     async def fake_post(settings, token, path):
         posted.append(path)
 
     monkeypatch.setattr(xnat, "post", fake_post)
-    client = as_jsmith(monkeypatch)
+    client = as_jsmith()
     url = "/api/process/runs/12/kill"
     assert client.post(url, json={"project": "P1"}).json() == {"ok": True}
     assert (
@@ -664,14 +645,14 @@ def test_project_defaults_change_only_the_inputs_named(monkeypatch):
     assert len(posted) == 1
 
 
-def test_settings_need_a_same_origin_json_put(monkeypatch):
+def test_settings_need_a_same_origin_json_put(monkeypatch, as_jsmith):
     put = []
 
     async def fake_put(settings, token, path, fields):
         put.append(path)
 
     monkeypatch.setattr(xnat, "put_fields", fake_put)
-    client = as_jsmith(monkeypatch)
+    client = as_jsmith()
     url = "/api/process/settings/P1/4/enabled"
     assert client.put(url, json={"enabled": False}).json() == {"ok": True}
     assert (
