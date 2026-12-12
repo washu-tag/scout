@@ -102,13 +102,19 @@ def _expired(settings: Settings) -> HTTPException:
     )
 
 
+def read_session(request: Request) -> dict | None:
+    """The request's session, from its encrypted session cookie, unless missing or expired."""
+    state = request.app.state
+    return state.cookies.open(
+        request.cookies.get(SESSION_COOKIE), state.settings.session_max_age
+    )
+
+
 async def get_user(request: Request, response: Response) -> User:
     """The signed-in user, with a current access token minted from the session's refresh token.
     Only the encrypted session cookie identifies a user; headers never do."""
     state = request.app.state
-    session = state.cookies.open(
-        request.cookies.get(SESSION_COOKIE), state.settings.session_max_age
-    )
+    session = read_session(request)
     refresh_token = session.get("rt") if session else None
     if not isinstance(refresh_token, str) or not refresh_token:
         raise HTTPException(SIGN_IN_STATUS, SIGN_IN_AGAIN)

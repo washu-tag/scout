@@ -49,7 +49,6 @@ spec:
             - {name: DATA_EXPLORER_FRAME_ANCESTORS, value: {{ printf "https://%s" .Values.domain | quote }}}
             - {name: DATA_EXPLORER_LAUNCHPAD_URL, value: {{ printf "https://%s" .Values.domain | quote }}}
             {{- end }}
-            - {name: DATA_EXPLORER_SITE_NAME, value: {{ .Values.settings.siteName | quote }}}
             {{- if .Values.trino.enabled }}
             - {name: DATA_EXPLORER_TRINO_HOST, value: {{ .Values.trino.host | quote }}}
             - {name: DATA_EXPLORER_TRINO_PORT, value: {{ .Values.trino.port | quote }}}

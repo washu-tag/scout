@@ -6,7 +6,8 @@ import type { Scan } from './types';
 type Features = ReturnType<typeof features>;
 type Seq = Record<string, number>;
 
-function mulberry(a: number) {
+/** A seeded random number generator, so sample data is the same every time. */
+export function mulberry(a: number) {
   return function () {
     a |= 0;
     a = (a + 0x6d2b79f5) | 0;

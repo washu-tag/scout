@@ -11,7 +11,6 @@ from . import search, xnat
 from .search import (
     INACTIVE_ID,
     SUBJECT,
-    XNAT_ID,
     Filters,
     Searches,
     Viewer,
@@ -246,10 +245,7 @@ async def _listing(viewer: Viewer, path: str, params: dict[str, str]) -> list[di
             if again.status_code != 404:
                 raise
             found = {}
-    result = (
-        found.get("ResultSet", {}).get("Result", []) if isinstance(found, dict) else []
-    )
-    return [r for r in result if isinstance(r, dict)]
+    return xnat.result_rows(found)
 
 
 async def _experiments(viewer: Viewer, path: str, params: dict[str, str]) -> list[dict]:
@@ -270,7 +266,7 @@ async def subject_sessions(viewer: Viewer, project: str, subject: str) -> dict:
     scope = viewer.project_scope(project)
     if project == INACTIVE_ID:
         return {"rows": await _inactive_subject_sessions(viewer, scope, subject)}
-    if not XNAT_ID.fullmatch(subject):
+    if not xnat.XNAT_ID.fullmatch(subject):
         raise HTTPException(404, "Not found in XNAT.")
     path = f"/data/projects/{project}/subjects/{subject}/experiments"
     sessions, labelled = await asyncio.gather(
@@ -293,7 +289,7 @@ async def _inactive_subject_sessions(
     """A subject in Inactive projects: an XNAT subject ID, or when the site merges subjects by
     label, `label:` and the label, for that subject in every inactive project."""
     label = subject.removeprefix("label:") if subject.startswith("label:") else None
-    if not XNAT_ID.fullmatch(label if label is not None else subject):
+    if not xnat.XNAT_ID.fullmatch(label if label is not None else subject):
         raise HTTPException(404, "Not found in XNAT.")
 
     async def one(xsi: str) -> list[dict]:
