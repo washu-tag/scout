@@ -7,6 +7,7 @@ import type { Ref } from 'react';
 import type { Ctx, Worklists } from './ctx';
 import { Gone, OutLink, ScanView, SessionDetail, xnatHref } from './explorer';
 import { EMPTY_FILTER } from './filters';
+import { errorText } from './http';
 import { describeFilter } from './find';
 import { fmt, iso } from './format';
 import { isNonImage } from './scans';
@@ -119,7 +120,6 @@ const nameOf = (w: { members: Member[] } | null, username: string | null | undef
 };
 const youOr = (ctx: Ctx, w: { members: Member[] }, username: string | null | undefined) =>
   username === ctx.me.username ? 'you' : nameOf(w, username);
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** The full filter a saved worklist was made from: older ones may have kept only some fields. */
 const fullFilter = (f: Partial<Filter> | null | undefined): Filter => ({ ...EMPTY_FILTER, ...f });
 

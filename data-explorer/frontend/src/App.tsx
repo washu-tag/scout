@@ -6,6 +6,7 @@ import { ProjectPage, ViewerModal } from './explorer';
 import { EMPTY_FILTER } from './filters';
 import { Find } from './find';
 import { fmt } from './format';
+import { errorText } from './http';
 import { INACTIVE } from './inactive';
 import { fromPath, normalize, toPath, type Go, type Route } from './route';
 import type { Api, Me, Project, Session } from './types';
@@ -179,7 +180,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
             else next[key] = before;
             return next;
           });
-          showToast(`Not saved: ${e instanceof Error ? e.message : 'XNAT refused the change.'}`);
+          showToast(`Not saved: ${errorText(e)}`);
         },
       );
     },

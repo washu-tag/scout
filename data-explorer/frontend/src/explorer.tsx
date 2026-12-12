@@ -12,6 +12,7 @@ import type {
 import { Meters, Timeline, Years, modColor } from './charts';
 import type { Ctx } from './ctx';
 import { fmt, parseDate, reflow, sortedBy, stripLabel } from './format';
+import { errorText } from './http';
 import { isInactive, projectRoles, shownProject, xnatProject, xnatSubject } from './inactive';
 import { remember } from './lists';
 import type { Go, ProjectTab } from './route';
@@ -765,7 +766,7 @@ function NoAccess({ ctx, project }: { ctx: Ctx; project: Project }) {
       setSent(true);
       ctx.toast('Access requested.');
     } catch (e) {
-      ctx.toast((e as Error).message);
+      ctx.toast(errorText(e));
     }
     setBusy(false);
   };

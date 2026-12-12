@@ -7,6 +7,7 @@ import { TypeBar, TypeLegend, modColor, splitCounts } from './charts';
 import { ZIP_LIMIT, canPickFolder, isLive, useDownloadFeed } from './downloads';
 import { OutLink, xnatHref } from './explorer';
 import { ROLE, fmt, sortedBy } from './format';
+import { errorText } from './http';
 import { isInactive, projectRoles } from './inactive';
 import { isMr, isRoutine } from './scans';
 import type {
@@ -477,7 +478,7 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
           : `Selected all ${fmt.plural(want, 'session')}.`,
       );
     } catch (e) {
-      ctx.toast((e as Error).message);
+      ctx.toast(errorText(e));
     }
     setBusy(false);
   };
@@ -704,7 +705,7 @@ export function People({ ctx, project }: { ctx: Ctx; project: Project }) {
     try {
       await work;
     } catch (e) {
-      ctx.toast((e as Error).message);
+      ctx.toast(errorText(e));
       return false;
     }
     ctx.toast(msg);
@@ -1227,7 +1228,7 @@ function IncomingDrawer({
       await work();
       onDone(msg, row);
     } catch (e) {
-      ctx.toast((e as Error).message);
+      ctx.toast(errorText(e));
     }
     setBusy(false);
   };
@@ -1612,7 +1613,6 @@ export function DownloadModal({
   // Opens the download tab within the click, at its final address: inside the launchpad the
   // browser gives no handle to a new window, so it can't be pointed somewhere later. The plan is
   // saved meanwhile, and the tab waits for it.
-  const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const openTab = (mode: 'folder' | 'parts') => {
     const id = ctx.api.downloadId();
     const saving = ctx.api.createDownload({ ...plan(), mode, id });
@@ -1626,14 +1626,14 @@ export function DownloadModal({
           );
           ctx.nav({ view: 'download', download: id });
         },
-        (e) => setPhase({ step: 'error', message: why(e) }),
+        (e) => setPhase({ step: 'error', message: errorText(e) }),
       );
       return;
     }
     const url = `/downloads/${encodeURIComponent(id)}`;
     window.open(url, '_blank', 'noopener');
     setPhase({ step: 'tab', url, id });
-    saving.catch((e) => setPhase({ step: 'error', message: why(e) }));
+    saving.catch((e) => setPhase({ step: 'error', message: errorText(e) }));
   };
   const start = async () => {
     setPhase({ step: 'preparing' });
@@ -1652,7 +1652,7 @@ export function DownloadModal({
       }
       setPhase({ step: 'started', size: r.size || estimate, sample: !href });
     } catch (e) {
-      setPhase({ step: 'error', message: why(e) });
+      setPhase({ step: 'error', message: errorText(e) });
     }
   };
   const title =

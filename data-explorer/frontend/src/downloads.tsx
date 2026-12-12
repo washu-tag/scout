@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { Ctx } from './ctx';
 import { fmt } from './format';
-import { endedSession } from './http';
+import { endedSession, errorText } from './http';
 import { xnatProject } from './inactive';
 import type {
   DownloadMode,
@@ -64,8 +64,6 @@ const WORKERS = 6;
 const RETRIES = [1000, 3000, 8000];
 export const canPickFolder = () => typeof directoryPicker() === 'function';
 export const ZIP_LIMIT = PART_BYTES;
-
-const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const safe = (s: string | null | undefined) => {
   const v = String(s || '')
@@ -586,7 +584,7 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
     try {
       await into(await directoryPicker()!({ id: 'data-explorer-downloads', mode: 'readwrite' }));
     } catch (e) {
-      if (!(e instanceof Error && e.name === 'AbortError')) ctx.toast(why(e));
+      if (!(e instanceof Error && e.name === 'AbortError')) ctx.toast(errorText(e));
     }
   };
   // Writing to the saved folder again needs the user's click when the browser asks.
@@ -595,7 +593,7 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
       if (!saved || (await saved.requestPermission!({ mode: 'readwrite' })) !== 'granted') return;
       run(undefined, (await into(saved)).root);
     } catch (e) {
-      ctx.toast(why(e));
+      ctx.toast(errorText(e));
     }
   };
   type Dirs = Map<string, Promise<FileSystemDirectoryHandle>>;
@@ -683,7 +681,7 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
         } catch (err) {
           if (abort.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
           if (s.auth || attempt >= RETRIES.length) {
-            s.failed.set(k, why(err));
+            s.failed.set(k, errorText(err));
             if (s.auth) abort.abort();
             return;
           }
@@ -789,7 +787,7 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
       await folder!.dir.removeEntry(name, { recursive: true });
       setRemoved(true);
     } catch (e) {
-      ctx.toast(`The folder could not be deleted: ${why(e)}`);
+      ctx.toast(`The folder could not be deleted: ${errorText(e)}`);
     }
   };
   if (state === 'done' && !failed.length)
@@ -1017,7 +1015,7 @@ function PartsRun({ ctx, job, sessions, plan, name, report }: RunProps) {
       setStatus((x) => ({ ...x, [i]: 'started' }));
     } catch (e) {
       setStatus((x) => ({ ...x, [i]: 'failed' }));
-      ctx.toast(why(e));
+      ctx.toast(errorText(e));
     }
   };
   const next = parts.findIndex((_, i) => !status[i]);
@@ -1112,7 +1110,7 @@ function Finished({ ctx, job, name }: { ctx: Ctx; job: DownloadRecord; name: str
       else location.assign(`/downloads/${encodeURIComponent(id)}`);
     } catch (e) {
       setStarting(false);
-      ctx.toast(why(e));
+      ctx.toast(errorText(e));
     }
   };
   const files = job.filesTotal ?? job.filesDone ?? 0;
@@ -1412,7 +1410,7 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
       ctx.toast(href ? 'The zip is downloading.' : 'Sample data has no files.');
       setRev((n) => n + 1);
     } catch (e) {
-      ctx.toast(why(e));
+      ctx.toast(errorText(e));
     }
   };
   const rows = (list.data || []).map((d) => withFeed(d, feed));

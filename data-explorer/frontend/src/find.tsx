@@ -4,7 +4,7 @@ import { Meters, Years, modColor } from './charts';
 import type { Ctx } from './ctx';
 import { EMPTY_FILTER, findRequest, hasCriteria } from './filters';
 import { ROLE, fmt, iso } from './format';
-import { ApiError } from './http';
+import { ApiError, errorText } from './http';
 import { shownProject } from './inactive';
 import type {
   Api,
@@ -463,7 +463,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
     try {
       return await found.ids();
     } catch (e) {
-      ctx.toast((e as Error).message);
+      ctx.toast(errorText(e));
       return null;
     } finally {
       setBusy(false);
