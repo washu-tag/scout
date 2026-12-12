@@ -947,6 +947,18 @@ export function WorklistsButton({ ctx }: { ctx: Ctx }) {
   );
 }
 
+const Experimental = () => (
+  <div className="note t-amber">
+    <Icon name="alert" />
+    <div>
+      <b>Experimental feature</b>
+      <div>
+        Worklists may be removed completely or fundamentally changed in a subsequent version.
+      </div>
+    </div>
+  </div>
+);
+
 export function WorklistCards({ ctx }: { ctx: Ctx }) {
   const lists = ctx.worklists.all;
   const move = <MoveLocal ctx={ctx} />;
@@ -959,6 +971,7 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
             <span className="sub">None yet</span>
           </div>
         </div>
+        <Experimental />
         {move}
         <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
           {WORKLIST_HOW}
@@ -981,6 +994,7 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
           </span>
         </div>
       </div>
+      <Experimental />
       {move}
       <div className="grid3">
         {shown.map((w) => {
@@ -1417,6 +1431,7 @@ function Overview({
 
   return (
     <div className="wrap" style={{ gap: '24px' }}>
+      <Experimental />
       <header className="head-row">
         <div style={{ minWidth: 0 }}>
           <div className="chips" style={{ marginBottom: '8px' }}>

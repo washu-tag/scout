@@ -257,6 +257,23 @@ describe('the sample site', () => {
     expect(within(open).queryByText('Complete')).not.toBeInTheDocument();
   });
 
+  it('marks worklists as experimental on the home page and on each worklist', async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    const sessions = await someSessions(api);
+    await api.createList({ kind: 'qc', name: 'Solo QC', items: [{ session: sessions[0].id }] });
+    render(<App api={api} me={me} />);
+    const notice = (await screen.findByText('Experimental feature', {}, { timeout: 3000 })).closest(
+      '.note',
+    );
+    expect(notice).toHaveTextContent(
+      'Worklists may be removed completely or fundamentally changed in a subsequent version.',
+    );
+    await act(async () => fireEvent.click(await screen.findByText('Solo QC')));
+    await screen.findByRole('heading', { name: 'Solo QC' });
+    expect(screen.getByText('Experimental feature')).toBeVisible();
+  });
+
   it.each([
     ['from Find', { ask: 'CT exams', filter: { modalities: ['CT'] } }, true],
     ['from a selection', {}, false],
