@@ -1,6 +1,5 @@
 /* Worklists: sessions to work through one at a time, alone or shared. Each has a kind that decides
- the task on every session: a plain review, scan QC, annotation in the viewer, or an XNAT
- container run. Owners share a worklist, assign its sessions and change the task; readers take
+ the task on every session: scan QC, annotation in the viewer, or an XNAT container run. Owners share a worklist, assign its sessions and change the task; readers take
  the next session and work it. A worklist holds session references only: everyone sees just the
  sessions their own XNAT access shows. Annotations and runs live in XNAT and are read back. */
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
@@ -89,12 +88,6 @@ interface PanelHandle {
 
 const MAX_ITEMS = 1000;
 const KINDS: Record<WorklistKind, KindInfo> = {
-  review: {
-    label: 'Review',
-    icon: 'eye',
-    tone: 'indigo',
-    about: 'Open each session and mark it done.',
-  },
   qc: {
     label: 'Scan QC',
     icon: 'check',
@@ -180,7 +173,7 @@ const Bar = ({ pct, label }: { pct: number; label: string }) => (
   </span>
 );
 const KindPill = ({ kind }: { kind: WorklistKind }) => {
-  const k = KINDS[kind] || KINDS.review;
+  const k = KINDS[kind];
   return (
     <Pill tone={k.tone}>
       <Icon name={k.icon} size={13} />
@@ -266,19 +259,24 @@ function TaskPicker({
       <div>
         <span className="label">Task for each session</span>
         <div className="kinds" role="radiogroup" aria-label="Task for each session">
-          {KIND_LIST.filter(
-            ([k]) => k !== 'review' && (k !== 'process' || ctx.me.canLaunch || kind === 'process'),
-          ).map(([k, v]) => (
-            <label key={k} className={`radio-card${kind === k ? ' on' : ''}`}>
-              <input type="radio" name="wl-kind" checked={kind === k} onChange={() => setKind(k)} />
-              <span>
-                <b>
-                  <Icon name={v.icon} size={14} /> {v.label}
-                </b>
-                <span>{v.about}</span>
-              </span>
-            </label>
-          ))}
+          {KIND_LIST.filter(([k]) => k !== 'process' || ctx.me.canLaunch || kind === 'process').map(
+            ([k, v]) => (
+              <label key={k} className={`radio-card${kind === k ? ' on' : ''}`}>
+                <input
+                  type="radio"
+                  name="wl-kind"
+                  checked={kind === k}
+                  onChange={() => setKind(k)}
+                />
+                <span>
+                  <b>
+                    <Icon name={v.icon} size={14} /> {v.label}
+                  </b>
+                  <span>{v.about}</span>
+                </span>
+              </label>
+            ),
+          )}
         </div>
       </div>
       {kind === 'process' && (
@@ -518,7 +516,7 @@ export function AddToWorklist({
           </span>
         </label>
         {mine.map((w) => {
-          const k = KINDS[w.kind] || KINDS.review;
+          const k = KINDS[w.kind];
           return (
             <label key={w.id} className={`radio-card${target === w.id ? ' on' : ''}`}>
               <input
@@ -569,7 +567,7 @@ function ChangeTask({
     () => w.items.map((i) => known.map.get(i.id)).filter((s): s is Session => !!s),
     [w.items, known.map],
   );
-  const was = w.kind || 'review';
+  const was = w.kind;
   const [kind, setKind] = useState<WorklistKind>(was);
   const [command, setCommand] = useState<WorklistCommand | null>(w.command || null);
   const unchanged = kind === was && (kind !== 'process' || sameCommand(command, w.command || null));
@@ -814,8 +812,7 @@ function MoveLocal({ ctx }: { ctx: Ctx }) {
       try {
         await ctx.api.createList({
           name: w.name,
-          kind: w.kind || 'review',
-          moved: true,
+          kind: w.kind,
           command: w.command || null,
           ask: w.ask || '',
           filter: w.filter || {},
@@ -865,7 +862,7 @@ export function WorklistsButton({ ctx }: { ctx: Ctx }) {
       head={lists.length ? undefined : `No worklists yet. ${WORKLIST_HOW}`}
       items={lists.map((w) => ({
         label: `${w.name} · ${fmt.plural(w.counts.total, 'session')}`,
-        icon: (KINDS[w.kind] || KINDS.review).icon,
+        icon: KINDS[w.kind].icon,
         badge: complete(w) && <CompletePill />,
         onSelect: () => ctx.nav({ view: 'worklist', worklist: w.id }),
       }))}
@@ -875,6 +872,18 @@ export function WorklistsButton({ ctx }: { ctx: Ctx }) {
     </MenuButton>
   );
 }
+
+const Experimental = () => (
+  <div className="note t-amber">
+    <Icon name="alert" />
+    <div>
+      <b>Experimental feature</b>
+      <div>
+        Worklists may be removed completely or fundamentally changed in a subsequent version.
+      </div>
+    </div>
+  </div>
+);
 
 export function WorklistCards({ ctx }: { ctx: Ctx }) {
   const lists = ctx.worklists.all;
@@ -888,6 +897,7 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
             <span className="sub">None yet</span>
           </div>
         </div>
+        <Experimental />
         {move}
         <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
           {WORKLIST_HOW}
@@ -910,10 +920,11 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
           </span>
         </div>
       </div>
+      <Experimental />
       {move}
       <div className="grid3">
         {shown.map((w) => {
-          const k = KINDS[w.kind] || KINDS.review;
+          const k = KINDS[w.kind];
           const c = w.counts;
           const fin = c.done + c.skipped;
           const pct = c.total ? Math.round((fin / c.total) * 100) : 0;
@@ -1170,7 +1181,7 @@ function Overview({
   const [modal, setModal] = useState<'share' | 'task' | null>(null);
   const [show, setShow] = useState<Show>('all');
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
-  const k = KINDS[w.kind] || KINDS.review;
+  const k = KINDS[w.kind];
   const started = !!w.launchedAt || w.items.some((i) => i.state !== 'todo' || i.result);
   const runMap = runs.runs;
   const onScans = w.command?.level === 'scan';
@@ -1376,6 +1387,7 @@ function Overview({
 
   return (
     <div className="wrap" style={{ gap: '24px' }}>
+      <Experimental />
       <header className="head-row">
         <div style={{ minWidth: 0 }}>
           <div className="chips" style={{ marginBottom: '8px' }}>
@@ -1403,7 +1415,10 @@ function Overview({
             </button>
           )}
           {owner && (
-            <span title={started ? "Work has started, so the task can't change." : undefined}>
+            <span
+              title={started ? "Work has started, so the task can't change." : undefined}
+              style={{ display: 'flex' }}
+            >
               <button className="btn" disabled={started} onClick={() => setModal('task')}>
                 <Icon name={k.icon} />
                 Change task
@@ -1843,7 +1858,7 @@ function Activity({ ctx, w, known }: { ctx: Ctx; w: LoadedWorklist; known: Known
       case 'split':
         return `split ${fmt.plural(d.items || 0, 'session')} among ${(d.among || []).map((u) => who(u)).join(', ')}`;
       case 'task':
-        return `changed the task to ${((d.kind && KINDS[d.kind]) || KINDS.review).label}${d.command ? ` (${d.command})` : ''}`;
+        return `changed the task${d.kind && KINDS[d.kind] ? ` to ${KINDS[d.kind].label}` : ''}${d.command ? ` (${d.command})` : ''}`;
       case 'renamed':
         return `renamed it “${d.name}”`;
       case 'launched':
@@ -2180,6 +2195,31 @@ function QcPanel({
   }));
   const [note, setNote] = useState((item.qc && item.qc.note) || '');
   const [at, setAt] = useState(0);
+  const open = ctx.route.scan;
+  const self = useRef<HTMLElement>(null);
+  const rows = useRef<HTMLDivElement>(null);
+  // Keys work as soon as the panel shows, wherever focus was before.
+  useEffect(() => {
+    if (!/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || ''))
+      self.current?.focus({ preventScroll: true });
+  }, []);
+  // The cursor starts on the open scan, such as one in a link.
+  const [placed, setPlaced] = useState<string | undefined>();
+  const opened = list.findIndex((s) => s.id === open);
+  if (open !== placed && opened >= 0) {
+    setPlaced(open);
+    setAt(opened);
+  }
+  useEffect(() => {
+    rows.current?.children[at]?.scrollIntoView({ block: 'nearest' });
+  }, [at, open]);
+  // While a scan is open, moving the cursor opens the scan it lands on.
+  const move = (n: number) => {
+    const to = Math.max(0, Math.min(list.length - 1, n));
+    setAt(to);
+    if (open && list[to] && list[to].id !== open)
+      ctx.nav({ ...ctx.route, scan: list[to].id }, true);
+  };
   const value = (s: Scan) =>
     ratings[s.id] || ctx.quality[session.id + '/' + s.id] || s.quality || '';
   const role = projectRoles(ctx.projects).get(xnatProject(session));
@@ -2207,7 +2247,7 @@ function QcPanel({
       const k = ev.key.toLowerCase();
       if (k === 'j' || k === 'k') {
         ev.preventDefault();
-        setAt((a) => Math.max(0, Math.min(list.length - 1, a + (k === 'j' ? 1 : -1))));
+        move(at + (k === 'j' ? 1 : -1));
       }
       if (k === 'o' && list[at]) {
         ev.preventDefault();
@@ -2216,7 +2256,7 @@ function QcPanel({
       if (['1', '2', '3'].includes(k) && list[at]) {
         ev.preventDefault();
         rate(list[at], QUALITY[+k - 1][0]);
-        setAt((a) => Math.min(list.length - 1, a + 1));
+        move(at + 1);
       }
       if (k === 'p' && item.state === 'todo') {
         ev.preventDefault();
@@ -2230,7 +2270,7 @@ function QcPanel({
   }));
   const flagged = list.filter((s) => value(s) && value(s) !== 'usable').length;
   return (
-    <section className="panel task-panel" aria-label="Scan QC">
+    <section className="panel task-panel" aria-label="Scan QC" ref={self} tabIndex={-1}>
       <div className="p-row">
         <h3 style={{ margin: 0 }}>
           <Icon name="check" />
@@ -2253,7 +2293,7 @@ function QcPanel({
       </div>
       {scans.loading && <Loading what="scans" />}
       {scans.error && <Failed error={scans.error} />}
-      <div className="qc-list">
+      <div className={`qc-list${open ? ' open' : ''}`} ref={rows}>
         {list.map((s, n) => (
           <div key={s.id} className={`qc-row${n === at ? ' on' : ''}`} onClick={() => setAt(n)}>
             <button

@@ -222,8 +222,9 @@ describe('the sample site', () => {
     const me = await api.me();
     const sessions = await someSessions(api);
     const items = sessions.map((s) => ({ session: s.id }));
-    await api.createList({ name: 'Open review', items });
+    await api.createList({ kind: 'qc', name: 'Open review', items });
     await api.createList({
+      kind: 'qc',
       name: 'Finished review',
       items: [
         { ...items[0], state: 'done' },
@@ -256,6 +257,23 @@ describe('the sample site', () => {
     expect(within(open).queryByText('Complete')).not.toBeInTheDocument();
   });
 
+  it('marks worklists as experimental on the home page and on each worklist', async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    const sessions = await someSessions(api);
+    await api.createList({ kind: 'qc', name: 'Solo QC', items: [{ session: sessions[0].id }] });
+    render(<App api={api} me={me} />);
+    const notice = (await screen.findByText('Experimental feature', {}, { timeout: 3000 })).closest(
+      '.note',
+    );
+    expect(notice).toHaveTextContent(
+      'Worklists may be removed completely or fundamentally changed in a subsequent version.',
+    );
+    await act(async () => fireEvent.click(await screen.findByText('Solo QC')));
+    await screen.findByRole('heading', { name: 'Solo QC' });
+    expect(screen.getByText('Experimental feature')).toBeVisible();
+  });
+
   it.each([
     ['from Find', { ask: 'CT exams', filter: { modalities: ['CT'] } }, true],
     ['from a selection', {}, false],
@@ -264,6 +282,7 @@ describe('the sample site', () => {
     const me = await api.me();
     const sessions = await someSessions(api);
     await api.createList({
+      kind: 'qc',
       name: 'Solo review',
       items: sessions.map((s) => ({ session: s.id })),
       ...from,
@@ -303,6 +322,7 @@ describe('the sample site', () => {
     await api.createList({ name: 'Solo QC', kind: 'qc', items: [{ session: s.id }] });
     await openInWorklist(api, me, 'Solo QC', s.label);
     const panel = await screen.findByRole('region', { name: 'Scan QC' }, { timeout: 3000 });
+    expect(panel).toHaveFocus();
     const [first, second] = await within(panel).findAllByRole(
       'button',
       { name: /^Open scan / },
@@ -315,8 +335,9 @@ describe('the sample site', () => {
     expect(second).toHaveAttribute('aria-current', 'page');
 
     await act(async () => fireEvent.keyDown(window, { key: 'k' }));
-    await act(async () => fireEvent.keyDown(window, { key: 'o' }));
     expect(first).toHaveAttribute('aria-current', 'page');
+    await act(async () => fireEvent.keyDown(window, { key: '1' }));
+    expect(second).toHaveAttribute('aria-current', 'page');
   });
 
   it('links a session in a worklist to its project', async () => {
@@ -324,7 +345,7 @@ describe('the sample site', () => {
     const me = await api.me();
     const [s] = await someSessions(api, 1);
     const name = (await api.projects()).find((p) => p.id === s.project)!.name;
-    await api.createList({ name: 'Solo review', items: [{ session: s.id }] });
+    await api.createList({ kind: 'qc', name: 'Solo review', items: [{ session: s.id }] });
     await openInWorklist(api, me, 'Solo review', s.label);
     const link = await screen.findByRole('button', { name }, { timeout: 3000 });
     await act(async () => fireEvent.click(link));
@@ -338,6 +359,7 @@ describe('the sample site', () => {
     const me = await api.me();
     const sessions = await someSessions(api);
     await api.createList({
+      kind: 'qc',
       name: 'Solo review',
       items: sessions.map((s) => ({ session: s.id })),
     });
@@ -435,6 +457,7 @@ describe('download options', () => {
     const me = { ...(await api.me()), showDownloads: show };
     const sessions = await someSessions(api);
     await api.createList({
+      kind: 'qc',
       name: 'Solo review',
       items: sessions.map((s) => ({ session: s.id })),
     });
@@ -1003,7 +1026,7 @@ describe('the live site', () => {
           {
             id: 'W1',
             name: 'Shared review',
-            kind: 'review',
+            kind: 'qc',
             command: null,
             role: 'owner',
             createdBy: 'u',
@@ -1018,7 +1041,7 @@ describe('the live site', () => {
       'GET /api/worklists/W1': {
         id: 'W1',
         name: 'Shared review',
-        kind: 'review',
+        kind: 'qc',
         command: null,
         ask: '',
         filter: {},
@@ -1247,6 +1270,25 @@ describe('Find', () => {
     expect(screen.getByRole('region', { name: 'Recent searches' })).toHaveTextContent('MR');
   });
 
+  it('keeps offering the other modalities once one is picked, and adds their sessions', async () => {
+    await toFind();
+    const projects = screen.getByRole('region', { name: 'Projects' });
+    await act(async () =>
+      fireEvent.click(within(projects).getByRole('button', { name: /^LI-RADS Progression/ })),
+    );
+    await screen.findByText(/of 119 sessions$/, {}, { timeout: 3000 });
+    const meters = () => screen.getByRole('group', { name: 'Modality' });
+    await act(async () => fireEvent.click(within(meters()).getByRole('button', { name: /^CT/ })));
+    await waitFor(
+      () => expect(screen.getByText(/^1–\d+ of \d+ sessions$/)).not.toHaveTextContent(/of 119 /),
+      { timeout: 3000 },
+    );
+    const mr = await within(meters()).findByRole('button', { name: /^MR/ }, { timeout: 3000 });
+    expect(mr).toHaveAttribute('aria-pressed', 'false');
+    await act(async () => fireEvent.click(mr));
+    expect(await screen.findByText(/of 119 sessions$/, {}, { timeout: 3000 })).toBeVisible();
+  });
+
   it('pages the results and selects every session they hold', async () => {
     await toFind();
     const modality = screen.getByRole('region', { name: 'Modality' });
@@ -1312,7 +1354,11 @@ describe('sessions held elsewhere', () => {
   it('say plainly in a worklist which are no longer visible', async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);
-    await api.createList({ name: 'Mixed', items: [{ session: s.id }, { session: GONE }] });
+    await api.createList({
+      kind: 'qc',
+      name: 'Mixed',
+      items: [{ session: s.id }, { session: GONE }],
+    });
     render(<App api={api} me={await api.me()} />);
     const target5 = await screen.findByText('Mixed', {}, { timeout: 3000 });
     await act(async () => fireEvent.click(target5));

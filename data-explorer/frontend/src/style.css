@@ -2954,6 +2954,13 @@ tr.sel td {
   border-radius: 12px;
   overflow: hidden;
 }
+.qc-list.open {
+  max-height: 220px;
+  overflow-y: auto;
+}
+.task-panel:focus {
+  outline: none;
+}
 .qc-row {
   display: flex;
   align-items: center;

@@ -1528,13 +1528,38 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
   );
 }
 
+// Each download's last running report, kept until it ends or goes quiet for RECENT. A page that
+// can't see the download tab's lock loses the download between reports, and a pause or retry
+// reports without progress; neither should flip the top bar back to "Downloads".
+function useSteadyRunning(feed: Feed) {
+  const kept = useRef(new Map<string, { m: FeedMessage; at: number }>());
+  const [, wake] = useState(0);
+  const now = Date.now();
+  for (const m of feed.messages.values()) {
+    const k = kept.current.get(m.id);
+    if (FINAL.has(m.status)) kept.current.delete(m.id);
+    else if (!isLive(feed, m.id, now)) continue;
+    else if (m.status === 'running' && m.bytesTotal) kept.current.set(m.id, { m, at: m.heard });
+    else if (k) kept.current.set(m.id, { m: k.m, at: m.heard });
+  }
+  for (const [id, k] of kept.current) if (now - k.at >= RECENT) kept.current.delete(id);
+  const running = [...kept.current.values()].map((k) => k.m);
+  const due = Math.min(...[...kept.current.values()].map((k) => k.at + RECENT - now));
+  useEffect(() => {
+    if (!Number.isFinite(due)) return undefined;
+    const t = setTimeout(() => wake((n) => n + 1), Math.max(0, due) + 1);
+    return () => clearTimeout(t);
+  }, [due]);
+  return running;
+}
+
 // In the top bar: shows progress while a download runs in another tab, and opens the list.
 export function DownloadsButton({ ctx }: { ctx: Ctx }) {
   const feed = useDownloadFeed();
   const active = [...feed.messages.values()].filter(
     (m) => isLive(feed, m.id) && !FINAL.has(m.status),
   );
-  const running = active.filter((m) => m.status === 'running' && m.bytesTotal);
+  const running = useSteadyRunning(feed);
   const pct = running.length
     ? Math.floor(
         (100 * running.reduce((a, m) => a + (m.bytesDone || 0), 0)) /
@@ -1543,7 +1568,7 @@ export function DownloadsButton({ ctx }: { ctx: Ctx }) {
     : null;
   return (
     <button
-      className={`btn dlbtn${active.length ? ' on' : ''}`}
+      className={`btn dlbtn${active.length || running.length ? ' on' : ''}`}
       onClick={() => ctx.nav({ view: 'downloads' })}
       aria-label={pct != null ? `Downloads, ${pct}% done` : 'Downloads'}
       title="Downloads"

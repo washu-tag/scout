@@ -112,6 +112,7 @@ describe('commands made for scans', () => {
     const api = sampleApi();
     const sessions = await someSessions(api);
     const { id } = await api.createList({
+      kind: 'qc',
       name: 'Debug runs',
       items: sessions.map((s) => ({ session: s.id })),
     });
@@ -553,7 +554,11 @@ describe('more ways to launch', () => {
 describe("a project owner's command settings", () => {
   async function changeTask(api: Api, project = 'PULM_NODULE') {
     const sessions = (await api.projectSessions(project, { size: 2 })).rows;
-    await api.createList({ name: 'Debug runs', items: sessions.map((s) => ({ session: s.id })) });
+    await api.createList({
+      kind: 'qc',
+      name: 'Debug runs',
+      items: sessions.map((s) => ({ session: s.id })),
+    });
     await openList(api);
     const change = await screen.findByRole('button', { name: 'Change task' }, { timeout: 3000 });
     await act(async () => fireEvent.click(change));
@@ -914,6 +919,7 @@ describe('scan types', () => {
     const api = sampleApi();
     const asked = vi.spyOn(api, 'commands');
     await api.createList({
+      kind: 'qc',
       name: 'Debug runs',
       items: (await someSessions(api)).map((s) => ({ session: s.id })),
     });

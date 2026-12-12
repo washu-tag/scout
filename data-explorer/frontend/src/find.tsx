@@ -495,7 +495,9 @@ export function Find({ ctx }: { ctx: Ctx }) {
   }, [facets, projects]);
   const [allProjects, setAllProjects] = useState(false);
   const mods = facets?.modality || [];
-  const otherMods = f.modalities.length ? MODALITIES.filter((m) => !f.modalities.includes(m)) : [];
+  const otherMods = f.modalities.length
+    ? MODALITIES.filter((m) => !f.modalities.includes(m) && !mods.some((x) => x.value === m))
+    : [];
 
   const askBox = (
     <form

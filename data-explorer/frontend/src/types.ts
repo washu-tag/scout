@@ -380,7 +380,7 @@ export interface Recent {
 
 /* ---------- worklists ---------- */
 
-export type WorklistKind = 'review' | 'qc' | 'annotate' | 'process';
+export type WorklistKind = 'qc' | 'annotate' | 'process';
 export type ItemState = 'todo' | 'done' | 'skipped';
 
 export interface WorklistCommand {
@@ -476,9 +476,7 @@ export interface Worklist {
 
 export interface NewWorklist {
   name: string;
-  kind?: WorklistKind;
-  /** Moved from browser storage, so it may keep the retired Review task. */
-  moved?: boolean;
+  kind: WorklistKind;
   command?: WorklistCommand | null;
   ask?: string;
   filter?: Partial<Filter>;
