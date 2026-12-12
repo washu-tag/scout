@@ -11,10 +11,15 @@ from fastapi import HTTPException
 from . import xnat
 from .settings import Settings
 
-_ID = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
-_XSI = re.compile(r"^[A-Za-z0-9_]{1,32}:[A-Za-z0-9_]{1,64}$")
-_SESSION = re.compile(r"/experiments/([A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127})")
+_SESSION = re.compile(rf"/experiments/({xnat.ID})")
 MAX_LAUNCH = 200
+
+
+def require_launch(settings: Settings) -> None:
+    if not settings.allow_launch:
+        raise HTTPException(
+            403, "Launching XNAT processing is turned off for Data Explorer here."
+        )
 
 
 def _check(value: str, pattern: re.Pattern, what: str) -> str:
@@ -23,21 +28,12 @@ def _check(value: str, pattern: re.Pattern, what: str) -> str:
     return value
 
 
-async def _json(settings: Settings, token: str, path: str, query: dict[str, str]):
-    body, content_type = await xnat.fetch(
-        settings, token, path, query, settings.max_json_bytes
-    )
-    if content_type != "application/json":
-        raise HTTPException(502, "XNAT did not return JSON.")
-    return json.loads(body)
-
-
 async def commands(
     settings: Settings, token: str, project: str, xsi_type: str
 ) -> list[dict]:
-    project = _check(project, _ID, "project")
-    xsi_type = _check(xsi_type, _XSI, "session type")
-    found = await _json(
+    project = _check(project, xnat.PROJECT_ID, "project")
+    xsi_type = _check(xsi_type, xnat.XSI_TYPE, "session type")
+    found = await xnat.json_get(
         settings,
         token,
         f"/xapi/projects/{project}/commands/available",
@@ -64,8 +60,10 @@ async def runs(
     settings: Settings, token: str, project: str, username: str
 ) -> list[dict]:
     """The project's containers that this user launched."""
-    project = _check(project, _ID, "project")
-    found = await _json(settings, token, f"/xapi/projects/{project}/containers", {})
+    project = _check(project, xnat.PROJECT_ID, "project")
+    found = await xnat.json_get(
+        settings, token, f"/xapi/projects/{project}/containers", {}
+    )
     out = []
     for c in found if isinstance(found, list) else []:
         if not isinstance(c, dict) or c.get("user-id") != username:
@@ -103,26 +101,24 @@ async def launch(
 ) -> dict:
     """Launches one wrapper on each session, one bulk launch per project. Sessions are placed in
     projects from a lookup as the user, never from the request."""
-    if not settings.allow_launch:
-        raise HTTPException(
-            403, "Launching XNAT processing is turned off for Data Explorer here."
-        )
+    require_launch(settings)
     if not isinstance(wrapper_id, int) or wrapper_id <= 0:
         raise HTTPException(400, "That is not a valid command.")
-    root = _check(root, _ID, "command input")
+    root = _check(root, xnat.XNAT_ID, "command input")
     if not sessions or len(sessions) > MAX_LAUNCH:
         raise HTTPException(400, f"Launch on one to {MAX_LAUNCH} sessions at a time.")
     by_project: dict[str, list[str]] = defaultdict(list)
     for sid in dict.fromkeys(sessions):
         if sid not in project_of:
             raise HTTPException(
-                404, f"{_check(sid, _ID, 'session')} is not in your XNAT projects."
+                404,
+                f"{_check(sid, xnat.XNAT_ID, 'session')} is not in your XNAT projects.",
             )
         by_project[project_of[sid]].append(sid)
     launched, failed = 0, []
     for project, ids in by_project.items():
         body = {root: json.dumps([f"/archive/experiments/{sid}" for sid in ids])}
-        path = f"/xapi/projects/{_check(project, _ID, 'project')}/wrappers/{wrapper_id}"
+        path = f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}/wrappers/{wrapper_id}"
         report = await xnat.post_json(
             settings, token, f"{path}/root/{root}/bulklaunch", body
         )

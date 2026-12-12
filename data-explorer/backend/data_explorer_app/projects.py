@@ -131,13 +131,6 @@ def fold(found: list[dict]) -> list[dict]:
     return [p for p in found if not p.get("inactive")] + [combined]
 
 
-def _count(value) -> int:
-    try:
-        return max(0, int(str(value or "0").strip() or 0))
-    except ValueError:
-        return 0
-
-
 class Counts:
     """Each project's whole-project session counts, shared-in sessions included, from one
     xnat:projectData search. They are the same for everyone, so one copy serves the site:
@@ -186,19 +179,15 @@ class Counts:
         found = await xnat.search(
             settings, token, bundle(PROJECT_ROOT, columns, []), {}
         )
-        keys = {
-            str(c.get("header")): str(c.get("key"))
-            for c in found.get("Columns") or []
-            if isinstance(c, dict) and c.get("header") and c.get("key")
-        }
+        keys = xnat.columns(found)
         if "id" not in keys:
             raise HTTPException(502, "XNAT did not count the projects' sessions.")
         now = time.monotonic()
-        for row in found.get("Result") or []:
-            if not isinstance(row, dict) or not row.get(keys["id"]):
+        for row in xnat.results(found):
+            if not row.get(keys["id"]):
                 continue
             counts = {
-                name: _count(row.get(keys.get(name, ""))) for name in COUNT_FIELDS
+                name: xnat.count(row.get(keys.get(name, ""))) for name in COUNT_FIELDS
             }
             self.counts[str(row[keys["id"]])] = {
                 **counts,

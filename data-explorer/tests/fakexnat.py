@@ -79,9 +79,6 @@ class FakeXnat:
 
     # Requests.
 
-    def transport(self) -> httpx.MockTransport:
-        return httpx.MockTransport(self.handle)
-
     def handle(self, request: httpx.Request) -> httpx.Response:
         user = request.headers["authorization"].removeprefix("Bearer ")
         params = {k: v[-1] for k, v in parse_qs(request.url.query.decode()).items()}
@@ -422,17 +419,23 @@ class FakeXnat:
         return self.result(rows[: int(params.get("limit") or 10**6)])
 
 
-def install(monkeypatch, fake: FakeXnat) -> FakeXnat:
+def mock_xnat(monkeypatch, handler) -> None:
+    """Sends every request to XNAT to `handler`, with the user's token as its bearer token."""
     from data_explorer_app import xnat
 
-    def client(settings, token, timeout):
-        return httpx.AsyncClient(
+    monkeypatch.setattr(
+        xnat,
+        "_client",
+        lambda settings, token, timeout: httpx.AsyncClient(
             base_url="http://xnat",
             headers={"Authorization": f"Bearer {token}"},
-            transport=fake.transport(),
-        )
+            transport=httpx.MockTransport(handler),
+        ),
+    )
 
-    monkeypatch.setattr(xnat, "_client", client)
+
+def install(monkeypatch, fake: FakeXnat) -> FakeXnat:
+    mock_xnat(monkeypatch, fake.handle)
     return fake
 
 
