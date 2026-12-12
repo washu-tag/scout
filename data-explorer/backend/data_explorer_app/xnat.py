@@ -202,11 +202,16 @@ async def fetch(
 
 
 async def json_get(
-    settings: Settings, token: str, path: str, query: dict[str, str]
+    settings: Settings,
+    token: str,
+    path: str,
+    query: dict[str, str],
+    limit: int | None = None,
 ) -> object:
-    """XNAT's JSON answer to a GET the backend builds from checked values."""
+    """XNAT's JSON answer to a GET the backend builds from checked values, of at most `limit`
+    bytes or else max_json_bytes."""
     body, content_type = await fetch(
-        settings, token, path, query, settings.max_json_bytes
+        settings, token, path, query, limit or settings.max_json_bytes
     )
     if content_type != "application/json":
         raise HTTPException(502, NOT_JSON)

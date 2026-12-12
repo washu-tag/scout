@@ -12,12 +12,7 @@ from fastapi import HTTPException
 from . import xnat
 from .settings import Settings
 
-_ID = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
-_XSI = re.compile(r"^[A-Za-z0-9_]{1,32}:[A-Za-z0-9_]{1,64}$")
-_TARGET = re.compile(
-    r"/experiments/([A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127})"
-    r"(?:/scans/([A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}))?$"
-)
+_TARGET = re.compile(rf"/experiments/({xnat.ID})(?:/scans/({xnat.ID}))?$")
 _INPUT = re.compile(r"^[A-Za-z0-9_.\-]{1,100}$")
 _CONTAINER = re.compile(r"^[0-9]{1,18}$")
 # Where a live log's last poll got to, as Container Service gives it: an ISO 8601 time.
@@ -79,23 +74,10 @@ def check_inputs(inputs, root: str) -> dict[str, str]:
 
 
 def _target(session: str, scan: str | None = None) -> str:
-    path = f"/archive/experiments/{_check(session, _ID, 'session')}"
-    return path + (f"/scans/{_check(scan, _ID, 'scan')}" if scan is not None else "")
-
-
-async def _json(
-    settings: Settings,
-    token: str,
-    path: str,
-    query: dict[str, str],
-    limit: int | None = None,
-):
-    body, content_type = await xnat.fetch(
-        settings, token, path, query, limit or settings.max_json_bytes
+    path = f"/archive/experiments/{_check(session, xnat.XNAT_ID, 'session')}"
+    return path + (
+        f"/scans/{_check(scan, xnat.XNAT_ID, 'scan')}" if scan is not None else ""
     )
-    if content_type != "application/json":
-        raise HTTPException(502, "XNAT did not return JSON.")
-    return json.loads(body)
 
 
 def _container(container_id) -> str:
@@ -121,7 +103,7 @@ async def detail(settings: Settings, token: str, container_id) -> dict:
     the raw values the launcher sent. To anyone but the launcher, project owners and site data
     admins Container Service gives the status alone and redacts the command line."""
     container = _container(container_id)
-    found = await _json(settings, token, f"/xapi/containers/{container}", {})
+    found = await xnat.json_get(settings, token, f"/xapi/containers/{container}", {})
     if not isinstance(found, dict):
         raise HTTPException(502, "XNAT did not describe the run.")
     inputs, named = [], set()
@@ -183,7 +165,7 @@ async def kill(settings: Settings, token: str, project: str, container_id) -> No
     if not settings.allow_launch:
         raise HTTPException(403, "Processing is turned off for Data Explorer here.")
     path = (
-        f"/xapi/projects/{_check(project, _ID, 'project')}"
+        f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}"
         f"/containers/{_container(container_id)}/kill"
     )
     try:
@@ -210,7 +192,7 @@ async def log(
         raise HTTPException(400, "That is not a valid log.")
     query = {"since": _check(since, _SINCE, "log position")} if since else {}
     try:
-        found = await _json(
+        found = await xnat.json_get(
             settings,
             token,
             f"/xapi/containers/{container}/logSince/{file}",
@@ -300,10 +282,10 @@ async def inputs(
     Service's bulk launcher shows them for one sample target. Every input taken from the target
     is derived there, so what is left is the command's own settings. A secret's value is never
     returned."""
-    project = _check(project, _ID, "project")
+    project = _check(project, xnat.PROJECT_ID, "project")
     wrapper_id = _wrapper(wrapper_id)
-    root = _check(root, _ID, "command input")
-    found = await _json(
+    root = _check(root, xnat.XNAT_ID, "command input")
+    found = await xnat.json_get(
         settings,
         token,
         f"/xapi/projects/{project}/wrappers/{wrapper_id}/bulklaunch",
@@ -416,7 +398,7 @@ async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:
         or command_id <= 0
     ):
         raise HTTPException(400, "That is not a valid command.")
-    found = await _json(settings, token, f"/xapi/commands/{command_id}", {})
+    found = await xnat.json_get(settings, token, f"/xapi/commands/{command_id}", {})
     named = [
         (w.get("id"), _text(w.get("name"), 200), _text(w.get("label"), 200))
         for w in (found.get("xnat") if isinstance(found, dict) else None) or []
@@ -506,7 +488,8 @@ async def _as_owner(call):
 def _settings_path(settings: Settings, project: str, wrapper_id) -> str:
     if not settings.allow_launch:
         raise HTTPException(403, "Processing is turned off for Data Explorer here.")
-    return f"/xapi/projects/{_check(project, _ID, 'project')}/wrappers/{_wrapper(wrapper_id)}"
+    project = _check(project, xnat.PROJECT_ID, "project")
+    return f"/xapi/projects/{project}/wrappers/{_wrapper(wrapper_id)}"
 
 
 async def set_enabled(
@@ -534,7 +517,7 @@ async def save_defaults(
     otherwise."""
     path = _settings_path(settings, project, wrapper_id) + "/config"
     values = check_inputs(values, "")
-    config = await _as_owner(_json(settings, token, path, {}))
+    config = await _as_owner(xnat.json_get(settings, token, path, {}))
     inputs = config.get("inputs") if isinstance(config, dict) else None
     if not isinstance(inputs, dict):
         raise HTTPException(502, "XNAT did not describe the command's settings.")
