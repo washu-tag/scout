@@ -2,6 +2,7 @@
 project's sessions and subjects, a subject's sessions, Find and the quick search."""
 
 import asyncio
+import dataclasses
 from typing import Any
 
 from fastapi import HTTPException
@@ -387,6 +388,23 @@ def _find_build(viewer: Viewer, filters: Filters):
     return build
 
 
+async def _modalities_to_add(
+    viewer: Viewer, searches: Searches, filters: Filters
+) -> list | None:
+    """The modality facet of the same Find without its modalities, so the ones not picked
+    keep their counts and picking one adds its sessions. None when the modalities are the
+    only filter: that search would be every session."""
+    rest = dataclasses.replace(filters, modalities=())
+    if not filters.modalities or not rest.any():
+        return None
+    key = (viewer.username, "find", rest)
+    saved = await search.opened(
+        searches, key, viewer.username, _find_build(viewer, rest), True
+    )
+    saved.filters = rest
+    return (await search.facets(viewer, saved, ("modality",)))["modality"]
+
+
 async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
     filters = find_filters(viewer, body)
     if not filters.any():
@@ -401,10 +419,13 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
         searches, key, viewer.username, _find_build(viewer, filters), True
     )
     saved.filters = filters
-    rows, found = await asyncio.gather(
+    rows, found, modality = await asyncio.gather(
         search.page(viewer, saved, sort, desc, 1, size),
         search.facets(viewer, saved, FIND_FACETS),
+        _modalities_to_add(viewer, searches, filters),
     )
+    if modality is not None:
+        found = {**found, "modality": modality}
     if len(filters.projects) == 1:
         found = {
             **found,

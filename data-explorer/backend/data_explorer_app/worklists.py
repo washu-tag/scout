@@ -13,9 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
-KINDS = ("review", "qc", "annotate", "process")
-# The tasks a new worklist may take; Review stays valid for ones moved from a browser.
-NEW_KINDS = ("qc", "annotate", "process")
+KINDS = ("qc", "annotate", "process")
 ROLES = ("owner", "reader")
 PROJECT_ROLES = ("owner", "member", "collaborator")
 STATES = ("todo", "done", "skipped")
@@ -36,7 +34,7 @@ CREATE TABLE IF NOT EXISTS people (
 CREATE TABLE IF NOT EXISTS worklists (
     id uuid PRIMARY KEY,
     name text NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('review', 'qc', 'annotate', 'process')),
+    kind text NOT NULL CHECK (kind IN ('qc', 'annotate', 'process')),
     command jsonb,
     ask text NOT NULL DEFAULT '',
     filter jsonb NOT NULL DEFAULT '{}',
@@ -107,6 +105,20 @@ CREATE TABLE IF NOT EXISTS access_requests (
     asked_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project, username)
 );
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'worklists_kind_check'
+        AND pg_get_constraintdef(oid) LIKE '%review%'
+    ) THEN
+        DELETE FROM events WHERE worklist_id IN (SELECT id FROM worklists WHERE kind = 'review');
+        DELETE FROM worklists WHERE kind = 'review';
+        ALTER TABLE worklists DROP CONSTRAINT worklists_kind_check;
+        ALTER TABLE worklists ADD CONSTRAINT worklists_kind_check
+            CHECK (kind IN ('qc', 'annotate', 'process'));
+    END IF;
+END $$;
 """
 
 
@@ -386,7 +398,7 @@ class Store:
     ) -> str:
         name = _text(body.get("name"), 200, "name", empty=False)
         kind = body.get("kind")
-        if kind not in (KINDS if body.get("moved") is True else NEW_KINDS):
+        if kind not in KINDS:
             raise _bad("That is not a valid task.")
         command = _command(kind, body.get("command"))
         ask = _text(body.get("ask") or "", 500, "request")
@@ -597,7 +609,7 @@ class Store:
                 await self._event(conn, wid, username, "renamed", detail={"name": name})
             if "kind" in changes:
                 kind = changes["kind"]
-                if kind not in NEW_KINDS:
+                if kind not in KINDS:
                     raise _bad("That is not a valid task.")
                 command = _command(kind, changes.get("command"))
                 old = await (
