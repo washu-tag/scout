@@ -1528,26 +1528,40 @@ export function DownloadsPage({ ctx }: { ctx: Ctx }) {
 // Each download's last running report, kept until it ends or goes quiet for RECENT. A page that
 // can't see the download tab's lock loses the download between reports, and a pause or retry
 // reports without progress; neither should flip the top bar back to "Downloads".
-function useSteadyRunning(feed: Feed) {
-  const kept = useRef(new Map<string, { m: FeedMessage; at: number }>());
-  const [, wake] = useState(0);
-  const now = Date.now();
+type Kept = Map<string, { m: FeedMessage; at: number }>;
+const keepRunning = (prev: Kept, feed: Feed): Kept => {
+  const next = new Map(prev);
   for (const m of feed.messages.values()) {
-    const k = kept.current.get(m.id);
-    if (FINAL.has(m.status)) kept.current.delete(m.id);
-    else if (!isLive(feed, m.id, now)) continue;
-    else if (m.status === 'running' && m.bytesTotal) kept.current.set(m.id, { m, at: m.heard });
-    else if (k) kept.current.set(m.id, { m: k.m, at: m.heard });
+    const k = next.get(m.id);
+    if (FINAL.has(m.status)) next.delete(m.id);
+    else if (m.status === 'running' && m.bytesTotal) next.set(m.id, { m, at: m.heard });
+    else if (k) next.set(m.id, { m: k.m, at: m.heard });
   }
-  for (const [id, k] of kept.current) if (now - k.at >= RECENT) kept.current.delete(id);
-  const running = [...kept.current.values()].map((k) => k.m);
-  const due = Math.min(...[...kept.current.values()].map((k) => k.at + RECENT - now));
+  return next;
+};
+function useSteadyRunning(feed: Feed) {
+  const [seen, setSeen] = useState(feed);
+  const [kept, setKept] = useState<Kept>(() => keepRunning(new Map(), feed));
+  if (seen !== feed) {
+    setSeen(feed);
+    setKept(keepRunning(kept, feed));
+  }
   useEffect(() => {
-    if (!Number.isFinite(due)) return undefined;
-    const t = setTimeout(() => wake((n) => n + 1), Math.max(0, due) + 1);
+    if (!kept.size) return undefined;
+    const due = Math.min(...[...kept.values()].map((k) => k.at)) + RECENT - Date.now();
+    const t = setTimeout(
+      () => {
+        const now = Date.now();
+        setKept((cur) => {
+          const next = new Map([...cur].filter(([, k]) => now - k.at < RECENT));
+          return next.size === cur.size ? cur : next;
+        });
+      },
+      Math.max(0, due) + 1,
+    );
     return () => clearTimeout(t);
-  }, [due]);
-  return running;
+  }, [kept]);
+  return useMemo(() => [...kept.values()].map((k) => k.m), [kept]);
 }
 
 // In the top bar: shows progress while a download runs in another tab, and opens the list.
