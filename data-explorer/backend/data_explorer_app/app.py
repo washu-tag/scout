@@ -55,7 +55,6 @@ INCOMING_PATH = "/api/incoming"
 FIND_PATH = "/api/find"
 LOOKUP_PATH = "/api/sessions/lookup"
 TIMESTAMP = re.compile(r"^[0-9_]{1,40}$")
-FOLDER = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
 SUBJECT = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 # What /auth/login issues as the state: secrets.token_urlsafe(32).
 STATE = re.compile(r"^[A-Za-z0-9_\-]{43}$")
@@ -467,7 +466,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     async def one_session(user, session_id: str) -> dict:
         """A session the user can read, under its XNAT project, or 404."""
-        if not search.XNAT_ID.fullmatch(session_id):
+        if not xnat.XNAT_ID.fullmatch(session_id):
             raise HTTPException(404, "This session is not in your XNAT projects.")
         found = (await search.placed(await viewer(user), [session_id])).get(session_id)
         if not found:
@@ -722,7 +721,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # decides who may.
     def incoming(project: str, timestamp: str, name: str) -> None:
         members.check(project)
-        if not TIMESTAMP.match(timestamp) or not FOLDER.match(name):
+        if not TIMESTAMP.match(timestamp) or not xnat.XNAT_ID.match(name):
             raise HTTPException(404, "This session is not waiting in XNAT.")
 
     @app.post(INCOMING_PATH + "/{project}/{timestamp}/{name}/archive")
@@ -759,7 +758,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/sessions/{session_id}")
     async def get_session(session_id: str, user: CurrentUser):
-        if not search.XNAT_ID.fullmatch(session_id):
+        if not xnat.XNAT_ID.fullmatch(session_id):
             raise HTTPException(404, "This session is not in your XNAT projects.")
         found = await search.lookup(await viewer(user), [session_id])
         if not found:

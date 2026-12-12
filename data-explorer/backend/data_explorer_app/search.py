@@ -62,10 +62,6 @@ MODALITY_OF = {
     "xnat:xasessiondata": "XA",
 }
 
-XNAT_ID = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
-# Project IDs that go into a search, including the share-aware label fields.
-PROJECT_ID = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
-XSI_TYPE = re.compile(r"^[A-Za-z0-9_]{1,32}:[A-Za-z0-9_]{1,64}$")
 # Typed words for label, subject and accession searches; an underscore matches any one
 # character.
 WORDS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._\-/+:#]{0,63}$")
@@ -145,7 +141,7 @@ def modalities(values: Any) -> tuple[str, ...]:
 def session_ids(values: Any) -> list[str]:
     if not isinstance(values, list) or len(values) > MAX_LOOKUP:
         raise bad(f"Look up at most {MAX_LOOKUP} sessions at a time.")
-    if not all(isinstance(v, str) and XNAT_ID.fullmatch(v) for v in values):
+    if not all(isinstance(v, str) and xnat.XNAT_ID.fullmatch(v) for v in values):
         raise bad("That is not a session ID.")
     return list(dict.fromkeys(values))
 
@@ -342,7 +338,7 @@ async def session_types(settings: Settings, token: str) -> list[str]:
         for d in (found if isinstance(found, list) else [])
         if isinstance(d, dict)
         and d.get("imageSession")
-        and XSI_TYPE.fullmatch(str(d.get("elementName") or ""))
+        and xnat.XSI_TYPE.fullmatch(str(d.get("elementName") or ""))
     ]
 
 
@@ -360,8 +356,8 @@ class Viewer:
     def project_scope(self, project: str) -> tuple[str, ...]:
         """The XNAT projects a project ID shown in the page stands for."""
         if project == INACTIVE_ID and self.inactive:
-            return tuple(p for p in self.inactive if PROJECT_ID.fullmatch(p))
-        if project in self.readable and PROJECT_ID.fullmatch(project):
+            return tuple(p for p in self.inactive if xnat.PROJECT_ID.fullmatch(p))
+        if project in self.readable and xnat.PROJECT_ID.fullmatch(project):
             return (project,)
         raise HTTPException(404, "Not found in XNAT.")
 
@@ -796,7 +792,7 @@ async def labels_in(
 
 
 def _preferred(prefer: Iterable[str]) -> list[str]:
-    return [p for p in dict.fromkeys(prefer) if PROJECT_ID.fullmatch(p)]
+    return [p for p in dict.fromkeys(prefer) if xnat.PROJECT_ID.fullmatch(p)]
 
 
 async def relabel(viewer: Viewer, sessions: list[dict], prefer: Iterable[str]) -> None:

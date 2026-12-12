@@ -13,6 +13,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
+from . import xnat
+
 KINDS = ("qc", "annotate", "process")
 ROLES = ("owner", "reader")
 PROJECT_ROLES = ("owner", "member", "collaborator")
@@ -20,7 +22,6 @@ STATES = ("todo", "done", "skipped")
 QUALITY = ("usable", "questionable", "unusable")
 MAX_ITEMS = 1000
 MAX_JSON = 16 * 1024
-USERNAME = re.compile(r"^[A-Za-z0-9_.@-]{1,128}$")
 NOT_SHARED = "This worklist does not exist or is not shared with you."
 # Which of these sessions the reader's XNAT access shows, asked of XNAT as the reader.
 Visible = Callable[[list[str]], Awaitable[set[str]]]
@@ -147,7 +148,7 @@ def _json(value, what: str):
 
 
 def _username(value) -> str:
-    if not isinstance(value, str) or not USERNAME.match(value):
+    if not isinstance(value, str) or not xnat.USERNAME.match(value):
         raise _bad("That is not a valid username.")
     return value
 

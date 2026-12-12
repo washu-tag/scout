@@ -14,22 +14,29 @@ from fastapi.responses import Response, StreamingResponse
 from . import spool
 from .settings import Settings
 
-_SEG = r"[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}"
+ID = r"[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}"
+XNAT_ID = re.compile(rf"^{ID}$")
+# XNAT's own rules, within what a search can carry: a project ID as XftStringUtils.isValidId
+# allows, and a login as Users.isValidUsername allows plus @, which the openid plugin turns
+# into _ when it names the XNAT account of a Keycloak username.
+PROJECT_ID = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
+USERNAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.'@\-]{0,63}$")
+XSI_TYPE = re.compile(r"^[A-Za-z0-9_]{1,32}:[A-Za-z0-9_]{1,64}$")
 # Scan IDs and resource labels are free text in XNAT, so they may hold spaces and commas too.
 _LABEL = r"[A-Za-z0-9_\-][A-Za-z0-9_.,\- ]{0,127}"
 ALLOWED_PATHS = [
     re.compile(p)
     for p in (
         r"^/data/projects$",
-        rf"^/data/projects/{_SEG}/(subjects|users)$",
-        rf"^/data/projects/{_SEG}/subjects/{_SEG}/experiments$",
+        rf"^/data/projects/{ID}/(subjects|users)$",
+        rf"^/data/projects/{ID}/subjects/{ID}/experiments$",
         r"^/data/experiments$",
-        rf"^/data/experiments/{_SEG}/(scans|assessors|resources|files)$",
-        rf"^/data/experiments/{_SEG}/scans/{_LABEL}/resources$",
+        rf"^/data/experiments/{ID}/(scans|assessors|resources|files)$",
+        rf"^/data/experiments/{ID}/scans/{_LABEL}/resources$",
         r"^/data/prearchive/projects$",
-        rf"^/data/prearchive/projects/{_SEG}/{_SEG}/{_SEG}/logs$",
+        rf"^/data/prearchive/projects/{ID}/{ID}/{ID}/logs$",
         r"^/data/services/dicomdump$",
-        rf"^/xapi/experiments/{_SEG}/scan/{_LABEL}/(thumbnail|snapshot)(/[1-9]X[1-9])?$",
+        rf"^/xapi/experiments/{ID}/scan/{_LABEL}/(thumbnail|snapshot)(/[1-9]X[1-9])?$",
     )
 ]
 ALLOWED_PARAMS = {
@@ -47,12 +54,11 @@ ALLOWED_PARAMS = {
     "dataType",
 }
 DOWNLOAD_PATH = re.compile(
-    rf"^/data/experiments/{_SEG}(/scans/[^/]{{1,512}}|/(assessors|reconstructions)/{_SEG}(/(in|out))?)?"
+    rf"^/data/experiments/{ID}(/scans/[^/]{{1,512}}|/(assessors|reconstructions)/{ID}(/(in|out))?)?"
     rf"/resources/{_LABEL}/files(/.+)?$"
 )
 DICOM_DUMP = "/data/services/dicomdump"
-_ID = r"[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}"
-DICOM_DUMP_SRC = re.compile(rf"^/archive/projects/{_ID}/experiments/{_ID}/scans/{_ID}$")
+DICOM_DUMP_SRC = re.compile(rf"^/archive/projects/{ID}/experiments/{ID}/scans/{ID}$")
 _FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 _PARAM_VALUE = re.compile(r"^[A-Za-z0-9_:,./\-]{0,1024}$")
 IMAGE_TYPES = {"image/gif", "image/png", "image/jpeg"}

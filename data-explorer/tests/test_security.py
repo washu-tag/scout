@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from data_explorer_app import process, report, spool, xnat
+from data_explorer_app import members, process, report, search, spool, worklists, xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import XNAT_SCOPE, User
 from data_explorer_app.oidc import LOGIN_COOKIE, SESSION_COOKIE, OidcClient
@@ -77,6 +77,55 @@ def test_processing_takes_a_project_id_not_a_dot_segment():
     with pytest.raises(HTTPException) as exc:
         asyncio.run(process.runs(Settings(), "t", "..", "alice"))
     assert exc.value.status_code == 400
+
+
+@pytest.mark.parametrize("project", ["A.B", "P" * 65, "P 1", ""])
+def test_a_project_id_xnat_could_not_have_is_refused_everywhere(project):
+    with pytest.raises(HTTPException) as exc:
+        members.check(project)
+    assert exc.value.status_code == 404
+    viewer = search.Viewer(Settings(), "alice", "t", (), (project,))
+    with pytest.raises(HTTPException) as exc:
+        viewer.project_scope(project)
+    assert exc.value.status_code == 404
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(process.runs(Settings(), "t", project, "alice"))
+    assert exc.value.status_code == 400
+
+
+def test_a_project_id_xnat_could_have_is_taken_everywhere():
+    project = "PULM_Nodule-2" + "x" * 51
+    members.check(project)
+    viewer = search.Viewer(Settings(), "alice", "t", (), (project,))
+    assert viewer.project_scope(project) == (project,)
+
+
+@pytest.mark.parametrize(
+    ("login", "valid"),
+    [
+        ("jsmith", True),
+        ("j.smith@wustl.edu", True),
+        ("o'brien", True),
+        ("j" * 64, True),
+        ("j" * 65, False),
+        (".jsmith", False),
+        ("1jsmith", False),
+        ("_jsmith", False),
+        ("j smith", False),
+        ("j/smith", False),
+    ],
+)
+def test_project_members_and_worklist_shares_take_one_username_rule(login, valid):
+    for check in (
+        lambda: members.check("P1", login),
+        lambda: worklists._username(login),
+    ):
+        if valid:
+            check()
+        else:
+            with pytest.raises(HTTPException) as exc:
+                check()
+            assert exc.value.status_code == 400
 
 
 def test_a_write_without_a_session_is_refused_before_its_body_is_read(origin):
