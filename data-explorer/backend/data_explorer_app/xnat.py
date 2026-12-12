@@ -69,7 +69,7 @@ SEARCH_COLUMN = re.compile(r"^[a-z0-9_]{1,200}$")
 # From the openid plugin's error page, which has no structured field for it.
 NO_ACCOUNT = "no xnat account is mapped"
 UNREACHABLE = "XNAT is not reachable right now."
-CONFLICT = "XNAT would not do this as the session is. Its log says why."
+CONFLICT = "XNAT refused this request."
 NOT_JSON = "XNAT did not return JSON."
 
 
