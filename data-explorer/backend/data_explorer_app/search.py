@@ -1082,3 +1082,6 @@ class Memo:
     def drop(self, key: Any) -> None:
         self._values.pop(key, None)
         self._tasks.pop(key, None)
+
+    def keys(self) -> list[Any]:
+        return list(dict.fromkeys([*self._values, *self._tasks]))

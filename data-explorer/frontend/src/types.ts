@@ -12,6 +12,8 @@ export type ProjectRole = 'owner' | 'member' | 'collaborator' | 'viewer' | 'none
 
 export interface Me {
   username: string;
+  /** The XNAT login the openid plugin made from username, as XNAT's member lists name it. */
+  xnatLogin?: string;
   name: string;
   xnatUrl: string;
   launchpadUrl: string;
@@ -418,6 +420,8 @@ export interface WorklistPatch {
 
 export interface Person {
   username: string;
+  /** Their XNAT account, as Me.xnatLogin. */
+  login?: string;
   name: string;
   /** XNAT has answered as them, so they have an account a project owner can add. */
   xnat?: boolean;

@@ -976,6 +976,44 @@ describe('the live site', () => {
     );
   });
 
+  it('knows an email-style user by their XNAT login among a project’s members', async () => {
+    server({
+      'GET /api/xnat/data/projects/P1/users': {
+        ResultSet: {
+          Result: [
+            { login: 'jane_wustl.edu', firstname: 'Jane', lastname: 'Doe', GROUP_ID: 'P1_owner' },
+            { login: 'bob', firstname: 'Bob', lastname: 'Bell', GROUP_ID: 'P1_member' },
+          ],
+        },
+      },
+      'GET /api/projects/P1/access': { requests: [] },
+      'GET /api/people': {
+        people: [
+          { username: 'jane@wustl.edu', login: 'jane_wustl.edu', name: 'Jane Doe', xnat: true },
+          { username: 'carl@wustl.edu', login: 'carl_wustl.edu', name: 'Carl Moss', xnat: true },
+        ],
+      },
+    });
+    history.pushState(null, '', '/p/P1/people');
+    const jane = { ...me, username: 'jane@wustl.edu', xnatLogin: 'jane_wustl.edu' };
+    render(<App api={liveApi()} me={jane} />);
+    const you = await screen.findByText('(you)', {}, { timeout: 3000 });
+    const row = you.closest('tr')!;
+    expect(within(row).getByText('jane_wustl.edu')).toBeInTheDocument();
+    await act(async () => fireEvent.click(row));
+    const drawer = screen.getByRole('dialog', { name: 'Jane Doe' });
+    expect(within(drawer).getByRole('button', { name: 'Remove from project' })).toBeDisabled();
+    await act(async () => fireEvent.click(within(drawer).getByRole('button', { name: 'Close' })));
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Add people' })));
+    fireEvent.change(screen.getByPlaceholderText('Name or username'), {
+      target: { value: 'wustl' },
+    });
+    const found = await screen.findByRole('listbox', { name: 'People' });
+    expect(await within(found).findByText('carl@wustl.edu', {}, { timeout: 3000 })).toBeVisible();
+    expect(within(found).queryByText('Jane Doe')).toBeNull();
+  });
+
   it('opens a Find for all of its scan types from the address', async () => {
     const calls = server({ 'POST /api/find': found('t1', [E3]) });
     const filter = { scanTerms: ['t1 mprage', 'flair'], scanAll: true };

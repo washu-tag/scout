@@ -56,17 +56,15 @@ async def commands(
     ]
 
 
-async def runs(
-    settings: Settings, token: str, project: str, username: str
-) -> list[dict]:
-    """The project's containers that this user launched."""
+async def runs(settings: Settings, token: str, project: str, login: str) -> list[dict]:
+    """The project's containers that this XNAT login launched."""
     project = _check(project, xnat.PROJECT_ID, "project")
     found = await xnat.json_get(
         settings, token, f"/xapi/projects/{project}/containers", {}
     )
     out = []
     for c in found if isinstance(found, list) else []:
-        if not isinstance(c, dict) or c.get("user-id") != username:
+        if not isinstance(c, dict) or c.get("user-id") != login:
             continue
         session = next(
             (

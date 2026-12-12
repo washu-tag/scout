@@ -277,6 +277,7 @@ class Store:
         return [
             {
                 "username": r["username"],
+                "login": xnat.login(r["username"]),
                 "name": r["name"],
                 "xnat": r["xnat_at"] is not None,
             }
