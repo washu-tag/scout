@@ -153,6 +153,10 @@ async def lifespan(app: FastAPI):
             await app.state.lists.close()
 
 
+async def storage_down(request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse({"detail": worklists.UNAVAILABLE}, status_code=503)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     logging.basicConfig(
@@ -181,6 +185,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.oidc = OidcClient(app.state.settings, app.state.verifier.jwks)
     database = app.state.settings.database_url
     app.state.lists = worklists.Store(database.get_secret_value()) if database else None
+    for outage in worklists.OUTAGES:
+        app.add_exception_handler(outage, storage_down)
     csp = content_security_policy(app.state.settings)
     app_origin = app.state.settings.app_url.rstrip("/")
 
@@ -339,8 +345,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         name = session.get("name") or user.username
         if app.state.lists:
             try:
-                await worklists.guarded(app.state.lists.seen(user.username, name))
-            except HTTPException:
+                await app.state.lists.seen(user.username, name)
+            except worklists.OUTAGES:
                 log.warning(
                     "Could not record %s in the people directory.", user.username
                 )
@@ -407,17 +413,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         found = await downloads.prepare(app.state.settings, user.token, plan, index)
         if app.state.lists:
             try:
-                await worklists.guarded(
-                    worklists.record_download(
-                        app.state.lists,
-                        user.username,
-                        "part" if body.get("part") else "zip",
-                        plan,
-                        found["id"],
-                        found["size"],
-                    )
+                await worklists.record_download(
+                    app.state.lists,
+                    user.username,
+                    "part" if body.get("part") else "zip",
+                    plan,
+                    found["id"],
+                    found["size"],
                 )
-            except HTTPException:
+            except worklists.OUTAGES:
                 log.warning("Could not log a download for %s.", user.username)
         return found
 
@@ -433,17 +437,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get(DOWNLOADS_PATH)
     async def list_downloads(user: CurrentUser):
-        return {
-            "downloads": await worklists.guarded(
-                worklists.list_downloads(lists(), user.username)
-            )
-        }
+        return {"downloads": await worklists.list_downloads(lists(), user.username)}
 
     @app.patch(DOWNLOADS_PATH + "/{download_id}")
     async def update_download(download_id: str, user: CurrentUser, body: dict = Body()):
-        await worklists.guarded(
-            worklists.update_download(lists(), user.username, download_id, body)
-        )
+        await worklists.update_download(lists(), user.username, download_id, body)
         return {"ok": True}
 
     @app.post(DOWNLOADS_PATH)
@@ -451,18 +449,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store = lists()
         plan = downloads.check(body, await archive_index(user, body.get("sessions")))
         mode = "parts" if body.get("mode") == "parts" else "folder"
-        did = await worklists.guarded(
-            worklists.record_download(
-                store, user.username, mode, plan, download_id=body.get("id")
-            )
+        did = await worklists.record_download(
+            store, user.username, mode, plan, download_id=body.get("id")
         )
         return {"id": did}
 
     @app.get(DOWNLOADS_PATH + "/{download_id}")
     async def get_download(download_id: str, user: CurrentUser):
-        return await worklists.guarded(
-            worklists.get_download(lists(), user.username, download_id)
-        )
+        return await worklists.get_download(lists(), user.username, download_id)
 
     async def one_session(user, session_id: str) -> dict:
         """A session the user can read, under its XNAT project, or 404."""
@@ -531,8 +525,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         found = await user_projects(user, renew=fresh)
         if app.state.lists:
             try:
-                await worklists.guarded(app.state.lists.xnat_seen(user.username))
-            except HTTPException:
+                await app.state.lists.xnat_seen(user.username)
+            except worklists.OUTAGES:
                 log.warning(
                     "Could not record that %s has an XNAT account.", user.username
                 )
@@ -630,8 +624,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings = app.state.settings
         current = await members.roles(settings, user.token, project)
         if login not in current and not (
-            app.state.lists
-            and await worklists.guarded(app.state.lists.knows_xnat(login))
+            app.state.lists and await app.state.lists.knows_xnat(login)
         ):
             raise HTTPException(
                 409,
@@ -671,8 +664,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not app.state.lists:
             return {"requests": []}
         mine = None if await role_in(user, project) == "owner" else user.username
-        found = await worklists.guarded(app.state.lists.access_requests(project, mine))
-        return {"requests": found}
+        return {"requests": await app.state.lists.access_requests(project, mine)}
 
     @app.post(PROJECTS_PATH + "/{project}/access")
     async def ask_access(project: str, user: CurrentUser, body: dict = Body()):
@@ -680,10 +672,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if await role_in(user, project) != "none":
             raise HTTPException(409, "You can already open this project.")
         role = body.get("role") or "collaborator"
-        await worklists.guarded(
-            requests_store().ask_access(
-                project, user.username, role, body.get("note") or ""
-            )
+        await requests_store().ask_access(
+            project, user.username, role, body.get("note") or ""
         )
         return {"asked": role}
 
@@ -704,7 +694,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 403, "Only an owner of this project can answer requests."
             )
         store = requests_store()
-        asked = await worklists.guarded(store.access_requests(project, login))
+        asked = await store.access_requests(project, login)
         if not asked:
             raise HTTPException(404, "This request was already answered.")
         approve = body.get("approve")
@@ -714,7 +704,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await set_role(user, project, login, role)
         elif approve is not False:
             raise HTTPException(400, "Approve or decline the request.")
-        await worklists.guarded(store.drop_request(project, login))
+        await store.drop_request(project, login)
         return {"approved": approve}
 
     # A session waiting in XNAT's prearchive, archived or deleted as the signed-in user: XNAT
@@ -892,11 +882,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/people")
     async def people(user: CurrentUser, q: str = Query(min_length=1, max_length=100)):
-        return {"people": await worklists.guarded(lists().people(q))}
+        return {"people": await lists().people(q)}
 
     @app.get(LISTS_PATH)
     async def list_worklists(user: CurrentUser):
-        return {"worklists": await worklists.guarded(lists().summaries(user.username))}
+        return {"worklists": await lists().summaries(user.username)}
 
     @app.post(LISTS_PATH)
     async def create_worklist(user: CurrentUser, body: dict = Body()):
@@ -907,9 +897,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if isinstance(items, list) and len(items) <= worklists.MAX_ITEMS
             else []
         )
-        wid = await worklists.guarded(
-            store.create(user.username, body, await project_of(user, asked))
-        )
+        wid = await store.create(user.username, body, await project_of(user, asked))
         return {"id": wid}
 
     @app.post(LISTS_PATH + "/{wid}/items")
@@ -918,63 +906,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         store = lists()
         asked = sessions if len(sessions) <= worklists.MAX_ITEMS else []
-        n = await worklists.guarded(
-            store.add_items(user.username, wid, sessions, await project_of(user, asked))
+        n = await store.add_items(
+            user.username, wid, sessions, await project_of(user, asked)
         )
         return {"added": n}
 
     @app.get(LISTS_PATH + "/{wid}")
     async def get_worklist(wid: str, user: CurrentUser):
-        store = lists()
-        return await worklists.guarded(store.detail(user.username, wid, visible(user)))
+        return await lists().detail(user.username, wid, visible(user))
 
     @app.patch(LISTS_PATH + "/{wid}")
     async def update_worklist(wid: str, user: CurrentUser, body: dict = Body()):
         if "launched" in body and not app.state.settings.allow_launch:
             raise HTTPException(403, "Launching is off on this site.")
-        await worklists.guarded(lists().update(user.username, wid, body))
+        await lists().update(user.username, wid, body)
         return {"ok": True}
 
     @app.delete(LISTS_PATH + "/{wid}")
     async def delete_worklist(wid: str, user: CurrentUser):
-        await worklists.guarded(lists().delete(user.username, wid))
+        await lists().delete(user.username, wid)
         return {"ok": True}
 
     @app.put(LISTS_PATH + "/{wid}/members/{who}")
     async def share_worklist(
         wid: str, who: str, user: CurrentUser, role: str = Body(embed=True)
     ):
-        await worklists.guarded(lists().share(user.username, wid, who, role))
+        await lists().share(user.username, wid, who, role)
         return {"ok": True}
 
     @app.delete(LISTS_PATH + "/{wid}/members/{who}")
     async def unshare_worklist(wid: str, who: str, user: CurrentUser):
-        await worklists.guarded(lists().unshare(user.username, wid, who))
+        await lists().unshare(user.username, wid, who)
         return {"ok": True}
 
     @app.post(LISTS_PATH + "/{wid}/assign")
     async def assign_items(wid: str, user: CurrentUser, body: dict = Body()):
-        store = lists()
-        n = await worklists.guarded(
-            store.assign(user.username, wid, body, visible(user))
-        )
+        n = await lists().assign(user.username, wid, body, visible(user))
         return {"assigned": n}
 
     @app.put(LISTS_PATH + "/{wid}/items/{session}")
     async def set_item(wid: str, session: str, user: CurrentUser, body: dict = Body()):
-        store = lists()
-        return await worklists.guarded(
-            store.set_item(user.username, wid, session, body, visible(user))
-        )
+        return await lists().set_item(user.username, wid, session, body, visible(user))
 
     @app.post(LISTS_PATH + "/{wid}/next")
     async def take_next(
         wid: str, user: CurrentUser, after: str | None = Body(None, embed=True)
     ):
-        store = lists()
-        found = await worklists.guarded(
-            store.take_next(user.username, wid, visible(user), after)
-        )
+        found = await lists().take_next(user.username, wid, visible(user), after)
         return {"session": found}
 
     @app.get("/api/{path:path}")

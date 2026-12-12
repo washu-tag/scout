@@ -1,5 +1,6 @@
 import asyncio
 import os
+from contextlib import asynccontextmanager
 
 import psycopg
 import pytest
@@ -8,9 +9,10 @@ from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
-from data_explorer_app.worklists import SCHEMA, Store
+from data_explorer_app.worklists import SCHEMA, UNAVAILABLE, Store
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from psycopg_pool import PoolTimeout
 
 DATABASE_URL = os.environ.get("DATA_EXPLORER_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(
@@ -740,3 +742,32 @@ def test_a_readers_counts_cover_only_sessions_they_can_see(as_user):
     seen = as_user("bob").get(f"/api/worklists/{wid}").json()
     assert "E3" not in [i["id"] for i in seen["items"]]
     assert seen["counts"]["skipped"] == 0
+
+
+@pytest.mark.parametrize("outage", [PoolTimeout, psycopg.OperationalError])
+def test_a_database_outage_answers_503_but_spares_what_is_only_recorded(
+    as_user, monkeypatch, outage
+):
+    alice = as_user("alice")
+    wid = make(alice)
+
+    @asynccontextmanager
+    async def down():
+        raise outage("Postgres is out of reach")
+        yield
+
+    monkeypatch.setattr(alice.app.state.lists, "connection", down)
+    for method, path, body in (
+        ("get", "/api/worklists", None),
+        ("get", f"/api/worklists/{wid}", None),
+        ("post", f"/api/worklists/{wid}/next", {}),
+        ("get", "/api/people?q=b", None),
+        ("get", "/api/downloads", None),
+        ("get", "/api/projects/P1/access", None),
+    ):
+        sent = {} if body is None else {"json": body}
+        response = getattr(alice, method)(path, **sent)
+        assert response.status_code == 503, path
+        assert response.json() == {"detail": UNAVAILABLE}
+    assert alice.get("/api/me").status_code == 200
+    assert alice.get("/api/projects").status_code == 200

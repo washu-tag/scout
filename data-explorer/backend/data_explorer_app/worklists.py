@@ -23,6 +23,9 @@ QUALITY = ("usable", "questionable", "unusable")
 MAX_ITEMS = 1000
 MAX_JSON = 16 * 1024
 NOT_SHARED = "This worklist does not exist or is not shared with you."
+# What a call to the store raises while Postgres is out of reach.
+OUTAGES = (PoolTimeout, psycopg.OperationalError)
+UNAVAILABLE = "Worklist storage is temporarily unavailable."
 # Which of these sessions the reader's XNAT access shows, asked of XNAT as the reader.
 Visible = Callable[[list[str]], Awaitable[set[str]]]
 
@@ -121,10 +124,6 @@ BEGIN
     END IF;
 END $$;
 """
-
-
-def unavailable() -> HTTPException:
-    return HTTPException(503, "Worklist storage is temporarily unavailable.")
 
 
 def _bad(message: str) -> HTTPException:
@@ -1039,10 +1038,3 @@ async def get_download(store: "Store", username: str, download_id: str) -> dict:
     if not row:
         raise HTTPException(404, "This download does not exist.")
     return _download(row)
-
-
-async def guarded(call):
-    try:
-        return await call
-    except (PoolTimeout, psycopg.OperationalError):
-        raise unavailable() from None
