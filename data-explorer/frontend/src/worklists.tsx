@@ -2186,7 +2186,13 @@ function QcPanel({
   const [note, setNote] = useState((item.qc && item.qc.note) || '');
   const [at, setAt] = useState(0);
   const open = ctx.route.scan;
+  const self = useRef<HTMLElement>(null);
   const rows = useRef<HTMLDivElement>(null);
+  // Keys work as soon as the panel shows, wherever focus was before.
+  useEffect(() => {
+    if (!/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || ''))
+      self.current?.focus({ preventScroll: true });
+  }, []);
   // The cursor starts on the open scan, such as one in a link.
   const [placed, setPlaced] = useState<string | undefined>();
   const opened = list.findIndex((s) => s.id === open);
@@ -2254,7 +2260,7 @@ function QcPanel({
   }));
   const flagged = list.filter((s) => value(s) && value(s) !== 'usable').length;
   return (
-    <section className="panel task-panel" aria-label="Scan QC">
+    <section className="panel task-panel" aria-label="Scan QC" ref={self} tabIndex={-1}>
       <div className="p-row">
         <h3 style={{ margin: 0 }}>
           <Icon name="check" />

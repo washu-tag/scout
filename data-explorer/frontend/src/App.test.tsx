@@ -322,6 +322,7 @@ describe('the sample site', () => {
     await api.createList({ name: 'Solo QC', kind: 'qc', items: [{ session: s.id }] });
     await openInWorklist(api, me, 'Solo QC', s.label);
     const panel = await screen.findByRole('region', { name: 'Scan QC' }, { timeout: 3000 });
+    expect(panel).toHaveFocus();
     const [first, second] = await within(panel).findAllByRole(
       'button',
       { name: /^Open scan / },
