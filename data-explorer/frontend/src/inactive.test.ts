@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   INACTIVE,
+  countsOf,
   foldInactive,
   projectRoles,
   shownProject,
@@ -75,5 +76,22 @@ describe('Inactive projects', () => {
     const active = [project('LIVER')];
     const one = [session('E1', 'LIVER', 'S1', 'P-1')];
     expect(foldInactive(active, one, true)).toEqual({ projects: active, sessions: one });
+  });
+});
+
+describe("a project's counts", () => {
+  const counts = {
+    LIVER: { MR: 1, CT: 2, PET: 0, other: 0, total: 3 },
+    '202610': { MR: 4, CT: 0, PET: 1, other: 0, total: 5 },
+  };
+  it('are its own, or for Inactive projects the sum of the projects inside', () => {
+    expect(countsOf({ id: 'LIVER' }, counts)).toEqual(counts.LIVER);
+    expect(countsOf({ id: 'GONE' }, counts)).toBeNull();
+    const parts = [
+      { id: '202610', role: 'owner' as const },
+      { id: '202609', role: 'viewer' as const },
+    ];
+    expect(countsOf({ id: INACTIVE, parts }, counts)).toEqual(counts['202610']);
+    expect(countsOf({ id: INACTIVE, parts }, null)).toBeNull();
   });
 });

@@ -1,19 +1,20 @@
 import asyncio
 import os
+from contextlib import asynccontextmanager
 
 import psycopg
 import pytest
-from data_explorer_app import projects, search, xnat
+from data_explorer_app import xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
-from data_explorer_app.worklists import SCHEMA, Store
+from data_explorer_app.worklists import SCHEMA, UNAVAILABLE, Store
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from psycopg_pool import PoolTimeout
 
 DATABASE_URL = os.environ.get("DATA_EXPLORER_TEST_DATABASE_URL")
-ORIGIN = {"origin": "https://data-explorer.localtest.me:9443"}
 pytestmark = pytest.mark.skipif(
     not DATABASE_URL, reason="DATA_EXPLORER_TEST_DATABASE_URL is not set"
 )
@@ -34,40 +35,8 @@ PROJECT_ROLES = {
 
 
 @pytest.fixture
-def xnat_access(monkeypatch):
-    """XNAT as each user sees it: their projects and the sessions in ACCESS. Returns the ID
-    lists each lookup asked about."""
-    asked = []
-
-    async def listed(settings, token):
-        return [
-            {"id": p, "name": p, "role": r}
-            for p, r in PROJECT_ROLES.get(token, {}).items()
-        ]
-
-    async def types(settings, token):
-        return ["xnat:mrSessionData"]
-
-    async def lookup(viewer, ids):
-        ids = search.session_ids(ids)
-        asked.append(ids)
-        mine = ACCESS.get(viewer.username, {})
-        return [
-            {
-                "id": i,
-                "project": mine[i],
-                "label": i,
-                "subjectId": "S",
-                "subjectLabel": "S",
-            }
-            for i in ids
-            if i in mine
-        ]
-
-    monkeypatch.setattr(projects, "projects", listed)
-    monkeypatch.setattr(search, "session_types", types)
-    monkeypatch.setattr(search, "lookup", lookup)
-    return asked
+def xnat_access(readable):
+    return readable(ACCESS, PROJECT_ROLES)
 
 
 def sees(ids):
@@ -91,7 +60,7 @@ def settings():
 
 
 @pytest.fixture
-def as_user(db, tmp_path, xnat_access, settings):
+def as_user(db, tmp_path, xnat_access, settings, origin):
     (tmp_path / "index.html").write_text("<p>Data Explorer</p>")
     app = create_app(
         Settings(
@@ -106,7 +75,7 @@ def as_user(db, tmp_path, xnat_access, settings):
     app.dependency_overrides[get_user] = lambda: User(
         username=who["name"], token=who["name"]
     )
-    with TestClient(app, follow_redirects=False, headers=ORIGIN) as client:
+    with TestClient(app, follow_redirects=False, headers=origin) as client:
         client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
 
         def switch(name):
@@ -861,3 +830,32 @@ def test_members_see_who_launched_each_session(as_user):
     assert changed.status_code == 409
     items = {i["id"]: i for i in alice.get(f"/api/worklists/{wid}").json()["items"]}
     assert items["E1"]["launchedBy"] == "alice"
+
+
+@pytest.mark.parametrize("outage", [PoolTimeout, psycopg.OperationalError])
+def test_a_database_outage_answers_503_but_spares_what_is_only_recorded(
+    as_user, monkeypatch, outage
+):
+    alice = as_user("alice")
+    wid = make(alice)
+
+    @asynccontextmanager
+    async def down():
+        raise outage("Postgres is out of reach")
+        yield
+
+    monkeypatch.setattr(alice.app.state.lists, "connection", down)
+    for method, path, body in (
+        ("get", "/api/worklists", None),
+        ("get", f"/api/worklists/{wid}", None),
+        ("post", f"/api/worklists/{wid}/next", {}),
+        ("get", "/api/people?q=b", None),
+        ("get", "/api/downloads", None),
+        ("get", "/api/projects/P1/access", None),
+    ):
+        sent = {} if body is None else {"json": body}
+        response = getattr(alice, method)(path, **sent)
+        assert response.status_code == 503, path
+        assert response.json() == {"detail": UNAVAILABLE}
+    assert alice.get("/api/me").status_code == 200
+    assert alice.get("/api/projects").status_code == 200

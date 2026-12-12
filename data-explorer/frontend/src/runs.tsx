@@ -535,7 +535,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
                   })
                 }
               >
-                <Icon name={expanded ? 'down' : 'right'} size={14} />
+                <Icon name={expanded ? 'down' : 'right'} />
                 <b>{label(l.runs[0])}</b>
                 <span className="muted">
                   {` · ${fmt.plural(l.runs.length, 'run')} on ${fmt.plural(sessions, 'session')} · launched ${new Date(l.from).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} by ${who(l.user)}`}

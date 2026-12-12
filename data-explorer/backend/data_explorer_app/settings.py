@@ -30,7 +30,6 @@ class Settings(BaseSettings):
     static_dir: Path = Path(__file__).parent / "static"
     app_url: str = "https://data-explorer.localtest.me:9443"
     frame_ancestors: str = "'none'"
-    site_name: str = ""
     launchpad_url: str = ""
     trino_host: str = ""
     trino_port: int = 8443

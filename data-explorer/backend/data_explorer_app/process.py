@@ -35,6 +35,13 @@ ILLEGAL = (";", "&&", "||", "`", "(")
 INPUT_TYPES = {"text", "password", "boolean", "select-one", "select-many"}
 
 
+def require_launch(settings: Settings) -> None:
+    if not settings.allow_launch:
+        raise HTTPException(
+            403, "Launching XNAT processing is turned off for Data Explorer here."
+        )
+
+
 def _check(value: str, pattern: re.Pattern, what: str) -> str:
     if not isinstance(value, str) or not pattern.match(value):
         raise HTTPException(400, f"That is not a valid {what}.")
@@ -251,9 +258,9 @@ async def log(
 async def commands(
     settings: Settings, token: str, project: str, xsi_type: str
 ) -> list[dict]:
-    project = _check(project, _ID, "project")
-    xsi_type = _check(xsi_type, _XSI, "session type")
-    found = await _json(
+    project = _check(project, xnat.PROJECT_ID, "project")
+    xsi_type = _check(xsi_type, xnat.XSI_TYPE, "session type")
+    found = await xnat.json_get(
         settings,
         token,
         f"/xapi/projects/{project}/commands/available",
@@ -353,8 +360,10 @@ async def runs(settings: Settings, token: str, project: str) -> list[dict]:
     and when, and the session, and the scan for a scan's run, it ran on. XNAT shows a user the
     runs they launched, and every run in a project they own. A run's first history entry is its
     creation, a few seconds after the launch that queued it."""
-    project = _check(project, _ID, "project")
-    found = await _json(settings, token, f"/xapi/projects/{project}/containers", {})
+    project = _check(project, xnat.PROJECT_ID, "project")
+    found = await xnat.json_get(
+        settings, token, f"/xapi/projects/{project}/containers", {}
+    )
     out = []
     for c in found if isinstance(found, list) else []:
         if not isinstance(c, dict):
@@ -438,12 +447,9 @@ async def launch(
     """Launches one wrapper on each target, a session or one of its scans, one bulk launch per
     project, with the same input values for every run. Sessions are placed in projects from a
     lookup as the user, never from the request."""
-    if not settings.allow_launch:
-        raise HTTPException(
-            403, "Launching XNAT processing is turned off for Data Explorer here."
-        )
+    require_launch(settings)
     wrapper_id = _wrapper(wrapper_id)
-    root = _check(root, _ID, "command input")
+    root = _check(root, xnat.XNAT_ID, "command input")
     chosen = check_inputs(chosen, root)
     if not targets or len(targets) > MAX_LAUNCH:
         raise HTTPException(
@@ -453,13 +459,14 @@ async def launch(
     for sid, scan in dict.fromkeys(targets):
         if sid not in project_of:
             raise HTTPException(
-                404, f"{_check(sid, _ID, 'session')} is not in your XNAT projects."
+                404,
+                f"{_check(sid, xnat.XNAT_ID, 'session')} is not in your XNAT projects.",
             )
         by_project[project_of[sid]].append(_target(sid, scan))
     launched, failed, sessions = 0, [], {}
     for project, paths in by_project.items():
         body = {**chosen, root: json.dumps(paths)}
-        path = f"/xapi/projects/{_check(project, _ID, 'project')}/wrappers/{wrapper_id}"
+        path = f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}/wrappers/{wrapper_id}"
         report = await xnat.post_json(
             settings, token, f"{path}/root/{root}/bulklaunch", body
         )

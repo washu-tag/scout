@@ -62,10 +62,6 @@ MODALITY_OF = {
     "xnat:xasessiondata": "XA",
 }
 
-XNAT_ID = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
-# Project IDs that go into a search, including the share-aware label fields.
-PROJECT_ID = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
-XSI_TYPE = re.compile(r"^[A-Za-z0-9_]{1,32}:[A-Za-z0-9_]{1,64}$")
 # Typed words for label, subject and accession searches; an underscore matches any one
 # character.
 WORDS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._\-/+:#]{0,63}$")
@@ -145,7 +141,7 @@ def modalities(values: Any) -> tuple[str, ...]:
 def session_ids(values: Any) -> list[str]:
     if not isinstance(values, list) or len(values) > MAX_LOOKUP:
         raise bad(f"Look up at most {MAX_LOOKUP} sessions at a time.")
-    if not all(isinstance(v, str) and XNAT_ID.fullmatch(v) for v in values):
+    if not all(isinstance(v, str) and xnat.XNAT_ID.fullmatch(v) for v in values):
         raise bad("That is not a session ID.")
     return list(dict.fromkeys(values))
 
@@ -342,7 +338,7 @@ async def session_types(settings: Settings, token: str) -> list[str]:
         for d in (found if isinstance(found, list) else [])
         if isinstance(d, dict)
         and d.get("imageSession")
-        and XSI_TYPE.fullmatch(str(d.get("elementName") or ""))
+        and xnat.XSI_TYPE.fullmatch(str(d.get("elementName") or ""))
     ]
 
 
@@ -360,8 +356,8 @@ class Viewer:
     def project_scope(self, project: str) -> tuple[str, ...]:
         """The XNAT projects a project ID shown in the page stands for."""
         if project == INACTIVE_ID and self.inactive:
-            return tuple(p for p in self.inactive if PROJECT_ID.fullmatch(p))
-        if project in self.readable and PROJECT_ID.fullmatch(project):
+            return tuple(p for p in self.inactive if xnat.PROJECT_ID.fullmatch(p))
+        if project in self.readable and xnat.PROJECT_ID.fullmatch(project):
             return (project,)
         raise HTTPException(404, "Not found in XNAT.")
 
@@ -485,19 +481,11 @@ async def build_part(
         bundle(root, columns, where),
         {"cache": "true", "limit": "0"},
     )
-    keys = {
-        str(c.get("header")): str(c.get("key"))
-        for c in found.get("Columns") or []
-        if isinstance(c, dict) and c.get("header") and c.get("key")
-    }
-    try:
-        total = int(found.get("totalRecords") or 0)
-    except ValueError:
-        total = 0
+    keys = xnat.columns(found)
     search_id = str(found.get("ID") or "")
     if not search_id or "id" not in keys:
         raise HTTPException(502, "XNAT did not save the search.")
-    return Part(root, search_id, total, keys)
+    return Part(root, search_id, xnat.count(found.get("totalRecords")), keys)
 
 
 async def opened(
@@ -597,7 +585,7 @@ async def _rows(
             "sortOrder": "DESC" if desc else "ASC",
         },
     )
-    return [r for r in found.get("Result") or [] if isinstance(r, dict)]
+    return xnat.results(found)
 
 
 async def page(
@@ -705,18 +693,14 @@ async def facets(viewer: Viewer, saved: Saved, headers: Iterable[str]) -> dict:
         for (part, header), result in zip(wanted, found, strict=True):
             name = "year" if header == "date" else header
             counts = sums.setdefault(name, {})
-            for r in result.get("Result") or []:
-                value = str(r.get("values") or "") if isinstance(r, dict) else ""
+            for r in xnat.results(result):
+                value = str(r.get("values") or "")
                 if header == "date":
                     value = value[:4] if value[:4].isdigit() else ""
                 elif header == "modality" and not value:
                     value = MODALITY_OF.get(part.root.lower(), "")
-                try:
-                    n = int(r.get("count") or 0)
-                except (ValueError, AttributeError):
-                    n = 0
                 if value:
-                    counts[value] = counts.get(value, 0) + n
+                    counts[value] = counts.get(value, 0) + xnat.count(r.get("count"))
         out = {}
         for name in ["year" if h == "date" else h for h in headers]:
             counts = sums.get(name, {})
@@ -763,16 +747,8 @@ async def search_rows(viewer: Viewer, root: str, columns, where) -> list[dict]:
     found = await xnat.search(
         viewer.settings, viewer.token, bundle(root, columns, where), {}
     )
-    keys = {
-        str(c.get("header")): str(c.get("key"))
-        for c in found.get("Columns") or []
-        if isinstance(c, dict) and c.get("header") and c.get("key")
-    }
-    return [
-        {h: r.get(k) for h, k in keys.items()}
-        for r in found.get("Result") or []
-        if isinstance(r, dict)
-    ]
+    keys = xnat.columns(found)
+    return [{h: r.get(k) for h, k in keys.items()} for r in xnat.results(found)]
 
 
 def _chunks(values: list[str], n: int) -> list[list[str]]:
@@ -816,7 +792,7 @@ async def labels_in(
 
 
 def _preferred(prefer: Iterable[str]) -> list[str]:
-    return [p for p in dict.fromkeys(prefer) if PROJECT_ID.fullmatch(p)]
+    return [p for p in dict.fromkeys(prefer) if xnat.PROJECT_ID.fullmatch(p)]
 
 
 async def relabel(viewer: Viewer, sessions: list[dict], prefer: Iterable[str]) -> None:
@@ -883,12 +859,8 @@ async def learn_shared(
             ),
             {"cache": "true", "limit": str(SHARED_MAX + 1)},
         )
-        keys = {
-            str(c.get("header")): str(c.get("key"))
-            for c in found.get("Columns") or []
-            if isinstance(c, dict)
-        }
-        rows = [r for r in found.get("Result") or [] if isinstance(r, dict)]
+        keys = xnat.columns(found)
+        rows = xnat.results(found)
         if len(rows) > SHARED_MAX or "id" not in keys:
             return None
         return [

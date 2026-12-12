@@ -777,7 +777,7 @@ export function RunList({
                 aria-expanded={on}
                 onClick={() => setOpen(on ? null : r.id)}
               >
-                <Icon name={on ? 'down' : 'right'} size={14} />
+                <Icon name={on ? 'down' : 'right'} />
                 <span className="run-what">{what(r)}</span>
                 <Pill tone={tone} dot>
                   {label}
