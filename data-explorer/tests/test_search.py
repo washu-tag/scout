@@ -388,6 +388,25 @@ def test_a_rebuild_runs_as_the_latest_request_with_its_session_types(fake, monke
     assert {r["xsiType"] for r in both["rows"]} == {MR, CT}
 
 
+def test_a_finds_modality_facet_counts_the_modalities_it_could_add(fake):
+    found = run(
+        views.find(
+            viewer(), search.Searches(), {"modalities": ["CT"], "projects": ["P1"]}
+        )
+    )
+    assert {r["xsiType"] for r in found["rows"]} == {CT}
+    counts = {f["value"]: f["count"] for f in found["facets"]["modality"]}
+    both = run(
+        views.find(
+            viewer(),
+            search.Searches(),
+            {"modalities": ["CT", "MR"], "projects": ["P1"]},
+        )
+    )
+    assert counts["MR"] > 0
+    assert counts["CT"] + counts["MR"] == both["total"]
+
+
 def test_a_finds_pages_rebuild_as_the_latest_request(fake):
     async def scenario():
         s = search.Searches()

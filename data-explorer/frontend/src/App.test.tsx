@@ -1270,6 +1270,25 @@ describe('Find', () => {
     expect(screen.getByRole('region', { name: 'Recent searches' })).toHaveTextContent('MR');
   });
 
+  it('keeps offering the other modalities once one is picked, and adds their sessions', async () => {
+    await toFind();
+    const projects = screen.getByRole('region', { name: 'Projects' });
+    await act(async () =>
+      fireEvent.click(within(projects).getByRole('button', { name: /^LI-RADS Progression/ })),
+    );
+    await screen.findByText(/of 119 sessions$/, {}, { timeout: 3000 });
+    const meters = () => screen.getByRole('group', { name: 'Modality' });
+    await act(async () => fireEvent.click(within(meters()).getByRole('button', { name: /^CT/ })));
+    await waitFor(
+      () => expect(screen.getByText(/^1–\d+ of \d+ sessions$/)).not.toHaveTextContent(/of 119 /),
+      { timeout: 3000 },
+    );
+    const mr = await within(meters()).findByRole('button', { name: /^MR/ }, { timeout: 3000 });
+    expect(mr).toHaveAttribute('aria-pressed', 'false');
+    await act(async () => fireEvent.click(mr));
+    expect(await screen.findByText(/of 119 sessions$/, {}, { timeout: 3000 })).toBeVisible();
+  });
+
   it('pages the results and selects every session they hold', async () => {
     await toFind();
     const modality = screen.getByRole('region', { name: 'Modality' });
