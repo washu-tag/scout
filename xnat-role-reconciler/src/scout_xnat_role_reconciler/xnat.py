@@ -274,8 +274,9 @@ class Xnat:
         return flags
 
     def profiles(self) -> dict[str, AccountFlags]:
-        """Every account with an auth row; a row whose login or flags cannot be
-        read is left out, so its flags stay unknown."""
+        """Every account with an auth row and a valid login; a hand-made login
+        outside that rule can never be a managed account. One row whose login
+        or flags cannot be read fails the whole read."""
         response = self._request(
             "profiles", "GET", "/xapi/users/profiles", list_call=True
         )
@@ -285,7 +286,9 @@ class Xnat:
         found = {}
         for row in body:
             login, flags = row.get("username"), _flags(row)
-            if isinstance(login, str) and is_valid_login(login) and flags is not None:
+            if not isinstance(login, str) or flags is None:
+                raise BadResponse(SERVICE, "profiles")
+            if is_valid_login(login):
                 found[login] = flags
         return found
 

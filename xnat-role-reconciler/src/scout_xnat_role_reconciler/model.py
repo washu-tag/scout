@@ -143,14 +143,14 @@ class UserFacts:
 class LiveUser:
     """A live read of one Keycloak user. `created` is Keycloak's
     createdTimestamp in epoch milliseconds; names and email are read only for
-    a create call and kept out of `repr`."""
+    a create call, None when not read, and kept out of `repr`."""
 
     enabled: bool
     paths: frozenset[str]
     created: int | None = None
-    first_name: str = field(default="", repr=False)
-    last_name: str = field(default="", repr=False)
-    email: str = field(default="", repr=False)
+    first_name: str | None = field(default=None, repr=False)
+    last_name: str | None = field(default=None, repr=False)
+    email: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)

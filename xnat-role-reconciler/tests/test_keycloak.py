@@ -326,10 +326,10 @@ def test_member_rows_requests(world, count):
     client.top_level_groups()
     sent = []
     for read in (client.members, client.member_rows):
-        world.xnat.requests.clear()
+        world.requests.clear()
         calls.clear()
         names = set(read(gid(world)))
-        sent.append((list(world.xnat.requests), list(calls), names))
+        sent.append((list(world.requests), list(calls), names))
     assert sent[1] == sent[0]
 
 
@@ -342,13 +342,22 @@ ANN_CREATED = 1_700_001_000_000
         pytest.param(
             False,
             False,
-            LiveUser(True, frozenset({SCOUT_USER, SCOUT_ADMIN})),
+            LiveUser(
+                True, frozenset({SCOUT_USER, SCOUT_ADMIN}), None, None, None, None
+            ),
             id="neither",
         ),
         pytest.param(
             True,
             False,
-            LiveUser(True, frozenset({SCOUT_USER, SCOUT_ADMIN}), ANN_CREATED),
+            LiveUser(
+                True,
+                frozenset({SCOUT_USER, SCOUT_ADMIN}),
+                ANN_CREATED,
+                None,
+                None,
+                None,
+            ),
             id="details",
         ),
         pytest.param(
@@ -382,12 +391,12 @@ ANN_CREATED = 1_700_001_000_000
 def test_user_reads(world, client, details, names, expected):
     """The keywords add values, never a request."""
     client.user("ann")
-    world.xnat.requests.clear()
+    world.requests.clear()
     client.user("ann")
-    plain = list(world.xnat.requests)
-    world.xnat.requests.clear()
+    plain = list(world.requests)
+    world.requests.clear()
     assert client.user("ann", details=details, names=names) == expected
-    assert world.xnat.requests == plain
+    assert world.requests == plain
 
 
 def test_user_values_that_are_not_text_or_numbers(world, client):

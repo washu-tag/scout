@@ -47,11 +47,13 @@ class EnableVerdict(StrEnum):
 
 
 class CreateVerdict(StrEnum):
-    """A block is returned as a BlockReason instead."""
+    """A block is returned as a BlockReason instead. PROFILE_UNREAD: the live
+    read left names or email unread, so neither a create nor a block."""
 
     CREATE = "create"
     ALREADY_LINKED = "already_linked"
     NOT_APPROVED = "not_approved"
+    PROFILE_UNREAD = "profile_unread"
 
 
 def mode(switch: bool, own_dry_run: bool, global_dry_run: bool) -> AccountSyncMode:
@@ -287,6 +289,8 @@ def live_create_verdict(
     """`rows` is None when the XNAT reads were skipped or answered 400."""
     if live is None or not live_approved(user, {user: live}):
         return CreateVerdict.NOT_APPROVED
+    if None in (live.first_name, live.last_name, live.email):
+        return CreateVerdict.PROFILE_UNREAD
     if not profile_digest(live.first_name, live.last_name, live.email)[0]:
         return BlockReason.NO_PROFILE
     reason = _login_block(login, protected)

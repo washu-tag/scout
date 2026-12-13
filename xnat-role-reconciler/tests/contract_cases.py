@@ -395,7 +395,8 @@ XNAT_SEQUENCE_CASES = [
     moves(
         "project-add-moves-last-modified",
         "project",
-        put("/data/projects/{project}/users/Members/{login}"),
+        # XNAT answers with the project's member table, names and emails included.
+        Step("PUT", "/data/projects/{project}/users/Members/{login}", 200),
         "later",
         real_only=True,
     ),

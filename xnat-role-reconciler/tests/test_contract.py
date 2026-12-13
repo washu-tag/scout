@@ -490,17 +490,26 @@ def rows_of(body: object, login: str) -> list[dict]:
     return [r for r in body if r.get("username") == login]
 
 
+def check(ok: bool, status: int, field: str, value: object) -> None:
+    """Fails naming the status and the compared field only: an answer body can
+    carry names and emails, and pytest would print it."""
+    if not ok:
+        pytest.fail(f"status {status}: {field} = {value!r}")
+
+
 def check_account_body(target, rule: str, response: httpx.Response, n) -> None:
-    if rule in ("any", "caller-profile") and response.status_code != 200:
+    status = response.status_code
+    if rule in ("any", "caller-profile") and status != 200:
         return
     if rule == "empty":
-        assert response.content.strip() == b""
+        empty = not response.content.strip()
+        check(empty, status, "empty body", empty)
         return
     body = response.json() if rule != "any" else None
     if rule == "json-empty-list":
-        assert body == []
+        check(body == [], status, "empty list", body == [])
     elif rule == "keycloak-link-only":
-        assert [
+        links = [
             (
                 r.get("xdatUsername"),
                 r.get("authMethod"),
@@ -508,35 +517,39 @@ def check_account_body(target, rule: str, response: httpx.Response, n) -> None:
                 r.get("authUser"),
             )
             for r in body
-        ] == [(n["login"], "openid", "keycloak", n["user"])]
+        ]
+        expected = [(n["login"], "openid", "keycloak", n["user"])]
+        check(links == expected, status, "auth rows", links)
     elif rule == "account-flags":
-        assert (body["username"], body["enabled"], body["verified"]) == (
-            n["login"],
-            True,
-            True,
-        )
-        assert type(body["lastModified"]) is int
+        found = (body["username"], body["enabled"], body["verified"])
+        check(found == (n["login"], True, True), status, "flags", found)
+        kind = type(body["lastModified"]).__name__
+        check(kind == "int", status, "lastModified type", kind)
     elif rule == "profiles-three":
         expected = {
-            n["login"]: (True, True),
-            n["login2"]: (False, True),
-            n["login3"]: (True, False),
+            n["login"]: (True, True, "int"),
+            n["login2"]: (False, True, "int"),
+            n["login3"]: (True, False, "int"),
         }
         found = {
-            r["username"]: (r["enabled"], r["verified"])
+            r["username"]: (
+                r["enabled"],
+                r["verified"],
+                type(r["lastModified"]).__name__,
+            )
             for r in body
             if r.get("username") in expected
         }
-        assert found == expected
-        assert all(
-            type(r["lastModified"]) is int for r in body if r["username"] in expected
-        )
+        check(found == expected, status, "flags", found)
     elif rule == "profiles-omit-login":
-        assert rows_of(body, n["login"]) == []
+        listed = bool(rows_of(body, n["login"]))
+        check(not listed, status, "login listed", listed)
     elif rule == "near-now":
-        assert abs(body["lastModified"] - target.now_ms()) <= NEAR_NOW_MS
+        offset = body["lastModified"] - target.now_ms()
+        check(abs(offset) <= NEAR_NOW_MS, status, "lastModified - now (ms)", offset)
     elif rule == "caller-profile":
-        assert body["username"] == target.admin
+        login = body["username"]
+        check(login == target.admin, status, "username", login)
 
 
 def last_modified(response: httpx.Response, login: str) -> int:
@@ -558,14 +571,15 @@ def test_xnat_account_contract(target, case: SequenceCase):
         target.wait()
         response = send(target, step.method, fill(step.path, n), fill(step.json, n))
         statuses = step.status if isinstance(step.status, tuple) else (step.status,)
-        assert response.status_code in statuses, (step, response.status_code)
+        status = response.status_code
+        check(status in statuses, status, f"{step.method} {step.path}", statuses)
         check_account_body(target, step.body, response, n)
         if step.capture:
             value = last_modified(response, n["login"])
             if step.capture == "same":
-                assert value == kept, step
+                check(value == kept, status, "lastModified (kept, now)", (kept, value))
             elif step.capture == "later":
-                assert value > kept, step
+                check(value > kept, status, "lastModified (kept, now)", (kept, value))
             kept = value
 
 
@@ -601,16 +615,20 @@ def test_keycloak_account_contract(
             headers=target.kc_headers,
         )
         assert answer.status_code == 400, answer.status_code
-        assert get("/users", search)[0]["id"] == user_id
+        kept = get("/users", search)[0]["id"] == user_id
+        check(kept, 200, "id kept", kept)
         return
     if request_kind == "members":
         rows = get(f"/groups/{group_id}/members", {"briefRepresentation": "true"})
     else:
         rows = get("/users", search)
-    assert len(rows) == 1
+    check(len(rows) == 1, 200, "rows", len(rows))
     row = rows[0]
-    assert type(row["createdTimestamp"]) is int
+    kind = type(row["createdTimestamp"]).__name__
+    check(kind == "int", 200, "createdTimestamp type", kind)
+    present = tuple(bool(row.get(k)) for k in ("firstName", "lastName", "email"))
     if rule == "created-and-names":
-        assert all(row.get(k) for k in ("firstName", "lastName", "email"))
+        check(all(present), 200, "names and email set", present)
     else:
-        assert ("lastName" in row, bool(row.get("firstName"))) == (False, True)
+        shape = ("lastName" in row, present[0])
+        check(shape == (False, True), 200, "lastName key, firstName set", shape)

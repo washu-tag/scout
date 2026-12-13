@@ -300,8 +300,18 @@ def test_retry_key(action, user, login, facts, copy, protected, refreshes, key):
     assert retry_key(action, user, login, facts, copy, protected, refreshes) == key
 
 
-def expect(facts, copy, disables=(), enables=(), creates=(), blocks=(), refreshes=0):
-    """The account plan with each block's retry key computed now."""
+def expect(
+    facts,
+    copy,
+    disables=(),
+    enables=(),
+    creates=(),
+    blocks=(),
+    refreshes=0,
+    blocked=None,
+):
+    """The account plan with each block's retry key computed now; `blocked`
+    adds stored blocks as they are."""
     return AccountPlan(
         disables=tuple(
             AccountChange(DISABLE, L, users=frozenset(u)) for L, u in disables
@@ -315,7 +325,8 @@ def expect(facts, copy, disables=(), enables=(), creates=(), blocks=(), refreshe
                 retry_key(action, u, L, facts, copy, PROTECTED, refreshes),
             )
             for u, L, action, reason in blocks
-        },
+        }
+        | (blocked or {}),
         evaluated=True,
     )
 
@@ -527,6 +538,9 @@ def stored(action, reason, user, login, facts, copy, refreshes=0):
 NO_PROFILE = sync_facts({"ann": member(complete=False)})
 GUARDED = sync_facts({"ann": member(created=3)})
 DISABLED_X = copy_with(links={"ann_x": {"ann"}}, flags={"ann_x": flags(enabled=False)})
+OLD_ENABLE_BLOCK = {
+    ("ann", "ann_x"): Blocked(ENABLE, BlockReason.REUSE_GUARD, ("old",))
+}
 
 
 @pytest.mark.parametrize(
@@ -616,15 +630,15 @@ DISABLED_X = copy_with(links={"ann_x": {"ann"}}, flags={"ann_x": flags(enabled=F
         pytest.param(
             ANN,
             copy_with(links={"ann_x": {"ann"}}),
-            {("ann", "ann_x"): Blocked(ENABLE, BlockReason.REUSE_GUARD, ("old",))},
+            OLD_ENABLE_BLOCK,
             0,
-            {"kept": True},
+            {"blocked": OLD_ENABLE_BLOCK},
             id="enable-block-kept-while-flags-unknown",
         ),
         pytest.param(
             ANN,
             copy_with(links={"ann_x": {"bob"}}, flags={"ann_x": flags()}),
-            {("ann", "ann_x"): Blocked(ENABLE, BlockReason.REUSE_GUARD, ("old",))},
+            OLD_ENABLE_BLOCK,
             0,
             {"disables": [("ann_x", {"bob"})], "creates": ["ann"]},
             id="enable-block-gone-when-unlinked",
@@ -633,10 +647,7 @@ DISABLED_X = copy_with(links={"ann_x": {"ann"}}, flags={"ann_x": flags(enabled=F
 )
 def test_stored_block(facts, copy, blocked, refreshes, expected):
     plan = plan_accounts(facts, copy, PROTECTED, blocked, refreshes)
-    if expected == {"kept": True}:
-        assert plan == AccountPlan(blocked=blocked, evaluated=True)
-    else:
-        assert plan == expect(facts, copy, **expected)
+    assert plan == expect(facts, copy, **expected)
 
 
 @pytest.mark.parametrize(
@@ -722,6 +733,15 @@ ROWS_OTHER = AuthRows(frozenset({"bob"}), True)
             False,
             BlockReason.NO_PROFILE,
             id="no-profile",
+        ),
+        pytest.param(
+            "ann",
+            live_user(names=(None, None, None)),
+            None,
+            False,
+            False,
+            CreateVerdict.PROFILE_UNREAD,
+            id="profile-not-read",
         ),
         pytest.param(
             "1ann",

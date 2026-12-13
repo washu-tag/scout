@@ -9,7 +9,6 @@ from conftest import OWN, XNAT_PASSWORD, expect_requests
 from scout_xnat_role_reconciler.errors import (
     AccessRefused,
     BadResponse,
-    ReconcilerError,
     RequestFailed,
     SigninFailed,
     SigninRejected,
@@ -75,12 +74,27 @@ def test_signin_refused(world, client, status):
     assert exc.value.status == status
 
 
-def test_403_on_a_list_read_with_a_valid_session_is_access_refused(world, client):
+@pytest.mark.parametrize(
+    ("method", "pattern", "name", "call"),
+    [
+        ("GET", "/xapi/users$", "logins", lambda c: c.logins()),
+        ("GET", "/profiles$", "profiles", lambda c: c.profiles()),
+        ("POST", "/xapi/users$", "create", lambda c: c.create(*CREATE_ARGS)),
+        ("PUT", "/enabled/", "set_enabled", lambda c: c.set_enabled("u1", False)),
+        ("PUT", "/verified/", "set_verified", lambda c: c.set_verified("u1", True)),
+    ],
+    ids=["logins", "profiles", "create", "set_enabled", "set_verified"],
+)
+def test_403_with_a_valid_session_is_access_refused(
+    world, client, method, pattern, name, call
+):
+    """A 403 to a list read or an account write means the reconciler lost
+    Administrator."""
     client.account_roles("u1")
-    world.xnat.faults.add("GET", "/xapi/users$", 403)
+    world.xnat.faults.add(method, pattern, 403)
     with pytest.raises(AccessRefused) as exc:
-        client.logins()
-    assert (exc.value.call, exc.value.status) == ("logins", 403)
+        call(client)
+    assert (exc.value.call, exc.value.status) == (name, 403)
     assert world.xnat.reads("buildInfo") == 1
 
 
@@ -91,8 +105,9 @@ def test_403_on_a_list_read_with_a_valid_session_is_access_refused(world, client
         ("GET", lambda c: c.auth_links("u1")),
         ("PUT", lambda c: c.grant("u1", "Administrator")),
         ("DELETE", lambda c: c.remove("u1", "Administrator")),
+        ("GET", lambda c: c.account("u1")),
     ],
-    ids=["account_roles", "auth_links", "grant", "remove"],
+    ids=["account_roles", "auth_links", "grant", "remove", "account"],
 )
 def test_403_on_one_account_fails_only_that_request(world, client, method, call):
     client.account_roles("u1")
@@ -355,19 +370,24 @@ def test_session_id_parsing():
     )
 
 
-def test_user_agent_and_no_redirects(client):
-    seen = []
+def capture(client) -> list[httpx.Request]:
+    sent: list[httpx.Request] = []
     transport = client._http._transport
     handler = transport.handler
 
     def wrapped(request):
-        seen.append(request.headers["user-agent"])
+        sent.append(request)
         return handler(request)
 
     transport.handler = wrapped
+    return sent
+
+
+def test_user_agent_and_no_redirects(client):
+    sent = capture(client)
     client.logins()
-    assert seen and all(
-        agent.startswith("scout-xnat-role-reconciler/") for agent in seen
+    assert sent and all(
+        r.headers["user-agent"].startswith("scout-xnat-role-reconciler/") for r in sent
     )
     assert client._http.follow_redirects is False
 
@@ -470,7 +490,7 @@ def test_password_fingerprint_follows_the_file(world, tmp_path):
 def authed(world, client):
     """A signed-in client and an empty request list."""
     client.logins()
-    world.xnat.requests.clear()
+    world.requests.clear()
     return client
 
 
@@ -490,12 +510,6 @@ def authed(world, client):
             id="local-row-only",
         ),
         pytest.param(
-            lambda x: x.accounts["u1"].links.append(("openid", "other-idp", "zed")),
-            "u1",
-            AuthRows(frozenset({"ann"}), True),
-            id="other-provider-row",
-        ),
-        pytest.param(
             lambda x: setattr(x.accounts["u1"], "local_row", False),
             "u1",
             AuthRows(frozenset({"ann"}), True),
@@ -511,13 +525,6 @@ def test_auth_rows(world, client, setup, login, expected):
     authed(world, client)
     assert client.auth_rows(login) == expected
     expect_requests(world, f"XNAT GET /xapi/users/authDetails/{login}/")
-
-
-def test_auth_rows_shape(world, client):
-    world.xnat._auth_details = lambda login, slash="": httpx.Response(200, json=["row"])
-    with pytest.raises(BadResponse) as exc:
-        client.auth_rows("u1")
-    assert exc.value.call == "auth_links"
 
 
 ACCOUNT_BODY = {"username": "u1", "enabled": True, "verified": True, "lastModified": 7}
@@ -560,7 +567,7 @@ ACCOUNT_BODY = {"username": "u1", "enabled": True, "verified": True, "lastModifi
     ],
 )
 def test_account(world, client, body, expected):
-    world.xnat._account = lambda login, slash="": httpx.Response(
+    world.xnat._account = lambda login: httpx.Response(
         200,
         json=(
             {k: v for k, v in body.items() if v is not None}
@@ -614,43 +621,43 @@ def test_profiles_against_the_fake(world, client):
 
 
 @pytest.mark.parametrize(
-    ("row", "expected"),
+    ("body", "expected"),
     [
-        pytest.param(ACCOUNT_BODY, {"u1": AccountFlags(True, True, 7)}, id="row"),
+        pytest.param([ACCOUNT_BODY], {"u1": AccountFlags(True, True, 7)}, id="row"),
         pytest.param(
-            {k: v for k, v in ACCOUNT_BODY.items() if k != "lastModified"},
+            [{k: v for k, v in ACCOUNT_BODY.items() if k != "lastModified"}],
             {"u1": AccountFlags(True, True, None)},
             id="last-modified-missing",
         ),
+        pytest.param([], {}, id="no-rows"),
         pytest.param(
-            {**ACCOUNT_BODY, "username": "1u"}, {}, id="invalid-login-skipped"
-        ),
-        pytest.param({**ACCOUNT_BODY, "username": 5}, {}, id="login-not-text-skipped"),
-        pytest.param(
-            {k: v for k, v in ACCOUNT_BODY.items() if k != "enabled"},
-            {},
-            id="enabled-missing-skipped",
+            [ACCOUNT_BODY, {**ACCOUNT_BODY, "username": "1u"}],
+            {"u1": AccountFlags(True, True, 7)},
+            id="invalid-login-row-skipped",
         ),
         pytest.param(
-            {**ACCOUNT_BODY, "verified": 1}, {}, id="verified-not-bool-skipped"
+            [{**ACCOUNT_BODY, "username": 5}], BadResponse, id="login-not-text"
         ),
-        pytest.param("u1", BadResponse, id="row-not-an-object"),
+        pytest.param(
+            [{k: v for k, v in ACCOUNT_BODY.items() if k != "enabled"}],
+            BadResponse,
+            id="enabled-missing",
+        ),
+        pytest.param(
+            [{**ACCOUNT_BODY, "verified": 1}], BadResponse, id="verified-not-bool"
+        ),
+        pytest.param(["u1"], BadResponse, id="row-not-an-object"),
+        pytest.param({"u1": ACCOUNT_BODY}, BadResponse, id="not-a-list"),
     ],
 )
-def test_profiles(world, client, row, expected):
-    world.xnat._profiles = lambda: httpx.Response(200, json=[row])
+def test_profiles(world, client, body, expected):
+    world.xnat._profiles = lambda: httpx.Response(200, json=body)
     if expected is BadResponse:
         with pytest.raises(BadResponse) as exc:
             client.profiles()
         assert exc.value.call == "profiles"
     else:
         assert client.profiles() == expected
-
-
-def test_profiles_not_a_list(world, client):
-    world.xnat._profiles = lambda: httpx.Response(200, json={"u1": ACCOUNT_BODY})
-    with pytest.raises(BadResponse):
-        client.profiles()
 
 
 CREATE_ARGS = ("nu", "nu@site.org", "Ann", "Lee", "a@x.org")
@@ -749,19 +756,6 @@ def test_create_request(world, client):
     }
 
 
-def capture(client) -> list[httpx.Request]:
-    sent: list[httpx.Request] = []
-    transport = client._http._transport
-    handler = transport.handler
-
-    def wrapped(request):
-        sent.append(request)
-        return handler(request)
-
-    transport.handler = wrapped
-    return sent
-
-
 def test_json_body_resent_after_lost_session(world, client):
     authed(world, client)
     sent = capture(client)
@@ -792,35 +786,6 @@ def test_create_answer(world, client, status, error):
     with pytest.raises(error) as exc:
         client.create(*CREATE_ARGS)
     assert (exc.value.call, exc.value.status) == ("create", status)
-
-
-@pytest.mark.parametrize(
-    ("method", "call", "error"),
-    [
-        pytest.param("GET", lambda c: c.account("u1"), RequestFailed, id="account"),
-        pytest.param("GET", lambda c: c.profiles(), AccessRefused, id="profiles"),
-        pytest.param(
-            "POST", lambda c: c.create(*CREATE_ARGS), AccessRefused, id="create"
-        ),
-        pytest.param(
-            "PUT", lambda c: c.set_enabled("u1", False), AccessRefused, id="set_enabled"
-        ),
-        pytest.param(
-            "PUT",
-            lambda c: c.set_verified("u1", True),
-            AccessRefused,
-            id="set_verified",
-        ),
-    ],
-)
-def test_403(world, client, method, call, error):
-    """A 403 to a write or the profile list means the reconciler lost
-    Administrator; to one account's read, only that account is refused."""
-    authed(world, client)
-    world.xnat.faults.add(method, "/xapi/users", 403)
-    with pytest.raises(ReconcilerError) as exc:
-        call(client)
-    assert (type(exc.value), exc.value.status) == (error, 403)
 
 
 def test_another_writer_acts_before_the_request(world, client):

@@ -293,7 +293,6 @@ class FakeXnat:
         self.clock = clock
         self.requests = [] if requests is None else requests
         self.writers = Writers()
-        self.fail_link_save = False
         self.body = b""
         self.unexpected: list[str] = []
         self.read_timeouts: dict[str, float | None] = {}
@@ -412,13 +411,13 @@ class FakeXnat:
             ),
             (
                 "PUT",
-                r"/xapi/users/(?P<login>[^/]+)/(?P<name>enabled|verified)/(?P<flag>[^/]+)",
+                r"/xapi/users/(?P<login>[^/]+)/(?P<name>enabled|verified)/(?P<flag>true|false)",
                 self._put_flag,
             ),
             ("GET", r"/xapi/users", self._logins),
             ("POST", r"/xapi/users", self._create),
             ("GET", r"/xapi/users/profiles", self._profiles),
-            ("GET", r"/xapi/users/(?P<login>[^/]+?)(?P<slash>/?)", self._account),
+            ("GET", r"/xapi/users/(?P<login>[^/]+)/?", self._account),
             ("GET", r"/xapi/siteConfig/(?P<name>[^/]+)", self._setting),
             ("GET", r"/data/services/features", self._features),
         ]
@@ -513,9 +512,7 @@ class FakeXnat:
             "lastModified": account.last_modified,
         }
 
-    def _account(self, login: str, slash: str = "") -> httpx.Response:
-        if not slash:
-            login = re.sub(r"\.(json|xml)$", "", login)
+    def _account(self, login: str) -> httpx.Response:
         if login not in self.accounts:
             return httpx.Response(500, text="An error occurred initializing the user")
         return httpx.Response(200, json=self._profile(login))
@@ -534,11 +531,7 @@ class FakeXnat:
 
     def _put_flag(self, login: str, name: str, flag: str) -> httpx.Response:
         """XNAT saves only a changed flag; it answers 200 with no body."""
-        if flag not in ("true", "false"):
-            return httpx.Response(400)
-        account = self.accounts.get(login)
-        if account is None:
-            return httpx.Response(404)
+        account = self.accounts[login]
         if getattr(account, name) != (flag == "true"):
             setattr(account, name, flag == "true")
             self._saved(account)
@@ -548,35 +541,29 @@ class FakeXnat:
         """In the order of XNAT's validateUser: names, email and login (400),
         an existing login (409), the authorization (400)."""
         user = json.loads(self.body)
-        login = user.get("username") or ""
-        auth = user.get("authorization") or {}
+        login, auth = user["username"], user["authorization"]
         if not (
             VALID_LOGIN.fullmatch(login)
-            and VALID_EMAIL.fullmatch(user.get("email") or "")
+            and VALID_EMAIL.fullmatch(user["email"])
             and all(
-                (user.get(k) or "").strip() and VALID_NAME.fullmatch(user[k])
+                user[k].strip() and VALID_NAME.fullmatch(user[k])
                 for k in ("firstName", "lastName")
             )
         ):
             return httpx.Response(400, text="Invalid user")
         if login in self.accounts:
             return httpx.Response(409, text="The resource already exists.")
-        if not auth.get("authUser") or (
-            auth.get("authMethod"),
-            auth.get("authMethodId"),
-        ) != ("openid", "keycloak"):
+        if (auth["authMethod"], auth["authMethodId"]) != ("openid", "keycloak"):
             return httpx.Response(400, text="Invalid authorization information")
         account = self._saved(
             Account(
-                enabled=user.get("enabled", True),
-                verified=user.get("verified", True),
+                enabled=user["enabled"],
+                verified=user["verified"],
                 local_row=False,
                 names=(user["firstName"], user["lastName"], user["email"]),
             )
         )
         self.accounts[login] = account
-        if self.fail_link_save:
-            return httpx.Response(500, text="Error occurred creating user")
         account.links.append(("openid", "keycloak", auth["authUser"]))
         return httpx.Response(201, json=self._profile(login))
 
@@ -774,6 +761,7 @@ class World:
     clock: FakeClock
     tuning: Tuning
     tmp: object
+    requests: list[str]
     mappings: tuple[RoleMapping, ...] = (ADMIN,)
     dry_run: bool = False
     _worker: Worker | None = None
@@ -864,8 +852,8 @@ def no_unexpected_calls(world: World) -> None:
 
 def expect_requests(world: World, *lines: str) -> None:
     """The requests both fakes answered since the last call, in order."""
-    assert world.xnat.requests == list(lines)
-    world.xnat.requests.clear()
+    assert world.requests == list(lines)
+    world.requests.clear()
 
 
 @pytest.fixture
@@ -877,6 +865,7 @@ def world(tmp_path) -> Iterator[World]:
         clock,
         Tuning(xnat_request_delay=0.1),
         tmp_path,
+        requests,
     )
     yield world
     no_unexpected_calls(world)
