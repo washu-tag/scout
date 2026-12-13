@@ -293,9 +293,13 @@ below, as that account or as `admin` (section "Tools for the account sync runboo
   fixed-path login and, while account sync is live, grants that account no XNAT site role.
   The administrator therefore disables that account at offboarding with
   `PUT /xapi/users/<login>/enabled/false`, enables it with
-  `PUT /xapi/users/<login>/enabled/true`, and grants its XNAT site roles by hand. These
-  `PUT` paths reach the account (only XNAT's `GET /xapi/users/<login>` collides with the
-  nine names, XNAT 1.10.2.2 `UsersApi.java:560`); check the result in the list
+  `PUT /xapi/users/<login>/enabled/true`, and grants its XNAT site roles by hand with
+  `PUT` or `DELETE /xapi/users/<login>/roles/<role>`. These three-segment paths match no
+  fixed route of XNAT 1.10.2.2 (`UsersApi.java:560, 743, 761`). Shorter paths can:
+  `GET /xapi/users/<login>` for all nine logins, and for `profile`, `active` and `roles`
+  also two-segment paths such as `/xapi/users/<login>/enabled` or `.../roles`, which
+  match `profile/{username}`, `active/{username}` and `roles/{role}`
+  (`UsersApi.java:145, 259, 517, 661`). Check the result in the list
   `GET /xapi/users/profiles`. When no account exists, the administrator creates one under
   a free valid XNAT login with `POST /xapi/users`, as in the second case of `login_taken`.
 - `protected_login`: the derived XNAT login is the login of `admin`, of the reconciler's

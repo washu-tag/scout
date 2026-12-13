@@ -507,18 +507,20 @@ scenario_off_again() {
   log "ok: accounts keep their flags with account sync off"
 }
 
-# The reconciler's log lines that name no user, or one of this run's users.
+# The reconciler's log lines that name only this run's users; other lines are
+# counted, not printed.
 print_run_log() {
   local users=" ${MADE[*]:-} " logins="" user
   for user in "${MADE[@]}"; do logins+=" $(derived_login "$user")"; done
-  echo "=== reconciler log since $RUN_START (lines of other users left out)"
+  echo "=== reconciler log since $RUN_START, lines of this run's users"
   reconciler_log "$RUN_START" 2>/dev/null | awk -v users="$users" -v logins="$logins " '
-    { keep = 1
+    { named = 0; other = 0
       for (i = 1; i <= NF; i++) {
-        if ($i ~ /^keycloak_user=/) { v = substr($i, 15); if (!index(users, " " v " ")) keep = 0 }
-        if ($i ~ /^login=/) { v = substr($i, 7); if (!index(logins, " " v " ")) keep = 0 }
+        if ($i ~ /^keycloak_user=/) { named = 1; if (!index(users, " " substr($i, 15) " ")) other = 1 }
+        if ($i ~ /^login=/) { named = 1; if (!index(logins, " " substr($i, 7) " ")) other = 1 }
       }
-      if (keep) print }' || true
+      if (named && !other) print; else skipped++ }
+    END { printf "%d other lines not printed\n", skipped }' || true
 }
 
 record_start() {
@@ -541,8 +543,22 @@ restore_settings() {
   $KUBECTL rollout status "deploy/$RECONCILER" -n "$NS" --timeout="${WAIT}s" >/dev/null
 }
 
+# disable_run_account <login>: disables the account when XNAT shows it enabled;
+# fails when the account may still be enabled. Never exits.
+disable_run_account() {
+  local out
+  out=$(xnat GET "/xapi/users/$1/") || return 1
+  if [[ ! $(head -1 <<<"$out") =~ ^2 ]]; then
+    out=$(xnat GET /xapi/users) && [[ $(head -1 <<<"$out") =~ ^2 ]] &&
+      [ "$(tail -n +2 <<<"$out" | jq --arg l "$1" 'index($l) == null')" = true ]
+    return
+  fi
+  [ "$(tail -n +2 <<<"$out" | jq -r .enabled)" != false ] || return 0
+  out=$(xnat PUT "/xapi/users/$1/enabled/false") && [[ $(head -1 <<<"$out") =~ ^2 ]]
+}
+
 cleanup() {
-  local status=$? user login enabled failed=()
+  local status=$? user failed=()
   set +e
   print_run_log
   rename_group_back || failed+=("rename /$RENAMED_GROUP back to /scout-user")
@@ -552,17 +568,12 @@ cleanup() {
   fi
   for user in "${MADE[@]}"; do
     [ -z "$(kc_user_id "$user")" ] || delete_user "$user" || failed+=("delete Keycloak user $user")
-    login=$(derived_login "$user")
-    enabled=$(account_field "$login" enabled)
-    case "$enabled" in
-      false | absent) ;;
-      true) xnat_ok PUT "/xapi/users/$login/enabled/false" >/dev/null || failed+=("disable XNAT account $login") ;;
-      *) failed+=("check and disable XNAT account $login") ;;
-    esac
+    disable_run_account "$(derived_login "$user")" ||
+      failed+=("disable XNAT account $(derived_login "$user")")
   done
   [ "${#SKIPPED[@]}" -eq 0 ] || log "skipped: ${SKIPPED[*]}"
   if [ "${#failed[@]}" -gt 0 ]; then
-    printf 'CLEANUP FAILED: %s\n' "${failed[@]}" >&2
+    printf 'CLEANUP FAILED, left to do by hand: %s\n' "${failed[@]}" >&2
     [ "$status" -ne 0 ] || status=1
   fi
   exit "$status"
