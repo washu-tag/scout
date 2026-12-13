@@ -6,6 +6,10 @@ group makes only the mappings that need it skipped. Once `expired()` answers
 True, the groups not yet read count as failed reads and the users not yet
 looked up as failed lookups, so one check cannot hold the worker loop; the next
 check starts its lookups after the last user looked up.
+
+With account sync, both approval groups are read after the groups the mappings
+need, so a time limit that runs out leaves an approval group unread rather
+than skip a mapping.
 """
 
 from collections.abc import Callable, Iterable
@@ -16,6 +20,7 @@ from .errors import BadResponse, RequestFailed, Unavailable
 from .model import (
     APPROVAL_GROUPS,
     CheckResult,
+    KcMember,
     LiveUser,
     MappingCheck,
     RoleMapping,
@@ -29,15 +34,21 @@ class KeycloakReader(Protocol):
 
     def members(self, group_id: str) -> dict[str, bool]: ...
 
-    def user(self, username: str) -> LiveUser | None: ...
+    def member_rows(self, group_id: str) -> dict[str, KcMember]: ...
+
+    def user(
+        self, username: str, details: bool = False, names: bool = False
+    ) -> LiveUser | None: ...
 
     def user_enabled(self, username: str) -> bool | None: ...
 
 
-def needed_groups(mappings: Iterable[RoleMapping]) -> frozenset[str]:
+def needed_groups(
+    mappings: Iterable[RoleMapping], account_sync: bool = False
+) -> frozenset[str]:
     active = [m for m in mappings if not m.retire]
     groups = frozenset(m.group for m in active)
-    if groups <= frozenset(APPROVAL_GROUPS):
+    if groups <= frozenset(APPROVAL_GROUPS) and not account_sync:
         return groups
     return groups | frozenset(APPROVAL_GROUPS)
 
@@ -48,18 +59,28 @@ def run_check(
     mappings: tuple[RoleMapping, ...],
     linked_users: Iterable[str],
     lookup_resume: str = "",
+    account_sync: bool = False,
 ) -> CheckResult:
     groups = kc.top_level_groups()
     members: dict[str, frozenset[str]] = {}
     disabled: set[str] = set()
+    approval: dict[str, KcMember] = {}
     failures: dict[str, int] = {}
     outage: Unavailable | None = None
-    for path in sorted(needed_groups(mappings) & groups.keys()):
+    mapped = needed_groups(mappings) & groups.keys()
+    extra = (needed_groups(mappings, account_sync) - mapped) & groups.keys()
+    for path in sorted(mapped) + sorted(extra):
         if expired():
             failures[path] = 0
             continue
         try:
-            users = kc.members(groups[path])
+            if account_sync:
+                rows = kc.member_rows(groups[path])
+                users = {user: row.enabled for user, row in rows.items()}
+                if path in APPROVAL_GROUPS:
+                    approval.update(rows)
+            else:
+                users = kc.members(groups[path])
         except (RequestFailed, BadResponse, Unavailable) as exc:
             failures[path] = exc.status
             if isinstance(exc, Unavailable):
@@ -69,7 +90,9 @@ def run_check(
         disabled |= {user for user, enabled in users.items() if not enabled}
     if outage is not None and not members:
         raise outage
-    facts = UserFacts(members=members, disabled=frozenset(disabled))
+    facts = UserFacts(
+        members=members, disabled=frozenset(disabled), approval_members=approval
+    )
     checks = tuple(_check(m, frozenset(groups), facts) for m in mappings)
     if not any(c.skip for c in checks):
         return CheckResult(checks, facts, failures)

@@ -9,6 +9,11 @@ auth-link reads that only refresh what the in-memory copy already knows (a
 failed read again, a local holder every 15 minutes). While both are due,
 background work takes `Tuning.background_share` of XNAT time. Decisions come
 from `rules`; this module only orders the I/O and reports it.
+
+Account sync (ADR 0049), in modes `dry_run` and `live`: each completed
+Keycloak check, protected-settings read and 15-minute read of every account's
+flags plans the accounts; mode `live` queues disables after removal work,
+enables after grants, then create calls.
 """
 
 import logging
@@ -25,13 +30,21 @@ from .errors import (
     SigninRejected,
     Unavailable,
 )
-from .executor import ChangeResult, Executor, XnatApi
+from .account_rules import plan_accounts, readable_login, retry_key
+from .executor import AccountResult, ChangeResult, Executor, XnatApi
 from .httpio import Clock
 from .keycloak_check import KeycloakReader, run_check
 from .logfmt import event
 from .metrics import OUTCOME_UNKNOWN, Metrics, Snapshot
 from .model import (
+    APPROVAL_GROUPS,
+    AccountAction,
+    AccountChange,
+    AccountPlan,
+    AccountSyncMode,
     Action,
+    Blocked,
+    BlockReason,
     Change,
     CheckResult,
     MappingCheck,
@@ -40,7 +53,19 @@ from .model import (
     RoleMapping,
     SkipReason,
 )
-from .report import States, report_change, report_check, report_plan
+from .report import (
+    States,
+    account_failed_key,
+    account_planned_key,
+    blocked_key,
+    report_account_change,
+    report_account_plan,
+    report_approval_groups,
+    report_block,
+    report_change,
+    report_check,
+    report_plan,
+)
 from .rules import (
     changes_allowed,
     effective_dry_run,
@@ -61,6 +86,9 @@ FAILURES_BEFORE_BACKOFF = 3
 UNREAD = "unread"
 ROLES_READ = ("roles",)
 SETTINGS_READ = ("protected",)
+PROFILES_READ = ("profiles",)
+# The account writes whose lost answer leaves the outcome unknown.
+ACCOUNT_WRITES = ("create", "set_enabled", "set_verified")
 STEP_READS = {
     StepKind.PROTECTED: "settings",
     StepKind.ROLES: "roles",
@@ -71,8 +99,18 @@ STEP_READS = {
 
 class Order(IntEnum):
     REMOVAL_WORK = 0
-    GRANT = 1
-    PENDING = 2
+    DISABLE = 1
+    GRANT = 2
+    ENABLE = 3
+    CREATE = 4
+    PENDING = 5
+
+
+ACCOUNT_ORDERS = {
+    AccountAction.DISABLE: Order.DISABLE,
+    AccountAction.ENABLE: Order.ENABLE,
+    AccountAction.CREATE: Order.CREATE,
+}
 
 
 @dataclass(frozen=True)
@@ -82,6 +120,12 @@ class Item:
     role: str = ""
     change: Change | None = None
     login: str = ""
+    account: AccountChange | None = None
+
+
+def account_item(change: AccountChange) -> Item:
+    key = ("account", change.action.value, change.subject)
+    return Item(ACCOUNT_ORDERS[change.action], key, account=change)
 
 
 @dataclass
@@ -109,8 +153,10 @@ class Worker:
         tuning: Tuning,
         clock: Clock,
         metrics: Metrics,
+        account_mode: AccountSyncMode = AccountSyncMode.OFF,
     ) -> None:
         self.mappings = mappings
+        self.account_mode = account_mode
         self.dry_run = dry_run
         self.kc = kc
         self.tuning = tuning
@@ -148,6 +194,16 @@ class Worker:
         self.background_turn = False
         self.background_credit = 0.0
         self.lookup_resume = ""
+        # Account sync. Blocks are keyed by (Keycloak username, XNAT login);
+        # `account_failures` by (action, subject) holds the times of counted
+        # failures; `refreshes` counts completed full reads.
+        self.blocked: dict[tuple[str, str], Blocked] = {}
+        self.blocked_since: dict[str, float] = {}
+        self.account_plan: AccountPlan | None = None
+        self.account_failures: dict[tuple[AccountAction, str], list[float]] = {}
+        self.disable_due_since: dict[str, float] = {}
+        self.refreshes = 0
+        self.next_profiles_read = now
 
     def _roles(self) -> tuple[str, ...]:
         return tuple(m.role for m in self.mappings)
@@ -196,6 +252,9 @@ class Worker:
             due.append(max(read_at, free))
         if self.queue:
             due.append(free)
+        profiles_at = self._profiles_due_at()
+        if profiles_at is not None:
+            due.append(max(profiles_at, free))
         pending_at = self._pending_due_at()
         if pending_at is not None:
             due.append(max(pending_at, free))
@@ -243,12 +302,18 @@ class Worker:
         self.result_current = False
         try:
             limit = self.clock.now() + self.tuning.keycloak_check_limit
+            account_sync = (
+                {}
+                if self.account_mode is AccountSyncMode.OFF
+                else {"account_sync": True}
+            )
             result = run_check(
                 self.kc,
                 lambda: self.clock.now() >= limit,
                 self.mappings,
                 self._linked_users(),
                 self.lookup_resume,
+                **account_sync,
             )
         except Unavailable as exc:
             self._drop_round()
@@ -288,8 +353,11 @@ class Worker:
                 ]
             if any(c.skip is SkipReason.ROLE_UNDEFINED for c in result.checks):
                 self._enqueue(Item(Order.PENDING, ROLES_READ))
-            if any(self._dry(c.mapping) for c in result.checks):
+            if any(self._dry(c.mapping) for c in result.checks) or (
+                self._account_settings_wanted()
+            ):
                 self._enqueue(Item(Order.REMOVAL_WORK, SETTINGS_READ))
+            self._plan_accounts()
             self.metrics.check_duration.observe(self.clock.now() - started)
         self.next_check = self.clock.now() + self.tuning.check_interval
 
@@ -309,11 +377,23 @@ class Worker:
         )
         return removal_work or (grants and read_since)
 
+    def _account_settings_wanted(self) -> bool:
+        """Mode `dry_run` reads the protected settings at every check, mode
+        `live` only while they are unknown."""
+        if self.account_mode is AccountSyncMode.DRY_RUN:
+            return True
+        return (
+            self.account_mode is AccountSyncMode.LIVE
+            and self.copy.protected_settings is None
+        )
+
     def _drop_round(self) -> None:
         self.queue = [
             item
             for item in self.queue
-            if item.change is None and item.order is not Order.REMOVAL_WORK
+            if item.change is None
+            and item.account is None
+            and item.order is not Order.REMOVAL_WORK
         ]
         self.awaiting.clear()
 
@@ -357,6 +437,9 @@ class Worker:
         assert self.result is not None
         mapping = check.mapping
         plan = plan_mapping(check, self.result.facts, self.copy, self._protected())
+        if self.account_mode is AccountSyncMode.LIVE:
+            grants = tuple(c for c in plan.grants if self._grantable(c.login))
+            plan = replace(plan, grants=grants, pending={})
         if self._dry(mapping) and not self._settings_read():
             plan = replace(plan, removals=(), grants=())
         self.plans[mapping.role] = plan
@@ -379,6 +462,12 @@ class Worker:
                 Item(order, ("change", change.login, mapping.role), change=change)
             )
 
+    def _grantable(self, login: str) -> bool:
+        """While account sync is live: no grant to a disabled account, or to
+        a fixed-path login, whose flags the live read cannot return."""
+        flags = self.copy.known_flags(login)
+        return readable_login(login) and (flags is None or flags.enabled)
+
     def _replan(self, login: str) -> None:
         """Queue the changes of a login whose auth links were just read."""
         if self.result is None or not self.result_current:
@@ -391,17 +480,25 @@ class Worker:
     def _enqueue(self, item: Item) -> None:
         """Queue an item; a change waits for the next check while the Keycloak
         wait is active or once it was attempted in this check."""
-        if item.change is not None and (
-            self.waits[KEYCLOAK].active(self.clock.now())
-            or self.last_attempt.get(item.key, -1.0) >= self.check_started
-        ):
+        if item.change is not None and self._held_back(item.key):
             return
         self.queue = [i for i in self.queue if i.key != item.key] + [item]
+
+    def _held_back(self, key: tuple) -> bool:
+        return (
+            self.waits[KEYCLOAK].active(self.clock.now())
+            or self.last_attempt.get(key, -1.0) >= self.check_started
+        )
 
     def _enqueue_links(self, login: str, order: Order) -> None:
         self._enqueue(Item(order, ("links", login), login=login))
 
     # --- items ----------------------------------------------------------
+
+    def _profiles_due_at(self) -> float | None:
+        if self.account_mode is AccountSyncMode.OFF or not self.copy.full_read_done:
+            return None
+        return self.next_profiles_read
 
     def _pending_due_at(self) -> float | None:
         if not self.copy.full_read_done or not any(
@@ -430,6 +527,9 @@ class Worker:
         queued = [i for i in self.queue if i.order is Order.PENDING]
         if queued:
             return min(queued, key=self._priority)
+        profiles_at = self._profiles_due_at()
+        if profiles_at is not None and now >= profiles_at:
+            return Item(Order.PENDING, PROFILES_READ)
         pending_at = self._pending_due_at()
         if pending_at is not None and now >= pending_at:
             return Item(Order.PENDING, ("pending",))
@@ -511,7 +611,7 @@ class Worker:
                 if step.kind is StepKind.ROLES:
                     self._roles_tried()
                 self._list_step_failed(read, step.kind, status)
-        elif item.change is not None:
+        elif item.change is not None or item.account is not None:
             return
         elif item.login:
             self._link_read_failed(item.login, status)
@@ -523,13 +623,17 @@ class Worker:
             self._roles_read_failed(status)
         elif item.key == SETTINGS_READ:
             return
+        elif item.key == PROFILES_READ:
+            self._profiles_read_failed(status)
         else:
             self.metrics.read_failures.labels("logins").inc()
             event(logging.WARNING, "login_list_failed", status=status)
 
     def _run_item(self, item: Item) -> bool:
         """Run one queued item; return whether it sent a request."""
-        if item.change is not None:
+        if item.account is not None:
+            self._account_change(item.account)
+        elif item.change is not None:
             self._change(item.change)
         elif item.login:
             return self._link_read(item)
@@ -539,6 +643,8 @@ class Worker:
             self._roles_read()
         elif item.key == SETTINGS_READ:
             self._read_protected()
+        elif item.key == PROFILES_READ:
+            self._profiles_read()
         else:
             self._pending_read()
         return True
@@ -675,13 +781,221 @@ class Worker:
     def _settings_read(self) -> bool:
         return self.protected_read and changes_allowed(self.copy.protected_settings)
 
+    # --- account sync -------------------------------------------------------
+
+    def _profiles_read(self) -> None:
+        """The 15-minute read of every account's flags. A failed read leaves
+        the flags unknown and is retried after one check interval."""
+        self.next_profiles_read = self.clock.now() + self.tuning.pending_read_interval
+        try:
+            flags = self.executor.profiles()
+        except (RequestFailed, BadResponse) as exc:
+            self._profiles_read_failed(exc.status)
+            return
+        except (SigninRejected, SigninFailed):
+            self._profiles_unknown()
+            raise
+        self.copy.set_all_flags(flags)
+        self.copy.logins |= frozenset(flags)
+        for login in sorted(
+            flags.keys()
+            - self.copy.links.keys()
+            - self.copy.unreadable
+            - self.copy.link_retry
+        ):
+            self._enqueue_links(login, Order.PENDING)
+        if self.result_current:
+            self._plan_accounts()
+
+    def _profiles_unknown(self) -> None:
+        self.copy.flags_unknown()
+        self.next_profiles_read = self.clock.now() + self.tuning.check_interval
+
+    def _profiles_read_failed(self, status: int) -> None:
+        self._profiles_unknown()
+        self.metrics.read_failures.labels("profiles").inc()
+        event(logging.WARNING, "profiles_read_failed", status=status)
+
+    def _plan_accounts(self) -> None:
+        """Plan the accounts from the last completed Keycloak check; mode
+        `dry_run` logs the plan, mode `live` queues one item per change."""
+        if self.account_mode is AccountSyncMode.OFF or self.result is None:
+            return
+        facts = self.result.facts
+        report_approval_groups(self.states, facts, self.result.read_failures)
+        plan = plan_accounts(
+            facts,
+            self.copy,
+            self.copy.protected_settings,
+            self.blocked,
+            self.refreshes,
+        )
+        self.blocked = dict(plan.blocked)
+        self._update_blocked_since(plan)
+        if self.account_mode is AccountSyncMode.DRY_RUN:
+            if not self._settings_read():
+                self.account_plan = replace(plan, disables=(), enables=(), creates=())
+                return
+            self.account_plan = plan
+            report_account_plan(self.states, plan, dry=True)
+            return
+        self.account_plan = plan
+        report_account_plan(self.states, plan, dry=False)
+        self._update_due_disables(plan)
+        self._forget_failures(plan)
+        items: dict[tuple, Item] = {}
+        for change in (*plan.disables, *plan.enables, *plan.creates):
+            item = account_item(change)
+            if not self._held_back(item.key):
+                items[item.key] = item
+        self.queue = [i for i in self.queue if i.account is None] + list(items.values())
+
+    def _planned_users(self, plan: AccountPlan) -> set[str]:
+        return {c.user for c in plan.creates} | {
+            u for c in plan.enables for u in c.users
+        }
+
+    def _flags_known(self, logins: frozenset[str]) -> bool:
+        return all(self.copy.known_flags(login) is not None for login in logins)
+
+    def _update_blocked_since(self, plan: AccountPlan) -> None:
+        """A user's first time blocked is kept while the user has a block or
+        a planned change, so a block found again keeps its first time."""
+        now = self.clock.now()
+        blocked = {user for user, _ in self.blocked}
+        for user in blocked:
+            self.blocked_since.setdefault(user, now)
+        if not plan.evaluated:
+            return
+        keep = blocked | self._planned_users(plan)
+        for user in [u for u in self.blocked_since if u not in keep]:
+            if self._flags_known(self.copy.logins_naming(user)):
+                del self.blocked_since[user]
+
+    def _update_due_disables(self, plan: AccountPlan) -> None:
+        now = self.clock.now()
+        due = {c.login for c in plan.disables}
+        for login in due:
+            self.disable_due_since.setdefault(login, now)
+        if not plan.evaluated:
+            return
+        for login in [l for l in self.disable_due_since if l not in due]:
+            if self.copy.known_flags(login) is not None:
+                del self.disable_due_since[login]
+
+    def _forget_failures(self, plan: AccountPlan) -> None:
+        """Counted failures of a change that an evaluated plan no longer
+        holds; an enable's only once its account's flags are known."""
+        if not plan.evaluated:
+            return
+        planned = {
+            (c.action, c.subject)
+            for c in (*plan.disables, *plan.enables, *plan.creates)
+        }
+        for action, subject in list(self.account_failures):
+            if (action, subject) in planned or (
+                action is AccountAction.ENABLE
+                and self.copy.known_flags(subject) is None
+            ):
+                continue
+            del self.account_failures[(action, subject)]
+
+    def _account_change(self, change: AccountChange) -> None:
+        if not self._settings_read() and not self._read_protected(account=change):
+            return
+        try:
+            result = self.executor.apply_account(change, self._protected())
+        except Unavailable as exc:
+            if exc.service == XNAT and exc.call in ACCOUNT_WRITES:
+                unknown = AccountResult(
+                    Outcome.FAILED,
+                    failure=OUTCOME_UNKNOWN,
+                    status=exc.status,
+                    counted=exc.call == "create",
+                )
+                self._account_result(change, unknown)
+            raise
+        if result.keycloak_read:
+            self.streak[KEYCLOAK] = 0
+        self._account_result(change, result)
+        if result.error is not None and not isinstance(
+            result.error, (RequestFailed, BadResponse)
+        ):
+            raise result.error
+
+    def _account_result(self, change: AccountChange, result: AccountResult) -> None:
+        """Record what one account item found, then report it."""
+        now = self.clock.now()
+        if result.retry_links:
+            self.copy.link_read_failed(result.retry_links)
+            self.last_attempt[("links", result.retry_links)] = now
+        report_account_change(self.metrics, self.states, change, result)
+        subject = (change.action, change.subject)
+        if result.outcome in (Outcome.APPLIED, Outcome.DROPPED, Outcome.BLOCKED):
+            self.account_failures.pop(subject, None)
+            if change.action is AccountAction.DISABLE:
+                self.disable_due_since.pop(change.login, None)
+        if result.outcome is Outcome.BLOCKED:
+            assert result.blocked is not None
+            self._block(change, result.blocked, result.users, result.status)
+        if result.counted:
+            self._count_failure(change, now)
+
+    def _count_failure(self, change: AccountChange, now: float) -> None:
+        """At the limit within the window the change's users are blocked."""
+        subject = (change.action, change.subject)
+        window = self.tuning.account_failure_window
+        times = [t for t in self.account_failures.get(subject, []) if now - t <= window]
+        times.append(now)
+        if len(times) < self.tuning.account_failures_before_block:
+            self.account_failures[subject] = times
+            return
+        self.account_failures.pop(subject, None)
+        self._block(change, BlockReason.REPEATED_FAILURE, change.users)
+
+    def _block(
+        self,
+        change: AccountChange,
+        reason: BlockReason,
+        enable_users: frozenset[str],
+        status: int = 0,
+    ) -> None:
+        """Block the create's user, or `enable_users` on the enable's
+        account; the retry key is computed after the item's reads were
+        recorded."""
+        assert self.result is not None
+        now = self.clock.now()
+        users = (
+            (change.user,)
+            if change.action is AccountAction.CREATE
+            else sorted(enable_users)
+        )
+        for user in users:
+            key = retry_key(
+                change.action,
+                user,
+                change.login,
+                self.result.facts,
+                self.copy,
+                self._protected(),
+                self.refreshes,
+            )
+            self.blocked[(user, change.login)] = Blocked(change.action, reason, key)
+            self.blocked_since.setdefault(user, now)
+            report_block(self.states, user, change.login, reason, False, status)
+
     def _change(self, change: Change) -> None:
         if not self._settings_read() and not self._read_protected(change):
             return
         assert self.result is not None
         check = next(c for c in self.result.checks if c.mapping.role == change.role)
+        require_enabled = (
+            change.action is Action.GRANT and self.account_mode is AccountSyncMode.LIVE
+        )
         try:
-            result = self.executor.apply(change, check, self._protected())
+            result = self.executor.apply(
+                change, check, self._protected(), require_enabled
+            )
         except Unavailable as exc:
             if exc.service == XNAT and exc.call == change.action.value:
                 self._report_change(
@@ -703,13 +1017,20 @@ class Worker:
         ):
             raise result.error
 
-    def _read_protected(self, change: Change | None = None) -> bool:
+    def _read_protected(
+        self, change: Change | None = None, account: AccountChange | None = None
+    ) -> bool:
         """Read both protected settings once per check; on failure, drop every
-        queued change until the next check. A check with a dry-run mapping
-        reads them before its holder reads, so that a dry-run plan leaves out
-        the accounts that the settings name."""
+        queued change and account item until the next check. A check with a
+        dry-run mapping reads them before its holder reads, so that a dry-run
+        plan leaves out the accounts that the settings name."""
         queued = [i.change for i in self.queue if i.change is not None]
         dropped = [change, *queued] if change is not None else queued
+        queued_accounts = [i.account for i in self.queue if i.account is not None]
+        accounts = (
+            [account, *queued_accounts] if account is not None else queued_accounts
+        )
+        before = self.copy.protected_settings
         try:
             result = self.executor.protected()
         except Exception as exc:
@@ -727,20 +1048,29 @@ class Worker:
                 setting=result.setting,
                 reason=result.reason,
                 status=result.status,
-                dropped=len(dropped),
+                dropped=len(dropped) + len(accounts),
             )
             for action, role in sorted({(c.action.value, c.role) for c in dropped}):
                 self.metrics.change_failures.labels(
                     action, role, "protected_unreadable"
                 ).inc()
+            for action in sorted({c.action.value for c in accounts}):
+                self.metrics.account_change_failures.labels(
+                    action, "protected_unreadable"
+                ).inc()
             self._drop_changes()
             return False
         self.protected_read = True
         self.states.retain("protected", set())
+        if self.account_mode is AccountSyncMode.DRY_RUN or (
+            self.account_mode is AccountSyncMode.LIVE
+            and self.copy.protected_settings != before
+        ):
+            self._plan_accounts()
         return True
 
     def _drop_changes(self) -> None:
-        self.queue = [i for i in self.queue if i.change is None]
+        self.queue = [i for i in self.queue if i.change is None and i.account is None]
 
     def _fill_step(self) -> bool:
         """Run one full-read step; return whether it sent a request."""
@@ -813,6 +1143,7 @@ class Worker:
             return
         self.copy.replace_logins(read.logins)
         self.copy.full_read_done = True
+        self.refreshes += 1
         self.full_read_complete[read.kind] = self.clock.wall()
         keep = {i.key for i in self.queue} | {
             ("links", login) for login in self.copy.link_retry
@@ -928,6 +1259,42 @@ class Worker:
             self.due_since.pop((change.login, change.role), None)
         report_change(self.metrics, self.states, change, result)
 
+    def _account_snapshot(self, now: float) -> dict[str, object]:
+        """The Snapshot fields of account sync; live-only and dry-run-only
+        gauges stay None in the other mode."""
+        if self.account_mode is AccountSyncMode.OFF:
+            return {}
+        plan = self.account_plan or AccountPlan()
+        changes = (*plan.disables, *plan.enables, *plan.creates)
+        self.states.retain("account_planned", {account_planned_key(c) for c in changes})
+        self.states.retain("account_failed", {account_failed_key(c) for c in changes})
+        self.states.retain("blocked", {blocked_key(u, l) for u, l in self.blocked})
+        fields: dict[str, object] = {
+            "approval_groups_unread": (
+                None
+                if self.result is None
+                else tuple(
+                    g for g in APPROVAL_GROUPS if g not in self.result.facts.members
+                )
+            )
+        }
+        if self.account_mode is AccountSyncMode.DRY_RUN:
+            fields["planned_accounts"] = {
+                a.value: sum(1 for c in changes if c.action is a) for a in AccountAction
+            }
+            return fields
+        users: dict[str, set[str]] = {r.value: set() for r in BlockReason}
+        for (user, _), block in self.blocked.items():
+            users[block.reason].add(user)
+        fields["blocked"] = {reason: len(u) for reason, u in users.items()}
+        fields["oldest_blocked_age"] = now - min(
+            self.blocked_since.values(), default=now
+        )
+        fields["oldest_due_disable_age"] = now - min(
+            self.disable_due_since.values(), default=now
+        )
+        return fields
+
     def _publish(self) -> None:
         self.states.retain(
             "change_failed",
@@ -993,6 +1360,7 @@ class Worker:
             full_read_complete=dict(self.full_read_complete),
             backoff={service: wait.active(now) for service, wait in self.waits.items()},
             credentials_rejected=dict(self.rejected),
+            **self._account_snapshot(now),
         )
 
     def _mapping(self, role: str) -> RoleMapping:
