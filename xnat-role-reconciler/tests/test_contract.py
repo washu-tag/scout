@@ -1,10 +1,15 @@
 """The endpoint contract asserted against the fakes.
 
-`contract_cases.py` holds answers recorded from a real XNAT, so a passing run
-means the fakes answer as XNAT and Keycloak answered. The account-sync cases
-also run against the real XNAT and Keycloak with CONTRACT_REAL=1, XNAT_URL,
+`contract_cases.py` holds the answers of XNAT and Keycloak, so a passing run
+means the fakes answer as those services do. The account-sync cases also run
+against the real XNAT and Keycloak with CONTRACT_REAL=1, XNAT_URL,
 XNAT_ADMIN_PASSWORD, KC_URL, KC_ADMIN_PASSWORD, and KUBECTL and
 XNAT_NAMESPACE for the SQL setups; they change data, so only on a testbed.
+XNAT_URL must reach XNAT's Service directly, for example
+`kubectl port-forward -n xnat svc/<XNAT service> 8080:80` with
+XNAT_URL=http://localhost:8080, because Scout's ingress sends every request
+that is not a bearer request through oauth2-proxy, which refuses the
+runner's Basic sign-in and session cookie.
 """
 
 import base64
@@ -329,6 +334,7 @@ class RealTarget:
         self.kc_headers = {"Authorization": f"Bearer {token}"}
         self.created: list[tuple[str, str]] = []
         self.logins: list[str] = []
+        self.projects: list[str] = []
 
     def names(self) -> dict[str, str]:
         return names(secrets.token_hex(4))
@@ -342,7 +348,7 @@ class RealTarget:
     def sql(self, statement: str) -> None:
         kubectl = shlex.split(os.environ.get("KUBECTL", "kubectl"))
         namespace = os.environ.get("XNAT_NAMESPACE", "xnat")
-        pod = subprocess.run(
+        pod = run(
             [
                 *kubectl,
                 "get",
@@ -353,14 +359,10 @@ class RealTarget:
                 "cnpg.io/cluster=xnat-postgres,cnpg.io/instanceRole=primary",
                 "-o",
                 "name",
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT,
-        ).stdout.strip()
+            ]
+        ).strip()
         assert pod, "no primary pod of the XNAT PostgreSQL cluster"
-        subprocess.run(
+        run(
             [
                 *kubectl,
                 "exec",
@@ -378,14 +380,14 @@ class RealTarget:
                 "xnat",
                 "-c",
                 statement,
-            ],
-            check=True,
-            capture_output=True,
-            timeout=TIMEOUT,
+            ]
         )
 
     def remove_auth_rows(self, login: str) -> None:
         self.sql(f"DELETE FROM xhbm_xdat_user_auth WHERE xdat_username = '{login}'")
+
+    def clear_enabled(self, login: str) -> None:
+        self.sql(f"UPDATE xdat_user SET enabled = NULL WHERE login = '{login}'")
 
     def add_old_role(self, login: str) -> None:
         self.sql(
@@ -420,16 +422,49 @@ class RealTarget:
         return group_id
 
     def cleanup(self) -> None:
-        """Delete the run's Keycloak users and groups, and disable the run's
-        XNAT accounts (XNAT cannot delete an account)."""
-        for kind, item in self.created:
-            self.kc.delete(
-                f"/admin/realms/scout/{kind}/{item}", headers=self.kc_headers
+        """Disable the run's XNAT accounts first (XNAT cannot delete an
+        account), then delete its project and its Keycloak users and groups.
+        Each call runs whatever the others did; the teardown then fails naming
+        what was left."""
+        calls = [
+            (self.xnat, "PUT", f"/xapi/users/{login}/enabled/false", self.xnat_headers)
+            for login in self.logins
+        ]
+        calls += [
+            (
+                self.xnat,
+                "DELETE",
+                f"/data/projects/{project}?removeFiles=true",
+                self.xnat_headers,
             )
-        for login in self.logins:
-            self.xnat.put(
-                f"/xapi/users/{login}/enabled/false", headers=self.xnat_headers
-            )
+            for project in self.projects
+        ]
+        calls += [
+            (self.kc, "DELETE", f"/admin/realms/scout/{kind}/{item}", self.kc_headers)
+            for kind, item in self.created
+        ]
+        left = []
+        for client, method, path, headers in calls:
+            try:
+                status = client.request(method, path, headers=headers).status_code
+            except Exception as exc:
+                status = type(exc).__name__
+            if not isinstance(status, int) or not 200 <= status < 300:
+                left.append(f"{method} {path}: {status}")
+        if left:
+            pytest.fail("cleanup left: " + "; ".join(left))
+
+
+def run(command: list[str]) -> str:
+    """stdout of `command`; a failure names the exit status and the start of
+    stderr, never stdout, which can carry rows."""
+    try:
+        return subprocess.run(
+            command, check=True, capture_output=True, timeout=TIMEOUT
+        ).stdout.decode()
+    except subprocess.CalledProcessError as exc:
+        stderr = exc.stderr[:300].decode(errors="replace")
+        pytest.fail(f"{command[0]} exit {exc.returncode}: {stderr}")
 
 
 def names(suffix: str) -> dict[str, str]:
@@ -481,9 +516,12 @@ def setup_accounts(target, setup: str, n: dict[str, str]) -> None:
         target.remove_auth_rows(n["login"])
     if setup == "old-role":
         target.add_old_role(n["login"])
+    if setup == "null-enabled":
+        target.clear_enabled(n["login"])
     if setup == "project":
         path = fill("/data/projects/{project}", n)
         assert send(target, "PUT", path).status_code in (200, 201)
+        target.projects.append(n["project"])
 
 
 def rows_of(body: object, login: str) -> list[dict]:
@@ -541,6 +579,9 @@ def check_account_body(target, rule: str, response: httpx.Response, n) -> None:
             if r.get("username") in expected
         }
         check(found == expected, status, "flags", found)
+    elif rule == "profiles-login-disabled":
+        found = [(r["enabled"], r["verified"]) for r in rows_of(body, n["login"])]
+        check(found == [(False, True)], status, "flags", found)
     elif rule == "profiles-omit-login":
         listed = bool(rows_of(body, n["login"]))
         check(not listed, status, "login listed", listed)
@@ -584,13 +625,11 @@ def test_xnat_account_contract(target, case: SequenceCase):
 
 
 @pytest.mark.parametrize(
-    ("case_id", "setup", "request_kind", "rule", "real_only"),
+    ("case_id", "setup", "request_kind", "real_only"),
     KC_ACCOUNT_CASES,
     ids=[c[0] for c in KC_ACCOUNT_CASES],
 )
-def test_keycloak_account_contract(
-    target, case_id, setup, request_kind, rule, real_only
-):
+def test_keycloak_account_contract(target, case_id, setup, request_kind, real_only):
     if real_only and not target.real:
         pytest.skip("real Keycloak only")
     n = target.names()
@@ -600,35 +639,40 @@ def test_keycloak_account_contract(
     realm = "/admin/realms/scout"
     search = {"username": n["user"], "exact": "true", "briefRepresentation": "true"}
 
-    def get(path: str, params: dict) -> list[dict]:
+    def get(path: str, params: dict) -> tuple[int, list[dict]]:
         answer = target.kc.get(
             f"{realm}{path}", params=params, headers=target.kc_headers
         )
-        assert answer.status_code == 200, answer.status_code
-        return [r for r in answer.json() if r.get("username") == n["user"]]
+        status = answer.status_code
+        check(status == 200, status, f"GET {path}", status)
+        return status, [r for r in answer.json() if r.get("username") == n["user"]]
 
     if request_kind == "rename":
-        user_id = get("/users", search)[0]["id"]
+        _, rows = get("/users", search)
+        user_id = rows[0]["id"]
         answer = target.kc.put(
             f"{realm}/users/{user_id}",
             json={"username": f"{n['user']}-renamed"},
             headers=target.kc_headers,
         )
-        assert answer.status_code == 400, answer.status_code
-        kept = get("/users", search)[0]["id"] == user_id
-        check(kept, 200, "id kept", kept)
+        check(answer.status_code == 400, answer.status_code, "rename", "refused")
+        status, rows = get("/users", search)
+        kept = [r["id"] for r in rows] == [user_id]
+        check(kept, status, "id kept", kept)
         return
     if request_kind == "members":
-        rows = get(f"/groups/{group_id}/members", {"briefRepresentation": "true"})
+        status, rows = get(
+            f"/groups/{group_id}/members", {"briefRepresentation": "true"}
+        )
     else:
-        rows = get("/users", search)
-    check(len(rows) == 1, 200, "rows", len(rows))
+        status, rows = get("/users", search)
+    check(len(rows) == 1, status, "rows", len(rows))
     row = rows[0]
     kind = type(row["createdTimestamp"]).__name__
-    check(kind == "int", 200, "createdTimestamp type", kind)
+    check(kind == "int", status, "createdTimestamp type", kind)
     present = tuple(bool(row.get(k)) for k in ("firstName", "lastName", "email"))
-    if rule == "created-and-names":
-        check(all(present), 200, "names and email set", present)
+    if setup == "names":
+        check(all(present), status, "names and email set", present)
     else:
         shape = ("lastName" in row, present[0])
-        check(shape == (False, True), 200, "lastName key, firstName set", shape)
+        check(shape == (False, True), status, "lastName key, firstName set", shape)

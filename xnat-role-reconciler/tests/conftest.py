@@ -9,7 +9,9 @@ test, and every request is logged so a test can assert what was *not* sent.
 Both fakes also append each request to one shared list (`expect_requests`),
 and `before` runs another writer's action between two of the reconciler's
 requests. The contract cases of `contract_cases.py` bind each route to the
-real service's answer.
+real service's answer: recorded for the role reconciler's routes, expected
+from the XNAT 1.10.2.1 source for the account-sync routes until the
+CONTRACT_REAL=1 run on the testbed binds them.
 """
 
 from __future__ import annotations

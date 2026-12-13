@@ -1,5 +1,6 @@
 """XNAT REST answers recorded from a real XNAT 1.10.2.1 and 1.10.1, and Keycloak
-Admin REST answers recorded from a real Keycloak 26.8.2.
+Admin REST answers recorded from a real Keycloak 26.8.2; the account-sync block
+at the end holds answers expected from source, which the testbed run binds.
 
 `test_contract.py` asserts them against `FakeXnat` and `FakeKeycloak`, so the
 fakes answer as the real services did. Each XNAT case: (id, setup, method, path
@@ -202,6 +203,10 @@ SESSION_CASES = [
 
 # --- account sync (ADR 0049) ---------------------------------------------
 #
+# The answers below are expected from the XNAT 1.10.2.1 and openid plugin
+# 2.0.0 source and the Keycloak 26.8.2 Admin REST API; the CONTRACT_REAL=1
+# run on the testbed binds them.
+#
 # A sequence case runs its setup, then its steps in order, one second apart.
 # Paths and JSON bodies name the case's accounts through placeholders:
 # {login}, {login2}, {login3} (XNAT logins), {user}, {user2} (Keycloak
@@ -213,12 +218,15 @@ SESSION_CASES = [
 # ("linked", then that flag cleared); "three" ({login} linked, {login2}
 # disabled, {login3} unverified); "no-auth-row" ("linked", then every auth row
 # of {login} deleted with SQL); "old-role" ("linked", then DataManager in the
-# older role table with SQL); "project" ("linked", and project {project}).
+# older role table with SQL); "project" ("linked", and project {project});
+# "null-enabled" ("linked", then xdat_user.enabled of {login} set to NULL with
+# SQL).
 #
 # Body rules: "any", "empty", "json-empty-list", "keycloak-link-only" (exactly
 # one auth row: openid/keycloak naming {user}), "account-flags" ({login},
 # enabled, verified, integer lastModified), "profiles-three" (the rows of
-# "three" with their flags and integer lastModified), "profiles-omit-login"
+# "three" with their flags and integer lastModified), "profiles-login-disabled"
+# ({login}'s row: enabled false, verified true), "profiles-omit-login"
 # (no row for {login}), "near-now" (lastModified within 120 s of the
 # runner's clock), "caller-profile" (on 200, the profile of the signed-in
 # account). `capture` reads lastModified ({login}'s row of a list): "first"
@@ -392,6 +400,17 @@ XNAT_SEQUENCE_CASES = [
         (flag("enabled", "false"), read(body="near-now")),
         real_only=True,
     ),
+    # XNAT's single-account read turns a NULL enabled into true
+    # (XDATUser.isEnabled), the profile list into false (getInt == 1).
+    SequenceCase(
+        "null-enabled-reads-disagree",
+        "null-enabled",
+        (
+            read(body="account-flags"),
+            read(body="profiles-login-disabled", path="/xapi/users/profiles"),
+        ),
+        real_only=True,
+    ),
     moves(
         "project-add-moves-last-modified",
         "project",
@@ -409,35 +428,17 @@ XNAT_SEQUENCE_CASES = [
     ),
 ]
 
-# Keycloak cases: (id, setup, request, rule, real_only). Setups: "names" (user
-# {user} with first name, last name and email, in group {group}),
-# "no-last-name" (the same without a last name). Requests: "members" (the
-# group's brief member list), "user" (the brief exact search for {user}),
-# "rename" (PUT the user with another username, as the realm administrator).
-# Rules: "created-and-names" ({user}'s row has an integer createdTimestamp and
-# all three values), "no-last-name" ({user}'s row has no lastName key),
-# "rename-refused" (400, and the username is unchanged).
+# Keycloak cases: (id, setup, request, real_only). Setups: "names" (user
+# {user} with first name, last name and email, in group {group}): {user}'s row
+# has an integer createdTimestamp and all three values; "no-last-name" (the
+# same without a last name): the row has an integer createdTimestamp, a first
+# name and no lastName key. Requests: "members" (the group's brief member
+# list), "user" (the brief exact search for {user}), "rename" (PUT the user
+# with another username, as the realm administrator: 400, and the user keeps
+# its id).
 KC_ACCOUNT_CASES = [
-    (
-        "members-brief-has-created-and-names",
-        "names",
-        "members",
-        "created-and-names",
-        False,
-    ),
-    (
-        "members-brief-omits-empty-names",
-        "no-last-name",
-        "members",
-        "no-last-name",
-        False,
-    ),
-    (
-        "user-exact-brief-has-created-and-names",
-        "names",
-        "user",
-        "created-and-names",
-        False,
-    ),
-    ("admin-rename-refused", "names", "rename", "rename-refused", True),
+    ("members-brief-has-created-and-names", "names", "members", False),
+    ("members-brief-omits-empty-names", "no-last-name", "members", False),
+    ("user-exact-brief-has-created-and-names", "names", "user", False),
+    ("admin-rename-refused", "names", "rename", True),
 ]
