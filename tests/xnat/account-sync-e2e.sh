@@ -31,7 +31,8 @@
 #
 # Every Keycloak user the script makes has a random suffix and is deleted on
 # exit; XNAT cannot delete an account, so the script disables the run's XNAT
-# accounts instead. Output names only the run's own users.
+# accounts instead, and the account of AUTHORIZED_USER_USERNAME when the run
+# created it. Output names only the run's own users.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -53,7 +54,10 @@ U1="u1-$SUFFIX@example.org"
 U2="u2-$SUFFIX"
 U3="u3-$SUFFIX"
 U4="u4-$SUFFIX"
+NAME_TAG=$(tr 0-9 g-p <<<"$SUFFIX")
 MADE=()
+PROFILE_VALUES=()
+AUTHORIZED_HAD_ACCOUNT=""
 SWITCHED=false
 START_SYNC=""
 START_DRY_RUN=""
@@ -174,14 +178,15 @@ kc_group_id() { kc GET "/groups?search=$1&exact=true" | jq -r --arg g "$1" '.[] 
 # make_user <username> <group> [no-last-name]: a Keycloak user with a password,
 # names and email, in one top-level group.
 make_user() {
-  local body user_id group_id
-  body=$(jq -nc --arg u "$1" --arg p "$PASSWORD" --arg n "${3:-}" '
-    {username: $u, enabled: true, emailVerified: true, firstName: "Sync",
-     email: (($u | gsub("@"; "-")) + "@example.test"),
+  local body user_id group_id first="Sync$NAME_TAG" last="Test$NAME_TAG" email="${1//@/-}@example.test"
+  body=$(jq -nc --arg u "$1" --arg p "$PASSWORD" --arg n "${3:-}" --arg f "$first" --arg l "$last" --arg e "$email" '
+    {username: $u, enabled: true, emailVerified: true, firstName: $f, email: $e,
      credentials: [{type: "password", value: $p, temporary: false}]}
-    + (if $n == "no-last-name" then {} else {lastName: "Test"} end)')
+    + (if $n == "no-last-name" then {} else {lastName: $l} end)')
   kc POST /users "$body" >/dev/null
   MADE+=("$1")
+  PROFILE_VALUES+=("$first" "$email")
+  [ "${3:-}" = no-last-name ] || PROFILE_VALUES+=("$last")
   user_id=$(kc_user_id "$1")
   group_id=$(kc_group_id "$2")
   [ -n "$user_id" ] || fail "Keycloak user $1 not found after creating it"
@@ -287,6 +292,7 @@ check_ready() {
 # switch <enabled> <dry-run>: set account sync's two values, read every
 # account's flags each minute, wait for the start-up fill.
 switch() {
+  check_log_private
   SWITCHED=true
   helm_upgrade "$1" "$2" || fail "helm upgrade with accountSync.enabled=$1, accountSync.dryRun=$2"
   k set env "deploy/$RECONCILER" -n "$NS" "$READ_INTERVAL_ENV=60" >/dev/null ||
@@ -298,6 +304,19 @@ switch() {
 }
 
 reconciler_log() { k logs "deploy/$RECONCILER" -n "$NS" --since-time="$1"; }
+
+# check_log_private: the running pod's log since the run started holds no first
+# name, last name or email of the run's users (ADR 0049). Prints only a count.
+check_log_private() {
+  local lines count
+  [ "${#PROFILE_VALUES[@]}" -gt 0 ] || return 0
+  lines=$(reconciler_log "$RUN_START") || fail "cannot read the reconciler's log"
+  count=$(grep -cFf <(printf '%s\n' "${PROFILE_VALUES[@]}") <<<"$lines") ||
+    [ $? -eq 1 ] || fail "cannot search the reconciler's log"
+  [ "$count" -eq 0 ] ||
+    fail "$count reconciler log lines hold a first name, last name or email of the run's users"
+  log "ok: no first name, last name or email of the run's users in the reconciler's log"
+}
 
 # logged <event> <key=value>...: a log line of the event since the scenario
 # started carries every field given, compared as whole fields.
@@ -317,7 +336,8 @@ logged() {
 # Keycloak and checks that XNAT signed in the derived XNAT login.
 sign_in() {
   (cd "$ROOT/tests/auth" &&
-    XNAT_SYNC_USERNAME=$1 XNAT_SYNC_PASSWORD=$PASSWORD XNAT_SYNC_LOGIN=$(derived_login "$1") \
+    KEYCLOAK_ADMIN_PASSWORD=$KC_ADMIN_PASSWORD XNAT_SYNC_USERNAME=$1 XNAT_SYNC_PASSWORD=$PASSWORD \
+      XNAT_SYNC_LOGIN=$(derived_login "$1") \
       timeout 600 npx playwright test tests/xnat-account-sync.spec.ts --reporter=line) ||
     fail "browser sign-in of $1 to XNAT"
   log "ok: $1 signed in to XNAT as $(derived_login "$1")"
@@ -419,6 +439,8 @@ scenario_live_reuse() {
   wait_for "event=account_disabled for $U1" logged account_disabled "login=$login" "keycloak_user=$U1"
   wait_for "$login lost Administrator" lacks_admin_role "$login"
   make_user "$U1" scout-admin
+  wait_for "event=account_blocked reason=reuse_guard for $U1" \
+    logged account_blocked "keycloak_user=$U1" "login=$login" reason=reuse_guard
   wait_for "blocked_users{reason=reuse_guard} at least 1" \
     metric_at_least blocked_users 'reason="reuse_guard"' 1
   wait_checks 1
@@ -523,6 +545,15 @@ print_run_log() {
     END { printf "%d other lines not printed\n", skipped }' || true
 }
 
+# record_authorized_account: whether AUTHORIZED_USER_USERNAME has an XNAT
+# account before live account sync can create one.
+record_authorized_account() {
+  local enabled
+  enabled=$(account_field "$(derived_login "$AUTHORIZED_USER_USERNAME")" enabled) ||
+    fail "cannot read the XNAT account of AUTHORIZED_USER_USERNAME"
+  if [ "$enabled" = absent ]; then AUTHORIZED_HAD_ACCOUNT=false; else AUTHORIZED_HAD_ACCOUNT=true; fi
+}
+
 record_start() {
   local env
   env=$(k get "deploy/$RECONCILER" -n "$NS" -o json) || fail "cannot read deployment/$RECONCILER in $NS"
@@ -571,6 +602,10 @@ cleanup() {
     disable_run_account "$(derived_login "$user")" ||
       failed+=("disable XNAT account $(derived_login "$user")")
   done
+  if [ "$AUTHORIZED_HAD_ACCOUNT" = false ]; then
+    disable_run_account "$(derived_login "$AUTHORIZED_USER_USERNAME")" ||
+      failed+=("disable XNAT account $(derived_login "$AUTHORIZED_USER_USERNAME")")
+  fi
   [ "${#SKIPPED[@]}" -eq 0 ] || log "skipped: ${SKIPPED[*]}"
   if [ "${#failed[@]}" -gt 0 ]; then
     printf 'CLEANUP FAILED, left to do by hand: %s\n' "${failed[@]}" >&2
@@ -583,7 +618,9 @@ case "${1:-}" in
   all)
     [ "${ALLOW_LIVE:-}" = true ] ||
       fail "set ALLOW_LIVE=true to run all: live account sync changes the XNAT accounts of every user"
+    : "${AUTHORIZED_USER_USERNAME:?}"
     record_start
+    record_authorized_account
     trap cleanup EXIT
     scenario_off
     scenario_dry_run
@@ -595,16 +632,19 @@ case "${1:-}" in
     scenario_live_signin_first
     scenario_live_group_missing
     scenario_off_again
+    check_log_private
     ;;
   off)
     record_start
     trap cleanup EXIT
     scenario_off
+    check_log_private
     ;;
   dry-run)
     record_start
     trap cleanup EXIT
     scenario_dry_run
+    check_log_private
     ;;
   *) echo "usage: $0 all | off | dry-run" >&2; exit 2 ;;
 esac
