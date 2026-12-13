@@ -3642,7 +3642,7 @@ SCENARIOS = [
         ],
         [put("ann", "enabled", False)],
         {},
-        id="hand-enable-after-reuse-block-kept",
+        id="hand-enable-after-reuse-block-stays-enabled",
     ),
     pytest.param(
         [ANN],
