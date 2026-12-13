@@ -309,8 +309,12 @@ below, as that account or as `admin` (section "Tools for the account sync runboo
 - `login_taken`: another account holds the derived XNAT login. Compare that account with
   the Keycloak user (`event=account_blocked` names both). When the administrator confirms
   that the account is the user's own, whatever other sign-in methods the account has (such
-  as a password or LDAP), the administrator adds the Keycloak auth link in XNAT's
-  database, then restarts the reconciler:
+  as a password or LDAP), the administrator first puts the user in the mapped Keycloak
+  group of each mapped XNAT site role the account holds (such as `/scout-admin` for
+  `Administrator`): the linked account is a managed account, so the reconciler's next
+  Keycloak check removes each mapped XNAT site role whose group the user is not in. The
+  administrator then adds the Keycloak auth link in XNAT's database and restarts the
+  reconciler:
 
   ```sql
   INSERT INTO xhbm_xdat_user_auth (created, disabled, enabled, timestamp, auth_method,
