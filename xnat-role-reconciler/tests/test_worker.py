@@ -4090,6 +4090,9 @@ PLANNED_ONCE = [
 ]
 
 
+PROFILES_FAIL = fault("GET", "/xapi/users/profiles$", 500)
+
+
 def xnat_backoff(seconds):
     return lambda w: setattr(w.worker.waits["xnat"], "until", w.clock.now() + seconds)
 
@@ -4128,6 +4131,22 @@ def xnat_backoff(seconds):
             [],
             PLANNED_ONCE,
             id="xnat-backoff-keeps-plan",
+        ),
+        pytest.param(
+            DRY,
+            (ADMIN,),
+            [SETTLE, PROFILES_FAIL, wait(QUARTER), TICK, TICK],
+            [],
+            PLANNED_ONCE,
+            id="profiles-read-failed-keeps-plan",
+        ),
+        pytest.param(
+            DRY,
+            (ADMIN,),
+            [SETTLE, leave("new"), TICK, join("new"), TICK],
+            [],
+            [*PLANNED_ONCE, PLANNED_ONCE[1]],
+            id="create-planned-again-logged-again",
         ),
         pytest.param(
             LIVE,
@@ -4485,6 +4504,11 @@ def test_logged(world, caplog, mode, people, steps, select, expected):
             ],
             [logging.ERROR, logging.DEBUG, logging.DEBUG],
             id="kept-through-an-unevaluated-plan",
+        ),
+        pytest.param(
+            [SETTLE, TICK, PROFILES_FAIL, wait(QUARTER), TICK, TICK],
+            [logging.ERROR] + [logging.DEBUG] * 4,
+            id="kept-through-a-failed-profiles-read",
         ),
     ],
 )

@@ -1263,8 +1263,20 @@ class Worker:
             return {}
         plan = self.account_plan or AccountPlan()
         changes = (*plan.disables, *plan.enables, *plan.creates)
-        self.states.retain("account_planned", {account_planned_key(c) for c in changes})
-        self.states.retain("account_failed", {account_failed_key(c) for c in changes})
+        flags_unknown = {
+            key
+            for key in self.states.current
+            if key[0] in ("account_planned", "account_failed")
+            and key[1] != AccountAction.CREATE.value
+            and self.copy.known_flags(key[2]) is None
+        }
+        self.states.retain(
+            "account_planned",
+            {account_planned_key(c) for c in changes} | flags_unknown,
+        )
+        self.states.retain(
+            "account_failed", {account_failed_key(c) for c in changes} | flags_unknown
+        )
         self.states.retain("blocked", {blocked_key(u, l) for u, l in self.blocked})
         fields: dict[str, object] = {
             "approval_groups_unread": (
