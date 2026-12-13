@@ -3710,6 +3710,21 @@ def test_two_workers_overlap(live):
     ) == ([POST, POST], [("openid", "keycloak", "ann")], {}, {}, {})
 
 
+def ann_administrator(w):
+    w.kc.add_user("ann", SCOUT_ADMIN)
+    w.xnat.accounts["ann"].roles.add("Administrator")
+
+
+def scout_user_unreadable(w):
+    w.kc.faults.add("GET", f"/groups/{w.kc.groups[SCOUT_USER]}/members$", 500)
+
+
+def check_only(w):
+    """The next Keycloak check, without the items it queues."""
+    w.clock.advance(w.tuning.check_interval)
+    w.worker.step()
+
+
 OFFBOARDED_ANN = [SETTLE, leave("ann")]
 
 
@@ -3754,12 +3769,26 @@ OFFBOARDED_ANN = [SETTLE, leave("ann")]
             ],
             id="flags-unknown",
         ),
+        pytest.param(
+            [
+                ann_administrator,
+                SETTLE,
+                leave("ann"),
+                check_only,
+                scout_user_unreadable,
+                check_only,
+                SETTLE,
+            ],
+            id="queued-items-of-the-last-check",
+        ),
     ],
 )
 def test_waits_until_inputs_known(world, steps):
-    """Account sync changes nothing while an input is unknown; the offboarded
-    user's account stays enabled."""
-    assert play_case(world, [ANN], steps) == ([], {})
+    """Account sync changes nothing while an input is unknown, also when the
+    last check's removals keep its queue; the offboarded user's account stays
+    enabled."""
+    writes, blocked = play_case(world, [ANN], steps)
+    assert ([w for w in writes if "/roles/" not in w], blocked) == ([], {})
 
 
 def test_queue_order(world):

@@ -818,7 +818,9 @@ class Worker:
 
     def _plan_accounts(self) -> None:
         """Plan the accounts from the last completed Keycloak check; mode
-        `dry_run` logs the plan, mode `live` queues one item per change."""
+        `dry_run` logs the plan, mode `live` queues one item per change. A
+        plan that cannot be evaluated keeps the last plan and, in mode `live`,
+        drops the queued account items."""
         if self.account_mode is AccountSyncMode.OFF or self.result is None:
             return
         facts = self.result.facts
@@ -832,20 +834,21 @@ class Worker:
         )
         self.blocked = dict(plan.blocked)
         self._update_blocked_since(plan)
-        dry = self.account_mode is AccountSyncMode.DRY_RUN
-        if not plan.evaluated or (dry and not self._settings_read()):
+        if self.account_mode is AccountSyncMode.DRY_RUN:
+            if plan.evaluated and self._settings_read():
+                self.account_plan = plan
+                report_account_plan(self.states, plan, dry=True)
             return
-        self.account_plan = plan
-        report_account_plan(self.states, plan, dry=dry)
-        if dry:
-            return
-        self._update_due_disables(plan)
-        self._forget_failures(plan)
         items: dict[tuple, Item] = {}
-        for change in (*plan.disables, *plan.enables, *plan.creates):
-            item = account_item(change)
-            if not self._held_back(item.key):
-                items[item.key] = item
+        if plan.evaluated:
+            self.account_plan = plan
+            report_account_plan(self.states, plan, dry=False)
+            self._update_due_disables(plan)
+            self._forget_failures(plan)
+            for change in (*plan.disables, *plan.enables, *plan.creates):
+                item = account_item(change)
+                if not self._held_back(item.key):
+                    items[item.key] = item
         self.queue = [i for i in self.queue if i.account is None] + list(items.values())
 
     def _planned_users(self, plan: AccountPlan) -> set[str]:
