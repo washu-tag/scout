@@ -4055,6 +4055,16 @@ def test_profiles_read_failure_logged(live, caplog):
     ]
 
 
+PLANNED_ONCE = [
+    "event=account_planned action=disable login=old keycloak_user=old dry_run=true",
+    "event=account_planned action=create login=new keycloak_user=new dry_run=true",
+]
+
+
+def xnat_backoff(seconds):
+    return lambda w: setattr(w.worker.waits["xnat"], "until", w.clock.now() + seconds)
+
+
 @pytest.mark.parametrize(
     ("mode", "mappings", "steps", "writes", "planned"),
     [
@@ -4063,12 +4073,7 @@ def test_profiles_read_failure_logged(live, caplog):
             (ADMIN,),
             [SETTLE],
             [],
-            [
-                "event=account_planned action=disable login=old keycloak_user=old "
-                "dry_run=true",
-                "event=account_planned action=create login=new keycloak_user=new "
-                "dry_run=true",
-            ],
+            PLANNED_ONCE,
             id="logs-plan-writes-nothing",
         ),
         pytest.param(
@@ -4076,13 +4081,24 @@ def test_profiles_read_failure_logged(live, caplog):
             (ADMIN,),
             [SETTLE, join("old", SCOUT_ADMIN), TICK],
             ["PUT /xapi/users/old/roles/Administrator"],
-            [
-                "event=account_planned action=disable login=old keycloak_user=old "
-                "dry_run=true",
-                "event=account_planned action=create login=new keycloak_user=new "
-                "dry_run=true",
-            ],
+            PLANNED_ONCE,
             id="roles-still-change",
+        ),
+        pytest.param(
+            DRY,
+            (ADMIN,),
+            [SETTLE, TICK, fault("GET", "/primaryAdminUsername$", 500), TICK, TICK],
+            [],
+            PLANNED_ONCE,
+            id="failed-settings-read-keeps-plan",
+        ),
+        pytest.param(
+            DRY,
+            (ADMIN,),
+            [SETTLE, xnat_backoff(90), TICK, TICK, TICK],
+            [],
+            PLANNED_ONCE,
+            id="xnat-backoff-keeps-plan",
         ),
         pytest.param(
             LIVE,
@@ -4104,18 +4120,29 @@ def test_dry_run(world, caplog, mode, mappings, steps, writes, planned):
     )
 
 
-def test_dry_run_gauge_empty_before_settings_read(world):
-    """Until the check's protected-settings read succeeds the dry-run plan
-    holds no change."""
+NO_PLANNED = {"action=create": 0.0, "action=disable": 0.0, "action=enable": 0.0}
+
+
+@pytest.mark.parametrize(
+    ("steps", "expected"),
+    [
+        pytest.param(
+            [SETTINGS_FAIL, SETTLE], NO_PLANNED, id="empty-before-first-settings-read"
+        ),
+        pytest.param(
+            [SETTLE, fault("GET", "/primaryAdminUsername$", 500), TICK],
+            {**NO_PLANNED, "action=create": 1.0},
+            id="kept-after-a-failed-settings-read",
+        ),
+    ],
+)
+def test_dry_run_planned_gauge(world, steps, expected):
+    """The dry-run plan holds no change until a check's protected-settings
+    read succeeds; a later failed read keeps the last plan."""
     world.mode = DRY
     world.people(Person("new", account=None))
-    world.play(SETTLE)
-    held = world.samples("planned_account_changes")
-    world.play(SETTINGS_FAIL, TICK)
-    assert (held, world.samples("planned_account_changes")) == (
-        {"action=create": 1.0, "action=disable": 0.0, "action=enable": 0.0},
-        {"action=create": 0.0, "action=disable": 0.0, "action=enable": 0.0},
-    )
+    world.play(*steps)
+    assert world.samples("planned_account_changes") == expected
 
 
 def ignore_puts(ignored_name):
@@ -4413,14 +4440,33 @@ def test_logged(world, caplog, mode, people, steps, select, expected):
     assert [m for m in caplog.messages if select(m)] == expected
 
 
-def test_repeated_failure_logged_at_debug(world, caplog):
+@pytest.mark.parametrize(
+    ("steps", "expected"),
+    [
+        pytest.param(
+            [SETTLE, TICK], [logging.ERROR, logging.DEBUG], id="again-at-debug"
+        ),
+        pytest.param(
+            [
+                SETTLE,
+                TICK,
+                fault("GET", "/members$", 500, times=2, fake="kc"),
+                TICK,
+                TICK,
+            ],
+            [logging.ERROR, logging.DEBUG, logging.DEBUG],
+            id="kept-through-an-unevaluated-plan",
+        ),
+    ],
+)
+def test_repeated_failure_logged_at_debug(world, caplog, steps, expected):
     caplog.set_level(logging.DEBUG, logger="xnat-role-reconciler")
     play_case(
         world,
         [Person("old", groups=())],
-        [fault("PUT", "/enabled/false$", 500, times=3), SETTLE, TICK],
+        [fault("PUT", "/enabled/false$", 500, times=100), *steps],
     )
-    assert levels(caplog, "account_change_failed") == [logging.ERROR, logging.DEBUG]
+    assert levels(caplog, "account_change_failed") == expected
 
 
 def gauges(world) -> tuple:

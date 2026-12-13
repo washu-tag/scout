@@ -832,15 +832,13 @@ class Worker:
         )
         self.blocked = dict(plan.blocked)
         self._update_blocked_since(plan)
-        if self.account_mode is AccountSyncMode.DRY_RUN:
-            if not self._settings_read():
-                self.account_plan = replace(plan, disables=(), enables=(), creates=())
-                return
-            self.account_plan = plan
-            report_account_plan(self.states, plan, dry=True)
+        dry = self.account_mode is AccountSyncMode.DRY_RUN
+        if not plan.evaluated or (dry and not self._settings_read()):
             return
         self.account_plan = plan
-        report_account_plan(self.states, plan, dry=False)
+        report_account_plan(self.states, plan, dry=dry)
+        if dry:
+            return
         self._update_due_disables(plan)
         self._forget_failures(plan)
         items: dict[tuple, Item] = {}
@@ -877,17 +875,13 @@ class Worker:
         due = {c.login for c in plan.disables}
         for login in due:
             self.disable_due_since.setdefault(login, now)
-        if not plan.evaluated:
-            return
         for login in [l for l in self.disable_due_since if l not in due]:
             if self.copy.known_flags(login) is not None:
                 del self.disable_due_since[login]
 
     def _forget_failures(self, plan: AccountPlan) -> None:
-        """Counted failures of a change that an evaluated plan no longer
-        holds; an enable's only once its account's flags are known."""
-        if not plan.evaluated:
-            return
+        """Counted failures of a change that the plan no longer holds; an
+        enable's only once its account's flags are known."""
         planned = {
             (c.action, c.subject)
             for c in (*plan.disables, *plan.enables, *plan.creates)
