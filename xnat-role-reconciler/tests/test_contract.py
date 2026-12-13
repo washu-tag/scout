@@ -386,14 +386,25 @@ class RealTarget:
     def remove_auth_rows(self, login: str) -> None:
         self.sql(f"DELETE FROM xhbm_xdat_user_auth WHERE xdat_username = '{login}'")
 
+    def user_sql(self, login: str, statement: str) -> None:
+        """XNAT reads xdat:user from xs_item_cache; XnatHttpUtils.java:47 clears it the same way."""
+        self.sql(statement)
+        self.sql(
+            "DELETE FROM xs_item_cache WHERE contents LIKE"
+            f" 'Item:(0(xdat:user)((login:string)=({login})%'"
+        )
+
     def clear_enabled(self, login: str) -> None:
-        self.sql(f"UPDATE xdat_user SET enabled = NULL WHERE login = '{login}'")
+        self.user_sql(
+            login, f"UPDATE xdat_user SET enabled = NULL WHERE login = '{login}'"
+        )
 
     def add_old_role(self, login: str) -> None:
-        self.sql(
+        self.user_sql(
+            login,
             "INSERT INTO xdat_r_xdat_role_type_assign_xdat_user"
             " (xdat_user_xdat_user_id, xdat_role_type_role_name)"
-            f" SELECT xdat_user_id, 'DataManager' FROM xdat_user WHERE login = '{login}'"
+            f" SELECT xdat_user_id, 'DataManager' FROM xdat_user WHERE login = '{login}'",
         )
 
     def add_kc_user(self, user: str, group: str, last_name: bool) -> str:
