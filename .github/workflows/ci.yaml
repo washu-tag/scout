@@ -1710,6 +1710,16 @@ jobs:
       - name: 'XNAT role reconciler: running'
         shell: bash
         run: bash tests/xnat/reconciler-smoke.sh on
+      - name: 'XNAT account sync: off'
+        shell: bash
+        env:
+          HELM: sudo -E helm
+        run: bash tests/xnat/account-sync-e2e.sh off
+      - name: 'XNAT account sync: dry-run'
+        shell: bash
+        env:
+          HELM: sudo -E helm
+        run: bash tests/xnat/account-sync-e2e.sh dry-run
       # Only Prometheus's namespace may reach the reconciler's metrics port; this job
       # deploys no Prometheus, so the namespace is created empty for the allowed case.
       - name: 'NetworkPolicy tests'

@@ -38,6 +38,19 @@ def deployment_env(manifests: str) -> dict[str, str]:
     raise AssertionError("no Deployment rendered")
 
 
+ACCOUNT_SYNC_ENV = (f"{ENV_PREFIX}ACCOUNT_SYNC", f"{ENV_PREFIX}ACCOUNT_SYNC_DRY_RUN")
+
+
+def without_account_sync_values(manifests: str) -> list[dict]:
+    docs = [doc for doc in yaml.safe_load_all(manifests) if doc]
+    for doc in docs:
+        if doc["kind"] == "Deployment":
+            for entry in doc["spec"]["template"]["spec"]["containers"][0]["env"]:
+                if entry["name"] in ACCOUNT_SYNC_ENV:
+                    entry["value"] = None
+    return docs
+
+
 @pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
 def test_mapping_cases(case):
     """The list is the pod's env, so a changed list restarts the pod."""
@@ -88,6 +101,41 @@ def test_defaults_render_the_hardened_pod():
     assert json.loads(env[f"{ENV_PREFIX}MAPPINGS"]) == [
         {"keycloak_group": "/scout-admin", "xnat_role": "Administrator"}
     ]
+
+
+def test_defaults_render_account_sync_false():
+    result = render()
+    assert result.returncode == 0, result.stderr
+    env = deployment_env(result.stdout)
+    assert [env[name] for name in ACCOUNT_SYNC_ENV] == ["false", "false"]
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        pytest.param('{"enabled": true}', ["true", "false"], id="switch-on"),
+        pytest.param(
+            '{"enabled": true, "dryRun": true}', ["true", "true"], id="own-dry-run"
+        ),
+        pytest.param('{"dryRun": true}', ["false", "true"], id="dry-run-alone"),
+        pytest.param('{"enabled": "true"}', "accountSync.enabled", id="enabled-string"),
+        pytest.param('{"enabled": null}', "accountSync.enabled", id="enabled-null"),
+        pytest.param('{"dryRun": 1}', "accountSync.dryRun", id="dry-run-number"),
+    ],
+)
+def test_account_sync_values(values, expected):
+    """A setting changes only its variable, so the pod restarts with it."""
+    result = render("--set-json", f"accountSync={values}")
+    if isinstance(expected, str):
+        assert result.returncode != 0
+        assert f"{expected} must be true or false" in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    env = deployment_env(result.stdout)
+    assert [env[name] for name in ACCOUNT_SYNC_ENV] == expected
+    assert without_account_sync_values(result.stdout) == without_account_sync_values(
+        render().stdout
+    )
 
 
 def test_optional_objects_can_be_turned_off():

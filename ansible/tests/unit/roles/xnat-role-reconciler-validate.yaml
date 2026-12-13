@@ -8,6 +8,10 @@
         xnat_role_reconciler_xnat_password: "{{ case.password | default('xnat-password') }}"
         xnat_role_reconciler_xnat_username: "{{ case.username | default('xnat-role-reconciler') }}"
         xnat_role_reconciler_dry_run: '{{ case.dry_run if "dry_run" in case else false }}'
+        xnat_role_reconciler_account_sync: '{{ case.account_sync if "account_sync" in case else false }}'
+        xnat_role_reconciler_account_sync_dry_run: '{{ case.account_sync_dry_run if "account_sync_dry_run" in case else false }}'
+        xnat_plugins_all: '{{ case.plugins if "plugins" in case else xnat_plugins_default }}'
+        keycloak_xnat_client_secret: xnat-secret
         xnat_role_reconciler_helm_chart_ref: '{{ _chart }}'
         xnat_role_reconciler_mappings: >-
           {{ case.mappings if 'mappings' in case

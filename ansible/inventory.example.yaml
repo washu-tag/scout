@@ -469,6 +469,10 @@ k3s_cluster:
     # xnat_role_reconciler_mappings:
     #   - { keycloak_group: /scout-admin, xnat_role: Administrator }
     #   - { keycloak_group: /xnat-form-manager, xnat_role: CustomFormManager }
+    # Account sync (ADR 0049): XNAT accounts follow Keycloak approval. Run its
+    # own dry-run first and review the planned account changes.
+    # xnat_role_reconciler_account_sync: true
+    # xnat_role_reconciler_account_sync_dry_run: true
     #
     # XNAT's Postgres cluster. Role defaults are sized for dev; a production
     # starting point (storage can't be enlarged later on local-path):

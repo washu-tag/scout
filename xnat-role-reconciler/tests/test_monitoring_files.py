@@ -5,7 +5,12 @@ from pathlib import Path
 
 from prometheus_client.metrics import MetricWrapperBase
 
-from scout_xnat_role_reconciler.metrics import PREFIX, Metrics, Snapshot
+from scout_xnat_role_reconciler.metrics import (
+    ACCOUNT_SYNC_CALLS,
+    PREFIX,
+    Metrics,
+    Snapshot,
+)
 
 ROOT = Path(__file__).parents[2]
 ALERTS = sorted(
@@ -30,8 +35,30 @@ SUFFIXES = {
 }
 
 
+ACCOUNT_SYNC_FAMILIES = {
+    f"{PREFIX}_{name}"
+    for name in (
+        "account_changes_total",
+        "account_change_failures_total",
+        "blocked_users",
+        "oldest_blocked_user_age_seconds",
+        "oldest_due_disable_age_seconds",
+        "planned_account_changes",
+        "approval_group_unavailable",
+    )
+}
+ACCOUNT_SYNC_SNAPSHOT = Snapshot(
+    last_check_success=1.0,
+    blocked={"no_profile": 1},
+    oldest_blocked_age=1.0,
+    oldest_due_disable_age=1.0,
+    planned_accounts={"create": 1},
+    approval_groups_unread=("/scout-user",),
+)
+
+
 def exported() -> set[str]:
-    metrics = Metrics(["Administrator"])
+    metrics = Metrics(["Administrator"], account_sync=True)
     metrics.snapshot = Snapshot(last_check_success=1.0)
     return {
         family.name + suffix
@@ -41,7 +68,7 @@ def exported() -> set[str]:
 
 
 def exported_labels() -> dict[str, set[str]]:
-    metrics = Metrics(["Administrator"])
+    metrics = Metrics(["Administrator"], account_sync=True)
     metrics.snapshot = Snapshot(last_check_success=1.0)
     labels = {}
     for wrapper in vars(metrics).values():
@@ -100,8 +127,31 @@ def test_backoff_and_credentials_rejected_export_both_services_when_clear():
     }
 
 
-def test_twelve_alert_files():
-    assert len(ALERTS) == 12
+def test_alert_files():
+    assert len(ALERTS) == 17
+
+
+def series(account_sync: bool) -> set[tuple[str, tuple]]:
+    metrics = Metrics(["Administrator"], account_sync=account_sync)
+    metrics.snapshot = ACCOUNT_SYNC_SNAPSHOT
+    return {
+        (sample.name, tuple(sorted(sample.labels.items())))
+        for family in metrics.registry.collect()
+        for sample in family.samples
+        if not sample.name.endswith("_created")
+    }
+
+
+def test_off_mode_exports_no_new_series():
+    on, off = series(True), series(False)
+    new = {
+        (name, labels)
+        for name, labels in on
+        if name in ACCOUNT_SYNC_FAMILIES
+        or dict(labels).get("call") in ACCOUNT_SYNC_CALLS
+    }
+    assert {name for name, _ in new} >= ACCOUNT_SYNC_FAMILIES
+    assert off == on - new
 
 
 def test_alerts_and_dashboard_query_only_exported_metrics():
