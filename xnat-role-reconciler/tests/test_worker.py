@@ -3380,6 +3380,39 @@ def kc_first_name(user, name):
     return lambda w: setattr(w.kc.users[user], "first_name", name)
 
 
+def xnat_backoff(seconds):
+    return lambda w: setattr(w.worker.waits["xnat"], "until", w.clock.now() + seconds)
+
+
+def so_far(*writes, blocked=None):
+    """The XNAT writes and the blocks at this point of the run."""
+
+    def step(w):
+        assert (account_writes(w), blocks(w)) == (list(writes), blocked or {})
+
+    return step
+
+
+def xnat_silent(*steps):
+    """`steps` send no XNAT request."""
+
+    def step(w):
+        mark = len(w.xnat.log)
+        w.play(*steps)
+        assert w.xnat.log[mark:] == []
+
+    return step
+
+
+def xnat_credential_refused(w):
+    w.xnat.expire_sessions()
+    w.xnat.password = "changed"
+
+
+def xnat_password_changed(w):
+    (w.tmp / "xnat-password").write_text("changed")
+
+
 def no_requests_about(login):
     """The next check sends no XNAT request about `login`."""
 
@@ -3576,6 +3609,62 @@ SCENARIOS = [
         [POST, POST],
         {("ann", "ann"): "create_rejected"},
         id="retried-at-daily-refresh",
+    ),
+    pytest.param(
+        [],
+        [
+            SETTLE,
+            join("ann", SCOUT_USER, SCOUT_ADMIN),
+            TICK,
+            so_far(POST),
+            TICK,
+        ],
+        [POST, "PUT /xapi/users/ann/roles/Administrator"],
+        {},
+        id="grant-a-check-after-the-create",
+    ),
+    pytest.param(
+        [ANN],
+        [
+            SETTLE,
+            leave("ann"),
+            TICK,
+            recreate("ann"),
+            TICK,
+            so_far(
+                put("ann", "enabled", False), blocked={("ann", "ann"): "reuse_guard"}
+            ),
+            by_hand("ann", "enabled", True),
+            TICK,
+            TICK,
+            wait(QUARTER),
+            TICK,
+        ],
+        [put("ann", "enabled", False)],
+        {},
+        id="hand-enable-after-reuse-block-kept",
+    ),
+    pytest.param(
+        [ANN],
+        [SETTLE, leave("ann"), xnat_backoff(300), xnat_silent(TICK, TICK), wait(300)],
+        [put("ann", "enabled", False)],
+        {},
+        id="xnat-backoff-holds-account-items",
+    ),
+    pytest.param(
+        [ANN],
+        [
+            SETTLE,
+            leave("ann"),
+            xnat_credential_refused,
+            TICK,
+            xnat_silent(TICK, TICK),
+            xnat_password_changed,
+            TICK,
+        ],
+        [put("ann", "enabled", False)],
+        {},
+        id="refused-credential-holds-account-items",
     ),
 ]
 
@@ -4091,10 +4180,6 @@ PLANNED_ONCE = [
 
 
 PROFILES_FAIL = fault("GET", "/xapi/users/profiles$", 500)
-
-
-def xnat_backoff(seconds):
-    return lambda w: setattr(w.worker.waits["xnat"], "until", w.clock.now() + seconds)
 
 
 @pytest.mark.parametrize(
