@@ -9,8 +9,9 @@
 > usually gets an account at a following Keycloak check instead of at a first sign-in, ADR
 > 0049's blocked-user alert replaces the pending-user alert, a reused Keycloak username
 > usually no longer reaches the old account, and the consequences below for a grant to a
-> pending user, for script-only users, and for the accounts of deleted or renamed users no
-> longer hold.
+> pending user, for script-only users, and for the accounts of deleted or renamed users
+> no longer hold, apart from XNAT sessions that are already open, which ADR 0049 leaves
+> out of its scope.
 
 ## Context
 
@@ -99,8 +100,8 @@ Requirements:
     mapping is skipped for an undefined XNAT site role, the two XNAT site settings that
     name protected accounts while a mapping is in dry-run, the start-up fill and the
     daily refresh (all defined in section How the reconciler works).
-    (Amended by ADR 0049: account sync adds its reads and its create, enable and
-    disable requests.)
+    (Amended by ADR 0049: account sync adds its reads and its create, enable, disable
+    and verified-flag requests.)
 11. Correct a mapped XNAT site role granted or removed by hand on a managed account
     within about a minute, and a change to an account's auth links within a day.
 
@@ -179,7 +180,10 @@ is one of ADR 0049's blocked users.)
    users exist, the reconciler reads XNAT's list of logins (`GET /xapi/users`, one
    request) every 15 minutes to find new accounts (the *pending-user read*). XNAT answers
    that request with an empty list when its query fails, so the reconciler treats a list
-   without its own login as a failed read.
+   without its own login as a failed read. (Amended by ADR 0049: while account sync is
+   live, the reconciler grants no XNAT site role to a disabled account or to an account
+   with an ADR 0049 fixed-path login (whose enabled flag the live read cannot return), and
+   ADR 0049's 15-minute read of XNAT's user list replaces the pending-user read.)
 
 Before each grant or removal, the reconciler makes the *live read*: the account's auth
 links and XNAT site roles from XNAT, and the Keycloak users that those auth links name
@@ -251,11 +255,12 @@ each further sign-in counts toward XNAT locking the account. After one refusal t
 reconciler stops sending XNAT requests until its password changes, it restarts (`make
 install-xnat` restarts it after repairing the account), or 6 hours pass (then one
 sign-in), and a critical alert fires. A refused Keycloak credential raises the same
-alert. The reconciler also treats an XNAT answer 403 to a holder read, to the read of
-XNAT's list of logins, to the read of the XNAT site roles XNAT defines, or to the read
-of an XNAT site setting as a refusal of its credentials, for example after the
-reconciler's XNAT account lost `Administrator`; granting `Administrator` back by hand
-does not make the reconciler resume.
+alert. The reconciler also treats an XNAT answer 403 as a refusal of its credentials,
+for example after the reconciler's XNAT account lost `Administrator`, unless the request
+is a read of one account's auth links, flags or XNAT site roles, a grant or a removal
+(Amended by ADR 0049: the read of one account's flags is ADR 0049's, and a 403 to ADR
+0049's other requests is a refusal); granting `Administrator` back by hand does not make
+the reconciler resume.
 
 ### Sessions
 
@@ -343,11 +348,11 @@ sets them.
   pending-user read still run). So that the plan leaves out the accounts that live mode
   would leave out, the reconciler reads the two XNAT site settings that name protected
   accounts at every Keycloak check while a mapping is in dry-run, before the holder reads,
-  and logs no planned change while either XNAT site setting cannot be read. An entry with `dry_run: true` stays in dry-run while the
-  others run live, so that an operator sees which grants made by hand a new mapping would
-  remove. A mapping applies changes only when both `xnat_role_reconciler_dry_run` and the
-  entry's `dry_run` are false; an entry's `dry_run: false` never overrides the global
-  dry-run.
+  and logs no planned change while either XNAT site setting cannot be read. An entry
+  with `dry_run: true` stays in dry-run while the others run live, so that an operator
+  sees which grants made by hand a new mapping would remove. A mapping applies changes
+  only when both `xnat_role_reconciler_dry_run` and the entry's `dry_run` are false; an
+  entry's `dry_run: false` never overrides the global dry-run.
 - **Retiring a mapping:** `retire: true` removes the mapping's XNAT site role from every
   managed account. A retiring mapping does not read its Keycloak group, so a retiring
   mapping also works after the Keycloak group is deleted. The operator previews with
@@ -401,7 +406,7 @@ alerts, each with a runbook entry, fire when:
   within 30 minutes, or 4 XNAT reads failed within an hour;
 - a mapping has been skipped for 5 minutes, or a pending user has needed an operator for
   an hour (Amended by ADR 0049: while account sync is live, ADR 0049's blocked-user
-  alert replaces this alert);
+  alert replaces the pending-user alert);
 - no start-up fill or daily refresh has completed for 26 hours;
 - dry-run has had planned changes for 90% of the last 24 hours;
 - the pod restarted 3 times within 30 minutes, or the reconciler hit an unexpected error.
@@ -460,8 +465,8 @@ alerts, each with a runbook entry, fire when:
   account waits for the daily refresh.
 - Right after a start-up (every upgrade restarts the pod), and while XNAT or Keycloak is
   slow or unavailable, a removal can be delayed.
-- XNAT load (Amended by ADR 0049: plus account sync's reads and its create, enable and
-  disable requests):
+- XNAT load (Amended by ADR 0049: plus account sync's reads and its create, enable,
+  disable and verified-flag requests):
   1,440 requests a day per mapping for the holder read, about one per XNAT
   account a day for the daily refresh, up to 96 a day for the pending-user read, and a
   few per change. Three more reads normally send nothing: up to 96 a day for each holder

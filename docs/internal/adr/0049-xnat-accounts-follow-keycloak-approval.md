@@ -3,16 +3,20 @@
 **Date:** 2026-12
 **Status:** Proposed
 **Decision Owner:** TAG Team
-**Amends:** ADR 0044 at eight places, each marked in ADR 0044 with "(Amended by ADR
+**Amends:** ADR 0044 at ten places, each marked in ADR 0044 with "(Amended by ADR
 0049: …)", so `grep -n "ADR 0049" docs/internal/adr/0044-*.md` finds them after the
 note at the top of ADR 0044:
 
 - Context: requirement 10
 - Section "XNAT accounts and their auth links": when a pending user stops being pending
+- Section "How the reconciler works": step 5 (one place, on the grant and the
+  pending-user read)
+- Section "Skipped mappings": which XNAT answers 403 count as a refusal of the
+  reconciler's credentials
 - Section "Operations": the pending-user alert
 - Section "Security": a new Keycloak user who reuses a username
-- Section "Consequences": the grant to a pending user, the XNAT load, the script-only
-  user, and disabling the accounts of deleted or renamed users
+- Section "Consequences", four places: the grant to a pending user, the XNAT load, the
+  script-only user, and disabling the accounts of deleted or renamed users
 
 ## Context
 
@@ -37,13 +41,17 @@ Terms from ADR 0044, with the gist of each:
 - *Keycloak auth link*: XNAT's record that ties an XNAT account to a Keycloak username. A
   *managed account* is an account with at least one Keycloak auth link that is neither a
   *protected account* (such as XNAT's `admin`) nor an *unreadable account* (whose links
-  XNAT does not return).
+  XNAT does not return). For account sync, a managed account also excludes an account
+  with a *fixed-path login* (section Creating); ADR 0044's removals still cover such an
+  account.
 - *In-memory copy*: the reconciler's copy of every account's Keycloak auth links, filled
   after start-up (the *start-up fill*) and read again each day (the *daily refresh*).
 - *Live read*: reading Keycloak and XNAT again just before a change.
-- *Pending user*: an approved Scout user whom no Keycloak auth link names yet.
-- *Dry-run*: ADR 0044's setting under which the reconciler logs changes instead of making
-  them. *XNAT back-off*: the pause after XNAT stops answering.
+- *Pending user*: an enabled approved Scout user who is a direct member of a mapping's
+  Keycloak group and whom no Keycloak auth link names yet.
+- *Dry-run*: ADR 0044's reconciler-wide setting under which the reconciler logs changes
+  instead of making them; ADR 0044 also gives each mapping its own dry-run. *XNAT
+  back-off*: the pause after XNAT stops answering.
 
 Terms of this ADR:
 
@@ -51,14 +59,23 @@ Terms of this ADR:
 - *Account sync*: the reconciler creates, disables and enables XNAT accounts so that a
   managed account is enabled while a user its links name is an enabled approved Scout
   user. A *create call* is the XNAT REST request that creates one account. Account sync
-  is *live* when its switch is on and neither ADR 0044's dry-run nor account sync's own
-  dry-run is on.
+  is *live* when account sync's switch (section Settings) is on and neither ADR 0044's
+  dry-run nor account sync's own dry-run is on.
 - *XNAT login*: XNAT's term for an account's username (XNAT's `login` field), as opposed
-  to the Keycloak username. The *derived XNAT login* is the XNAT login the openid plugin
-  derives from a Keycloak username: Keycloak `a.b@site.org` gives `a.b_site.org`.
+  to the Keycloak username. A *valid XNAT login* is a letter followed by at most 63
+  letters, digits, `-`, `_`, `'` or `.`. The *derived XNAT login* is the XNAT login the
+  openid plugin derives from a Keycloak username by replacing every other character
+  with `_`: Keycloak `a.b@site.org` gives `a.b_site.org`.
 - *Blocked user*: an enabled approved Scout user whom account sync cannot give an enabled
   XNAT account. An XNAT site administrator (an XNAT account with the XNAT site role
   `Administrator`) resolves a blocked user by hand, following the runbook.
+- XNAT *refuses* a disable, an enable or a change of the verified flag when XNAT answers
+  the request with an error status other than 401, 403 (a refused credential) and
+  502–504 (ADR 0044's XNAT unavailable, `httpio.py:12`), or answers with success while
+  the next read of the account shows the change not made. XNAT *rejects a create call as
+  invalid* when XNAT answers the create call with a status from 400 to 499, except 401
+  and 403 (XNAT refuses the reconciler's credential or access) and 409 (the XNAT login
+  already exists).
 - *Keycloak admin*: a person who administers Scout's Keycloak realm.
 
 Statements about XNAT's behaviour come from XNAT 1.10's source and from tests on XNAT
@@ -68,9 +85,9 @@ Statements about XNAT's behaviour come from XNAT 1.10's source and from tests on
 
 1. **A Keycloak username never changes.** In Scout's realm a user cannot edit the
    username (Keycloak's realm setting "Edit username" is off), GitHub and Microsoft
-   sign-in set the username once, and neither the Keycloak admin console nor the
-   launchpad's user console can change the username. A Keycloak admin does not change a
-   username through Keycloak's admin REST API.
+   sign-in set the username once, and while that setting is off neither the Keycloak
+   admin console, Keycloak's admin REST API nor the launchpad's user console can change
+   the username. A Keycloak admin does not switch "Edit username" on.
 2. **Scout never deletes a Keycloak user.** Scout removes a user by offboarding (ADR
    0025). Only a Keycloak admin deletes a user, by hand; the username is then free to be
    taken again.
@@ -79,8 +96,10 @@ Statements about XNAT's behaviour come from XNAT 1.10's source and from tests on
    approval groups. At a site that granted the role another way, account sync disables
    those users' XNAT accounts, and a dry-run lists the accounts first.
 4. **The reconciler and the openid plugin derive the same XNAT login.** The openid plugin
-   derives the XNAT login by an XNAT site setting, and the reconciler applies the value
-   Scout configures. A site that changes the setting must not switch account sync on.
+   derives the XNAT login by filling its provider property `usernamePattern` from the
+   user's token and then replacing characters by a fixed rule, and the reconciler fills
+   the same pattern, the value Scout configures, and applies the same rule. A site that
+   changes the property must not switch account sync on.
 
 ## Requirements
 
@@ -93,14 +112,16 @@ Statements about XNAT's behaviour come from XNAT 1.10's source and from tests on
 3. In normal operation, an account is disabled about a minute after its users stop being
    enabled approved Scout users, and enabled about a minute after a user it names is an
    enabled approved Scout user again, unless that user is a blocked user. A change made by
-   hand in XNAT is corrected at the next 15-minute read.
+   hand in XNAT is corrected at the next 15-minute read (the read of every account's
+   flags, section Order and alerts).
 4. Account sync deletes nothing in XNAT, and an XNAT site administrator can set back each
    change of account sync through XNAT's REST API. A created account remains, disabled,
    because XNAT cannot delete an account.
 5. A site can switch account sync off, or dry-run account sync while XNAT site roles
    change as usual.
 6. A user who stays a blocked user for an hour raises an alert. Logs name users by
-   Keycloak username and XNAT login only, never by name or email.
+   Keycloak username and XNAT login only, never by the first name, last name or email
+   that account sync reads.
 
 The Accepted rows in section Scenarios are the known exceptions to these requirements.
 
@@ -115,18 +136,23 @@ the managed accounts' enabled state.
 - For an enabled approved Scout user whom no Keycloak auth link names, the reconciler
   first makes a live read of the Keycloak user and of the account that already has the
   derived XNAT login, if one does. When that account's Keycloak auth link names the user,
-  the account is the user's, and nothing is created. Otherwise the reconciler sends a
-  create call with the derived XNAT login, the user's names and email, no password, and
-  a Keycloak auth link to the user's Keycloak username.
+  the account is the user's, and nothing is created. Otherwise, unless the user is a
+  blocked user, the reconciler sends a create call with the derived XNAT login, the user's
+  names and email, no password, the enabled and verified flags set, and a Keycloak auth
+  link to the user's Keycloak username.
 - The user is a blocked user, and no create call is sent, when the user has no first name,
-  last name or email; XNAT does not accept the derived XNAT login, or the derived XNAT
-  login is a protected account's; or an account with no Keycloak auth link, or with a
-  link to a different Keycloak username, already has the derived XNAT login.
-- The reconciler tries a blocked user again only when the member list or the 15-minute
-  read shows a change that could unblock the user, at the daily refresh, and after a
-  restart; a retry at any other time sends no request. A create call that XNAT does not
-  answer, or answers with a server error, falls under the XNAT back-off and does not make
-  a blocked user.
+  last name or email; the derived XNAT login is not a valid XNAT login, is a protected
+  account's, or is a *fixed-path login* (a login equal to a fixed path name of XNAT's
+  user REST API, such as `current` or `profile`, whose account the REST endpoint
+  `GET /xapi/users/{login}` cannot return); or an unreadable account, an account with no
+  Keycloak auth link, or an account with a link to a different Keycloak username already
+  has the derived XNAT login. A create call that XNAT rejects as invalid also makes a
+  blocked user.
+- The reconciler sends requests for a blocked user again only when the member list or
+  the 15-minute read shows a change that could unblock the user, at the daily refresh,
+  and after a restart. A create call that XNAT does not answer, or answers with a server
+  error, is tried again at a following Keycloak check; after 3 such failures for one user
+  within 30 minutes, the user is a blocked user.
 
 ### Disabling
 
@@ -144,25 +170,34 @@ the managed accounts' enabled state.
 ### Enabling
 
 The reconciler enables a disabled managed account when one of its Keycloak auth links
-names an enabled approved Scout user, whoever disabled the account, and also sets XNAT's
-verified flag when the flag is clear (XNAT's inactivity lockout clears both flags). To
-stop a person, a Keycloak admin disables the user in Keycloak; a disable made by hand in
-XNAT is undone.
+names an enabled approved Scout user, whoever disabled the account. The reconciler also
+sets XNAT's verified flag when the flag is clear (XNAT's inactivity lockout clears the
+enabled flag and the verified flag), after the enable or on an account that is already
+enabled, and never on an account that stays disabled, because setting the flag would move
+the time that the reuse guard (next paragraph) compares. To stop a person, a Keycloak
+admin disables the user in Keycloak; a disable made by hand in XNAT is undone.
 
-**Reuse guard.** Under assumptions 1 and 2, and while account sync is live and the
-reconciler runs, a new Keycloak user behind an old username was created after the old
-account was disabled. The reconciler therefore enables an account
-only when the Keycloak user was created before the account's last change in XNAT;
-otherwise the account stays disabled, and the user is a blocked user. An XNAT site
-administrator who finds that the user is the same person enables the account by hand,
-and the reconciler keeps the account enabled from then on.
+**Reuse guard.** Under assumptions 1 and 2, and when the reconciler disabled the old
+account before the username was taken again, a new Keycloak user who took an old username
+was created after the old account was disabled. The reconciler therefore enables an
+account only when at least one enabled approved Scout user that its links name was created
+before the account's last change in XNAT (the `lastModified` time that XNAT returns for
+the account, which a disable sets); otherwise the account stays disabled, and each enabled
+approved Scout user that its links name is a blocked user. An XNAT site administrator who
+finds that such a user is the person who held the account enables the account by hand, and
+the reconciler keeps the account enabled from then on.
 
 ### Order and alerts
 
 - Account sync changes nothing before the start-up fill is complete, while an approval
-  group cannot be read, during an XNAT back-off, or while XNAT or Keycloak refuses the
-  reconciler's credential; ADR 0044's alerts for a stopped Keycloak check and failed reads
-  cover these cases.
+  group cannot be read, while an XNAT site setting that names a protected account cannot
+  be read, during an XNAT back-off, or while XNAT or Keycloak refuses the reconciler's
+  credential. ADR 0044's alerts "Daily Refresh Not Completed" (for an unfinished start-up
+  fill, only after 26 hours), "Mapping Skipped", "XNAT Reads Failing", "XNAT or Keycloak
+  Unreachable" and "Credentials Refused" fire in these cases, except for an approval
+  group that cannot be read at a site whose mappings name only the other approval group:
+  while account sync's switch is on, an alert fires when an approval group has been
+  missing or unreadable for 5 minutes.
 - Before each enable or disable the reconciler makes a live read of the Keycloak users
   the account's links name and of the account.
 - Account sync's XNAT requests follow ADR 0044's rules: one request at a time, changes of
@@ -174,13 +209,14 @@ and the reconciler keeps the account enabled from then on.
   of account sync's changes delays the removals of a later Keycloak check by at most one
   Keycloak check, as ADR 0044 rules for a long run of grants.
 - While account sync is live, the reconciler grants no XNAT site role to a disabled
-  account; the grant comes at the Keycloak check after the enable. A grant counts as a
-  change of the account, so a grant before the reuse guard could let the guard pass.
+  account, or to an account with a fixed-path login (whose enabled flag the live read
+  cannot return). The grant to a disabled account comes at the Keycloak check after the
+  enable, so an account that the reuse guard keeps disabled gets no XNAT site role.
 - Every 15 minutes the reconciler reads the enabled and verified flags of every account
-  with one request to XNAT's user list, to see changes made in XNAT itself; while account
-  sync is live, this read replaces ADR 0044's pending-user read. When the read fails, the
-  flags stay unknown, and account sync changes nothing on their basis until the next
-  read.
+  with one request to XNAT's user list (the REST endpoint `GET /xapi/users/profiles`), to
+  see changes made in XNAT itself; while account sync is live, this read replaces ADR
+  0044's pending-user read. When the read fails, the flags stay unknown, and account sync
+  changes nothing on their basis until the next read.
 - While account sync is live, the blocked-user alert replaces ADR 0044's pending-user
   alert.
 
@@ -189,7 +225,9 @@ and the reconciler keeps the account enabled from then on.
 Two boolean Ansible settings: account sync's switch and account sync's own dry-run, both
 off by default. With the switch off, account sync does nothing. With the switch on and
 account sync not live, account sync logs the changes it would make. A mapping's own
-dry-run does not affect account sync.
+dry-run does not affect account sync. An alert fires when account sync has logged planned
+changes without making them for 90% of the last 24 hours, as ADR 0044 alerts on its
+dry-run.
 
 ### Setting changes back
 
@@ -210,9 +248,9 @@ XNAT site administrator sets back what is needed.
 
 ### Scope
 
-Account sync never changes a protected account, an unreadable account, or an account
-without a Keycloak auth link. Ending an XNAT session that is already open is outside
-this ADR.
+Account sync never changes a protected account, an unreadable account, an account with a
+fixed-path login, or an account without a Keycloak auth link. Ending an XNAT session that
+is already open is outside this ADR.
 
 ## Security
 
@@ -220,7 +258,8 @@ this ADR.
   client role `view-users` (of Keycloak's `realm-management` client) already allow
   account sync.
 - While account sync is live, offboarding, disabling or deleting a Keycloak user also
-  disables the user's managed XNAT accounts.
+  disables the user's managed XNAT accounts, unless another Keycloak auth link of the
+  account names an enabled approved Scout user.
 - A new Keycloak user who takes a deleted user's username does not get the old account,
   apart from the Accepted rows in section Scenarios.
 
@@ -228,6 +267,10 @@ this ADR.
 
 - The owner of an XNAT project can add any approved Scout user to the project, and Data
   Explorer can search XNAT's user list.
+- XNAT's site setting `restrictUserListAccessToAdmins` is off by default, so every XNAT
+  user can read the first name, last name and email of every account in XNAT's user list.
+  Account sync adds approved Scout users who have never opened XNAT to that list, and
+  their accounts stay after offboarding.
 - A mapped XNAT site role reaches a user who has never signed in to XNAT a Keycloak check
   after the account is created.
 - Switching account sync on at a running site disables the accounts of users who are no
@@ -271,10 +314,16 @@ this ADR.
 ## Dependencies
 
 - Scout turns XNAT email off by default before account sync is switched on at any site,
-  because XNAT sends an email at each create call and each enable, and an email cannot be
-  set back.
-- Scout turns XNAT's inactivity lockout off before account sync can be switched on,
-  because the lockout would disable accounts that account sync keeps enabled.
+  because XNAT sends an email at each create call, each enable and each change of the
+  verified flag (`UsersApi.java:335-341, 574-577, 612-619`), and an email cannot be set
+  back (#1148).
+- Scout stops XNAT's inactivity lockout before account sync can be switched on, because
+  the lockout would disable accounts that account sync keeps enabled. XNAT 1.10.2.1 has
+  no switch for the lockout, so Scout sets XNAT's site setting `inactivityBeforeLockout`
+  to 50 years, which the lockout never reaches (#1175). The order comes from the release
+  sequence: the change ships before the release that adds account sync's switch. No
+  deploy-time check enforces the setting, because an XNAT site administrator can change
+  it in XNAT's admin UI; section Scenarios accepts a lockout turned back on.
 
 ## Scenarios
 
@@ -286,31 +335,31 @@ change can add handling if the scenario becomes a problem.
 | **Creating** | | |
 | User approved in Keycloak | Account created in about a minute | Handled |
 | Users approved before account sync was switched on | Accounts created over the following minutes to hours, one XNAT request at a time | Handled |
-| User has no first name, last name or email | Blocked user | Handled |
-| Derived XNAT login not valid, or a protected account's | Blocked user | Handled |
+| User has no first name, last name or email, for example after a Keycloak sign-in through GitHub whose GitHub profile has a one-word name or none | Blocked user | Accepted |
+| Derived XNAT login not valid, a fixed-path login, or a protected account's | Blocked user | Handled |
 | Derived XNAT login held by an account linked to a different Keycloak username, an account with no Keycloak auth link, an account linked through another sign-in provider, or an unreadable account | Blocked user; the other account is not changed | Handled |
 | An unlinked account `JDoe` against a derived `jdoe` | XNAT compares XNAT logins case-sensitively, so a second account `jdoe` is created, as the openid plugin creates at a first sign-in today | Accepted |
 | User's account exists under another XNAT login | Found by its Keycloak auth link; nothing created | Handled |
 | User removed between the live read and the create call | Account created, then disabled at the next Keycloak check | Handled |
 | XNAT rejects a create call as invalid and saves nothing | Blocked user; retried at the daily refresh or after a change or restart | Handled |
-| XNAT does not answer a create call, or answers with a server error | XNAT back-off; the next attempt's live read finds a finished account, an account without its link (blocked user), or no account (a new create call) | Handled |
+| XNAT does not answer a create call, or answers with a server error | Tried again at a following Keycloak check, and a blocked user after 3 failures within 30 minutes; the next attempt's live read finds a finished account, an account without its link (blocked user), or no account (a new create call) | Handled |
 | Create call times out or the reconciler restarts, and XNAT finished the account | The next live read finds the account by its derived XNAT login and link | Handled |
-| XNAT saves the account but not its link (XNAT saves the two in two steps) | Blocked user; the runbook adds the link | Handled |
-| User's link on an unreadable account, or on another XNAT login and added by hand since the last daily refresh | A second account is created | Accepted |
+| XNAT saves the account but not its link (XNAT saves the two in two steps) | Blocked user; the runbook adds the link once an XNAT site administrator confirms that the account is the user's own, and restarts the reconciler, which otherwise finds the link at the daily refresh | Handled |
+| User's link on an unreadable account, on another XNAT login whose auth-link read failed and is not yet repeated, or on another XNAT login and added by hand since the last daily refresh | A second account is created without a Keycloak auth link, because XNAT refuses a second auth link for one Keycloak username; blocked user | Accepted |
 | **Races with other writers** | | |
-| Same user: create call and first browser sign-in at once | One account; the losing side fails once, and the next live read finds the account | Handled |
-| Two Keycloak usernames give one derived XNAT login, and the two accounts are created within milliseconds (create call, first sign-in or an XNAT site administrator) | XNAT can save both links on one account; the same race exists today between two first sign-ins | Accepted |
+| Same user: create call and first browser sign-in at once | One account; the request whose save XNAT handles second (the create call or the sign-in) fails once, and the next live read finds the account | Handled |
+| Two Keycloak usernames give one derived XNAT login, and the two accounts are created within milliseconds (create call, first sign-in or an XNAT site administrator) | XNAT can save both links on one account, or let the later first sign-in overwrite the account's names and email and sign that user in once to the other user's account; the same race exists today between two first sign-ins | Accepted |
 | Member list read in pages while membership changes | Each change waits for its live read | Handled |
 | Keycloak keeps answering with success but alternates between a full and a partial member list | Accounts are disabled and enabled in turn; the one-request-at-a-time rule caps the rate of XNAT requests, and the live reads keep Keycloak busy too | Accepted |
 | Two reconcilers briefly overlap | Duplicate attempts; one fails | Accepted |
 | **Disabling** | | |
 | User offboarded, disabled or deleted in Keycloak | Account disabled; XNAT refuses its passwords, alias tokens and sign-ins | Handled |
 | Account with two Keycloak auth links, one user still approved | Account stays enabled | Handled |
-| Account with two Keycloak auth links, one username deleted and taken by a new person while the other user stays approved | The account is never disabled, so the new person reaches the account | Accepted |
-| User's link on a protected or unreadable account | That account is never changed and stays enabled | Accepted |
-| XNAT refuses an enable or a change of the verified flag | Retried at the next Keycloak check | Handled |
+| Account with two Keycloak auth links, one username deleted and taken by a new person while the other user stays approved or is approved again | The account stays enabled or is enabled again, so the new person can sign in to the account | Accepted |
+| User's link on a protected or unreadable account, or on an account with a fixed-path login | That account is never changed and stays enabled | Accepted |
+| XNAT refuses an enable or a change of the verified flag | Retried at the next Keycloak check, and a blocked user after 3 failures within 30 minutes | Handled |
 | Users holding `xnat-access` other than by direct membership of an approval group | Their accounts are disabled (assumption 3); a dry-run lists them first | Handled |
-| Keycloak or XNAT answers with an error status or times out, or an approval group is missing | Nothing changed until Keycloak or XNAT answers; ADR 0044's alerts fire | Handled |
+| Keycloak or XNAT answers with an error status or times out, or an approval group is missing | Nothing changed until Keycloak or XNAT answers; the alerts of section Order and alerts fire | Handled |
 | Keycloak answers a wrong member list with success (restore, mistaken group change) | Affected accounts disabled until Keycloak is corrected, then enabled again with nothing lost | Handled |
 | First switch-on at a site with users who are no longer enabled approved Scout users | Their accounts are disabled; a dry-run lists them first | Handled |
 | XNAT refuses a disable | Retried and alerted on | Handled |
@@ -322,13 +371,14 @@ change can add handling if the scenario becomes a problem.
 | Account disabled earlier by XNAT's inactivity lockout | Enabled, and its verified flag set, under the reuse guard | Handled |
 | Deleted username taken by a new Keycloak user | Account stays disabled and gets no XNAT site role; blocked user | Handled |
 | Same person deleted in Keycloak and signing in again | Blocked user until an XNAT site administrator enables the account by hand | Handled |
-| Keycloak users created again, for example by a realm re-import | All become blocked users; their retries send no requests until something changes | Handled |
+| Keycloak users deleted and created again with a new creation time, for example when a realm is rebuilt and its users sign in again | All become blocked users; their retries send no requests until something changes | Handled |
 | Account disabled before its user's Keycloak user existed, for example by the lockout on a migrated site | Blocked user until an XNAT site administrator enables the account by hand | Handled |
-| Username deleted and taken again within one Keycloak check, while the reconciler is down, or while account sync is not live | The account was never disabled, so the new person gets the old account | Accepted |
-| An XNAT site administrator edits a disabled account after a new Keycloak user took its username | The reuse guard passes | Accepted |
-| A Keycloak username changed through the admin REST API (outside assumption 1) | The old account is disabled, and a new account is created for the new username without the old account's projects | Accepted |
+| XNAT's database restored from a backup taken before accounts were disabled | Accounts disabled since the backup are enabled until the next 15-minute read, which disables them again; an account that the reuse guard had kept disabled before the restore stays enabled, so the new person can sign in to that account | Accepted |
+| Username deleted and taken again before the reconciler disabled the old account (within one Keycloak check, while account sync waits (section Order and alerts), while the reconciler is down, or while account sync is not live), or so soon after the disable that the difference between Keycloak's clock and the clock of XNAT's database hides the order | The account was never disabled, was disabled after the new Keycloak user was created, or reads as disabled after the new Keycloak user was created, so the reuse guard passes and the new person gets the old account | Accepted |
+| XNAT records a change on a disabled account after a new Keycloak user took its username: an XNAT site administrator edits the account, a project owner adds the account to a project or removes the account from one, or an ADR 0044 removal that kept failing takes an XNAT site role from XNAT's older role table | The change moves the account's `lastModified` time, so the reuse guard passes and the new person gets the old account | Accepted |
+| A Keycloak username changed after a Keycloak admin switched "Edit username" on (outside assumption 1) | The old account is disabled, and a new account is created for the new username without the old account's projects | Accepted |
 | **Settings** | | |
 | Account sync's switch on but account sync not live | Changes logged, not made | Handled |
-| Account sync switched off | Accounts stay as they are | Handled |
-| A site turns XNAT email on | Each create call and enable sends an email that cannot be set back | Accepted |
+| Account sync switched off | Accounts stay as they are; an account that account sync disabled stays disabled, also after its user is approved again, until an XNAT site administrator enables it | Handled |
+| A site turns XNAT email on | Each create call, enable and change of the verified flag sends an email that cannot be set back | Accepted |
 | A site turns XNAT's inactivity lockout back on | The lockout disables accounts, and account sync enables them again | Accepted |
