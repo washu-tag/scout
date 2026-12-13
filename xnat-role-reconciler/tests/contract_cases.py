@@ -13,6 +13,10 @@ account it belongs to. A login ending in .json or .xml loses that ending unless 
 path ends with a slash.
 """
 
+from dataclasses import dataclass
+
+from scout_xnat_role_reconciler.xnat import create_body
+
 XNAT_CASES = [
     ("roles-unknown-login", "none", "GET", "/xapi/users/{missing}/roles", 200, "empty"),
     ("account-unknown-login", "none", "GET", "/xapi/users/{missing}", 500, "any"),
@@ -193,4 +197,246 @@ KC_BRIEF_MEMBER_FIELDS = {"id", "username", "enabled"}
 SESSION_CASES = [
     ("bogus-session-cookie", "0123456789ABCDEF0123456789ABCDEF", 401),
     ("no-session-no-basic", None, 401),
+]
+
+
+# --- account sync (ADR 0049) ---------------------------------------------
+#
+# A sequence case runs its setup, then its steps in order, one second apart.
+# Paths and JSON bodies name the case's accounts through placeholders:
+# {login}, {login2}, {login3} (XNAT logins), {user}, {user2} (Keycloak
+# usernames of their auth links), {missing} (a login no account has) and
+# {project}. Each placeholder has a random suffix against the real services.
+#
+# Setups: "none"; "linked" (an account at {login} created with the create
+# body of `xnat.create_body`, linked to {user}); "disabled", "unverified"
+# ("linked", then that flag cleared); "three" ({login} linked, {login2}
+# disabled, {login3} unverified); "no-auth-row" ("linked", then every auth row
+# of {login} deleted with SQL); "old-role" ("linked", then DataManager in the
+# older role table with SQL); "project" ("linked", and project {project}).
+#
+# Body rules: "any", "empty", "json-empty-list", "keycloak-link-only" (exactly
+# one auth row: openid/keycloak naming {user}), "account-flags" ({login},
+# enabled, verified, integer lastModified), "profiles-three" (the rows of
+# "three" with their flags and integer lastModified), "profiles-omit-login"
+# (no row for {login}), "near-now" (lastModified within 120 s of the
+# runner's clock), "caller-profile" (on 200, the profile of the signed-in
+# account). `capture` reads lastModified ({login}'s row of a list): "first"
+# keeps it, "same" and "later" compare it with the value kept before.
+
+
+@dataclass(frozen=True)
+class Step:
+    method: str
+    path: str
+    status: int | tuple[int, ...]
+    body: str = "any"
+    json: dict | None = None
+    capture: str = ""
+
+
+@dataclass(frozen=True)
+class SequenceCase:
+    name: str
+    setup: str
+    steps: tuple[Step, ...]
+    real_only: bool = False
+
+
+def create(login="{login2}", user="{user2}", method_id="keycloak", **names) -> dict:
+    """A create body; `names` replaces `first_name`, `last_name` or `email`."""
+    profile = {"first_name": "Pat", "last_name": "Doe", "email": f"{user}@example.org"}
+    body = create_body(login, user, **{**profile, **names})
+    body["authorization"]["authMethodId"] = method_id
+    return body
+
+
+def read(capture: str = "", body: str = "any", path: str = "/xapi/users/{login}/"):
+    return Step("GET", path, 200, body, capture=capture)
+
+
+def put(path: str) -> Step:
+    return Step("PUT", path, 200, "empty")
+
+
+def flag(name: str, value: str) -> Step:
+    return put(f"/xapi/users/{{login}}/{name}/{value}")
+
+
+def post(status: int, body: dict) -> Step:
+    return Step("POST", "/xapi/users", status, json=body)
+
+
+def moves(name: str, setup: str, change: Step, compare: str, real_only=False):
+    """lastModified read before and after one change."""
+    return SequenceCase(
+        name, setup, (read("first"), change, read(compare)), real_only=real_only
+    )
+
+
+XNAT_SEQUENCE_CASES = [
+    SequenceCase(
+        "profiles-list",
+        "three",
+        (read(body="profiles-three", path="/xapi/users/profiles"),),
+    ),
+    SequenceCase(
+        "account-flags-trailing-slash", "linked", (read(body="account-flags"),)
+    ),
+    SequenceCase(
+        "account-json-ending-kept-with-slash",
+        "linked",
+        (Step("GET", "/xapi/users/{login}.json/", 500),),
+    ),
+    SequenceCase(
+        "account-unknown-login-trailing-slash",
+        "none",
+        (Step("GET", "/xapi/users/{missing}/", 500),),
+    ),
+    SequenceCase(
+        "account-fixed-path-login",
+        "none",
+        (Step("GET", "/xapi/users/profile/", (200, 500), "caller-profile"),),
+        real_only=True,
+    ),
+    SequenceCase("create-existing-login", "linked", (post(409, create("{login}")),)),
+    SequenceCase(
+        "create-existing-login-bad-name",
+        "linked",
+        (post(400, create("{login}", first_name="a<b")),),
+    ),
+    *(
+        SequenceCase(
+            f"create-invalid-name-{case}", "none", (post(400, create(first_name=v)),)
+        )
+        for case, v in (
+            ("lt", "a<b"),
+            ("gt", "a>b"),
+            ("amp", "a&b"),
+            ("quote", 'a"b'),
+            ("slash", "a/b"),
+        )
+    ),
+    SequenceCase("create-blank-name", "none", (post(400, create(last_name="  ")),)),
+    SequenceCase(
+        "create-invalid-email", "none", (post(400, create(email="no-at-sign")),)
+    ),
+    SequenceCase(
+        "create-unknown-provider",
+        "none",
+        (post(400, create(method_id="no-such-provider")),),
+    ),
+    SequenceCase(
+        "create-duplicate-email",
+        "linked",
+        (post(201, create(email="{user}@example.org")),),
+    ),
+    SequenceCase("enabled-false", "linked", (flag("enabled", "false"),)),
+    SequenceCase("enabled-true", "disabled", (flag("enabled", "true"),)),
+    SequenceCase("verified-true", "unverified", (flag("verified", "true"),)),
+    SequenceCase(
+        "create-openid-no-password",
+        "none",
+        (
+            post(201, create("{login}", "{user}")),
+            read(body="keycloak-link-only", path="/xapi/users/authDetails/{login}/"),
+        ),
+    ),
+    moves(
+        "enabled-unchanged-keeps-last-modified",
+        "linked",
+        flag("enabled", "true"),
+        "same",
+    ),
+    moves("enable-moves-last-modified", "disabled", flag("enabled", "true"), "later"),
+    moves("disable-moves-last-modified", "linked", flag("enabled", "false"), "later"),
+    moves(
+        "verified-moves-last-modified", "unverified", flag("verified", "true"), "later"
+    ),
+    SequenceCase(
+        "create-sets-last-modified",
+        "linked",
+        (
+            read("first"),
+            post(201, create()),
+            read("later", path="/xapi/users/{login2}/"),
+        ),
+    ),
+    moves(
+        "grant-keeps-last-modified",
+        "linked",
+        put("/xapi/users/{login}/roles/CustomFormManager"),
+        "same",
+    ),
+    SequenceCase(
+        "account-and-profiles-agree-after-disable",
+        "linked",
+        (
+            flag("enabled", "false"),
+            read("first"),
+            read("same", path="/xapi/users/profiles"),
+        ),
+    ),
+    SequenceCase(
+        "account-without-auth-row",
+        "no-auth-row",
+        (
+            read(body="json-empty-list", path="/xapi/users/authDetails/{login}/"),
+            read(),
+            read(body="profiles-omit-login", path="/xapi/users/profiles"),
+        ),
+    ),
+    SequenceCase(
+        "enabled-change-last-modified-near-now",
+        "linked",
+        (flag("enabled", "false"), read(body="near-now")),
+        real_only=True,
+    ),
+    moves(
+        "project-add-moves-last-modified",
+        "project",
+        put("/data/projects/{project}/users/Members/{login}"),
+        "later",
+        real_only=True,
+    ),
+    moves(
+        "remove-old-role-moves-last-modified",
+        "old-role",
+        Step("DELETE", "/xapi/users/{login}/roles/DataManager", 200, "empty"),
+        "later",
+        real_only=True,
+    ),
+]
+
+# Keycloak cases: (id, setup, request, rule, real_only). Setups: "names" (user
+# {user} with first name, last name and email, in group {group}),
+# "no-last-name" (the same without a last name). Requests: "members" (the
+# group's brief member list), "user" (the brief exact search for {user}),
+# "rename" (PUT the user with another username, as the realm administrator).
+# Rules: "created-and-names" ({user}'s row has an integer createdTimestamp and
+# all three values), "no-last-name" ({user}'s row has no lastName key),
+# "rename-refused" (400, and the username is unchanged).
+KC_ACCOUNT_CASES = [
+    (
+        "members-brief-has-created-and-names",
+        "names",
+        "members",
+        "created-and-names",
+        False,
+    ),
+    (
+        "members-brief-omits-empty-names",
+        "no-last-name",
+        "members",
+        "no-last-name",
+        False,
+    ),
+    (
+        "user-exact-brief-has-created-and-names",
+        "names",
+        "user",
+        "created-and-names",
+        False,
+    ),
+    ("admin-rename-refused", "names", "rename", "rename-refused", True),
 ]

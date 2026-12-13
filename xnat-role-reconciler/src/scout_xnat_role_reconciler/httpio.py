@@ -65,6 +65,11 @@ def decoded(response: httpx.Response, service: str, call: str) -> object:
         raise BadResponse(service, call, response.status_code) from None
 
 
+def json_int(value: object) -> int | None:
+    """A JSON integer; None for anything else, a boolean included."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def string_list(body: object, service: str, call: str) -> frozenset[str]:
     if not isinstance(body, list):
         raise BadResponse(service, call)

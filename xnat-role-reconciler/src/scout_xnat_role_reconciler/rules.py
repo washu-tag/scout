@@ -4,11 +4,12 @@ The worker orders I/O around these; nothing here reads the network or a clock.
 """
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Set
 from typing import Protocol
 
 from .model import (
     APPROVAL_GROUPS,
+    AccountFlags,
     AccountKind,
     Action,
     Change,
@@ -32,9 +33,13 @@ class CopyView(Protocol):
     holders: Mapping[str, frozenset[str]]
     links: Mapping[str, frozenset[str]]
     logins: frozenset[str]
+    unreadable: Set[str]
+    link_retry: Set[str]
     full_read_done: bool
 
     def logins_naming(self, user: str) -> frozenset[str]: ...
+
+    def known_flags(self, login: str) -> AccountFlags | None: ...
 
     def unread(self, logins: frozenset[str]) -> frozenset[str]: ...
 

@@ -4,8 +4,9 @@ import httpx2 as httpx
 import pytest
 
 from scout_xnat_role_reconciler.errors import BadResponse, RequestFailed, Unavailable
+from scout_xnat_role_reconciler.account_rules import profile_digest
 from scout_xnat_role_reconciler.keycloak import Keycloak
-from scout_xnat_role_reconciler.model import SCOUT_ADMIN, SCOUT_USER, LiveUser
+from scout_xnat_role_reconciler.model import SCOUT_ADMIN, SCOUT_USER, KcMember, LiveUser
 from scout_xnat_role_reconciler.tuning import Tuning
 
 
@@ -257,3 +258,170 @@ def test_no_profile_data_in_errors(world, client):
     with pytest.raises(RequestFailed) as exc:
         client.members(gid(world))
     assert "example.org" not in str(exc.value)
+
+
+FULL_ROW = {
+    "id": "1",
+    "username": "ann",
+    "enabled": True,
+    "createdTimestamp": 5,
+    "firstName": "Ann",
+    "lastName": "Lee",
+    "email": "a@x.org",
+}
+ANN_DIGEST = profile_digest("Ann", "Lee", "a@x.org")[1]
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        pytest.param(FULL_ROW, KcMember(True, 5, True, ANN_DIGEST), id="full-row"),
+        pytest.param(
+            {**FULL_ROW, "enabled": False},
+            KcMember(False, 5, True, ANN_DIGEST),
+            id="disabled",
+        ),
+        *(
+            pytest.param(
+                {**FULL_ROW, "createdTimestamp": value},
+                KcMember(True, None, True, ANN_DIGEST),
+                id=f"created-{name}",
+            )
+            for name, value in (("missing", None), ("bool", True), ("text", "5"))
+        ),
+        pytest.param(
+            {k: v for k, v in FULL_ROW.items() if k != "lastName"},
+            KcMember(True, 5, False, ""),
+            id="last-name-missing",
+        ),
+        pytest.param(
+            {**FULL_ROW, "email": ["a@x.org"]},
+            KcMember(True, 5, False, ""),
+            id="email-not-text",
+        ),
+        pytest.param({**FULL_ROW, "username": ""}, BadResponse, id="username-empty"),
+        pytest.param({**FULL_ROW, "enabled": "true"}, BadResponse, id="enabled-text"),
+    ],
+)
+def test_member_rows_parse(world, client, row, expected):
+    world.kc._route = lambda path, query: httpx.Response(200, json=[row])
+    if expected is BadResponse:
+        with pytest.raises(BadResponse):
+            client.member_rows(gid(world))
+    else:
+        assert client.member_rows(gid(world)) == {"ann": expected}
+
+
+@pytest.mark.parametrize(
+    "count", [499, 500, 1201], ids=["short-page", "exact-page", "three-pages"]
+)
+def test_member_rows_requests(world, count):
+    """The requests and call names of `members`."""
+    for i in range(count - 1):
+        world.kc.add_user(f"user{i:05}", SCOUT_ADMIN)
+    world.kc.add_user("ann", SCOUT_ADMIN)
+    calls = []
+    client = world.kc_client()
+    client._observe = lambda service, call, seconds: calls.append((service, call))
+    client.top_level_groups()
+    sent = []
+    for read in (client.members, client.member_rows):
+        world.xnat.requests.clear()
+        calls.clear()
+        names = set(read(gid(world)))
+        sent.append((list(world.xnat.requests), list(calls), names))
+    assert sent[1] == sent[0]
+
+
+ANN_CREATED = 1_700_001_000_000
+
+
+@pytest.mark.parametrize(
+    ("details", "names", "expected"),
+    [
+        pytest.param(
+            False,
+            False,
+            LiveUser(True, frozenset({SCOUT_USER, SCOUT_ADMIN})),
+            id="neither",
+        ),
+        pytest.param(
+            True,
+            False,
+            LiveUser(True, frozenset({SCOUT_USER, SCOUT_ADMIN}), ANN_CREATED),
+            id="details",
+        ),
+        pytest.param(
+            False,
+            True,
+            LiveUser(
+                True,
+                frozenset({SCOUT_USER, SCOUT_ADMIN}),
+                None,
+                "Pat",
+                "Doe",
+                "ann@example.org",
+            ),
+            id="names",
+        ),
+        pytest.param(
+            True,
+            True,
+            LiveUser(
+                True,
+                frozenset({SCOUT_USER, SCOUT_ADMIN}),
+                ANN_CREATED,
+                "Pat",
+                "Doe",
+                "ann@example.org",
+            ),
+            id="details-and-names",
+        ),
+    ],
+)
+def test_user_reads(world, client, details, names, expected):
+    """The keywords add values, never a request."""
+    client.user("ann")
+    world.xnat.requests.clear()
+    client.user("ann")
+    plain = list(world.xnat.requests)
+    world.xnat.requests.clear()
+    assert client.user("ann", details=details, names=names) == expected
+    assert world.xnat.requests == plain
+
+
+def test_user_values_that_are_not_text_or_numbers(world, client):
+    _users_answer(
+        world,
+        [
+            {
+                "id": world.kc.users["ann"].id,
+                "username": "ann",
+                "enabled": True,
+                "createdTimestamp": False,
+                "firstName": 5,
+                "email": None,
+            }
+        ],
+    )
+    assert client.user("ann", details=True, names=True) == LiveUser(
+        True, frozenset({SCOUT_USER, SCOUT_ADMIN}), None, "", "", ""
+    )
+
+
+def test_live_user_repr_hides_names():
+    text = repr(LiveUser(True, frozenset(), 1, "Ann", "Lee", "a@x.org"))
+    assert ("Ann" in text, "Lee" in text, "a@x.org" in text) == (False, False, False)
+
+
+def test_member_removed_between_pages_shifts_the_next_page(world, client):
+    """Keycloak pages by offset: a member removed from page 1 before page 2 is
+    read moves the first member of page 2 onto page 1 (ADR 0049 row S16)."""
+    for i in range(500):
+        world.kc.add_user(f"user{i:05}", SCOUT_ADMIN)
+    world.kc.before(
+        "GET", r"/members\?.*first=500", lambda: world.kc.leave("ann", SCOUT_ADMIN)
+    )
+    assert set(client.members(gid(world))) == {f"user{i:05}" for i in range(499)} | {
+        "ann"
+    }

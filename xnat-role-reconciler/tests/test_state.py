@@ -1,6 +1,8 @@
 """The in-memory copy and the full-read stages."""
 
-from conftest import copy_with
+import pytest
+
+from conftest import copy_with, flags
 from scout_xnat_role_reconciler.state import (
     FullRead,
     FullReadKind,
@@ -188,3 +190,50 @@ def test_list_retry_stays_at_list_retry_after_many_rounds():
         delay = read.due_at() - now
         now = read.due_at()
     assert delay == 900.0
+
+
+F, G = flags(), flags(enabled=False, last_modified=None)
+
+
+@pytest.mark.parametrize(
+    ("calls", "expected"),
+    [
+        pytest.param([], (False, {}, None, None), id="never-read"),
+        pytest.param(
+            [lambda c: c.set_all_flags({"a": F})], (True, {"a": F}, F, None), id="read"
+        ),
+        pytest.param(
+            [lambda c: c.set_all_flags({"a": F}), lambda c: c.set_flags("b", G)],
+            (True, {"a": F, "b": G}, F, G),
+            id="one-account-after-a-read",
+        ),
+        pytest.param(
+            [lambda c: c.set_flags("b", G)],
+            (False, {"b": G}, None, None),
+            id="one-account-before-any-read",
+        ),
+        pytest.param(
+            [lambda c: c.set_all_flags({"a": F}), lambda c: c.flags_unknown()],
+            (False, {}, None, None),
+            id="read-failed",
+        ),
+        pytest.param(
+            [
+                lambda c: c.set_all_flags({"a": F, "b": G}),
+                lambda c: c.replace_logins(frozenset({"b"})),
+            ],
+            (True, {"b": G}, None, G),
+            id="forgotten-login",
+        ),
+    ],
+)
+def test_flags(calls, expected):
+    copy = InMemoryCopy()
+    for call in calls:
+        call(copy)
+    assert (
+        copy.flags_read,
+        copy.flags,
+        copy.known_flags("a"),
+        copy.known_flags("b"),
+    ) == expected

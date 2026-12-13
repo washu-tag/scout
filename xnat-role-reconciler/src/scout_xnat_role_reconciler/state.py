@@ -9,6 +9,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from .model import AccountFlags
 from .rules import is_valid_login
 
 
@@ -22,6 +23,9 @@ class InMemoryCopy:
         self.protected_settings: frozenset[str] | None = None
         self.defined_roles: frozenset[str] | None = None
         self.full_read_done = False
+        # Account flags; known only after a successful read of every account.
+        self.flags: dict[str, AccountFlags] = {}
+        self.flags_read = False
         self._naming: dict[str, set[str]] = {}
         self._linked_since_login_read: set[str] | None = None
 
@@ -38,6 +42,20 @@ class InMemoryCopy:
             self._linked_since_login_read.add(login)
         for user in users:
             self._naming.setdefault(user, set()).add(login)
+
+    def set_all_flags(self, flags: dict[str, AccountFlags]) -> None:
+        self.flags = dict(flags)
+        self.flags_read = True
+
+    def flags_unknown(self) -> None:
+        self.flags = {}
+        self.flags_read = False
+
+    def set_flags(self, login: str, flags: AccountFlags) -> None:
+        self.flags[login] = flags
+
+    def known_flags(self, login: str) -> AccountFlags | None:
+        return self.flags.get(login) if self.flags_read else None
 
     def unread(self, logins: frozenset[str]) -> frozenset[str]:
         """The logins never read: not recorded, not unreadable, not to retry."""
@@ -79,6 +97,7 @@ class InMemoryCopy:
             del self.links[login]
         self.unreadable &= keep
         self.link_retry &= keep
+        self.flags = {login: f for login, f in self.flags.items() if login in keep}
         self.logins = keep
 
     def _unindex(self, login: str) -> None:
