@@ -45,6 +45,7 @@ import {
   Thumb,
   Tile,
   copy,
+  Notice,
   projectTile,
   projectTotal,
   useDebounced,
@@ -684,10 +685,9 @@ function NoAccess({ ctx, project }: { ctx: Ctx; project: Project }) {
               </span>
             )}
           </div>
-          <div className="note t-slate">
-            <Icon name="shield" />
+          <Notice kind="info" icon="shield">
             You don't have access to this project.
-          </div>
+          </Notice>
           {!asked && !mine.loading && (
             <div className="field" style={{ width: '100%' }}>
               <label className="sr" htmlFor="ask-note">
@@ -1066,14 +1066,13 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
 export function Gone({ what, id, error }: { what: string; id: string; error?: Error | null }) {
   if (error) return <Failed error={error} />;
   return (
-    <div className="note t-slate">
-      <Icon name="lock" />
+    <Notice kind="info" icon="lock">
       <span>
         {`This ${what} (`}
         <span className="mono">{id}</span>
         {') is no longer visible to you.'}
       </span>
-    </div>
+    </Notice>
   );
 }
 
@@ -1609,6 +1608,25 @@ export function SessionDetail({
                     className="srow-open"
                     onClick={() => setPicked(s.id)}
                     onDoubleClick={() => ctx.nav({ ...ctx.route, scan: s.id })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        ctx.nav({ ...ctx.route, scan: s.id });
+                      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        const rows = [
+                          ...(e.currentTarget
+                            .closest('.scanlist')
+                            ?.querySelectorAll<HTMLButtonElement>('.srow-open') || []),
+                        ];
+                        const next =
+                          rows[rows.indexOf(e.currentTarget) + (e.key === 'ArrowDown' ? 1 : -1)];
+                        if (next) {
+                          e.preventDefault();
+                          next.focus();
+                          next.click();
+                        }
+                      }
+                    }}
                     aria-pressed={!!shownScan && shownScan.id === s.id}
                     aria-label={`Show scan ${s.id}, ${s.desc}`}
                   >
@@ -2143,6 +2161,10 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
         </div>
         <aside className="sv-side" aria-label="Scan details">
           <div className="sv-panels">
+            <section className="panel sv-dicom">
+              <h3>DICOM header</h3>
+              <DicomHeader ctx={ctx} session={session} scan={scan} />
+            </section>
             <div className="panel">
               <h3>Details</h3>
               <dl className="kv">
@@ -2231,10 +2253,6 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
           </div>
         </aside>
       </div>
-      <section className="panel sv-dicom">
-        <h3>DICOM header</h3>
-        <DicomHeader ctx={ctx} session={session} scan={scan} />
-      </section>
       {ws && (
         <WorkstationModal ctx={ctx} session={session} scan={scan} onClose={() => setWs(false)} />
       )}

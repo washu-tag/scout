@@ -39,6 +39,8 @@ import type {
 const ROI_COLLECTION = 'icr:roiCollectionData';
 /** How long, in ms, a page of sessions or a session looked up is used again without asking. */
 export const FRESH_MS = 30_000;
+/** The most rows the server puts on one page. */
+const MAX_PAGE = 100;
 /** The most sessions one lookup asks about. */
 export const LOOKUP_MAX = 1000;
 
@@ -185,6 +187,10 @@ export function liveApi(): Api {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(o))
       if (Array.isArray(v)) v.forEach((x) => q.append(k, x));
+      else if (k === 'page' && typeof v === 'number')
+        q.set(k, String(Math.max(1, Math.trunc(v) || 1)));
+      else if (k === 'size' && typeof v === 'number')
+        q.set(k, String(Math.min(MAX_PAGE, Math.max(1, Math.trunc(v) || 1))));
       else if (v !== undefined && v !== '') q.set(k, String(v));
     const t = q.toString();
     return t ? '?' + t : '';

@@ -23,7 +23,7 @@ import {
   xnatMe,
 } from './process';
 import type { InputValues, Launched, Run, Session, Tone, WorklistCommand } from './types';
-import { Failed, Icon, Loading, Pill, useLoad, useSessions } from './ui';
+import { Failed, Icon, Loading, Notice, Pill, useLoad, useSessions } from './ui';
 
 /** Whether a launch at this time may still have runs to start. */
 const recent = (at: number) => Date.now() - at < STARTING_MS;
@@ -166,12 +166,11 @@ export function SessionRuns({
       {got.error && <Failed error={got.error} />}
       {!got.data && got.loading && <Loading what="the runs" />}
       {waiting && (
-        <div className="note t-indigo">
-          <Icon name="orchestrator" />
+        <Notice kind="info" icon="orchestrator">
           {starting
             ? `${pending!.label}: waiting to start.`
             : `${pending!.label}: launched, but it didn't start.`}
-        </div>
+        </Notice>
       )}
       {got.data &&
         (runs.length ? (
@@ -480,10 +479,9 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
         </p>
       )}
       {got.data?.failed.length ? (
-        <div className="note t-amber">
-          <Icon name="alert" />
+        <Notice kind="warning">
           {`XNAT did not list the runs in ${got.data.failed.join(', ')}.`}
-        </div>
+        </Notice>
       ) : null}
       {got.error && <Failed error={got.error} />}
       {!got.data && <Loading what="your runs" />}

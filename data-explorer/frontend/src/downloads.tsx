@@ -13,7 +13,7 @@ import type {
   Session,
   Tone,
 } from './types';
-import { Failed, Icon, Loading, Pill, Tile, useLoad, useSessions } from './ui';
+import { Failed, Icon, Loading, Notice, Pill, Tile, useLoad, useSessions } from './ui';
 
 /* The download tab: large downloads run here, at the top level of their own tab, because browsers
  refuse a folder picker to a frame whose origin differs from the page around it, and the launchpad
@@ -930,20 +930,18 @@ function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
         />
       )}
       {state === 'running' && (
-        <div className="note t-slate">
-          <Icon name="lock" />
+        <Notice kind="info" icon="lock">
           Keep this tab open until the download finishes.
-        </div>
+        </Notice>
       )}
       {seen.auth && (
-        <div className="note t-amber">
-          <Icon name="alert" />
+        <Notice kind="warning">
           <span>
             {'Your session ended. '}
             <a href={`/auth/login?rd=${encodeURIComponent(location.pathname)}`}>Sign in again</a>,
             then Resume.
           </span>
-        </div>
+        </Notice>
       )}
       {state === 'stopped' && (
         <div className="dm-ended">
@@ -1281,15 +1279,14 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
       {!!error && <Failed error={error} />}
       {known.error && <Failed error={known.error} />}
       {!finished && missing > 0 && (
-        <div className="note t-amber">
-          <Icon name="alert" />
+        <Notice kind="warning">
           <span>
             {fmt.plural(missing, 'session')}
             {' in this download '}
             {missing === 1 ? 'is' : 'are'}
             {' no longer visible to you and will be left out.'}
           </span>
-        </div>
+        </Notice>
       )}
       {plan &&
         job.data &&

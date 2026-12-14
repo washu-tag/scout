@@ -37,6 +37,7 @@ import {
   Loading,
   Mod,
   Modal,
+  Notice,
   Pager,
   Pill,
   RolePill,
@@ -994,10 +995,9 @@ function PersonDrawer({
         <RolePicker role={role} setRole={setRole} disabled={!owner} />
       </div>
       {!owner && (
-        <div className="note t-slate">
-          <Icon name="shield" />
+        <Notice kind="info" icon="shield">
           Only owners can change roles in this project.
-        </div>
+        </Notice>
       )}
     </Drawer>
   );
@@ -1186,10 +1186,9 @@ function IncomingDrawer({
         <StatusPill status={row.status} />
       </div>
       {!!reason.data && (
-        <div className={`note t-${tone}`}>
-          <Icon name="alert" />
+        <Notice kind={tone === 'rose' ? 'error' : tone === 'amber' ? 'warning' : 'info'}>
           <span style={{ whiteSpace: 'pre-wrap' }}>{reason.data}</span>
-        </div>
+        </Notice>
       )}
       {reason.error && <Failed error={reason.error} />}
       <dl className="kv">
@@ -1754,14 +1753,13 @@ export function DownloadModal({
         </div>
       </div>
       {resolved.missing.length > 0 && (
-        <div className="note t-amber">
-          <Icon name="alert" />
+        <Notice kind="warning">
           <span>
             {fmt.plural(resolved.missing.length, 'session')}
             {resolved.missing.length === 1 ? ' is' : ' are'}
             {' no longer visible to you and will be left out.'}
           </span>
-        </div>
+        </Notice>
       )}
       {resolved.error && <Failed error={resolved.error} />}
       {resolved.loading ? (
@@ -1771,10 +1769,9 @@ export function DownloadModal({
           {fmt.plural(ids.length, 'session')}…
         </p>
       ) : !sessions.length && !resolved.error ? (
-        <div className="note t-slate">
-          <Icon name="lock" />
+        <Notice kind="info" icon="lock">
           None of these sessions is visible to you any longer.
-        </div>
+        </Notice>
       ) : null}
       {plans.loading && sessions.length > 0 && (
         <p className="muted dl-check-progress num">

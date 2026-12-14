@@ -23,6 +23,16 @@ function stub(routes: Record<string, unknown>, headers: () => HeadersInit = () =
 }
 
 describe('live XNAT', () => {
+  it('asks only for pages the server takes', async () => {
+    const calls = stub({
+      '/api/projects/P1/sessions': { total: 0, page: 1, size: 100, rows: [] },
+      '/api/projects': { projects: [] },
+    });
+    await liveApi().projectSessions('P1', { sort: 'date', dir: 'desc', page: 0, size: 500 });
+    const q = new URL(calls.find((c) => c.includes('/sessions'))!, 'http://x').searchParams;
+    expect([q.get('page'), q.get('size')]).toEqual(['1', '100']);
+  });
+
   it("reads a scan's DICOM header, with sequence items under their sequence", async () => {
     const calls = stub({
       '/api/xnat/data/services/dicomdump': {

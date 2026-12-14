@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import type { Ctx } from './ctx';
 import { fmt } from './format';
 import type { Dir, Session, SessionSort } from './types';
-import { Icon, Mod, SortTh } from './ui';
+import { Mod, Notice, SortTh } from './ui';
 
 export const PAGE = 50;
 /** The most sessions Select all takes. */
@@ -146,8 +146,7 @@ export function SelectAllNote({
 }) {
   if (!pageSelected(ctx, rows) || total <= rows.length) return null;
   return (
-    <div className="note t-indigo sel-note">
-      <Icon name="check" />
+    <Notice kind="info" icon="check" compact className="sel-note">
       <span>
         {selected ? (
           total > SELECT_MAX ? (
@@ -170,6 +169,6 @@ export function SelectAllNote({
           </>
         )}
       </span>
-    </div>
+    </Notice>
   );
 }

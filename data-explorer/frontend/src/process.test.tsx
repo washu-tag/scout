@@ -579,6 +579,26 @@ describe("a project's Processing tab", () => {
     await waitFor(() => expect(within(editor).getByLabelText(/^command/)).toHaveValue('pwd'));
   });
 
+  it('asks for the first page of sessions, as the server numbers them', async () => {
+    const api = sampleApi();
+    const read = vi.spyOn(api, 'projectSessions');
+    const table = await openTab(api);
+    await within(table).findByText('debug-session');
+    for (const [, q] of read.mock.calls) expect(q.page ?? 1).toBeGreaterThanOrEqual(1);
+  });
+
+  it("shows why it couldn't read the sessions, not that there are no commands", async () => {
+    const api = sampleApi();
+    render(<App api={api} me={await api.me()} />);
+    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(project));
+    const tab = await screen.findByRole('tab', { name: 'Processing' }, { timeout: 3000 });
+    vi.spyOn(api, 'projectSessions').mockRejectedValue(new ApiError(502, 'XNAT is not answering.'));
+    await act(async () => fireEvent.click(tab));
+    expect(await screen.findByRole('alert')).toHaveTextContent('XNAT is not answering.');
+    expect(screen.queryByText(/No commands/)).not.toBeInTheDocument();
+  });
+
   it('is only for owners', async () => {
     const api = sampleApi();
     render(<App api={api} me={await api.me()} />);
