@@ -36,7 +36,7 @@ The deploy removes whitespace around both values, such as the newline that
 | `xnat_role_reconciler_mappings` | `/scout-admin` → `Administrator` | List of `{keycloak_group, xnat_role, dry_run?, retire?}`. Setting it replaces the whole list. Each XNAT site role appears in one entry only; each group is a top-level path. The chart rejects an invalid list at deploy time. The reconciler skips a mapping whose `xnat_role` XNAT does not define (`GET /data/services/features?type=admin`, read at start-up and at each daily refresh), except an entry with `retire: true` (A5). |
 | `xnat_role_reconciler_dry_run` | `false` | Plan and log every change, apply none. Must be `true` or `false` (`yes` and `no` also work); the deploy stops on any other value. A mapping applies changes only when this and its own `dry_run` are both false. Set it true before adding the reconciler to an XNAT with XNAT site roles granted by hand, review the planned removals (A8), then set it false. |
 | `xnat_role_reconciler_account_sync` | `false` | Account sync (ADR 0049). An *enabled approved Scout user* is a direct member of `/scout-user` or `/scout-admin` whose Keycloak user is enabled. The reconciler creates an XNAT account for each enabled approved Scout user whom no Keycloak auth link names. The reconciler disables each managed account whose Keycloak auth links name no enabled approved Scout user, and enables a disabled managed account again once one of its Keycloak auth links names an enabled approved Scout user. Must be `true` or `false`, like `xnat_role_reconciler_dry_run`. With `xnat_role_reconciler_account_sync` true the deploy also requires exactly one Keycloak provider in `xnat_plugins_all` with `openid.keycloak.usernamePattern` `[preferred_username]`, because the reconciler derives the XNAT login the same way as the openid plugin. |
-| `xnat_role_reconciler_account_sync_dry_run` | `false` | Account sync logs the account changes it would make (`event=account_planned`) and makes none; `xnat_role_reconciler_dry_run: true` does the same. Run account sync's own dry-run first, review the planned creates, disables and enables (A17), then set `xnat_role_reconciler_account_sync_dry_run` false. Must be `true` or `false`. |
+| `xnat_role_reconciler_account_sync_dry_run` | `false` | Account sync logs the account changes it would make (`event=account_planned`) and makes none; `xnat_role_reconciler_dry_run: true` does the same. Run account sync's own dry-run first, wait until the dry-run plan is complete (A17), review the planned creates, disables and enables, then set `xnat_role_reconciler_account_sync_dry_run` false. Must be `true` or `false`. |
 
 A mapped group other than `/scout-admin` and `/scout-user` must exist in Keycloak.
 Declare it in `keycloak_site_groups` (the `keycloak` role) and admins manage its members
@@ -354,10 +354,14 @@ below, as that account or as `admin` (section "Tools for the account sync runboo
   account stays disabled:
 
   ```sql
-  UPDATE xhbm_xdat_user_auth SET auth_user = '<keycloak username>-old'
+  UPDATE xhbm_xdat_user_auth SET auth_user = '<keycloak username>-OLD-<login>'
   WHERE xdat_username = '<login>' AND auth_method = 'openid'
     AND auth_method_id = 'keycloak' AND auth_user = '<keycloak username>';
   ```
+
+  Keycloak stores every username in lowercase, so the uppercase `OLD` keeps the moved
+  link from ever naming a Keycloak user; `<login>` keeps the value unique when the same
+  username is moved off twice.
 
   Until the administrator has either enabled the old account for its confirmed holder or
   run the `UPDATE` above, nobody edits the old account, adds the old account to or removes
@@ -405,9 +409,16 @@ account disabled.
 ### A17 Account sync dry-run with planned changes
 
 Account sync's dry-run has kept planned account changes from being applied for at least
-90% of the last 24 hours. Review `event=account_planned`, then set to false whichever is
-true, `xnat_role_reconciler_account_sync_dry_run` or `xnat_role_reconciler_dry_run`, and
-run `make install-xnat`.
+90% of the last 24 hours. Before the review, wait until the dry-run plan is complete: the
+metric `scout_xnat_role_reconciler_planned_account_changes` then has a sample for each
+`action`, and a 0 is a planned count. The metric has no sample until the start-up fill and
+the reads of both approval groups (A14), of XNAT's site settings and of every account's
+flags have succeeded. The metric has no sample again from the first Keycloak check after
+a failed flags read (`event=profiles_read_failed`) until, at the latest, the first
+Keycloak check after a flags read succeeds. Without a sample, `event=account_planned` may
+list part of the plan or none of it. Review `event=account_planned`, then set to false
+whichever is true, `xnat_role_reconciler_account_sync_dry_run` or
+`xnat_role_reconciler_dry_run`, and run `make install-xnat`.
 
 ### Other situations
 
