@@ -36,9 +36,9 @@ import and Container Service launches.
 ## The data type must exist first
 
 The assessor's data type has to be installed on the site before any container can create
-one. Neither the agent nor the container creates it; a site admin does.
+one. Neither the agent nor the container creates it; an XNAT administrator does.
 
-- **Dynamic data type (XNAT 1.10+, recommended).** A site admin creates it under
+- **Dynamic data type (XNAT 1.10+, recommended).** An XNAT administrator creates it under
   Administer > Data Types ("Image Assessor", extending `imageAssessorData`), or with
   `POST /xapi/datatypes/create?name=...&singular=...&plural=...&extends=imageAssessorData`.
   No plugin or restart. XNAT names the element after `name` (`TridentResult`), the
@@ -46,7 +46,7 @@ one. Neither the agent nor the container creates it; a site admin does.
   The prefix is auto-generated per site (`x0`, `x1`, ...) unless the admin sets it under
   Advanced Settings. Ask for an explicit prefix (for example `trident`), so the same XML
   works on every site.
-- **Custom form for its values.** A site admin or Custom Form Manager adds a custom form
+- **Custom form for its values.** An XNAT administrator or Custom Form Manager adds a custom form
   to the type (Tools > Custom Forms). Form values are stored in the assessor's
   `custom_fields` JSON, keyed by the form's UUID, then by each field's property name, and
   are searchable. The builder needs the form UUID and the property names.

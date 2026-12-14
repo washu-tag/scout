@@ -49,7 +49,7 @@ On a failed item: <skip it, list it in `failures.txt`, exit 0 / fail the contain
   Kubernetes its tolerations let jobs onto GPU nodes.
 - Pull access to `<registry host>` from the nodes.
 - Secrets as Java system properties on the XNAT JVM: <names, or none>.
-- Data types or custom forms a site admin must create: <none, or which>.
+- Data types or custom forms an XNAT administrator must create: <none, or which>.
 
 ## Decisions
 

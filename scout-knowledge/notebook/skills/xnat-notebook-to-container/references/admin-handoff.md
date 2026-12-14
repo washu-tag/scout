@@ -44,6 +44,6 @@ Needs the Container Manager role. Project steps also work for a project Owner.
 
 ## Checks the builder couldn't run
 
-- <Session count: `GET /xapi/users/active` needs a site admin. Count the builder's HTTP
+- <Session count: `GET /xapi/users/active` needs the Administrator role. Count the builder's HTTP
   sessions before, during and after one launch; the count must drop back. Or none.>
 - <Anything else not tested, from the report.>

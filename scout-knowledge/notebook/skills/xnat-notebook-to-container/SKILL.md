@@ -49,10 +49,12 @@ directory. The scripts need only the Python standard library: run them with
   to run and ask for scrubbed output.
 - Ask before pushing an image, or installing or enabling a command on any XNAT. Adding a
   command (`POST /xapi/commands`) and enabling a wrapper site-wide need the Container
-  Manager role (Container Service 3.7.0 and later; earlier versions need a site admin).
-  Being a site admin doesn't grant it. Enabling on a project needs Container Manager or
-  project Owner. Previewing and launching need read access on the project. Never create
-  data types or custom forms; a site admin does that.
+  Manager role (Container Service 3.7.0 and later; earlier versions need XNAT's
+  Administrator role). The Administrator role alone doesn't grant it. Enabling on a
+  project needs Container Manager or project Owner. Previewing and launching need read
+  access on the project. Never create data types or custom forms; an XNAT administrator
+  does that. In text for the builder, call whoever installs and enables commands their
+  site admin (someone with the Container Manager role).
 
 ## Workflow
 
@@ -147,7 +149,7 @@ they still owe.
 1. **Site versions.** Which XNAT and Container Service versions does the target site
    run? The answer limits which `command.json` fields you may use (`check_command.py
    --cs-version`, step 6). If the builder doesn't know, the contract says unknown and the
-   builder asks the site admin (through `HANDOFF.md` when one is written).
+   builder asks their site admin (through `HANDOFF.md` when one is written).
 2. **Unit of work.** One container processes one scan, session, subject, or project? Where
    do the input files live (resource label, on which object type, and which scans, by
    type or other matcher)? If the layout is uncertain, the builder can launch NRG's debug
@@ -338,9 +340,9 @@ run with `XNAT_HOST` unset never touches XNAT when the contract says no REST.
 
 If the container uses REST, test against a development XNAT with a fresh alias token
 (`GET /data/services/tokens/issue`) and count the user's HTTP sessions before, during,
-and after the run with `GET /xapi/users/active` (site admin). The count may rise by one
-during the run and must drop back after it. Steps are in `references/xnat-sessions.md`.
-A builder who isn't a site admin lists this check as not tested and adds it to
+and after the run with `GET /xapi/users/active` (Administrator role). The count may rise
+by one during the run and must drop back after it. Steps are in `references/xnat-sessions.md`.
+A builder without the Administrator role lists this check as not tested and adds it to
 `HANDOFF.md` (step 7).
 
 ### 7. Install and launch once
@@ -349,9 +351,10 @@ Ask the builder whether they hold the Container Manager role on the target XNAT.
 they're unsure, treat it as no.
 
 **No:** fill `references/admin-handoff.md` into `<build-dir>/HANDOFF.md`, tell the
-builder to send it to their XNAT admin, and stop. Attempt no install or enable. A
-project Owner without the role can still do the project enable and the test launch
-(items 2 and 4) once an admin has installed and site-enabled the command.
+builder to send it to their site admin (someone with the Container Manager role), and
+stop. Attempt no install or enable. A project Owner without the role can still do the
+project enable and the test launch (items 2 and 4) once the site admin has installed and
+site-enabled the command.
 
 **Yes:** with the builder's go-ahead, and on a development XNAT first:
 
@@ -377,5 +380,6 @@ Launching also needs read access on the inputs and edit access on the output tar
 
 Tell the builder what was generated, what was tested and how, what wasn't tested, and
 every decision they still owe (for example the registry, how the server gets
-`HF_TOKEN`, or a data type and custom form a site admin must create). If you wrote
-`HANDOFF.md`, say that the install and enable steps are there and nothing was installed.
+`HF_TOKEN`, or a data type and custom form an XNAT administrator must create). If you
+wrote `HANDOFF.md`, say that the install and enable steps are there and nothing was
+installed.
