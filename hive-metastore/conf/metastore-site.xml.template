@@ -35,6 +35,11 @@
     <name>fs.s3.impl</name>
     <value>org.apache.hadoop.fs.s3a.S3AFileSystem</value>
   </property>
+  <!-- Hive 3 table types: don't turn a client's managed table into an external one. -->
+  <property>
+    <name>metastore.metadata.transformer.class</name>
+    <value> </value>
+  </property>
   <!-- Scout has no Hive ACID tables to compact. -->
   <property>
     <name>metastore.compactor.initiator.on</name>

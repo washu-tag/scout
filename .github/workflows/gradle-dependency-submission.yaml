@@ -78,5 +78,6 @@ jobs:
         with:
           build-root-directory: hive-metastore
           # No wrapper: the Dockerfile resolves the jars in the gradle image, same version.
+          # renovate: datasource=docker depName=gradle
           gradle-version: '9.8.0'
           dependency-graph-include-configurations: 'runtimeClasspath'

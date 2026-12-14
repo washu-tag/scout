@@ -34,7 +34,8 @@ patches:
         path: /spec/values/envFrom/0/secretRef/name
         value: hive-metastore-readonly-secret
       # SELECT-only, so it starts after the write metastore upgrades the schema, skips
-      # the upgrade itself, and names the write metastore as Hive's housekeeping leader.
+      # the upgrade itself, and leaves Hive's housekeeping to the write metastore: static
+      # election names a leader host this pod never is.
       - op: add
         path: /spec/dependsOn
         value:

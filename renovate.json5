@@ -67,7 +67,11 @@
     },
     {
       "matchDepNames": ["apache/hive"],
-      "versioning": "regex:^standalone-metastore-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+      "versioning": "regex:^standalone-metastore-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
+      "prBodyNotes": [
+        "**Schema upgrade reminder:** The write metastore upgrades the `hive` database schema when it starts, and a Helm rollback can't undo that. Call out the backup in the release notes if this version changes the schema.",
+        "**Task list reminder:** `metastore.task.threads.always` in `hive-metastore/conf/metastore-site.xml.template` is Hive's default list without HiveProtoEventsCleanerTask. Re-derive it from the new version's `MetastoreConf` default."
+      ]
     },
     {
       "matchDepNames": ["eclipse-temurin"],
@@ -329,6 +333,17 @@
         "#\\s*renovate:\\s*datasource=(?<datasource>[^\\s]+)\\s+depName=(?<depName>[^\\s]+?)(?:\\s+versioning=(?<versioning>[^\\s]+?))?(?:\\s+extractVersion=(?<extractVersion>[^\\s]+?))?\\n\\s*(?:image|imageName):\\s*['\"]?[^\\s'\"@]+:(?<currentValue>[^\\s'\"@]+)"
       ]
     },
+    // A workflow input that pins the same tool as an image, annotated so both bump in
+    // one PR (hive-metastore's Gradle):
+    //   # renovate: datasource=docker depName=gradle
+    //   gradle-version: '1.2.3'
+    {
+      "customType": "regex",
+      "managerFilePatterns": [".github/workflows/gradle-dependency-submission.yaml"],
+      "matchStrings": [
+        "#\\s*renovate:\\s*datasource=(?<datasource>[^\\s]+)\\s+depName=(?<depName>[^\\s]+?)\\n\\s*gradle-version:\\s*['\"]?(?<currentValue>[^\\s'\"]+)"
+      ]
+    },
     // scout-notebook pins its downloaded tools as annotated Dockerfile ARGs:
     //   # renovate: datasource=github-releases depName=jesseduffield/lazygit extractVersion=^v(?<version>.+)$
     //   ARG LAZYGIT_VERSION=1.2.3
@@ -401,8 +416,7 @@
       ],
       "datasourceTemplate": "docker"
     }
-    // The scout-dashboards Chart.yaml appVersion manager was removed: that appVersion
-    // is now a non-resolving placeholder stamped at publish (chart-app-version.sh), and
-    // the real pin lives once in helm/superset/VERSION, tracked by the managers above.
+    // The scout-dashboards Chart.yaml appVersion is a placeholder stamped at publish
+    // (chart-app-version.sh); its pin lives in helm/superset/VERSION, tracked above.
   ]
 }

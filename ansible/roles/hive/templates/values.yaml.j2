@@ -35,8 +35,8 @@ env:
   - name: HIVE_METASTORE_USERS_IN_ADMIN_ROLE
     value: 'admin'
 {% if hive_readonly | default(false) %}
-  # SELECT-only: skip the schema upgrade, and name the write metastore as Hive's
-  # housekeeping leader.
+  # SELECT-only: skip the schema upgrade, and leave Hive's housekeeping to the write
+  # metastore (static election names a leader host this pod never is).
   - name: IS_RESUME
     value: 'true'
   - name: SERVICE_OPTS
