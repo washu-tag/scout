@@ -3,6 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { createApi } from './api';
 import App from './App';
 import { Failed } from './ui';
+import '@fontsource/geist/400.css';
+import '@fontsource/geist/500.css';
+import '@fontsource/geist/600.css';
+import '@fontsource/geist/700.css';
+import '@fontsource/geist-mono/400.css';
+import '@fontsource/geist-mono/500.css';
 import './style.css';
 
 async function boot() {
