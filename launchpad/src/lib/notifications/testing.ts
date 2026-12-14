@@ -30,7 +30,7 @@ export async function testDatabase(): Promise<{
   const scoped = new URL(url!);
   scoped.searchParams.set('options', `-c search_path=${schema}`);
   scoped.searchParams.set('application_name', schema);
-  const pool = createPool(scoped.href);
+  const pool = createPool({ connectionString: scoped.href });
   await migrate(pool);
   return {
     pool,
