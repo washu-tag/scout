@@ -146,7 +146,10 @@ they still owe.
    a session or project per container over a scan per container.
 3. **Inputs.** Show a table of proposed launch-time inputs (name, type, default, choices)
    and the values you plan to fix in the image. XNAT IDs and labels come from derived
-   inputs, never from the user typing them.
+   inputs, never from the user typing them. Container Service refuses to launch when any
+   input value contains `;`, `&&`, `||`, a backtick, or `(`: warn the builder when a default,
+   or a likely value (a session label, a free-text field), could contain one.
+   `check_command.py` errors on such a default.
 4. **Outputs and failures.** What goes back to XNAT, and as what: files as a resource
    (on which object, with what label), values as an assessor, or a derived scan? See
    `references/assessor-and-scan-xml.md`. An assessor needs its data type on the site
@@ -173,7 +176,8 @@ they still owe.
    counts toward the memory limit.
 8. **Models and network.** Do compute nodes reach the internet? Which models are gated
    (need `HF_TOKEN`)? Bake weights in at build time (recommended) or download at run time
-   with a Container Service secret?
+   with a Container Service secret? On Kubernetes a runtime secret is readable in the Job
+   spec, so baking is recommended and a secret needs the site admin's agreement.
 9. **REST.** Does the container need the XNAT REST API at all? Inputs come from mounts;
    files, assessors, and derived scans go out through output handlers. If it still
    does, which calls?

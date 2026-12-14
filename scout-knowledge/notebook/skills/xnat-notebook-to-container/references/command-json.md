@@ -48,10 +48,18 @@ How a value is substituted (from `CommandResolutionServiceImpl`):
 - In `environment-variables` and output paths: the raw value, after the boolean mapping,
   with no flag.
 
-- An input that resolves to no value at all (an optional input whose derived source
-  matched nothing) is left out of the substitution, so its replacement key stays in the
-  command line and environment verbatim (`#prior_id#`). A blank `default-value` doesn't
-  change that. Code treats a `#...#` value as unset.
+- Rejected values: Container Service refuses to launch when any input value contains `;`,
+  `&&`, `||`, a backtick, or `(`. That covers command inputs, wrapper external inputs,
+  derived inputs, and values from `default-value`, and it applies even when the value only
+  goes to an environment variable. The command line itself is not checked. A session label
+  or free-text field can contain these, so don't use such a value as a default.
+- An unresolved input:
+  - A command input or wrapper external input with no value resolves to `""`.
+  - A `required` wrapper or derived input that resolves to nothing fails the launch ("could
+    not be resolved for this item").
+  - An optional one adds no value. In `environment-variables` the literal replacement key
+    stays (`#prior_id#`); in the command line it becomes `""`.
+  - Code treats a `#...#` value as unset.
 
 This skill passes every input through `environment-variables` and keeps the command
 line fixed, so values with spaces or quotes can't break it.
@@ -196,6 +204,21 @@ the Job spec. A `NVIDIA_VISIBLE_DEVICES` value there can override the GPU device
 assignment and expose every GPU on the node. If the base image lacks it and the site runs
 standalone Docker, set it in the Dockerfile (`templates/Dockerfile` has the line).
 
+## Kubernetes backend
+
+| Field or behaviour | What happens |
+|---|---|
+| Container user | The server's container-user setting becomes the container's `runAsUser` only, and must be an integer. No pod `securityContext`, `fsGroup` or `runAsGroup`. If the setting is empty, the image's `USER` applies |
+| `ulimits`, `network` | Ignored (debug log only) |
+| `ipc-mode` | Ignored, silently |
+| Logs | stdout and stderr arrive merged in one log; Container Service saves only a stdout log |
+| `limit-cpu` | A CPU limit, with no request |
+| `reserve-memory`, `limit-memory` | Memory request and limit |
+| Image pull | Job pods get no `imagePullPolicy`, `imagePullSecrets` or `serviceAccountName`. Kubernetes defaults apply, and the image is pulled as the namespace's `default` service account. Every image needs a tag |
+| Tolerations | Only from the server's Kubernetes settings, applied to every job pod. Container Service adds no GPU toleration |
+| Constraints | A Swarm-style constraint becomes a required node affinity |
+| Secrets | Written as plain `env` values in the Job spec (see "Secrets") |
+
 ## Secrets
 
 ```json
@@ -205,16 +228,24 @@ standalone Docker, set it in the Dockerfile (`templates/Dockerfile` has the line
 }]
 ```
 
-The only source type is a Java system property on the XNAT JVM (an admin sets
-`-Dhf.token=...`), and the only destination is an environment variable.
+- The only source is a Java system property on the XNAT JVM (an admin sets
+  `-Dhf.token=...`); the only destination is an environment variable.
+- If the property is missing, the launch fails with "Did not obtain value for secret".
+- On Kubernetes the value is a plain `env` value in the Job spec, not a `secretKeyRef`.
+  Anyone who can read Jobs or Pods in that namespace can read it.
+- Setup and wrapup commands can't declare secrets.
+- Recommended: bake model weights into the image in a private registry, with no runtime
+  secret.
+- Use a runtime secret only with the site admin's agreement. Record it in `HANDOFF.md` and
+  in the contract.
 
 ## Embedding the command in the image
 
 Container Service reads commands from the image label `org.nrg.commands`: a JSON array of
-commands. `templates/build.sh` passes it at build time with
-`docker build --label "org.nrg.commands=$(jq -c '[.]' command.json)"`, so no escaping is
-needed and `command.json` stays the single source. The equivalent Dockerfile line (from
-the `command2label.py` approach in NrgXnat/docker-images) escapes `\`, `"`, and `$`:
+commands. `templates/build.sh` accepts `command.json` as one command or an array, always
+writes the label as an array, and passes it at build time with `docker build --label`, so no
+escaping is needed and `command.json` stays the single source. The equivalent Dockerfile line
+(from the `command2label.py` approach in NrgXnat/docker-images) escapes `\`, `"`, and `$`:
 `LABEL org.nrg.commands="[{\"name\": ...}]"`.
 
 Installing on standalone Docker or Swarm: `POST /xapi/docker/pull?image=<repo/name:tag>`
