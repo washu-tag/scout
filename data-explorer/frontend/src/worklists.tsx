@@ -21,21 +21,24 @@ import {
   RunPanel,
   RunSheet,
   RunTable,
-  STARTING_MS,
   sameCommand,
-  RUN,
-  byScan,
   useScanNames,
   cancelRuns,
+} from './process';
+import { launchSummary } from './runs';
+import {
+  RERUN,
+  RUN,
+  WAITING,
+  byScan,
   isLive,
+  justLaunched,
   latest,
-  launchedAt,
+  runState,
   summary,
   unfinished,
   when,
-} from './process';
-import type { RunPhase } from './process';
-import { launchSummary } from './runs';
+} from './runmodel';
 import type {
   Activity as ActivityEntry,
   Api,
@@ -126,32 +129,6 @@ const nameOf = (w: { members: Member[] } | null, username: string | null | undef
 const youOr = (ctx: Ctx, w: { members: Member[] }, username: string | null | undefined) =>
   username === ctx.me.username ? 'you' : nameOf(w, username);
 
-const RERUN = ['Failed', 'Cancelled', 'Did not start'];
-// States of a launch from the worklist that has no run in XNAT yet.
-const WAITING = ['Starting', 'Did not start', 'Launched'];
-// A launch is recorded once XNAT has taken all its runs, so its runs may show up shortly before
-// it, and those of a large launch, sent 200 at a time, well before.
-const LAUNCH_NEAR_MS = 60_000;
-const LAUNCH_LONG_MS = 30 * 60_000;
-type Launch = Pick<WorklistItem, 'launchedBy' | 'launchedAt'>;
-/** The reader's own launch from this worklist that XNAT may not have started yet. */
-const justLaunched = (me: string, it: Launch) =>
-  it.launchedBy === me && Date.now() - Date.parse(it.launchedAt || '') < STARTING_MS;
-/** A processing item's state: from its runs XNAT shows the reader, unless its last launch from
- this worklist has none yet, since XNAT starts runs from a queue and shows a member only their
- own runs. */
-export function runState(
-  me: string,
-  it: Launch,
-  runs: Run[] | undefined,
-): [string, Tone, RunPhase] {
-  const at = Date.parse(it.launchedAt || '');
-  const since = (ms: number) => (runs || []).some((r) => launchedAt(r) >= at - ms);
-  if (!it.launchedBy || !at || since(LAUNCH_NEAR_MS)) return RUN(summary(runs)?.status);
-  if (it.launchedBy !== me) return ['Launched', 'slate', 'final'];
-  if (justLaunched(me, it)) return ['Starting', 'indigo', 'live'];
-  return since(LAUNCH_LONG_MS) ? RUN(summary(runs)?.status) : ['Did not start', 'rose', 'final'];
-}
 function status(w: LoadedWorklist, it: Item, runs: Run[] | undefined, me: string): [string, Tone] {
   if (w.kind === 'process') {
     const [l, t] = runState(me, it, runs);

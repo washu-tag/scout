@@ -1,9 +1,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
-import { STARTING_MS } from './process';
+import { STARTING_MS, runState } from './runmodel';
 import type { Run, Worklist, WorklistItem } from './types';
-import { runState, useRuns } from './worklists';
+import { useRuns } from './worklists';
 
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const run = (id: number, status: string, createdAgo: number): Run => ({

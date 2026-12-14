@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ms, when } from './process';
-import { newestFirst } from './runs';
+import { ms, newestFirst, when } from './runmodel';
 import type { Run } from './types';
 
 describe('run times', () => {

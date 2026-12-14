@@ -9,6 +9,7 @@ import { OutLink, xnatHref } from './links';
 import { fmt } from './format';
 import { errorText } from './http';
 import { projectRoles, xnatProject } from './inactive';
+import { RUN, isLive, launchedAt, when } from './runmodel';
 import type {
   Api,
   Command,
@@ -22,58 +23,10 @@ import type {
   Scan,
   Session,
   Target,
-  Tone,
   WorklistCommand,
   WorklistPatch,
 } from './types';
 import { Failed, Icon, Loading, Notice, Modal, Pill, useEscape, useLoad } from './ui';
-
-export type RunPhase = 'none' | 'final' | 'live';
-// Container Service's statuses. One it doesn't list here shows as XNAT gave it and counts as over,
-// so the page never waits on it.
-export const RUN = (status: string | null | undefined): [string, Tone, RunPhase] =>
-  !status
-    ? ['Not run', 'slate', 'none']
-    : /^complete/i.test(status)
-      ? ['Complete', 'emerald', 'final']
-      : /^(?:killed|failed \(killed\))/i.test(status)
-        ? ['Cancelled', 'amber', 'final']
-        : /^(?:failed|died|error)/i.test(status)
-          ? ['Failed', 'rose', 'final']
-          : /^(?:running|finalizing)/i.test(status)
-            ? ['Running', 'indigo', 'live']
-            : /^(?:created|pending|waiting|queued|staging)/i.test(status)
-              ? ['Queued', 'indigo', 'live']
-              : [status, 'slate', 'final'];
-/** A run that ended without finishing, so it may be run again: failed or cancelled. */
-export const unfinished = (status: string | null | undefined) =>
-  ['Failed', 'Cancelled'].includes(RUN(status)[0]);
-/** A time from XNAT as ISO text, or '' when it is missing or unreadable. */
-export const when = (at: number | string | null | undefined) => {
-  const t =
-    at == null
-      ? NaN
-      : new Date(typeof at === 'number' ? at : String(at).replace(' ', 'T')).getTime();
-  return isNaN(t) ? '' : new Date(t).toISOString();
-};
-
-/** A session's runs, newest first, as the latest on each thing they ran on: the session itself,
- or each scan. */
-export const latest = (runs: Run[] | undefined): Run[] => {
-  const seen = new Set<string>();
-  return (runs || []).filter((r) => {
-    const key = r.scan ?? '';
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-};
-/** The run that stands for a session's state: one still going, else one that did not finish,
- else the newest. */
-export const summary = (runs: Run[] | undefined): Run | undefined => {
-  const l = latest(runs);
-  return l.find((r) => RUN(r.status)[2] === 'live') || l.find((r) => unfinished(r.status)) || l[0];
-};
 
 // Container Service refuses a value holding any of these.
 const ILLEGAL = [';', '&&', '||', '`', '('];
@@ -377,23 +330,7 @@ export const shortTime = (at: number) => {
     ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
     : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 };
-export const ms = (at: number | string | null | undefined) => Date.parse(when(at)) || 0;
-/** When a run was launched, or its last change where XNAT gave no history. */
-export const launchedAt = (r: Run) => ms(r.launched ?? r.at);
-
-// How long a launch waits for its run to show in XNAT, which starts runs from a queue. A run that
-// fails before it starts leaves none behind.
-export const STARTING_MS = 5 * 60 * 1000;
 export const COMPLETE_AGAIN = 'Each of these already has a complete run.';
-export const isLive = (r: Run) => RUN(r.status)[2] === 'live';
-/** Runs by scan, then newest first. */
-export const byScan = (runs: Run[]) =>
-  [...runs].sort(
-    (a, b) =>
-      (a.scan ?? '').localeCompare(b.scan ?? '', undefined, { numeric: true }) ||
-      (Number(b.id) || 0) - (Number(a.id) || 0),
-  );
-
 /** Cancels runs one after another: how many XNAT stopped, how many it refused, and why. */
 export async function cancelRuns(ctx: Ctx, list: { project: string; run: Run }[]) {
   let done = 0;

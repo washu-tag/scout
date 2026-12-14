@@ -8,27 +8,30 @@ import { ApiError, errorText } from './http';
 import { xnatProject } from './inactive';
 import {
   COMPLETE_AGAIN,
-  RUN,
   RunPanel,
   RunSheet,
   RunTable,
-  STARTING_MS,
   byWho,
   cancelRuns,
-  isLive,
-  launchedAt,
   shortTime,
-  unfinished,
   useScanNames,
   xnatMe,
 } from './process';
+import {
+  RUN,
+  STARTING_MS,
+  isLive,
+  latestOf,
+  launchedAt,
+  newestFirst,
+  toRerun,
+  unfinished,
+} from './runmodel';
 import type { Api, InputValues, Launched, Run, Session, Tone, WorklistCommand } from './types';
 import { Failed, Icon, Loading, Notice, Pill, useLoad, useSessions } from './ui';
 
 /** Whether a launch at this time may still have runs to start. */
 const recent = (at: number) => Date.now() - at < STARTING_MS;
-export const newestFirst = (a: Run, b: Run) =>
-  launchedAt(b) - launchedAt(a) || (Number(b.id) || 0) - (Number(a.id) || 0);
 // How often a page reads runs again: soon while some run, else now and then.
 const pollMs = (mode: string, live: boolean, starting = false) =>
   mode === 'sample' ? (live ? 1500 : 20000) : starting ? 3000 : live ? 8000 : 60000;
@@ -306,30 +309,6 @@ export function launches(runs: Placed[]): Launch[] {
   }
   return [...m.values()].sort((a, b) => b.from - a.from);
 }
-
-/** The latest run of each command on each session or scan. */
-export const latestOf = <T extends Run>(runs: T[]) => {
-  const seen = new Set<string>();
-  return [...runs].sort(newestFirst).filter((r) => {
-    const key = `${r.wrapperId}:${r.session}:${r.scan ?? ''}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-};
-
-/** A launch's runs to run again: those that failed or were cancelled, unless a later run of the
- same command on the same session or scan is going or finished. */
-export const toRerun = (l: Launch, all: Run[]) => {
-  const newest = new Map(
-    latestOf(all).map((r) => [`${r.wrapperId}:${r.session}:${r.scan ?? ''}`, r]),
-  );
-  return latestOf(l.runs).filter(
-    (r) =>
-      unfinished(r.status) &&
-      newest.get(`${r.wrapperId}:${r.session}:${r.scan ?? ''}`)?.id === r.id,
-  );
-};
 
 const TONES: Tone[] = ['emerald', 'rose', 'amber', 'indigo', 'slate'];
 /** A launch's progress: a bar of its latest runs by state, and how far it is in words. */
