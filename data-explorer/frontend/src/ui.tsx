@@ -42,6 +42,7 @@ const P: Record<string, string> = {
   session: 'M4 4h16v16H4zM4 9h16M9 9v11',
   scan: 'M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M8 12a4 4 0 1 0 8 0 4 4 0 0 0-8 0z',
   alert: 'M12 3l10 18H2zM12 10v5M12 18v.5',
+  info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8v.5',
   plus: 'M12 5v14M5 12h14',
   minus: 'M5 12h14',
   grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
@@ -937,9 +938,49 @@ export const Loading = ({ what }: { what: string }) => (
   </div>
 );
 
-export const Failed = ({ error }: { error: unknown }) => (
-  <div className="note t-rose" role="alert">
-    <Icon name="alert" />
+export type NoticeKind = 'error' | 'warning' | 'info' | 'success';
+const NOTICE: Record<NoticeKind, [Tone, string]> = {
+  error: ['rose', 'alert'],
+  warning: ['amber', 'alert'],
+  info: ['indigo', 'info'],
+  success: ['emerald', 'check'],
+};
+
+export function Notice({
+  kind = 'info',
+  title,
+  icon,
+  compact,
+  action,
+  className,
+  children,
+}: {
+  kind?: NoticeKind;
+  title?: ReactNode;
+  icon?: string;
+  compact?: boolean;
+  action?: ReactNode;
+  className?: string;
+  children?: ReactNode;
+}) {
+  const [tone, glyph] = NOTICE[kind];
+  return (
+    <div
+      className={['notice', compact && 'compact', className].filter(Boolean).join(' ')}
+      role={kind === 'error' ? 'alert' : 'note'}
+    >
+      <Tile tone={tone} icon={icon || glyph} size={compact ? 24 : 32} />
+      <div className="notice-text">
+        {title && <b>{title}</b>}
+        {children != null && children !== false && <span>{children}</span>}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+export const Failed = ({ error, compact }: { error: unknown; compact?: boolean }) => (
+  <Notice kind="error" compact={compact}>
     {(error instanceof Error && error.message) || 'Something went wrong.'}
-  </div>
+  </Notice>
 );

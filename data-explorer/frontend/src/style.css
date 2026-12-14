@@ -2226,34 +2226,23 @@ tr.sel td {
   color: var(--muted);
   line-height: 1.45;
 }
-.note {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--t-line);
-  background: var(--t-bg);
-  color: var(--t-text);
-  font-size: 13px;
-  line-height: 1.45;
-}
-/* A notice that reads as part of the page: a panel with a toned icon, not a colored box. */
-.callout {
+.notice {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 14px 18px;
+  gap: 12px;
+  padding: 12px 16px;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--bar);
   box-shadow: var(--shadow);
 }
-.callout .tile {
-  border-radius: 10px;
+.notice .tile {
+  border-radius: 9px;
+  font-size: 16px;
 }
-.callout-text {
+.notice-text {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
@@ -2261,10 +2250,20 @@ tr.sel td {
   line-height: 1.45;
   color: var(--muted);
 }
-.callout-text b {
+.notice-text b {
   font-size: 14px;
   font-weight: 600;
   color: var(--ink);
+}
+.notice.compact {
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  box-shadow: none;
+}
+.notice.compact .tile {
+  border-radius: 7px;
+  font-size: 13px;
 }
 .modal-wrap {
   position: fixed;
@@ -4491,4 +4490,7 @@ button.col[disabled] {
   gap: 8px;
   text-transform: none;
   letter-spacing: 0;
+}
+.head-note {
+  max-width: 34ch;
 }

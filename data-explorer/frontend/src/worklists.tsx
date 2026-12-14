@@ -72,6 +72,7 @@ import {
   MenuButton,
   Mod,
   Modal,
+  Notice,
   Pill,
   Thumb,
   Tile,
@@ -400,22 +401,20 @@ export function SaveWorklist({
         setCommand={setCommand}
       />
       {known.missing.length > 0 && (
-        <div className="note t-slate">
-          <Icon name="lock" />
+        <Notice kind="info" icon="lock" compact>
           {fmt.plural(known.missing.length, 'session')}
           {known.missing.length === 1 ? ' is' : ' are'}
           {' no longer visible to you and will be left out.'}
-        </div>
+        </Notice>
       )}
       {matched > MAX_ITEMS && (
-        <div className="note t-amber">
-          <Icon name="alert" />
+        <Notice kind="warning" compact>
           {'A worklist holds up to '}
           {fmt.num(MAX_ITEMS)}
           {' sessions. The first '}
           {fmt.num(MAX_ITEMS)}
           {' in the current order are saved.'}
-        </div>
+        </Notice>
       )}
       {summary && (
         <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
@@ -831,16 +830,18 @@ function MoveLocal({ ctx }: { ctx: Ctx }) {
     if (moved.length) ctx.toast(`Moved ${fmt.plural(moved.length, 'worklist')}.`);
   };
   return (
-    <div className="note t-indigo" style={{ alignItems: 'center' }}>
-      <Icon name="report" />
-      <span style={{ flex: 1 }}>
-        {fmt.plural(legacy.length, 'worklist')} {legacy.length === 1 ? 'is' : 'are'}
-        {' saved only in this browser.'}
-      </span>
-      <button className="btn sm" disabled={busy} onClick={move}>
-        {busy ? 'Moving…' : 'Move'}
-      </button>
-    </div>
+    <Notice
+      kind="info"
+      icon="report"
+      action={
+        <button className="btn sm" disabled={busy} onClick={move}>
+          {busy ? 'Moving…' : 'Move'}
+        </button>
+      }
+    >
+      {fmt.plural(legacy.length, 'worklist')} {legacy.length === 1 ? 'is' : 'are'}
+      {' saved only in this browser.'}
+    </Notice>
   );
 }
 
@@ -875,15 +876,9 @@ export function WorklistsButton({ ctx }: { ctx: Ctx }) {
 }
 
 const Experimental = () => (
-  <div className="callout" role="note">
-    <Tile tone="amber" icon="alert" size={36} />
-    <div className="callout-text">
-      <b>Experimental feature</b>
-      <span>
-        Worklists may be removed completely or fundamentally changed in a subsequent version.
-      </span>
-    </div>
-  </div>
+  <Notice kind="warning" title="Experimental feature">
+    Worklists may be removed completely or fundamentally changed in a subsequent version.
+  </Notice>
 );
 
 export function WorklistCards({ ctx }: { ctx: Ctx }) {
@@ -1508,10 +1503,9 @@ function Overview({
                 )}
               </>
             ) : (
-              <span className="note t-slate" style={{ maxWidth: '34ch' }}>
-                <Icon name="lock" />
+              <Notice kind="info" icon="lock" compact className="head-note">
                 Launching is turned off here.
-              </span>
+              </Notice>
             )}
           </div>
         </div>
@@ -1569,23 +1563,21 @@ function Overview({
         </p>
       )}
       {known.missing.length > 0 && (
-        <div className="note t-slate">
-          <Icon name="lock" />
+        <Notice kind="info" icon="lock">
           {fmt.plural(known.missing.length, 'session')}
           {' in this worklist '}
           {known.missing.length === 1 ? 'is' : 'are'}
           {' no longer visible to you.'}
-        </div>
+        </Notice>
       )}
       {known.error && <Failed error={known.error} />}
       {w.hidden > 0 && (
-        <div className="note t-slate">
-          <Icon name="lock" />
+        <Notice kind="info" icon="lock">
           {fmt.plural(w.hidden, 'more session')}
           {' in this worklist '}
           {w.hidden === 1 ? 'is' : 'are'}
           {" in projects you can't open."}
-        </div>
+        </Notice>
       )}
       <div className="wl-tools">
         {(multi || n.mine > 0 || show !== 'all') && (

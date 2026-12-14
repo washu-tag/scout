@@ -45,6 +45,7 @@ import {
   Thumb,
   Tile,
   copy,
+  Notice,
   projectTile,
   projectTotal,
   useDebounced,
@@ -672,10 +673,9 @@ function NoAccess({ ctx, project }: { ctx: Ctx; project: Project }) {
               </span>
             )}
           </div>
-          <div className="note t-slate">
-            <Icon name="shield" />
+          <Notice kind="info" icon="shield">
             You don't have access to this project.
-          </div>
+          </Notice>
           {!asked && !mine.loading && (
             <div className="field" style={{ width: '100%' }}>
               <label className="sr" htmlFor="ask-note">
@@ -1054,14 +1054,13 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
 export function Gone({ what, id, error }: { what: string; id: string; error?: Error | null }) {
   if (error) return <Failed error={error} />;
   return (
-    <div className="note t-slate">
-      <Icon name="lock" />
+    <Notice kind="info" icon="lock">
       <span>
         {`This ${what} (`}
         <span className="mono">{id}</span>
         {') is no longer visible to you.'}
       </span>
-    </div>
+    </Notice>
   );
 }
 

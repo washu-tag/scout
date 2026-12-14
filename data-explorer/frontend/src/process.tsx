@@ -26,7 +26,7 @@ import type {
   WorklistCommand,
   WorklistPatch,
 } from './types';
-import { Failed, Icon, Loading, Modal, Pill, useEscape, useLoad } from './ui';
+import { Failed, Icon, Loading, Notice, Modal, Pill, useEscape, useLoad } from './ui';
 
 export type RunPhase = 'none' | 'final' | 'live';
 // Container Service's statuses. One it doesn't list here shows as XNAT gave it and counts as over,
@@ -891,10 +891,9 @@ export function PickCommand({
   if (!list) return <Loading what="commands" />;
   if (!list.length)
     return (
-      <div className="note t-amber">
-        <Icon name="alert" />
+      <Notice kind="warning" compact>
         No commands for these sessions.
-      </div>
+      </Notice>
     );
   return (
     <CommandChoice
@@ -1140,16 +1139,14 @@ export function RunSheet({
     >
       {n === 1 && <p className="sheet-on">{sessions[0].label}</p>}
       {!n && (
-        <div className="note t-slate">
-          <Icon name="lock" />
+        <Notice kind="info" icon="lock" compact>
           {COLLABORATOR}
-        </div>
+        </Notice>
       )}
       {warn && (
-        <div className="note t-amber">
-          <Icon name="alert" />
+        <Notice kind="warning" compact>
           {warn}
-        </div>
+        </Notice>
       )}
       {fixed ? (
         <div className="cmd-fixed">
@@ -1232,10 +1229,9 @@ export function RunSheet({
             </div>
           )}
           {problems.map((p) => (
-            <div key={p} className="note t-amber">
-              <Icon name="alert" />
+            <Notice key={p} kind="warning" compact>
               {p}
-            </div>
+            </Notice>
           ))}
         </div>
       )}
@@ -1557,10 +1553,9 @@ function Defaults({
         </div>
       )}
       {unsafe.map((i) => (
-        <div key={i.name} className="note t-amber">
-          <Icon name="alert" />
+        <Notice key={i.name} kind="warning" compact>
           {`${i.label} can't hold ; && || \` or (.`}
-        </div>
+        </Notice>
       ))}
       <span className="actions" style={{ justifyContent: 'flex-end' }}>
         <button className="btn" onClick={onClose}>
