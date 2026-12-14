@@ -221,10 +221,9 @@ flips it as below.
   the master on RDS PostgreSQL 18.6), so the recipe above leaves the master out.
   `SELECT pg_has_role('<master>', 'rds_iam', 'MEMBER')` must stay false.
 - **TLS.** RDS accepts IAM tokens over TLS only. Clients use `sslmode=verify-full` against a
-  site-provided ConfigMap (key `global-bundle.pem`, from
+  site-provided ConfigMap `rds-global-bundle` (key `global-bundle.pem`, from
   `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`) in each namespace with
-  a flipped client, mounted at `/etc/rds`. The name is the site's; the examples use
-  `rds-global-bundle` (Keycloak) and `rds-ca-bundle` (Superset).
+  a flipped client, mounted at `/etc/rds`.
 - **IRSA.** The client's ServiceAccount role needs `rds-db:connect` on
   `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/R_iam`.
 
@@ -374,7 +373,7 @@ Append to the `superset-server` Flux Kustomization's `spec.patches`:
       value: superset
     - op: add
       path: /spec/values/extraVolumes/-
-      value: {name: rds-ca, configMap: {name: rds-ca-bundle}}
+      value: {name: rds-ca, configMap: {name: rds-global-bundle}}
     - op: add
       path: /spec/values/extraVolumeMounts/-
       value: {name: rds-ca, mountPath: /etc/rds, readOnly: true}
@@ -390,7 +389,7 @@ and to the `superset-dashboards` Kustomization's:
       value: superset
     - op: add
       path: /spec/values/extraVolumes
-      value: [{name: rds-ca, configMap: {name: rds-ca-bundle}}]
+      value: [{name: rds-ca, configMap: {name: rds-global-bundle}}]
     - op: add
       path: /spec/values/extraVolumeMounts
       value: [{name: rds-ca, mountPath: /etc/rds, readOnly: true}]
