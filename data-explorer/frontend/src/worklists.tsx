@@ -38,6 +38,7 @@ import {
   cancelRuns,
   isLive,
   latest,
+  launchedAt,
   summary,
   unfinished,
   when,
@@ -135,15 +136,30 @@ const youOr = (ctx: Ctx, w: { members: Member[] }, username: string | null | und
   username === ctx.me.username ? 'you' : nameOf(w, username);
 
 const RERUN = ['Failed', 'Cancelled', 'Did not start'];
-/** A processing item's state: from its runs XNAT shows the reader, else from its last launch from
- this worklist, since XNAT shows a member only their own runs. */
-function runState(me: string, it: Item, runs: Run[] | undefined): [string, Tone, RunPhase] {
-  const run = summary(runs);
-  if (run || !it.launchedBy) return RUN(run?.status);
+// States of a launch from the worklist that has no run in XNAT yet.
+const WAITING = ['Starting', 'Did not start', 'Launched'];
+// A launch is recorded once XNAT has taken all its runs, so its runs may show up shortly before
+// it, and those of a large launch, sent 200 at a time, well before.
+const LAUNCH_NEAR_MS = 60_000;
+const LAUNCH_LONG_MS = 30 * 60_000;
+type Launch = Pick<WorklistItem, 'launchedBy' | 'launchedAt'>;
+/** The reader's own launch from this worklist that XNAT may not have started yet. */
+const justLaunched = (me: string, it: Launch) =>
+  it.launchedBy === me && Date.now() - Date.parse(it.launchedAt || '') < STARTING_MS;
+/** A processing item's state: from its runs XNAT shows the reader, unless its last launch from
+ this worklist has none yet, since XNAT starts runs from a queue and shows a member only their
+ own runs. */
+export function runState(
+  me: string,
+  it: Launch,
+  runs: Run[] | undefined,
+): [string, Tone, RunPhase] {
+  const at = Date.parse(it.launchedAt || '');
+  const since = (ms: number) => (runs || []).some((r) => launchedAt(r) >= at - ms);
+  if (!it.launchedBy || !at || since(LAUNCH_NEAR_MS)) return RUN(summary(runs)?.status);
   if (it.launchedBy !== me) return ['Launched', 'slate', 'final'];
-  return Date.now() - Date.parse(it.launchedAt || '') < STARTING_MS
-    ? ['Starting', 'indigo', 'live']
-    : ['Did not start', 'rose', 'final'];
+  if (justLaunched(me, it)) return ['Starting', 'indigo', 'live'];
+  return since(LAUNCH_LONG_MS) ? RUN(summary(runs)?.status) : ['Did not start', 'rose', 'final'];
 }
 function status(w: LoadedWorklist, it: Item, runs: Run[] | undefined, me: string): [string, Tone] {
   if (w.kind === 'process') {
@@ -220,7 +236,7 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
         ].join()
       : '';
   const wrapperId = w?.command?.wrapperId;
-  const launchedAt = w?.launchedAt;
+  const lastLaunch = w?.launchedAt;
   useEffect(() => {
     if (!projectKey || wrapperId == null) return undefined;
     const stop = new AbortController();
@@ -245,9 +261,12 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
       },
     );
     return () => stop.abort();
-  }, [api, projectKey, wrapperId, tick, launchedAt]);
+  }, [api, projectKey, wrapperId, tick, lastLaunch]);
   const me = ctx.me.username;
-  const live = !!runs && !!w && w.items.some((i) => runState(me, i, runs.get(i.id))[2] === 'live');
+  const live =
+    !!runs &&
+    !!w &&
+    w.items.some((i) => justLaunched(me, i) || runState(me, i, runs.get(i.id))[2] === 'live');
   const mode = api.mode;
   useEffect(() => {
     if (!live) return;
@@ -1674,13 +1693,13 @@ function Overview({
             {rows.map(([it, i]) => {
               const s = known.map.get(it.id);
               const gone = goneIds.has(it.id);
-              const run = summary(runMap?.get(it.id));
+              const [l, t] = status(w, it, runMap?.get(it.id), me);
+              const run = WAITING.includes(l) ? undefined : summary(runMap?.get(it.id));
               const tried = onScans
                 ? fmt.plural(latest(runMap?.get(it.id)).length, 'scan')
                 : (runMap?.get(it.id)?.length || 0) > 1
                   ? fmt.plural(runMap!.get(it.id)!.length, 'run')
                   : '';
-              const [l, t] = status(w, it, runMap?.get(it.id), me);
               const flagged = it.qc
                 ? Object.values(it.qc.scans || {}).filter((v) => v !== 'usable').length
                 : null;
@@ -1985,8 +2004,8 @@ function Runner({
         </div>
       </div>
     );
-  const run = summary(runs.runs?.get(item.id));
   const [label, tone] = status(w, item, runs.runs?.get(item.id), me);
+  const run = WAITING.includes(label) ? undefined : summary(runs.runs?.get(item.id));
   const by =
     w.kind === 'process'
       ? run?.user || item.launchedBy

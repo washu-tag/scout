@@ -1,9 +1,11 @@
-import { renderHook, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
+import { STARTING_MS } from './process';
 import type { Run, Worklist, WorklistItem } from './types';
-import { useRuns } from './worklists';
+import { runState, useRuns } from './worklists';
 
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const run = (id: number, status: string, createdAgo: number): Run => ({
   id,
   session: 'E1',
@@ -11,8 +13,42 @@ const run = (id: number, status: string, createdAgo: number): Run => ({
   status,
   at: Date.now() - createdAgo,
 });
+const item = (by: string | null, launchedAgo: number) =>
+  ({ id: 'E1', launchedBy: by, launchedAt: by ? ago(launchedAgo) : null }) as WorklistItem;
+
+describe("a processing worklist item's state", () => {
+  it('is its latest run without a launch from the worklist', () => {
+    expect(runState('me', item(null, 0), [run(1, 'Complete', 60_000)])[0]).toBe('Complete');
+    expect(runState('me', item(null, 0), undefined)[0]).toBe('Not run');
+  });
+
+  it('starts over at a rerun, and polls, until the new run shows', () => {
+    const old = run(1, 'Failed', 10 * 60_000);
+    expect(runState('me', item('me', 30_000), [old])).toEqual(['Starting', 'indigo', 'live']);
+    const fresh = run(2, 'Running', 10_000);
+    expect(runState('me', item('me', 30_000), [fresh, old])[0]).toBe('Running');
+  });
+
+  it("says a rerun didn't start once it has had time to", () => {
+    const old = run(1, 'Complete', 60 * 60_000);
+    expect(runState('me', item('me', STARTING_MS + 60_000), [old])[0]).toBe('Did not start');
+  });
+
+  it("shows another member's rerun as launched, not the run before it", () => {
+    expect(runState('me', item('mlin', 30_000), [run(1, 'Failed', 10 * 60_000)])[0]).toBe(
+      'Launched',
+    );
+  });
+
+  it('counts runs a long launch made before it was recorded', () => {
+    const early = run(1, 'Complete', 15 * 60_000);
+    expect(runState('me', item('me', 10 * 60_000), [early])[0]).toBe('Complete');
+  });
+});
 
 describe("a processing worklist's runs", () => {
+  afterEach(() => vi.useRealTimers());
+
   it('are read from every project, a few at a time', async () => {
     let going = 0;
     let most = 0;
@@ -38,5 +74,21 @@ describe("a processing worklist's runs", () => {
     await waitFor(() => expect(result.current.runs?.size).toBe(30));
     expect(asked).toHaveLength(30);
     expect(most).toBeLessThanOrEqual(6);
+  });
+
+  it("keep being read after the reader's launch while an older run is all XNAT shows", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const runs = vi.fn(async () => [run(1, 'Failed', 45_000)]);
+    const w = {
+      kind: 'process',
+      command: { wrapperId: 4 },
+      items: [{ ...item('me', 20_000), project: 'P', state: 'todo' }],
+    } as unknown as Worklist;
+    const known = { map: new Map(), missing: [], loading: false, error: null };
+    const ctx = { api: { mode: 'live', runs }, me: { username: 'me' } } as unknown as Ctx;
+    renderHook(() => useRuns(ctx, w as never, known));
+    await waitFor(() => expect(runs).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(runs).toHaveBeenCalledTimes(2);
   });
 });
