@@ -15,10 +15,12 @@ The token acts as the launching user, with that user's permissions. Container Se
 invalidates it when it finalizes the container. Alias tokens also expire after the site's
 alias token timeout (2 days by default), so a job that runs longer loses REST access.
 
-JupyterHub sets `XNAT_HOST`, `XNAT_USER`, and `XNAT_PASS` the same way when it starts a
-server, plus `XNAT_DATA=/data`, `XNAT_XSI_TYPE`, `XNAT_ITEM_ID`, and
-`JUPYTERHUB_ROOT_DIR=/workspace/<username>`. Code that reads the three standard variables
-works in both places.
+XNAT's JupyterHub sets `XNAT_HOST`, `XNAT_USER`, and `XNAT_PASS` the same way when it
+starts a server, plus `XNAT_DATA=/data`, `XNAT_XSI_TYPE`, `XNAT_ITEM_ID`, and
+`JUPYTERHUB_ROOT_DIR=/workspace/<username>`, so code that reads the three standard
+variables works in both places. Other notebook servers, Scout's among them, set none of
+them: code written there gets its XNAT URL and credentials some other way (a config file,
+a prompt, a literal). In the container, replace that with the three variables.
 
 ## Why sessions proliferate
 

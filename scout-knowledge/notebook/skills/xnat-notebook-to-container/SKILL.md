@@ -311,9 +311,21 @@ uv run <skill-dir>/scripts/check_command.py command.json --docker <repo/name:tag
 ```
 
 Add `--cs-version <X.Y.Z>` when the site's Container Service version is known: it errors
-on fields that version predates. `check_command.py` needs no Docker. If there is no
-Docker here (Scout notebook servers have none), run its two lines and give the builder
-the `build.sh` and `docker run` steps to run on a machine with Docker.
+on fields that version predates. `check_command.py` needs no Docker.
+
+If there is no Docker here (Scout notebook servers have none), run the two
+`check_command.py` lines, then package the build directory, from its parent folder, so
+the builder can build on a machine with Docker:
+
+```bash
+tar czf <name>-build.tar.gz <build-dir-name>
+```
+
+Tell the builder to download the archive from JupyterLab's file browser (right-click >
+Download), unpack it on the Docker machine (`tar xzf <name>-build.tar.gz`), and run
+`build.sh`, the import check, and the printed `docker run` line there. Then delete the
+archive from the notebook server. The archive holds only the build directory; working
+files and sample data stay out of it.
 
 After `build.sh`, check the image imports cleanly:
 `docker run --rm --entrypoint '' <repo/name:tag> python -c "import <each top-level import>"`.
