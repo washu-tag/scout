@@ -1448,29 +1448,6 @@ kbd {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
   align-items: start;
 }
-.report {
-  font-size: 14px;
-  line-height: 1.6;
-  color: var(--ink-2);
-  max-width: 70ch;
-}
-.report h4 {
-  margin: 12px 0 2px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.report p {
-  margin: 0;
-}
-.report mark {
-  background: var(--amber-bg);
-  color: var(--amber-text);
-  padding: 0 2px;
-  border-radius: 3px;
-}
 .list {
   display: flex;
   flex-direction: column;
@@ -1688,7 +1665,7 @@ kbd {
   font-size: 12.5px;
 }
 
-/* Session: scans beside the report, files and derived data in tabs */
+/* Session: scans beside the viewer, files and derived data in tabs */
 .split-btn {
   display: inline-flex;
 }
@@ -1789,9 +1766,6 @@ button.d-subject {
   position: sticky;
   top: 16px;
 }
-.s-side .s-report {
-  position: static;
-}
 @container detail (max-width: 860px) {
   .s-body {
     grid-template-columns: minmax(0, 1fr);
@@ -1844,40 +1818,6 @@ button.d-subject {
 }
 .srow .scan-name {
   display: block;
-}
-.s-report {
-  min-width: 0;
-  position: sticky;
-  top: 16px;
-}
-.h3-i {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.imp {
-  margin-bottom: 6px;
-  padding: 10px 14px 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: 10px;
-  background: var(--ground);
-}
-.imp h4 {
-  margin-top: 0;
-}
-.imp p {
-  color: var(--ink);
-  font-size: 14.5px;
-  line-height: 1.5;
-}
-.report b {
-  color: var(--ink);
-  font-weight: 600;
-}
-.s-report-f {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line-soft);
 }
 @media (max-width: 640px) {
   .srow {

@@ -18,7 +18,7 @@ data:
           - {{ printf "https://%s/auth/callback" (include "data-explorer.host" .) | quote }}
         secretRef:
           name: {{ .Values.client.secretName }}
-        clientScopes: [xnat-audience{{ if .Values.trino.enabled }}, trino-audience{{ end }}]
+        clientScopes: [xnat-audience]
         {{- if .Values.notifications.enabled }}
         sendNotifications: true
         {{- end }}

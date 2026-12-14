@@ -144,12 +144,6 @@ export function groupFiles(list: Row[]): FileGroup[] {
   );
 }
 
-interface ReportRow {
-  report_text?: string;
-  report_section_findings?: string;
-  report_section_impression?: string;
-}
-
 export function liveApi(): Api {
   const cache = new Map<string, Promise<unknown>>();
   const once = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
@@ -460,23 +454,6 @@ export function liveApi(): Api {
     archiveIncoming: (x, { merge, subject }) =>
       waiting(send('POST', `${incoming(x)}/archive`, { merge, subject: subject || null })),
     deleteIncoming: (x) => waiting(send('DELETE', incoming(x))),
-    report: (eid) =>
-      once('report:' + eid, async () => {
-        let body: { report?: ReportRow | null };
-        try {
-          body = await getJson(`/api/report?session=${enc(eid)}`);
-        } catch (e) {
-          if (e instanceof ApiError && e.status === 404) return null;
-          throw e;
-        }
-        const r = body && body.report;
-        if (!r) return null;
-        return {
-          text: r.report_text || '',
-          findings: r.report_section_findings || '',
-          impression: r.report_section_impression || '',
-        };
-      }),
     files: (eid) =>
       once('files:' + eid, async () =>
         groupFiles(await xnat(`/data/experiments/${eid}/files`, { all: 'true' })),
@@ -503,6 +480,8 @@ export function liveApi(): Api {
       }),
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
+    allRuns: (mine) => getJson(`/api/process/runs?${qs({ mine: String(mine) })}`),
+    notifyRuns: () => send('POST', '/api/process/notify', {}),
     commandWrappers: (commandId) =>
       once(
         `wrappers:${commandId}`,

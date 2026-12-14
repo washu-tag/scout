@@ -42,11 +42,6 @@ and namespace use the `data-explorer` id too.
   a session matches any of them or, when the user picks All, all of them, in different scans
   or not. XNAT joins a session's scans once per search, so All searches each scan type alone,
   then searches the sessions found in every one by ID, up to 5,000 of them.
-- **Reports** are off unless `trino.enabled=true`. A session's report is fetched only when the
-  user clicks Show report, since report text isn't de-identified while the images are; the app
-  reads only the report text and its findings and impression sections, nothing else from the
-  report row. Find doesn't search report text, so a search can't turn identifying words into
-  the de-identified sessions they belong to.
 - Worklists made from Find results are kept in Postgres, in the database whose URL is in the
   Secret `database.secretName` names; without one, worklists and downloads too large for one zip
   are unavailable. Owners share a worklist
@@ -89,9 +84,12 @@ and namespace use the `data-explorer` id too.
   Runs are named from `/xapi/commands/{id}`, with the wrapper's name added where two of a
   command's wrappers share a label, and dated by the first entry of their history, which Container
   Service writes when it makes the run. The Runs page (`/runs`, always in the top bar) lists the
-  runs XNAT shows the user in up to 25 of their projects, owned ones first, one
-  `/xapi/projects/{p}/containers` read each, and says how many projects it left out; it never uses
-  Container Service's site-wide listings. Runs are grouped by launch, by the job ID Container
+  user's runs of the last 90 days, or every run XNAT shows them, in every project. It needs XNAT's
+  batch launch plugin: one `POST /xapi/workflows` lists the user's Container Service workflows in
+  every project they may read, then `/xapi/projects/{p}/containers` is read only in the projects
+  those name, keeping the runs of those workflows; it never uses Container Service's site-wide
+  listings. Without the plugin the page says so, and session and project runs still show. Runs
+  are grouped by launch, by the job ID Container
   Service gives every run of one bulk launch in a project, read from each run's XNAT workflow
   (`/data/workflows/{id}`) once and kept in memory, at most 300 new reads a listing; a run without
   one is a launch of its own. The launch picked shows its runs, cancels its running ones and
@@ -154,6 +152,13 @@ and namespace use the `data-explorer` id too.
   were added. The owners are read from XNAT as
   the requester, which XNAT allows unless the site restricts user lists to administrators; there
   no notice is sent.
+- With notices on, the app tells a user in the bell when every run of one of their launches has
+  ended, how many completed, failed or were cancelled, linking to the launch on the Runs page. The
+  browser asks: once when the app opens, then every 45 seconds while one of the user's launches is
+  going or one was just launched. The server reads the user's workflows of the last 7 days from
+  the batch launch plugin as the user, and records each launch it told them of in Postgres
+  (`run_notices`), so several tabs tell them once; a notice the launchpad refused is sent again
+  later. A launch that ends while the app is closed is told of the next time it opens.
 - `helm/data-explorer` installs the app with a Keycloak realm fragment, a launchpad catalog chip (Apps
   menu) and a deep-link ingress.
 
@@ -179,9 +184,7 @@ build, and pre-commit formats both.
 Ansible deploys the app when `enable_data_explorer` is true, with `make install-data-explorer` or
 as part of `make all`; see `ansible/roles/data_explorer/README.md`.
 
-Reports (`trino.enabled=true`) follow Scout's guide for apps that query Trino
-(`docs/source/customize/trino.md`). A site whose launchpad has no shell sets
-`launchpad.shell=false` to run the app on its own host.
+A site whose launchpad has no shell sets `launchpad.shell=false` to run the app on its own host.
 
 ## Remove
 

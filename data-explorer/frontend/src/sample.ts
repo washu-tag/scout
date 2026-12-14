@@ -30,7 +30,7 @@ import type {
   ProjectPerson,
   ProjectRole,
   Recent,
-  Report,
+  Run,
   Scan,
   Session,
   SessionPage,
@@ -240,32 +240,6 @@ function segScan(scans: Scan[], on: string): Scan {
   };
 }
 
-const REPORTS = {
-  nodule: (size: number, lobe: string) => ({
-    findings: `Lungs: ${size} mm solid nodule in the ${lobe} (series 2). No consolidation or pleural effusion. Mild centrilobular emphysema. Airways are patent.\nMediastinum: No lymphadenopathy. Heart size is normal.\nUpper abdomen: Unremarkable.`,
-    impression: `${size} mm solid ${lobe} nodule. Recommend follow-up chest CT in ${size >= 8 ? '3 months' : '6 to 12 months'} per Fleischner Society guidelines.`,
-    followUp: true,
-  }),
-  clear: () => ({
-    findings:
-      'Lungs: No suspicious pulmonary nodule. No consolidation or effusion.\nMediastinum: No lymphadenopathy.\nUpper abdomen: Unremarkable.',
-    impression: 'No acute cardiopulmonary abnormality. Previously described nodule is stable.',
-    followUp: false,
-  }),
-  liver: (n: number, seg: string, size: string) => ({
-    findings: `Liver: ${n} hypoenhancing lesions, the largest in segment ${seg} measuring ${size} cm, consistent with metastases. Portal veins are patent.\nSpleen, pancreas, adrenals: Unremarkable.\nNo ascites.`,
-    impression: `Hepatic metastatic disease, ${n} lesions; largest ${size} cm in segment ${seg}.`,
-  }),
-  lirads: (cat: string, seg: string, size: string) => ({
-    findings: `Liver: Cirrhotic morphology. ${size} cm observation in segment ${seg} with arterial phase hyperenhancement${cat === 'LR-5' ? ', washout and an enhancing capsule' : ' and washout'}.\nNo tumor in vein. Spleen measures 14 cm.`,
-    impression: `${cat} observation in segment ${seg}, ${size} cm.`,
-  }),
-  brain: () => ({
-    findings:
-      'No acute infarct, hemorrhage or mass effect. Ventricles and sulci are normal for age. Scattered T2/FLAIR white matter hyperintensities, likely chronic small vessel disease.',
-    impression: 'No acute intracranial abnormality.',
-  }),
-};
 const PEOPLE: [string, string][] = [
   ['arivera', 'Alex Rivera'],
   ['mlin', 'Mei Lin'],
@@ -289,7 +263,6 @@ interface SampleProject {
   mk?: string;
   prefix?: string;
   visits?: [number, number];
-  rep?: string;
   seg?: boolean;
   qc?: boolean;
   month?: [number, number];
@@ -302,7 +275,6 @@ export interface SampleDb {
   subjects: Record<string, SampleSubject[]>;
   scans: Record<string, Scan[]>;
   extras: Record<string, Extras>;
-  reports: Record<string, Report>;
   people: Record<string, ProjectPerson[]>;
   requests: Record<string, AccessRequest[]>;
   prearchive: Prearchived[];
@@ -335,7 +307,6 @@ function buildSample(): SampleDb {
       mk: 'ctChest',
       prefix: 'PN',
       visits: [1, 4],
-      rep: 'nodule',
     },
     {
       id: 'LIVER_METS',
@@ -348,7 +319,6 @@ function buildSample(): SampleDb {
       mk: 'ctAbd',
       prefix: 'LM',
       visits: [1, 3],
-      rep: 'liver',
       seg: true,
     },
     {
@@ -363,7 +333,6 @@ function buildSample(): SampleDb {
       mk: 'lirads',
       prefix: 'LR',
       visits: [2, 4],
-      rep: 'lirads',
     },
     {
       id: 'NEURO_QA',
@@ -377,7 +346,6 @@ function buildSample(): SampleDb {
       mk: 'mrBrain',
       prefix: 'NQ',
       visits: [1, 2],
-      rep: 'brain',
       qc: true,
     },
     {
@@ -390,7 +358,6 @@ function buildSample(): SampleDb {
       mk: 'pacs',
       prefix: 'EPIC',
       visits: [1, 1],
-      rep: 'nodule',
       month: [2026, 8],
     },
     {
@@ -403,7 +370,6 @@ function buildSample(): SampleDb {
       mk: 'pacs',
       prefix: 'EPIC',
       visits: [1, 1],
-      rep: 'nodule',
       month: [2026, 9],
     },
     {
@@ -416,7 +382,6 @@ function buildSample(): SampleDb {
       mk: 'pacs',
       prefix: 'EPIC',
       visits: [1, 1],
-      rep: 'nodule',
       month: [2026, 10],
     },
     {
@@ -437,7 +402,6 @@ function buildSample(): SampleDb {
     subjects: {},
     scans: {},
     extras: {},
-    reports: {},
     people: {},
     requests: {},
     prearchive: [],
@@ -586,32 +550,6 @@ function buildSample(): SampleDb {
             size: db.scans[id].length * 21e3,
           });
         db.extras[id] = { assessors, resources };
-        const lobe = pick([
-          'right upper lobe',
-          'right lower lobe',
-          'left upper lobe',
-          'left lower lobe',
-          'right middle lobe',
-        ]);
-        const rep =
-          d.rep === 'nodule'
-            ? v === 0
-              ? REPORTS.nodule(between(4, 11), lobe)
-              : REPORTS.clear()
-            : d.rep === 'liver'
-              ? REPORTS.liver(
-                  between(2, 6),
-                  pick(['II', 'IVa', 'VI', 'VII', 'VIII']),
-                  (between(12, 48) / 10).toFixed(1),
-                )
-              : d.rep === 'lirads'
-                ? REPORTS.lirads(
-                    pick(['LR-3', 'LR-4', 'LR-4', 'LR-5']),
-                    pick(['V', 'VI', 'VII', 'VIII']),
-                    (between(10, 36) / 10).toFixed(1),
-                  )
-                : REPORTS.brain();
-        db.reports[id] = { text: `${rep.findings}\n\nIMPRESSION: ${rep.impression}`, ...rep };
         t = new Date(t);
         t.setDate(t.getDate() + between(80, 400));
         if (t > today) break;
@@ -832,6 +770,24 @@ export function sampleApi(): Api {
           : 'Complete';
   };
   const wait = <T>(v: T, ms?: number) => new Promise<T>((ok) => setTimeout(() => ok(v), ms || 120));
+  const projectOf = (session: string) => db.sessions.find((x) => x.id === session)?.project;
+  const runsIn = (project: string): Run[] =>
+    runs
+      .filter((r) => projectOf(r.session) === project)
+      .map((r) => ({
+        id: r.id,
+        session: r.session,
+        scan: r.scan ?? null,
+        wrapperId: r.wrapperId,
+        at: r.killed ?? r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
+        status: runStatus(r),
+        user: db.me.username,
+        launched: r.at,
+        launch: r.job,
+        commandId: COMMAND_OF[r.wrapperId],
+        root: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.root,
+        image: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.image,
+      }));
   // What a simulated run logs so far: a line a second while it runs, and why it failed on stderr.
   const runLines = (r: SampleRun, file: LogFile) => {
     const status = runStatus(r);
@@ -1209,7 +1165,6 @@ export function sampleApi(): Api {
     incomingReason: (x) => wait(x.message),
     archiveIncoming: () => wait(null, 400),
     deleteIncoming: () => wait(null),
-    report: (eid) => wait(db.reports[eid] || null, 260),
     files: (eid) => {
       const groups: FileGroup[] = [];
       const add = (
@@ -1329,26 +1284,22 @@ export function sampleApi(): Api {
       defaults[key] = { ...defaults[key], ...inputs };
       return wait({ ok: true }, 200);
     },
-    runs: (project) =>
-      wait(
-        runs
-          .filter((r) => db.sessions.find((x) => x.id === r.session)?.project === project)
-          .map((r) => ({
-            id: r.id,
-            session: r.session,
-            scan: r.scan ?? null,
-            wrapperId: r.wrapperId,
-            at: r.killed ?? r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
-            status: runStatus(r),
-            user: db.me.username,
-            launched: r.at,
-            launch: r.job,
-            commandId: COMMAND_OF[r.wrapperId],
-            root: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.root,
-            image: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.image,
-          })),
+    runs: (project) => wait(runsIn(project), 150),
+    allRuns: (mine) => {
+      const projects = [...new Set(runs.map((r) => projectOf(r.session)))].filter(
+        (p): p is string => !!p,
+      );
+      return wait(
+        {
+          runs: projects
+            .flatMap((p) => runsIn(p).map((r) => ({ ...r, project: p })))
+            .filter((r) => !mine || r.user === db.me.username),
+          failed: [],
+        },
         150,
-      ),
+      );
+    },
+    notifyRuns: () => wait({ pending: 0, sent: 0 }),
     commandWrappers: (commandId) =>
       wait(
         SAMPLE_COMMANDS.filter((c) => COMMAND_OF[c.wrapperId] === commandId).map((c) => ({

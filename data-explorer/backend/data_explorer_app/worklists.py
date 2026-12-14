@@ -114,6 +114,12 @@ CREATE TABLE IF NOT EXISTS access_requests (
     asked_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project, username)
 );
+CREATE TABLE IF NOT EXISTS run_notices (
+    username text NOT NULL,
+    launch text NOT NULL,
+    sent_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (username, launch)
+);
 DO $$
 BEGIN
     IF EXISTS (
@@ -239,6 +245,36 @@ class Store:
 
     def connection(self):
         return self.pool.connection()
+
+    async def run_notices(self, username: str, launches: list[str]) -> set[str]:
+        """Which of these launches the user was already told had ended."""
+        async with self.pool.connection() as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT launch FROM run_notices WHERE username = %s AND launch = ANY(%s)",
+                    (username, launches),
+                )
+            ).fetchall()
+        return {r["launch"] for r in rows}
+
+    async def claim_run_notice(self, username: str, launch: str) -> bool:
+        """Takes the notice for one launch, once across every tab and replica."""
+        async with self.pool.connection() as conn:
+            row = await (
+                await conn.execute(
+                    "INSERT INTO run_notices (username, launch) VALUES (%s, %s)"
+                    " ON CONFLICT DO NOTHING RETURNING launch",
+                    (username, launch),
+                )
+            ).fetchone()
+        return row is not None
+
+    async def release_run_notice(self, username: str, launch: str) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "DELETE FROM run_notices WHERE username = %s AND launch = %s",
+                (username, launch),
+            )
 
     async def _role(self, conn, wid: UUID, username: str) -> str:
         row = await (

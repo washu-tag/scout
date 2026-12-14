@@ -10,7 +10,6 @@ dependencies = [
     "pydantic-settings>=2.7,<3",
     "PyJWT[crypto]>=2.10,<3",
     "cryptography>=46,<52",
-    "trino>=0.333,<1",
     "psycopg[binary,pool]>=3.2,<4",
 ]
 

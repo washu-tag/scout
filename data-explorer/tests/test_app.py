@@ -131,43 +131,6 @@ def test_health(client):
     assert client.get("/healthz").json() == {"status": "ok"}
 
 
-def test_report_needs_trino_and_a_real_accession():
-    from data_explorer_app import report
-
-    with pytest.raises(HTTPException) as exc:
-        report.lookup(Settings(), "t", "272490269", 2016)
-    assert exc.value.status_code == 404
-    for accession in ("A1\nB", "A1\\B", "x" * 65, ""):
-        with pytest.raises(HTTPException) as exc:
-            report.lookup(Settings(trino_host="trino"), "t", accession, None)
-        assert exc.value.status_code == 400
-    # DICOM allows spaces and slashes, and the query binds the value as a parameter.
-    assert report.ACCESSION.match("CT 24/0001")
-
-
-def test_report_reads_only_the_text_and_its_sections(monkeypatch):
-    from data_explorer_app import report
-
-    queries = []
-
-    def run(settings, token, sql, params):
-        queries.append(sql)
-        return ("text", "findings", "impression")
-
-    monkeypatch.setattr(report, "_run", run)
-    found = report.lookup(Settings(trino_host="trino"), "t", "272490269", 2016)
-    assert found == {
-        "report_text": "text",
-        "report_section_findings": "findings",
-        "report_section_impression": "impression",
-    }
-    selected = queries[0].split(" FROM ")[0]
-    assert (
-        selected
-        == "SELECT report_text, report_section_findings, report_section_impression"
-    )
-
-
 def test_project_roles_come_from_the_accessible_listing(monkeypatch, caplog):
     import asyncio
 
@@ -666,6 +629,7 @@ def test_runs_keep_who_launched_them_the_session_and_status(monkeypatch):
             "at": 1700000000000,
             "launched": None,
             "launch": "",
+            "workflow": "",
             "user": user,
             "backend": "",
         }
@@ -998,7 +962,7 @@ def test_incoming_sessions_are_archived_and_deleted_in_xnat_as_the_user(
     assert client.delete(base).status_code == 405
 
 
-def test_trino_token_is_exchanged_once_per_access_token():
+def test_an_exchanged_token_is_reused_for_its_access_token():
     import asyncio
     import base64
     from urllib.parse import parse_qs
@@ -1013,23 +977,21 @@ def test_trino_token_is_exchanged_once_per_access_token():
         seen.append((request.headers["authorization"], form))
         if form["subject_token"] == "revoked":
             return httpx.Response(400, json={"error": "invalid_request"})
-        return httpx.Response(
-            200, json={"access_token": "for-trino", "expires_in": 300}
-        )
+        return httpx.Response(200, json={"access_token": "for-xnat", "expires_in": 300})
 
     oidc = OidcClient(
         Settings(client_secret="x" * 32), None, httpx.MockTransport(keycloak)
     )
 
     async def scenario():
-        first = await oidc.exchange_for("user", "trino-audience", "refused")
-        again = await oidc.exchange_for("user", "trino-audience", "refused")
+        first = await oidc.exchange_for("user", "xnat-audience", "refused")
+        again = await oidc.exchange_for("user", "xnat-audience", "refused")
         with pytest.raises(HTTPException) as exc:
-            await oidc.exchange_for("revoked", "trino-audience", "refused")
+            await oidc.exchange_for("revoked", "xnat-audience", "refused")
         return first, again, exc.value
 
     first, again, refused = asyncio.run(scenario())
-    assert first == again == "for-trino"
+    assert first == again == "for-xnat"
     assert (refused.status_code, refused.detail) == (502, "refused")
     assert len(seen) == 2
     auth, form = seen[0]
@@ -1038,5 +1000,5 @@ def test_trino_token_is_exchanged_once_per_access_token():
         "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
         "subject_token": "user",
         "subject_token_type": "urn:ietf:params:oauth:token-type:access_token",
-        "scope": "trino-audience",
+        "scope": "xnat-audience",
     }

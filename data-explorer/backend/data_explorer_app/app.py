@@ -27,7 +27,6 @@ from . import (
     notices,
     process,
     projects,
-    report,
     search,
     views,
     worklists,
@@ -59,6 +58,9 @@ PUBLIC_PREFIXES = ("/auth/", "/healthz", "/readyz", "/api/")
 MAX_BODY_BYTES = 1024 * 1024
 LAUNCH_PATH = "/api/process/launch"
 RUNS_PATH = "/api/process/runs"
+NOTIFY_PATH = "/api/process/notify"
+# Launches ended this many days ago still get their notice.
+NOTICE_DAYS = 7
 SETTINGS_PATH = "/api/process/settings"
 LISTS_PATH = "/api/worklists"
 PREPARE_PATH = "/api/archive/prepare"
@@ -125,6 +127,7 @@ def writable(request: Request, app_origin: str) -> bool:
         SIZE_PATH,
         FIND_PATH,
         LOOKUP_PATH,
+        NOTIFY_PATH,
     ):
         allowed = method == "POST"
     elif path.startswith(DOWNLOADS_PATH + "/"):
@@ -365,7 +368,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "launchpadUrl": settings.launchpad_url,
             "canLaunch": settings.allow_launch,
             "showDownloads": settings.show_downloads,
-            "reports": bool(settings.trino_host),
+            "notices": bool(settings.notifications_url),
             "mergeInactiveSubjects": settings.merge_inactive_subjects,
             "legacyXnat": LEGACY_XNAT_ROLE in user.roles,
         }
@@ -835,29 +838,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         found = await user_projects(user)
         return await views.quick(await viewer(user), projects.fold(found), q)
 
-    # The report of one of the user's own sessions, by its accession number in XNAT.
-    @app.get("/api/report")
-    async def session_report(user: CurrentUser, session: str = Query(max_length=128)):
-        found = await one_session(user, session)
-        accession = found["accession"]
-        if not accession:
-            return {"report": None}
-        date = found["date"]
-        year = int(date[:4]) if date[:4].isdigit() else None
-        token = await trino_token(user)
-        return {
-            "report": await run_in_threadpool(
-                report.lookup, app.state.settings, token, accession, year
-            )
-        }
-
-    async def trino_token(user) -> str:
-        if not app.state.settings.trino_host:
-            raise HTTPException(404, report.NOT_SET_UP)
-        return await app.state.oidc.exchange_for(
-            user.app_token, report.SCOPE, report.REFUSED
-        )
-
     @app.get("/api/process/commands")
     async def process_commands(
         user: CurrentUser, project: str, xsiType: str
@@ -889,8 +869,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get(RUNS_PATH)
-    async def process_runs(user: CurrentUser, project: str):
+    async def process_runs(
+        user: CurrentUser, project: str | None = None, mine: bool = True
+    ):
+        if project is None:
+            return await process.all_runs(
+                app.state.settings, user.token, xnat.login(user.username), mine
+            )
         return {"runs": await process.runs(app.state.settings, user.token, project)}
+
+    @app.post(NOTIFY_PATH)
+    async def process_notify(user: CurrentUser):
+        settings = app.state.settings
+        store = app.state.lists
+        if not settings.notifications_url or not store:
+            return {"pending": 0, "sent": 0}
+        done, pending = await process.finished_launches(
+            settings, user.token, xnat.login(user.username), NOTICE_DAYS
+        )
+        told = await store.run_notices(user.username, [d["launch"] for d in done])
+        sent = 0
+        for launch in done:
+            if launch["launch"] in told:
+                continue
+            if not await store.claim_run_notice(user.username, launch["launch"]):
+                continue
+            if await notices.runs_finished(
+                settings, app.state.oidc, user.username, launch
+            ):
+                sent += 1
+            else:
+                await store.release_run_notice(user.username, launch["launch"])
+        return {"pending": pending, "sent": sent}
 
     @app.get(RUNS_PATH + "/{container}")
     async def process_run(container: str, user: CurrentUser):

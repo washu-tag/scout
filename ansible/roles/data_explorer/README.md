@@ -23,8 +23,6 @@ In the `data-explorer` namespace:
 
 The defaults in `defaults/main.yaml` describe each one:
 
-- `data_explorer_reports`: show a session's report from the lake, read in Trino as the signed-in
-  user, when the user asks.
 - `data_explorer_llm_url`, `data_explorer_llm_model`, `data_explorer_llm_api`: the language model
   that reads Find requests. Without one, Find reads them by keyword matching.
 - `data_explorer_processing_launch`: let Data Explorer launch and cancel XNAT Container Service
@@ -37,8 +35,13 @@ The defaults in `defaults/main.yaml` describe each one:
   `data_explorer_resources`.
 
 With `enable_notifications`, the app tells a project's owners in the launchpad bell when someone
-asks to join the project, and tells that person when an owner approves or declines. Turning notices on or off takes `make install-data-explorer` as well as
-`make install-launchpad`.
+asks to join the project, tells that person when an owner approves or declines, and tells a user
+when every run of one of their processing launches has ended. Turning notices on or off takes
+`make install-data-explorer` as well as `make install-launchpad`.
+
+The Runs page and the processing notices read XNAT's batch launch plugin (`/xapi/workflows`).
+Without it, the Runs page says it needs the plugin, no processing notices are sent, and a
+session's and a project's runs still show.
 
 ## Turning it on
 

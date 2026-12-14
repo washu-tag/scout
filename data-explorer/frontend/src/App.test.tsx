@@ -67,9 +67,9 @@ describe('the sample site', () => {
     expect(screen.queryByRole('listbox', { name: 'Sessions' })).not.toBeInTheDocument();
 
     const subjects = screen.getByRole('listbox', { name: 'Subjects' });
-    await within(subjects).findByText('PN-0026', {}, { timeout: 3000 });
+    await within(subjects).findByText('PN-0022', {}, { timeout: 3000 });
 
-    await act(async () => fireEvent.click(within(subjects).getByText('PN-0026')));
+    await act(async () => fireEvent.click(within(subjects).getByText('PN-0022')));
     expect(await screen.findByText('Sessions over time')).toBeInTheDocument();
     expect(
       within(screen.getByRole('list', { name: 'Sessions over time' })).getAllByText('CT').length,
@@ -154,7 +154,7 @@ describe('the sample site', () => {
     const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
     await act(async () => fireEvent.click(project));
     const subjects = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
-    const subject = await within(subjects).findByText('PN-0026', {}, { timeout: 3000 });
+    const subject = await within(subjects).findByText('PN-0022', {}, { timeout: 3000 });
     await act(async () => fireEvent.click(subject));
     const sessions = await screen.findByRole('listbox', { name: 'Sessions' }, { timeout: 3000 });
     fireEvent.click((await within(sessions).findAllByRole('checkbox', {}, { timeout: 3000 }))[0]);
@@ -176,7 +176,7 @@ describe('the sample site', () => {
     const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
     await act(async () => fireEvent.click(project));
     const subjects = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
-    const subject = await within(subjects).findByText('PN-0026', {}, { timeout: 3000 });
+    const subject = await within(subjects).findByText('PN-0022', {}, { timeout: 3000 });
     await act(async () => fireEvent.click(subject));
     const sessions = await screen.findByRole('listbox', { name: 'Sessions' }, { timeout: 3000 });
     fireEvent.click((await within(sessions).findAllByRole('checkbox', {}, { timeout: 3000 }))[0]);
@@ -428,7 +428,7 @@ describe('download options', () => {
 
     await act(async () => fireEvent.click(project));
     const subjects = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
-    const subject = await within(subjects).findByText('PN-0026', {}, { timeout: 3000 });
+    const subject = await within(subjects).findByText('PN-0022', {}, { timeout: 3000 });
     await act(async () => fireEvent.click(subject));
     const sessions = await screen.findByRole('listbox', { name: 'Sessions' }, { timeout: 3000 });
     fireEvent.click((await within(sessions).findAllByRole('checkbox', {}, { timeout: 3000 }))[0]);
@@ -1233,7 +1233,7 @@ describe('each view reads its own data', () => {
     expect(
       await screen.findByRole(
         'img',
-        { name: '152 sessions: MR 0, CT 152, PET 0, Other 0' },
+        { name: '150 sessions: MR 0, CT 150, PET 0, Other 0' },
         { timeout: 3000 },
       ),
     ).toBeInTheDocument();
@@ -1253,17 +1253,17 @@ describe('each view reads its own data', () => {
     render(<App api={api} me={await api.me()} />);
     await toProject();
     expect(
-      await screen.findByText('Reading 152 sessions from XNAT…', {}, { timeout: 2000 }),
+      await screen.findByText('Reading 150 sessions from XNAT…', {}, { timeout: 2000 }),
     ).toBeVisible();
     const years = await screen.findByRole(
       'group',
       { name: 'Sessions per exam year' },
       { timeout: 3000 },
     );
-    expect(within(years).getByRole('img', { name: '2025: 52 sessions' })).toBeInTheDocument();
+    expect(within(years).getByRole('img', { name: '2025: 53 sessions' })).toBeInTheDocument();
     expect(
       within(screen.getByRole('list', { name: 'Sessions by modality' })).getByRole('listitem'),
-    ).toHaveTextContent('CT152100%');
+    ).toHaveTextContent('CT150100%');
     expect(screen.getByRole('region', { name: 'Latest exams' })).toBeVisible();
   });
 
@@ -1271,11 +1271,11 @@ describe('each view reads its own data', () => {
     await open();
     await toProject();
     await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Sessions' })));
-    expect(await screen.findByText('1–50 of 152 sessions', {}, { timeout: 3000 })).toBeVisible();
+    expect(await screen.findByText('1–50 of 150 sessions', {}, { timeout: 3000 })).toBeVisible();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Page 2' })));
-    expect(await screen.findByText('51–100 of 152 sessions', {}, { timeout: 3000 })).toBeVisible();
+    expect(await screen.findByText('51–100 of 150 sessions', {}, { timeout: 3000 })).toBeVisible();
 
-    fireEvent.change(screen.getByLabelText('Filter sessions'), { target: { value: 'PN-0026' } });
+    fireEvent.change(screen.getByLabelText('Filter sessions'), { target: { value: 'PN-0022' } });
     expect(await screen.findByText('4 sessions', {}, { timeout: 3000 })).toBeVisible();
     await act(async () =>
       fireEvent.click(
@@ -1300,10 +1300,10 @@ describe('each view reads its own data', () => {
     await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Sessions' })));
     fireEvent.click(await pageBox());
     await act(async () =>
-      fireEvent.click(screen.getByRole('button', { name: 'Select all 152 matching' })),
+      fireEvent.click(screen.getByRole('button', { name: 'Select all 150 matching' })),
     );
     const tray = await screen.findByRole('region', { name: 'Selected sessions' });
-    await waitFor(() => expect(within(tray).getByText('152 sessions')).toBeInTheDocument(), {
+    await waitFor(() => expect(within(tray).getByText('150 sessions')).toBeInTheDocument(), {
       timeout: 3000,
     });
   });
@@ -1318,9 +1318,9 @@ describe('each view reads its own data', () => {
     await waitFor(() => expect(within(subjects).getAllByRole('option')).toHaveLength(10), {
       timeout: 3000,
     });
-    await act(async () => fireEvent.click(within(subjects).getByText('PN-0026')));
+    await act(async () => fireEvent.click(within(subjects).getByText('PN-0022')));
     expect(
-      await screen.findByText('4 sessions over 2.1 years', { exact: false }, { timeout: 3000 }),
+      await screen.findByText('4 sessions over 22 months', { exact: false }, { timeout: 3000 }),
     ).toBeInTheDocument();
     const dots = await screen.findAllByRole('button', { name: /, CT, CT CHEST WO CONTRAST$/ });
     expect(dots).toHaveLength(4);
@@ -1332,10 +1332,10 @@ describe('each view reads its own data', () => {
     await open();
     await toProject();
     const subjects = await screen.findByRole('listbox', { name: 'Subjects' });
-    const target2 = await within(subjects).findByText('PN-0026', {}, { timeout: 3000 });
+    const target2 = await within(subjects).findByText('PN-0022', {}, { timeout: 3000 });
     await act(async () => fireEvent.click(target2));
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    const crumb = await within(crumbs).findByRole('button', { name: /PN-0026/ }, { timeout: 3000 });
+    const crumb = await within(crumbs).findByRole('button', { name: /PN-0022/ }, { timeout: 3000 });
     await act(async () => fireEvent.click(crumb));
     fireEvent.change(await screen.findByRole('textbox', { name: 'Search' }), {
       target: { value: 'PN-0031' },
@@ -1351,11 +1351,11 @@ describe('each view reads its own data', () => {
     await open();
     await screen.findByText('Pulmonary Nodule Cohort', { selector: 'a' }, { timeout: 3000 });
     fireEvent.keyDown(window, { key: 'k', metaKey: true });
-    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'PN-0026' } });
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'PN-0022' } });
     expect(
-      await screen.findByRole('option', { name: /^PN-0026\s*Pulmonary/ }, { timeout: 3000 }),
+      await screen.findByRole('option', { name: /^PN-0022\s*Pulmonary/ }, { timeout: 3000 }),
     ).toBeVisible();
-    expect(screen.getAllByRole('option', { name: /^PN-0026_CT_/ })).toHaveLength(4);
+    expect(screen.getAllByRole('option', { name: /^PN-0022_CT_/ })).toHaveLength(4);
   });
 });
 
@@ -1379,7 +1379,7 @@ describe('Find', () => {
     const modality = screen.getByRole('region', { name: 'Modality' });
     await act(async () => fireEvent.click(within(modality).getByRole('button', { name: /^MR/ })));
     expect(await screen.findByRole('button', { name: 'Remove MR' })).toBeVisible();
-    expect(await screen.findByText('1–50 of 109 sessions', {}, { timeout: 3000 })).toBeVisible();
+    expect(await screen.findByText('1–50 of 96 sessions', {}, { timeout: 3000 })).toBeVisible();
     expect(searched).toHaveBeenCalledTimes(1);
     expect(searched.mock.calls[0][0]).toMatchObject({ modalities: ['MR'] });
 
@@ -1394,33 +1394,33 @@ describe('Find', () => {
     await act(async () =>
       fireEvent.click(within(projects).getByRole('button', { name: /^LI-RADS Progression/ })),
     );
-    await screen.findByText(/of 119 sessions$/, {}, { timeout: 3000 });
+    await screen.findByText(/of 114 sessions$/, {}, { timeout: 3000 });
     const meters = () => screen.getByRole('group', { name: 'Modality' });
     await act(async () => fireEvent.click(within(meters()).getByRole('button', { name: /^CT/ })));
     await waitFor(
-      () => expect(screen.getByText(/^1–\d+ of \d+ sessions$/)).not.toHaveTextContent(/of 119 /),
+      () => expect(screen.getByText(/^1–\d+ of \d+ sessions$/)).not.toHaveTextContent(/of 114 /),
       { timeout: 3000 },
     );
     const mr = await within(meters()).findByRole('button', { name: /^MR/ }, { timeout: 3000 });
     expect(mr).toHaveAttribute('aria-pressed', 'false');
     await act(async () => fireEvent.click(mr));
-    expect(await screen.findByText(/of 119 sessions$/, {}, { timeout: 3000 })).toBeVisible();
+    expect(await screen.findByText(/of 114 sessions$/, {}, { timeout: 3000 })).toBeVisible();
   });
 
   it('pages the results and selects every session they hold', async () => {
     await toFind();
     const modality = screen.getByRole('region', { name: 'Modality' });
     await act(async () => fireEvent.click(within(modality).getByRole('button', { name: /^CT/ })));
-    await screen.findByText('1–50 of 304 sessions', {}, { timeout: 3000 });
+    await screen.findByText('1–50 of 299 sessions', {}, { timeout: 3000 });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Page 2' })));
-    expect(await screen.findByText('51–100 of 304 sessions', {}, { timeout: 3000 })).toBeVisible();
+    expect(await screen.findByText('51–100 of 299 sessions', {}, { timeout: 3000 })).toBeVisible();
     fireEvent.click(await pageBox());
     await act(async () =>
-      fireEvent.click(screen.getByRole('button', { name: 'Select all 304 matching' })),
+      fireEvent.click(screen.getByRole('button', { name: 'Select all 299 matching' })),
     );
-    expect(await screen.findByText('All 304 matching sessions are selected.')).toBeVisible();
+    expect(await screen.findByText('All 299 matching sessions are selected.')).toBeVisible();
     const tray = screen.getByRole('region', { name: 'Selected sessions' });
-    await waitFor(() => expect(within(tray).getByText('304 sessions')).toBeInTheDocument());
+    await waitFor(() => expect(within(tray).getByText('299 sessions')).toBeInTheDocument());
     expect(await within(tray).findByText(/across 4 projects/, {}, { timeout: 3000 })).toBeVisible();
   });
 
@@ -1446,9 +1446,9 @@ describe('Find', () => {
         }),
       ),
     );
-    await screen.findByText('1–50 of 304 sessions', {}, { timeout: 3000 });
+    await screen.findByText('1–50 of 299 sessions', {}, { timeout: 3000 });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Page 2' })));
-    expect(await screen.findByText('51–100 of 304 sessions', {}, { timeout: 3000 })).toBeVisible();
+    expect(await screen.findByText('51–100 of 299 sessions', {}, { timeout: 3000 })).toBeVisible();
     expect(searched).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -1638,7 +1638,7 @@ it("moves through a session's scans with the arrow keys and opens one with Enter
   const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
   await act(async () => fireEvent.click(project));
   const subjects = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
-  const subject = await within(subjects).findByText('PN-0026', {}, { timeout: 3000 });
+  const subject = await within(subjects).findByText('PN-0022', {}, { timeout: 3000 });
   await act(async () => fireEvent.click(subject));
   const sessions = await screen.findByRole('listbox', { name: 'Sessions' }, { timeout: 3000 });
   const first = (await within(sessions).findAllByRole('option', {}, { timeout: 3000 }))[0];

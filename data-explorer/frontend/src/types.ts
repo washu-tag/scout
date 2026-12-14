@@ -19,8 +19,8 @@ export interface Me {
   launchpadUrl: string;
   canLaunch: boolean;
   showDownloads: boolean;
-  /** Scout's reports can be searched here. */
-  reports?: boolean;
+  /** The launchpad's bell takes this app's notices. */
+  notices?: boolean;
   /** Subjects that share a label across inactive projects are one subject. */
   mergeInactiveSubjects?: boolean;
   /** Holds the legacy-xnat role, so sees links to XNAT's own pages. */
@@ -233,13 +233,6 @@ export interface Prearchived {
   folder?: string;
 }
 
-export interface Report {
-  text: string;
-  findings: string;
-  impression: string;
-  followUp?: boolean;
-}
-
 export interface FileEntry {
   name: string;
   size: number;
@@ -314,6 +307,8 @@ export interface Run {
   image?: string;
   /** Container Service's backend for the run, such as kubernetes. */
   backend?: string;
+  /** The run's XNAT workflow. */
+  workflow?: string;
 }
 
 /** Part of a run's log: all of it when ``whole``, else what came after the last poll. */
@@ -620,7 +615,6 @@ export interface Api extends ListStore {
   incomingReason(row: Prearchived): Promise<string>;
   archiveIncoming(row: Prearchived, how: { merge: boolean; subject?: string }): Promise<unknown>;
   deleteIncoming(row: Prearchived): Promise<unknown>;
-  report(session: string): Promise<Report | null>;
   files(session: string): Promise<FileGroup[]>;
   refresh(session: string): void;
   commands(project: string, xsiType: string): Promise<Command[]>;
@@ -633,6 +627,10 @@ export interface Api extends ListStore {
     scan?: string,
   ): Promise<CommandInput[]>;
   runs(project: string): Promise<Run[]>;
+  /** The user's runs, or every run they may see, in every project, and the projects XNAT didn't list. */
+  allRuns(mine: boolean): Promise<{ runs: (Run & { project: string })[]; failed: string[] }>;
+  /** Tells the launchpad of the user's launches that have ended; says how many are still going. */
+  notifyRuns(): Promise<{ pending: number; sent: number }>;
   /** The names of a command's wrappers, to label its runs. */
   commandWrappers(commandId: number): Promise<{ wrapperId: number; name: string; label: string }[]>;
   runDetail(id: Run['id']): Promise<RunDetail>;

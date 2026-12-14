@@ -1,12 +1,12 @@
-"""Who may reach what, and how much: sign-in tokens, XNAT paths, request bodies, reports and the
-download spool."""
+"""Who may reach what, and how much: sign-in tokens, XNAT paths, request bodies and the download
+spool."""
 
 import asyncio
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from data_explorer_app import members, process, report, search, spool, worklists, xnat
+from data_explorer_app import members, process, search, spool, worklists, xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import XNAT_SCOPE, User
 from data_explorer_app.oidc import LOGIN_COOKIE, SESSION_COOKIE, OidcClient
@@ -218,44 +218,6 @@ def test_proxied_images_are_not_cached(monkeypatch, signed_in):
     response = client.get("/api/xnat/xapi/experiments/E1/scan/2/thumbnail")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-
-
-@pytest.fixture
-def run_report(monkeypatch, signed_in, readable):
-    """alice, who can read E1 in P1 and nothing else, asks for a session's report."""
-    readable({"alice": {"E1": "P1"}})
-
-    def run(session):
-        asked = []
-
-        def lookup(settings, token, accession, year):
-            asked.append((token, accession, year))
-            return {"report_text": "text"}
-
-        monkeypatch.setattr(report, "lookup", lookup)
-        client = signed_in("alice", trino_host="trino")
-
-        async def exchange_for(token, scope, refused):
-            assert (token, scope) == ("app-token", report.SCOPE)
-            return "trino-token"
-
-        client.app.state.oidc.exchange_for = exchange_for
-        return client.get("/api/report", params={"session": session}), asked
-
-    return run
-
-
-def test_a_report_is_read_for_the_users_own_session(run_report):
-    response, asked = run_report("E1")
-    assert response.status_code == 200
-    assert asked == [("trino-token", "AE1", 2020)]
-
-
-def test_a_report_is_never_read_for_a_session_the_user_cannot_read(run_report):
-    for sid in ("E9", "E1' OR", "../E1"):
-        response, asked = run_report(sid)
-        assert response.status_code == 404
-        assert asked == []
 
 
 def test_saved_search_reads_take_only_names_xnat_gave(xnat_calls):

@@ -1,9 +1,18 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import type { Ctx } from './ctx';
 import { PickCommand } from './process';
 import { ApiError } from './http';
+import { RUN_NOTICE_MS, useRunNotices } from './runs';
 import { sampleApi } from './sample';
 import type { Api, Session } from './types';
 
@@ -776,6 +785,10 @@ describe('the runs page', () => {
       ...more(a, b),
     ];
     api.runs = async (p) => (p === 'PULM_NODULE' ? runs : []);
+    api.allRuns = async () => ({
+      runs: runs.map((r) => ({ ...r, project: 'PULM_NODULE' })),
+      failed: [],
+    });
     return [a, b];
   }
   async function openRuns(api: Api) {
@@ -843,13 +856,15 @@ describe('the runs page', () => {
     const [a, b] = await someSessions(api, 2);
     const at = Date.now() - 60_000;
     const r = { wrapperId: 4, at, launched: at, user: 'alex', commandId: 1, launch: 'j' };
-    api.runs = async (p) =>
-      p === a.project
-        ? [
-            { ...r, id: 1, session: a.id, status: 'Failed (Killed)' },
-            { ...r, id: 2, session: b.id, status: 'Failed (Killed)' },
-          ]
-        : [];
+    const cancelled = [
+      { ...r, id: 1, session: a.id, status: 'Failed (Killed)' },
+      { ...r, id: 2, session: b.id, status: 'Failed (Killed)' },
+    ];
+    api.runs = async (p) => (p === a.project ? cancelled : []);
+    api.allRuns = async () => ({
+      runs: cancelled.map((x) => ({ ...x, project: a.project })),
+      failed: [],
+    });
     render(<App api={api} me={await api.me()} />);
     await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
     expect(
@@ -857,24 +872,44 @@ describe('the runs page', () => {
     ).toBeInTheDocument();
   });
 
-  it('reads at most 25 projects and says how many it left out', async () => {
+  it("asks once for the user's runs in every project, or for all of them", async () => {
     const api = sampleApi();
-    const base = (await api.projects())[0];
-    api.projects = async () =>
-      Array.from({ length: 30 }, (_, n) => ({
-        ...base,
-        id: `P${n}`,
-        name: `Project ${n}`,
-        role: 'member' as const,
-      }));
-    const runs = vi.fn<Api['runs']>().mockResolvedValue([]);
-    api.runs = runs;
+    const allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({ runs: [], failed: [] });
+    api.allRuns = allRuns;
+    const runs = vi.spyOn(api, 'runs');
+    render(<App api={api} me={await api.me()} />);
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
+    await waitFor(() => expect(allRuns).toHaveBeenCalledWith(true));
+    expect(screen.getByRole('tab', { name: 'Mine' })).toHaveAttribute('aria-selected', 'true');
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Everyone' })));
+    await waitFor(() => expect(allRuns).toHaveBeenLastCalledWith(false));
+    expect(runs).not.toHaveBeenCalled();
+  });
+
+  it('says when XNAT lacks the batch launch plugin', async () => {
+    const api = sampleApi();
+    api.allRuns = async () => {
+      throw new ApiError(501, "The Runs page needs XNAT's batch launch plugin.");
+    };
     render(<App api={api} me={await api.me()} />);
     await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
     expect(
-      await screen.findByText('Runs in 25 projects; 5 more projects left out.'),
+      await screen.findByText("The Runs page needs XNAT's batch launch plugin."),
     ).toBeInTheDocument();
-    await waitFor(() => expect(runs).toHaveBeenCalledTimes(25));
+  });
+
+  it('opens the launch a notice links to', async () => {
+    const api = { ...sampleApi(), mode: 'live' as const };
+    await withRuns(api);
+    window.history.pushState({}, '', '/runs?launch=j2');
+    render(<App api={api} me={await api.me()} />);
+    const panel = await screen.findByRole(
+      'complementary',
+      { name: 'debug-session launch' },
+      { timeout: 3000 },
+    );
+    expect(within(panel).getByRole('button', { name: /Cancel 1 running/ })).toBeInTheDocument();
+    window.history.pushState({}, '', '/');
   });
 
   it('shows even where launching is off', async () => {
@@ -892,7 +927,7 @@ it('runs a command on selected sessions and opens their runs', async () => {
   const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
   await act(async () => fireEvent.click(project));
   const subjects = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
-  const subject = await within(subjects).findByText('PN-0026', {}, { timeout: 3000 });
+  const subject = await within(subjects).findByText('PN-0022', {}, { timeout: 3000 });
   await act(async () => fireEvent.click(subject));
   const list = await screen.findByRole('listbox', { name: 'Sessions' }, { timeout: 3000 });
   const boxes = await within(list).findAllByRole('checkbox', {}, { timeout: 3000 });
@@ -972,5 +1007,49 @@ describe('scan types', () => {
         { timeout: 3000 },
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe('the launchpad notice when a launch ends', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('asks once when the app opens, then again while a launch is going', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = { ...sampleApi(), mode: 'live' as const };
+    const answers = [
+      { pending: 1, sent: 0 },
+      { pending: 0, sent: 1 },
+    ];
+    const notifyRuns = vi
+      .fn<Api['notifyRuns']>()
+      .mockImplementation(async () => answers.shift() || { pending: 0, sent: 0 });
+    api.notifyRuns = notifyRuns;
+    render(<App api={api} me={{ ...(await api.me()), notices: true }} />);
+    await waitFor(() => expect(notifyRuns).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS * 3));
+    expect(notifyRuns).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps looking a while after a launch, before its runs show as going', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const notifyRuns = vi.fn<Api['notifyRuns']>().mockResolvedValue({ pending: 0, sent: 0 });
+    const api = { ...sampleApi(), notifyRuns };
+    const { result } = renderHook(() => useRunNotices(api, true));
+    await waitFor(() => expect(notifyRuns).toHaveBeenCalledTimes(1));
+    await act(async () => result.current());
+    await waitFor(() => expect(notifyRuns).toHaveBeenCalledTimes(2));
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS * 5));
+    expect(notifyRuns).toHaveBeenCalledTimes(5);
+  });
+
+  it('never asks where the launchpad takes no notices', async () => {
+    const api = { ...sampleApi(), mode: 'live' as const };
+    const notifyRuns = vi.fn<Api['notifyRuns']>();
+    api.notifyRuns = notifyRuns;
+    render(<App api={api} me={{ ...(await api.me()), notices: false }} />);
+    await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    expect(notifyRuns).not.toHaveBeenCalled();
   });
 });

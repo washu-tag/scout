@@ -23,9 +23,10 @@ export interface Route {
   filter?: Filter;
   worklist?: string;
   download?: string;
-  /** On the runs page: one command's runs, launched since a time in ms. */
+  /** On the runs page: one command's runs, launched since a time in ms, or one launch. */
   command?: number;
   since?: number;
+  launch?: string;
 }
 
 /** Where a link or menu item goes: a partial route that ``normalize`` completes. */
@@ -56,6 +57,7 @@ export function toPath(r: Route): string {
     const q = new URLSearchParams();
     if (r.command) q.set('command', String(r.command));
     if (r.since) q.set('since', String(r.since));
+    if (r.launch) q.set('launch', r.launch);
     const s = q.toString();
     return '/runs' + (s ? '?' + s : '');
   }
@@ -72,7 +74,13 @@ export function fromPath(path: string, search = ''): Route {
   if (path === '/runs' || path === '/runs/') {
     const q = new URLSearchParams(search);
     const n = (k: string) => (/^[0-9]{1,15}$/.test(q.get(k) || '') ? Number(q.get(k)) : undefined);
-    return { view: 'runs', command: n('command'), since: n('since') };
+    const launch = q.get('launch') || '';
+    return {
+      view: 'runs',
+      command: n('command'),
+      since: n('since'),
+      launch: /^[A-Za-z0-9_.:-]{1,200}$/.test(launch) ? launch : undefined,
+    };
   }
   const dl = path.match(/^\/downloads\/([^/]+)\/?$/);
   if (dl) return { view: 'download', download: decodeURIComponent(dl[1]) };
@@ -117,7 +125,7 @@ export const normalize = (r: Go): Route =>
         : r.view === 'downloads'
           ? { view: 'downloads' }
           : r.view === 'runs'
-            ? { view: 'runs', command: r.command, since: r.since }
+            ? { view: 'runs', command: r.command, since: r.since, launch: r.launch }
             : r.view === 'find'
               ? { view: 'find', ask: r.ask, filter: r.filter }
               : r.view === 'worklist'

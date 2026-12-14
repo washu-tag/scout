@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fmt, parseDate, reflow, sortedBy, stripLabel } from './format';
+import { fmt, parseDate, sortedBy } from './format';
 
 describe('formatting', () => {
   it('formats dates and sizes', () => {
@@ -20,31 +20,6 @@ describe('formatting', () => {
     expect(fmt.gap('2023-02-05', '2026-11-02')).toBe('3.7 years');
     expect(fmt.gap('2024-01-01', '2026-01-01')).toBe('2 years');
     expect(fmt.gap('', '2026-11-02')).toBe('');
-  });
-
-  it('cleans up report text', () => {
-    expect(stripLabel('IMPRESSION: Normal study.', 'impression')).toBe('Normal study.');
-    expect(stripLabel('Normal study.', 'impression')).toBe('Normal study.');
-    expect(stripLabel('  Impression :\n Normal.', 'impression')).toBe('Normal.');
-    expect(stripLabel('Impressionistic.', 'impression')).toBe('Impressionistic.');
-    expect(stripLabel('a.b: c', 'a+b')).toBe('a.b: c');
-    expect(
-      reflow(
-        'EXAMINATION: Thorax PET-CT focusing on metabolic\nactivity and anatomy.\n\nFINDINGS:\nThe lungs are clear\n(no nodules).',
-      ),
-    ).toEqual([
-      'EXAMINATION: Thorax PET-CT focusing on metabolic activity and anatomy.',
-      'FINDINGS:',
-      'The lungs are clear (no nodules).',
-    ]);
-    expect(reflow('Lungs: Clear.\nMediastinum: Normal.')).toEqual([
-      'Lungs: Clear.',
-      'Mediastinum: Normal.',
-    ]);
-    expect(reflow('Lungs: Clear\n\nno pleural effusion.')).toEqual([
-      'Lungs: Clear',
-      'no pleural effusion.',
-    ]);
   });
 
   it('reads XNAT dates with or without a time', () => {
