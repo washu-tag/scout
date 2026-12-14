@@ -139,7 +139,7 @@ spec:
       {{- $volumes = append $volumes (dict "name" "core-site" "configMap" (dict "name" (include "hive-metastore.coreSiteName" .))) }}
       {{- end }}
       {{- if $iam }}
-      {{- $volumes = append $volumes (dict "name" "rds-ca" "configMap" (dict "name" "rds-ca-bundle")) }}
+      {{- $volumes = append $volumes (dict "name" "rds-ca" "configMap" (dict "name" .Values.rdsCaConfigMap)) }}
       {{- end }}
       {{- with $volumes }}
       volumes:

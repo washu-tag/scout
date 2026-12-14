@@ -221,10 +221,9 @@ flips it as below.
   the master on RDS PostgreSQL 18.6), so the recipe above leaves the master out.
   `SELECT pg_has_role('<master>', 'rds_iam', 'MEMBER')` must stay false.
 - **TLS.** RDS accepts IAM tokens over TLS only. Clients use `sslmode=verify-full` against a
-  site-provided ConfigMap `rds-ca-bundle` (key `global-bundle.pem`, from
+  site-provided ConfigMap `rds-global-bundle` (key `global-bundle.pem`, from
   `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`) in each namespace with
-  a flipped client, mounted at `/etc/rds`. A trust-manager `Bundle` with the bundle inline
-  can write it into each namespace (trust-manager is Layer 0, ADR 0045).
+  a flipped client, mounted at `/etc/rds`.
 - **IRSA.** The client's ServiceAccount role needs `rds-db:connect` on
   `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/R_iam`.
 
@@ -261,7 +260,7 @@ patch to the `keycloak-instance` Flux Kustomization's `spec.patches`:
       value: {name: db-driver, value: software.amazon.jdbc.Driver}
     - op: add
       path: /spec/unsupported/podTemplate/spec/volumes
-      value: [{name: rds-ca, configMap: {name: rds-ca-bundle}}]
+      value: [{name: rds-ca, configMap: {name: rds-global-bundle}}]
     - op: add
       path: /spec/unsupported/podTemplate/spec/containers
       value: [{name: keycloak, volumeMounts: [{name: rds-ca, mountPath: /etc/rds, readOnly: true}]}]
@@ -309,6 +308,21 @@ append to the `hive-metastore` Flux Kustomization's `spec.patches`:
     - op: add
       path: /spec/values/dbAuth
       value: iam
+```
+
+If the CA ConfigMap has another name, add an op setting `/spec/values/rdsCaConfigMap` to it,
+and append to the `hive-db` Flux Kustomization's `spec.patches`:
+
+```yaml
+- target: {kind: Job, name: hive-db-init}
+  patch: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata: {name: hive-db-init}
+    spec:
+      template:
+        spec:
+          volumes: [{name: rds-ca, configMap: {name: <name>}}]
 ```
 
 - `hive-metastore` depends on `hive-db`, so the Job logs in as `hive_iam` first. If that

@@ -77,4 +77,4 @@ spec:
             sizeLimit: 1Mi
         - name: rds-ca
           configMap:
-            name: rds-ca-bundle
+            name: rds-global-bundle
