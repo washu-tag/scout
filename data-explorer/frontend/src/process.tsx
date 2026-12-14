@@ -1075,8 +1075,10 @@ export function RunSheet({
         total.messages.push(...r.messages);
         total.sessions!.push(...(r.sessions || []));
       }
+      if (total.launched) ctx.watchRuns();
       onLaunched(command, total);
     } catch (e) {
+      if (total.launched) ctx.watchRuns();
       if (total.launched)
         onLaunched(command, {
           launched: total.launched,

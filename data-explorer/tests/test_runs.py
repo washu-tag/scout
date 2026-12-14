@@ -1,12 +1,15 @@
-"""Runs across projects from the batch launch plugin's workflow listing."""
+"""Runs across projects from the batch launch plugin's workflow listing, and the notice a user
+gets once a launch of theirs has ended."""
 
 import asyncio
 import json
+import os
 
 import httpx
 import pytest
-from data_explorer_app import process
+from data_explorer_app import notices, process
 from data_explorer_app.settings import Settings
+from data_explorer_app.worklists import Store
 from fakexnat import mock_xnat
 from fastapi import HTTPException
 
@@ -159,6 +162,145 @@ def test_a_project_xnat_does_not_list_is_named(monkeypatch):
     assert found["failed"] == ["P2"]
 
 
+def test_a_launch_ends_when_every_run_has(monkeypatch):
+    xnat_with(
+        monkeypatch,
+        [
+            flow(1, session="E1", status="Complete"),
+            flow(2, session="E2", status="Failed"),
+            flow(3, session="E3", status="Killed"),
+            flow(4, session="E4", status="Running"),
+            flow(5, session="E5", status="Complete"),
+        ],
+        jobs={"1": "A", "2": "A", "3": "A", "4": "B", "5": "B"},
+    )
+    done, going = asyncio.run(process.finished_launches(Settings(), "t", "jsmith", 7))
+    assert going == 1
+    assert [(d["launch"], d["sessions"], dict(d["outcomes"])) for d in done] == [
+        ("A", 3, {"complete": 1, "failed": 1, "cancelled": 1})
+    ]
+    assert done[0]["command"] == "dcm2niix"
+
+
+def test_a_run_without_a_launch_id_is_its_own_launch(monkeypatch):
+    xnat_with(monkeypatch, [flow(7)])
+    done, going = asyncio.run(process.finished_launches(Settings(), "t", "jsmith", 7))
+    assert (going, [d["launch"] for d in done]) == (0, ["wf-7"])
+
+
+def test_the_finished_notice_counts_the_runs_and_links_to_the_launch(monkeypatch):
+    sent = []
+
+    async def send(settings, oidc, method, **request):
+        sent.append((method, request["json"]))
+        return True
+
+    monkeypatch.setattr(notices, "_send", send)
+    launch = {
+        "launch": "job/1",
+        "command": "dcm2niix",
+        "project": "P1",
+        "sessions": 12,
+        "outcomes": {"complete": 11, "failed": 1},
+    }
+    assert asyncio.run(notices.runs_finished(Settings(), None, "jsmith", launch))
+    method, body = sent[0]
+    assert method == "POST"
+    assert body["recipients"] == {"users": ["jsmith"]}
+    assert body["category"] == notices.RUNS
+    assert body["title"] == "dcm2niix finished on 12 sessions: 11 complete, 1 failed"
+    assert body["link"] == "/runs?launch=job%2F1"
+    assert body["detail"] == "In P1."
+    asyncio.run(
+        notices.runs_finished(
+            Settings(), None, "jsmith", {**launch, "launch": "wf-9", "sessions": 1}
+        )
+    )
+    assert sent[1][1]["link"] == "/runs"
+    assert sent[1][1]["title"].startswith("dcm2niix finished on 1 session:")
+
+
+class FakeNotices:
+    """The run_notices table, as Store keeps it."""
+
+    def __init__(self):
+        self.rows = set()
+
+    async def run_notices(self, username, launches):
+        return {
+            launch
+            for user, launch in self.rows
+            if user == username and launch in launches
+        }
+
+    async def claim_run_notice(self, username, launch):
+        if (username, launch) in self.rows:
+            return False
+        self.rows.add((username, launch))
+        return True
+
+    async def release_run_notice(self, username, launch):
+        self.rows.discard((username, launch))
+
+
+@pytest.fixture
+def notify(monkeypatch, signed_in):
+    """POSTs /api/process/notify for jsmith, whose launches A and B ended and one is going."""
+    told = []
+    delivers = [True]
+
+    async def finished(settings, token, login, days):
+        assert (token, login, days) == ("jsmith", "jsmith", 7)
+        return [{"launch": "A"}, {"launch": "B"}], 1
+
+    async def runs_finished(settings, oidc, username, launch):
+        told.append((username, launch["launch"]))
+        return delivers[0]
+
+    monkeypatch.setattr(process, "finished_launches", finished)
+    monkeypatch.setattr(notices, "runs_finished", runs_finished)
+    client = signed_in("jsmith", notifications_url="http://launchpad")
+    client.app.state.lists = FakeNotices()
+
+    def post():
+        return client.post("/api/process/notify", json={}).json()
+
+    return post, told, delivers, client
+
+
+def test_each_ended_launch_is_told_once(notify):
+    post, told, _, _ = notify
+    assert post() == {"pending": 1, "sent": 2}
+    assert post() == {"pending": 1, "sent": 0}
+    assert told == [("jsmith", "A"), ("jsmith", "B")]
+
+
+def test_a_notice_the_launchpad_refused_is_sent_again(notify):
+    post, told, delivers, _ = notify
+    delivers[0] = False
+    assert post()["sent"] == 0
+    delivers[0] = True
+    assert post()["sent"] == 2
+    assert len(told) == 4
+
+
+def test_nothing_is_sent_without_notifications(monkeypatch, signed_in):
+    called = []
+
+    async def finished(*args):
+        called.append(args)
+        return [], 0
+
+    monkeypatch.setattr(process, "finished_launches", finished)
+    client = signed_in("jsmith")
+    client.app.state.lists = FakeNotices()
+    assert client.post("/api/process/notify", json={}).json() == {
+        "pending": 0,
+        "sent": 0,
+    }
+    assert called == []
+
+
 def test_all_runs_answer_for_the_users_own_launches_by_default(monkeypatch, signed_in):
     asked = []
 
@@ -171,3 +313,35 @@ def test_all_runs_answer_for_the_users_own_launches_by_default(monkeypatch, sign
     assert client.get("/api/process/runs").json() == {"runs": [], "failed": []}
     client.get("/api/process/runs", params={"mine": "false"})
     assert asked == [("jane_wustl.edu", True), ("jane_wustl.edu", False)]
+
+
+DATABASE_URL = os.environ.get("DATA_EXPLORER_TEST_DATABASE_URL")
+
+
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="DATA_EXPLORER_TEST_DATABASE_URL is not set"
+)
+def test_the_store_claims_a_launchs_notice_once():
+    import psycopg
+
+    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
+        conn.execute("DROP SCHEMA public CASCADE")
+        conn.execute("CREATE SCHEMA public")
+
+    async def run():
+        store = Store(DATABASE_URL)
+        await store.open()
+        first = await asyncio.gather(
+            *(store.claim_run_notice("u", "L") for _ in range(5))
+        )
+        told = await store.run_notices("u", ["L", "M"])
+        await store.release_run_notice("u", "L")
+        again = await store.claim_run_notice("u", "L")
+        other = await store.claim_run_notice("v", "L")
+        await store.close()
+        return first, told, again, other
+
+    first, told, again, other = asyncio.run(run())
+    assert sorted(first) == [False, False, False, False, True]
+    assert told == {"L"}
+    assert again and other

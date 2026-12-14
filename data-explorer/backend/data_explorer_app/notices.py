@@ -2,7 +2,7 @@
 asks to join a project, its owners are told; once one of them answers, that notice is withdrawn
 and the person who asked is told the answer. A notice names the project by its ID and the person
 by their name; the request's note stays on the People tab, where only the project's owners see
-it."""
+it. Someone whose processing launch has ended is told how its runs went."""
 
 import hashlib
 import logging
@@ -18,6 +18,7 @@ from .settings import Settings
 SCOPE = "launchpad-notifications"
 CATEGORY = "access-request"
 DECISION = "access-decision"
+RUNS = "processing-finished"
 PATH = "/api/notifications"
 TITLE_MAX = 120
 
@@ -39,7 +40,7 @@ def collapse_key(project: str, username: str, kind: str = "access") -> str:
     return f"{kind}-{digest[:40]}"
 
 
-async def _send(settings: Settings, oidc: OidcClient, method: str, **request) -> None:
+async def _send(settings: Settings, oidc: OidcClient, method: str, **request) -> bool:
     try:
         token = await oidc.client_token(SCOPE)
         async with _client(settings) as client:
@@ -48,13 +49,15 @@ async def _send(settings: Settings, oidc: OidcClient, method: str, **request) ->
             )
     except (HTTPException, SessionEnded, httpx.RequestError) as exc:
         log.warning("Could not send a launchpad notice: %s", type(exc).__name__)
-        return
+        return False
     if response.is_error:
         log.warning(
             "The launchpad refused a notice: %s %s",
             response.status_code,
             response.text[:200],
         )
+        return False
+    return True
 
 
 async def access_requested(
@@ -129,3 +132,36 @@ async def access_answered(
     if role:
         answer["detail"] = f"You were added as a {role}."
     await _send(settings, oidc, "POST", json=answer)
+
+
+def _counted(outcomes: dict[str, int]) -> str:
+    return ", ".join(
+        f"{outcomes[k]} {k}"
+        for k in ("complete", "failed", "cancelled")
+        if outcomes.get(k)
+    )
+
+
+async def runs_finished(
+    settings: Settings, oidc: OidcClient, username: str, launch: dict
+) -> bool:
+    """Tells the user that every run of one of their launches has ended. False when the notice
+    wasn't delivered, so it can be sent again later."""
+    sessions = launch["sessions"]
+    title = (
+        f"{launch['command'] or 'Processing'} finished on {sessions} "
+        f"session{'' if sessions == 1 else 's'}: {_counted(launch['outcomes'])}"
+    )
+    key = launch["launch"]
+    notice = {
+        "recipients": {"users": [username]},
+        "category": RUNS,
+        "title": title[:TITLE_MAX],
+        "link": (
+            "/runs" if key.startswith("wf-") else f"/runs?launch={quote(key, safe='')}"
+        ),
+        "collapseKey": collapse_key(key, username, "runs"),
+    }
+    if launch["project"]:
+        notice["detail"] = f"In {launch['project']}."
+    return await _send(settings, oidc, "POST", json=notice)

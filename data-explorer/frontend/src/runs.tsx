@@ -1,7 +1,7 @@
 /* XNAT Container Service runs: a session's runs, and the runs page, a table of launches with the
  one picked open beside it. XNAT shows a user the runs they launched and, in projects they own,
  everyone's. */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Ctx } from './ctx';
 import { fmt } from './format';
 import { errorText } from './http';
@@ -22,7 +22,7 @@ import {
   useScanNames,
   xnatMe,
 } from './process';
-import type { InputValues, Launched, Run, Session, Tone, WorklistCommand } from './types';
+import type { Api, InputValues, Launched, Run, Session, Tone, WorklistCommand } from './types';
 import { Failed, Icon, Loading, Notice, Pill, useLoad, useSessions } from './ui';
 
 /** Whether a launch at this time may still have runs to start. */
@@ -226,6 +226,39 @@ export function SessionRuns({
       )}
     </div>
   );
+}
+
+/* ---------- telling the launchpad when launches end ---------- */
+// How often to look again while a launch of the user's is going, and how many looks a new launch
+// gets before its runs show up as going.
+export const RUN_NOTICE_MS = 45_000;
+const NEW_LAUNCH_LOOKS = 3;
+
+/** Asks the server to send the launchpad notice for each of the user's launches that has ended:
+ once when the app opens, then while any is going or one was just launched. Returns what to call
+ after a launch. */
+export function useRunNotices(api: Api, on: boolean) {
+  const [launched, setLaunched] = useState(0);
+  useEffect(() => {
+    if (!on) return undefined;
+    let stopped = false;
+    let timer: number | undefined;
+    let grace = launched ? NEW_LAUNCH_LOOKS : 0;
+    const look = () =>
+      api.notifyRuns().then(
+        (r) => {
+          if (stopped || (!r.pending && grace-- <= 0)) return;
+          timer = window.setTimeout(look, RUN_NOTICE_MS);
+        },
+        () => undefined,
+      );
+    look();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [api, on, launched]);
+  return useCallback(() => setLaunched((n) => n + 1), []);
 }
 
 /* ---------- the runs page ---------- */

@@ -9,7 +9,7 @@ import { fmt } from './format';
 import { errorText } from './http';
 import { INACTIVE } from './inactive';
 import { fromPath, normalize, toPath, type Go, type Route } from './route';
-import { RunsButton, RunsPage } from './runs';
+import { RunsButton, RunsPage, useRunNotices } from './runs';
 import type { Api, Me, Project, Session } from './types';
 import {
   Failed,
@@ -150,9 +150,11 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     [],
   );
 
+  const watchRuns = useRunNotices(api, live && !!me.notices);
   const ctx: Ctx = {
     api,
     me,
+    watchRuns,
     projects: projects || [],
     counts: counts.data ?? (counts.error ? {} : null),
     route,

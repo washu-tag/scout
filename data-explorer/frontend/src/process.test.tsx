@@ -1,9 +1,18 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import type { Ctx } from './ctx';
 import { PickCommand } from './process';
 import { ApiError } from './http';
+import { RUN_NOTICE_MS, useRunNotices } from './runs';
 import { sampleApi } from './sample';
 import type { Api, Session } from './types';
 
@@ -998,5 +1007,49 @@ describe('scan types', () => {
         { timeout: 3000 },
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe('the launchpad notice when a launch ends', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('asks once when the app opens, then again while a launch is going', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = { ...sampleApi(), mode: 'live' as const };
+    const answers = [
+      { pending: 1, sent: 0 },
+      { pending: 0, sent: 1 },
+    ];
+    const notifyRuns = vi
+      .fn<Api['notifyRuns']>()
+      .mockImplementation(async () => answers.shift() || { pending: 0, sent: 0 });
+    api.notifyRuns = notifyRuns;
+    render(<App api={api} me={{ ...(await api.me()), notices: true }} />);
+    await waitFor(() => expect(notifyRuns).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS * 3));
+    expect(notifyRuns).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps looking a while after a launch, before its runs show as going', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const notifyRuns = vi.fn<Api['notifyRuns']>().mockResolvedValue({ pending: 0, sent: 0 });
+    const api = { ...sampleApi(), notifyRuns };
+    const { result } = renderHook(() => useRunNotices(api, true));
+    await waitFor(() => expect(notifyRuns).toHaveBeenCalledTimes(1));
+    await act(async () => result.current());
+    await waitFor(() => expect(notifyRuns).toHaveBeenCalledTimes(2));
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS * 5));
+    expect(notifyRuns).toHaveBeenCalledTimes(5);
+  });
+
+  it('never asks where the launchpad takes no notices', async () => {
+    const api = { ...sampleApi(), mode: 'live' as const };
+    const notifyRuns = vi.fn<Api['notifyRuns']>();
+    api.notifyRuns = notifyRuns;
+    render(<App api={api} me={{ ...(await api.me()), notices: false }} />);
+    await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    expect(notifyRuns).not.toHaveBeenCalled();
   });
 });

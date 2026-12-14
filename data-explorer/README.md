@@ -149,6 +149,13 @@ and namespace use the `data-explorer` id too.
   were added. The owners are read from XNAT as
   the requester, which XNAT allows unless the site restricts user lists to administrators; there
   no notice is sent.
+- With notices on, the app tells a user in the bell when every run of one of their launches has
+  ended, how many completed, failed or were cancelled, linking to the launch on the Runs page. The
+  browser asks: once when the app opens, then every 45 seconds while one of the user's launches is
+  going or one was just launched. The server reads the user's workflows of the last 7 days from
+  the batch launch plugin as the user, and records each launch it told them of in Postgres
+  (`run_notices`), so several tabs tell them once; a notice the launchpad refused is sent again
+  later. A launch that ends while the app is closed is told of the next time it opens.
 - `helm/data-explorer` installs the app with a Keycloak realm fragment, a launchpad catalog chip (Apps
   menu) and a deep-link ingress.
 

@@ -19,6 +19,8 @@ export interface Me {
   launchpadUrl: string;
   canLaunch: boolean;
   showDownloads: boolean;
+  /** The launchpad's bell takes this app's notices. */
+  notices?: boolean;
   /** Subjects that share a label across inactive projects are one subject. */
   mergeInactiveSubjects?: boolean;
 }
@@ -625,6 +627,8 @@ export interface Api extends ListStore {
   runs(project: string): Promise<Run[]>;
   /** The user's runs, or every run they may see, in every project, and the projects XNAT didn't list. */
   allRuns(mine: boolean): Promise<{ runs: (Run & { project: string })[]; failed: string[] }>;
+  /** Tells the launchpad of the user's launches that have ended; says how many are still going. */
+  notifyRuns(): Promise<{ pending: number; sent: number }>;
   /** The names of a command's wrappers, to label its runs. */
   commandWrappers(commandId: number): Promise<{ wrapperId: number; name: string; label: string }[]>;
   runDetail(id: Run['id']): Promise<RunDetail>;

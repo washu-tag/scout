@@ -42,6 +42,7 @@ RUN_DAYS = 90
 LAUNCHED = "Container launch"
 # The plugin's text filters take only these characters.
 _LIKE = re.compile(r"^[A-Za-z0-9_.\-/ ]+$")
+_FINAL = re.compile(r"^(complete|failed|killed|died|error)", re.IGNORECASE)
 NEEDS_PLUGIN = "The Runs page needs XNAT's batch launch plugin."
 
 
@@ -522,6 +523,45 @@ async def all_runs(settings: Settings, token: str, login: str, mine: bool) -> di
         "runs": [r for found in lists if found for r in found],
         "failed": [p for p, found in zip(projects, lists) if found is None],
     }
+
+
+def _outcome(status) -> str:
+    status = str(status or "")
+    if re.match(r"^complete", status, re.IGNORECASE):
+        return "complete"
+    if re.match(r"^(killed|failed \(killed\))", status, re.IGNORECASE):
+        return "cancelled"
+    return "failed"
+
+
+async def finished_launches(
+    settings: Settings, token: str, login: str, days: int
+) -> tuple[list[dict], int]:
+    """The user's launches of the last `days` days whose every run has ended, each with its
+    command, sessions and outcomes, and how many launches still have runs going. A launch is the
+    runs Container Service queued together; a run without its launch ID is one of its own.
+    """
+    flows = await workflows(settings, token, login, True, days)
+    await _jobs(settings, token, [str(w["wfid"]) for w in flows])
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for w in flows:
+        wfid = str(w["wfid"])
+        groups[_JOBS.get(wfid) or f"wf-{wfid}"].append(w)
+    done, going = [], 0
+    for key, ws in groups.items():
+        if not all(_FINAL.match(str(w.get("status") or "")) for w in ws):
+            going += 1
+            continue
+        done.append(
+            {
+                "launch": key,
+                "command": _text(ws[0].get("pipelineName"), 100),
+                "project": _text(ws[0].get("externalId"), 100),
+                "sessions": len({w.get("id") for w in ws}),
+                "outcomes": Counter(_outcome(w.get("status")) for w in ws),
+            }
+        )
+    return done, going
 
 
 async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:

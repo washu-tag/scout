@@ -481,6 +481,7 @@ export function liveApi(): Api {
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
     allRuns: (mine) => getJson(`/api/process/runs?${qs({ mine: String(mine) })}`),
+    notifyRuns: () => send('POST', '/api/process/notify', {}),
     commandWrappers: (commandId) =>
       once(
         `wrappers:${commandId}`,
