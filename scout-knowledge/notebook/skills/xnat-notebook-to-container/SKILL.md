@@ -310,7 +310,10 @@ Start from `templates/` and `references/command-json.md`. Rules:
 - **GPU.** When a GPU is needed, set both `"runtime": "nvidia"` and
   `"generic-resources": {"gpu": "1"}`, and never put `NVIDIA_VISIBLE_DEVICES` in
   `command.json`; see "GPU" in
-  `references/command-json.md`.
+  `references/command-json.md`. Don't ask the builder what kind of server the site runs.
+  If the base image lacks `NVIDIA_VISIBLE_DEVICES`, keep the template's line commented,
+  and say in the README's site requirements that standalone Docker needs it uncommented
+  and a rebuild.
 
 For TRIDENT, bake weights with `templates/trident_fetch_weights.py` as
 `references/trident.md` describes.
@@ -380,9 +383,13 @@ make the test launch (item 3 below).
 
 1. Push the image.
 2. Install for the site's backend, enable for the site and the project, and preview, as
-   "What to run" in `references/admin-handoff.md` lists.
+   "What to run" in `references/admin-handoff.md` lists. Don't ask the builder which
+   backend: try `POST /xapi/docker/pull`, and if it fails because the server has no
+   Docker daemon, the site runs Kubernetes, so post `command.json` instead.
 3. Launch on one item, read the container's stdout and stderr in the UI, and check the
-   output resource. Then bulk-launch.
+   output resource. Then bulk-launch. If a GPU command ran without a GPU (TRIDENT logs
+   `CUDA not available, using CPU`) and the pull worked, uncomment the Dockerfile's
+   `NVIDIA_VISIBLE_DEVICES` line, rebuild with a new tag, and install that tag.
 
 On an XNAT with real patient data, give the builder these steps instead of running them.
 

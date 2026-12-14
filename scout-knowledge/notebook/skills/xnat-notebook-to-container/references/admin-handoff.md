@@ -41,6 +41,8 @@ Needs the Container Manager role. Project steps also work for a project Owner.
   - Kubernetes: whether the server's tolerations let jobs onto GPU nodes
   - Swarm: the generic-resource name the nodes advertise for GPUs (the builder rebuilds
     with it in place of `gpu`)
+  - Standalone Docker: nothing more; the builder rebuilds with the Dockerfile's
+    `NVIDIA_VISIBLE_DEVICES` line uncommented, unless the base image sets it
 - Whether the nodes (Kubernetes: the namespace's default service account) can pull from
   `<registry host>`
 - One Java system property (`-D` on XNAT's JVM) per secret: <names, or none>

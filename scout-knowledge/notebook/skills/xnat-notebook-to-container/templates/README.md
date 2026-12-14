@@ -46,7 +46,9 @@ On a failed item: <skip it, list it in `failures.txt`, exit 0 / fail the contain
 - XNAT: needs <a minimum, such as 1.10 for a dynamic data type, or none>.
 - Container Service: <the last line of `check_command.py`>
 - GPU commands only: the server's GPU vendor setting (`nvidia` or `amd`) is set, and on
-  Kubernetes its tolerations let jobs onto GPU nodes.
+  Kubernetes its tolerations let jobs onto GPU nodes. Standalone Docker: <the base image
+  sets `NVIDIA_VISIBLE_DEVICES`, or: rebuild with the Dockerfile's `NVIDIA_VISIBLE_DEVICES`
+  line uncommented>.
 - Pull access to `<registry host>` from the nodes.
 - Secrets as Java system properties on the XNAT JVM: <names, or none>.
 - Data types or custom forms an XNAT administrator must create: <none, or which>.
