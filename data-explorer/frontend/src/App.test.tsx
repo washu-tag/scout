@@ -299,7 +299,7 @@ describe('the sample site', () => {
     ['Complete', false],
     ['Killed', false],
     ['Running', true],
-  ])('offers to check a run in XNAT only until it ends (%s)', async (status, shown) => {
+  ])('offers to cancel a run only until it ends (%s)', async (status, shown) => {
     const api = sampleApi();
     const me = await api.me();
     const [s] = await someSessions(api, 1);
@@ -312,8 +312,10 @@ describe('the sample site', () => {
     api.runs = async () => [{ id: 1, session: s.id, wrapperId: 7, at: Date.now(), status }];
     await openInWorklist(api, me, 'Debug runs', s.label);
     const card = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
-    await within(card).findByText(/^(Finished|The run ended|Running)/);
-    expect(within(card).queryByRole('button', { name: 'Check now' }) !== null).toBe(shown);
+    const row = await within(card).findByRole('button', { name: 'Session' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(row));
+    await within(card).findByText('Inputs and history');
+    expect(within(card).queryByRole('button', { name: 'Cancel' }) !== null).toBe(shown);
   });
 
   it("opens a scan's page from scan QC, by click or with O", async () => {
@@ -409,7 +411,7 @@ describe('download options', () => {
     fireEvent.click((await within(sessions).findAllByRole('checkbox', {}, { timeout: 3000 }))[0]);
     expect(
       within(screen.getByRole('region', { name: 'Selected sessions' })).queryAllByRole('button'),
-    ).toHaveLength(show ? 3 : 2);
+    ).toHaveLength(show ? 4 : 3);
     await act(async () => fireEvent.click(within(sessions).getAllByRole('option')[0]));
     await screen.findByRole('list', { name: 'Scans' }, { timeout: 3000 });
     expect(downloads().length > 0).toBe(show);

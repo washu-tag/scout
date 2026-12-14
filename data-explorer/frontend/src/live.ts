@@ -8,6 +8,7 @@ import type {
   AccessRequest,
   Api,
   Command,
+  CommandInput,
   DicomTag,
   DownloadRecord,
   FileGroup,
@@ -22,6 +23,8 @@ import type {
   Quick,
   Resource,
   Run,
+  RunDetail,
+  RunLog,
   Scan,
   Session,
   SessionPage,
@@ -468,10 +471,45 @@ export function liveApi(): Api {
             )
           ).commands,
       ),
+    commandInputs: (project, wrapperId, root, session, scan) =>
+      fresh(`inputs:${project}:${wrapperId}:${session}:${scan ?? ''}`, async () => {
+        const q = { project, wrapperId: String(wrapperId), root, session };
+        return (
+          await getJson<{ inputs: CommandInput[] }>(
+            `/api/process/inputs?${qs(scan === undefined ? q : { ...q, scan })}`,
+          )
+        ).inputs;
+      }),
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
-    launch: (wrapperId, root, sessions) =>
-      send('POST', '/api/process/launch', { wrapperId, root, sessions }),
+    commandWrappers: (commandId) =>
+      once(
+        `wrappers:${commandId}`,
+        async () =>
+          (
+            await getJson<{ wrappers: { wrapperId: number; name: string; label: string }[] }>(
+              `/api/process/commands/${commandId}`,
+            )
+          ).wrappers,
+      ),
+    runDetail: (id) => getJson<RunDetail>(`/api/process/runs/${enc(String(id))}`),
+    runLog: (id, file, since) =>
+      getJson<RunLog>(
+        `/api/process/runs/${enc(String(id))}/log/${file}${since ? `?${qs({ since })}` : ''}`,
+      ),
+    kill: (project, id) => send('POST', `/api/process/runs/${enc(String(id))}/kill`, { project }),
+    saveCommandDefaults: async (project, wrapperId, inputs) => {
+      await send('PUT', `/api/process/settings/${enc(project)}/${wrapperId}/defaults`, { inputs });
+      forget(`inputs:${project}:`);
+    },
+    launch: (wrapperId, root, targets, inputs) =>
+      send('POST', '/api/process/launch', {
+        wrapperId,
+        root,
+        sessions: targets.filter((t) => t.scan === undefined).map((t) => t.session),
+        scans: targets.filter((t) => t.scan !== undefined),
+        inputs: inputs || {},
+      }),
     downloadUrl: (path, zip) => `/api/download${path}${zip ? '?format=zip' : ''}`,
     text: (path) => getJson<FileText>(`/api/text${path}`),
     prepareArchive: (body) => send('POST', '/api/archive/prepare', body),

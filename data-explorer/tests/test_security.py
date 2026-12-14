@@ -75,7 +75,7 @@ def test_an_encoded_dot_segment_never_reaches_xnat(xnat_calls, signed_in):
 
 def test_processing_takes_a_project_id_not_a_dot_segment():
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(process.runs(Settings(), "t", "..", "alice"))
+        asyncio.run(process.runs(Settings(), "t", ".."))
     assert exc.value.status_code == 400
 
 
@@ -89,7 +89,7 @@ def test_a_project_id_xnat_could_not_have_is_refused_everywhere(project):
         viewer.project_scope(project)
     assert exc.value.status_code == 404
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(process.runs(Settings(), "t", project, "alice"))
+        asyncio.run(process.runs(Settings(), "t", project))
     assert exc.value.status_code == 400
 
 

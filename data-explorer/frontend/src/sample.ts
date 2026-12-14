@@ -12,8 +12,11 @@ import type {
   Api,
   Assessor,
   Command,
+  CommandInput,
   DicomTag,
   Dir,
+  InputValues,
+  LogFile,
   Extras,
   Facet,
   FileGroup,
@@ -679,24 +682,162 @@ const SAMPLE_COMMANDS: Command[] = [
     description: 'Run the debug container with a session mounted and create an output resource',
     image: 'busybox:latest',
     root: 'session',
-    enabled: true,
+  },
+  {
+    wrapperId: 5,
+    name: 'debug-scan',
+    label: 'debug-scan',
+    description: 'Run the debug container with a scan mounted and create an output resource',
+    image: 'busybox:latest',
+    root: 'scan',
+  },
+  {
+    wrapperId: 9,
+    name: 'dcm2niix-scan',
+    label: 'dcm2niix',
+    description: "Convert a scan's DICOM to NIfTI, with a BIDS sidecar",
+    image: 'xnat/dcm2niix:1.0',
+    root: 'scan',
+  },
+  {
+    wrapperId: 11,
+    name: 'dose-report',
+    label: 'dose-report',
+    description: "Read the radiation dose from a scanner's dose report",
+    image: 'xnat/dose-reader:1.0',
+    root: 'scan',
   },
 ];
+// The types each wrapper runs on, as its contexts; XNAT also matches their children, and every scan
+// type is a child of xnat:imageScanData.
+const CONTEXTS: Record<number, string[]> = {
+  4: ['xnat:imageSessionData'],
+  5: ['xnat:imageScanData'],
+  9: ['xnat:mrScanData', 'xnat:ctScanData', 'xnat:petScanData'],
+  11: ['xnat:srScanData'],
+};
+const SCAN_TYPES: Record<string, string> = {
+  MR: 'xnat:mrScanData',
+  CT: 'xnat:ctScanData',
+  PT: 'xnat:petScanData',
+  SR: 'xnat:srScanData',
+  OT: 'xnat:otherDicomScanData',
+};
+const KNOWN_SCAN_TYPES = new Set([...Object.values(SCAN_TYPES), 'xnat:scScanData']);
+// The XNAT command each wrapper belongs to.
+const COMMAND_OF: Record<number, number> = { 4: 1, 5: 1, 9: 2, 11: 3 };
+const textInput = (
+  name: string,
+  value: string,
+  more: Partial<CommandInput> = {},
+): CommandInput => ({
+  name,
+  label: name,
+  description: '',
+  type: 'text',
+  required: false,
+  advanced: false,
+  options: [],
+  default: value,
+  hasDefault: !!value,
+  ...more,
+});
+const DEBUG_INPUTS = [
+  textInput('command', 'echo hello world', {
+    required: true,
+    description: 'The shell command the container runs.',
+  }),
+  textInput('output-file', 'out.txt', {
+    description: 'The file in /output that takes its output.',
+  }),
+];
+const SAMPLE_INPUTS: Record<number, CommandInput[]> = {
+  4: DEBUG_INPUTS,
+  5: DEBUG_INPUTS,
+  9: [
+    textInput('bids', 'true', {
+      type: 'boolean',
+      label: 'Write a BIDS sidecar',
+      description: 'A JSON file of the scan parameters next to each image.',
+    }),
+    textInput('compression', 'y', {
+      type: 'select-one',
+      label: 'Compression',
+      options: ['y', 'n', 'i'],
+      description: 'y compresses with gzip, i uses pigz, n leaves it uncompressed.',
+    }),
+    textInput('other-options', '', {
+      label: 'Other options',
+      advanced: true,
+      description: 'More dcm2niix flags, as typed on its command line.',
+    }),
+  ],
+};
+interface SampleRun {
+  id: number;
+  session: string;
+  scan?: string;
+  wrapperId: number;
+  at: number;
+  inputs: InputValues;
+  killed?: number;
+  /** The launch that queued it, as Container Service's job ID. */
+  job: string;
+}
 export function sampleApi(): Api {
   const db = buildSample();
-  const runs: Record<string, { id: number; wrapperId: number; at: number }> = {};
+  const runs: SampleRun[] = [];
+  // Each project's defaults, by "project:wrapper".
+  const defaults: Record<string, InputValues> = {};
+  const asOwner = (project: string) =>
+    db.projects.find((p) => p.id === project)?.role === 'owner'
+      ? Promise.resolve()
+      : Promise.reject(
+          new ApiError(403, "XNAT lets only the project's owners change its commands."),
+        );
   // A simulated run: queued a few seconds, running up to 20, then complete (about one in nine fails).
-  const runStatus = (session: string, r: { wrapperId: number; at: number }) => {
+  const runStatus = (r: SampleRun) => {
+    if (r.killed) return 'Killed';
+    const key = r.session + (r.scan || '');
     const t = (Date.now() - r.at) / 1000;
     return t < 4
       ? 'Created'
-      : t < 12 + (session.charCodeAt(session.length - 2) % 10)
+      : t < 12 + (key.charCodeAt(key.length - 2) % 10)
         ? 'Running'
-        : (session.charCodeAt(session.length - 1) + r.wrapperId) % 9 === 0
+        : (key.charCodeAt(key.length - 1) + r.wrapperId + r.id) % 9 === 0
           ? 'Failed'
           : 'Complete';
   };
   const wait = <T>(v: T, ms?: number) => new Promise<T>((ok) => setTimeout(() => ok(v), ms || 120));
+  // What a simulated run logs so far: a line a second while it runs, and why it failed on stderr.
+  const runLines = (r: SampleRun, file: LogFile) => {
+    const status = runStatus(r);
+    const cmd = SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!;
+    const input = r.scan ? `/input/SCANS/${r.scan}` : '/input';
+    const lines =
+      file === 'stderr'
+        ? status === 'Failed'
+          ? [
+              'Traceback (most recent call last):',
+              '  File "/app/run.py", line 42, in <module>',
+              `RuntimeError: no DICOM files under ${input}`,
+            ]
+          : []
+        : [
+            'hello logging',
+            `${cmd.name}: reading ${input}`,
+            ...Array.from({ length: 10 }, (_, i) => `step ${i + 1} of 10 done`),
+            ...(status === 'Complete'
+              ? [`wrote /output/${r.inputs['output-file'] || 'out.txt'}`]
+              : []),
+          ];
+    const seconds = Math.floor(((r.killed ?? Date.now()) - r.at) / 1000) - 4;
+    return status === 'Running' || status === 'Killed'
+      ? lines.slice(0, Math.max(0, seconds))
+      : status === 'Created'
+        ? []
+        : lines;
+  };
   const folded = foldInactive(db.projects, db.sessions, !!db.me.mergeInactiveSubjects);
   const shown = folded.projects;
   const all = folded.sessions;
@@ -955,7 +1096,13 @@ export function sampleApi(): Api {
         180,
       );
     },
-    scans: (eid) => wait(db.scans[eid] || []),
+    scans: (eid) =>
+      wait(
+        (db.scans[eid] || []).map((s) => ({
+          ...s,
+          xsiType: SCAN_TYPES[s.modality] || 'xnat:otherDicomScanData',
+        })),
+      ),
     scanResources: (eid, sid) => {
       const s = (db.scans[eid] || []).find((x) => x.id === sid);
       if (!s) return wait([]);
@@ -1069,16 +1216,28 @@ export function sampleApi(): Api {
           r.size ?? 0,
           (i) => `scan_${i + 1}_qc.gif`,
         );
-      if (runs[eid] && runStatus(eid, runs[eid]) === 'Complete')
-        add(
-          'session',
-          '',
-          'debug-session',
-          `/data/experiments/${eid}/resources/debug-session`,
-          1,
-          2048,
-          () => 'output.txt',
-        );
+      const made = new Set<string>();
+      for (const r of runs) {
+        const cmd = SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!;
+        const key = `${r.scan ?? ''}:${r.wrapperId}`;
+        if (r.session !== eid || made.has(key) || runStatus(r) !== 'Complete') continue;
+        made.add(key);
+        const base = `/data/experiments/${eid}${r.scan ? `/scans/${r.scan}` : ''}/resources`;
+        if (r.wrapperId === 9)
+          add('scan', r.scan!, 'NIFTI', `${base}/NIFTI`, 2, 6e6, (i) =>
+            i ? `${r.scan}.json` : `${r.scan}.nii.gz`,
+          );
+        else
+          add(
+            r.scan ? 'scan' : 'session',
+            r.scan || '',
+            cmd.name,
+            `${base}/${cmd.name}`,
+            1,
+            2048,
+            () => 'output.txt',
+          );
+      }
       return wait(groups, 150);
     },
     downloadUrl: () => null,
@@ -1095,25 +1254,165 @@ export function sampleApi(): Api {
     recordsZips: () => true,
     archiveUrl: () => null,
     refresh: () => {},
-    commands: () => wait(SAMPLE_COMMANDS, 200),
+    commands: (project, xsiType) => {
+      const scan = /ScanData$/.test(xsiType);
+      if (scan && !KNOWN_SCAN_TYPES.has(xsiType))
+        return Promise.reject(new ApiError(502, 'XNAT answered 500.'));
+      const parents = scan ? [xsiType, 'xnat:imageScanData'] : [xsiType, 'xnat:imageSessionData'];
+      return wait(
+        SAMPLE_COMMANDS.filter((c) => CONTEXTS[c.wrapperId].some((t) => parents.includes(t))),
+        200,
+      );
+    },
+    commandInputs: (project, wrapperId) => {
+      const set = defaults[`${project}:${wrapperId}`] || {};
+      return wait(
+        (SAMPLE_INPUTS[wrapperId] || []).map((i) =>
+          i.name in set ? { ...i, default: set[i.name], hasDefault: !!set[i.name] } : i,
+        ),
+        250,
+      );
+    },
+    saveCommandDefaults: async (project, wrapperId, inputs) => {
+      await asOwner(project);
+      const key = `${project}:${wrapperId}`;
+      defaults[key] = { ...defaults[key], ...inputs };
+      return wait({ ok: true }, 200);
+    },
     runs: (project) =>
       wait(
-        Object.entries(runs)
-          .filter(([id]) => db.sessions.find((x) => x.id === id)?.project === project)
-          .map(([session, r]) => ({
+        runs
+          .filter((r) => db.sessions.find((x) => x.id === r.session)?.project === project)
+          .map((r) => ({
             id: r.id,
-            session,
+            session: r.session,
+            scan: r.scan ?? null,
             wrapperId: r.wrapperId,
-            at: r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
-            status: runStatus(session, r),
+            at: r.killed ?? r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
+            status: runStatus(r),
+            user: db.me.username,
+            launched: r.at,
+            launch: r.job,
+            commandId: COMMAND_OF[r.wrapperId],
+            root: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.root,
+            image: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.image,
           })),
         150,
       ),
-    launch: (wrapperId, root, sessions) => {
-      let n = 0;
-      for (const id of sessions)
-        runs[id] = { id: ++n + Object.keys(runs).length, wrapperId, at: Date.now() };
-      return wait({ launched: sessions.length, failed: 0, messages: [] }, 500);
+    commandWrappers: (commandId) =>
+      wait(
+        SAMPLE_COMMANDS.filter((c) => COMMAND_OF[c.wrapperId] === commandId).map((c) => ({
+          wrapperId: c.wrapperId,
+          name: c.name,
+          label: c.label,
+        })),
+      ),
+    runDetail: (id) => {
+      const r = runs.find((x) => String(x.id) === String(id));
+      if (!r) return Promise.reject(new ApiError(404, 'Not found in XNAT.'));
+      const status = runStatus(r);
+      const cmd = SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!;
+      const key = r.session + (r.scan || '');
+      const target = `/archive/experiments/${r.session}${r.scan ? `/scans/${r.scan}` : ''}`;
+      const step = (s: string, at: number, message = '', by: string | null = null) => ({
+        status: s,
+        at,
+        message,
+        by,
+      });
+      const history = [step('Created', r.at, '', db.me.username)];
+      if (Date.now() - r.at >= 4000 && (!r.killed || r.killed - r.at >= 4000))
+        history.push(step('Running', r.at + 4000));
+      if (r.killed)
+        history.push(step('kill', r.killed, '', db.me.username), step('Killed', r.killed + 800));
+      else if (status === 'Complete' || status === 'Failed')
+        history.push(
+          step(
+            status,
+            r.at + (12 + (key.charCodeAt(key.length - 2) % 10)) * 1000,
+            status === 'Failed' ? 'Container exited with code 1' : '',
+          ),
+        );
+      const defaults = Object.fromEntries(
+        (SAMPLE_INPUTS[r.wrapperId] || []).map((i) => [i.name, i.default]),
+      );
+      const output = r.wrapperId === 9 ? 'NIFTI' : cmd.name;
+      return wait(
+        {
+          id: r.id,
+          status,
+          at: history[history.length - 1].at,
+          user: db.me.username,
+          image: cmd.image,
+          exitCode:
+            ({ Complete: '0', Failed: '1', Killed: '137' } as Record<string, string>)[status] ??
+            null,
+          redacted: false,
+          inputs: [
+            { name: cmd.root, value: target },
+            ...Object.entries({ ...defaults, ...r.inputs }).map(([name, value]) => ({
+              name,
+              value,
+            })),
+          ],
+          outputs: [
+            {
+              name: 'output',
+              label: output,
+              type: 'Resource',
+            },
+          ],
+          history,
+        },
+        150,
+      );
+    },
+    runLog: (id, file, since) => {
+      const r = runs.find((x) => String(x.id) === String(id));
+      if (!r) return Promise.reject(new ApiError(404, 'Not found in XNAT.'));
+      const lines = runLines(r, file);
+      const done = ['Complete', 'Failed', 'Killed'].includes(runStatus(r));
+      const from = since && !done ? Number(since) : 0;
+      return wait(
+        {
+          text: lines
+            .slice(from)
+            .map((l) => l + '\n')
+            .join(''),
+          since: done ? null : String(lines.length),
+          done,
+          whole: !since || done,
+          tooLarge: false,
+        },
+        120,
+      );
+    },
+    kill: (_project, id) => {
+      const r = runs.find((x) => String(x.id) === String(id));
+      if (!r) return Promise.reject(new ApiError(404, 'Not found in XNAT.'));
+      if (['Created', 'Running'].includes(runStatus(r))) r.killed = Date.now();
+      return wait({ ok: true }, 200);
+    },
+    launch: (wrapperId, root, targets, inputs) => {
+      const job = `bulk-${db.me.username}${Date.now()}`;
+      for (const t of targets)
+        runs.push({
+          id: runs.length + 1,
+          ...t,
+          wrapperId,
+          at: Date.now(),
+          inputs: inputs || {},
+          job,
+        });
+      return wait(
+        {
+          launched: targets.length,
+          failed: 0,
+          messages: [],
+          sessions: [...new Set(targets.map((t) => t.session))],
+        },
+        500,
+      );
     },
     annotated: (eid) => {
       const x = db.extras[eid] || (db.extras[eid] = { assessors: [], resources: [] });

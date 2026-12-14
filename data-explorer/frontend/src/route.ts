@@ -1,8 +1,16 @@
 import { EMPTY_FILTER } from './filters';
 import type { Filter } from './types';
 
-export type View = 'home' | 'project' | 'incoming' | 'find' | 'worklist' | 'downloads' | 'download';
-export type ProjectTab = 'sessions' | 'people' | 'incoming';
+export type View =
+  | 'home'
+  | 'project'
+  | 'incoming'
+  | 'find'
+  | 'worklist'
+  | 'downloads'
+  | 'download'
+  | 'runs';
+export type ProjectTab = 'sessions' | 'people' | 'incoming' | 'processing';
 
 export interface Route {
   view: View;
@@ -15,6 +23,9 @@ export interface Route {
   filter?: Filter;
   worklist?: string;
   download?: string;
+  /** On the runs page: one command's runs, launched since a time in ms. */
+  command?: number;
+  since?: number;
 }
 
 /** Where a link or menu item goes: a partial route that ``normalize`` completes. */
@@ -41,6 +52,13 @@ export function toPath(r: Route): string {
   if (r.view === 'incoming') return '/incoming';
   if (r.view === 'download') return `/downloads/${enc(r.download!)}`;
   if (r.view === 'downloads') return '/downloads';
+  if (r.view === 'runs') {
+    const q = new URLSearchParams();
+    if (r.command) q.set('command', String(r.command));
+    if (r.since) q.set('since', String(r.since));
+    const s = q.toString();
+    return '/runs' + (s ? '?' + s : '');
+  }
   if (r.view === 'find') return '/find' + findQuery(r);
   if (r.view === 'worklist')
     return `/w/${enc(r.worklist!)}${r.session ? '/e/' + enc(r.session) : ''}${r.scan ? '/scan/' + enc(r.scan) : ''}`;
@@ -51,6 +69,11 @@ export function toPath(r: Route): string {
 export function fromPath(path: string, search = ''): Route {
   if (path === '/incoming') return { view: 'incoming' };
   if (path === '/downloads' || path === '/downloads/') return { view: 'downloads' };
+  if (path === '/runs' || path === '/runs/') {
+    const q = new URLSearchParams(search);
+    const n = (k: string) => (/^[0-9]{1,15}$/.test(q.get(k) || '') ? Number(q.get(k)) : undefined);
+    return { view: 'runs', command: n('command'), since: n('since') };
+  }
   const dl = path.match(/^\/downloads\/([^/]+)\/?$/);
   if (dl) return { view: 'download', download: decodeURIComponent(dl[1]) };
   if (path === '/find') {
@@ -71,7 +94,7 @@ export function fromPath(path: string, search = ''): Route {
   const w = path.match(/^\/w\/([^/]+)(?:\/e\/([^/]+))?(?:\/scan\/([^/]+))?\/?$/);
   if (w) return { view: 'worklist', worklist: d(w[1]), session: d(w[2]), scan: d(w[3]) };
   const m = path.match(
-    /^\/p\/([^/]+)(?:\/(sessions|people|incoming))?(?:\/s\/([^/]+))?(?:\/e\/([^/]+))?(?:\/scan\/([^/]+))?\/?$/,
+    /^\/p\/([^/]+)(?:\/(sessions|people|incoming|processing))?(?:\/s\/([^/]+))?(?:\/e\/([^/]+))?(?:\/scan\/([^/]+))?\/?$/,
   );
   if (!m) return { view: 'home' };
   return {
@@ -93,8 +116,10 @@ export const normalize = (r: Go): Route =>
         ? { view: 'download', download: r.download }
         : r.view === 'downloads'
           ? { view: 'downloads' }
-          : r.view === 'find'
-            ? { view: 'find', ask: r.ask, filter: r.filter }
-            : r.view === 'worklist'
-              ? { view: 'worklist', worklist: r.worklist, session: r.session, scan: r.scan }
-              : { view: 'home' };
+          : r.view === 'runs'
+            ? { view: 'runs', command: r.command, since: r.since }
+            : r.view === 'find'
+              ? { view: 'find', ask: r.ask, filter: r.filter }
+              : r.view === 'worklist'
+                ? { view: 'worklist', worklist: r.worklist, session: r.session, scan: r.scan }
+                : { view: 'home' };

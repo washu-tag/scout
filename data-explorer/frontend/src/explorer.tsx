@@ -16,6 +16,8 @@ import { fmt, parseDate, reflow, sortedBy, stripLabel } from './format';
 import { errorText } from './http';
 import { isInactive, projectRoles, shownProject, xnatProject, xnatSubject } from './inactive';
 import { remember } from './lists';
+import { ProcessingTab, RunMenu } from './process';
+import { SessionRuns, launchSummary, type Pending } from './runs';
 import type { Go, ProjectTab } from './route';
 import { defaultWindow, drawSlice, drawTile, montageTiles, windowsFor } from './slices';
 import type {
@@ -625,6 +627,7 @@ export function ProjectPage({ ctx }: { ctx: Ctx }) {
           <Incoming ctx={ctx} project={project} />
         </div>
       )}
+      {tab === 'processing' && <ProcessingTab ctx={ctx} project={project} />}
     </div>
   );
 }
@@ -651,6 +654,7 @@ function ProjectBar({
       : ([
           ['people', 'People'],
           ['incoming', 'Incoming'],
+          ...(ctx.me.canLaunch && project.role === 'owner' ? [['processing', 'Processing']] : []),
         ] as [ProjectTab, string][])),
   ];
   const legacy = xnatHref(ctx, `/data/projects/${project.id}?format=html`);
@@ -1515,7 +1519,7 @@ export function QualitySelect({ ctx, session, scan }: { ctx: Ctx; session: Sessi
   );
 }
 
-export type SessionTab = 'scans' | 'files' | 'derived';
+export type SessionTab = 'scans' | 'files' | 'derived' | 'runs';
 
 export function SessionDetail({
   ctx,
@@ -1543,6 +1547,7 @@ export function SessionDetail({
   const [ws, setWs] = useState(false);
   const [header, setHeader] = useState<Scan | null>(null);
   const [adding, setAdding] = useState(false);
+  const [pending, setPending] = useState<Pending | null>(null);
   const inProject = ctx.route.view === 'project';
   const groups = files.data || [];
   const total = groups.reduce((a, g) => a + g.size, 0);
@@ -1566,6 +1571,7 @@ export function SessionDetail({
     ['scans', 'Scans', scans.data?.length],
     ['files', 'Files', files.data ? nFiles : undefined],
     ['derived', 'Derived data', extras.data ? x.assessors.length : undefined],
+    ['runs', 'Runs', undefined],
   ];
   return (
     <div className="detail-in s-detail">
@@ -1618,6 +1624,21 @@ export function SessionDetail({
               <Icon name="download" />
               Download
             </button>
+          )}
+          {ctx.me.canLaunch && (
+            <RunMenu
+              ctx={ctx}
+              sessions={[session]}
+              onLaunched={(command, r) => {
+                setPending({
+                  wrapperId: command.wrapperId,
+                  label: command.label,
+                  at: r.at || Date.now(),
+                });
+                setTab('runs');
+                ctx.toast(launchSummary(r));
+              }}
+            />
           )}
           <span className="split-btn">
             <button
@@ -1809,6 +1830,17 @@ export function SessionDetail({
         </div>
       )}
       {tab === 'files' && <Files ctx={ctx} session={session} scans={scans.data} files={files} />}
+      {tab === 'runs' && (
+        <SessionRuns
+          ctx={ctx}
+          session={session}
+          pending={pending}
+          onLaunched={(p, r) => {
+            setPending(p);
+            ctx.toast(launchSummary(r));
+          }}
+        />
+      )}
       {tab === 'derived' && (
         <div className="panel">
           {x.assessors.length ? (

@@ -853,6 +853,94 @@ def test_a_readers_counts_cover_only_sessions_they_can_see(as_user):
     assert seen["counts"]["skipped"] == 0
 
 
+DEBUG = {"wrapperId": 4, "label": "debug-session", "root": "session"}
+
+
+def test_owners_keep_the_inputs_a_processing_worklist_launches_with(as_user):
+    alice = as_user("alice")
+    wid = make(alice, kind="process", command={**DEBUG, "inputs": {"command": "ls"}})
+    assert alice.get(f"/api/worklists/{wid}").json()["command"]["inputs"] == {
+        "command": "ls"
+    }
+    alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
+    refused = as_user("bob").patch(
+        f"/api/worklists/{wid}", json={"inputs": {"command": "pwd"}}
+    )
+    assert refused.status_code == 403
+    alice = as_user("alice")
+    unsafe = alice.patch(f"/api/worklists/{wid}", json={"inputs": {"command": "a; b"}})
+    assert unsafe.status_code == 400
+    assert (
+        alice.patch(
+            f"/api/worklists/{wid}", json={"inputs": {"command": "pwd"}}
+        ).status_code
+        == 200
+    )
+    w = alice.get(f"/api/worklists/{wid}").json()
+    assert w["command"] == {
+        **DEBUG,
+        "name": "",
+        "description": "",
+        "image": "",
+        "inputs": {"command": "pwd"},
+    }
+    assert w["activity"][0]["action"] == "inputs"
+    review = make(alice)
+    assert (
+        alice.patch(f"/api/worklists/{review}", json={"inputs": {}}).status_code == 400
+    )
+
+
+def test_a_scan_command_keeps_the_scans_it_runs_on(as_user):
+    alice = as_user("alice")
+    scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
+    wid = make(alice, kind="process", command=scan)
+    patched = alice.patch(f"/api/worklists/{wid}", json={"scans": "T1, flair"})
+    assert patched.status_code == 200
+    w = alice.get(f"/api/worklists/{wid}").json()
+    assert w["command"]["level"] == "scan" and w["command"]["scans"] == "T1, flair"
+    assert w["activity"][0]["action"] == "scans"
+    refused = alice.post(
+        "/api/worklists",
+        json={
+            "name": "x",
+            "kind": "process",
+            "command": {**scan, "level": "subject"},
+            "items": [{"session": "E1"}],
+        },
+    )
+    assert refused.status_code == 400
+
+
+def test_members_see_who_launched_each_session(as_user):
+    alice = as_user("alice")
+    alice.app.state.settings.allow_launch = True
+    wid = make(alice, kind="process", command=DEBUG)
+    alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
+    launched = alice.patch(
+        f"/api/worklists/{wid}",
+        json={"launched": True, "count": 2, "sessions": ["E1", "E2", "E9"]},
+    )
+    assert launched.status_code == 200
+    items = {
+        i["id"]: i for i in as_user("bob").get(f"/api/worklists/{wid}").json()["items"]
+    }
+    assert items["E1"]["launchedBy"] == "alice" and items["E1"]["launchedAt"]
+    assert items["E4"]["launchedBy"] is None
+    alice = as_user("alice")
+    bad = alice.patch(
+        f"/api/worklists/{wid}", json={"launched": True, "count": 1, "sessions": "E1"}
+    )
+    assert bad.status_code == 400
+    other = {**DEBUG, "wrapperId": 5, "label": "debug-scan"}
+    changed = alice.patch(
+        f"/api/worklists/{wid}", json={"kind": "process", "command": other}
+    )
+    assert changed.status_code == 409
+    items = {i["id"]: i for i in alice.get(f"/api/worklists/{wid}").json()["items"]}
+    assert items["E1"]["launchedBy"] == "alice"
+
+
 @pytest.mark.parametrize("outage", [PoolTimeout, psycopg.OperationalError])
 def test_a_database_outage_answers_503_but_spares_what_is_only_recorded(
     as_user, monkeypatch, outage

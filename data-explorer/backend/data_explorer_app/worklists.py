@@ -15,8 +15,11 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from . import xnat
 from .members import ROLES as PROJECT_ROLES
+from .process import check_inputs
 
 KINDS = ("qc", "annotate", "process")
+# What a processing worklist's command runs on: each session, or scans in each session.
+LEVELS = ("session", "scan")
 ROLES = ("owner", "reader")
 STATES = ("todo", "done", "skipped")
 QUALITY = ("usable", "questionable", "unusable")
@@ -101,6 +104,8 @@ ALTER TABLE downloads ADD COLUMN IF NOT EXISTS bytes_done bigint;
 ALTER TABLE downloads ADD COLUMN IF NOT EXISTS failed integer;
 ALTER TABLE downloads ADD COLUMN IF NOT EXISTS updated_at timestamptz;
 ALTER TABLE people ADD COLUMN IF NOT EXISTS xnat_at timestamptz;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS launched_by text;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS launched_at timestamptz;
 CREATE TABLE IF NOT EXISTS access_requests (
     project text NOT NULL,
     username text NOT NULL,
@@ -160,7 +165,16 @@ def _command(kind: str, command) -> dict | None:
     out = {"wrapperId": command["wrapperId"]}
     for key in ("name", "label", "description", "image", "root"):
         out[key] = _text(command.get(key) or "", 500, "command")
-    return out
+    level = command.get("level") or "session"
+    if level not in LEVELS:
+        raise _bad("That is not a valid command.")
+    if level != "session":
+        out["level"] = level
+    if command.get("inputs"):
+        out["inputs"] = check_inputs(command["inputs"], out["root"])
+    if command.get("scans"):
+        out["scans"] = _text(command["scans"], 500, "choice of scans")
+    return _json(out, "command")
 
 
 def _result(value) -> dict | None:
@@ -563,6 +577,8 @@ class Store:
                     "doneBy": i["done_by"],
                     "doneAt": _iso(i["done_at"]),
                     "result": i["result"],
+                    "launchedBy": i["launched_by"],
+                    "launchedAt": _iso(i["launched_at"]),
                 }
                 for i in shown
             ],
@@ -587,8 +603,20 @@ class Store:
                 count = body.get("count") or 0
                 if not isinstance(count, int) or isinstance(count, bool) or count < 0:
                     raise HTTPException(400, "A launch count is a whole number.")
+                sessions = body.get("sessions") or []
+                if (
+                    not isinstance(sessions, list)
+                    or len(sessions) > MAX_ITEMS
+                    or not all(isinstance(s, str) for s in sessions)
+                ):
+                    raise _bad("Name the sessions launched from this worklist.")
                 await conn.execute(
                     "UPDATE worklists SET launched_at = now() WHERE id = %s", (wid,)
+                )
+                await conn.execute(
+                    "UPDATE items SET launched_by = %s, launched_at = now()"
+                    " WHERE worklist_id = %s AND session_id = ANY(%s)",
+                    (username, wid, sessions),
                 )
                 await self._event(
                     conn,
@@ -597,7 +625,11 @@ class Store:
                     "launched",
                     detail={"sessions": count},
                 )
-            changes = {k: body[k] for k in ("name", "kind", "command") if k in body}
+            changes = {
+                k: body[k]
+                for k in ("name", "kind", "command", "inputs", "scans")
+                if k in body
+            }
             if not changes:
                 return
             if role != "owner":
@@ -639,6 +671,24 @@ class Store:
                     "task",
                     detail={"kind": kind, "command": command and command["label"]},
                 )
+            runs_with = {k: changes[k] for k in ("inputs", "scans") if k in changes}
+            if runs_with:
+                row = await (
+                    await conn.execute(
+                        "SELECT command FROM worklists WHERE id = %s AND kind = 'process'"
+                        " FOR UPDATE",
+                        (wid,),
+                    )
+                ).fetchone()
+                if not row or not row["command"]:
+                    raise _bad("Only a processing worklist has command inputs.")
+                command = _command("process", {**row["command"], **runs_with})
+                await conn.execute(
+                    "UPDATE worklists SET command = %s WHERE id = %s",
+                    (Jsonb(command), wid),
+                )
+                for key in runs_with:
+                    await self._event(conn, wid, username, key)
 
     async def delete(self, username: str, worklist_id: str) -> None:
         wid = _id(worklist_id)

@@ -52,6 +52,8 @@ PUBLIC_PREFIXES = ("/auth/", "/healthz", "/readyz", "/api/")
 # cannot send, from a signed-in session, with a body of at most MAX_BODY_BYTES.
 MAX_BODY_BYTES = 1024 * 1024
 LAUNCH_PATH = "/api/process/launch"
+RUNS_PATH = "/api/process/runs"
+SETTINGS_PATH = "/api/process/settings"
 LISTS_PATH = "/api/worklists"
 PREPARE_PATH = "/api/archive/prepare"
 DOWNLOADS_PATH = "/api/downloads"
@@ -129,6 +131,10 @@ def writable(request: Request, app_origin: str) -> bool:
         allowed = method == "PATCH"
     elif path.startswith(VIEWER_PATH + "/"):
         allowed = method == "POST"
+    elif path.startswith(RUNS_PATH + "/") and path.endswith("/kill"):
+        allowed = method == "POST"
+    elif path.startswith(SETTINGS_PATH + "/"):
+        allowed = method == "PUT"
     elif path.startswith(SCANS_PATH + "/") and path.endswith("/quality"):
         allowed = method == "PUT"
     elif path == LISTS_PATH or path.startswith(LISTS_PATH + "/"):
@@ -867,28 +873,85 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         found = await process.commands(app.state.settings, user.token, project, xsiType)
         return {"commands": found}
 
-    @app.get("/api/process/runs")
-    async def process_runs(user: CurrentUser, project: str):
+    @app.get("/api/process/commands/{command_id}")
+    async def process_wrappers(command_id: int, user: CurrentUser):
         return {
-            "runs": await process.runs(
-                app.state.settings, user.token, project, xnat.login(user.username)
+            "wrappers": await process.wrappers(
+                app.state.settings, user.token, command_id
             )
         }
+
+    @app.get("/api/process/inputs")
+    async def process_inputs(
+        user: CurrentUser,
+        project: str,
+        root: str,
+        session: str,
+        wrapper_id: int = Query(alias="wrapperId"),
+        scan: str | None = None,
+    ):
+        return {
+            "inputs": await process.inputs(
+                app.state.settings, user.token, project, wrapper_id, root, session, scan
+            )
+        }
+
+    @app.get(RUNS_PATH)
+    async def process_runs(user: CurrentUser, project: str):
+        return {"runs": await process.runs(app.state.settings, user.token, project)}
+
+    @app.get(RUNS_PATH + "/{container}")
+    async def process_run(container: str, user: CurrentUser):
+        return await process.detail(app.state.settings, user.token, container)
+
+    @app.get(RUNS_PATH + "/{container}/log/{file}")
+    async def process_log(
+        container: str,
+        file: str,
+        user: CurrentUser,
+        since: str | None = Query(None, max_length=40),
+    ):
+        return await process.log(app.state.settings, user.token, container, file, since)
+
+    @app.put(SETTINGS_PATH + "/{project}/{wrapper_id}/defaults")
+    async def process_defaults(
+        project: str,
+        wrapper_id: int,
+        user: CurrentUser,
+        inputs: dict[str, str] = Body(embed=True),
+    ):
+        await process.save_defaults(
+            app.state.settings, user.token, project, wrapper_id, inputs
+        )
+        return {"ok": True}
+
+    @app.post(RUNS_PATH + "/{container}/kill")
+    async def process_kill(
+        container: str, user: CurrentUser, project: str = Body(embed=True)
+    ):
+        await process.kill(app.state.settings, user.token, project, container)
+        return {"ok": True}
 
     @app.post(LAUNCH_PATH)
     async def process_launch(
         user: CurrentUser,
         wrapper_id: int = Body(alias="wrapperId"),
         root: str = Body(),
-        sessions: list[str] = Body(max_length=process.MAX_LAUNCH),
+        sessions: list[str] = Body([], max_length=process.MAX_LAUNCH),
+        scans: list[dict[str, str]] = Body([], max_length=process.MAX_LAUNCH),
+        inputs: dict[str, str] | None = Body(None),
     ):
+        targets = [(s, None) for s in sessions] + [
+            (t.get("session"), t.get("scan")) for t in scans
+        ]
         return await process.launch(
             app.state.settings,
             user.token,
             wrapper_id,
             root,
-            sessions,
-            await project_of(user, sessions),
+            targets,
+            await project_of(user, [s for s, _ in targets]),
+            inputs,
         )
 
     def lists() -> worklists.Store:

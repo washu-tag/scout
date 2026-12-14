@@ -27,8 +27,10 @@ The defaults in `defaults/main.yaml` describe each one:
   user, when the user asks.
 - `data_explorer_llm_url`, `data_explorer_llm_model`, `data_explorer_llm_api`: the language model
   that reads Find requests. Without one, Find reads them by keyword matching.
-- `data_explorer_processing_launch`: let processing worklists launch XNAT Container Service
-  commands.
+- `data_explorer_processing_launch`: let Data Explorer launch and cancel XNAT Container Service
+  commands, and project owners set their defaults.
+- `data_explorer_processing_commands`: the Container Service commands Data Explorer offers, by
+  wrapper or command name; empty offers every command Container Service lists.
 - `data_explorer_max_json_bytes`: the largest single XNAT answer the app reads, such as a page of
   a search or a project list; 24 MiB by default.
 - `data_explorer_show_downloads`, `data_explorer_merge_inactive_subjects`,

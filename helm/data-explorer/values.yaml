@@ -36,10 +36,14 @@ llm:
   apiKeySecret:
     name: ''
     key: ''
-# Processing worklists can launch XNAT Container Service commands as the signed-in user. Off
-# unless a site turns it on.
+# Data Explorer can launch and cancel XNAT Container Service commands, and project owners can
+# set their projects' defaults for them, as the signed-in user. Off unless a site turns it on.
 processing:
   launch: false
+  # The commands Data Explorer offers, by Container Service wrapper or command name. Empty offers
+  # every command Container Service lists for a session or scan. Container Service's own
+  # per-project on/off switch doesn't apply here.
+  commands: []
 # false hides every download option from the app's pages: the Download buttons, the file links,
 # and the Downloads page and its top-bar button. It isn't access control: the app's download
 # routes stay, and users can still get data through XNAT, its viewer, notebooks or scripts.

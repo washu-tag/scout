@@ -330,6 +330,7 @@ def test_an_xnat_answer_over_the_size_cap_is_refused(monkeypatch, call):
 WRITES = {
     "post_json": lambda s: xnat.post_json(s, "t", "/xapi/archive/downloadwithsize", {}),
     "put_fields": lambda s: xnat.put_fields(s, "t", "/data/experiments/E1/scans/2", {}),
+    "post": lambda s: xnat.post(s, "t", "/xapi/projects/P1/containers/12/kill"),
     "change_member": lambda s: xnat.change_member(
         s, "t", "PUT", "P1", "P1_member", "bob"
     ),
@@ -584,7 +585,9 @@ def run_launch(monkeypatch, settings, sessions, project_of):
 
     monkeypatch.setattr(xnat, "post_json", fake_post)
     result = asyncio.run(
-        process.launch(settings, "t", 4, "session", sessions, project_of)
+        process.launch(
+            settings, "t", 4, "session", [(s, None) for s in sessions], project_of
+        )
     )
     return result, calls
 
@@ -602,7 +605,7 @@ def test_launch_groups_by_the_users_own_projects(monkeypatch):
         ["E1", "E2", "E3", "E1"],
         {"E1": "P1", "E2": "P2", "E3": "P1"},
     )
-    assert result == {"launched": 3, "failed": 0, "messages": []}
+    assert result == {"launched": 3, "failed": 0, "messages": [], "sessions": []}
     assert calls == [
         (
             "/xapi/projects/P1/wrappers/4/root/session/bulklaunch",
@@ -632,7 +635,7 @@ def test_subjects_in_inactive_projects_merge_only_when_the_site_says_so(
     assert signed_in().get("/api/me").json()["mergeInactiveSubjects"] is True
 
 
-def test_runs_keep_only_the_session_and_status(monkeypatch):
+def test_runs_keep_who_launched_them_the_session_and_status(monkeypatch):
     import asyncio
 
     from data_explorer_app import process
@@ -650,29 +653,24 @@ def test_runs_keep_only_the_session_and_status(monkeypatch):
         )
 
     monkeypatch.setattr(xnat, "fetch", fake_fetch)
-    assert asyncio.run(process.runs(Settings(), "t", "P1", "jsmith")) == [
+    assert asyncio.run(process.runs(Settings(), "t", "P1")) == [
         {
-            "id": 7,
+            "id": n,
             "session": "E1",
+            "scan": None,
             "wrapperId": 4,
+            "commandId": None,
+            "root": "session",
+            "image": "",
             "status": "Complete",
             "at": 1700000000000,
+            "launched": None,
+            "launch": "",
+            "user": user,
+            "backend": "",
         }
+        for n, user in ((7, "jsmith"), (8, "alice"))
     ]
-
-
-def test_runs_are_the_ones_the_users_xnat_login_launched(monkeypatch, signed_in):
-    async def fake_fetch(settings, token, path, query, limit):
-        runs = [
-            {"id": n, "user-id": who, "status": "Complete", "inputs": [session]}
-            for n, who in ((1, "jane_wustl.edu"), (2, "jane@wustl.edu"), (3, "jo"))
-        ]
-        return json.dumps(runs).encode(), "application/json"
-
-    session = {"type": "wrapper-external", "value": "/archive/experiments/E1"}
-    monkeypatch.setattr(xnat, "fetch", fake_fetch)
-    response = signed_in("jane@wustl.edu").get("/api/process/runs?project=P1")
-    assert [r["id"] for r in response.json()["runs"]] == [1]
 
 
 def test_worklist_writes_need_same_origin(client, origin):

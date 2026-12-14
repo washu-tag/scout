@@ -1,18 +1,39 @@
-"""XNAT Container Service for processing worklists: the commands a user may run on a kind of
-session, the runs that user launched, and launching one command on many sessions. Every call
-goes out with the user's own token, so XNAT decides who may see or launch what."""
+"""XNAT Container Service: the commands a user may run on a kind of session or scan, the inputs
+a command takes, the runs XNAT shows the user, their logs and details, and launching or
+cancelling runs. Every call goes out with the user's own token, so XNAT decides who may see or
+launch what."""
 
+import asyncio
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from fastapi import HTTPException
 
 from . import xnat
 from .settings import Settings
 
-_SESSION = re.compile(rf"/experiments/({xnat.ID})")
+_TARGET = re.compile(rf"/experiments/({xnat.ID})(?:/scans/({xnat.ID}))?$")
+_INPUT = re.compile(r"^[A-Za-z0-9_.\-]{1,100}$")
+_CONTAINER = re.compile(r"^[0-9]{1,18}$")
+_WORKFLOW = re.compile(r"^[0-9]{1,18}$")
+# Where a live log's last poll got to, as Container Service gives it: an ISO 8601 time.
+_SINCE = re.compile(r"^[0-9][0-9T:.+\-Z]{0,39}$")
+LOG_FILES = ("stdout", "stderr")
+# The inputs a run's record shows: what it ran on and with, not the raw values sent to launch it.
+RUN_INPUTS = ("wrapper-external", "wrapper-derived", "command")
+# How Container Service shows a secret input's value.
+MASKED = "*****"
 MAX_LAUNCH = 200
+MAX_INPUTS = 50
+MAX_VALUE = 10000
+# Container Service refuses an input value holding any of these.
+ILLEGAL = (";", "&&", "||", "`", "(")
+INPUT_TYPES = {"text", "password", "boolean", "select-one", "select-many"}
+# Launch IDs by XNAT workflow, which never change; read for at most WORKFLOW_READS runs a call.
+_JOBS: dict[str, str] = {}
+JOBS_MAX = 20000
+WORKFLOW_READS = 300
 
 
 def require_launch(settings: Settings) -> None:
@@ -28,9 +49,204 @@ def _check(value: str, pattern: re.Pattern, what: str) -> str:
     return value
 
 
+def _wrapper(wrapper_id) -> int:
+    if (
+        not isinstance(wrapper_id, int)
+        or isinstance(wrapper_id, bool)
+        or wrapper_id <= 0
+    ):
+        raise HTTPException(400, "That is not a valid command.")
+    return wrapper_id
+
+
+def check_inputs(inputs, root: str) -> dict[str, str]:
+    """Input values chosen for a command: names and values Container Service will take, never
+    one for the command's own target."""
+    if inputs is None:
+        return {}
+    if not isinstance(inputs, dict) or len(inputs) > MAX_INPUTS:
+        raise HTTPException(400, "Those are not valid command inputs.")
+    for name, value in inputs.items():
+        if name == root or not _INPUT.match(name):
+            raise HTTPException(400, "Those are not valid command inputs.")
+        if not isinstance(value, str) or len(value) > MAX_VALUE:
+            raise HTTPException(400, f"The value for {name} is not valid.")
+        if any(s in value for s in ILLEGAL):
+            raise HTTPException(
+                400,
+                f"The value for {name} can't hold ; && || ` or (. XNAT refuses them.",
+            )
+    return dict(inputs)
+
+
+def _target(session: str, scan: str | None = None) -> str:
+    path = f"/archive/experiments/{_check(session, xnat.XNAT_ID, 'session')}"
+    return path + (
+        f"/scans/{_check(scan, xnat.XNAT_ID, 'scan')}" if scan is not None else ""
+    )
+
+
+def _container(container_id) -> str:
+    return _check(str(container_id), _CONTAINER, "run")
+
+
+def _status(c: dict) -> str:
+    """A run's status, kept "Failed (Killed)" once someone cancelled it: Container Service names it
+    so at the kill, then the Kubernetes backend reports the stopped run as plainly Failed.
+    """
+    status = _text(c.get("status"), 100)
+    killed = any(
+        isinstance(h, dict) and h.get("status") == "kill"
+        for h in c.get("history") or []
+    )
+    return "Failed (Killed)" if killed and status.startswith("Failed") else status
+
+
+async def detail(settings: Settings, token: str, container_id) -> dict:
+    """What a run ran with and made: its image, inputs, outputs, status history and exit code,
+    picked from Container Service's record field by field. The environment, mounts, command
+    line, labels and secrets are never read out, nor an input Container Service marks secret or
+    the raw values the launcher sent. To anyone but the launcher, project owners and site data
+    admins Container Service gives the status alone and redacts the command line."""
+    container = _container(container_id)
+    found = await xnat.json_get(settings, token, f"/xapi/containers/{container}", {})
+    if not isinstance(found, dict):
+        raise HTTPException(502, "XNAT did not describe the run.")
+    inputs, named = [], set()
+    for i in found.get("inputs") or []:
+        if (
+            not isinstance(i, dict)
+            or i.get("type") not in RUN_INPUTS
+            or i.get("sensitive")
+            or not isinstance(i.get("name"), str)
+            or not isinstance(i.get("value"), str)
+            or i["value"] == MASKED
+            or i["name"] in named
+        ):
+            continue
+        named.add(i["name"])
+        inputs.append({"name": _text(i["name"], 100), "value": _text(i["value"], 2000)})
+    history = sorted(
+        (h for h in found.get("history") or [] if isinstance(h, dict)),
+        key=lambda h: h.get("time-recorded") or 0,
+    )
+    codes = [h.get("exitCode") for h in history if h.get("exitCode")]
+    return {
+        "id": found.get("id"),
+        "status": _status(found),
+        "at": found.get("status-time"),
+        "user": _text(found.get("user-id"), 200),
+        "image": _text(found.get("docker-image")),
+        "exitCode": _text(codes[-1], 20) if codes else None,
+        "redacted": found.get("command-line") == "[REDACTED]",
+        "inputs": inputs,
+        "outputs": [
+            {
+                "name": _text(o.get("name"), 200),
+                "label": _text(o.get("label"), 200),
+                "type": _text(o.get("type"), 100),
+            }
+            for o in found.get("outputs") or []
+            if isinstance(o, dict)
+        ],
+        "history": [
+            {
+                "status": _text(h.get("status"), 100),
+                "at": h.get("time-recorded"),
+                "message": _text(h.get("message")),
+                "by": (
+                    _text(h.get("entity-id"), 200)
+                    if h.get("entity-type") == "user"
+                    else None
+                ),
+            }
+            for h in history[-50:]
+        ],
+    }
+
+
+async def kill(settings: Settings, token: str, project: str, container_id) -> None:
+    """Stops a run. Container Service lets its launcher, the project's owners and site data
+    admins do it, and answers anyone else 401."""
+    require_launch(settings)
+    path = (
+        f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}"
+        f"/containers/{_container(container_id)}/kill"
+    )
+    try:
+        await xnat.post(settings, token, path)
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            raise HTTPException(
+                403,
+                "XNAT did not let you cancel this run. The person who launched it, the"
+                " project's owners and site data admins can.",
+            ) from None
+        raise
+
+
+async def log(
+    settings: Settings, token: str, container_id, file: str, since: str | None
+) -> dict:
+    """A run's stdout or stderr, as text: all of it, or with ``since`` only what came after a
+    poll of a live run. Container Service answers from the saved log file once the run is over,
+    all of it again, so ``whole`` says the text replaces what was shown. A log over TEXT_BYTES
+    is not returned."""
+    container = _container(container_id)
+    if file not in LOG_FILES:
+        raise HTTPException(400, "That is not a valid log.")
+    query = {"since": _check(since, _SINCE, "log position")} if since else {}
+    try:
+        found = await xnat.json_get(
+            settings,
+            token,
+            f"/xapi/containers/{container}/logSince/{file}",
+            query,
+            2 * xnat.TEXT_BYTES,
+        )
+    except xnat.TooLarge:
+        return {
+            "text": "",
+            "since": None,
+            "done": True,
+            "whole": True,
+            "tooLarge": True,
+        }
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            raise HTTPException(
+                403,
+                "XNAT does not let you read this run's log. The person who launched it"
+                " and the project's owners can.",
+            ) from None
+        raise
+    text = found.get("content") if isinstance(found, dict) else None
+    if not isinstance(text, str):
+        raise HTTPException(502, "XNAT did not return the log.")
+    if len(text.encode()) > xnat.TEXT_BYTES:
+        return {
+            "text": "",
+            "since": None,
+            "done": True,
+            "whole": True,
+            "tooLarge": True,
+        }
+    stamp = found.get("timestamp")
+    done = not isinstance(stamp, str) or stamp == "-1"
+    return {
+        "text": text,
+        "since": None if done else stamp,
+        "done": done,
+        "whole": bool(found.get("fromFile")) or not since,
+        "tooLarge": False,
+    }
+
+
 async def commands(
     settings: Settings, token: str, project: str, xsi_type: str
 ) -> list[dict]:
+    """The commands XNAT offers for a kind of session or scan in a project, limited to the site's
+    list where it has one."""
     project = _check(project, xnat.PROJECT_ID, "project")
     xsi_type = _check(xsi_type, xnat.XSI_TYPE, "session type")
     found = await xnat.json_get(
@@ -39,6 +255,7 @@ async def commands(
         f"/xapi/projects/{project}/commands/available",
         {"xsiType": xsi_type},
     )
+    site = {n.lower() for n in settings.processing_commands}
     return [
         {
             "wrapperId": c.get("wrapper-id"),
@@ -49,44 +266,202 @@ async def commands(
             or "",
             "image": c.get("image-name") or "",
             "root": c.get("root-element-name") or "",
-            "enabled": bool(c.get("enabled")),
         }
         for c in found
-        if isinstance(found, list) and isinstance(c, dict)
+        if isinstance(found, list)
+        and isinstance(c, dict)
+        and (
+            not site
+            or str(c.get("wrapper-name") or "").lower() in site
+            or str(c.get("command-name") or "").lower() in site
+        )
     ]
 
 
-async def runs(settings: Settings, token: str, project: str, login: str) -> list[dict]:
-    """The project's containers that this XNAT login launched."""
+def _text(value, limit: int = 500) -> str:
+    return value[:limit] if isinstance(value, str) else ""
+
+
+async def inputs(
+    settings: Settings,
+    token: str,
+    project: str,
+    wrapper_id: int,
+    root: str,
+    session: str,
+    scan: str | None = None,
+) -> list[dict]:
+    """The inputs a user may set on a command, with this project's defaults, as Container
+    Service's bulk launcher shows them for one sample target. Every input taken from the target
+    is derived there, so what is left is the command's own settings. A secret's value is never
+    returned."""
+    project = _check(project, xnat.PROJECT_ID, "project")
+    wrapper_id = _wrapper(wrapper_id)
+    root = _check(root, xnat.XNAT_ID, "command input")
+    found = await xnat.json_get(
+        settings,
+        token,
+        f"/xapi/projects/{project}/wrappers/{wrapper_id}/bulklaunch",
+        {"sampleTarget": _target(session, scan), "rootElement": root},
+    )
+    if not isinstance(found, dict):
+        raise HTTPException(502, "XNAT did not describe the command's inputs.")
+    values = {
+        v.get("name"): v.get("values")
+        for v in found.get("input-values") or []
+        if isinstance(v, dict)
+    }
+    out = []
+    for c in found.get("input-config") or []:
+        if not isinstance(c, dict):
+            continue
+        name, kind = c.get("name"), c.get("input-type")
+        if (
+            not isinstance(name, str)
+            or not _INPUT.match(name)
+            or name == root
+            or kind in ("derived", "static")
+            or c.get("user-settable") is False
+        ):
+            continue
+        given = values.get(name)
+        first = given[0] if isinstance(given, list) and given else {}
+        default = first.get("value") if isinstance(first, dict) else None
+        secret = kind == "password"
+        out.append(
+            {
+                "name": name,
+                "label": _text(c.get("label")) or name,
+                "description": _text(c.get("description"), 2000),
+                "type": kind if kind in INPUT_TYPES else "other",
+                "required": bool(c.get("required")),
+                "advanced": bool(c.get("advanced")),
+                "options": [
+                    t for o in (c.get("select-values") or [])[:200] if (t := _text(o))
+                ],
+                "default": (
+                    ""
+                    if secret or not isinstance(default, str)
+                    else default[:MAX_VALUE]
+                ),
+                "hasDefault": isinstance(default, str) and default != "",
+            }
+        )
+    return out
+
+
+async def _job(settings: Settings, token: str, workflow: str) -> str:
+    try:
+        found = await xnat.json_get(
+            settings, token, f"/data/workflows/{workflow}", {"format": "json"}
+        )
+    except HTTPException:
+        return ""
+    items = found.get("items") if isinstance(found, dict) else None
+    first = items[0] if isinstance(items, list) and items else None
+    fields = first.get("data_fields") if isinstance(first, dict) else None
+    return _text(fields.get("jobID"), 200) if isinstance(fields, dict) else ""
+
+
+async def _jobs(settings: Settings, token: str, workflows: list[str]) -> None:
+    """Reads the launch ID of each run's XNAT workflow not read before. Container Service gives
+    every run of one bulk launch in a project the same one."""
+    todo = [w for w in dict.fromkeys(workflows) if w not in _JOBS][:WORKFLOW_READS]
+    gate = asyncio.Semaphore(8)
+
+    async def one(workflow: str) -> None:
+        async with gate:
+            job = await _job(settings, token, workflow)
+        if job:
+            if len(_JOBS) >= JOBS_MAX:
+                _JOBS.clear()
+            _JOBS[workflow] = job
+
+    await asyncio.gather(*(one(w) for w in todo))
+
+
+async def runs(settings: Settings, token: str, project: str) -> list[dict]:
+    """The project's containers XNAT shows this user, each with the command, the launch it was
+    part of, who launched it and when, and the session, and the scan for a scan's run, it ran on.
+    XNAT shows a user the runs they launched, and every run in a project they own. A run's first
+    history entry is its creation, a few seconds after the launch that queued it."""
     project = _check(project, xnat.PROJECT_ID, "project")
     found = await xnat.json_get(
         settings, token, f"/xapi/projects/{project}/containers", {}
     )
+    found = [c for c in found if isinstance(c, dict)] if isinstance(found, list) else []
+    workflow = {
+        id(c): w for c in found if _WORKFLOW.match(w := str(c.get("workflow-id") or ""))
+    }
+    await _jobs(settings, token, list(workflow.values()))
     out = []
-    for c in found if isinstance(found, list) else []:
-        if not isinstance(c, dict) or c.get("user-id") != login:
-            continue
-        session = next(
+    for c in found:
+        on = next(
             (
-                m.group(1)
+                (i.get("name"), m)
                 for i in c.get("inputs") or []
                 if isinstance(i, dict)
                 and i.get("type") == "wrapper-external"
-                and (m := _SESSION.search(str(i.get("value") or "")))
+                and (m := _TARGET.search(str(i.get("value") or "")))
             ),
             None,
         )
-        if session:
-            out.append(
-                {
-                    "id": c.get("id"),
-                    "session": session,
-                    "wrapperId": c.get("wrapper-id"),
-                    "status": c.get("status") or "",
-                    "at": c.get("status-time"),
-                }
-            )
+        if not on:
+            continue
+        recorded = [
+            h.get("time-recorded")
+            for h in c.get("history") or []
+            if isinstance(h, dict)
+        ]
+        times = [
+            t for t in recorded if isinstance(t, int) and not isinstance(t, bool)
+        ] or [t for t in recorded if isinstance(t, str) and len(t) <= 40]
+        out.append(
+            {
+                "id": c.get("id"),
+                "session": on[1].group(1),
+                "scan": on[1].group(2),
+                "wrapperId": c.get("wrapper-id"),
+                "commandId": c.get("command-id"),
+                "root": _text(on[0], 100),
+                "image": _text(c.get("docker-image")),
+                "status": _status(c),
+                "at": c.get("status-time"),
+                "launched": min(times) if times else None,
+                "launch": _JOBS.get(workflow.get(id(c), ""), ""),
+                "user": _text(c.get("user-id"), 200),
+                "backend": _text(c.get("backend"), 40),
+            }
+        )
     return out
+
+
+async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:
+    """The names of a command's wrappers, to label its runs. A label two wrappers share gets
+    each wrapper's name after it."""
+    if (
+        not isinstance(command_id, int)
+        or isinstance(command_id, bool)
+        or command_id <= 0
+    ):
+        raise HTTPException(400, "That is not a valid command.")
+    found = await xnat.json_get(settings, token, f"/xapi/commands/{command_id}", {})
+    named = [
+        (w.get("id"), _text(w.get("name"), 200), _text(w.get("label"), 200))
+        for w in (found.get("xnat") if isinstance(found, dict) else None) or []
+        if isinstance(w, dict) and isinstance(w.get("id"), int)
+    ]
+    shared = Counter(label for _, _, label in named if label)
+    return [
+        {
+            "wrapperId": wid,
+            "name": name,
+            "label": (
+                f"{label} ({name})" if shared[label] > 1 and name else label or name
+            ),
+        }
+        for wid, name, label in named
+    ]
 
 
 async def launch(
@@ -94,38 +469,91 @@ async def launch(
     token: str,
     wrapper_id: int,
     root: str,
-    sessions: list[str],
+    targets: list[tuple[str, str | None]],
     project_of: dict[str, str],
+    chosen: dict | None = None,
 ) -> dict:
-    """Launches one wrapper on each session, one bulk launch per project. Sessions are placed in
-    projects from a lookup as the user, never from the request."""
+    """Launches one wrapper on each target, a session or one of its scans, one bulk launch per
+    project, with the same input values for every run. Sessions are placed in projects from a
+    lookup as the user, never from the request."""
     require_launch(settings)
-    if not isinstance(wrapper_id, int) or wrapper_id <= 0:
-        raise HTTPException(400, "That is not a valid command.")
+    wrapper_id = _wrapper(wrapper_id)
     root = _check(root, xnat.XNAT_ID, "command input")
-    if not sessions or len(sessions) > MAX_LAUNCH:
-        raise HTTPException(400, f"Launch on one to {MAX_LAUNCH} sessions at a time.")
+    chosen = check_inputs(chosen, root)
+    if not targets or len(targets) > MAX_LAUNCH:
+        raise HTTPException(
+            400, f"Launch on one to {MAX_LAUNCH} sessions or scans at a time."
+        )
     by_project: dict[str, list[str]] = defaultdict(list)
-    for sid in dict.fromkeys(sessions):
+    for sid, scan in dict.fromkeys(targets):
         if sid not in project_of:
             raise HTTPException(
                 404,
                 f"{_check(sid, xnat.XNAT_ID, 'session')} is not in your XNAT projects.",
             )
-        by_project[project_of[sid]].append(sid)
-    launched, failed = 0, []
-    for project, ids in by_project.items():
-        body = {root: json.dumps([f"/archive/experiments/{sid}" for sid in ids])}
+        by_project[project_of[sid]].append(_target(sid, scan))
+    launched, failed, sessions = 0, [], {}
+    for project, paths in by_project.items():
+        body = {**chosen, root: json.dumps(paths)}
         path = f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}/wrappers/{wrapper_id}"
         report = await xnat.post_json(
             settings, token, f"{path}/root/{root}/bulklaunch", body
         )
         report = report if isinstance(report, dict) else {}
-        launched += len(report.get("successes") or [])
+        successes = [s for s in report.get("successes") or [] if isinstance(s, dict)]
+        launched += len(successes)
+        for s in successes:
+            params = s.get("params") if isinstance(s.get("params"), dict) else {}
+            if m := _TARGET.search(str(params.get(root) or "")):
+                sessions[m.group(1)] = True
         failed += [
             str(f.get("message") or "")[:200]
             for f in report.get("failures") or []
             if isinstance(f, dict)
         ]
     messages = list(dict.fromkeys(failed))[:5]
-    return {"launched": launched, "failed": len(failed), "messages": messages}
+    return {
+        "launched": launched,
+        "failed": len(failed),
+        "messages": messages,
+        "sessions": list(sessions),
+    }
+
+
+_OWNERS_ONLY = "XNAT lets only the project's owners change its command defaults."
+
+
+async def _as_owner(call):
+    try:
+        return await call
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            raise HTTPException(403, _OWNERS_ONLY) from None
+        raise
+
+
+def _settings_path(settings: Settings, project: str, wrapper_id) -> str:
+    require_launch(settings)
+    project = _check(project, xnat.PROJECT_ID, "project")
+    return f"/xapi/projects/{project}/wrappers/{_wrapper(wrapper_id)}"
+
+
+async def save_defaults(
+    settings: Settings, token: str, project: str, wrapper_id, values
+) -> None:
+    """Sets a project's default values for a command's inputs. Container Service keeps one
+    configuration per project, laid over the site's, and replaces it whole, so this writes back
+    the configuration it reads with only these defaults changed, as XNAT's own settings page
+    does. ``enable=false`` leaves Container Service's own on/off switch for the project as it
+    is."""
+    path = _settings_path(settings, project, wrapper_id) + "/config"
+    values = check_inputs(values, "")
+    config = await _as_owner(xnat.json_get(settings, token, path, {}))
+    inputs = config.get("inputs") if isinstance(config, dict) else None
+    if not isinstance(inputs, dict):
+        raise HTTPException(502, "XNAT did not describe the command's settings.")
+    for name, value in values.items():
+        if not isinstance(inputs.get(name), dict):
+            raise HTTPException(400, f"{name} is not an input of this command.")
+        inputs[name]["default-value"] = value
+    await _as_owner(xnat.post(settings, token, path, config, {"enable": "false"}))

@@ -57,6 +57,9 @@ spec:
             {{- if .Values.processing.launch }}
             - {name: DATA_EXPLORER_ALLOW_LAUNCH, value: "true"}
             {{- end }}
+            {{- with .Values.processing.commands }}
+            - {name: DATA_EXPLORER_PROCESSING_COMMANDS, value: {{ toJson . | quote }}}
+            {{- end }}
             {{- if not .Values.downloads.show }}
             - {name: DATA_EXPLORER_SHOW_DOWNLOADS, value: "false"}
             {{- end }}
