@@ -200,6 +200,7 @@ class Worker:
         self.blocked: dict[tuple[str, str], Blocked] = {}
         self.blocked_since: dict[str, float] = {}
         self.account_plan: AccountPlan | None = None
+        self.account_plan_flags_known = False
         self.account_failures: dict[tuple[AccountAction, str], list[float]] = {}
         self.disable_due_since: dict[str, float] = {}
         self.refreshes = 0
@@ -837,6 +838,7 @@ class Worker:
         if self.account_mode is AccountSyncMode.DRY_RUN:
             if plan.evaluated and self._settings_read():
                 self.account_plan = plan
+                self.account_plan_flags_known = self.copy.flags_read
                 report_account_plan(self.states, plan, dry=True)
             return
         items: dict[tuple, Item] = {}
@@ -1258,7 +1260,8 @@ class Worker:
 
     def _account_snapshot(self, now: float) -> dict[str, object]:
         """The Snapshot fields of account sync; live-only and dry-run-only
-        gauges stay None in the other mode."""
+        gauges stay None in the other mode, and the dry-run counts stay None
+        until a plan is made with the account flags known."""
         if self.account_mode is AccountSyncMode.OFF:
             return {}
         plan = self.account_plan or AccountPlan()
@@ -1288,9 +1291,14 @@ class Worker:
             )
         }
         if self.account_mode is AccountSyncMode.DRY_RUN:
-            fields["planned_accounts"] = {
-                a.value: sum(1 for c in changes if c.action is a) for a in AccountAction
-            }
+            fields["planned_accounts"] = (
+                {
+                    a.value: sum(1 for c in changes if c.action is a)
+                    for a in AccountAction
+                }
+                if self.account_plan_flags_known
+                else None
+            )
             return fields
         users: dict[str, set[str]] = {r.value: set() for r in BlockReason}
         for (user, _), block in self.blocked.items():
