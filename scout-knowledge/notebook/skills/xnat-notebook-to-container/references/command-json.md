@@ -22,8 +22,9 @@ Checked against the Container Service source (`Command.java`, `CommandResolution
 | `reserve-memory`, `limit-memory` | MB |
 | `limit-cpu` | Float |
 | `shm-size` | Bytes; default 67108864 (64 MB). On Kubernetes, a memory-backed `/dev/shm` that counts toward the memory limit |
-| `runtime` | `"nvidia"` for GPU on standalone Docker only |
-| `generic-resources` | Map; GPU on Swarm and Kubernetes |
+| `runtime` | `"nvidia"`: GPU on standalone Docker; other backends ignore it. See "GPU" |
+| `generic-resources` | Map; GPU on Kubernetes and Swarm; standalone Docker ignores it. See "GPU" |
+| `gpus` | Stored, but no backend applies it. Don't use |
 | `secrets` | See "Secrets" |
 | `ipc-mode`, `network`, `ulimits`, `container-labels`, `ports` | Rarely needed |
 | `visibility` | `public` (default), `private`, `protected` |
@@ -173,11 +174,27 @@ stored with the container and visible in the process list.
 
 ## GPU
 
-| Backend | Fields |
-|---|---|
-| Standalone Docker | `"runtime": "nvidia"`, `"environment-variables": {"NVIDIA_VISIBLE_DEVICES": "all"}` |
-| Swarm | `"generic-resources": {"<kind>": "1"}`, where `<kind>` is what the nodes advertise in `/etc/docker/daemon.json` (often `NVIDIA-GPU`). Ask the admin |
-| Kubernetes | `"generic-resources": {"gpu": "1"}`; becomes a `<vendor>.com/gpu` limit from the server's GPU vendor setting (`nvidia` or `amd`). Launch fails if the vendor is unset |
+| Backend | Reads | Notes |
+|---|---|---|
+| Standalone Docker | `"runtime": "nvidia"` | Ignores `generic-resources`. The container sees the GPUs named by its `NVIDIA_VISIBLE_DEVICES`, none if unset; CUDA base images set `ENV NVIDIA_VISIBLE_DEVICES=all` |
+| Kubernetes | `"generic-resources": {"gpu": "1"}` only | Becomes a `<vendor>.com/gpu` limit from the server's GPU vendor setting (`nvidia` or `amd`); the launch fails if the vendor is unset. Other keys and `runtime` are ignored |
+| Swarm | each `generic-resources` key | Passed through as a reservation, so the key must be the resource name the nodes advertise (often `NVIDIA-GPU`). Ask the admin. Ignores `runtime` |
+
+For a GPU command set both fields; each backend ignores the other's:
+
+```json
+"runtime": "nvidia",
+"generic-resources": {"gpu": "1"}
+```
+
+One `command.json` then works on standalone Docker and Kubernetes. On Swarm, replace the
+`gpu` key with the name the admin reports. Validation accepts both fields together.
+
+Never put `NVIDIA_VISIBLE_DEVICES` in `environment-variables`. Container Service sets no GPU
+environment variable, and on Kubernetes a command's variables become plain env entries in
+the Job spec. A `NVIDIA_VISIBLE_DEVICES` value there can override the GPU device plugin's
+assignment and expose every GPU on the node. If the base image lacks it and the site runs
+standalone Docker, set it in the Dockerfile (`templates/Dockerfile` has the line).
 
 ## Secrets
 
@@ -243,6 +260,7 @@ default service account, need credentials for a private registry.
     {"name": "features", "description": "TRIDENT job directory", "mount": "output", "path": "trident", "required": true}
   ],
   "shm-size": 2147483648,
+  "runtime": "nvidia",
   "generic-resources": {"gpu": "1"},
   "xnat": [{
     "name": "trident-features-session",

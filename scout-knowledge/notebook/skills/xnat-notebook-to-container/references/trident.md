@@ -139,8 +139,9 @@ XNAT JVM.
 
 ## Compute
 
-- One GPU per container is the usual shape. Set `generic-resources` or `runtime` for the
-  backend.
+- One GPU per container is the usual shape. Set `"runtime": "nvidia"` and
+  `"generic-resources": {"gpu": "1"}` together (see "GPU" in `command-json.md`); on Swarm
+  the admin replaces the `gpu` key. Never set `NVIDIA_VISIBLE_DEVICES` in `command.json`.
 - Feature extraction uses a PyTorch DataLoader; set `shm-size` to 2 GB or more.
 - Loading a large encoder takes a while. Prefer one container per session or project over
   one per slide when there are many slides.

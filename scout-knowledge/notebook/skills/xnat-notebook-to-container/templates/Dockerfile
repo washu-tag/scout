@@ -34,6 +34,11 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.
 # RUN python -m ipykernel install --sys-prefix --name python3
 # RUN jupyter kernelspec list | grep -q python3
 
+# GPU: only for a base image that lacks NVIDIA_VISIBLE_DEVICES, and only when the site runs
+# standalone Docker with the nvidia runtime. Never set it in command.json: on Kubernetes it
+# can override the GPU device plugin and expose every GPU on the node.
+# ENV NVIDIA_VISIBLE_DEVICES=all
+
 COPY app/ /app/
 
 # Code must be readable by whatever UID the server runs containers as.

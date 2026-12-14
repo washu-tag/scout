@@ -184,6 +184,75 @@ class CheckCommandTest(unittest.TestCase):
         extra["derived-from-wrapper-input"] = "res"
         self.assertEqual(checked(cmd).warnings, [])
 
+    def test_cs_version_floors(self):
+        cases = {
+            "as-a-child-of": ((1, 5, 9), lambda c: None),
+            "sensitive": (
+                (1, 5, 9),
+                lambda c: c["inputs"][0].update(sensitive=True),
+            ),
+            "select-values": ((2, 9, 0), lambda c: None),
+            'type "Scan"': (
+                (2, 9, 0),
+                lambda c: c["xnat"][0]["output-handlers"][0].update(type="Scan"),
+            ),
+            "xsi-type": (
+                (3, 1, 9),
+                lambda c: c["xnat"][0]["output-handlers"][0].update(
+                    **{"xsi-type": "x:y"}
+                ),
+            ),
+        }
+        for field, (version, mutate) in cases.items():
+            with self.subTest(field=field):
+                cmd = reference_example()
+                mutate(cmd)
+                report = check_command.Report()
+                check_command.check(cmd, report, version)
+                self.assertTrue(
+                    any(field in e for e in report.errors), report.errors
+                )
+
+    def test_cs_version_at_or_above_floors_is_clean(self):
+        cmd = reference_example()
+        cmd["inputs"][0]["sensitive"] = True
+        handler = cmd["xnat"][0]["output-handlers"][0]
+        handler["xsi-type"] = "x:y"
+        for version in ("3.2.0", "3.9.1-INTERNAL"):
+            report = check_command.Report()
+            check_command.check(cmd, report, check_command.parse_version(version))
+            self.assertEqual(report.errors, [], version)
+        self.assertEqual(check_command.parse_version("3.9.1-INTERNAL"), (3, 9, 1))
+
+    def gpu_warnings(self, mutate):
+        cmd = reference_example()
+        mutate(cmd)
+        return "\n".join(checked(cmd).warnings)
+
+    def test_runtime_without_gpu_resource_warns(self):
+        warnings = self.gpu_warnings(lambda c: c.pop("generic-resources"))
+        self.assertIn("Kubernetes will not schedule a GPU", warnings)
+
+    def test_gpu_resource_without_runtime_warns(self):
+        warnings = self.gpu_warnings(lambda c: c.pop("runtime"))
+        self.assertIn("standalone Docker gives the container no GPU", warnings)
+
+    def test_other_generic_resource_keys_warn(self):
+        warnings = self.gpu_warnings(
+            lambda c: c["generic-resources"].update({"NVIDIA-GPU": "1"})
+        )
+        self.assertIn("Kubernetes ignores them", warnings)
+
+    def test_nvidia_visible_devices_warns(self):
+        warnings = self.gpu_warnings(
+            lambda c: c["environment-variables"].update(NVIDIA_VISIBLE_DEVICES="all")
+        )
+        self.assertIn("NVIDIA_VISIBLE_DEVICES; remove it", warnings)
+
+    def test_gpus_field_warns(self):
+        warnings = self.gpu_warnings(lambda c: c.update(gpus="all"))
+        self.assertIn("no backend applies it", warnings)
+
     def test_resolve_matches_container_service(self):
         cmd = {
             "command-line": "run #FLAG# #NAME# #EMPTY#",

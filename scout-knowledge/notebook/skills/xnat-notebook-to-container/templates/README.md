@@ -37,9 +37,19 @@ On a failed item: <skip it, list it in `failures.txt`, exit 0 / fail the contain
 | Base image | `<image@sha256:...>` |
 | Extra packages | `requirements.txt` |
 | Source code from | <git URL at commit> |
-| GPU | <1, backend> |
+| GPU | <yes/no> |
 | Model weights | <baked at build / downloaded at run time> |
 | XNAT REST | <none / what and why> |
+
+## Site requirements
+
+- XNAT version: site runs <version or unknown>; this command needs <minimum>.
+- Container Service version: site runs <version or unknown>; this command needs <minimum>.
+- GPU commands only: the server's GPU vendor setting (`nvidia` or `amd`) is set, and on
+  Kubernetes its tolerations let jobs onto GPU nodes.
+- Pull access to `<registry host>` from the nodes.
+- Secrets as Java system properties on the XNAT JVM: <names, or none>.
+- Data types or custom forms a site admin must create: <none, or which>.
 
 ## Decisions
 

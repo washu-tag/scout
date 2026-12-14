@@ -36,7 +36,8 @@ Needs the Container Manager role. Project steps also work for a project Owner.
 - GPU commands only:
   - the GPU vendor setting
   - Kubernetes: whether the server's tolerations let jobs onto GPU nodes
-  - Swarm: the generic-resource name the nodes advertise
+  - Swarm: the generic-resource name the nodes advertise. `command.json` uses `gpu` as the
+    key; replace it with that name
 - Whether the nodes (Kubernetes: the namespace's default service account) can pull from
   `<registry host>`
 - One Java system property (`-D` on XNAT's JVM) per secret: <names, or none>

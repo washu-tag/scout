@@ -109,23 +109,27 @@ questions and facts about gated models.
 
 Ask every question the analysis didn't settle, and no others. For each, put your
 proposed answer first, with the reason from the analysis. Go in the order below, since
-early answers change later questions (the unit of work decides the inputs, the backend
-decides the GPU fields); requests left over from step 1 come first. Use a structured
-question tool if you have one, over several calls if it caps how many fit in one;
-otherwise ask numbered questions in plain text and wait for answers. Don't generate
-files while an answer that changes `command.json` is open, unless the builder tells you
+early answers change later questions (the unit of work decides the inputs); requests
+left over from step 1 come first. Use a structured question tool if you have one, over
+several calls if it caps how many fit in one; otherwise ask numbered questions in plain
+text and wait for answers. Don't generate files while an answer that changes
+`command.json` is open, unless the builder tells you
 to go ahead; then take the smallest option and list it in the contract as a decision
 they still owe.
 
-1. **Unit of work.** One container processes one scan, session, subject, or project? Where
+1. **Site versions.** Which XNAT and Container Service versions does the target site
+   run? The answer limits which `command.json` fields you may use
+   (`check_command.py --cs-version`, step 6). If the builder doesn't know, the contract
+   says unknown and the admin is asked through `HANDOFF.md`.
+2. **Unit of work.** One container processes one scan, session, subject, or project? Where
    do the input files live (resource label, on which object type, and which scans, by
    type or other matcher)? If the layout is uncertain, the builder can launch NRG's
    debug command with `ls -laR /input` on one item (see `references/command-json.md`). Will they bulk-launch it? GPU models with a slow load favor
    a session or project per container over a scan per container.
-2. **Inputs.** Show a table of proposed launch-time inputs (name, type, default, choices)
+3. **Inputs.** Show a table of proposed launch-time inputs (name, type, default, choices)
    and the values you plan to fix in the image. XNAT IDs and labels come from derived
    inputs, never from the user typing them.
-3. **Outputs and failures.** What goes back to XNAT, and as what: files as a resource
+4. **Outputs and failures.** What goes back to XNAT, and as what: files as a resource
    (on which object, with what label), values as an assessor, or a derived scan? See
    `references/assessor-and-scan-xml.md`. An assessor needs its data type on the site
    first: does one exist, or will a site admin create a dynamic data type (XNAT 1.10+)
@@ -137,26 +141,25 @@ they still owe.
    outputs only when the container succeeds, so a non-zero exit discards every item's
    results. Should one bad item fail the container, or be skipped, logged, and listed in
    a failures file while the container exits 0?
-4. **Mode.** Notebook mode runs the notebook with papermill and saves the executed copy
+5. **Mode.** Notebook mode runs the notebook with papermill and saves the executed copy
    as a report; the notebook stays the source of truth. Script mode extracts `run.py`.
    Recommend notebook mode if the builder will keep editing the notebook. Recommend script
    mode if it is stable, or if much of it is exploration, plotting, or dead code that the
    container shouldn't run.
-5. **Environment.** Build from the same Jupyter image (recommended: exact match), or a
+6. **Environment.** Build from the same Jupyter image (recommended: exact match), or a
    slimmer runtime image? A custom kernel (conda or venv in `/workspace`) is rebuilt from
    the report. Local changes to an editable install are vendored at a pinned commit.
    See `references/jupyter-to-container.md`.
-6. **Compute.** GPU required? Which Container Service backend: standalone Docker, Swarm,
-   or Kubernetes (it decides the GPU fields and the install step)? Memory reserve and
-   limit? PyTorch data loaders with workers need `shm-size` above the 64 MB default; on
-   Kubernetes `/dev/shm` is memory-backed and counts toward the memory limit.
-7. **Models and network.** Do compute nodes reach the internet? Which models are gated
+7. **Compute.** GPU required? Memory reserve and limit? PyTorch data loaders with workers
+   need `shm-size` above the 64 MB default; on Kubernetes `/dev/shm` is memory-backed and
+   counts toward the memory limit.
+8. **Models and network.** Do compute nodes reach the internet? Which models are gated
    (need `HF_TOKEN`)? Bake weights in at build time (recommended) or download at run time
    with a Container Service secret?
-8. **REST.** Does the container need the XNAT REST API at all? Inputs come from mounts;
+9. **REST.** Does the container need the XNAT REST API at all? Inputs come from mounts;
    files, assessors, and derived scans go out through output handlers. If it still
    does, which calls?
-9. **Naming.** Image repository and tag, command name and label, and registry. Use a
+10. **Naming.** Image repository and tag, command name and label, and registry. Use a
    new tag for every build: nodes cache images by tag, so a rebuilt tag can keep
    running the old image. Record the git commit each tag was built from. A private
    registry is required if gated model weights are baked in. Container Service passes no
@@ -220,7 +223,11 @@ Start from `templates/` and `references/command-json.md`. Rules:
 - **Pins.** Follow "Requirements" in `references/jupyter-to-container.md`: list only what
   the base image lacks, pin to the report's versions, resolve the set before building, and
   install editable or git packages from git at a commit, never by name.
-- **GPU.** Use the fields for the builder's backend (see `references/command-json.md`).
+- **GPU.** When a GPU is needed, set both `"runtime": "nvidia"` and
+  `"generic-resources": {"gpu": "1"}`. Each backend ignores the other's field, so one
+  `command.json` works on standalone Docker and Kubernetes. On Swarm, the admin replaces
+  the `gpu` key with the resource name the nodes advertise. Never set
+  `NVIDIA_VISIBLE_DEVICES` in `command.json` (see `references/command-json.md`).
 
 For TRIDENT, bake weights with `templates/trident_fetch_weights.py` as
 `references/trident.md` describes.
@@ -235,8 +242,10 @@ uv run <skill-dir>/scripts/check_command.py command.json --docker <repo/name:tag
     --set <input>=<value> ...                                 # prints a docker run line
 ```
 
-`check_command.py` needs no Docker. If there is no Docker here (Scout notebook servers
-have none), run its two lines and give the builder the `build.sh` and `docker run` steps
+Add `--cs-version <X.Y.Z>` when the site's Container Service version is known: it errors
+on fields that version predates. `check_command.py` needs no Docker. If there is no
+Docker here (Scout notebook servers have none), run its two lines and give the builder
+the `build.sh` and `docker run` steps
 to run on a machine with Docker.
 
 Run the printed `docker run` line on synthetic or public sample data. It runs as your own

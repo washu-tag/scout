@@ -6,11 +6,14 @@
 """Check a Container Service command.json, and print a local docker run line for it.
 
     uv run check_command.py command.json
+    uv run check_command.py command.json --cs-version 3.9.1
     uv run check_command.py command.json --docker repo/name:tag \\
         --mount slides=./sample --mount output=./out --set patch_encoder=uni_v1
 
 Checks references between inputs, mounts, outputs, and wrappers; field names (from the
-Container Service source); and auth hazards. Exit code 1 if any ERROR.
+Container Service source); GPU fields; and auth hazards. With --cs-version, a field newer
+than that Container Service release is an ERROR (a trailing suffix such as -INTERNAL is
+ignored). Exit code 1 if any ERROR.
 
 The docker run line resolves the command line and environment the way Container
 Service does: booleans map to true-value/false-value; a blank value drops its flag;
@@ -188,6 +191,14 @@ PROPERTIES = {
 }
 # Container Service refuses to launch when any input value contains one of these.
 UNSAFE_SEQUENCES = (";", "&&", "||", "`", "(")
+# First Container Service release that has each field.
+FIELD_FLOORS = {
+    "as-a-child-of": (1, 6, 0),
+    "sensitive": (1, 6, 0),
+    "select-values": (3, 0, 0),
+    'type "Scan"': (3, 0, 0),
+    "xsi-type": (3, 2, 0),
+}
 RESERVED_ENV = {"XNAT_HOST", "XNAT_USER", "XNAT_PASS"}
 SECRET_HINT = re.compile(
     r"XNAT_PASS|XNAT_USER|\$\{?\w*(PASS|TOKEN|SECRET)\w*", re.IGNORECASE
@@ -213,6 +224,59 @@ def unknown_keys(obj, allowed, where, report):
             )
 
 
+def parse_version(text):
+    """Leading numeric version as a 3-tuple: "3.9.1-INTERNAL" -> (3, 9, 1)."""
+    match = re.match(r"\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?", text)
+    if not match:
+        raise ValueError(f'"{text}" has no leading numeric version')
+    return tuple(int(part or 0) for part in match.groups())
+
+
+def version_arg(text):
+    try:
+        return parse_version(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc))
+
+
+def floor_check(version, field, where, report):
+    floor = FIELD_FLOORS[field]
+    if version is not None and version < floor:
+        report.error(
+            f"{where}: {field} needs Container Service {'.'.join(map(str, floor))} "
+            f"or later; the site runs {'.'.join(map(str, version))}"
+        )
+
+
+def check_gpu(cmd, report):
+    runtime = cmd.get("runtime")
+    resources = cmd.get("generic-resources") or {}
+    if runtime == "nvidia" and "gpu" not in resources:
+        report.warn(
+            'runtime is "nvidia" but generic-resources has no "gpu"; Kubernetes will not '
+            'schedule a GPU (add "generic-resources": {"gpu": "1"})'
+        )
+    if "gpu" in resources and runtime != "nvidia":
+        report.warn(
+            'generic-resources has "gpu" but runtime is not "nvidia"; standalone Docker '
+            'gives the container no GPU (add "runtime": "nvidia")'
+        )
+    others = sorted(k for k in resources if k != "gpu")
+    if others:
+        report.warn(
+            f"generic-resources keys other than \"gpu\" ({', '.join(others)}): Kubernetes "
+            "ignores them; expected only on Swarm"
+        )
+    if "NVIDIA_VISIBLE_DEVICES" in (cmd.get("environment-variables") or {}):
+        report.warn(
+            "environment-variables sets NVIDIA_VISIBLE_DEVICES; remove it (on Kubernetes it "
+            "can override the GPU device plugin and expose every GPU on the node). "
+            "A base image that lacks it sets it in the Dockerfile instead"
+        )
+    if "gpus" in cmd:
+        report.warn('"gpus" is stored but no backend applies it; use runtime and generic-resources')
+
+
 def truthy(value):
     return str(value).strip().lower() == "true"
 
@@ -236,8 +300,9 @@ def check_default(where, item, report):
             )
 
 
-def check(cmd, report):
+def check(cmd, report, cs_version=None):
     unknown_keys(cmd, TOP, "command", report)
+    check_gpu(cmd, report)
     for field in ("name", "version", "command-line"):
         if not cmd.get(field):
             report.error(f'command: "{field}" is required')
@@ -317,6 +382,9 @@ def check(cmd, report):
                 f"{where}: default \"{i['default-value']}\" is not in select-values"
             )
         check_default(where, i, report)
+        for field in ("sensitive", "select-values"):
+            if field in i:
+                floor_check(cs_version, field, where, report)
 
     outputs = {}
     for o in cmd.get("outputs") or []:
@@ -442,6 +510,12 @@ def check(cmd, report):
                 report.error(
                     f"{hwhere}: type must be one of {', '.join(sorted(HANDLER_TYPES))}"
                 )
+            if h.get("type") == "Scan":
+                floor_check(cs_version, 'type "Scan"', hwhere, report)
+            if "xsi-type" in h:
+                floor_check(cs_version, "xsi-type", hwhere, report)
+            if "as-a-child-of" in h:
+                floor_check(cs_version, "as-a-child-of", hwhere, report)
             if h.get("type") == "Assessor" and not h.get("xsi-type"):
                 report.warn(
                     f"{hwhere}: no xsi-type; Container Service can't check at launch that the user "
@@ -585,6 +659,12 @@ def main():
     )
     parser.add_argument("command_json")
     parser.add_argument(
+        "--cs-version",
+        type=version_arg,
+        metavar="X.Y.Z",
+        help="the site's Container Service version; error on fields newer than it",
+    )
+    parser.add_argument(
         "--docker", metavar="IMAGE", help="print a docker run line for IMAGE"
     )
     parser.add_argument("--set", action="append", default=[], metavar="INPUT=VALUE")
@@ -603,7 +683,7 @@ def main():
     commands = data if isinstance(data, list) else [data]
     report = Report()
     for cmd in commands:
-        check(cmd, report)
+        check(cmd, report, args.cs_version)
     for msg in report.errors:
         print(f"ERROR: {msg}")
     for msg in report.warnings:
