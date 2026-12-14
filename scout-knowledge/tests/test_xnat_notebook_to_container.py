@@ -188,7 +188,7 @@ class CheckCommandTest(unittest.TestCase):
     def test_cs_version_floors(self):
         cases = {
             "as-a-child-of": (
-                (1, 5, 9),
+                (2, 1, 0),
                 lambda c: c["xnat"][0]["output-handlers"][0].update(
                     **{"as-a-child-of": "session"}
                 ),
@@ -198,11 +198,11 @@ class CheckCommandTest(unittest.TestCase):
                 lambda c: c["inputs"][0].update(sensitive=True),
             ),
             "select-values": (
-                (2, 9, 0),
+                (2, 1, 0),
                 lambda c: c["inputs"][0].update(**{"select-values": ["a", "b"]}),
             ),
             'type "Scan"': (
-                (2, 9, 0),
+                (2, 1, 0),
                 lambda c: c["xnat"][0]["output-handlers"][0].update(type="Scan"),
             ),
             "xsi-type": (
@@ -227,8 +227,8 @@ class CheckCommandTest(unittest.TestCase):
         cmd["inputs"][0].update(**{"sensitive": False, "select-values": []})
         cmd["inputs"][0].pop("default-value", None)
         report = check_command.Report()
-        check_command.check(cmd, report, (1, 6, 0))  # below select-values' 3.0.0
-        self.assertEqual(report.errors, [])
+        check_command.check(cmd, report, (1, 6, 0))  # below select-values' 2.1.1
+        self.assertEqual([e for e in report.errors if "select-values" in e], [])
         cmd["inputs"][0]["select-values"] = ["a"]
         report = check_command.Report()
         check_command.check(cmd, report, (1, 6, 0))
@@ -274,6 +274,34 @@ class CheckCommandTest(unittest.TestCase):
         check_command.check("not an object", report)
         self.assertEqual(len(report.errors), 1)
         self.assertIn("must be a JSON object", report.errors[0])
+
+    def test_cs_version_2_1_1_accepts_select_values_child_of_and_scan_handler(self):
+        cmd = reference_example()
+        cmd["inputs"][0]["select-values"] = ["a", "b"]
+        handler = cmd["xnat"][0]["output-handlers"][0]
+        handler.update(**{"as-a-child-of": "session"}, type="Scan")
+        report = check_command.Report()
+        check_command.check(cmd, report, (2, 1, 1))
+        self.assertEqual([e for e in report.errors if "needs Container Service" in e], [])
+
+    def test_file_providing_input_must_be_mountable_type(self):
+        cmd = reference_example()
+        wrapper = cmd["xnat"][0]
+        derived = wrapper["derived-inputs"][0]
+        self.assertIn("provides-files-for-command-mount", derived)
+        parent = next(
+            i for i in wrapper["external-inputs"]
+            if i["name"] == derived["derived-from-wrapper-input"]
+        )
+        parent["type"] = "Subject"
+        parent["provides-files-for-command-mount"] = derived["provides-files-for-command-mount"]
+        errors = [e for e in checked(cmd).errors if "can't provide files" in e]
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("Subject", errors[0])
+        parent["type"] = "Session"
+        self.assertEqual(
+            [e for e in checked(cmd).errors if "can't provide files" in e], []
+        )
 
     def test_cs_version_at_or_above_floors_is_clean(self):
         cmd = reference_example()

@@ -21,7 +21,9 @@ The result is a build directory the builder owns:
     helpers.py       modules the code imports from its own folder, same relative path
     xnat_xml.py      only if results become an assessor or a scan
     xnat_client.py   only if the container calls the XNAT REST API
-    fetch_weights.py only if model weights are baked in
+    fetch_weights.py only if model weights are baked in (TRIDENT: copied from
+                     templates/trident_fetch_weights.py)
+  HANDOFF.md         only when the builder lacks the Container Manager role
 ```
 
 Paths to `scripts/`, `templates/`, and `references/` are relative to this skill's
@@ -140,19 +142,21 @@ to go ahead; then take the smallest option and list it in the contract as a deci
 they still owe.
 
 1. **Site versions.** Which XNAT and Container Service versions does the target site
-   run? The answer limits which `command.json` fields you may use
-   (`check_command.py --cs-version`, step 6). If the builder doesn't know, the contract
-   says unknown and the admin is asked through `HANDOFF.md`.
+   run? The answer limits which `command.json` fields you may use (`check_command.py
+   --cs-version`, step 6). If the builder doesn't know, the contract says unknown and the
+   builder asks the site admin (through `HANDOFF.md` when one is written).
 2. **Unit of work.** One container processes one scan, session, subject, or project? Where
    do the input files live (resource label, on which object type, and which scans, by
-   type or other matcher)? If the layout is uncertain, the builder can launch NRG's
-   debug command with `ls -laR /input` on one item (see `references/command-json.md`). Will they bulk-launch it? GPU models with a slow load favor
+   type or other matcher)? If the layout is uncertain, the builder can launch NRG's debug
+   command with `ls -laR /input` on one item (see `references/command-json.md`). A
+   subject-level container mounts a derived `Session` or `Resource`, because a `Subject`
+   input can't provide files. Will they bulk-launch it? GPU models with a slow load favor
    a session or project per container over a scan per container.
 3. **Inputs.** Show a table of proposed launch-time inputs (name, type, default, choices)
    and the values you plan to fix in the image. XNAT IDs and labels come from derived
    inputs, never from the user typing them. Container Service refuses to launch when any
-   input value contains `;`, `&&`, `||`, a backtick, or `(`: warn the builder when a default,
-   or a likely value (a session label, a free-text field), could contain one.
+   input value contains `;`, `&&`, `||`, a backtick, or `(`: warn the builder when a
+   default, or a likely value (a session label, a free-text field), could contain one.
    `check_command.py` errors on such a default.
 4. **Outputs and failures.** What goes back to XNAT, and as what: files as a resource
    (on which object, with what label), values as an assessor, or a derived scan? See
@@ -189,11 +193,14 @@ they still owe.
    files, assessors, and derived scans go out through output handlers. If it still
    does, which calls?
 10. **Naming.** Image repository and tag, command name and label, and registry. Use a
-   new tag for every build: nodes cache images by tag, so a rebuilt tag can keep
-   running the old image. Record the git commit each tag was built from. A private
-   registry is required if gated model weights are baked in. Container Service passes no
-   pull credentials: on Kubernetes the nodes or the namespace's default service account
-   must be able to pull from it; on Docker and Swarm, the server's configured hub.
+   new tag for every build: nodes cache images by tag, so a rebuilt tag can keep running
+   the old image. Record the git commit each tag was built from. A private registry is
+   required if gated model weights are baked in. Pull credentials depend on the backend.
+   Kubernetes: none, so the nodes or the namespace's `default` service account must be
+   able to pull. Swarm: Container Service uses the Docker Hub entry whose URL matches the
+   registry host, else the XNAT host's Docker config. Standalone Docker: it pulls a
+   missing image with no credentials, so install a private image beforehand with
+   `/xapi/docker/pull`.
 
 ### 4. Write the contract
 
@@ -240,7 +247,8 @@ Start from `templates/` and `references/command-json.md`. Rules:
   call, runs its own worker pool or GPU batching, or loads a model once for all files:
   you fill `run_tool` and `failed_items`. The contract records which template was used.
 - **Helper modules.** Copy modules imported from the notebook's own folder into `app/` at
-  the same relative path.
+  the same relative path. The Dockerfile sets `PYTHONPATH=/app`, which `--cwd /tmp` needs
+  for `import helpers`.
 - **Chained notebooks.** Either run them one after another with papermill in the same
   container (one command line joining the papermill calls with `&&`, each executed copy
   saved under `/output/report/`), or merge them into one `run.py`. Recommend merging when

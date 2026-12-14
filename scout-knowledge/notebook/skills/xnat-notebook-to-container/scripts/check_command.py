@@ -190,14 +190,27 @@ PROPERTIES = {
     "Assessor": BASE_PROPERTIES | {"project-id", "session-id"},
     "Resource": BASE_PROPERTIES | {"integer-id", "parent-uri"},
 }
+# Only wrapper inputs of these types can provide files to a mount
+# (provides-files-for-command-mount); any other type fails the launch.
+MOUNTABLE_TYPES = {
+    "Project",
+    "ProjectAsset",
+    "SubjectAssessor",
+    "Session",
+    "Scan",
+    "Assessor",
+    "Resource",
+    "File",
+}
 # Container Service refuses to launch when any input value contains one of these.
 UNSAFE_SEQUENCES = (";", "&&", "||", "`", "(")
-# First Container Service release that has each field.
+# First Container Service release from which every later release has each field.
 FIELD_FLOORS = {
-    "as-a-child-of": (1, 6, 0),
+    "as-a-child-of": (2, 1, 1),
     "sensitive": (1, 6, 0),
-    "select-values": (3, 0, 0),
-    'type "Scan"': (3, 0, 0),
+    "select-values": (2, 1, 1),
+    'type "Scan"': (2, 1, 1),
+    # The 2.1.1 backport release also has it, but 3.0.0 to 3.1.1 don't.
     "xsi-type": (3, 2, 0),
 }
 RESERVED_ENV = {"XNAT_HOST", "XNAT_USER", "XNAT_PASS"}
@@ -500,9 +513,11 @@ def check(cmd, report, cs_version=None):
                         report.error(
                             f'{iwhere}: provides-files-for-command-mount "{target}" is not a mount'
                         )
-                    if wtype not in OBJECT_TYPES:
+                    if wtype not in MOUNTABLE_TYPES:
                         report.error(
-                            f"{iwhere}: only XNAT object inputs can provide files for a mount"
+                            f"{iwhere}: a {wtype} input can't provide files for a mount "
+                            "(Container Service: \"I don't know how to provide files to a "
+                            "mount\"); use one of " + ", ".join(sorted(MOUNTABLE_TYPES))
                         )
         for wi in listed["derived-inputs"]:
             iwhere = f"{where} derived-input {wi.get('name')}"

@@ -40,6 +40,8 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.
 # ENV NVIDIA_VISIBLE_DEVICES=all
 
 COPY app/ /app/
+# papermill's --cwd /tmp would otherwise break `import helpers` for modules in /app.
+ENV PYTHONPATH=/app
 
 # Code must be readable by whatever UID the server runs containers as.
 USER root

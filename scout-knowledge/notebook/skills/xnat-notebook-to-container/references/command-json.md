@@ -15,13 +15,13 @@ Checked against the Container Service source (`Command.java`, `CommandResolution
 | `command-line` | Template; see "Command line" below |
 | `override-entrypoint` | `true`: run `/bin/sh -c "<command-line>"` with the entrypoint cleared. `false`/absent: split the command line into words and pass them to the image's entrypoint, with no shell |
 | `working-directory` | Templatable |
-| `environment-variables` | Map; keys and values are templatable. `XNAT_HOST`, `XNAT_USER`, `XNAT_PASS` are reserved |
+| `environment-variables` | Map; keys and values are templatable. `XNAT_HOST`, `XNAT_USER`, `XNAT_PASS` are reserved: Container Service sets them on every launch |
 | `mounts` | `[{name, writable, path}]` |
 | `inputs`, `outputs` | Command inputs and outputs |
 | `xnat` | Wrappers |
 | `reserve-memory`, `limit-memory` | MB |
 | `limit-cpu` | Float |
-| `shm-size` | Bytes; default 67108864 (64 MB). On Kubernetes, a memory-backed `/dev/shm` that counts toward the memory limit |
+| `shm-size` | Bytes. Container Service sets no default: unset, Docker uses its own (64 MB) and Kubernetes adds no `/dev/shm` volume. Set on Kubernetes, it becomes a memory-backed `/dev/shm` that counts toward the memory limit |
 | `runtime` | `"nvidia"`: GPU on standalone Docker; other backends ignore it. See "GPU" |
 | `generic-resources` | Map; GPU on Kubernetes and Swarm; standalone Docker ignores it. See "GPU" |
 | `gpus` | Stored, but no backend applies it. Don't use |
@@ -67,7 +67,10 @@ line fixed, so values with spaces or quotes can't break it.
 ## Mounts, outputs, and output handlers
 
 - Mount: `{"name": "slides", "writable": false, "path": "/input"}`. A wrapper input
-  supplies its files with `provides-files-for-command-mount`. Container Service mounts the
+  supplies its files with `provides-files-for-command-mount`; only inputs of type `Project`,
+  `ProjectAsset`, `SubjectAssessor`, `Session`, `Scan`, `Assessor`, `Resource` or `File` can.
+  `Subject`, `Directory`, `File[]`, `Config`, `string`, `boolean` and `number` can't, and the
+  launch fails ("I don't know how to provide files to a mount"). Container Service mounts the
   archive directory of that object (a resource directory includes XNAT's
   `*_catalog.xml`). A writable input mount gets a copy, not the archive. A mount no
   input provides is an empty writable directory: use those for outputs. Every container
@@ -203,7 +206,8 @@ For a GPU command set both fields; each backend ignores the other's:
 ```
 
 One `command.json` then works on standalone Docker and Kubernetes. On Swarm, replace the
-`gpu` key with the name the admin reports. Validation accepts both fields together.
+`gpu` key with the name the admin reports; `check_command.py`'s "keys other than gpu"
+warning is then expected. Validation accepts both fields together.
 
 Never put `NVIDIA_VISIBLE_DEVICES` in `environment-variables`. Container Service sets no GPU
 environment variable, and on Kubernetes a command's variables become plain env entries in
@@ -259,8 +263,15 @@ Installing on standalone Docker or Swarm: `POST /xapi/docker/pull?image=<repo/na
 pulls the image and saves the label's commands. On Kubernetes the server has no Docker
 daemon, so that call fails: add the command with `POST /xapi/commands` and the JSON as the
 body (its `image` must name the pushed image), and the cluster pulls the image at launch.
-Container Service sets no image pull secret on the job: the nodes, or the namespace's
-default service account, need credentials for a private registry.
+Pull credentials for a private registry:
+
+- Kubernetes: Container Service sets none on the job; the nodes, or the namespace's
+  `default` service account, must be able to pull.
+- Swarm: it passes the credentials of a Docker Hub entry configured in Container Service
+  whose URL matches the image's registry host, else those in the XNAT host's Docker config
+  file.
+- Standalone Docker: it pulls a missing image at launch with no credentials, so install a
+  private image first with `/xapi/docker/pull` from a configured hub.
 
 ## Minimal session wrapper example
 
