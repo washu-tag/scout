@@ -25,6 +25,7 @@ METRIC = re.compile(rf"\b{PREFIX}_[a-z_]+")
 SELECTOR = re.compile(rf"\b({PREFIX}_[a-z_]+)\{{([^}}]*)\}}")
 MATCHER = re.compile(r'(\w+)\s*(?:=~|!~|!=|=)\s*\\"([^"\\]*)\\"')
 GROUPING = re.compile(r"\b(?:by|without)\s*\(([^)]*)\)")
+UID = re.compile(r'"uid":\s*"([^"]+)"')
 EXPR = re.compile(r'"expr":\s*"((?:[^"\\]|\\.)*)"')
 # Added by Prometheus's scrape configuration, not by the reconciler.
 TARGET_LABELS = {"namespace"}
@@ -129,6 +130,12 @@ def test_backoff_and_credentials_rejected_export_both_services_when_clear():
 
 def test_alert_files():
     assert len(ALERTS) == 17
+
+
+def test_alert_uids_fit_grafanas_limit():
+    # Grafana refuses to provision a rule whose UID is longer than 40 characters.
+    uids = {u for path in ALERTS for u in UID.findall(path.read_text())}
+    assert {u for u in uids if len(u) > 40} == set()
 
 
 def series(account_sync: bool) -> set[tuple[str, tuple]]:
