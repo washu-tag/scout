@@ -1,0 +1,131 @@
+"""Notices in the launchpad bell (ADR 0043), sent as the app's own Keycloak client. When someone
+asks to join a project, its owners are told; once one of them answers, that notice is withdrawn
+and the person who asked is told the answer. A notice names the project by its ID and the person
+by their name; the request's note stays on the People tab, where only the project's owners see
+it."""
+
+import hashlib
+import logging
+from urllib.parse import quote
+
+import httpx
+from fastapi import HTTPException
+
+from . import members
+from .oidc import OidcClient, SessionEnded
+from .settings import Settings
+
+SCOPE = "launchpad-notifications"
+CATEGORY = "access-request"
+DECISION = "access-decision"
+PATH = "/api/notifications"
+TITLE_MAX = 120
+
+log = logging.getLogger(__name__)
+
+
+def _client(settings: Settings) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        base_url=settings.notifications_url.rstrip("/"),
+        timeout=settings.timeout_seconds,
+        follow_redirects=False,
+        trust_env=False,
+    )
+
+
+def collapse_key(project: str, username: str, kind: str = "access") -> str:
+    # The launchpad takes up to 200 printable ASCII characters; a username may hold others.
+    digest = hashlib.sha256(f"{project}\n{username}".encode()).hexdigest()
+    return f"{kind}-{digest[:40]}"
+
+
+async def _send(settings: Settings, oidc: OidcClient, method: str, **request) -> None:
+    try:
+        token = await oidc.client_token(SCOPE)
+        async with _client(settings) as client:
+            response = await client.request(
+                method, PATH, headers={"Authorization": f"Bearer {token}"}, **request
+            )
+    except (HTTPException, SessionEnded, httpx.RequestError) as exc:
+        log.warning("Could not send a launchpad notice: %s", type(exc).__name__)
+        return
+    if response.is_error:
+        log.warning(
+            "The launchpad refused a notice: %s %s",
+            response.status_code,
+            response.text[:200],
+        )
+
+
+async def access_requested(
+    settings: Settings,
+    oidc: OidcClient,
+    token: str,
+    project: str,
+    username: str,
+    name: str,
+    role: str,
+) -> None:
+    """Tells the project's owners, read from XNAT as the person asking. XNAT lists a project's
+    people to any signed-in user unless the site restricts user lists to administrators; there
+    nobody is told, and owners find the request under People as before."""
+    if not settings.notifications_url:
+        return
+    try:
+        held = await members.roles(settings, token, project)
+    except HTTPException as exc:
+        log.warning(
+            "Could not read the owners of %s to tell them of a request: %s",
+            project,
+            exc.status_code,
+        )
+        return
+    owners = sorted(who for who, roles in held.items() if "owner" in roles)
+    if not owners:
+        return
+    await _send(
+        settings,
+        oidc,
+        "POST",
+        json={
+            "recipients": {"users": owners},
+            "category": CATEGORY,
+            "title": f"{name[:60]} asked to join {project}"[:TITLE_MAX],
+            "detail": f"Asked to be a {role}. Approve or decline under People.",
+            "link": f"/p/{quote(project, safe='')}/people",
+            "collapseKey": collapse_key(project, username),
+        },
+    )
+
+
+async def access_answered(
+    settings: Settings,
+    oidc: OidcClient,
+    project: str,
+    username: str,
+    role: str | None,
+) -> None:
+    """Withdraws the notice from every owner once one of them has answered, then tells the
+    person who asked: added as `role`, or declined when there is none."""
+    if not settings.notifications_url:
+        return
+    await _send(
+        settings,
+        oidc,
+        "DELETE",
+        params={"collapseKey": collapse_key(project, username)},
+    )
+    answer = {
+        "recipients": {"users": [username]},
+        "category": DECISION,
+        "title": (
+            f"You can now open {project}"
+            if role
+            else f"Your request to join {project} was declined"
+        )[:TITLE_MAX],
+        "link": f"/p/{quote(project, safe='')}",
+        "collapseKey": collapse_key(project, username, "answer"),
+    }
+    if role:
+        answer["detail"] = f"You were added as a {role}."
+    await _send(settings, oidc, "POST", json=answer)

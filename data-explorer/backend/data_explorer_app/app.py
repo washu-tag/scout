@@ -5,7 +5,15 @@ import secrets
 from contextlib import asynccontextmanager
 from urllib.parse import quote, urlsplit
 
-from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
+from fastapi import (
+    BackgroundTasks,
+    Body,
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -16,6 +24,7 @@ from . import (
     downloads,
     llm,
     members,
+    notices,
     process,
     projects,
     report,
@@ -329,11 +338,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         login_cookie(response, state, None)
         return response
 
+    def display_name(request: Request, user) -> str:
+        return (read_session(request) or {}).get("name") or user.username
+
     @app.get("/api/me")
     async def me(request: Request, user: CurrentUser):
-        session = read_session(request) or {}
         settings = app.state.settings
-        name = session.get("name") or user.username
+        name = display_name(request, user)
         if app.state.lists:
             try:
                 await app.state.lists.seen(user.username, name)
@@ -663,13 +674,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"requests": await app.state.lists.access_requests(project, mine)}
 
     @app.post(PROJECTS_PATH + "/{project}/access")
-    async def ask_access(project: str, user: CurrentUser, body: dict = Body()):
+    async def ask_access(
+        project: str,
+        request: Request,
+        user: CurrentUser,
+        background: BackgroundTasks,
+        body: dict = Body(),
+    ):
         members.check(project)
         if await role_in(user, project) != "none":
             raise HTTPException(409, "You can already open this project.")
         role = body.get("role") or "collaborator"
         await requests_store().ask_access(
             project, user.username, role, body.get("note") or ""
+        )
+        background.add_task(
+            notices.access_requested,
+            app.state.settings,
+            app.state.oidc,
+            user.token,
+            project,
+            user.username,
+            display_name(request, user),
+            role,
         )
         return {"asked": role}
 
@@ -682,7 +709,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post(PROJECTS_PATH + "/{project}/access/{login}")
     async def answer_access(
-        project: str, login: str, user: CurrentUser, body: dict = Body()
+        project: str,
+        login: str,
+        user: CurrentUser,
+        background: BackgroundTasks,
+        body: dict = Body(),
     ):
         members.check(project, login)
         if await role_in(user, project) != "owner":
@@ -694,6 +725,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not asked:
             raise HTTPException(404, "This request was already answered.")
         approve = body.get("approve")
+        role = None
         if approve is True:
             role = body.get("role") or asked[0]["role"]
             members.check(project, login, role)
@@ -701,6 +733,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif approve is not False:
             raise HTTPException(400, "Approve or decline the request.")
         await store.drop_request(project, login)
+        background.add_task(
+            notices.access_answered,
+            app.state.settings,
+            app.state.oidc,
+            project,
+            login,
+            role,
+        )
         return {"approved": approve}
 
     # A session waiting in XNAT's prearchive, archived or deleted as the signed-in user: XNAT
