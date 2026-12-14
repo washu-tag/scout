@@ -12,6 +12,7 @@ removed, embedded `data:` URIs in markdown and raw cells replaced, and notebook-
 `metadata.widgets` removed. Code and markdown are otherwise unchanged. nbformat 3 is
 refused. Cell contents are never printed; only counts of what was removed are.
 """
+import argparse
 import json
 import os
 import re
@@ -98,7 +99,17 @@ def main(src, dest):
     print("removed: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
 
 
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="clean_notebook.py",
+        description="Write a copy of a notebook with outputs, attachments, embedded "
+        "images and widget state removed. Cell contents are never printed.",
+    )
+    parser.add_argument("src", metavar="IN.ipynb", help="notebook to read")
+    parser.add_argument("dest", metavar="OUT.ipynb", help="cleaned copy to write")
+    return parser.parse_args(argv)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit("usage: clean_notebook.py IN.ipynb OUT.ipynb")
-    main(sys.argv[1], sys.argv[2])
+    args = parse_args()
+    main(args.src, args.dest)

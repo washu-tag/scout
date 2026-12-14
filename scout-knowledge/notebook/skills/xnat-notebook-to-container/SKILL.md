@@ -171,7 +171,10 @@ they still owe.
    results. Every run starts with empty output folders: a tool that skips finished items
    won't resume from an earlier run unless it reads those outputs through an input mount.
    Should one bad item fail the container, or be skipped, logged, and listed in a
-   failures file while the container exits 0?
+   failures file while the container exits 0? In notebook mode, papermill saves the
+   executed notebook to `/output/report/`: upload it? If yes, declare `report` as an
+   output with its own resource. It may hold results for each item, which can be
+   identifying.
 5. **Mode.** Notebook mode runs the notebook with papermill and saves the executed copy
    as a report; the notebook stays the source of truth. Script mode extracts `run.py`.
    Recommend notebook mode if the builder will keep editing the notebook. Recommend script
@@ -223,15 +226,23 @@ Start from `templates/` and `references/command-json.md`. Rules:
   arrives as its literal replacement key (`#prior_id#`), so the code treats `#...#` as
   unset. Defaults: in notebook mode, the value the
   builder used in Jupyter, so the notebook still runs there (with subject or session
-  labels replaced by a neutral value); in script mode, the container paths and launch
+  labels, user names, and home or workspace paths such as `/workspace/<username>/...`
+  replaced by a neutral value); in script mode, the container paths and launch
   defaults.
 - **Entry point.** Set `"override-entrypoint": true` (Container Service then runs
   `/bin/sh -c "<command-line>"` on every backend) and `ENTRYPOINT []` in the Dockerfile so
   a local `docker run` behaves the same.
 - **Notebook mode.** Put the notebook into `app/` only through
   `scripts/clean_notebook.py IN.ipynb app/notebook.ipynb`, which strips outputs,
-  attachments, embedded images and widget state. The first code cell reads every
-  setting from the environment. The command line is
+  attachments, embedded images and widget state. Then edit only that cleaned copy, with a
+  script that changes cell sources: add a first code cell that reads every setting from
+  the environment, and apply the failure policy (see "Failure policy in notebook mode" in
+  `references/jupyter-to-container.md`). Never edit or read the original. Show the builder
+  the change as a diff of `notebook_digest.py` output for the original and for the edited
+  copy. Remove `%pip` / `!pip` cells from the copy (their packages go in
+  `requirements.txt`: at run time they fail for an arbitrary UID or without network), and
+  remove display-only cells or make them save to the output folder; record both in the
+  contract. The command line is
   `mkdir -p /output/report && papermill /app/notebook.ipynb /output/report/<name>.ipynb --log-output -k python3 --cwd /tmp`
   (papermill doesn't create the output folder). Pass `-k` with a kernel that exists in
   the image; a custom kernel name from Jupyter usually doesn't. Add `papermill` to the

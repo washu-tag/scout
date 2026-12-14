@@ -36,12 +36,40 @@ MAG = float(setting("MAG", "20"))
 REMOVE_HOLES = setting("REMOVE_HOLES", "false").lower() == "true"
 ```
 
-Write the builder's real Jupyter values, not these, except subject or session labels:
-replace those with a neutral value. Every later reference to a path or setting uses these
-names. Edit the builder's notebook this way and show them the diff.
+Write the builder's real Jupyter values, not these, except subject or session labels,
+user names, and home or workspace paths: replace those with a neutral value. Every later
+reference to a path or setting uses these names.
 
-In script mode, `run.py` defaults to the container paths (`/input`, `/output`) and the
-launch defaults in `command.json`.
+Order of edits: the original `.ipynb` is never edited or read directly (it can hold
+outputs). First run `scripts/clean_notebook.py` into `app/notebook.ipynb`. Then edit only
+that copy, with a script that changes cell sources. Show the builder the change as a diff
+of `notebook_digest.py` output for the original and for the edited copy.
+
+## Failure policy in notebook mode
+
+Papermill exits non-zero on any cell error, and Container Service then discards every
+output. To skip bad items, wrap the per-item loop body in `try/except`, collect the
+failures, write `failures.txt` to the output folder, and raise only if every item failed:
+
+```python
+if not items:
+    raise FileNotFoundError(f"No *.svs files under {INPUT_DIR}")
+failures = []
+for item in items:
+    try:
+        process(item)
+    except Exception as exc:
+        failures.append(f"{item}\t{type(exc).__name__}: {exc}")
+(OUTPUT_DIR / "failures.txt").write_text("\n".join(failures) + ("\n" if failures else ""))
+if len(failures) == len(items):
+    raise RuntimeError("every item failed; see failures.txt")
+```
+
+With zero matching inputs, stop with a clear error before the loop, for example
+`raise FileNotFoundError("No *.svs files under /input")`. This matches `templates/run.py`,
+which logs an error and exits 2. Don't let the notebook crash later (for example on
+`rows[0]` when building CSV headers) or succeed with an empty CSV: a run that finds no
+inputs must fail, so Container Service doesn't upload empty results.
 
 ## Choosing the base image
 
@@ -90,8 +118,10 @@ environment the builder named.
    `name @ git+https://...@<commit>`, never as `name==version`: the name on PyPI can be an
    unrelated project (PyPI's `trident` is an astrophysics package).
 4. Resolve the set before building, against the base's Python:
-   `uv pip compile --python-version <x.y> requirements.txt`. A notebook environment can
-   hold conflicting versions that pip installed anyway (for example `numpy==1.26.4` next
+   `uv pip compile --python-version <x.y> requirements.txt`. Without uv, resolve inside
+   the base image:
+   `docker run --rm -v "$PWD/requirements.txt:/tmp/r.txt:ro" --entrypoint '' <base> pip install --dry-run -r /tmp/r.txt`.
+   A notebook environment can hold conflicting versions that pip installed anyway (for example `numpy==1.26.4` next
    to an `opencv-python` that needs numpy 2). Move the conflicting pin to the nearest
    version that resolves, and record the change in the contract.
 

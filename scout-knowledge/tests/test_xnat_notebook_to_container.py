@@ -614,6 +614,17 @@ class CleanNotebookTest(unittest.TestCase):
         self.assertIsNone(message)
         return json.loads(text)["cells"][0]["source"]
 
+    def test_help_exits_zero(self):
+        for flag in ("-h", "--help"):
+            done = subprocess.run(
+                [sys.executable, "-B", str(SKILL / "scripts/clean_notebook.py"), flag],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(done.returncode, 0)
+            self.assertIn("IN.ipynb", done.stdout)
+            self.assertIn("OUT.ipynb", done.stdout)
+
     def test_refuses_what_is_not_a_v4_notebook(self):
         refused = {
             "nbformat 3": ({"nbformat": 3, "worksheets": [], "cells": []}, "nbconvert"),
