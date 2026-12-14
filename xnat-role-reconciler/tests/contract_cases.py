@@ -1,6 +1,6 @@
 """XNAT REST answers recorded from a real XNAT 1.10.2.1 and 1.10.1, and Keycloak
 Admin REST answers recorded from a real Keycloak 26.8.2; the account-sync block
-at the end holds answers expected from source, which the testbed run binds.
+at the end holds answers expected from source, which the CONTRACT_REAL=1 run binds.
 
 `test_contract.py` asserts them against `FakeXnat` and `FakeKeycloak`, so the
 fakes answer as the real services did. Each XNAT case: (id, setup, method, path
@@ -205,7 +205,7 @@ SESSION_CASES = [
 #
 # The answers below are expected from the XNAT 1.10.2.1 and openid plugin
 # 2.0.0 source and the Keycloak 26.8.2 Admin REST API; the CONTRACT_REAL=1
-# run on the testbed binds them.
+# run against a real XNAT and Keycloak binds them.
 #
 # A sequence case runs its setup, then its steps in order, one second apart.
 # Paths and JSON bodies name the case's accounts through placeholders:
