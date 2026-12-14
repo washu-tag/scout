@@ -57,8 +57,9 @@ How a value is substituted (from `CommandResolutionServiceImpl`):
   - A command input or wrapper external input with no value resolves to `""`.
   - A `required` wrapper or derived input that resolves to nothing fails the launch ("could
     not be resolved for this item").
-  - An optional one adds no value. In `environment-variables` the literal replacement key
-    stays (`#prior_id#`); in the command line it becomes `""`.
+  - An optional derived input that matches nothing adds no value: in
+    `environment-variables` its replacement key stays (`#prior_id#`); in the command line
+    it becomes `""`.
   - Code treats a `#...#` value as unset.
 
 This skill passes every input through `environment-variables` and keeps the command
@@ -209,11 +210,11 @@ One `command.json` then works on standalone Docker and Kubernetes. On Swarm, rep
 `gpu` key with the name the admin reports; `check_command.py`'s "keys other than gpu"
 warning is then expected.
 
-Never put `NVIDIA_VISIBLE_DEVICES` in `environment-variables`. Container Service sets no GPU
-environment variable, and on Kubernetes a command's variables become plain env entries in
-the Job spec. A `NVIDIA_VISIBLE_DEVICES` value there can override the GPU device plugin's
-assignment and expose every GPU on the node. If the base image lacks it and the site runs
-standalone Docker, set it in the Dockerfile (`templates/Dockerfile` has the line).
+Never put `NVIDIA_VISIBLE_DEVICES` in `environment-variables`: on Kubernetes a command's
+variables become plain env entries in the Job spec, where it can override the GPU device
+plugin's assignment and expose every GPU on the node. Container Service sets no GPU variable
+itself, so for standalone Docker a base image that lacks it sets it in the Dockerfile
+(`templates/Dockerfile` has the line).
 
 ## Kubernetes backend
 

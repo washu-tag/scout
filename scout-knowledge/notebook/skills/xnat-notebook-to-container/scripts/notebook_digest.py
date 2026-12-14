@@ -9,10 +9,9 @@
     uv run notebook_digest.py --code-only notebook.ipynb > digest.md
 
 Outputs and attachments are never printed (they can hold patient data); only their
-counts are. Embedded `data:` URIs are removed. Code and markdown are
-printed as written, except literal credential values, which are masked (see mask):
-use --code-only to leave out markdown and raw cells when their text might hold
-identifiers. Findings are regex heuristics with cell and line references: read the
+counts are. Embedded `data:` URIs are removed. Code and markdown are printed as
+written, except that literal credential values are masked (see mask). Use --code-only
+to leave out markdown and raw cells when their text might hold identifiers. Findings are regex heuristics with cell and line references: read the
 code before acting on them.
 """
 import json

@@ -30,14 +30,15 @@ def setting(name, default):
     return default if not value or (value.startswith("#") and value.endswith("#")) else value
 
 INPUT_DIR = Path(setting("INPUT_DIR", "/data/projects/DEMO/resources/SVS/files"))
-OUTPUT_DIR = Path(setting("OUTPUT_DIR", "/workspace/demo-user/trident_out"))
+OUTPUT_DIR = Path(setting("OUTPUT_DIR", "trident_out"))
 PATCH_ENCODER = setting("PATCH_ENCODER", "conch_v15")
 MAG = float(setting("MAG", "20"))
 REMOVE_HOLES = setting("REMOVE_HOLES", "false").lower() == "true"
 ```
 
-Write the builder's real Jupyter values, not these, except subject or session labels,
-user names, and home or workspace paths: replace those with a neutral value. Every later
+Write the builder's real Jupyter values, not these, except: replace subject or session
+labels with a neutral value, and write home or workspace paths relative to the notebook's
+folder, so no user name appears and the notebook still runs in Jupyter. Every later
 reference to a path or setting uses these names.
 
 ## Failure policy in notebook mode
@@ -85,8 +86,8 @@ Use option 1 unless image size is a real problem for the builder.
 The report's `kernel_name` and `python.prefix` show whether the notebook runs in the
 image's own environment or a custom one. `kernel_name` must match the notebook's
 kernelspec in the digest; if it doesn't, the report came from another kernel. A report
-from a terminal run (scripts) has no `kernel_name`; its `python.executable` must match the
-environment the builder named.
+from a terminal run (scripts) has no `kernel_name`; its `python.executable` must be the
+interpreter of the environment the builder said runs the scripts.
 
 - **Image environment plus `%pip install` cells.** `FROM` the image, then install the
   extra packages (see "Requirements").

@@ -38,14 +38,15 @@ Needs the Container Manager role. Project steps also work for a project Owner.
 - GPU commands only:
   - the GPU vendor setting
   - Kubernetes: whether the server's tolerations let jobs onto GPU nodes
-  - Swarm: the generic-resource name the nodes advertise. `command.json` uses `gpu` as the
-    key; replace it with that name
+  - Swarm: the generic-resource name the nodes advertise for GPUs (the builder rebuilds
+    with it in place of `gpu`)
 - Whether the nodes (Kubernetes: the namespace's default service account) can pull from
   `<registry host>`
 - One Java system property (`-D` on XNAT's JVM) per secret: <names, or none>
 
 ## Checks the builder couldn't run
 
-- <Session count: `GET /xapi/users/active` needs the Administrator role. Count the builder's HTTP
-  sessions before, during and after one launch; the count must drop back. Or none.>
+- <Session count (needs the Administrator role): count the builder's HTTP sessions with
+  `GET /xapi/users/active` before, during and after one launch. It may rise by one during
+  the run and must return to the start value after. Or none.>
 - <Anything else not tested, from the report.>

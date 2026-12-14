@@ -2,8 +2,8 @@
 # Build the image with command.json as its org.nrg.commands label, then check that the
 # label reads back as the same JSON.
 #
-# Written on every backend, though Kubernetes installs from command.json instead: the
-# label proves the image and the JSON match. Install steps: references/admin-handoff.md.
+# The label is added on every backend, though Kubernetes installs from command.json: it
+# proves the image and the JSON match. Install steps: README.md, or HANDOFF.md.
 #
 #   ./build.sh <repo/name:tag> [extra docker build args]
 #   ./build.sh registry.example.org/lab/trident-features:1.0.0 --secret id=hf_token,env=HF_TOKEN

@@ -65,7 +65,7 @@ check each editable install's clone. The safety rules still apply.
 cd <notebook-folder> && jupyter run --kernel <kernelspec> <skill-dir>/scripts/capture_env.py
 ```
 
-Delete `env-report.json` from that folder when you're done with it.
+Move `env-report.json` from that folder into the working folder (step 2).
 
 Otherwise, for example for a notebook in XNAT's JupyterHub, ask the builder for:
 
@@ -89,11 +89,10 @@ Otherwise, for example for a notebook in XNAT's JupyterHub, ask the builder for:
    code: read them directly.
 
 **Scripts, no notebook.** Plain `.py` files hold no cell outputs, so read them directly;
-any data paths in them still follow the safety rules. Use script mode (step 5). The
-report comes from the interpreter of the environment that runs them: the builder runs
-`<that python> capture_env.py` in a terminal in the scripts' folder, and sends
-`env-report.json`. It has no `kernel_name`; compare `python.executable` with the
-environment the builder named; if it differs, ask for a rerun.
+any data paths in them still follow the safety rules. Use script mode (step 5). Ask
+which Python environment runs them; the builder runs `<that python> capture_env.py` in a
+terminal in the scripts' folder and sends `env-report.json`. It has no `kernel_name`: if
+its `python.executable` isn't that environment's interpreter, ask for a rerun.
 
 **No report** (only `requirements.txt` or `environment.yml`, for example the kernel is
 gone): follow "No environment report" in `references/jupyter-to-container.md`.
@@ -106,7 +105,7 @@ uv run <skill-dir>/scripts/notebook_digest.py notebook.ipynb > /tmp/<name>-nb2c/
 ```
 
 Keep `digest.md`, `env-report.json` and other working files in that folder, outside any
-git repo. Delete it once the builder approves the contract.
+git repo. Delete the folder after step 6.
 
 Read `digest.md` and `env-report.json` (for scripts, the scripts themselves). Work out,
 with cell references:
@@ -173,15 +172,14 @@ they still owe.
    won't resume from an earlier run unless it reads those outputs through an input mount.
    Should one bad item fail the container, or be skipped, logged, and listed in a
    failures file while the container exits 0? Either way, a run where every item fails
-   exits non-zero, so it isn't mistaken for success. In notebook mode, papermill saves the
-   executed notebook to `/output/report/`: upload it? If yes, declare `report` as an
-   output with its own resource. It may hold results for each item, which can be
-   identifying.
+   exits non-zero, so it isn't mistaken for success.
 5. **Mode.** Notebook mode runs the notebook with papermill and saves the executed copy
    as a report; the notebook stays the source of truth. Script mode extracts `run.py`.
    Recommend notebook mode if the builder will keep editing the notebook. Recommend script
    mode if it is stable, or if much of it is exploration, plotting, or dead code that the
-   container shouldn't run.
+   container shouldn't run. In notebook mode: upload the executed copy from
+   `/output/report/`? It can hold per-item results, which can be identifying; if yes,
+   declare `report` as an output with its own resource.
 6. **Environment.** Build from the same Jupyter image (recommended: exact match), or a
    slimmer runtime image? A custom kernel (conda or venv in `/workspace`) is rebuilt from
    the report. Local changes to an editable install are vendored at a pinned commit.
@@ -191,8 +189,8 @@ they still owe.
    counts toward the memory limit.
 8. **Models and network.** Do compute nodes reach the internet? Which models are gated
    (need `HF_TOKEN`)? Bake weights in at build time (recommended) or download at run time
-   with a Container Service secret? On Kubernetes a runtime secret is readable in the Job
-   spec, so baking is recommended and a secret needs the site admin's agreement. Baked
+   with a Container Service secret? A runtime secret needs the site admin's agreement (they
+   set it on the server), and on Kubernetes anyone who can read the Job spec can read it. Baked
    gated weights go to anyone who can pull the image: check the model's licence terms.
 9. **REST.** Does the container need the XNAT REST API at all? Inputs come from mounts;
    files, assessors, and derived scans go out through output handlers. If it still
@@ -223,24 +221,28 @@ Start from `templates/` and `references/command-json.md`. Rules:
   a label with a space or a quote breaks it. An optional input that resolves to nothing
   arrives as its literal replacement key (`#prior_id#`), so the code treats `#...#` as
   unset. Defaults: in notebook mode, the value the
-  builder used in Jupyter, so the notebook still runs there (with subject or session
-  labels, user names, and home or workspace paths such as `/workspace/<username>/...`
-  replaced by a neutral value); in script mode, the container paths and launch
-  defaults.
+  builder used in Jupyter, so the notebook still runs there, except that subject or
+  session labels become a neutral value and home or workspace paths (such as
+  `/workspace/<username>/...`) become paths relative to the notebook's folder, so no user
+  name appears; in script mode, the container paths and launch defaults.
 - **Entry point.** Set `"override-entrypoint": true` (Container Service then runs
   `/bin/sh -c "<command-line>"` on every backend) and `ENTRYPOINT []` in the Dockerfile so
   a local `docker run` behaves the same.
 - **Notebook mode.** Put the notebook into `app/` only through
   `scripts/clean_notebook.py IN.ipynb app/notebook.ipynb`, which strips outputs,
-  attachments, embedded images, widget state and run metadata. Then edit only that cleaned copy, with a
-  script that changes cell sources: add a first code cell that reads every setting from
-  the environment, and apply the failure policy (see "Failure policy in notebook mode" in
-  `references/jupyter-to-container.md`). Never edit or read the original. Show the builder
-  the change as a diff of `notebook_digest.py` output for the original and for the edited
-  copy. Remove `%pip` / `!pip` cells from the copy (their packages go in
-  `requirements.txt`: at run time they fail for an arbitrary UID or without network), and
-  remove display-only cells or make them save to the output folder; record both in the
-  contract. The command line is
+  attachments, embedded images, widget state and run metadata. Never edit the original,
+  and read it only through the digest. Edit only the cleaned copy, with a script that
+  changes cell sources:
+  - add a first code cell that reads every setting from the environment;
+  - apply the failure policy (see "Failure policy in notebook mode" in
+    `references/jupyter-to-container.md`);
+  - replace each literal credential the digest flags with an environment read;
+  - remove `%pip` / `!pip` cells (their packages go in `requirements.txt`: at run time
+    they fail for an arbitrary UID or without network);
+  - remove display-only cells, or make them save to the output folder.
+
+  Record the removals in the contract, then show the builder a diff of
+  `notebook_digest.py` output for the original and the edited copy. The command line is
   `mkdir -p /output/report && papermill /app/notebook.ipynb /output/report/<name>.ipynb --log-output -k python3 --cwd /tmp`
   (papermill doesn't create the output folder). Pass `-k` with a kernel that exists in
   the image; a custom kernel name from Jupyter usually doesn't. Add `papermill` to the
@@ -277,7 +279,8 @@ Start from `templates/` and `references/command-json.md`. Rules:
   the base image lacks, pin to the report's versions, resolve the set before building, and
   install editable or git packages from git at a commit, never by name.
 - **GPU.** When a GPU is needed, set both `"runtime": "nvidia"` and
-  `"generic-resources": {"gpu": "1"}`, and never `NVIDIA_VISIBLE_DEVICES`; see "GPU" in
+  `"generic-resources": {"gpu": "1"}`, and never put `NVIDIA_VISIBLE_DEVICES` in
+  `command.json`; see "GPU" in
   `references/command-json.md`.
 
 For TRIDENT, bake weights with `templates/trident_fetch_weights.py` as
@@ -288,6 +291,7 @@ For TRIDENT, bake weights with `templates/trident_fetch_weights.py` as
 ```bash
 uv run <skill-dir>/scripts/check_command.py command.json     # fix every ERROR
 ./build.sh <repo/name:tag> [--secret id=hf_token,env=HF_TOKEN]  # builds, checks the label
+docker run --rm --entrypoint '' <repo/name:tag> python -c "import <each top-level import>"  # imports resolve
 uv run <skill-dir>/scripts/check_command.py command.json --docker <repo/name:tag> \
     --mount <input-mount>=./sample --mount <output-mount>=./out \
     --set <input>=<value> ...                                 # prints a docker run line
@@ -311,9 +315,6 @@ directory, with sample data at the relative `--mount` paths. Then delete the
 archive from the notebook server. The archive holds only the build directory; working
 files and sample data stay out of it.
 
-After `build.sh`, check the image imports cleanly:
-`docker run --rm --entrypoint '' <repo/name:tag> python -c "import <each top-level import>"`.
-
 Run the printed `docker run` line on synthetic or public sample data. It runs as your own
 UID to catch writes an arbitrary UID can't make. It includes `--gpus all` when the
 command requests a GPU; on a host without one, test on a GPU host or with the code's CPU
@@ -324,18 +325,19 @@ If the container uses REST, test against a development XNAT with a fresh alias t
 (`GET /data/services/tokens/issue`) and count the user's HTTP sessions before, during,
 and after the run with `GET /xapi/users/active` (Administrator role). The count may rise
 by one during the run and must drop back after it. Steps are in `references/xnat-sessions.md`.
-A builder without the Administrator role lists this check as not tested and adds it to
-`HANDOFF.md` (step 7).
+If the builder lacks the Administrator role, report this check as not tested, and list it
+in `HANDOFF.md` when one is written (step 7).
 
 ### 7. Install and launch once
 
 Installing a command and enabling it for the site need the Container Manager role
 (Container Service 3.7.0 and later; XNAT's Administrator role alone doesn't grant it).
 Before 3.7.0 they need the Administrator role. Enabling on a project needs Container
-Manager or project Owner; previewing and launching need read access on the project.
+Manager or project Owner. Previewing and launching need read access on the project and
+its inputs; launching also needs edit access on the output targets.
 
-Ask the builder whether they hold the Container Manager role on the target XNAT. If
-they're unsure, treat it as no.
+Ask the builder whether they hold that role (Container Manager, or Administrator before
+3.7.0) on the target XNAT. If they're unsure, treat it as no.
 
 **No:** fill `references/admin-handoff.md` into `<build-dir>/HANDOFF.md`, tell the
 builder to send it to their site admin (someone with the Container Manager role), and
@@ -352,7 +354,6 @@ make the test launch (item 3 below).
    output resource. Then bulk-launch.
 
 On an XNAT with real patient data, give the builder these steps instead of running them.
-Launching also needs read access on the inputs and edit access on the output targets.
 
 ## Report back
 

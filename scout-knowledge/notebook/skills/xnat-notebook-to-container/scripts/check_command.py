@@ -19,7 +19,7 @@ The docker run line resolves the command line and environment the way Container
 Service does: booleans map to true-value/false-value; a blank value drops its flag;
 otherwise flag + separator + value. An input with no value (no --set, no default) is
 empty on the command line and keeps its literal replacement key in environment
-variables, as an optional input that resolves to nothing does in Container Service.
+variables, as an optional derived input that matches nothing does in Container Service.
 Values for wrapper-derived inputs (labels, IDs) come from --set like any other input.
 Relative --mount paths resolve from the directory the line runs in. The line runs as
 your own UID, not the image's user, to catch writes to paths an arbitrary UID can't
