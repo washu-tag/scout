@@ -25,7 +25,7 @@ USERNAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.'@\-]{0,63}$")
 _OUTSIDE_LOGIN = re.compile(r"[^a-zA-Z0-9\-_'.]")
 XSI_TYPE = re.compile(r"^[A-Za-z0-9_]{1,32}:[A-Za-z0-9_]{1,64}$")
 # Scan IDs and resource labels are free text in XNAT, so they may hold spaces and commas too.
-_LABEL = r"[A-Za-z0-9_\-][A-Za-z0-9_.,\- ]{0,127}"
+LABEL = r"[A-Za-z0-9_\-][A-Za-z0-9_.,\- ]{0,127}"
 ALLOWED_PATHS = [
     re.compile(p)
     for p in (
@@ -34,12 +34,12 @@ ALLOWED_PATHS = [
         rf"^/data/projects/{ID}/subjects/{ID}/experiments$",
         r"^/data/experiments$",
         rf"^/data/experiments/{ID}/(scans|assessors|resources|files)$",
-        rf"^/data/experiments/{ID}/scans/{_LABEL}/resources$",
-        rf"^/data/experiments/{ID}/scans/{_LABEL}/resources/{_LABEL}/files$",
+        rf"^/data/experiments/{ID}/scans/{LABEL}/resources$",
+        rf"^/data/experiments/{ID}/scans/{LABEL}/resources/{LABEL}/files$",
         r"^/data/prearchive/projects$",
         rf"^/data/prearchive/projects/{ID}/{ID}/{ID}/logs$",
         r"^/data/services/dicomdump$",
-        rf"^/xapi/experiments/{ID}/scan/{_LABEL}/thumbnail$",
+        rf"^/xapi/experiments/{ID}/scan/{LABEL}/thumbnail$",
     )
 ]
 ALLOWED_PARAMS = {
@@ -58,7 +58,7 @@ ALLOWED_PARAMS = {
 }
 DOWNLOAD_PATH = re.compile(
     rf"^/data/experiments/{ID}(/scans/[^/]{{1,512}}|/(assessors|reconstructions)/{ID}(/(in|out))?)?"
-    rf"/resources/{_LABEL}/files(/.+)?$"
+    rf"/resources/{LABEL}/files(/.+)?$"
 )
 DICOM_DUMP = "/data/services/dicomdump"
 DICOM_DUMP_SRC = re.compile(rf"^/archive/projects/{ID}/experiments/{ID}/scans/{ID}$")

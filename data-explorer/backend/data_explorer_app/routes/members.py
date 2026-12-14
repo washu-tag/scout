@@ -3,7 +3,7 @@ its owners. XNAT decides who may change a project's people."""
 
 from fastapi import APIRouter, BackgroundTasks, Body, HTTPException, Request
 
-from .. import members, notices, xnat
+from .. import details, members, notices, xnat
 from ..auth import CurrentUser, User
 from .deps import Config, Directory, Requests, UserProjects, display_name
 
@@ -50,6 +50,11 @@ async def _set_role(
         )
     await members.set_role(settings, user.token, project, account, role, current)
     _access_changed(request, user.username, login)
+
+
+@router.get("/people")
+async def people(project: str, user: CurrentUser, settings: Config):
+    return {"people": await details.people(settings, user.token, project)}
 
 
 @router.put("/members/{login}")

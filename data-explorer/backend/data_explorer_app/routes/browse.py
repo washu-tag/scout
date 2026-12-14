@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
-from .. import db, llm, projects, search, views, worklists, xnat
+from .. import db, details, llm, projects, search, views, worklists, xnat
 from ..auth import CurrentUser
 from .deps import (
     AsViewer,
@@ -157,6 +157,54 @@ async def lookup_sessions(viewer: AsViewer, body: dict = Body()):
 @router.get("/sessions/{session_id}")
 async def get_session(session_id: str, viewer: AsViewer):
     return await one_session(viewer, session_id)
+
+
+@router.get("/sessions/{session_id}/scans")
+async def scans(session_id: str, user: CurrentUser, settings: Config):
+    return {"scans": await details.scans(settings, user.token, session_id)}
+
+
+@router.get("/sessions/{session_id}/scans/{scan_id}/resources")
+async def scan_resources(
+    session_id: str, scan_id: str, user: CurrentUser, settings: Config
+):
+    return {
+        "resources": await details.scan_resources(
+            settings, user.token, session_id, scan_id
+        )
+    }
+
+
+@router.get("/sessions/{session_id}/scans/{scan_id}/images")
+async def scan_images(
+    session_id: str, scan_id: str, user: CurrentUser, settings: Config
+):
+    return {"urls": await details.images(settings, user.token, session_id, scan_id)}
+
+
+@router.get("/sessions/{session_id}/scans/{scan_id}/dicom")
+async def dicom_header(
+    session_id: str,
+    scan_id: str,
+    user: CurrentUser,
+    settings: Config,
+    project: str = Query(max_length=64),
+):
+    return {
+        "tags": await details.dicom_header(
+            settings, user.token, project, session_id, scan_id
+        )
+    }
+
+
+@router.get("/sessions/{session_id}/files")
+async def session_files(session_id: str, user: CurrentUser, settings: Config):
+    return {"groups": await details.files(settings, user.token, session_id)}
+
+
+@router.get("/sessions/{session_id}/extras")
+async def session_extras(session_id: str, user: CurrentUser, settings: Config):
+    return await details.extras(settings, user.token, session_id)
 
 
 @router.put("/scans/{session_id}/{scan_id}/quality")

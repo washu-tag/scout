@@ -5,14 +5,15 @@ import re
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
-from .. import members, xnat
+from .. import details, members, xnat
 from ..auth import CurrentUser
 from .deps import Config
 
 TIMESTAMP = re.compile(r"^[0-9_]{1,40}$")
 SUBJECT = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 
-router = APIRouter(prefix="/api/incoming/{project}/{timestamp}/{name}")
+router = APIRouter(prefix="/api/incoming")
+WAITING = "/{project}/{timestamp}/{name}"
 
 
 def _waiting(project: str, timestamp: str, name: str) -> None:
@@ -21,7 +22,23 @@ def _waiting(project: str, timestamp: str, name: str) -> None:
         raise HTTPException(404, "This session is not waiting in XNAT.")
 
 
-@router.post("/archive")
+@router.get("")
+async def waiting(user: CurrentUser, settings: Config):
+    return {"sessions": await details.prearchive(settings, user.token)}
+
+
+@router.get(WAITING + "/log")
+async def why_waiting(
+    project: str, timestamp: str, name: str, user: CurrentUser, settings: Config
+):
+    _waiting(project, timestamp, name)
+    reason = await details.waiting_reason(
+        settings, user.token, project, timestamp, name
+    )
+    return {"reason": reason}
+
+
+@router.post(WAITING + "/archive")
 async def archive(
     project: str,
     timestamp: str,
@@ -43,7 +60,7 @@ async def archive(
     return {"archived": name}
 
 
-@router.delete("")
+@router.delete(WAITING)
 async def delete(
     project: str, timestamp: str, name: str, user: CurrentUser, settings: Config
 ):
