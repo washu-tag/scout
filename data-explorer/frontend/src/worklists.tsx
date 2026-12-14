@@ -22,7 +22,6 @@ import { describeFilter } from './find';
 import { fmt, iso } from './format';
 import { annotations, viewable, type Annotation } from './dicom';
 import { projectRoles, xnatProject } from './inactive';
-import { dropLegacyWorklists, legacyWorklists, type StoredWorklist } from './lists';
 import { pool } from './pool';
 import {
   COMPLETE_AGAIN,
@@ -814,67 +813,6 @@ function ShareModal({ ctx, wl, onClose }: { ctx: Ctx; wl: OpenWorklist; onClose:
 }
 
 /* ---------- home cards ---------- */
-function MoveLocal({ ctx }: { ctx: Ctx }) {
-  const [legacy, setLegacy] = useState<StoredWorklist[]>(() =>
-    ctx.api.mode === 'live' ? legacyWorklists() : [],
-  );
-  const [busy, setBusy] = useState(false);
-  if (!legacy.length) return null;
-  const move = async () => {
-    setBusy(true);
-    const moved: string[] = [];
-    for (const w of legacy) {
-      let seen: Set<string>;
-      try {
-        seen = new Set((await ctx.api.lookup(w.items.map((i) => i.id))).map((s) => s.id));
-      } catch (e) {
-        ctx.toast(`${w.name}: ${errorText(e)}`);
-        continue;
-      }
-      const items = w.items
-        .filter((i) => seen.has(i.id))
-        .slice(0, MAX_ITEMS)
-        .map((i) => ({ session: i.id, state: i.state || 'todo', result: i.result }));
-      if (!items.length) {
-        moved.push(w.id);
-        continue;
-      }
-      try {
-        await ctx.api.createList({
-          name: w.name,
-          kind: w.kind,
-          command: w.command || null,
-          ask: w.ask || '',
-          filter: w.filter || {},
-          items,
-        });
-        moved.push(w.id);
-      } catch (e) {
-        ctx.toast(`${w.name}: ${errorText(e)}`);
-      }
-    }
-    dropLegacyWorklists(moved);
-    setLegacy(legacyWorklists());
-    setBusy(false);
-    ctx.worklists.reload();
-    if (moved.length) ctx.toast(`Moved ${fmt.plural(moved.length, 'worklist')}.`);
-  };
-  return (
-    <Notice
-      kind="info"
-      icon="report"
-      action={
-        <button className="btn sm" disabled={busy} onClick={move}>
-          {busy ? 'Moving…' : 'Move'}
-        </button>
-      }
-    >
-      {fmt.plural(legacy.length, 'worklist')} {legacy.length === 1 ? 'is' : 'are'}
-      {' saved only in this browser.'}
-    </Notice>
-  );
-}
-
 export const WORKLIST_HOW =
   'Select sessions in a project or in Find results, then choose Add to worklist.';
 
@@ -913,7 +851,6 @@ const Experimental = () => (
 
 export function WorklistCards({ ctx }: { ctx: Ctx }) {
   const lists = ctx.worklists.all;
-  const move = <MoveLocal ctx={ctx} />;
   if (!lists.length)
     return (
       <section className="sec">
@@ -924,7 +861,6 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
           </div>
         </div>
         <Experimental />
-        {move}
         <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
           {WORKLIST_HOW}
         </p>
@@ -943,7 +879,6 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
         </div>
       </div>
       <Experimental />
-      {move}
       <div className="grid3">
         {shown.map((w) => {
           const k = KINDS[w.kind];

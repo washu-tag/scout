@@ -1,5 +1,5 @@
 /* Sample data's worklists and downloads, kept in this browser by the server's rules with sharing
-   simulated, and the worklists a browser kept before the server did, to move there. */
+   simulated. */
 import { iso } from './format';
 import { ApiError, getJson, send, uuid } from './http';
 import type {
@@ -9,7 +9,6 @@ import type {
   DownloadPlan,
   DownloadProgress,
   DownloadRecord,
-  ItemResult,
   ListStore,
   Me,
   Member,
@@ -28,13 +27,6 @@ const NOT_SHARED = 'This worklist does not exist or is not shared with you.';
 /** A worklist as this browser keeps it. */
 export type StoredWorklist = Omit<Worklist, 'role' | 'hidden' | 'counts'>;
 
-type LegacyItem = WorklistItem & { qc?: ItemResult; found?: unknown };
-/** An item as kept before ``result`` held its QC result and annotation count. */
-const upgradeItem = (i: LegacyItem): WorklistItem => ({
-  ...i,
-  result: i.result !== undefined ? i.result : i.qc || (i.found ? { found: i.found } : null),
-});
-
 function readLists(): StoredWorklist[] {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(LISTS_KEY) || '[]');
@@ -46,26 +38,6 @@ function readLists(): StoredWorklist[] {
 
 const TASKS: readonly string[] = ['qc', 'annotate', 'process'] satisfies WorklistKind[];
 const NOT_A_TASK = 'That is not a valid task.';
-
-/** Worklists saved only in this browser. Ones without a current task are dropped from storage. */
-export const legacyWorklists = () => {
-  const all = readLists();
-  const stale = all.filter((w) => !TASKS.includes(w.kind)).map((w) => w.id);
-  if (stale.length) dropLegacyWorklists(stale);
-  return all
-    .filter((w) => !stale.includes(w.id))
-    .map((w) => ({ ...w, items: w.items.map(upgradeItem) }));
-};
-
-export const dropLegacyWorklists = (ids: string[]) => {
-  try {
-    const left = readLists().filter((w) => !ids.includes(w.id));
-    if (left.length) localStorage.setItem(LISTS_KEY, JSON.stringify(left));
-    else localStorage.removeItem(LISTS_KEY);
-  } catch {
-    // Storage blocked.
-  }
-};
 
 export function readRecent(): Recent[] {
   try {
@@ -161,22 +133,9 @@ export function localLists(
   const fail = (status: number, message: string): never => {
     throw new ApiError(status, message);
   };
-  const upgrade = (w: StoredWorklist): StoredWorklist => ({
-    ...w,
-    createdBy: w.createdBy ?? me.username,
-    launchedAt: w.launchedAt ?? null,
-    activity: w.activity || [],
-    members: w.members || [{ username: me.username, name: me.name, role: 'owner' }],
-    items: w.items.map((i) => ({
-      ...upgradeItem(i),
-      assignee: i.assignee ?? null,
-      doneBy: i.doneBy ?? null,
-      doneAt: i.doneAt ?? null,
-    })),
-  });
-  let all = readLists()
-    .filter((w) => TASKS.includes(w.kind))
-    .map(upgrade);
+  let all = readLists().filter(
+    (w) => TASKS.includes(w.kind) && Array.isArray(w.members) && Array.isArray(w.items),
+  );
   try {
     if (seed && !localStorage.getItem(SEEDED_KEY)) {
       all.push(seed);

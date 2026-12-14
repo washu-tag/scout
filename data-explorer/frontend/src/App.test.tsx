@@ -1132,41 +1132,6 @@ describe('the live site', () => {
     noFullListing(calls);
   });
 
-  it('moves a worklist saved in this browser to the server with its results', async () => {
-    localStorage.setItem(
-      'scout-data-explorer-worklists',
-      JSON.stringify([
-        {
-          id: 'old',
-          name: 'Kept here',
-          kind: 'qc',
-          items: [
-            { id: 'E1', state: 'done', result: { verdict: 'fail', found: 2 } },
-            { id: 'E2', state: 'done', qc: { verdict: 'pass' } },
-          ],
-        },
-      ]),
-    );
-    const calls = server({ 'GET /api/worklists': { worklists: [] }, 'POST /api/worklists': {} });
-    render(<App api={liveApi()} me={me} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
-    await waitFor(() =>
-      expect(calls.find((c) => c.method === 'POST' && c.url === '/api/worklists')?.body).toEqual({
-        name: 'Kept here',
-        kind: 'qc',
-        command: null,
-        ask: '',
-        filter: {},
-        items: [
-          { session: 'E1', state: 'done', result: { verdict: 'fail', found: 2 } },
-          { session: 'E2', state: 'done', result: { verdict: 'pass' } },
-        ],
-      }),
-    );
-    expect(await screen.findByText('Moved 1 worklist.')).toBeVisible();
-    expect(localStorage.getItem('scout-data-explorer-worklists')).toBeNull();
-  });
-
   it('asks XNAT for subjects and sessions from the palette, after a pause in typing', async () => {
     const calls = server({
       'GET /api/quick': {
