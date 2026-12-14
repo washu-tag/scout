@@ -1,13 +1,5 @@
 import type { Go, Route } from './route';
-import type {
-  Api,
-  Me,
-  ModalityCounts,
-  NewWorklist,
-  Project,
-  Session,
-  WorklistSummary,
-} from './types';
+import type { Api, Me, ModalityCounts, NewWorklist, Project, WorklistSummary } from './types';
 
 export interface Worklists {
   all: WorklistSummary[];
@@ -37,5 +29,4 @@ export interface Ctx {
   worklists: Worklists;
   openPalette: () => void;
   openDownload: (ids: string[], scanType?: string) => void;
-  openViewer: (session: Session, after?: () => void) => void;
 }

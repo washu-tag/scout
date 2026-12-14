@@ -1315,7 +1315,7 @@ enable_data_explorer: true
 data_explorer_db_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
 ```
 
-Turning it on also lets Data Explorer show XNAT's viewer in a frame, a setting XNAT's deploy applies, so run `make install-xnat` too. The `data_explorer` role README lists the other settings: reports from the lake, a language model for Find, and launching XNAT Container Service commands.
+The `data_explorer` role README lists the other settings: reports from the lake, a language model for Find, and launching XNAT Container Service commands.
 
 ### Namespace Customization
 

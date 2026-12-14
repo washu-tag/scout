@@ -3,6 +3,29 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    alias: {
+      xmlbuilder2: decodeURIComponent(
+        new URL('./src/stubs/xmlbuilder2.ts', import.meta.url).pathname,
+      ),
+    },
+  },
+  // The loader starts its decoding worker from its own folder, so it isn't pre-bundled in dev;
+  // its CommonJS codecs are.
+  optimizeDeps: {
+    exclude: ['@cornerstonejs/dicom-image-loader'],
+    include: [
+      'dicom-parser',
+      'pako',
+      '@cornerstonejs/dicom-image-loader > @cornerstonejs/codec-charls/decodewasmjs',
+      '@cornerstonejs/dicom-image-loader > @cornerstonejs/codec-libjpeg-turbo-8bit/decodewasmjs',
+      '@cornerstonejs/dicom-image-loader > @cornerstonejs/codec-libjxl/decodewasmjs',
+      '@cornerstonejs/dicom-image-loader > @cornerstonejs/codec-openjpeg/decodewasmjs',
+      '@cornerstonejs/dicom-image-loader > @cornerstonejs/codec-openjph/wasmjs',
+      '@cornerstonejs/dicom-image-loader > @cornerstonejs/jpeg-lossless-decoder-js',
+    ],
+  },
+  worker: { format: 'es' },
   build: { outDir: '../backend/data_explorer_app/static', emptyOutDir: true },
   server: { proxy: { '/api': 'http://127.0.0.1:8001' } },
   test: { environment: 'jsdom', setupFiles: ['./src/test-setup.ts'] },

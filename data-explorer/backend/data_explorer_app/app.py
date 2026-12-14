@@ -3,7 +3,7 @@ import logging
 import re
 import secrets
 from contextlib import asynccontextmanager
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from fastapi import (
     BackgroundTasks,
@@ -58,7 +58,6 @@ LISTS_PATH = "/api/worklists"
 PREPARE_PATH = "/api/archive/prepare"
 DOWNLOADS_PATH = "/api/downloads"
 SIZE_PATH = "/api/archive/size"
-VIEWER_PATH = "/api/viewer"
 SCANS_PATH = "/api/scans"
 PROJECTS_PATH = "/api/projects"
 INCOMING_PATH = "/api/incoming"
@@ -80,17 +79,12 @@ log = logging.getLogger(__name__)
 
 
 def content_security_policy(settings: Settings) -> str:
-    # XNAT's viewer frame signs in to XNAT through Keycloak, which sends it straight back while
-    # the user's Keycloak session lasts, so the frame may load both.
-    frames = dict.fromkeys(
-        f"{u.scheme}://{u.netloc}"
-        for u in map(urlsplit, (settings.xnat_url, settings.oidc_issuer))
-    )
+    # The image viewer decodes compressed DICOM with WebAssembly in workers it loads from here.
     return (
-        "default-src 'self'; img-src 'self' data: blob:; "
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; "
+        "img-src 'self' data: blob:; "
         "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
-        f"frame-src {' '.join(frames)}; "
-        "object-src 'none'; base-uri 'none'; form-action 'self'; "
+        "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; "
         f"frame-ancestors {settings.frame_ancestors}"
     )
 
@@ -129,8 +123,6 @@ def writable(request: Request, app_origin: str) -> bool:
         allowed = method == "POST"
     elif path.startswith(DOWNLOADS_PATH + "/"):
         allowed = method == "PATCH"
-    elif path.startswith(VIEWER_PATH + "/"):
-        allowed = method == "POST"
     elif path.startswith(RUNS_PATH + "/") and path.endswith("/kill"):
         allowed = method == "POST"
     elif path.startswith(SETTINGS_PATH + "/"):
@@ -474,13 +466,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not found:
             raise HTTPException(404, "This session is not in your XNAT projects.")
         return found
-
-    @app.post(VIEWER_PATH + "/{session_id}")
-    async def prepare_viewer(session_id: str, user: CurrentUser):
-        found = await one_session(user, session_id)
-        return await xnat.prepare_viewer(
-            app.state.settings, user.token, found["project"], session_id
-        )
 
     # The one field the app writes on a scan, as the signed-in user: XNAT decides who may.
     @app.put(SCANS_PATH + "/{session_id}/{scan_id}/quality")
