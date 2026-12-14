@@ -221,26 +221,30 @@ def test_the_finished_notice_counts_the_runs_and_links_to_the_launch(monkeypatch
 
 
 class FakeNotices:
-    """The run_notices table, as Store keeps it."""
+    """The run_notices table, as Store keeps it: each claimed notice, and whether it was sent."""
 
     def __init__(self):
-        self.rows = set()
+        self.rows = {}
 
     async def run_notices(self, username, launches):
         return {
             launch
-            for user, launch in self.rows
-            if user == username and launch in launches
+            for (user, launch), sent in self.rows.items()
+            if user == username and launch in launches and sent
         }
 
     async def claim_run_notice(self, username, launch):
         if (username, launch) in self.rows:
             return False
-        self.rows.add((username, launch))
+        self.rows[(username, launch)] = False
         return True
 
+    async def sent_run_notice(self, username, launch):
+        self.rows[(username, launch)] = True
+
     async def release_run_notice(self, username, launch):
-        self.rows.discard((username, launch))
+        if not self.rows.get((username, launch)):
+            self.rows.pop((username, launch), None)
 
 
 @pytest.fixture
@@ -269,10 +273,11 @@ def notify(monkeypatch, signed_in):
 
 
 def test_each_ended_launch_is_told_once(notify):
-    post, told, _, _ = notify
+    post, told, _, client = notify
     assert post() == {"pending": 1, "sent": 2}
     assert post() == {"pending": 1, "sent": 0}
     assert told == [("jsmith", "A"), ("jsmith", "B")]
+    assert set(client.app.state.lists.rows.values()) == {True}
 
 
 def test_a_notice_the_launchpad_refused_is_sent_again(notify):
@@ -321,7 +326,7 @@ DATABASE_URL = os.environ.get("DATA_EXPLORER_TEST_DATABASE_URL")
 @pytest.mark.skipif(
     not DATABASE_URL, reason="DATA_EXPLORER_TEST_DATABASE_URL is not set"
 )
-def test_the_store_claims_a_launchs_notice_once():
+def test_a_notice_is_claimed_once_until_sent_or_its_claim_runs_out():
     import psycopg
 
     with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
@@ -331,17 +336,39 @@ def test_the_store_claims_a_launchs_notice_once():
     async def run():
         store = Store(DATABASE_URL)
         await store.open()
-        first = await asyncio.gather(
-            *(store.claim_run_notice("u", "L") for _ in range(5))
-        )
-        told = await store.run_notices("u", ["L", "M"])
+        out = {
+            "first": await asyncio.gather(
+                *(store.claim_run_notice("u", "L") for _ in range(5))
+            )
+        }
+        out["told while claimed"] = await store.run_notices("u", ["L"])
+        out["claimed again"] = await store.claim_run_notice("u", "L")
+        async with store.connection() as conn:
+            await conn.execute(
+                "UPDATE run_notices SET claimed_at = now() - interval '1 hour'"
+            )
+        out["after a lost claim"] = await store.claim_run_notice("u", "L")
+        await store.sent_run_notice("u", "L")
+        out["told"] = await store.run_notices("u", ["L", "M"])
+        async with store.connection() as conn:
+            await conn.execute(
+                "UPDATE run_notices SET claimed_at = now() - interval '1 hour'"
+            )
+        out["after sending"] = await store.claim_run_notice("u", "L")
         await store.release_run_notice("u", "L")
-        again = await store.claim_run_notice("u", "L")
-        other = await store.claim_run_notice("v", "L")
+        out["after a release of a sent one"] = await store.run_notices("u", ["L"])
+        out["other user"] = await store.claim_run_notice("v", "L")
+        await store.release_run_notice("v", "L")
+        out["after a release"] = await store.claim_run_notice("v", "L")
         await store.close()
-        return first, told, again, other
+        return out
 
-    first, told, again, other = asyncio.run(run())
-    assert sorted(first) == [False, False, False, False, True]
-    assert told == {"L"}
-    assert again and other
+    out = asyncio.run(run())
+    assert sorted(out["first"]) == [False, False, False, False, True]
+    assert out["told while claimed"] == set()
+    assert out["claimed again"] is False
+    assert out["after a lost claim"] is True
+    assert out["told"] == {"L"}
+    assert out["after sending"] is False
+    assert out["after a release of a sent one"] == {"L"}
+    assert out["other user"] and out["after a release"]

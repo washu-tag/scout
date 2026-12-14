@@ -29,6 +29,9 @@ NOT_SHARED = "This worklist does not exist or is not shared with you."
 # What a call to the store raises while Postgres is out of reach.
 OUTAGES = (PoolTimeout, psycopg.OperationalError)
 UNAVAILABLE = "Worklist storage is temporarily unavailable."
+# How long a claim on a processing notice holds without the notice being sent: longer than a
+# send can take.
+CLAIM_SECONDS = 300
 # Which of these sessions the reader's XNAT access shows, asked of XNAT as the reader.
 Visible = Callable[[list[str]], Awaitable[set[str]]]
 
@@ -120,7 +123,8 @@ CREATE TABLE access_requests (
 CREATE TABLE run_notices (
     username text NOT NULL,
     launch text NOT NULL,
-    sent_at timestamptz NOT NULL DEFAULT now(),
+    claimed_at timestamptz NOT NULL DEFAULT now(),
+    sent_at timestamptz,
     PRIMARY KEY (username, launch)
 );
 """,
@@ -253,28 +257,42 @@ class Store:
         async with self.pool.connection() as conn:
             rows = await (
                 await conn.execute(
-                    "SELECT launch FROM run_notices WHERE username = %s AND launch = ANY(%s)",
+                    "SELECT launch FROM run_notices WHERE username = %s AND launch = ANY(%s)"
+                    " AND sent_at IS NOT NULL",
                     (username, launches),
                 )
             ).fetchall()
         return {r["launch"] for r in rows}
 
     async def claim_run_notice(self, username: str, launch: str) -> bool:
-        """Takes the notice for one launch, once across every tab and replica."""
+        """Takes the notice for one launch, once across every tab and replica, until it is
+        sent or released, or for CLAIM_SECONDS should the claimant stop before either.
+        """
         async with self.pool.connection() as conn:
             row = await (
                 await conn.execute(
                     "INSERT INTO run_notices (username, launch) VALUES (%s, %s)"
-                    " ON CONFLICT DO NOTHING RETURNING launch",
-                    (username, launch),
+                    " ON CONFLICT (username, launch) DO UPDATE SET claimed_at = now()"
+                    " WHERE run_notices.sent_at IS NULL"
+                    " AND run_notices.claimed_at < now() - make_interval(secs => %s)"
+                    " RETURNING launch",
+                    (username, launch, CLAIM_SECONDS),
                 )
             ).fetchone()
         return row is not None
 
+    async def sent_run_notice(self, username: str, launch: str) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE run_notices SET sent_at = now() WHERE username = %s AND launch = %s",
+                (username, launch),
+            )
+
     async def release_run_notice(self, username: str, launch: str) -> None:
         async with self.pool.connection() as conn:
             await conn.execute(
-                "DELETE FROM run_notices WHERE username = %s AND launch = %s",
+                "DELETE FROM run_notices WHERE username = %s AND launch = %s"
+                " AND sent_at IS NULL",
                 (username, launch),
             )
 

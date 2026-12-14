@@ -894,6 +894,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if await notices.runs_finished(
                 settings, app.state.oidc, user.username, launch
             ):
+                await store.sent_run_notice(user.username, launch["launch"])
                 sent += 1
             else:
                 await store.release_run_notice(user.username, launch["launch"])
