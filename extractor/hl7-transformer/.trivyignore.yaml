@@ -110,6 +110,7 @@ vulnerabilities:
   # metastore, and Spark's HiveThriftServer is never started by the worker.
   - id: CVE-2026-43869 # libthrift 0.16.0
   - id: CVE-2026-43871 # libthrift 0.16.0 (same Thrift advisory batch)
+  - id: CVE-2026-48586 # libthrift 0.16.0 (same Thrift advisory batch)
   # jline-remote-telnet (JLine's telnet-server transport, pulled in by Spark's
   # spark-shell / connect REPL and never launched by the headless worker) is
   # suppressed by package name in .trivyignore.rego — its advisory IDs churn

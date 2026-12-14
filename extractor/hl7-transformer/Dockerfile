@@ -5,7 +5,8 @@ USER root
 RUN set -ex; \
     apt-get update; \
     apt-get install -y python3.10-venv; \
-    apt-get install -y --only-upgrade openssl libssl3 ca-certificates apt libapt-pkg6.0; \
+    apt-get install -y --only-upgrade openssl libssl3 ca-certificates apt libapt-pkg6.0 \
+        libc6 libc-bin libc-dev-bin libc-devtools libc6-dev locales libbrotli1; \
     rm -rf /var/lib/apt/lists/*
 
 USER spark
