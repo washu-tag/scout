@@ -620,13 +620,18 @@ async def launch(
                 f"{_check(sid, xnat.XNAT_ID, 'session')} is not in your XNAT projects.",
             )
         by_project[project_of[sid]].append(_target(sid, scan))
-    launched, failed, sessions = 0, [], {}
+    launched, failed, sessions, refused = 0, [], {}, []
     for project, paths in by_project.items():
         body = {**chosen, root: json.dumps(paths)}
         path = f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}/wrappers/{wrapper_id}"
-        report = await xnat.post_json(
-            settings, token, f"{path}/root/{root}/bulklaunch", body
-        )
+        try:
+            report = await xnat.post_json(
+                settings, token, f"{path}/root/{root}/bulklaunch", body
+            )
+        except HTTPException as exc:
+            refused.append(exc)
+            failed += [f"{project}: {exc.detail}"[:200]] * len(paths)
+            continue
         report = report if isinstance(report, dict) else {}
         successes = [s for s in report.get("successes") or [] if isinstance(s, dict)]
         launched += len(successes)
@@ -639,6 +644,8 @@ async def launch(
             for f in report.get("failures") or []
             if isinstance(f, dict)
         ]
+    if len(refused) == len(by_project):
+        raise refused[0]
     messages = list(dict.fromkeys(failed))[:5]
     return {
         "launched": launched,

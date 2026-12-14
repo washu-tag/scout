@@ -584,6 +584,41 @@ def test_launch_groups_by_the_users_own_projects(monkeypatch):
     assert exc.value.status_code == 404
 
 
+def test_a_project_refusing_a_launch_keeps_the_other_projects_runs(monkeypatch):
+    import asyncio
+
+    from data_explorer_app import process
+
+    async def post(settings, token, path, body):
+        if "/projects/P2/" in path:
+            raise HTTPException(403, "XNAT did not allow this request.")
+        return {"successes": [{}, {}], "failures": []}
+
+    monkeypatch.setattr(xnat, "post_json", post)
+    targets = [("E1", None), ("E2", None), ("E3", None)]
+    project_of = {"E1": "P1", "E2": "P2", "E3": "P1"}
+    result = asyncio.run(
+        process.launch(
+            Settings(allow_launch=True), "t", 4, "session", targets, project_of
+        )
+    )
+    assert result["launched"] == 2
+    assert result["failed"] == 1
+    assert result["messages"] == ["P2: XNAT did not allow this request."]
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            process.launch(
+                Settings(allow_launch=True),
+                "t",
+                4,
+                "session",
+                [("E2", None)],
+                project_of,
+            )
+        )
+    assert exc.value.status_code == 403
+
+
 def test_the_page_shows_downloads_unless_the_site_hides_them(monkeypatch, signed_in):
     assert signed_in().get("/api/me").json()["showDownloads"] is True
     monkeypatch.setenv("DATA_EXPLORER_SHOW_DOWNLOADS", "false")
