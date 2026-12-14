@@ -55,4 +55,5 @@ On a failed item: <skip it, list it in `failures.txt`, exit 0 / fail the contain
 ./build.sh <repo/name:tag>
 ```
 
-<The local test command and the data it used. The install and enable steps.>
+<The local test command and the data it used. The install and enable steps, or "see
+`HANDOFF.md`" if the builder lacks the Container Manager role and an admin installs it.>

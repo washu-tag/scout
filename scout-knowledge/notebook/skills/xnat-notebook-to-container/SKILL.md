@@ -42,8 +42,12 @@ directory. The scripts need only the Python standard library: run them with
 - Test runs use synthetic or public sample files and a development XNAT only. If the
   target XNAT holds real patient data, or you can't tell, give the builder the commands
   to run and ask for scrubbed output.
-- Ask before pushing an image, or installing or enabling a command on any XNAT. Never
-  create data types or custom forms; a site admin does that.
+- Ask before pushing an image, or installing or enabling a command on any XNAT. Adding a
+  command (`POST /xapi/commands`) and enabling a wrapper site-wide need the Container
+  Manager role (Container Service 3.7.0 and later; earlier versions need a site admin).
+  Being a site admin doesn't grant it. Enabling on a project needs Container Manager or
+  project Owner. Previewing and launching need read access on the project. Never create
+  data types or custom forms; a site admin does that.
 
 ## Workflow
 
@@ -243,19 +247,30 @@ run with `XNAT_HOST` unset never touches XNAT when the contract says no REST.
 
 If the container uses REST, test against a development XNAT with a fresh alias token
 (`GET /data/services/tokens/issue`) and count the user's HTTP sessions before, during,
-and after the run with `GET /xapi/users/active` (admin). The count may rise by one during
-the run and must drop back after it. Steps are in `references/xnat-sessions.md`.
+and after the run with `GET /xapi/users/active` (site admin). The count may rise by one
+during the run and must drop back after it. Steps are in `references/xnat-sessions.md`.
+A builder who isn't a site admin lists this check as not tested and adds it to
+`HANDOFF.md` (step 7).
 
 ### 7. Install and launch once
 
-With the builder's go-ahead, and on a development XNAT first:
+Ask the builder whether they hold the Container Manager role on the target XNAT. If
+they're unsure, treat it as no.
 
-1. Push the image. On standalone Docker or Swarm, install it with
-   `POST /xapi/docker/pull?image=<repo/name:tag>` (pulls, reads the label, and saves the
-   command) or Administer > Plugin Settings > Container Service > Images & Commands. On
-   Kubernetes the server has no Docker daemon to pull with: add the command with
-   `POST /xapi/commands` and `command.json` as the body; the cluster pulls the image at
-   launch.
+**No:** fill `references/admin-handoff.md` into `<build-dir>/HANDOFF.md`, tell the
+builder to send it to their XNAT admin, and stop. Attempt no install or enable. A
+project Owner without the role can still do the project enable and the test launch
+(items 2 and 4) once an admin has installed and site-enabled the command.
+
+**Yes:** with the builder's go-ahead, and on a development XNAT first:
+
+1. Push the image, then install it:
+   - Standalone Docker or Swarm: `POST /xapi/docker/pull?image=<repo/name:tag>` pulls the
+     image through XNAT's Docker server and reads its `org.nrg.commands` label (or use
+     Administer > Plugin Settings > Container Service > Images & Commands).
+   - Kubernetes: there is no Docker daemon. That endpoint doesn't pull into the cluster
+     and reading the label fails. Post `command.json` as the body of
+     `POST /xapi/commands`; the cluster pulls the image at launch.
 2. Enable the wrapper for the site
    (`PUT /xapi/commands/{id}/wrappers/{name}/enabled`) and the project
    (`PUT /xapi/projects/{project}/commands/{id}/wrappers/{name}/enabled`).
@@ -265,9 +280,11 @@ With the builder's go-ahead, and on a development XNAT first:
    output resource. Then bulk-launch.
 
 On an XNAT with real patient data, give the builder these steps instead of running them.
+Launching also needs read access on the inputs and edit access on the output targets.
 
 ## Report back
 
 Tell the builder what was generated, what was tested and how, what wasn't tested, and
 every decision they still owe (for example the registry, how the server gets
-`HF_TOKEN`, or a data type and custom form a site admin must create).
+`HF_TOKEN`, or a data type and custom form a site admin must create). If you wrote
+`HANDOFF.md`, say that the install and enable steps are there and nothing was installed.
