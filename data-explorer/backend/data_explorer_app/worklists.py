@@ -694,32 +694,6 @@ class Store:
         wid = _id(worklist_id)
         async with self.connection() as conn, conn.transaction():
             role = await self._role(conn, wid, username)
-            if body.get("launched") is True:
-                count = body.get("count") or 0
-                if not isinstance(count, int) or isinstance(count, bool) or count < 0:
-                    raise HTTPException(400, "A launch count is a whole number.")
-                sessions = body.get("sessions") or []
-                if (
-                    not isinstance(sessions, list)
-                    or len(sessions) > MAX_ITEMS
-                    or not all(isinstance(s, str) for s in sessions)
-                ):
-                    raise _bad("Name the sessions launched from this worklist.")
-                await conn.execute(
-                    "UPDATE worklists SET launched_at = now() WHERE id = %s", (wid,)
-                )
-                await conn.execute(
-                    "UPDATE items SET launched_by = %s, launched_at = now()"
-                    " WHERE worklist_id = %s AND session_id = ANY(%s)",
-                    (username, wid, sessions),
-                )
-                await self._event(
-                    conn,
-                    wid,
-                    username,
-                    "launched",
-                    detail={"sessions": count},
-                )
             changes = {
                 k: body[k]
                 for k in ("name", "kind", "command", "inputs", "scans")
@@ -784,6 +758,49 @@ class Store:
                 )
                 for key in runs_with:
                     await self._event(conn, wid, username, key)
+
+    async def launching(self, username: str, worklist_id: str) -> tuple[dict, set[str]]:
+        """What a member launches from a processing worklist: its command, and its sessions."""
+        wid = _id(worklist_id)
+        async with self.connection() as conn:
+            await self._role(conn, wid, username)
+            w = await (
+                await conn.execute(
+                    "SELECT kind, command FROM worklists WHERE id = %s", (wid,)
+                )
+            ).fetchone()
+            items = await (
+                await conn.execute(
+                    "SELECT session_id FROM items WHERE worklist_id = %s", (wid,)
+                )
+            ).fetchall()
+        if w["kind"] != "process" or not w["command"]:
+            raise _bad("Only a processing worklist launches a command.")
+        return w["command"], {i["session_id"] for i in items}
+
+    async def launched(
+        self, username: str, worklist_id: str, sessions: list[str], count: int
+    ) -> str | None:
+        """Records a member's launch: when, and who launched each session XNAT took."""
+        wid = _id(worklist_id)
+        async with self.connection() as conn, conn.transaction():
+            await self._role(conn, wid, username)
+            row = await (
+                await conn.execute(
+                    "UPDATE worklists SET launched_at = now() WHERE id = %s"
+                    " RETURNING launched_at",
+                    (wid,),
+                )
+            ).fetchone()
+            await conn.execute(
+                "UPDATE items SET launched_by = %s, launched_at = now()"
+                " WHERE worklist_id = %s AND session_id = ANY(%s)",
+                (username, wid, sessions),
+            )
+            await self._event(
+                conn, wid, username, "launched", detail={"sessions": count}
+            )
+        return _iso(row["launched_at"])
 
     async def delete(self, username: str, worklist_id: str) -> None:
         wid = _id(worklist_id)

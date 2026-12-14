@@ -1019,10 +1019,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.patch(LISTS_PATH + "/{wid}")
     async def update_worklist(wid: str, user: CurrentUser, body: dict = Body()):
-        if "launched" in body:
-            process.require_launch(app.state.settings)
         await lists().update(user.username, wid, body)
         return {"ok": True}
+
+    @app.post(LISTS_PATH + "/{wid}/launch")
+    async def launch_worklist(
+        wid: str,
+        user: CurrentUser,
+        sessions: list[str] = Body([], max_length=process.MAX_LAUNCH),
+        scans: list[dict[str, str]] = Body([], max_length=process.MAX_LAUNCH),
+        inputs: dict[str, str] | None = Body(None),
+    ):
+        process.require_launch(app.state.settings)
+        store = lists()
+        command, held = await store.launching(user.username, wid)
+        targets = [(s, None) for s in sessions] + [
+            (t.get("session"), t.get("scan")) for t in scans
+        ]
+        if any(s not in held for s, _ in targets):
+            raise HTTPException(404, "That session is not in this worklist.")
+        found = await process.launch(
+            app.state.settings,
+            user.token,
+            command["wrapperId"],
+            command["root"],
+            targets,
+            await project_of(user, [s for s, _ in targets]),
+            inputs,
+        )
+        at = None
+        if found["launched"]:
+            at = await store.launched(
+                user.username, wid, found["sessions"], found["launched"]
+            )
+        return {**found, "launchedAt": at, "launchedBy": user.username}
 
     @app.delete(LISTS_PATH + "/{wid}")
     async def delete_worklist(wid: str, user: CurrentUser):

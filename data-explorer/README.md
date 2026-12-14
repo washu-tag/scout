@@ -51,9 +51,10 @@ and namespace use the `data-explorer` id too.
   RTSTRUCT and SR scans saved there), or **Process** (an XNAT Container Service command run on every session, below).
 - **Processing** runs XNAT Container Service commands as the signed-in user. Run status is read
   from the containers XNAT shows the user, each with who launched it: their own, and everyone's in
-  projects they own. A worklist also keeps who last launched its command on each session from it,
-  so a member sees "Launched" and by whom where XNAT hides the run from them, and isn't offered to
-  launch it again. A launch from the worklist that has no run in XNAT after five minutes shows as
+  projects they own. A launch from a worklist is one request to the backend, which checks the
+  launcher is a member and can open each session, launches the worklist's command and records
+  who launched it on each session XNAT took, so a member sees "Launched" and by whom where XNAT
+  hides the run from them, and isn't offered to launch it again. A launch from the worklist that has no run in XNAT after five minutes shows as
   "Did not start" and is offered for a rerun: Container Service starts runs from a queue, and one
   that fails before it starts leaves no container, only an entry in the session's history in the
   legacy view. Commands come from asking XNAT what runs on each session type and on each scan

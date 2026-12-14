@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from contextlib import asynccontextmanager
 
@@ -353,20 +354,21 @@ def test_the_task_changes_until_work_starts(as_user):
         ("put", "items/E1", {"state": "done", "result": {"verdict": "pass"}}),
         ("put", "items/E1", {"state": "todo", "result": {"scans": {"1": "usable"}}}),
         ("put", "items/E1", {"state": "skipped"}),
-        ("patch", "", {"launched": True, "count": 1}),
+        ("post", "launch", {"sessions": ["E1"]}),
     ],
 )
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
-def test_the_task_is_fixed_once_work_starts(as_user, work):
+def test_the_task_is_fixed_once_work_starts(as_user, launches, work):
     alice = as_user("alice")
-    wid = make(alice)
+    wid = make(alice, kind="process", command=DEBUG)
     method, path, body = work
     url = f"/api/worklists/{wid}/{path}".rstrip("/")
     assert getattr(alice, method)(url, json=body).status_code == 200
     refused = alice.patch(f"/api/worklists/{wid}", json={"kind": "annotate"})
     assert refused.status_code == 409
-    assert alice.patch(f"/api/worklists/{wid}", json={"kind": "qc"}).status_code == 200
-    assert alice.get(f"/api/worklists/{wid}").json()["kind"] == "qc"
+    same = {"kind": "process", "command": DEBUG}
+    assert alice.patch(f"/api/worklists/{wid}", json=same).status_code == 200
+    assert alice.get(f"/api/worklists/{wid}").json()["kind"] == "process"
 
 
 def test_a_worklist_keeps_an_owner(as_user):
@@ -800,13 +802,14 @@ def test_a_worklist_asks_xnat_about_its_own_sessions_only(as_user, xnat_access):
     assert [sorted(ids) for ids in xnat_access] == [["E1", "E2", "E3", "E4"]] * 2
 
 
-def test_a_launch_is_recorded_only_where_launching_is_on(as_user):
-    wid = make(as_user("alice"))
+def test_a_worklist_launches_only_where_launching_is_on(as_user, launches):
+    wid = make(as_user("alice"), kind="process", command=DEBUG)
     as_user("alice").put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
-    response = as_user("bob").patch(
-        f"/api/worklists/{wid}", json={"launched": True, "count": 3}
+    response = as_user("bob").post(
+        f"/api/worklists/{wid}/launch", json={"sessions": ["E1"]}
     )
     assert response.status_code == 403
+    assert launches == []
     activity = as_user("alice").get(f"/api/worklists/{wid}").json()["activity"]
     assert not [a for a in activity if a["action"] == "launched"]
 
@@ -880,33 +883,79 @@ def test_a_scan_command_keeps_the_scans_it_runs_on(as_user):
     assert refused.status_code == 400
 
 
-def test_members_see_who_launched_each_session(as_user):
+@pytest.fixture
+def launches(monkeypatch):
+    """XNAT's bulk launches, which take every target but E2."""
+    sent = []
+
+    async def post(settings, token, path, body):
+        sent.append((token, path, body))
+        targets = json.loads(body["session"])
+        return {
+            "successes": [{"params": {"session": t}} for t in targets if "E2" not in t],
+            "failures": [{"message": "no"} for t in targets if "E2" in t],
+        }
+
+    monkeypatch.setattr(xnat, "post_json", post)
+    return sent
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
+    as_user, launches
+):
     alice = as_user("alice")
-    alice.app.state.settings.allow_launch = True
-    wid = make(alice, kind="process", command=DEBUG)
+    wid = make(alice, kind="process", command={**DEBUG, "inputs": {"x": "1"}})
     alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
-    launched = alice.patch(
-        f"/api/worklists/{wid}",
-        json={"launched": True, "count": 2, "sessions": ["E1", "E2", "E9"]},
+    bob = as_user("bob")
+    url = f"/api/worklists/{wid}/launch"
+    launched = bob.post(url, json={"sessions": ["E1", "E2"], "inputs": {"x": "2"}})
+    assert launched.status_code == 200, launched.text
+    body = launched.json()
+    assert (body["launched"], body["failed"], body["sessions"]) == (1, 1, ["E1"])
+    assert body["launchedBy"] == "bob" and body["launchedAt"]
+    assert launches == [
+        (
+            "bob",
+            "/xapi/projects/P1/wrappers/4/root/session/bulklaunch",
+            {
+                "x": "2",
+                "session": '["/archive/experiments/E1", "/archive/experiments/E2"]',
+            },
+        )
+    ]
+    w = as_user("alice").get(f"/api/worklists/{wid}").json()
+    items = {i["id"]: i["launchedBy"] for i in w["items"]}
+    assert items == {"E1": "bob", "E2": None, "E3": None, "E4": None}
+    assert w["launchedAt"] == body["launchedAt"]
+    assert [a["detail"] for a in w["activity"] if a["action"] == "launched"] == [
+        {"sessions": 1}
+    ]
+    assert as_user("bob").post(url, json={"sessions": ["E3"]}).status_code == 404
+    assert as_user("carol").post(url, json={"sessions": ["E1"]}).status_code == 404
+    qc = make(as_user("alice"))
+    refused = as_user("alice").post(
+        f"/api/worklists/{qc}/launch", json={"sessions": ["E1"]}
     )
-    assert launched.status_code == 200
-    items = {
-        i["id"]: i for i in as_user("bob").get(f"/api/worklists/{wid}").json()["items"]
-    }
-    assert items["E1"]["launchedBy"] == "alice" and items["E1"]["launchedAt"]
-    assert items["E4"]["launchedBy"] is None
+    assert refused.status_code == 400
+    assert len(launches) == 1
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_the_launch_marker_is_not_written_directly(as_user, launches):
     alice = as_user("alice")
-    bad = alice.patch(
-        f"/api/worklists/{wid}", json={"launched": True, "count": 1, "sessions": "E1"}
-    )
-    assert bad.status_code == 400
+    wid = make(alice, kind="process", command=DEBUG)
+    marker = {"launched": True, "count": 2, "sessions": ["E1"]}
+    alice.patch(f"/api/worklists/{wid}", json=marker)
+    w = alice.get(f"/api/worklists/{wid}").json()
+    assert w["launchedAt"] is None
+    assert {i["launchedBy"] for i in w["items"]} == {None}
     other = {**DEBUG, "wrapperId": 5, "label": "debug-scan"}
+    alice.post(f"/api/worklists/{wid}/launch", json={"sessions": ["E1"]})
     changed = alice.patch(
         f"/api/worklists/{wid}", json={"kind": "process", "command": other}
     )
     assert changed.status_code == 409
-    items = {i["id"]: i for i in alice.get(f"/api/worklists/{wid}").json()["items"]}
-    assert items["E1"]["launchedBy"] == "alice"
 
 
 @pytest.mark.parametrize("outage", [PoolTimeout, psycopg.OperationalError])
