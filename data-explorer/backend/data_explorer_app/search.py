@@ -74,7 +74,8 @@ MAX_SCAN_TERMS = 5
 ALL_SCANS_MAX = 5000
 MODALITY = re.compile(r"^[A-Z0-9]{1,16}(\\[A-Z0-9]{1,16})?$")
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-MAX_LOOKUP = 1000
+# The most sessions one request names: a lookup, a worklist, a download.
+MAX_SESSIONS = 1000
 MAX_SIZE = 100
 # Paging a merged view reads each type's rows ahead in blocks of this many.
 BLOCK = 2000
@@ -148,8 +149,8 @@ def modalities(values: Any) -> tuple[str, ...]:
 
 
 def session_ids(values: Any) -> list[str]:
-    if not isinstance(values, list) or len(values) > MAX_LOOKUP:
-        raise bad(f"Look up at most {MAX_LOOKUP} sessions at a time.")
+    if not isinstance(values, list) or len(values) > MAX_SESSIONS:
+        raise bad(f"Look up at most {MAX_SESSIONS} sessions at a time.")
     if not all(isinstance(v, str) and xnat.XNAT_ID.fullmatch(v) for v in values):
         raise bad("That is not a session ID.")
     return list(dict.fromkeys(values))
@@ -489,10 +490,6 @@ class Searches:
         self._tokens.move_to_end((username, token))
         return saved, view
 
-    def by_token(self, username: str, token: str) -> Saved | None:
-        found = self.find_token(username, token)
-        return found[0] if found else None
-
     def drop_user(self, username: str) -> None:
         for key in [k for k, s in self._saved.items() if s.username == username]:
             self._drop(key)
@@ -545,7 +542,7 @@ async def _with_every_scan(viewer: Viewer, xsi: str, filters: Filters) -> list[s
                 search_rows(
                     viewer, xsi, columns, [scan_type(xsi, entry), any_id(xsi, c)]
                 )
-                for c in _chunks(sorted(ids), MAX_LOOKUP)
+                for c in _chunks(sorted(ids), MAX_SESSIONS)
             )
         )
         return {str(r.get("id") or "") for rows in found for r in rows} & ids
@@ -572,7 +569,7 @@ async def all_scans_parts(
     viewer: Viewer, filters: Filters
 ) -> tuple[list[Part], tuple[str, ...]]:
     """A Find's saved searches when it wants every scan type: the sessions found to have them,
-    by ID, at most MAX_LOOKUP to a search, since XNAT can't join a session's scans twice in one
+    by ID, at most MAX_SESSIONS to a search, since XNAT can't join a session's scans twice in one
     search."""
 
     async def one(xsi: str) -> tuple[str, list[str]]:
@@ -585,7 +582,7 @@ async def all_scans_parts(
         *(
             build_part(viewer, xsi, session_columns(xsi), [any_id(xsi, chunk)])
             for xsi, ids in found
-            for chunk in _chunks(ids, MAX_LOOKUP)
+            for chunk in _chunks(ids, MAX_SESSIONS)
         )
     )
     return list(parts), skipped
@@ -886,7 +883,7 @@ async def labels_in(
     found = await asyncio.gather(
         *(
             labels(chunk, some)
-            for chunk in _chunks(ids, MAX_LOOKUP)
+            for chunk in _chunks(ids, MAX_SESSIONS)
             for some in _chunks(projects, LABEL_PROJECTS)
         )
     )
@@ -985,7 +982,7 @@ async def learn_shared(
     sessions = [s for rows in found for s in rows if s["id"]]
     if len(sessions) > SHARED_MAX:
         return
-    for chunk in _chunks(sessions, MAX_LOOKUP):
+    for chunk in _chunks(sessions, MAX_SESSIONS):
         await relabel(viewer, chunk, readable)
     if saved.generation == generation:
         saved.shared = {
@@ -1041,17 +1038,11 @@ async def lookup(viewer: Viewer, ids: list[str]) -> list[dict]:
     return sessions
 
 
-async def visible(viewer: Viewer, ids: list[str]) -> set[str]:
-    out: set[str] = set()
-    for chunk in _chunks(list(dict.fromkeys(ids)), MAX_LOOKUP):
-        out |= {s["id"] for s in await lookup(viewer, chunk)}
-    return out
-
-
 async def placed(viewer: Viewer, ids: list[str]) -> dict[str, dict]:
-    """Each readable session's XNAT project and labels, for calls to XNAT about it."""
+    """Each of these sessions the user can read, by ID, with its XNAT project and labels, for
+    checks and for calls to XNAT about it; asked MAX_SESSIONS at a time."""
     out = {}
-    for chunk in _chunks(list(dict.fromkeys(ids)), MAX_LOOKUP):
+    for chunk in _chunks(list(dict.fromkeys(ids)), MAX_SESSIONS):
         for s in await lookup(viewer, chunk):
             out[s["id"]] = s
     return out

@@ -8,9 +8,10 @@ import pytest
 from data_explorer_app import notices, xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
+from data_explorer_app.db import MIGRATIONS, UNAVAILABLE, Database
 from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
-from data_explorer_app.worklists import MIGRATIONS, UNAVAILABLE, Store
+from data_explorer_app.worklists import Worklists
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from psycopg_pool import PoolTimeout
@@ -247,8 +248,9 @@ def test_next_wraps_after_the_current_session(as_user):
 
 def test_two_readers_never_claim_the_same_session(db):
     async def run():
-        store = Store(db)
-        await store.open()
+        database = Database(db)
+        await database.open()
+        store = Worklists(database)
         wid = await store.create(
             "alice",
             {
@@ -266,7 +268,7 @@ def test_two_readers_never_claim_the_same_session(db):
             *(store.take_next(n, wid, sees(everyone), None) for n in readers)
         )
         assert await store.take_next("reader0", wid, sees(everyone), None) == picks[0]
-        await store.close()
+        await database.close()
         return picks
 
     picks = asyncio.run(run())
@@ -275,8 +277,9 @@ def test_two_readers_never_claim_the_same_session(db):
 
 def test_next_rechecks_membership_after_the_visibility_lookup(db):
     async def run():
-        store = Store(db)
-        await store.open()
+        database = Database(db)
+        await database.open()
+        store = Worklists(database)
         try:
             wid = await store.create(
                 "alice",
@@ -295,15 +298,16 @@ def test_next_rechecks_membership_after_the_visibility_lookup(db):
             detail = await store.detail("alice", wid, sees(["E1"]))
             assert detail["items"][0]["assignee"] is None
         finally:
-            await store.close()
+            await database.close()
 
     asyncio.run(run())
 
 
 def test_next_takes_own_items_then_unassigned_ones_after_the_current_session(db):
     async def run():
-        store = Store(db)
-        await store.open()
+        database = Database(db)
+        await database.open()
+        store = Worklists(database)
         ids = [f"E{n}" for n in range(8)]
         everyone = set(ids)
         wid = await store.create(
@@ -324,7 +328,7 @@ def test_next_takes_own_items_then_unassigned_ones_after_the_current_session(db)
         while after := await store.take_next("bob", wid, sees(bob_sees), after):
             picks.append(after)
             await store.set_item("bob", wid, after, {"state": "done"}, sees(bob_sees))
-        await store.close()
+        await database.close()
         return picks
 
     assert asyncio.run(run()) == ["E5", "E1", "E3", "E4", "E7", "E0"]
@@ -783,9 +787,9 @@ def test_a_worklists_task_is_one_of_its_kinds(as_user):
 
 def test_the_schema_is_created_once_and_its_version_recorded(db):
     async def start():
-        store = Store(db)
-        await store.open()
-        await store.close()
+        database = Database(db)
+        await database.open()
+        await database.close()
 
     asyncio.run(start())
     asyncio.run(start())
@@ -970,7 +974,7 @@ def test_a_database_outage_answers_503_but_spares_what_is_only_recorded(
         raise outage("Postgres is out of reach")
         yield
 
-    monkeypatch.setattr(alice.app.state.lists, "connection", down)
+    monkeypatch.setattr(alice.app.state.db, "connection", down)
     for method, path, body in (
         ("get", "/api/worklists", None),
         ("get", f"/api/worklists/{wid}", None),

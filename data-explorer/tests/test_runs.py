@@ -8,8 +8,10 @@ import os
 import httpx
 import pytest
 from data_explorer_app import notices, process
+from data_explorer_app.db import Database
+from data_explorer_app.delivery import LaunchIds as KeptLaunchIds
+from data_explorer_app.delivery import RunNotices
 from data_explorer_app.settings import Settings
-from data_explorer_app.worklists import Store
 from fakexnat import LaunchIds, mock_xnat
 from fastapi import HTTPException
 
@@ -251,28 +253,29 @@ def test_the_finished_notice_counts_the_runs_and_links_to_the_launch(monkeypatch
 
 
 class FakeNotices:
-    """The run_notices table, as Store keeps it: each claimed notice, and whether it was sent."""
+    """The run_notices table, as RunNotices keeps it: each claimed notice, and whether it was
+    sent."""
 
     def __init__(self):
         self.rows = {}
 
-    async def run_notices(self, username, launches):
+    async def told(self, username, launches):
         return {
             launch
             for (user, launch), sent in self.rows.items()
             if user == username and launch in launches and sent
         }
 
-    async def claim_run_notice(self, username, launch):
+    async def claim(self, username, launch):
         if (username, launch) in self.rows:
             return False
         self.rows[(username, launch)] = False
         return True
 
-    async def sent_run_notice(self, username, launch):
+    async def sent(self, username, launch):
         self.rows[(username, launch)] = True
 
-    async def release_run_notice(self, username, launch):
+    async def release(self, username, launch):
         if not self.rows.get((username, launch)):
             self.rows.pop((username, launch), None)
 
@@ -294,7 +297,7 @@ def notify(monkeypatch, signed_in):
     monkeypatch.setattr(process, "finished_launches", finished)
     monkeypatch.setattr(notices, "runs_finished", runs_finished)
     client = signed_in("jsmith", notifications_url="http://launchpad")
-    client.app.state.lists = FakeNotices()
+    client.app.state.notices = FakeNotices()
 
     def post():
         return client.post("/api/process/notify", json={}).json()
@@ -307,7 +310,7 @@ def test_each_ended_launch_is_told_once(notify):
     assert post() == {"pending": 1, "sent": 2}
     assert post() == {"pending": 1, "sent": 0}
     assert told == [("jsmith", "A"), ("jsmith", "B")]
-    assert set(client.app.state.lists.rows.values()) == {True}
+    assert set(client.app.state.notices.rows.values()) == {True}
 
 
 def test_a_notice_the_launchpad_refused_is_sent_again(notify):
@@ -328,7 +331,7 @@ def test_nothing_is_sent_without_notifications(monkeypatch, signed_in):
 
     monkeypatch.setattr(process, "finished_launches", finished)
     client = signed_in("jsmith")
-    client.app.state.lists = FakeNotices()
+    client.app.state.notices = FakeNotices()
     assert client.post("/api/process/notify", json={}).json() == {
         "pending": 0,
         "sent": 0,
@@ -364,33 +367,32 @@ def test_a_notice_is_claimed_once_until_sent_or_its_claim_runs_out():
         conn.execute("CREATE SCHEMA public")
 
     async def run():
-        store = Store(DATABASE_URL)
-        await store.open()
+        db = Database(DATABASE_URL)
+        await db.open()
+        store = RunNotices(db)
         out = {
-            "first": await asyncio.gather(
-                *(store.claim_run_notice("u", "L") for _ in range(5))
-            )
+            "first": await asyncio.gather(*(store.claim("u", "L") for _ in range(5)))
         }
-        out["told while claimed"] = await store.run_notices("u", ["L"])
-        out["claimed again"] = await store.claim_run_notice("u", "L")
-        async with store.connection() as conn:
+        out["told while claimed"] = await store.told("u", ["L"])
+        out["claimed again"] = await store.claim("u", "L")
+        async with db.connection() as conn:
             await conn.execute(
                 "UPDATE run_notices SET claimed_at = now() - interval '1 hour'"
             )
-        out["after a lost claim"] = await store.claim_run_notice("u", "L")
-        await store.sent_run_notice("u", "L")
-        out["told"] = await store.run_notices("u", ["L", "M"])
-        async with store.connection() as conn:
+        out["after a lost claim"] = await store.claim("u", "L")
+        await store.sent("u", "L")
+        out["told"] = await store.told("u", ["L", "M"])
+        async with db.connection() as conn:
             await conn.execute(
                 "UPDATE run_notices SET claimed_at = now() - interval '1 hour'"
             )
-        out["after sending"] = await store.claim_run_notice("u", "L")
-        await store.release_run_notice("u", "L")
-        out["after a release of a sent one"] = await store.run_notices("u", ["L"])
-        out["other user"] = await store.claim_run_notice("v", "L")
-        await store.release_run_notice("v", "L")
-        out["after a release"] = await store.claim_run_notice("v", "L")
-        await store.close()
+        out["after sending"] = await store.claim("u", "L")
+        await store.release("u", "L")
+        out["after a release of a sent one"] = await store.told("u", ["L"])
+        out["other user"] = await store.claim("v", "L")
+        await store.release("v", "L")
+        out["after a release"] = await store.claim("v", "L")
+        await db.close()
         return out
 
     out = asyncio.run(run())
@@ -416,12 +418,14 @@ def test_launch_ids_outlive_the_process_in_postgres(monkeypatch):
     seen = xnat_with(monkeypatch, [flow(1), flow(2)], jobs={"1": "A", "2": "A"})
 
     async def poll():
-        store = Store(DATABASE_URL)
-        await store.open()
+        db = Database(DATABASE_URL)
+        await db.open()
         try:
-            return await process.finished_launches(Settings(), "t", "jsmith", 7, store)
+            return await process.finished_launches(
+                Settings(), "t", "jsmith", 7, KeptLaunchIds(db)
+            )
         finally:
-            await store.close()
+            await db.close()
 
     for _ in range(2):
         done, going = asyncio.run(poll())

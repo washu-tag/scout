@@ -191,16 +191,11 @@ async def kill(settings: Settings, token: str, project: str, container_id) -> No
         f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}"
         f"/containers/{_container(container_id)}/kill"
     )
-    try:
-        await xnat.post(settings, token, path)
-    except HTTPException as exc:
-        if exc.status_code == 403:
-            raise HTTPException(
-                403,
-                "XNAT did not let you cancel this run. The person who launched it, the"
-                " project's owners and site data admins can.",
-            ) from None
-        raise
+    await xnat.refused_as(
+        xnat.post(settings, token, path),
+        "XNAT did not let you cancel this run. The person who launched it, the"
+        " project's owners and site data admins can.",
+    )
 
 
 async def log(
@@ -215,12 +210,16 @@ async def log(
         raise HTTPException(400, "That is not a valid log.")
     query = {"since": _check(since, _SINCE, "log position")} if since else {}
     try:
-        found = await xnat.json_get(
-            settings,
-            token,
-            f"/xapi/containers/{container}/logSince/{file}",
-            query,
-            2 * xnat.TEXT_BYTES,
+        found = await xnat.refused_as(
+            xnat.json_get(
+                settings,
+                token,
+                f"/xapi/containers/{container}/logSince/{file}",
+                query,
+                2 * xnat.TEXT_BYTES,
+            ),
+            "XNAT does not let you read this run's log. The person who launched it"
+            " and the project's owners can.",
         )
     except xnat.TooLarge:
         return {
@@ -230,14 +229,6 @@ async def log(
             "whole": True,
             "tooLarge": True,
         }
-    except HTTPException as exc:
-        if exc.status_code == 403:
-            raise HTTPException(
-                403,
-                "XNAT does not let you read this run's log. The person who launched it"
-                " and the project's owners can.",
-            ) from None
-        raise
     text = found.get("content") if isinstance(found, dict) else None
     if not isinstance(text, str):
         raise HTTPException(502, "XNAT did not return the log.")
@@ -687,15 +678,6 @@ async def launch(
 _OWNERS_ONLY = "XNAT lets only the project's owners change its command defaults."
 
 
-async def _as_owner(call):
-    try:
-        return await call
-    except HTTPException as exc:
-        if exc.status_code == 403:
-            raise HTTPException(403, _OWNERS_ONLY) from None
-        raise
-
-
 def _settings_path(settings: Settings, project: str, wrapper_id) -> str:
     require_launch(settings)
     project = _check(project, xnat.PROJECT_ID, "project")
@@ -712,7 +694,9 @@ async def save_defaults(
     is."""
     path = _settings_path(settings, project, wrapper_id) + "/config"
     values = check_inputs(values, "")
-    config = await _as_owner(xnat.json_get(settings, token, path, {}))
+    config = await xnat.refused_as(
+        xnat.json_get(settings, token, path, {}), _OWNERS_ONLY
+    )
     inputs = config.get("inputs") if isinstance(config, dict) else None
     if not isinstance(inputs, dict):
         raise HTTPException(502, "XNAT did not describe the command's settings.")
@@ -720,4 +704,6 @@ async def save_defaults(
         if not isinstance(inputs.get(name), dict):
             raise HTTPException(400, f"{name} is not an input of this command.")
         inputs[name]["default-value"] = value
-    await _as_owner(xnat.post(settings, token, path, config, {"enable": "false"}))
+    await xnat.refused_as(
+        xnat.post(settings, token, path, config, {"enable": "false"}), _OWNERS_ONLY
+    )

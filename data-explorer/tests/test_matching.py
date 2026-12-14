@@ -3,7 +3,7 @@ openid plugin's no-account page, scan types, search columns and counts."""
 
 import pytest
 from data_explorer_app import search, views, xnat
-from data_explorer_app.app import SCAN_XSI
+from data_explorer_app.routes.browse import SCAN_XSI
 from data_explorer_app.settings import Settings
 from fastapi import HTTPException
 
@@ -23,11 +23,6 @@ def test_a_session_without_a_modality_takes_its_types(xsi, modality):
     assert search.session({"key": "E1", "c2": "OT"}, part)["modality"] == "OT"
     rest = views.rest_session({"ID": "E1", "label": "E1", "xsiType": xsi})
     assert rest["modality"] == modality
-
-
-def test_the_openid_plugins_no_account_page_is_read_in_any_case():
-    page = b"<p><b>Message</b> No XNAT account is mapped to this OpenID identity</p>"
-    assert xnat._refused(401, page).status_code == 409
 
 
 @pytest.mark.parametrize(

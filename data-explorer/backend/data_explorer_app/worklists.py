@@ -3,19 +3,16 @@ and every read is narrowed to the sessions the reader's own XNAT access shows, s
 worklist never shares images. Owners share, assign and change the task; readers work items."""
 
 import json
-import re
 from collections.abc import Awaitable, Callable
 from uuid import UUID, uuid4
 
-import psycopg
 from fastapi import HTTPException
-from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from psycopg_pool import AsyncConnectionPool, PoolClosed, PoolTimeout
 
 from . import xnat
-from .members import ROLES as PROJECT_ROLES
+from .db import Database, iso, uuid_or_404
 from .process import check_inputs
+from .search import MAX_SESSIONS
 
 KINDS = ("qc", "annotate", "process")
 # What a processing worklist's command runs on: each session, or scans in each session.
@@ -23,121 +20,10 @@ LEVELS = ("session", "scan")
 ROLES = ("owner", "reader")
 STATES = ("todo", "done", "skipped")
 QUALITY = ("usable", "questionable", "unusable")
-MAX_ITEMS = 1000
 MAX_JSON = 16 * 1024
 NOT_SHARED = "This worklist does not exist or is not shared with you."
-# What a call to the store raises while Postgres is out of reach, or before the app has started
-# or once it has stopped.
-OUTAGES = (PoolTimeout, PoolClosed, psycopg.OperationalError)
-UNAVAILABLE = "Worklist storage is temporarily unavailable."
-# How long a claim on a processing notice holds without the notice being sent: longer than a
-# send can take.
-CLAIM_SECONDS = 300
-# Longer than the Runs page looks back.
-LAUNCH_IDS_KEPT_DAYS = 120
 # Which of these sessions the reader's XNAT access shows, asked of XNAT as the reader.
 Visible = Callable[[list[str]], Awaitable[set[str]]]
-
-# Each entry takes the schema from the version before it to the next; the first creates it.
-# schema_version records the versions applied.
-MIGRATIONS = (
-    """
-CREATE TABLE people (
-    username text PRIMARY KEY,
-    name text NOT NULL DEFAULT '',
-    seen_at timestamptz NOT NULL DEFAULT now(),
-    xnat_at timestamptz
-);
-CREATE TABLE worklists (
-    id uuid PRIMARY KEY,
-    name text NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('qc', 'annotate', 'process')),
-    command jsonb,
-    ask text NOT NULL DEFAULT '',
-    filter jsonb NOT NULL DEFAULT '{}',
-    created_by text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    launched_at timestamptz
-);
-CREATE TABLE members (
-    worklist_id uuid NOT NULL REFERENCES worklists ON DELETE CASCADE,
-    username text NOT NULL,
-    role text NOT NULL CHECK (role IN ('owner', 'reader')),
-    added_by text NOT NULL,
-    added_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (worklist_id, username)
-);
-CREATE INDEX members_username_idx ON members (username);
-CREATE TABLE items (
-    worklist_id uuid NOT NULL REFERENCES worklists ON DELETE CASCADE,
-    session_id text NOT NULL,
-    project text NOT NULL,
-    position integer NOT NULL,
-    state text NOT NULL DEFAULT 'todo' CHECK (state IN ('todo', 'done', 'skipped')),
-    assignee text,
-    assigned_at timestamptz,
-    done_by text,
-    done_at timestamptz,
-    result jsonb,
-    launched_by text,
-    launched_at timestamptz,
-    PRIMARY KEY (worklist_id, session_id)
-);
-CREATE INDEX items_position_idx ON items (worklist_id, position);
-CREATE TABLE events (
-    id bigserial PRIMARY KEY,
-    worklist_id uuid NOT NULL,
-    session_id text,
-    actor text NOT NULL,
-    action text NOT NULL,
-    detail jsonb,
-    at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX events_worklist_idx ON events (worklist_id, id);
-CREATE TABLE downloads (
-    id uuid PRIMARY KEY,
-    username text NOT NULL,
-    mode text NOT NULL,
-    sessions jsonb NOT NULL,
-    scan_types jsonb NOT NULL,
-    formats jsonb NOT NULL,
-    layout text NOT NULL,
-    simplified boolean NOT NULL,
-    catalog text,
-    size bigint,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    status text NOT NULL DEFAULT 'started',
-    files_total integer,
-    files_done integer,
-    bytes_total bigint,
-    bytes_done bigint,
-    failed integer,
-    updated_at timestamptz
-);
-CREATE INDEX downloads_user_idx ON downloads (username, created_at);
-CREATE TABLE access_requests (
-    project text NOT NULL,
-    username text NOT NULL,
-    role text NOT NULL CHECK (role IN ('owner', 'member', 'collaborator')),
-    note text NOT NULL DEFAULT '',
-    asked_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (project, username)
-);
-CREATE TABLE workflow_launches (
-    workflow text PRIMARY KEY,
-    launch text NOT NULL,
-    read_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX workflow_launches_read_idx ON workflow_launches (read_at);
-CREATE TABLE run_notices (
-    username text NOT NULL,
-    launch text NOT NULL,
-    claimed_at timestamptz NOT NULL DEFAULT now(),
-    sent_at timestamptz,
-    PRIMARY KEY (username, launch)
-);
-""",
-)
 
 
 def _bad(message: str) -> HTTPException:
@@ -212,123 +98,15 @@ def _result(value) -> dict | None:
 
 
 def _id(value: str) -> UUID:
-    try:
-        return UUID(value)
-    except (ValueError, TypeError):
-        raise HTTPException(404, NOT_SHARED) from None
+    return uuid_or_404(value, NOT_SHARED)
 
 
-def _iso(value) -> str | None:
-    return value.isoformat() if value else None
-
-
-class Store:
-    def __init__(self, database_url: str):
-        self.pool = AsyncConnectionPool(
-            database_url,
-            open=False,
-            min_size=1,
-            max_size=5,
-            timeout=3,
-            kwargs={
-                "row_factory": dict_row,
-                "connect_timeout": 3,
-                "options": "-c statement_timeout=5000 -c lock_timeout=3000",
-            },
-        )
-
-    async def open(self):
-        await self.pool.open(wait=True, timeout=10)
-        async with self.pool.connection() as conn, conn.transaction():
-            await conn.execute("SELECT pg_advisory_xact_lock(734031006)")
-            await conn.execute(
-                "CREATE TABLE IF NOT EXISTS schema_version (version integer PRIMARY KEY,"
-                " applied_at timestamptz NOT NULL DEFAULT now())"
-            )
-            row = await (
-                await conn.execute("SELECT max(version) AS v FROM schema_version")
-            ).fetchone()
-            current = row["v"] or 0
-            for version, sql in enumerate(MIGRATIONS[current:], current + 1):
-                await conn.execute(sql)
-                await conn.execute(
-                    "INSERT INTO schema_version (version) VALUES (%s)", (version,)
-                )
-
-    async def close(self):
-        await self.pool.close()
+class Worklists:
+    def __init__(self, db: Database):
+        self.db = db
 
     def connection(self):
-        return self.pool.connection()
-
-    async def run_notices(self, username: str, launches: list[str]) -> set[str]:
-        """Which of these launches the user was already told had ended."""
-        async with self.pool.connection() as conn:
-            rows = await (
-                await conn.execute(
-                    "SELECT launch FROM run_notices WHERE username = %s AND launch = ANY(%s)"
-                    " AND sent_at IS NOT NULL",
-                    (username, launches),
-                )
-            ).fetchall()
-        return {r["launch"] for r in rows}
-
-    async def claim_run_notice(self, username: str, launch: str) -> bool:
-        """Takes the notice for one launch, once across every tab and replica, until it is
-        sent or released, or for CLAIM_SECONDS should the claimant stop before either.
-        """
-        async with self.pool.connection() as conn:
-            row = await (
-                await conn.execute(
-                    "INSERT INTO run_notices (username, launch) VALUES (%s, %s)"
-                    " ON CONFLICT (username, launch) DO UPDATE SET claimed_at = now()"
-                    " WHERE run_notices.sent_at IS NULL"
-                    " AND run_notices.claimed_at < now() - make_interval(secs => %s)"
-                    " RETURNING launch",
-                    (username, launch, CLAIM_SECONDS),
-                )
-            ).fetchone()
-        return row is not None
-
-    async def launch_ids(self, workflows: list[str]) -> dict[str, str]:
-        async with self.pool.connection() as conn:
-            rows = await (
-                await conn.execute(
-                    "SELECT workflow, launch FROM workflow_launches WHERE workflow = ANY(%s)",
-                    (workflows,),
-                )
-            ).fetchall()
-        return {r["workflow"]: r["launch"] for r in rows}
-
-    async def keep_launch_ids(self, found: dict[str, str]) -> None:
-        """Keeps launch IDs, dropping those read long before any workflow the app still asks
-        about was made."""
-        async with self.pool.connection() as conn, conn.transaction():
-            async with conn.cursor() as cur:
-                await cur.executemany(
-                    "INSERT INTO workflow_launches (workflow, launch) VALUES (%s, %s)"
-                    " ON CONFLICT (workflow) DO NOTHING",
-                    list(found.items()),
-                )
-            await conn.execute(
-                "DELETE FROM workflow_launches WHERE read_at < now() - make_interval(days => %s)",
-                (LAUNCH_IDS_KEPT_DAYS,),
-            )
-
-    async def sent_run_notice(self, username: str, launch: str) -> None:
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                "UPDATE run_notices SET sent_at = now() WHERE username = %s AND launch = %s",
-                (username, launch),
-            )
-
-    async def release_run_notice(self, username: str, launch: str) -> None:
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                "DELETE FROM run_notices WHERE username = %s AND launch = %s"
-                " AND sent_at IS NULL",
-                (username, launch),
-            )
+        return self.db.connection()
 
     async def _role(self, conn, wid: UUID, username: str) -> str:
         row = await (
@@ -360,110 +138,6 @@ class Store:
             (wid, session, actor, action, Jsonb(detail) if detail else None),
         )
 
-    async def seen(self, username: str, name: str) -> None:
-        async with self.connection() as conn:
-            await conn.execute(
-                "INSERT INTO people (username, name) VALUES (%s, %s) ON CONFLICT (username)"
-                " DO UPDATE SET name = EXCLUDED.name, seen_at = now()",
-                (username, name[:200]),
-            )
-
-    async def people(self, q: str) -> list[dict]:
-        like = re.sub(r"([%_\\])", r"\\\1", q.strip().lower()) + "%"
-        async with self.connection() as conn:
-            rows = await (
-                await conn.execute(
-                    "SELECT username, name, xnat_at FROM people WHERE lower(username) LIKE %s"
-                    " OR lower(name) LIKE %s OR lower(name) LIKE %s ORDER BY seen_at DESC LIMIT 8",
-                    (like, like, "% " + like),
-                )
-            ).fetchall()
-        return [
-            {
-                "username": r["username"],
-                "login": xnat.login(r["username"]),
-                "name": r["name"],
-                "xnat": r["xnat_at"] is not None,
-            }
-            for r in rows
-        ]
-
-    async def xnat_seen(self, username: str) -> None:
-        """Records that XNAT answered as this user, so they have an XNAT account to add to a
-        project. XNAT emails an invitation to a name it doesn't know, so only these are added.
-        """
-        async with self.connection() as conn:
-            await conn.execute(
-                "INSERT INTO people (username, xnat_at) VALUES (%s, now()) ON CONFLICT (username)"
-                " DO UPDATE SET xnat_at = now()"
-                " WHERE people.xnat_at IS NULL OR people.xnat_at < now() - interval '1 day'",
-                (username,),
-            )
-
-    async def usernames(self, logins: set[str]) -> list[str]:
-        async with self.connection() as conn:
-            rows = await (await conn.execute("SELECT username FROM people")).fetchall()
-        return [r["username"] for r in rows if xnat.login(r["username"]) in logins]
-
-    async def knows_xnat(self, username: str) -> bool:
-        async with self.connection() as conn:
-            row = await (
-                await conn.execute(
-                    "SELECT 1 FROM people WHERE username = %s AND xnat_at IS NOT NULL",
-                    (username,),
-                )
-            ).fetchone()
-        return row is not None
-
-    async def ask_access(
-        self, project: str, username: str, role: str, note: str
-    ) -> None:
-        if role not in PROJECT_ROLES:
-            raise _bad("Ask to be an owner, member or collaborator.")
-        note = _text(note, 1000, "note")
-        async with self.connection() as conn:
-            await conn.execute(
-                "INSERT INTO access_requests (project, username, role, note)"
-                " VALUES (%s, %s, %s, %s) ON CONFLICT (project, username)"
-                " DO UPDATE SET role = EXCLUDED.role, note = EXCLUDED.note, asked_at = now()",
-                (project, username, role, note),
-            )
-
-    async def access_requests(
-        self, project: str, username: str | None = None
-    ) -> list[dict]:
-        """A project's waiting requests, or only this user's own when a username is given."""
-        async with self.connection() as conn:
-            rows = await (
-                await conn.execute(
-                    "SELECT r.username, coalesce(p.name, '') AS name, r.role, r.note, r.asked_at"
-                    " FROM access_requests r LEFT JOIN people p ON p.username = r.username"
-                    " WHERE r.project = %s AND (%s::text IS NULL OR r.username = %s)"
-                    " ORDER BY r.asked_at",
-                    (project, username, username),
-                )
-            ).fetchall()
-        return [
-            {
-                "username": r["username"],
-                "name": r["name"] or r["username"],
-                "role": r["role"],
-                "note": r["note"],
-                "askedAt": _iso(r["asked_at"]),
-            }
-            for r in rows
-        ]
-
-    async def drop_request(self, project: str, username: str) -> bool:
-        async with self.connection() as conn:
-            row = await (
-                await conn.execute(
-                    "DELETE FROM access_requests WHERE project = %s AND username = %s RETURNING 1",
-                    (project, username),
-                )
-            ).fetchone()
-        return row is not None
-
     async def summaries(self, username: str) -> list[dict]:
         async with self.connection() as conn:
             rows = await (
@@ -493,8 +167,8 @@ class Store:
                 "role": r["role"],
                 "createdBy": r["created_by"],
                 "createdByName": r["created_by_name"],
-                "created": _iso(r["created_at"]),
-                "launchedAt": _iso(r["launched_at"]),
+                "created": iso(r["created_at"]),
+                "launchedAt": iso(r["launched_at"]),
                 "people": r["people"],
                 "counts": {
                     k: r[k] for k in ("total", "todo", "done", "skipped", "mine")
@@ -514,8 +188,8 @@ class Store:
         ask = _text(body.get("ask") or "", 500, "request")
         flt = _json(body.get("filter") or {}, "filter")
         items = body.get("items")
-        if not isinstance(items, list) or not 0 < len(items) <= MAX_ITEMS:
-            raise _bad(f"A worklist holds one to {MAX_ITEMS} sessions.")
+        if not isinstance(items, list) or not 0 < len(items) <= MAX_SESSIONS:
+            raise _bad(f"A worklist holds one to {MAX_SESSIONS} sessions.")
         rows, seen = [], set()
         for it in items:
             sid = it.get("session") if isinstance(it, dict) else None
@@ -578,8 +252,8 @@ class Store:
     ) -> int:
         """Appends sessions the owner's XNAT access shows; ones already listed are skipped."""
         wid = _id(worklist_id)
-        if not isinstance(sessions, list) or not 0 < len(sessions) <= MAX_ITEMS:
-            raise _bad(f"Add one to {MAX_ITEMS} sessions at a time.")
+        if not isinstance(sessions, list) or not 0 < len(sessions) <= MAX_SESSIONS:
+            raise _bad(f"Add one to {MAX_SESSIONS} sessions at a time.")
         if any(not isinstance(s, str) or s not in project_of for s in sessions):
             raise HTTPException(404, "A session to add is not in your XNAT projects.")
         async with self.connection() as conn, conn.transaction():
@@ -603,8 +277,8 @@ class Store:
                 ).fetchall()
             }
             new = [s for s in dict.fromkeys(sessions) if s not in have]
-            if row["n"] + len(new) > MAX_ITEMS:
-                raise _bad(f"A worklist holds up to {MAX_ITEMS} sessions.")
+            if row["n"] + len(new) > MAX_SESSIONS:
+                raise _bad(f"A worklist holds up to {MAX_SESSIONS} sessions.")
             async with conn.cursor() as cur:
                 await cur.executemany(
                     "INSERT INTO items (worklist_id, session_id, project, position)"
@@ -657,8 +331,8 @@ class Store:
             "ask": w["ask"],
             "filter": w["filter"],
             "createdBy": w["created_by"],
-            "created": _iso(w["created_at"]),
-            "launchedAt": _iso(w["launched_at"]),
+            "created": iso(w["created_at"]),
+            "launchedAt": iso(w["launched_at"]),
             "role": role,
             "members": [dict(m) for m in members],
             "hidden": len(items) - len(shown),
@@ -670,10 +344,10 @@ class Store:
                     "state": i["state"],
                     "assignee": i["assignee"],
                     "doneBy": i["done_by"],
-                    "doneAt": _iso(i["done_at"]),
+                    "doneAt": iso(i["done_at"]),
                     "result": i["result"],
                     "launchedBy": i["launched_by"],
-                    "launchedAt": _iso(i["launched_at"]),
+                    "launchedAt": iso(i["launched_at"]),
                 }
                 for i in shown
             ],
@@ -683,7 +357,7 @@ class Store:
                     "action": e["action"],
                     "session": e["session_id"],
                     "detail": e["detail"],
-                    "at": _iso(e["at"]),
+                    "at": iso(e["at"]),
                 }
                 for e in events
                 if e["session_id"] is None or e["session_id"] in seen
@@ -800,7 +474,7 @@ class Store:
             await self._event(
                 conn, wid, username, "launched", detail={"sessions": count}
             )
-        return _iso(row["launched_at"])
+        return iso(row["launched_at"])
 
     async def delete(self, username: str, worklist_id: str) -> None:
         wid = _id(worklist_id)
@@ -889,7 +563,7 @@ class Store:
             seen = list(await visible([i["session_id"] for i in open_items]))
         elif (
             not isinstance(sessions, list)
-            or not 0 < len(sessions) <= MAX_ITEMS
+            or not 0 < len(sessions) <= MAX_SESSIONS
             or not all(isinstance(s, str) for s in sessions)
             or set(sessions) - await visible(sessions)
         ):
@@ -1015,7 +689,7 @@ class Store:
         return {
             "assignee": row["assignee"],
             "doneBy": row["done_by"],
-            "doneAt": _iso(row["done_at"]),
+            "doneAt": iso(row["done_at"]),
         }
 
     async def take_next(
@@ -1064,140 +738,3 @@ class Store:
                 )
             ).fetchone()
         return row["session_id"] if row else None
-
-
-DOWNLOAD_MODES = ("zip", "part", "folder", "parts")
-
-
-async def record_download(
-    store: "Store",
-    username: str,
-    mode: str,
-    plan: dict,
-    catalog: str | None = None,
-    size: int | None = None,
-    download_id: str | None = None,
-) -> str:
-    """Keeps who downloaded which sessions, what and how: the download log, and the plan a
-    download tab works from. The page may name the download, so it can open the tab before the
-    plan is saved; saving the same id again is a no-op for its owner."""
-    if mode not in DOWNLOAD_MODES:
-        raise _bad("That is not a valid download.")
-    try:
-        did = UUID(download_id) if download_id else uuid4()
-    except (ValueError, TypeError):
-        raise _bad("That is not a valid download id.") from None
-    async with store.connection() as conn:
-        await conn.execute(
-            "INSERT INTO downloads (id, username, mode, sessions, scan_types, formats, layout,"
-            " simplified, catalog, size) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-            " ON CONFLICT (id) DO NOTHING",
-            (
-                did,
-                username,
-                mode,
-                Jsonb(plan["sessions"]),
-                Jsonb(plan["scanTypes"]),
-                Jsonb(plan["formats"]),
-                plan["layout"],
-                plan["simplified"],
-                catalog,
-                size,
-            ),
-        )
-        row = await (
-            await conn.execute("SELECT username FROM downloads WHERE id = %s", (did,))
-        ).fetchone()
-    if row["username"] != username:
-        raise HTTPException(409, "That download id is taken.")
-    return str(did)
-
-
-DOWNLOAD_STATES = (
-    "started",
-    "listing",
-    "ready",
-    "running",
-    "paused",
-    "done",
-    "cancelled",
-    "failed",
-)
-
-
-def _download(row) -> dict:
-    return {
-        "id": str(row["id"]),
-        "mode": row["mode"],
-        "sessions": row["sessions"],
-        "scanTypes": row["scan_types"],
-        "formats": row["formats"],
-        "layout": row["layout"],
-        "simplified": row["simplified"],
-        "created": _iso(row["created_at"]),
-        "status": row["status"],
-        "size": row["size"],
-        "filesTotal": row["files_total"],
-        "filesDone": row["files_done"],
-        "bytesTotal": row["bytes_total"],
-        "bytesDone": row["bytes_done"],
-        "failed": row["failed"],
-        "updated": _iso(row["updated_at"]),
-    }
-
-
-async def list_downloads(store: "Store", username: str) -> list[dict]:
-    async with store.connection() as conn:
-        rows = await (
-            await conn.execute(
-                "SELECT * FROM downloads WHERE username = %s ORDER BY created_at DESC LIMIT 50",
-                (username,),
-            )
-        ).fetchall()
-    return [_download(r) for r in rows]
-
-
-async def update_download(
-    store: "Store", username: str, download_id: str, body: dict
-) -> None:
-    """Progress a download tab reports, so the user's list shows where each download got to."""
-    try:
-        did = UUID(download_id)
-    except (ValueError, TypeError):
-        raise HTTPException(404, "This download does not exist.") from None
-    status = body.get("status")
-    if status not in DOWNLOAD_STATES:
-        raise _bad("That is not a valid download status.")
-    numbers = []
-    for key in ("filesTotal", "filesDone", "bytesTotal", "bytesDone", "failed"):
-        value = body.get(key)
-        if value is not None and (not isinstance(value, int) or value < 0):
-            raise _bad("Download progress must be whole numbers.")
-        numbers.append(value)
-    async with store.connection() as conn:
-        result = await conn.execute(
-            "UPDATE downloads SET status = %s, files_total = coalesce(%s, files_total),"
-            " files_done = coalesce(%s, files_done), bytes_total = coalesce(%s, bytes_total),"
-            " bytes_done = coalesce(%s, bytes_done), failed = coalesce(%s, failed),"
-            " updated_at = now() WHERE id = %s AND username = %s",
-            (status, *numbers, did, username),
-        )
-    if not result.rowcount:
-        raise HTTPException(404, "This download does not exist.")
-
-
-async def get_download(store: "Store", username: str, download_id: str) -> dict:
-    try:
-        did = UUID(download_id)
-    except (ValueError, TypeError):
-        raise HTTPException(404, "This download does not exist.") from None
-    async with store.connection() as conn:
-        row = await (
-            await conn.execute(
-                "SELECT * FROM downloads WHERE id = %s AND username = %s",
-                (did, username),
-            )
-        ).fetchone()
-    if not row:
-        raise HTTPException(404, "This download does not exist.")
-    return _download(row)

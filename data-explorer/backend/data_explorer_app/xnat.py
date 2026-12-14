@@ -5,6 +5,7 @@ change."""
 import json
 import re
 import ssl
+from collections.abc import Awaitable
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -68,8 +69,6 @@ TEXT_BYTES = 1024 * 1024
 # XNAT names a saved search after its owner's login and the time it was made.
 SEARCH_ID = re.compile(r"^[A-Za-z0-9_@\-][A-Za-z0-9_.@\-]{0,199}$")
 SEARCH_COLUMN = re.compile(r"^[a-z0-9_]{1,200}$")
-# From the openid plugin's error page, which has no structured field for it.
-NO_ACCOUNT = "no xnat account is mapped"
 UNREACHABLE = "XNAT is not reachable right now."
 CONFLICT = "XNAT refused this request."
 NOT_JSON = "XNAT did not return JSON."
@@ -112,14 +111,20 @@ class Expired(Exception):
 
 def _refused(status: int, body: bytes) -> HTTPException:
     if status in (401, 403):
-        if NO_ACCOUNT in body[:2048].decode("utf-8", "replace").lower():
-            return HTTPException(
-                409, "Open XNAT once to create your account, then reload."
-            )
         return HTTPException(403, "XNAT did not allow this request.")
     if status in (404, 405):
         return HTTPException(404, "Not found in XNAT.")
     return HTTPException(502, f"XNAT answered {status}.")
+
+
+async def refused_as(call: Awaitable, message: str):
+    """`call`, with XNAT's refusal told in `message`: who may do this."""
+    try:
+        return await call
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            raise HTTPException(403, message) from None
+        raise
 
 
 def no_dot_segments(path: str) -> str:

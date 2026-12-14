@@ -357,3 +357,47 @@ def test_a_text_preview_passes_on_xnats_refusal(xnat_file):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(xnat.text(Settings(), "t", TEXT_PATH))
     assert exc.value.status_code == 403
+
+
+def test_every_write_route_takes_only_same_origin_json(signed_in):
+    from data_explorer_app import routes
+
+    client = signed_in()
+    areas = (
+        "auth",
+        "browse",
+        "downloads",
+        "incoming",
+        "members",
+        "process",
+        "worklists",
+    )
+    writes = [
+        (method, route.path.replace("{", "").replace("}", "").replace(":path", ""))
+        for area in areas
+        for route in getattr(routes, area).router.routes
+        if route.path.startswith("/api/")
+        for method in route.methods - {"GET", "HEAD"}
+    ]
+    assert len(writes) > 25
+    for method, path in writes:
+        for headers in (
+            {"origin": "https://evil.example"},
+            {"origin": "null"},
+            {"origin": ""},
+        ):
+            sent = client.request(method, path, json={}, headers=headers)
+            assert sent.status_code == 405, (method, path, headers)
+        if method != "DELETE":
+            form = client.request(
+                method,
+                path,
+                content="a=b",
+                headers={"content-type": "application/x-www-form-urlencoded"},
+            )
+            assert form.status_code == 405, (method, path)
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        assert (
+            client.request(method, "/api/xnat/data/projects", json={}).status_code
+            == 405
+        )

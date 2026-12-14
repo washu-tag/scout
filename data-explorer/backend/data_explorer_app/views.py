@@ -151,8 +151,8 @@ async def project_session_ids(
 ) -> dict:
     """The first `limit` session IDs of a project's view, in its order, for select-all."""
     sort, desc = ordering(sort, order, search.SORTS[:-1])
-    if not 1 <= limit <= search.MAX_LOOKUP:
-        raise bad(f"Ask for 1 to {search.MAX_LOOKUP} sessions.")
+    if not 1 <= limit <= search.MAX_SESSIONS:
+        raise bad(f"Ask for 1 to {search.MAX_SESSIONS} sessions.")
     saved = await _project_searches(
         viewer, searches, project, q, modality, start, end, True
     )
@@ -552,8 +552,8 @@ async def find_page(
 
 async def find_ids(viewer: Viewer, searches: Searches, token: str, limit: int) -> dict:
     saved, view = _found(searches, viewer, token)
-    if not 1 <= limit <= search.MAX_LOOKUP:
-        raise bad(f"Ask for 1 to {search.MAX_LOOKUP} sessions.")
+    if not 1 <= limit <= search.MAX_SESSIONS:
+        raise bad(f"Ask for 1 to {search.MAX_SESSIONS} sessions.")
     sort, desc = view.sort
     rows = await search.page(viewer, saved, sort, desc, 1, limit)
     return {"ids": [search.row_key(r, part) for part, r in rows]}

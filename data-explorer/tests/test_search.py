@@ -528,7 +528,7 @@ def dwi(fake):
 
 def test_all_scan_types_narrow_by_id_and_page_sort_and_count(dwi, monkeypatch):
     monkeypatch.setattr(search, "ALL_SCANS_MAX", 3)
-    monkeypatch.setattr(search, "MAX_LOOKUP", 1)
+    monkeypatch.setattr(search, "MAX_SESSIONS", 1)
     v, s = viewer(), search.Searches()
     body = {"scan": ["dwi", "t1"], "scanAll": True, "size": 1}
     out = run(views.find(v, s, body))
@@ -541,7 +541,7 @@ def test_all_scan_types_narrow_by_id_and_page_sort_and_count(dwi, monkeypatch):
     assert [p["rows"][0]["id"] for p in pages] == ["E01", "E02"]
     asc = run(views.find_page(v, s, out["token"], 1, "date", "asc"))
     assert [r["id"] for r in asc["rows"]] == ["E02"]
-    assert len(s.by_token("alice", out["token"]).parts) == 3
+    assert len(s.find_token("alice", out["token"])[0].parts) == 3
     scan_sets = [b.count('<xdat:child_set method="AND">') for b in dwi.posts]
     assert max(scan_sets) == 1
     by_id = [
@@ -619,8 +619,8 @@ def test_visible_asks_in_chunks_of_a_thousand(fake, monkeypatch):
         return [{"id": i} for i in ids if i == "E01"]
 
     monkeypatch.setattr(search, "lookup", lookup)
-    found = run(search.visible(viewer(), [f"X{n}" for n in range(2500)] + ["E01"]))
-    assert asked == [1000, 1000, 501] and found == {"E01"}
+    found = run(search.placed(viewer(), [f"X{n}" for n in range(2500)] + ["E01"]))
+    assert asked == [1000, 1000, 501] and set(found) == {"E01"}
 
 
 def test_a_session_seen_only_through_a_share_is_under_that_project_with_its_labels(
@@ -657,7 +657,7 @@ def test_find_learns_its_shared_sessions_once_so_pages_need_no_lookups(fake):
     async def scenario():
         v, s = viewer(), search.Searches()
         first = await views.find(v, s, {"from": "2019-01-01", "size": 1})
-        saved = s.by_token("alice", first["token"])
+        saved = s.find_token("alice", first["token"])[0]
         await saved.learning
         assert saved.shared == {"E90": ("P1", "P1_E90", "P1_S90")}
         posts = len(fake.posts)
@@ -694,7 +694,7 @@ def test_find_in_chosen_projects_shows_a_shared_session_under_the_one_it_is_shar
     async def scenario():
         v, s = viewer(), search.Searches()
         here = await views.find(v, s, {**year, "projects": ["P1"]})
-        await s.by_token("alice", here["token"]).learning
+        await s.find_token("alice", here["token"])[0].learning
         again = await views.find_page(v, s, here["token"], 1, None, None)
         both = await views.find(v, s, {**year, "projects": ["P1", "P2"]})
         return here, again, both
@@ -715,7 +715,7 @@ def test_find_learns_nothing_when_every_session_is_in_the_users_projects(fake):
     async def scenario():
         v, s = viewer(), search.Searches()
         first = await views.find(v, s, {"modalities": ["CT"]})
-        return s.by_token("alice", first["token"])
+        return s.find_token("alice", first["token"])[0]
 
     saved = run(scenario())
     assert saved.shared == {} and saved.learning is None

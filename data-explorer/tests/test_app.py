@@ -247,19 +247,23 @@ def test_saved_searches_are_kept_per_user_within_bounds(monkeypatch):
         saved.used_at = clock[0]
         return saved
 
+    def by_token(user, token):
+        found = searches.find_token(user, token)
+        return found[0] if found else None
+
     put("a", 1)
     token = searches.token("a", ("a", 1))
     other = searches.token("a", ("a", 1))
     assert other != token
-    assert searches.by_token("a", token) is searches.get(("a", 1))
-    assert searches.by_token("a", other) is searches.get(("a", 1))
-    assert searches.by_token("b", token) is None
+    assert by_token("a", token) is searches.get(("a", 1))
+    assert by_token("a", other) is searches.get(("a", 1))
+    assert by_token("b", token) is None
     searches.token("a", ("a", 1))
-    assert searches.by_token("a", token) is None
-    assert searches.by_token("a", other) is searches.get(("a", 1))
+    assert by_token("a", token) is None
+    assert by_token("a", other) is searches.get(("a", 1))
     put("b", 1)
     put("b", 2)
-    assert searches.get(("a", 1)) is None and searches.by_token("a", token) is None
+    assert searches.get(("a", 1)) is None and by_token("a", token) is None
     clock[0] = 150
     assert searches.get(("b", 1)) is None
     put("c", 1)
@@ -693,7 +697,7 @@ def test_worklist_writes_need_same_origin(client, origin):
         client.put("/api/worklists/x/items/E1", json={}, headers=origin).status_code
         == 440
     )
-    assert client.delete("/api/xnat/data/projects", headers=origin).status_code == 405
+    assert client.delete("/api/xnat/data/projects", headers=origin).status_code == 440
 
 
 def test_openai_style_model_gets_a_json_schema_and_the_key(monkeypatch):
@@ -853,7 +857,7 @@ def test_download_progress_needs_same_origin(client, origin):
     assert client.patch("/api/downloads/x", json={}).status_code == 405
     assert client.patch("/api/downloads/x", json={}, headers=origin).status_code == 440
     assert client.post("/api/archive/size", json={}, headers=origin).status_code == 440
-    assert client.put("/api/downloads/x", json={}, headers=origin).status_code == 405
+    assert client.put("/api/downloads/x", json={}, headers=origin).status_code == 440
 
 
 def fake_xnat(monkeypatch, routes):
