@@ -52,7 +52,8 @@ database:
   secretName: ''
   secretKey: database-url
 # Tells a project's owners in the launchpad bell when someone asks to join the project, then
-# withdraws the notice once one of them answers and tells the person who asked. Only for a site
+# withdraws the notice once one of them answers and tells the person who asked. Tells a user when
+# every run of one of their processing launches has ended. Only for a site
 # with launchpad notices on: the fragment gives the client a service account that may send, and
 # the app registers as a sender.
 notifications:

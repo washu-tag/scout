@@ -2,7 +2,8 @@ import asyncio
 import base64
 import json
 import re
-from urllib.parse import parse_qs
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -170,3 +171,39 @@ def test_long_names_and_any_username_fit_the_launchpads_limits(scout, people):
     keys = {notices.collapse_key("P" * 128, u) for u in ("élodie", "elodie")}
     assert len(keys) == 2
     assert all(re.fullmatch(r"[\x21-\x7e]{1,200}", k) for k in keys)
+
+
+def test_every_notice_fits_the_senders_launchpad_registration(scout, people):
+    sender = (
+        Path(__file__).parents[2] / "helm/data-explorer/templates/launchpad.yaml"
+    ).read_text()
+    categories = re.search(r"^\s*categories: \[(.*)\]$", sender, re.M)[1].split(", ")
+    prefixes = re.search(r"^\s*pathPrefixes: \[(.*)\]$", sender, re.M)[1].split(", ")
+    ask(scout)
+    asyncio.run(notices.access_answered(SETTINGS, scout["oidc"], "P1", "carol", None))
+    launch = {
+        "launch": "job/1",
+        "command": "dcm2niix",
+        "project": "P1",
+        "sessions": 2,
+        "outcomes": {"complete": 2},
+    }
+    for key in ("job/1", "wf-9"):
+        asyncio.run(
+            notices.runs_finished(
+                SETTINGS, scout["oidc"], "carol", {**launch, "launch": key}
+            )
+        )
+    sent = [json.loads(r.content) for r in scout["launchpad"] if r.method == "POST"]
+    assert {n["category"] for n in sent} == {
+        notices.CATEGORY,
+        notices.DECISION,
+        notices.RUNS,
+    }
+    for notice in sent:
+        assert notice["category"] in categories
+        path = urlsplit(notice["link"]).path
+        assert any(
+            path == p.rstrip("/") or path.startswith(p.rstrip("/") + "/")
+            for p in prefixes
+        ), notice["link"]
