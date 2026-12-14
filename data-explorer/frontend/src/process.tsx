@@ -1403,7 +1403,7 @@ function RunMenuList({
 export function ProcessingTab({ ctx, project }: { ctx: Ctx; project: Project }) {
   const page = useLoad(
     () =>
-      ctx.api.projectSessions(project.id, { sort: 'date', dir: 'desc', page: 0, size: SAMPLED }),
+      ctx.api.projectSessions(project.id, { sort: 'date', dir: 'desc', page: 1, size: SAMPLED }),
     [project.id],
   );
   const sessions = useMemo(() => page.data?.rows || [], [page.data]);
@@ -1417,7 +1417,8 @@ export function ProcessingTab({ ctx, project }: { ctx: Ctx; project: Project }) 
     <div className="wrap" style={{ gap: '16px' }}>
       {error && <Failed error={error} />}
       {!error && !offered.data && <Loading what="commands" />}
-      {offered.data &&
+      {!error &&
+        offered.data &&
         (list.length ? (
           <div className="tbl">
             <table>
