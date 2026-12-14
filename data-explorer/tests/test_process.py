@@ -736,6 +736,8 @@ def test_runs_say_when_and_how_each_was_launched(monkeypatch):
         "root": "session",
         "image": "busybox:latest",
         "status": "Running",
+        "phase": "live",
+        "outcome": None,
         "at": 1700000050000,
         "launched": 1700000030000,
         "launch": "",
@@ -744,6 +746,30 @@ def test_runs_say_when_and_how_each_was_launched(monkeypatch):
         "backend": "",
     }
     assert found[1]["launched"] is None
+
+
+@pytest.mark.parametrize(
+    "status, phase, outcome",
+    [
+        ("Complete", "final", "complete"),
+        ("Failed", "final", "failed"),
+        ("Failed (Killed)", "final", "cancelled"),
+        ("Killed", "final", "cancelled"),
+        ("Died", "final", "failed"),
+        ("Error", "final", "failed"),
+        ("Running", "live", None),
+        ("Finalizing", "live", None),
+        ("Waiting", "live", None),
+        ("Something new", "live", None),
+        ("", "live", None),
+    ],
+)
+def test_each_run_says_whether_it_is_over_and_how_it_ended(
+    monkeypatch, status, phase, outcome
+):
+    fake_get(monkeypatch, [{"id": 1, "status": status, "inputs": [TARGET]}])
+    [run] = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
+    assert (run["phase"], run["outcome"]) == (phase, outcome)
 
 
 def test_a_commands_wrappers_name_its_runs(monkeypatch):

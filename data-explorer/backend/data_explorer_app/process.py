@@ -108,6 +108,14 @@ def _container(container_id) -> str:
     return _check(str(container_id), _CONTAINER, "run")
 
 
+def phase(status: str) -> dict:
+    """Whether a run is over (`final`) or not (`live`), and if over, how it ended. A status
+    Container Service may add later counts as live, so nothing stops waiting on it."""
+    if not _FINAL.match(status):
+        return {"phase": "live", "outcome": None}
+    return {"phase": "final", "outcome": _outcome(status)}
+
+
 def _status(c: dict) -> str:
     """A run's status, kept "Failed (Killed)" once someone cancelled it: Container Service names it
     so at the kill, then the Kubernetes backend reports the stopped run as plainly Failed.
@@ -152,6 +160,7 @@ async def detail(settings: Settings, token: str, container_id) -> dict:
     return {
         "id": found.get("id"),
         "status": _status(found),
+        **phase(_status(found)),
         "at": found.get("status-time"),
         "user": _text(found.get("user-id"), 200),
         "image": _text(found.get("docker-image")),
@@ -448,6 +457,7 @@ async def runs(
                 "root": _text(on[0], 100),
                 "image": _text(c.get("docker-image")),
                 "status": _status(c),
+                **phase(_status(c)),
                 "at": c.get("status-time"),
                 "launched": min(times) if times else None,
                 "launch": jobs.get(workflow.get(id(c), ""), ""),

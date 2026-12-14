@@ -665,6 +665,8 @@ def test_runs_keep_who_launched_them_the_session_and_status(monkeypatch):
             "root": "session",
             "image": "",
             "status": "Complete",
+            "phase": "final",
+            "outcome": "complete",
             "at": 1700000000000,
             "launched": None,
             "launch": "",
