@@ -8,6 +8,9 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -91,6 +94,96 @@ class CheckCommandTest(unittest.TestCase):
         self.assertEqual(report.errors, [])
         self.assertTrue(any("not-a-field" in w for w in report.warnings))
 
+    def test_wrapper_without_contexts_errors(self):
+        cmd = reference_example()
+        for contexts in ("missing", [], None):
+            if contexts == "missing":
+                cmd["xnat"][0].pop("contexts", None)
+            else:
+                cmd["xnat"][0]["contexts"] = contexts
+            errors = "\n".join(checked(cmd).errors)
+            self.assertIn("no contexts", errors)
+            self.assertIn("never fills them in", errors)
+            self.assertIn("xnat:imageSessionData", errors)
+
+    def test_number_default_must_parse(self):
+        cmd = reference_example()
+        number = next(i for i in cmd["inputs"] if i.get("type") == "number")
+        wrapper_input = {"name": "extra", "type": "number"}
+        cmd["xnat"][0]["external-inputs"].append(wrapper_input)
+        for good in ("5", "-2", "0.5", "", None):
+            number["default-value"] = wrapper_input["default-value"] = good
+            self.assertEqual(checked(cmd).errors, [], good)
+        for bad in ("five", "1,5"):
+            number["default-value"] = wrapper_input["default-value"] = bad
+            errors = checked(cmd).errors
+            self.assertEqual(len(errors), 2, bad)
+            self.assertTrue(all("is not a number" in e for e in errors))
+
+    def test_default_with_unsafe_sequence_errors(self):
+        cmd = reference_example()
+        self.assertEqual(len(check_command.UNSAFE_SEQUENCES), 5)
+        for sequence in check_command.UNSAFE_SEQUENCES:
+            value = f"a{sequence}b"
+            cmd["inputs"][0]["default-value"] = value
+            cmd["xnat"][0]["external-inputs"][0]["default-value"] = value
+            cmd["xnat"][0]["derived-inputs"][0]["default-value"] = value
+            errors = [e for e in checked(cmd).errors if f'"{sequence}"' in e]
+            self.assertEqual(len(errors), 3, sequence)
+            self.assertIn(f"input {cmd['inputs'][0]['name']}:", errors[0])
+            self.assertIn("refuses every launch", errors[0])
+        cmd["inputs"][0]["default-value"] = "plain-value"
+        cmd["xnat"][0]["external-inputs"][0].pop("default-value")
+        cmd["xnat"][0]["derived-inputs"][0].pop("default-value")
+        report = checked(cmd)
+        self.assertFalse(any("refuses every launch" in e for e in report.errors))
+        self.assertEqual(report.warnings, [])
+
+    def test_external_input_of_unresolved_type_warns(self):
+        cmd = reference_example()
+        extra = {"name": "extra", "type": "Directory"}
+        cmd["xnat"][0]["external-inputs"].append(extra)
+        for wtype in ("Directory", "File", "File[]", "Config"):
+            extra["type"] = wtype
+            warnings = [w for w in checked(cmd).warnings if "plain text" in w]
+            self.assertEqual(len(warnings), 1, wtype)
+            self.assertIn("can't feed a mount", warnings[0])
+        extra["type"] = "Resource"
+        self.assertEqual(checked(cmd).warnings, [])
+
+    def test_unimplemented_derived_type_warns(self):
+        cmd = reference_example()
+        derived = cmd["xnat"][0]["derived-inputs"][0]
+        parent = derived["derived-from-wrapper-input"]
+        extra = {"name": "extra", "derived-from-wrapper-input": parent}
+        cmd["xnat"][0]["derived-inputs"].append(extra)
+        for wtype in ("Config", "number", "boolean"):
+            extra["type"] = wtype
+            warnings = [w for w in checked(cmd).warnings if "not implemented" in w]
+            self.assertEqual(len(warnings), 1, wtype)
+            self.assertEqual('use "string"' in warnings[0], wtype != "Config")
+        extra["type"] = "string"
+        self.assertEqual(checked(cmd).warnings, [])
+
+    def test_derived_file_type_needs_resource_parent(self):
+        cmd = reference_example()
+        wrapper = cmd["xnat"][0]
+        parent = wrapper["derived-inputs"][0]["derived-from-wrapper-input"]
+        extra = {"name": "extra", "derived-from-wrapper-input": parent}
+        wrapper["derived-inputs"].append(extra)
+        parent_type = next(
+            i["type"] for i in wrapper["external-inputs"] if i["name"] == parent
+        )
+        self.assertNotEqual(parent_type, "Resource")
+        for wtype in ("Directory", "File", "File[]"):
+            extra["type"] = wtype
+            warnings = [w for w in checked(cmd).warnings if "only from a Resource" in w]
+            self.assertEqual(len(warnings), 1, wtype)
+        resource = {"name": "res", "type": "Resource"}
+        wrapper["external-inputs"].append(resource)
+        extra["derived-from-wrapper-input"] = "res"
+        self.assertEqual(checked(cmd).warnings, [])
+
     def test_resolve_matches_container_service(self):
         cmd = {
             "command-line": "run #FLAG# #NAME# #EMPTY#",
@@ -124,6 +217,58 @@ class CheckCommandTest(unittest.TestCase):
         self.assertEqual(env, {"FLAG": "yes", "NAME": "a b"})
         line, _ = check_command.resolve(cmd, {"flag": "false", "name": "", "empty": ""})
         self.assertEqual(line, "run --flag=no  ")
+
+
+class BuildScriptTest(unittest.TestCase):
+    STUB = """#!/usr/bin/env bash
+case "$1" in
+build)
+    for arg in "$@"; do
+        case "$arg" in org.nrg.commands=*) printf '%s' "${arg#org.nrg.commands=}" > "$STUB_LABEL" ;; esac
+    done ;;
+image) cat "$STUB_LABEL" ;;
+esac
+"""
+
+    def run_build(self, command_json, image="registry.example.org/lab/tool:1.0.0"):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "build.sh").write_text((SKILL / "templates/build.sh").read_text())
+            (tmp / "command.json").write_text(json.dumps(command_json))
+            bin_dir = tmp / "bin"
+            bin_dir.mkdir()
+            docker = bin_dir / "docker"
+            docker.write_text(self.STUB)
+            docker.chmod(docker.stat().st_mode | stat.S_IXUSR)
+            env = dict(
+                os.environ,
+                PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                STUB_LABEL=str(tmp / "label"),
+            )
+            result = subprocess.run(
+                ["bash", str(tmp / "build.sh"), image],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            return result, json.loads((tmp / "label").read_text())
+
+    def check_shape(self, wrap):
+        command = {"name": "tool", "image": "registry.example.org/lab/tool:1.0.0"}
+        result, label = self.run_build(wrap(command))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "OK: registry.example.org/lab/tool:1.0.0 carries command.json", result.stdout
+        )
+        self.assertEqual(label, [command])
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+    def test_object_command_json_is_labelled_as_array(self):
+        self.check_shape(lambda c: c)
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+    def test_array_command_json_is_not_nested(self):
+        self.check_shape(lambda c: [c])
 
 
 class NotebookDigestTest(unittest.TestCase):

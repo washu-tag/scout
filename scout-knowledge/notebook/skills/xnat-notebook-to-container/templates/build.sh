@@ -16,7 +16,9 @@ platform="${PLATFORM:-linux/amd64}"
 
 command -v jq >/dev/null || { echo "build.sh needs jq" >&2; exit 1; }
 
-declared=$(jq -r '.image // empty' command.json)
+# command.json may be one command object or an array of them; the label is always an array.
+commands=$(jq -c 'if type=="array" then . else [.] end' command.json)
+declared=$(jq -r '.[0].image // empty' <<<"$commands")
 if [[ -n "$declared" && "$declared" != "$image" ]]; then
     echo "command.json says image \"$declared\" but you are building \"$image\"." >&2
     echo "Make them match so the installed command points at this image." >&2
@@ -27,11 +29,11 @@ fi
 docker build \
     --load \
     --platform "$platform" \
-    --label "org.nrg.commands=$(jq -c '[.]' command.json)" \
+    --label "org.nrg.commands=$commands" \
     -t "$image" "$@" .
 
-if diff <(jq -S . command.json) \
-        <(docker image inspect "$image" --format '{{ index .Config.Labels "org.nrg.commands" }}' | jq -S '.[0]') \
+if diff <(jq -S . <<<"$commands") \
+        <(docker image inspect "$image" --format '{{ index .Config.Labels "org.nrg.commands" }}' | jq -S .) \
         >/dev/null; then
     echo "OK: $image carries command.json in org.nrg.commands"
 else

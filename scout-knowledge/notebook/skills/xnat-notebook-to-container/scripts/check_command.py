@@ -153,6 +153,12 @@ WRAPPER_INPUT_TYPES = OBJECT_TYPES | {
     "File[]",
     "Config",
 }
+# Wrapper external inputs of these types are not resolved to an XNAT object.
+UNRESOLVED_EXTERNAL_TYPES = {"Directory", "File", "File[]", "Config"}
+# Derived inputs of these types are not implemented in Container Service.
+UNIMPLEMENTED_DERIVED_TYPES = {"Config", "number", "boolean"}
+# Derived inputs of these types resolve only from a Resource parent.
+RESOURCE_DERIVED_TYPES = {"Directory", "File", "File[]"}
 HANDLER_TYPES = {"Resource", "Assessor", "Scan"}
 # Container Service reads a derived string as JSONPath $.<property> on the parent object's
 # JSON, so any field of the object works. These are the documented ones plus the fields of
@@ -180,6 +186,8 @@ PROPERTIES = {
     "Assessor": BASE_PROPERTIES | {"project-id", "session-id"},
     "Resource": BASE_PROPERTIES | {"integer-id", "parent-uri"},
 }
+# Container Service refuses to launch when any input value contains one of these.
+UNSAFE_SEQUENCES = (";", "&&", "||", "`", "(")
 RESERVED_ENV = {"XNAT_HOST", "XNAT_USER", "XNAT_PASS"}
 SECRET_HINT = re.compile(
     r"XNAT_PASS|XNAT_USER|\$\{?\w*(PASS|TOKEN|SECRET)\w*", re.IGNORECASE
@@ -207,6 +215,25 @@ def unknown_keys(obj, allowed, where, report):
 
 def truthy(value):
     return str(value).strip().lower() == "true"
+
+
+def check_default(where, item, report):
+    """Checks on a default-value, for a command input or a wrapper input."""
+    if "default-value" not in item:
+        return
+    default = item["default-value"]
+    # An empty default means no default.
+    if item.get("type", "string") == "number" and default not in (None, ""):
+        try:
+            float(default)
+        except (TypeError, ValueError):
+            report.error(f'{where}: number default "{default}" is not a number')
+    for sequence in UNSAFE_SEQUENCES:
+        if sequence in str(default):
+            report.error(
+                f'{where}: default contains "{sequence}"; Container Service refuses every '
+                "launch that uses this default"
+            )
 
 
 def check(cmd, report):
@@ -289,13 +316,7 @@ def check(cmd, report):
             report.error(
                 f"{where}: default \"{i['default-value']}\" is not in select-values"
             )
-        if i.get("type") == "number" and i.get("default-value") not in (None, ""):
-            try:
-                float(i["default-value"])
-            except ValueError:
-                report.error(
-                    f"{where}: number default \"{i['default-value']}\" is not a number"
-                )
+        check_default(where, i, report)
 
     outputs = {}
     for o in cmd.get("outputs") or []:
@@ -323,8 +344,10 @@ def check(cmd, report):
             report.error(f"{where}: duplicate name")
         names.add(wname)
         if not w.get("contexts"):
-            report.warn(
-                f"{where}: no contexts; Container Service derives them from the external inputs"
+            report.error(
+                f"{where}: no contexts; Container Service never fills them in, and a wrapper "
+                'with none never shows in the "Run Containers" menu '
+                '(e.g. "contexts": ["xnat:imageSessionData"])'
             )
         winputs = {}
         for kind, allowed in (
@@ -337,10 +360,22 @@ def check(cmd, report):
                 if wi.get("name") in winputs:
                     report.error(f"{iwhere}: duplicate name in this wrapper")
                 winputs[wi.get("name")] = wi
+                check_default(iwhere, wi, report)
                 wtype = wi.get("type", "string")
                 if wtype not in WRAPPER_INPUT_TYPES:
                     report.error(
                         f'{iwhere}: type "{wtype}" is not a wrapper input type'
+                    )
+                if kind == "external-inputs" and wtype in UNRESOLVED_EXTERNAL_TYPES:
+                    report.warn(
+                        f"{iwhere}: external {wtype} input is passed through as plain text "
+                        "and can't feed a mount; use an XNAT object type (e.g. Resource, "
+                        "Session) with a derived Directory or File from a Resource"
+                    )
+                if kind == "derived-inputs" and wtype in UNIMPLEMENTED_DERIVED_TYPES:
+                    report.warn(
+                        f"{iwhere}: derived {wtype} input is not implemented and resolves to "
+                        "no value" + ('; use "string"' if wtype != "Config" else "")
                     )
                 if wtype == "Project" and wi.get("load-children", True):
                     report.warn(
@@ -375,6 +410,11 @@ def check(cmd, report):
                 continue
             prop = wi.get("derived-from-xnat-object-property")
             ptype = parent.get("type", "string")
+            if wi.get("type") in RESOURCE_DERIVED_TYPES and ptype != "Resource":
+                report.warn(
+                    f"{iwhere}: derived {wi['type']} resolves only from a Resource parent; "
+                    f'"{parent.get("name")}" is a {ptype}, so it resolves to nothing'
+                )
             if prop and ptype not in PROPERTIES:
                 report.error(
                     f"{iwhere}: a property can't be derived from a {ptype} input"

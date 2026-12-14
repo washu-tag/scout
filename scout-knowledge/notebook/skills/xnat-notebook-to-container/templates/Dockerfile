@@ -29,6 +29,11 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.
 # RUN --network=none python /app/fetch_weights.py --verify
 # ENV HF_HUB_OFFLINE=1
 
+# Notebook mode only: papermill needs a registered python3 kernel. Uncomment both when the
+# base is a slim image without ipykernel (add ipykernel to requirements.txt too).
+# RUN python -m ipykernel install --sys-prefix --name python3
+# RUN jupyter kernelspec list | grep -q python3
+
 COPY app/ /app/
 
 # Code must be readable by whatever UID the server runs containers as.

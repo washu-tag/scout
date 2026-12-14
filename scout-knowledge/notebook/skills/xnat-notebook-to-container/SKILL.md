@@ -191,6 +191,9 @@ Start from `templates/` and `references/command-json.md`. Rules:
   (papermill doesn't create the output folder). Pass `-k` with a kernel that exists in
   the image; a custom kernel name from Jupyter usually doesn't. Add `papermill` to the
   requirements.
+  Slim images have neither `ipykernel` nor a registered `python3` kernel: add `ipykernel`
+  to the requirements and uncomment the two kernel lines in the Dockerfile template (install
+  and build-time `kernelspec list` check).
 - **Script mode.** `run.py` from the template: settings from the environment, and the
   contract's failure policy. The template skips a failed item and lists it in
   `failures.txt`, and exits non-zero only when every item failed. Remove the `try` if the
