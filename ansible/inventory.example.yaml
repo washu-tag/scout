@@ -117,6 +117,9 @@ staging:
     # harbor_dockerhub_proxy_username: <account>
     # harbor_dockerhub_proxy_password: $(echo $DOCKERHUB_TOKEN | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
 
+    # Model gateways that notebooks and Open WebUI call through Squid's LLM port:
+    # squid_llm_domains:
+    #   - aiapi.wustl.edu
     # Squid serves only the production cluster nodes, found from each node's route to the
     # staging node. Set this to override them, e.g. behind NAT:
     # squid_client_cidrs:
@@ -196,6 +199,12 @@ k3s_cluster:
     # Best practice for upgrades: Test version upgrades in your staging
     # environment before applying them to production. For example:
     #   ansible-playbook -e "k3s_version=v1.35.0+k3s1" playbooks/k3s.yaml
+
+    # Air-gapped, every namespace's staging guard blocks pods from the staging node: the
+    # addresses its names resolve to on the first server node, and its own addresses.
+    # Add any other route to it, such as a NAT address:
+    # staging_guard_addresses:
+    #   - 203.0.113.10
 
     # Namespaces - Scout uses 6 consolidated namespaces by default
     # Core infrastructure (PostgreSQL, Valkey, Keycloak, OAuth2-Proxy, Launchpad)
@@ -762,11 +771,10 @@ k3s_cluster:
     # jupyter_cull_remove_named_servers: true    # Remove all server types
     # jupyter_cull_concurrency: 10               # Parallel culling operations
 
-    # Egress network policy: allow notebook pods to reach a private IP range
-    # Required when package_proxy_mode is 'nexus' and the staging node is on
-    # a private network (10.x, 172.16.x, 192.168.x). Must be in CIDR notation;
-    # use /32 for a single IP (e.g. '10.27.107.145/32') or a broader range
-    # for a subnet (e.g. '10.27.107.0/24').
+    # Egress network policy: allow notebook pods to reach a private IP range.
+    # Air-gapped, notebooks reach the staging node's ports without it, and it never
+    # opens the staging node. Must be in CIDR notation; use /32 for a single IP
+    # (e.g. '10.27.107.145/32') or a broader range for a subnet (e.g. '10.27.107.0/24').
     # jupyter_egress_allow_cidr: '10.27.107.0/24'
 
     #---------------------------------------------------------------------------

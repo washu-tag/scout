@@ -5,14 +5,16 @@ acl SSL_ports port 443
 acl CONNECT method CONNECT
 http_access deny CONNECT !SSL_ports
 
-# -n matches names only. Without it, a CONNECT to a bare IP matches through the IP's
-# reverse DNS name, which whoever owns the IP controls.
-acl allowed_domains dstdomain -n{% for domain in _squid_allowed_domains %} {{ domain }}{% endfor %}
-
 # Pods reach Squid from their node's IP, so these are the production cluster nodes.
 acl scout_clients src{% for address in _squid_client_addresses %} {{ address }}{% endfor %}
 
-http_access allow CONNECT allowed_domains scout_clients
-http_access deny all
+# One port and allowlist per kind of client. -n matches names only: without it, a CONNECT
+# to a bare IP matches through the IP's reverse DNS name, which whoever owns the IP controls.
+{% for p in _squid_ports if p.domains %}
+http_port {{ p.port }} name={{ p.name }}
+acl {{ p.name }}_port myportname {{ p.name }}
+acl {{ p.name }}_domains dstdomain -n {{ p.domains | join(' ') }}
+http_access allow CONNECT {{ p.name }}_domains {{ p.name }}_port scout_clients
+{% endfor %}
 
-http_port {{ squid_port }}
+http_access deny all

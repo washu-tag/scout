@@ -24,6 +24,8 @@ spec:
         {{- end }}
       labels:
         {{- include "xnat-role-reconciler.selectorLabels" . | nindent 8 }}
+        # networkpolicy.yaml limits egress; keeps Scout's staging guard from widening it.
+        scout.xnat.org/own-egress-policy: "true"
     spec:
       serviceAccountName: {{ include "xnat-role-reconciler.fullname" . }}
       automountServiceAccountToken: false

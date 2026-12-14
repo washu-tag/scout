@@ -12,10 +12,13 @@
     quiet: true
 
 # JupyterHub's singleuser network policy blocks these ranges unless jupyter_egress_allow_cidr opens one.
+# With the staging guard, notebooks get the staging node's ports from their own rule instead.
 - name: Check whether notebook pods can reach the Squid proxy
   when:
     - jupyter_singleuser_https_proxy | length > 0
     - jupyter_egress_allow_cidr | default('') | length == 0
+    - not (staging_guard_enabled | bool
+      and jupyter_singleuser_https_proxy | urlsplit('hostname') in staging_guard_hostnames)
   ansible.builtin.command:
     argv:
       - python3
@@ -66,16 +69,6 @@
   ansible.builtin.set_fact:
     jupyter_target_node_name: "{{ hostvars[groups['gpu_workers'][0]]['inventory_hostname'] }}"
   when: groups['gpu_workers'] is defined and groups['gpu_workers'] | length > 0
-
-- name: Create lake-reader ServiceAccount for Jupyter
-  when: aws_deployment
-  ansible.builtin.include_role:
-    name: scout_common
-    tasks_from: create_service_account
-  vars:
-    sa_name: '{{ lake_reader_service_account_name }}'
-    sa_namespace: '{{ jupyter_namespace }}'
-    sa_role_arn: '{{ lake_reader_role_arn }}'
 
 - name: Create ConfigMap with Scout logo for JupyterHub branding
   delegate_to: localhost
