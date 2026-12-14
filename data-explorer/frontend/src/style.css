@@ -2215,6 +2215,34 @@ tr.sel td {
   font-size: 13px;
   line-height: 1.45;
 }
+/* A notice that reads as part of the page: a panel with a toned icon, not a colored box. */
+.callout {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bar);
+  box-shadow: var(--shadow);
+}
+.callout .tile {
+  border-radius: 10px;
+}
+.callout-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.callout-text b {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
 .modal-wrap {
   position: fixed;
   inset: 0;

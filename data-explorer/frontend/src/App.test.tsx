@@ -265,7 +265,7 @@ describe('the sample site', () => {
     await api.createList({ kind: 'qc', name: 'Solo QC', items: [{ session: sessions[0].id }] });
     render(<App api={api} me={me} />);
     const notice = (await screen.findByText('Experimental feature', {}, { timeout: 3000 })).closest(
-      '.note',
+      '[role="note"]',
     );
     expect(notice).toHaveTextContent(
       'Worklists may be removed completely or fundamentally changed in a subsequent version.',
