@@ -52,6 +52,21 @@ directory. The scripts need only the Python standard library: run them with
   text for the builder, call whoever installs and enables commands their site admin
   (someone with the Container Manager role).
 
+## Talking to the builder
+
+The builder is usually a researcher, not an XNAT or server administrator. The notes in
+this skill are for you, not for them. Write every message and question in plain English,
+about their own work: what the code reads, what it produces, what it needs to run. Leave
+out server terms (JVM property, Job spec, compute node, Kubernetes, backend, mount,
+output handler, derived input, kernelspec): decide those yourself, or put them in
+`HANDOFF.md` for the site admin. If a researcher would have to ask someone to answer,
+don't ask: take your proposed answer and list it in the contract. For example, instead of
+"Run-time download needs compute nodes that reach huggingface.co and an admin-set JVM
+property delivered as `HF_TOKEN`; is that confirmed with your site admin?", ask "Your
+model needs a Hugging Face login. I'll put the model into the image when it's built, so
+it runs without your token or internet access. Does your Hugging Face account have access
+to it?"
+
 ## Workflow
 
 ### 1. Collect
@@ -67,7 +82,13 @@ cd <notebook-folder> && jupyter run --kernel <kernelspec> <skill-dir>/scripts/ca
 
 Move `env-report.json` from that folder into the working folder (step 2).
 
-Otherwise, for example for a notebook in XNAT's JupyterHub, ask the builder for:
+If the notebook's kernelspec isn't installed here (`jupyter kernelspec list`), it came
+from another server and its environment isn't here. Don't send the builder anywhere to run
+anything: tell them in one sentence that you'll rebuild the environment from the files
+with the notebook, and follow "No report" below.
+
+Otherwise, when you run on the builder's own machine (for example with a notebook
+downloaded from XNAT's JupyterHub), ask the builder for:
 
 1. The notebook, downloaded from JupyterLab (right-click > Download).
 2. An environment report. If `env-report.json` came with the notebook, use it. If not,
@@ -97,8 +118,8 @@ which Python environment runs them; the builder runs `<that python> capture_env.
 terminal in the scripts' folder and sends `env-report.json`. It has no `kernel_name`: if
 its `python.executable` isn't that environment's interpreter, ask for a rerun.
 
-**No report** (the builder didn't run `capture_env.py`, or the kernel is gone): follow
-"No environment report" in `references/jupyter-to-container.md`.
+**No report** (the builder didn't run `capture_env.py`, the kernel is gone, or it isn't on
+this server): follow "No environment report" in `references/jupyter-to-container.md`.
 
 ### 2. Analyze
 
@@ -134,17 +155,7 @@ questions and facts about gated models.
 Ask every question the analysis didn't settle, and no others. For each, put your
 proposed answer first, with the reason from the analysis.
 
-The builder is usually a researcher, not an XNAT or server administrator. The notes under
-each question below are for you, not for them. Ask in plain English, about their own work:
-what the code reads, what it produces, what it needs to run. Leave out server terms (JVM
-property, Job spec, compute node, Kubernetes, backend, mount, output handler, derived
-input): decide those yourself, or put them in `HANDOFF.md` for the site admin. If a
-researcher would have to ask someone to answer, don't ask: take your proposed answer and
-list it in the contract. For example, instead of "Run-time download needs compute nodes
-that reach huggingface.co and an admin-set JVM property delivered as `HF_TOKEN`; is that
-confirmed with your site admin?", ask "Your model needs a Hugging Face login. I'll put
-the model into the image when it's built, so it runs without your token or internet
-access. Does your Hugging Face account have access to it?"
+Every question follows "Talking to the builder" above.
 
 Go in the order below, since
 early answers change later questions (the unit of work decides the inputs); requests
