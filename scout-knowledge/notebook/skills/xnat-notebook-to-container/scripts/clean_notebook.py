@@ -8,16 +8,22 @@
     uv run clean_notebook.py IN.ipynb OUT.ipynb
 
 The copy has every cell's outputs emptied, execution counts set to null, attachments
-removed, embedded base64 `data:` URIs in markdown replaced (as notebook_digest.py does),
-and notebook-level `metadata.widgets` removed. Code and markdown are otherwise
-unchanged. Cell contents are never printed; only counts of what was removed are.
+removed, embedded `data:` URIs in markdown and raw cells replaced, and notebook-level
+`metadata.widgets` removed. Code and markdown are otherwise unchanged. nbformat 3 is
+refused. Cell contents are never printed; only counts of what was removed are.
 """
 import json
 import os
+import re
 import sys
+import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from notebook_digest import DATA_URI  # noqa: E402
+# data:<mediatype>[;param=value...][;base64],<data>. Stops at whitespace, quotes, ")" and
+# ">" so prose after the URI survives. (notebook_digest.DATA_URI includes \s and would not.)
+DATA_URI = re.compile(
+    r"""data:[\w.+-]+/[\w.+-]+(?:;[\w.-]+=[^;,\s"')>]*)*(?:;base64)?,[^\s"')>]*"""
+)
+CONVERT_HINT = "convert it first: jupyter nbconvert --to notebook --nbformat 4"
 
 
 def clean(nb):
@@ -34,7 +40,7 @@ def clean(nb):
             cell["execution_count"] = None
         if cell.pop("attachments", None):
             counts["attachments"] += 1
-        if cell.get("cell_type") == "markdown":
+        if cell.get("cell_type") in ("markdown", "raw"):
             text = cell.get("source", "")
             joined = "".join(text) if isinstance(text, list) else text
             found = len(DATA_URI.findall(joined))
@@ -42,20 +48,53 @@ def clean(nb):
                 counts["data URIs"] += found
                 joined = DATA_URI.sub("data:(removed)", joined)
                 cell["source"] = (
-                    joined.splitlines(keepends=True) if isinstance(text, list) else joined
+                    re.findall(r"[^\n]*\n|[^\n]+", joined) if isinstance(text, list) else joined
                 )
     widgets = nb.get("metadata", {}).pop("widgets", None)
     counts["widget state"] = 1 if widgets else 0
     return counts
 
 
+def validate(nb):
+    """Exit with a message unless `nb` is a nbformat 4+ notebook object."""
+    if not isinstance(nb, dict):
+        sys.exit("not a notebook: the JSON is not an object")
+    if not isinstance(nb.get("cells"), list) or not all(
+        isinstance(cell, dict) for cell in nb["cells"]
+    ):
+        sys.exit("not a notebook: no `cells` list of objects")
+    version = nb.get("nbformat")
+    if not isinstance(version, int) or isinstance(version, bool) or version < 4:
+        sys.exit(f"nbformat {version!r} is not supported; {CONVERT_HINT}")
+
+
+def assert_clean(nb):
+    for cell in nb["cells"]:
+        if cell.get("outputs") or cell.get("attachments") or cell.get("execution_count") is not None:
+            sys.exit("internal error: a cell still has outputs, attachments or an execution count")
+
+
 def main(src, dest):
     with open(src, encoding="utf-8") as handle:
         nb = json.load(handle)
+    validate(nb)
     counts = clean(nb)
-    with open(dest, "w", encoding="utf-8") as handle:
-        json.dump(nb, handle, indent=1, ensure_ascii=False)
-        handle.write("\n")
+    assert_clean(nb)
+    # Write beside dest, then rename: a failed write never leaves a half-written dest, and
+    # src == dest is safe.
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(os.path.abspath(dest)), prefix=".clean-", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(nb, handle, indent=1, ensure_ascii=False)
+            handle.write("\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, dest)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
     print("removed: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
 
 

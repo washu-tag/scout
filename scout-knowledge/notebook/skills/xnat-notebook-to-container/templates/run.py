@@ -4,6 +4,8 @@ Settings come from environment variables that command.json sets from the launch 
 Each default is the value the notebook used in Jupyter.
 """
 
+from __future__ import annotations
+
 import logging
 import os
 import sys

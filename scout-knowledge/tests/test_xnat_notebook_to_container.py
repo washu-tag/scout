@@ -115,7 +115,7 @@ class CheckCommandTest(unittest.TestCase):
         for good in ("5", "-2", "0.5", "", None):
             number["default-value"] = wrapper_input["default-value"] = good
             self.assertEqual(checked(cmd).errors, [], good)
-        for bad in ("five", "1,5"):
+        for bad in ("five", "1,5", "nan", "inf", "-Infinity", float("nan")):
             number["default-value"] = wrapper_input["default-value"] = bad
             errors = checked(cmd).errors
             self.assertEqual(len(errors), 2, bad)
@@ -187,12 +187,20 @@ class CheckCommandTest(unittest.TestCase):
 
     def test_cs_version_floors(self):
         cases = {
-            "as-a-child-of": ((1, 5, 9), lambda c: None),
+            "as-a-child-of": (
+                (1, 5, 9),
+                lambda c: c["xnat"][0]["output-handlers"][0].update(
+                    **{"as-a-child-of": "session"}
+                ),
+            ),
             "sensitive": (
                 (1, 5, 9),
                 lambda c: c["inputs"][0].update(sensitive=True),
             ),
-            "select-values": ((2, 9, 0), lambda c: None),
+            "select-values": (
+                (2, 9, 0),
+                lambda c: c["inputs"][0].update(**{"select-values": ["a", "b"]}),
+            ),
             'type "Scan"': (
                 (2, 9, 0),
                 lambda c: c["xnat"][0]["output-handlers"][0].update(type="Scan"),
@@ -213,6 +221,59 @@ class CheckCommandTest(unittest.TestCase):
                 self.assertTrue(
                     any(field in e for e in report.errors), report.errors
                 )
+
+    def test_falsy_sensitive_and_empty_select_values_do_not_trigger_floor(self):
+        cmd = reference_example()
+        cmd["inputs"][0].update(**{"sensitive": False, "select-values": []})
+        cmd["inputs"][0].pop("default-value", None)
+        report = check_command.Report()
+        check_command.check(cmd, report, (1, 6, 0))  # below select-values' 3.0.0
+        self.assertEqual(report.errors, [])
+        cmd["inputs"][0]["select-values"] = ["a"]
+        report = check_command.Report()
+        check_command.check(cmd, report, (1, 6, 0))
+        self.assertTrue(any("select-values" in e for e in report.errors))
+
+    def test_invalid_cs_version_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "command.json"
+            path.write_text(json.dumps(reference_example()))
+            result = subprocess.run(
+                [sys.executable, "-B", str(SKILL / "scripts/check_command.py"),
+                 str(path), "--cs-version", "x"],
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("no leading numeric version", result.stderr)
+
+    def test_wrong_json_types_are_errors_not_tracebacks(self):
+        def wrapper(key, value):
+            return lambda c: c["xnat"][0].update({key: value})
+
+        mutations = {
+            "generic-resources": lambda c: c.update({"generic-resources": ["gpu"]}),
+            "environment-variables": lambda c: c.update({"environment-variables": []}),
+            "inputs object": lambda c: c.update({"inputs": {"a": 1}}),
+            "input entry": lambda c: c["inputs"].append("x"),
+            "wrappers": lambda c: c.update({"xnat": {}}),
+            "wrapper entry": lambda c: c["xnat"].append(3),
+            "external-inputs": wrapper("external-inputs", {"a": 1}),
+            "derived-inputs": wrapper("derived-inputs", "x"),
+            "output-handlers": wrapper("output-handlers", {"a": 1}),
+            "handler entry": lambda c: c["xnat"][0]["output-handlers"].append([]),
+            "outputs": lambda c: c.update({"outputs": "x"}),
+            "mounts": lambda c: c.update({"mounts": 5}),
+        }
+        for label, mutate in mutations.items():
+            with self.subTest(label):
+                cmd = reference_example()
+                mutate(cmd)
+                self.assertTrue(checked(cmd).errors)
+        report = check_command.Report()
+        check_command.check("not an object", report)
+        self.assertEqual(len(report.errors), 1)
+        self.assertIn("must be a JSON object", report.errors[0])
 
     def test_cs_version_at_or_above_floors_is_clean(self):
         cmd = reference_example()
@@ -296,11 +357,13 @@ build)
     for arg in "$@"; do
         case "$arg" in org.nrg.commands=*) printf '%s' "${arg#org.nrg.commands=}" > "$STUB_LABEL" ;; esac
     done ;;
-image) cat "$STUB_LABEL" ;;
+image) if [ -n "${STUB_CORRUPT:-}" ]; then echo '{"corrupt":true}'; else cat "$STUB_LABEL"; fi ;;
 esac
 """
 
-    def run_build(self, command_json, image="registry.example.org/lab/tool:1.0.0"):
+    def run_build(
+        self, command_json, image="registry.example.org/lab/tool:1.0.0", **extra_env
+    ):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "build.sh").write_text((SKILL / "templates/build.sh").read_text())
@@ -314,6 +377,7 @@ esac
                 os.environ,
                 PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                 STUB_LABEL=str(tmp / "label"),
+                **extra_env,
             )
             result = subprocess.run(
                 ["bash", str(tmp / "build.sh"), image],
@@ -321,7 +385,8 @@ esac
                 capture_output=True,
                 text=True,
             )
-            return result, json.loads((tmp / "label").read_text())
+            label = tmp / "label"
+            return result, json.loads(label.read_text()) if label.exists() else None
 
     def check_shape(self, wrap):
         command = {"name": "tool", "image": "registry.example.org/lab/tool:1.0.0"}
@@ -339,6 +404,30 @@ esac
     @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
     def test_array_command_json_is_not_nested(self):
         self.check_shape(lambda c: [c])
+
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+    def test_image_mismatch_exits_before_building(self):
+        good = {"name": "a", "image": "registry.example.org/lab/tool:1.0.0"}
+        bad = {"name": "b", "image": "registry.example.org/lab/other:2.0.0"}
+        for label, command_json in {
+            "single": bad,
+            "second command": [good, bad],
+            "first command": [bad, good],
+        }.items():
+            with self.subTest(label):
+                result, built = self.run_build(command_json)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("registry.example.org/lab/other:2.0.0", result.stderr)
+                self.assertIsNone(built)
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+    def test_label_that_differs_on_read_back_fails(self):
+        command = {"name": "tool", "image": "registry.example.org/lab/tool:1.0.0"}
+        result, _ = self.run_build(command, STUB_CORRUPT="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("differs from command.json", result.stderr)
+        self.assertNotIn("OK:", result.stdout)
 
 
 class NotebookDigestTest(unittest.TestCase):
@@ -470,6 +559,100 @@ class CleanNotebookTest(unittest.TestCase):
         self.assertIn("data URIs 1", printed)
 
 
+    def nb(self, cells, **top):
+        return {"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": cells, **top}
+
+    def clean_file(self, nb, in_place=False):
+        """Run main on `nb`; return (exit message or None, dest text or None)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in.ipynb"
+            dest = src if in_place else Path(tmp) / "out.ipynb"
+            src.write_text(json.dumps(nb))
+            message = None
+            with contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    clean_notebook.main(str(src), str(dest))
+                except SystemExit as exc:
+                    message = str(exc.code)
+            leftovers = sorted(p.name for p in Path(tmp).iterdir())
+            text = dest.read_text() if dest.exists() else None
+        self.assertNotIn(".tmp", "".join(leftovers))
+        return message, text
+
+    def md_source(self, source, cell_type="markdown"):
+        message, text = self.clean_file(
+            self.nb([{"cell_type": cell_type, "metadata": {}, "source": source}])
+        )
+        self.assertIsNone(message)
+        return json.loads(text)["cells"][0]["source"]
+
+    def test_refuses_what_is_not_a_v4_notebook(self):
+        refused = {
+            "nbformat 3": ({"nbformat": 3, "worksheets": [], "cells": []}, "nbconvert"),
+            "no nbformat": ({"cells": []}, "nbconvert"),
+            "array": ([1, 2], "not a notebook"),
+            "no cells": ({"nbformat": 4}, "cells"),
+            "cells not a list": ({"nbformat": 4, "cells": {}}, "cells"),
+        }
+        for label, (nb, expect) in refused.items():
+            with self.subTest(label):
+                message, text = self.clean_file(nb)
+                self.assertIn(expect, message)
+                self.assertIsNone(text)
+        message, _ = self.clean_file({"nbformat": 3, "cells": []})
+        self.assertIn("jupyter nbconvert --to notebook --nbformat 4", message)
+
+    def test_removes_data_uris_in_raw_and_markdown_cells(self):
+        uri = "data:image/png;base64,QUJD"
+        self.assertEqual(self.md_source(f"x {uri}", "raw"), "x data:(removed)")
+        self.assertEqual(self.md_source([f"{uri}\n", "end"], "raw"), ["data:(removed)\n", "end"])
+
+    def test_removes_uri_with_params_and_non_base64_forms(self):
+        for uri in (
+            "data:image/svg+xml;charset=utf-8;base64,QUJD",
+            "data:image/png,%89PNG",
+            "data:text/plain;name=a.txt;base64,QUJD==",
+        ):
+            with self.subTest(uri):
+                self.assertEqual(self.md_source(f"a {uri} b"), "a data:(removed) b")
+
+    def test_prose_after_uri_is_kept(self):
+        source = "![i](data:image/png;base64,QUJD) and more text.\nNext line"
+        self.assertEqual(
+            self.md_source(source),
+            "![i](data:(removed)) and more text.\nNext line",
+        )
+        self.assertEqual(
+            self.md_source('<img src="data:image/png;base64,QUJD"> tail'),
+            '<img src="data:(removed)"> tail',
+        )
+
+    def test_list_source_splits_only_on_newlines(self):
+        source = ["a\x0cb\u2028c\n", "d\n", "e"]
+        self.assertEqual(self.md_source(source), source)
+        self.assertEqual(
+            self.md_source(["x data:image/png,QQ\x0b\n", "y"]),
+            ["x data:(removed)\x0b\n", "y"],
+        )
+
+    def test_null_outputs_and_in_place_cleaning(self):
+        nb = self.nb(
+            [
+                {"cell_type": "code", "metadata": {}, "source": "x = 1",
+                 "outputs": None, "execution_count": 2},
+                {"cell_type": "code", "metadata": {}, "source": "y",
+                 "outputs": [{"output_type": "stream", "text": "SECRET"}],
+                 "execution_count": 3},
+            ]
+        )
+        message, text = self.clean_file(nb, in_place=True)
+        self.assertIsNone(message)
+        self.assertNotIn("SECRET", text)
+        for cell in json.loads(text)["cells"]:
+            self.assertEqual(cell["outputs"], [])
+            self.assertIsNone(cell["execution_count"])
+
+
 class CaptureEnvTest(unittest.TestCase):
     def test_scrub_url(self):
         self.assertEqual(
@@ -529,6 +712,8 @@ class RunBatchTest(unittest.TestCase):
         # (tool exit code, failed items) -> container exit code
         cases = {
             (0, ()): 0,
+            (0, ("b.svs",)): 0,  # tool exit 0 but one item failed: list it
+            (0, ("a.svs", "b.svs")): 1,  # tool exit 0 but every item failed
             (1, ("b.svs",)): 0,  # some items failed: list them, upload the rest
             (1, ("a.svs", "b.svs")): 1,  # nothing succeeded
             (1, ()): 1,  # the tool failed and no item can be blamed

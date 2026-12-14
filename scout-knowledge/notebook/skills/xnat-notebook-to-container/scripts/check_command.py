@@ -25,6 +25,7 @@ user, to catch writes to paths an arbitrary UID can't write.
 """
 import argparse
 import json
+import math
 import re
 import shlex
 import sys
@@ -224,6 +225,32 @@ def unknown_keys(obj, allowed, where, report):
             )
 
 
+def shape(obj, key, kind, where, report):
+    """obj[key] as a `kind` (dict or list); a missing value is empty, a wrong JSON type is
+    an ERROR and empty. List entries that are not objects are reported and dropped."""
+    value = obj.get(key)
+    if value is None:
+        return kind()
+    noun = "object" if kind is dict else "array"
+    if not isinstance(value, kind):
+        report.error(f'{where}: "{key}" must be a JSON {noun}')
+        return kind()
+    if kind is list and not all(isinstance(v, dict) for v in value):
+        report.error(f'{where}: every entry of "{key}" must be a JSON object')
+        return [v for v in value if isinstance(v, dict)]
+    return value
+
+
+def sanitize(cmd, report):
+    """A shallow copy of a command object whose collections all have the expected type."""
+    clean = dict(cmd)
+    for key in ("environment-variables", "generic-resources"):
+        clean[key] = shape(cmd, key, dict, "command", report)
+    for key in ("mounts", "inputs", "outputs", "xnat"):
+        clean[key] = shape(cmd, key, list, "command", report)
+    return clean
+
+
 def parse_version(text):
     """Leading numeric version as a 3-tuple: "3.9.1-INTERNAL" -> (3, 9, 1)."""
     match = re.match(r"\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?", text)
@@ -289,7 +316,8 @@ def check_default(where, item, report):
     # An empty default means no default.
     if item.get("type", "string") == "number" and default not in (None, ""):
         try:
-            float(default)
+            if not math.isfinite(float(default)):
+                raise ValueError(default)
         except (TypeError, ValueError):
             report.error(f'{where}: number default "{default}" is not a number')
     for sequence in UNSAFE_SEQUENCES:
@@ -301,6 +329,10 @@ def check_default(where, item, report):
 
 
 def check(cmd, report, cs_version=None):
+    if not isinstance(cmd, dict):
+        report.error("command: every top-level command must be a JSON object")
+        return
+    cmd = sanitize(cmd, report)
     unknown_keys(cmd, TOP, "command", report)
     check_gpu(cmd, report)
     for field in ("name", "version", "command-line"):
@@ -382,9 +414,10 @@ def check(cmd, report, cs_version=None):
                 f"{where}: default \"{i['default-value']}\" is not in select-values"
             )
         check_default(where, i, report)
-        for field in ("sensitive", "select-values"):
-            if field in i:
-                floor_check(cs_version, field, where, report)
+        if truthy(i.get("sensitive")):
+            floor_check(cs_version, "sensitive", where, report)
+        if i.get("select-values"):
+            floor_check(cs_version, "select-values", where, report)
 
     outputs = {}
     for o in cmd.get("outputs") or []:
@@ -418,11 +451,15 @@ def check(cmd, report, cs_version=None):
                 '(e.g. "contexts": ["xnat:imageSessionData"])'
             )
         winputs = {}
+        listed = {
+            kind: shape(w, kind, list, where, report)
+            for kind in ("external-inputs", "derived-inputs")
+        }
         for kind, allowed in (
             ("external-inputs", WRAPPER_INPUT),
             ("derived-inputs", DERIVED),
         ):
-            for wi in w.get(kind) or []:
+            for wi in listed[kind]:
                 iwhere = f"{where} {kind[:-1]} {wi.get('name')}"
                 unknown_keys(wi, allowed, iwhere, report)
                 if wi.get("name") in winputs:
@@ -467,7 +504,7 @@ def check(cmd, report, cs_version=None):
                         report.error(
                             f"{iwhere}: only XNAT object inputs can provide files for a mount"
                         )
-        for wi in w.get("derived-inputs") or []:
+        for wi in listed["derived-inputs"]:
             iwhere = f"{where} derived-input {wi.get('name')}"
             parent = winputs.get(wi.get("derived-from-wrapper-input"))
             if parent is None:
@@ -493,11 +530,9 @@ def check(cmd, report, cs_version=None):
                     f"unless the object's JSON has it (known: {', '.join(sorted(PROPERTIES[ptype]))})"
                 )
         handled = set()
-        handler_types = {
-            h.get("name"): h.get("type", "Resource")
-            for h in w.get("output-handlers") or []
-        }
-        for h in w.get("output-handlers") or []:
+        handlers = shape(w, "output-handlers", list, where, report)
+        handler_types = {h.get("name"): h.get("type", "Resource") for h in handlers}
+        for h in handlers:
             hwhere = f"{where} output-handler {h.get('name')}"
             unknown_keys(h, HANDLER, hwhere, report)
             accepted = h.get("accepts-command-output")
@@ -684,21 +719,25 @@ def main():
     report = Report()
     for cmd in commands:
         check(cmd, report, args.cs_version)
+    first = commands[0] if commands and isinstance(commands[0], dict) else None
     for msg in report.errors:
         print(f"ERROR: {msg}")
     for msg in report.warnings:
         print(f"WARN:  {msg}")
     print(f"{len(report.errors)} errors, {len(report.warnings)} warnings")
 
-    if args.docker:
+    if args.docker and first is None:
+        print("WARN:  no command object to build a docker run line from")
+    elif args.docker:
+        first = sanitize(first, Report())
         sets = dict(s.split("=", 1) for s in args.set)
         mounts = dict(m.split("=", 1) for m in args.mount)
-        known = {i.get("name") for i in commands[0].get("inputs") or []}
+        known = {i.get("name") for i in first.get("inputs") or []}
         for name in sets:
             if name not in known:
                 print(f"WARN:  --set {name}: not a command input")
         text, missing, leftovers = docker_line(
-            commands[0], args.docker, sets, mounts, args.xnat
+            first, args.docker, sets, mounts, args.xnat
         )
         if missing:
             print(f"WARN:  no --mount for: {', '.join(missing)}")

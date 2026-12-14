@@ -23,10 +23,10 @@ command -v jq >/dev/null || { echo "build.sh needs jq" >&2; exit 1; }
 
 # command.json may be one command object or an array of them; the label is always an array.
 commands=$(jq -c 'if type=="array" then . else [.] end' command.json)
-declared=$(jq -r '.[0].image // empty' <<<"$commands")
-if [[ -n "$declared" && "$declared" != "$image" ]]; then
-    echo "command.json says image \"$declared\" but you are building \"$image\"." >&2
-    echo "Make them match so the installed command points at this image." >&2
+mismatched=$(jq -r --arg image "$image" '[.[] | .image // empty | select(. != $image)] | first // empty' <<<"$commands")
+if [[ -n "$mismatched" ]]; then
+    echo "command.json says image \"$mismatched\" but you are building \"$image\"." >&2
+    echo "Make every command's image match so the installed commands point at this image." >&2
     exit 1
 fi
 

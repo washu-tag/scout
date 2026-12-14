@@ -4,6 +4,8 @@ Settings come from environment variables that command.json sets from the launch 
 Use run.py instead when the code handles one file at a time.
 """
 
+from __future__ import annotations
+
 import logging
 import os
 import sys
@@ -49,7 +51,7 @@ def run_tool(input_dir: Path, output_dir: Path) -> int:
 def failed_items(inputs: list[Path], exit_code: int) -> list[str]:
     """Names of the inputs that failed, from the tool's per-item results: its log lines, or
     the expected output missing under OUTPUT_DIR."""
-    raise NotImplementedError  # e.g. [p.name for p in inputs if not (OUTPUT_DIR / p.stem).exists()]
+    raise NotImplementedError  # e.g. [str(p.relative_to(INPUT_DIR)) for p in inputs if not (OUTPUT_DIR / p.stem).exists()]
 
 
 def main() -> int:
