@@ -358,12 +358,16 @@ async def _find_rows(viewer: Viewer, saved: search.Saved, rows) -> list[dict]:
 def _learn_shared(viewer: Viewer, saved: search.Saved) -> None:
     """Starts learning a Find's sessions seen only through a share, unless it is learned,
     under way, or its project facet shows only projects the user can open."""
-    if saved.shared is not None or saved.filters is None or saved.facets is None:
+    if (
+        saved.shared is not None
+        or saved.filters is None
+        or "project" not in saved.facets
+    ):
         return
     if saved.learning is not None and not saved.learning.done():
         return
     shown_in = _shown_in(viewer, saved)
-    homes = {f["value"] for f in saved.facets.get("project", [])}
+    homes = {f["value"] for f in saved.facets["project"]}
     others = sorted(homes - set(shown_in))
     if not others:
         saved.shared = {}

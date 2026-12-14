@@ -406,7 +406,7 @@ class Saved:
     parts: list[Part] = field(default_factory=list)
     built_at: float = 0.0
     used_at: float = 0.0
-    facets: dict | None = None
+    facets: dict[str, list] = field(default_factory=dict)
     # Each type's offset at the start of a page, per (sort, order, size): {page: offsets}.
     marks: dict[tuple[str, bool, int], dict[int, tuple[int, ...]]] = field(
         default_factory=dict
@@ -609,7 +609,7 @@ async def opened(
 async def rebuild(saved: Saved) -> None:
     saved.parts = await saved.build()
     saved.built_at = time.monotonic()
-    saved.facets, saved.marks, saved.shared = None, {}, None
+    saved.facets, saved.marks, saved.shared = {}, {}, None
     saved.generation += 1
 
 
@@ -772,11 +772,13 @@ class _Reader:
 
 
 async def facets(viewer: Viewer, saved: Saved, headers: Iterable[str]) -> dict:
-    """Values and counts of each column, summed over the types; `year` from the date."""
+    """Values and counts of each column, summed over the types; `year` from the date. Each
+    column is read once per build and kept."""
+    names = {_facet_name(h): h for h in headers}
 
-    async def read() -> dict:
+    async def read(missing: list[str]) -> dict:
         wanted = [
-            (p, h) for p in saved.parts if p.total for h in headers if h in p.keys
+            (p, h) for p in saved.parts if p.total for h in missing if h in p.keys
         ]
         found = await asyncio.gather(
             *(
@@ -786,8 +788,7 @@ async def facets(viewer: Viewer, saved: Saved, headers: Iterable[str]) -> dict:
         )
         sums: dict[str, dict[str, int]] = {}
         for (part, header), result in zip(wanted, found, strict=True):
-            name = "year" if header == "date" else header
-            counts = sums.setdefault(name, {})
+            counts = sums.setdefault(_facet_name(header), {})
             for r in xnat.results(result):
                 value = str(r.get("values") or "")
                 if header == "date":
@@ -797,7 +798,7 @@ async def facets(viewer: Viewer, saved: Saved, headers: Iterable[str]) -> dict:
                 if value:
                     counts[value] = counts.get(value, 0) + xnat.count(r.get("count"))
         out = {}
-        for name in ["year" if h == "date" else h for h in headers]:
+        for name in map(_facet_name, missing):
             counts = sums.get(name, {})
             ordered = (
                 sorted(counts.items())
@@ -807,9 +808,13 @@ async def facets(viewer: Viewer, saved: Saved, headers: Iterable[str]) -> dict:
             out[name] = [{"value": v, "count": n} for v, n in ordered]
         return out
 
-    if saved.facets is None:
-        saved.facets = await reading(saved, read)
-    return saved.facets
+    while missing := [h for n, h in names.items() if n not in saved.facets]:
+        saved.facets.update(await reading(saved, lambda: read(missing)))
+    return {name: saved.facets[name] for name in names}
+
+
+def _facet_name(header: str) -> str:
+    return "year" if header == "date" else header
 
 
 # Sessions as the page shows them.

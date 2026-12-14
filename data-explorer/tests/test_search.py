@@ -402,6 +402,15 @@ def test_a_finds_modality_facet_counts_the_modalities_it_could_add(fake):
     assert counts["CT"] + counts["MR"] == both["total"]
 
 
+def test_a_find_reuses_a_search_whose_facets_only_another_find_read(fake):
+    s = search.Searches()
+    narrowed = {"from": "2020-01-01", "modalities": ["MR"]}
+    assert run(views.find(viewer(), s, narrowed))["total"]
+    found = run(views.find(viewer(), s, {"from": "2020-01-01"}))
+    assert {f["value"] for f in found["facets"]["project"]} == {"P1"}
+    assert {f["value"] for f in found["facets"]["year"]} >= {"2020", "2024"}
+
+
 def test_a_finds_pages_rebuild_as_the_latest_request(fake):
     async def scenario():
         s = search.Searches()
