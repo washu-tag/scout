@@ -26,6 +26,10 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: {{ .Values.tmpSizeLimit }}
+        {{- with .Values.trustedCa.secretName }}
+        - name: trusted-ca
+          secret: {secretName: {{ . }}}
+        {{- end }}
       containers:
         - name: data-explorer
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -72,6 +76,9 @@ spec:
               valueFrom: {secretKeyRef: {name: {{ .Values.client.secretName }}, key: client-secret}}
             - name: DATA_EXPLORER_SESSION_SECRET
               valueFrom: {secretKeyRef: {name: {{ .Release.Name }}-session, key: session-secret}}
+            {{- if .Values.trustedCa.secretName }}
+            - {name: SSL_CERT_FILE, value: {{ printf "/etc/pki/trust/%s" .Values.trustedCa.key | quote }}}
+            {{- end }}
           readinessProbe:
             httpGet: {path: /readyz, port: http}
           livenessProbe:
@@ -80,6 +87,9 @@ spec:
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
+            {{- if .Values.trustedCa.secretName }}
+            - {name: trusted-ca, mountPath: /etc/pki/trust, readOnly: true}
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

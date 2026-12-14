@@ -31,6 +31,8 @@ The defaults in `defaults/main.yaml` describe each one:
   wrapper or command name; empty offers every command Container Service lists.
 - `data_explorer_max_json_bytes`: the largest single XNAT answer the app reads, such as a page of
   a search or a project list; 24 MiB by default.
+- `data_explorer_trust_traefik_ca`: trust the certificate Traefik serves for the app's calls to
+  Keycloak, where it is self-signed (CI).
 - `data_explorer_show_downloads`, `data_explorer_merge_inactive_subjects`,
   `data_explorer_resources`.
 

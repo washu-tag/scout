@@ -50,6 +50,12 @@ inactiveProjects:
 database:
   secretName: data-explorer-database
   secretKey: database-url
+# A Secret holding the CA certificate the app trusts for HTTPS to Keycloak and XNAT, in place of
+# the image's CA bundle, for a site whose Scout hosts serve a certificate from a private CA. Empty
+# keeps the image's bundle.
+trustedCa:
+  secretName: ''
+  key: ca.crt
 # Tells a project's owners in the launchpad bell when someone asks to join the project, then
 # withdraws the notice once one of them answers and tells the person who asked. Tells a user when
 # every run of one of their processing launches has ended. Only for a site
