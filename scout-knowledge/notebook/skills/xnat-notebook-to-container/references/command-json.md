@@ -261,8 +261,9 @@ escaping is needed and `command.json` stays the single source. The equivalent Do
 
 Installing on standalone Docker or Swarm: `POST /xapi/docker/pull?image=<repo/name:tag>`
 pulls the image and saves the label's commands. On Kubernetes the server has no Docker
-daemon, so that call fails: add the command with `POST /xapi/commands` and the JSON as the
-body (its `image` must name the pushed image), and the cluster pulls the image at launch.
+daemon, so that call fails: add each command with its own `POST /xapi/commands`, one
+command object as the body, not an array (its `image` must name the pushed image), and the
+cluster pulls the image at launch.
 Pull credentials for a private registry:
 
 - Kubernetes: Container Service sets none on the job; the nodes, or the namespace's

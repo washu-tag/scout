@@ -9,7 +9,7 @@
     uv run notebook_digest.py --code-only notebook.ipynb > digest.md
 
 Outputs and attachments are never printed (they can hold patient data); only their
-counts are. Inline base64 images in markdown are removed. Code and markdown are
+counts are. Embedded `data:` URIs are removed. Code and markdown are
 printed as written, except literal credential values, which are masked (see mask):
 use --code-only to leave out markdown and raw cells when their text might hold
 identifiers. Findings are regex heuristics with cell and line references: read the
@@ -20,33 +20,57 @@ import re
 import sys
 from collections import defaultdict
 
-DATA_URI = re.compile(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=\s]+")
+# A data: URI with a media type. Quoted (an HTML src) it runs to the closing quote, across
+# lines; unquoted it stops at whitespace, a quote, ")" or ">". Same as clean_notebook.py.
+DATA_URI = re.compile(
+    r"""(?s)(["'])data:[\w.+-]+/[\w.+-]+[;,](?:(?!\1).)*\1"""
+    r"""|data:[\w.+-]+/[\w.+-]+(?:;[\w.-]+=[^;,\s"')>]*)*(?:;base64)?,[^\s"')>]*"""
+)
+
+
+def drop_data_uris(text):
+    """Return text with data: URIs replaced, and the number replaced."""
+    return DATA_URI.subn(lambda m: f"{m[1] or ''}data:(removed){m[1] or ''}", text)
+
 
 # Literal credential values, masked wherever text is printed. The name is kept, so the
-# reader still sees that a secret is hardcoded. These are heuristics: a secret under
-# another name is printed as written, so never print what the code holds.
+# reader still sees that a secret is hardcoded. Heuristics: a secret under another name is
+# printed as written, so never print what the code holds.
 REDACTED = "<redacted>"
-SECRET_ASSIGNMENT = re.compile(
-    r"""(\b\w*(?:password|passwd|pwd|token|secret|api_?key|access_?key)\w*['"]?\]?"""
-    r"""\s*[:=]\s*[rbuf]{0,2})(['"])([^'"\n]+)(\2)""",
-    re.IGNORECASE,
-)
-BASIC_AUTH = re.compile(
-    r"""(\bauth\s*=\s*\(\s*(['"])[^'"\n]*\2\s*,\s*)(['"])([^'"\n]+)(\3)"""
-)
-CURL_USER = re.compile(r"""((?:\s-u|--user)[=\s]+['"]?[^\s:'"]+:)([^\s'"]+)""")
-TOKEN_SHAPES = re.compile(
-    r"\b(?:hf_[A-Za-z0-9]{30,}|A[SK]IA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_\w{20,})\b"
-)
+# A name that ends in a secret word: hf_token, XNAT_PASS, apiKey; not tokenizer, token_url.
+SECRET_NAME = r"(?i:\w*?(?:password|passwd|pwd|token|secret|api_?key|access_?key)|(?:\w*_)?(?:pass|pw))"
+QUOTED = r"""(['"])((?:(?!\2)[^\\\n]|\\.)+)\2"""
+UNQUOTED = r"""()((?!\$)[^\s'"]+)"""
+# Each pattern's groups: (kept prefix)(quote, may be empty)(value).
+CREDENTIALS = [
+    re.compile(pattern)
+    for pattern in (
+        # name = "v", name: str = "v", "name": "v", os.environ["NAME"] = "v"
+        rf"""(\b{SECRET_NAME}['"]?\]?\s*(?::\s*[\w.\[\], ]+?\s*)?[:=]\s*[rRbBuU]{{0,2}}){QUOTED}""",
+        # %env NAME=v, export NAME=v
+        rf"""((?:%env|\bexport)\s+{SECRET_NAME}(?:=|\s+)){UNQUOTED}""",
+        # auth=(user, "v"), HTTPBasicAuth(user, "v")
+        rf"""(\b(?:auth\s*=\s*|HTTP(?:Basic|Digest)Auth\s*)\(\s*[^,()\n]+,\s*){QUOTED}""",
+        # xnat.connect(host, user, "v"), Interface(host, user, "v")
+        rf"""(\b(?:xnat\.connect|Interface)\s*\(\s*[^,()\n]+,\s*[^,()\n]+,\s*){QUOTED}""",
+        # curl -u user:v, curl -uuser:v, curl --user user:v
+        rf"""(\bcurl\b[^\n]*?\s(?:-u\s*|--user[=\s]+)['"]?[^\s:'"]+:){UNQUOTED}""",
+        # scheme://user:v@host
+        r"""(\b[a-z][\w+.-]*://[^/@\s:'"]+:)()([^/@\s'"]+)(?=@)""",
+        # Authorization: Bearer v
+        r"""(\bBearer\s+)()([\w.~+/=-]{8,})""",
+        r"""()()\b(hf_[A-Za-z0-9]{30,}|A[SK]IA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_\w{20,})\b""",
+    )
+]
 
 
 def mask(text):
     """Return text with literal credential values replaced, and the number replaced."""
-    text, a = SECRET_ASSIGNMENT.subn(lambda m: m[1] + m[2] + REDACTED + m[4], text)
-    text, b = BASIC_AUTH.subn(lambda m: m[1] + m[3] + REDACTED + m[5], text)
-    text, c = CURL_USER.subn(lambda m: m[1] + REDACTED, text)
-    text, d = TOKEN_SHAPES.subn(REDACTED, text)
-    return text, a + b + c + d
+    total = 0
+    for pattern in CREDENTIALS:
+        text, count = pattern.subn(rf"\1\2{REDACTED}\2", text)
+        total += count
+    return text, total
 
 
 # (section, pattern, note). A line can match several sections.
@@ -78,11 +102,6 @@ RULES = [
         "Auth and sessions",
         r"\.disconnect\s*\(|\bwith\s+xnat\.connect\b",
         "session closed",
-    ),
-    (
-        "Auth and sessions",
-        r"(password|passwd|token|secret)\s*=\s*['\"][^'\"]+['\"]",
-        "literal credential?",
     ),
     (
         "XNAT data access",
@@ -202,6 +221,11 @@ def main(path, code_only=False):
         for number, line in enumerate(source(cell).splitlines(), 1):
             where = f"cell {index} line {number}"
             indented = line[:1] in (" ", "\t")
+            shown, secrets = mask(line.strip())
+            if secrets:
+                findings["Auth and sessions"].append(
+                    f"{where}: literal credential, value masked: `{shown[:160]}`"
+                )
             for section, pattern, note in RULES:
                 if pattern.search(line):
                     extra = (
@@ -211,9 +235,7 @@ def main(path, code_only=False):
                         and "connect" in note
                         else ""
                     )
-                    findings[section].append(
-                        f"{where}: {note}{extra}: `{mask(line.strip())[0][:160]}`"
-                    )
+                    findings[section].append(f"{where}: {note}{extra}: `{shown[:160]}`")
             match = IMPORT.match(line)
             if match:
                 names = (
@@ -223,7 +245,22 @@ def main(path, code_only=False):
                     n.strip().split(" ")[0].split(".")[0] for n in names if n.strip()
                 )
             if MAGIC.match(line):
-                magics.append(f"{where}: `{mask(line.strip())[0][:160]}`")
+                magics.append(f"{where}: `{shown[:160]}`")
+
+    dump, masked = [], 0
+    for index, cell in enumerate(cells, 1):
+        kind = cell.get("cell_type", "?")
+        if code_only and kind != "code":
+            dump.extend([f"### Cell {index} [{kind}] (not shown: --code-only)", ""])
+            continue
+        tags = cell.get("metadata", {}).get("tags", [])
+        dump.append(
+            f"### Cell {index} [{kind}]" + (f" tags: {', '.join(tags)}" if tags else "")
+        )
+        text, count = mask(drop_data_uris(source(cell))[0].rstrip())
+        masked += count
+        fence = "python" if kind == "code" else ""
+        dump.extend([f"```{fence}", text, "```", ""])
 
     out = [f"# Notebook digest: {path}", ""]
     out.append(
@@ -240,8 +277,6 @@ def main(path, code_only=False):
         f"- papermill `parameters` cell: {', '.join(map(str, params_cells)) or 'none'}"
     )
     out.append(f"- top-level imports: {', '.join(sorted(imports)) or 'none'}")
-    shown = [c for c in cells if c.get("cell_type") == "code" or not code_only]
-    masked = sum(mask(source(c))[1] for c in shown)
     out.append(
         f"- literal credential values masked: {masked} (names kept; a secret under "
         "another name is printed as written)"
@@ -266,18 +301,7 @@ def main(path, code_only=False):
         out.extend(f"- {m}" for m in magics)
         out.append("")
     out.append("## Cells")
-    for index, cell in enumerate(cells, 1):
-        kind = cell.get("cell_type", "?")
-        if code_only and kind != "code":
-            out.extend([f"### Cell {index} [{kind}] (not shown: --code-only)", ""])
-            continue
-        tags = cell.get("metadata", {}).get("tags", [])
-        out.append(
-            f"### Cell {index} [{kind}]" + (f" tags: {', '.join(tags)}" if tags else "")
-        )
-        text = mask(DATA_URI.sub("data:(removed)", source(cell)).rstrip())[0]
-        fence = "python" if kind == "code" else ""
-        out.extend([f"```{fence}", text, "```", ""])
+    out.extend(dump)
     print("\n".join(out))
 
 

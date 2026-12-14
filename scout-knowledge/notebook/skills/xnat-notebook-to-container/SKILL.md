@@ -325,7 +325,8 @@ tar czf <name>-build.tar.gz <build-dir-name>
 
 Tell the builder to download the archive from JupyterLab's file browser (right-click >
 Download), unpack it on the Docker machine (`tar xzf <name>-build.tar.gz`), and run
-`build.sh`, the import check, and the printed `docker run` line there. Then delete the
+`build.sh`, the import check, and the printed `docker run` line there, from the build
+directory, with sample data at the relative `--mount` paths. Then delete the
 archive from the notebook server. The archive holds only the build directory; working
 files and sample data stay out of it.
 
@@ -363,8 +364,9 @@ site-enabled the command.
      image through XNAT's Docker server and reads its `org.nrg.commands` label (or use
      Administer > Plugin Settings > Container Service > Images & Commands).
    - Kubernetes: there is no Docker daemon. That endpoint doesn't pull into the cluster
-     and reading the label fails. Post `command.json` as the body of
-     `POST /xapi/commands`; the cluster pulls the image at launch.
+     and reading the label fails. Post each command in `command.json` as the body of its
+     own `POST /xapi/commands` (one object, not an array); the cluster pulls the image at
+     launch.
 2. Enable the wrapper for the site
    (`PUT /xapi/commands/{id}/wrappers/{name}/enabled`) and the project
    (`PUT /xapi/projects/{project}/commands/{id}/wrappers/{name}/enabled`).

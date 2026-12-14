@@ -17,11 +17,13 @@ ignored). Exit code 1 if any ERROR.
 
 The docker run line resolves the command line and environment the way Container
 Service does: booleans map to true-value/false-value; a blank value drops its flag;
-otherwise flag + separator + value. An input with no value (no --set, no default) keeps
-its literal replacement key, as an optional input that resolves to nothing does in
-Container Service. Values for wrapper-derived inputs (labels, IDs)
-come from --set like any other input. The line runs as your own UID, not the image's
-user, to catch writes to paths an arbitrary UID can't write.
+otherwise flag + separator + value. An input with no value (no --set, no default) is
+empty on the command line and keeps its literal replacement key in environment
+variables, as an optional input that resolves to nothing does in Container Service.
+Values for wrapper-derived inputs (labels, IDs) come from --set like any other input.
+Relative --mount paths resolve from the directory the line runs in. The line runs as
+your own UID, not the image's user, to catch writes to paths an arbitrary UID can't
+write.
 """
 import argparse
 import json
@@ -205,15 +207,16 @@ MOUNTABLE_TYPES = {
 }
 # Container Service refuses to launch when any input value contains one of these.
 UNSAFE_SEQUENCES = (";", "&&", "||", "`", "(")
-# First Container Service release from which every later release has each field.
+# First Container Service release with each field.
 FIELD_FLOORS = {
     "as-a-child-of": (2, 1, 1),
     "sensitive": (1, 6, 0),
     "select-values": (2, 1, 1),
     'type "Scan"': (2, 1, 1),
-    # The 2.1.1 backport release also has it, but 3.0.0 to 3.1.1 don't.
-    "xsi-type": (3, 2, 0),
+    "xsi-type": (2, 1, 1),
 }
+# Later releases that lack a field anyway: [first, end). xsi-type was backported to 2.1.1.
+FIELD_GAPS = {"xsi-type": ((3, 0, 0), (3, 2, 0))}
 RESERVED_ENV = {"XNAT_HOST", "XNAT_USER", "XNAT_PASS"}
 SECRET_HINT = re.compile(
     r"XNAT_PASS|XNAT_USER|\$\{?\w*(PASS|TOKEN|SECRET)\w*", re.IGNORECASE
@@ -280,12 +283,24 @@ def version_arg(text):
         raise argparse.ArgumentTypeError(str(exc))
 
 
+def dotted(version):
+    return ".".join(map(str, version))
+
+
 def floor_check(version, field, where, report):
+    if version is None:
+        return
     floor = FIELD_FLOORS[field]
-    if version is not None and version < floor:
+    gap = FIELD_GAPS.get(field)
+    if version < floor:
         report.error(
-            f"{where}: {field} needs Container Service {'.'.join(map(str, floor))} "
-            f"or later; the site runs {'.'.join(map(str, version))}"
+            f"{where}: {field} needs Container Service {dotted(floor)} or later; "
+            f"the site runs {dotted(version)}"
+        )
+    elif gap and gap[0] <= version < gap[1]:
+        report.error(
+            f"{where}: {field} is missing from Container Service {dotted(gap[0])} until "
+            f"{dotted(gap[1])}; the site runs {dotted(version)}"
         )
 
 
@@ -482,6 +497,8 @@ def check(cmd, report, cs_version=None):
                     report.error(f"{iwhere}: duplicate name in this wrapper")
                 winputs[wi.get("name")] = wi
                 check_default(iwhere, wi, report)
+                if truthy(wi.get("sensitive")):
+                    floor_check(cs_version, "sensitive", iwhere, report)
                 wtype = wi.get("type", "string")
                 if wtype not in WRAPPER_INPUT_TYPES:
                     report.error(
@@ -640,15 +657,16 @@ def resolve(cmd, sets):
     for i in cmd.get("inputs") or []:
         name = i.get("name")
         value = sets.get(name, i.get("default-value"))
+        key = i.get("replacement-key") or f"#{name}#"
         if name not in sets and value in (None, ""):
-            continue  # unresolved: Container Service leaves the key in place
+            cmdline_values[key] = ""  # unresolved: "" here, the key stays in the env
+            continue
         value = str(value)
         if i.get("type") == "boolean" and value.lower() in ("true", "false"):
             mapped = (
                 i.get("true-value") if value.lower() == "true" else i.get("false-value")
             )
             value = value.lower() if mapped is None else str(mapped)
-        key = i.get("replacement-key") or f"#{name}#"
         raw_values[key] = value
         flag = i.get("command-line-flag")
         separator = i.get("command-line-separator")
@@ -670,12 +688,16 @@ def resolve(cmd, sets):
     return line, env
 
 
+class Raw(str):
+    """A docker run argument that is already shell syntax."""
+
+
 def docker_line(cmd, image, sets, host_mounts, xnat):
     line, env = resolve(cmd, sets)
     leftovers = sorted(
         set(re.findall(r"#[\w-]+#", line + " " + " ".join(env.values())))
     )
-    args = ["docker", "run", "--rm", "--user", "UIDGID"]
+    args = ["docker", "run", "--rm", "--user", Raw('"$(id -u):$(id -g)"')]
     if cmd.get("override-entrypoint"):
         args += ["--entrypoint", ""]
     if cmd.get("shm-size"):
@@ -692,19 +714,20 @@ def docker_line(cmd, image, sets, host_mounts, xnat):
         if not host:
             missing.append(m["name"])
             continue
-        # Older Docker reads a relative -v source as a named volume.
-        host = os.path.abspath(host)
+        spec = f"{os.path.normpath(host)}:{m['path']}" + (
+            "" if truthy(m.get("writable")) else ":ro"
+        )
+        # Relative to where the line runs, maybe another machine. Older Docker reads a
+        # relative -v source as a named volume, so the shell makes it absolute.
         args += [
             "-v",
-            f"{host}:{m['path']}" + ("" if truthy(m.get("writable")) else ":ro"),
+            spec if os.path.isabs(host) else Raw('"$PWD"/' + shlex.quote(spec)),
         ]
     args.append(image)
     args += (
         ["/bin/sh", "-c", line] if cmd.get("override-entrypoint") else shlex.split(line)
     )
-    text = " ".join(shlex.quote(a) for a in args).replace(
-        "UIDGID", '"$(id -u):$(id -g)"'
-    )
+    text = " ".join(a if isinstance(a, Raw) else shlex.quote(a) for a in args)
     return text, missing, leftovers
 
 

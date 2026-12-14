@@ -8,9 +8,10 @@
     uv run clean_notebook.py IN.ipynb OUT.ipynb
 
 The copy has every cell's outputs emptied, execution counts set to null, attachments
-removed, embedded `data:` URIs in markdown and raw cells replaced, and notebook-level
-`metadata.widgets` removed. Code and markdown are otherwise unchanged. nbformat 3 is
-refused. Cell contents are never printed; only counts of what was removed are.
+removed, embedded `data:` URIs in markdown and raw cells replaced, and widget state and
+run metadata (papermill's parameter values, execution timings) removed. Code and
+markdown are otherwise unchanged. nbformat 3 is refused. Cell contents are never
+printed; only counts of what was removed are.
 """
 import argparse
 import json
@@ -19,18 +20,24 @@ import re
 import sys
 import tempfile
 
-# data:<mediatype>[;param=value...][;base64],<data>. Stops at whitespace, quotes, ")" and
-# ">" so prose after the URI survives. (notebook_digest.DATA_URI includes \s and would not.)
+# A data: URI with a media type. Quoted (an HTML src) it runs to the closing quote, across
+# lines; unquoted it stops at whitespace, a quote, ")" or ">". Same as notebook_digest.py.
 DATA_URI = re.compile(
-    r"""data:[\w.+-]+/[\w.+-]+(?:;[\w.-]+=[^;,\s"')>]*)*(?:;base64)?,[^\s"')>]*"""
+    r"""(?s)(["'])data:[\w.+-]+/[\w.+-]+[;,](?:(?!\1).)*\1"""
+    r"""|data:[\w.+-]+/[\w.+-]+(?:;[\w.-]+=[^;,\s"')>]*)*(?:;base64)?,[^\s"')>]*"""
 )
 CONVERT_HINT = "convert it first: jupyter nbconvert --to notebook --nbformat 4"
 
 
 def clean(nb):
     """Clean `nb` in place; return counts of what was removed."""
-    counts = {"outputs": 0, "execution counts": 0, "attachments": 0, "data URIs": 0}
+    counts = dict.fromkeys(
+        ("outputs", "execution counts", "attachments", "data URIs", "run metadata"), 0
+    )
     for cell in nb.get("cells", []):
+        for key in ("papermill", "execution"):
+            if cell.get("metadata", {}).pop(key, None) is not None:
+                counts["run metadata"] += 1
         if cell.get("outputs"):
             counts["outputs"] += len(cell["outputs"])
         if "outputs" in cell:
@@ -44,17 +51,20 @@ def clean(nb):
         if cell.get("cell_type") in ("markdown", "raw"):
             text = cell.get("source", "")
             joined = "".join(text) if isinstance(text, list) else text
-            found = len(DATA_URI.findall(joined))
+            joined, found = DATA_URI.subn(
+                lambda m: f"{m[1] or ''}data:(removed){m[1] or ''}", joined
+            )
             if found:
                 counts["data URIs"] += found
-                joined = DATA_URI.sub("data:(removed)", joined)
                 cell["source"] = (
                     re.findall(r"[^\n]*\n|[^\n]+", joined)
                     if isinstance(text, list)
                     else joined
                 )
-    widgets = nb.get("metadata", {}).pop("widgets", None)
-    counts["widget state"] = 1 if widgets else 0
+    meta = nb.get("metadata", {})
+    counts["widget state"] = 1 if meta.pop("widgets", None) else 0
+    if meta.pop("papermill", None) is not None:
+        counts["run metadata"] += 1
     return counts
 
 

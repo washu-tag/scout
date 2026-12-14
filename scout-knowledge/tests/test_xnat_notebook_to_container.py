@@ -95,15 +95,16 @@ class CheckCommandTest(unittest.TestCase):
         self.assertEqual(report.errors, [])
         self.assertTrue(any("not-a-field" in w for w in report.warnings))
 
-    def test_docker_line_uses_absolute_host_paths(self):
-        mounts = {"slides": "./sample", "output": "out"}
+    def test_docker_line_resolves_relative_mounts_where_it_runs(self):
+        mounts = {"slides": "./sample", "output": "/abs/out"}
         text, missing, _ = check_command.docker_line(
             reference_example(), "lab/x:1", {}, mounts, False
         )
         self.assertEqual(missing, [])
-        self.assertIn(f"{os.path.abspath('sample')}:", text)
-        self.assertIn(f"{os.path.abspath('out')}:", text)
+        self.assertIn('-v "$PWD"/sample:', text)
+        self.assertIn("-v /abs/out:", text)
         self.assertNotIn("./sample", text)
+        self.assertIn('--user "$(id -u):$(id -g)"', text)
 
     def test_wrapper_without_contexts_errors(self):
         cmd = reference_example()
@@ -293,11 +294,31 @@ class CheckCommandTest(unittest.TestCase):
         cmd = reference_example()
         cmd["inputs"][0]["select-values"] = ["a", "b"]
         handler = cmd["xnat"][0]["output-handlers"][0]
-        handler.update(**{"as-a-child-of": "session"}, type="Scan")
+        handler.update(**{"as-a-child-of": "session", "xsi-type": "x:y"}, type="Scan")
         report = check_command.Report()
         check_command.check(cmd, report, (2, 1, 1))
-        self.assertEqual(
-            [e for e in report.errors if "needs Container Service" in e], []
+        self.assertEqual([e for e in report.errors if "Container Service" in e], [])
+
+    def test_xsi_type_gap_after_backport(self):
+        cmd = reference_example()
+        cmd["xnat"][0]["output-handlers"][0]["xsi-type"] = "x:y"
+        for version, fails in (
+            ((2, 1, 1), False),
+            ((3, 1, 1), True),
+            ((3, 2, 0), False),
+        ):
+            report = check_command.Report()
+            check_command.check(cmd, report, version)
+            errors = [e for e in report.errors if "xsi-type" in e]
+            self.assertEqual(bool(errors), fails, (version, errors))
+
+    def test_sensitive_wrapper_input_checked_against_floor(self):
+        cmd = reference_example()
+        cmd["xnat"][0]["external-inputs"][0]["sensitive"] = True
+        report = check_command.Report()
+        check_command.check(cmd, report, (1, 5, 9))
+        self.assertTrue(
+            any("external-input" in e and "sensitive" in e for e in report.errors)
         )
 
     def test_file_providing_input_must_be_mountable_type(self):
@@ -365,7 +386,11 @@ class CheckCommandTest(unittest.TestCase):
     def test_resolve_matches_container_service(self):
         cmd = {
             "command-line": "run #FLAG# #NAME# #EMPTY#",
-            "environment-variables": {"FLAG": "#FLAG#", "NAME": "#NAME#"},
+            "environment-variables": {
+                "FLAG": "#FLAG#",
+                "NAME": "#NAME#",
+                "EMPTY": "#EMPTY#",
+            },
             "inputs": [
                 {
                     "name": "flag",
@@ -391,8 +416,8 @@ class CheckCommandTest(unittest.TestCase):
             ],
         }
         line, env = check_command.resolve(cmd, {"flag": "true", "name": "a b"})
-        self.assertEqual(line, "run --flag=yes --name a b #EMPTY#")
-        self.assertEqual(env, {"FLAG": "yes", "NAME": "a b"})
+        self.assertEqual(line, "run --flag=yes --name a b ")
+        self.assertEqual(env, {"FLAG": "yes", "NAME": "a b", "EMPTY": "#EMPTY#"})
         line, _ = check_command.resolve(cmd, {"flag": "false", "name": "", "empty": ""})
         self.assertEqual(line, "run --flag=no  ")
 
@@ -601,10 +626,53 @@ class NotebookDigestTest(unittest.TestCase):
         ):
             self.assertIn(kept, text)
         self.assertIn("literal credential values masked: 8", text)
-        self.assertIn("literal credential?", text)
+        self.assertIn("literal credential, value masked", text)
         code_only = self.digest(code_only=True)
         self.assertIn("literal credential values masked: 7", code_only)
         self.assertNotIn("SyntheticTok-6", code_only)
+
+    def test_mask_covers_common_forms_and_spares_lookalikes(self):
+        # Synthetic values only.
+        masked = (
+            'os.environ["XNAT_PASS"] = "Pw-1"',
+            "%env XNAT_PASS=Pw-1",
+            "!export TOKEN=Pw-1",
+            'auth=(user, "Pw-1")',
+            'password: str = "Pw-1"',
+            'password = "it\'s-Pw-1"',
+            'xnat.connect("https://alice:Pw-1@xnat.example.org")',
+            'HTTPBasicAuth("alice", "Pw-1")',
+            'xnat.connect(host, "alice", "Pw-1")',
+            "!curl -ualice:Pw-1 https://x",
+            'headers = {"Authorization": "Bearer Pw-1-abcdef"}',
+            'xnatPassword = "Pw-1"',
+        )
+        for line in masked:
+            with self.subTest(line):
+                text, count = notebook_digest.mask(line)
+                self.assertEqual(count, 1)
+                self.assertNotIn("Pw-1", text)
+        spared = (
+            'tokenizer = "bert-base-uncased"',
+            'token_url = "https://x/tokens/issue"',
+            'max_tokens = "512"',
+            'secret_name = "db"',
+            'password_file = "/run/x"',
+            "!pip install --user git+https://github.com/org/repo",
+            'bypass = "yes"',
+            'url = "http://host:8080/path"',
+            '!curl -u "$XNAT_USER:$XNAT_PASS" https://x',
+            "%env TOKENIZERS_PARALLELISM=false",
+            'token = f"Bearer {tok}"',
+        )
+        for line in spared:
+            with self.subTest(line):
+                self.assertEqual(notebook_digest.mask(line), (line, 0))
+
+    def test_data_uri_pattern_matches_clean_notebook(self):
+        self.assertEqual(
+            notebook_digest.DATA_URI.pattern, clean_notebook.DATA_URI.pattern
+        )
 
     def test_code_and_markdown_printed_exactly_as_written(self):
         code = (
@@ -856,6 +924,38 @@ class CleanNotebookTest(unittest.TestCase):
             self.md_source('<img src="data:image/png;base64,QUJD"> tail'),
             '<img src="data:(removed)"> tail',
         )
+
+    def test_quoted_uri_removed_to_its_closing_quote(self):
+        self.assertEqual(
+            self.md_source('<img src="data:image/png;base64,QUJD\nRUZH"> tail'),
+            '<img src="data:(removed)"> tail',
+        )
+        self.assertEqual(
+            self.md_source("<img src='data:image/svg+xml,<svg width=\"1\">'> t"),
+            "<img src='data:(removed)'> t",
+        )
+
+    def test_run_metadata_removed(self):
+        nb = self.nb(
+            [
+                {
+                    "cell_type": "code",
+                    "metadata": {
+                        "tags": ["parameters"],
+                        "papermill": {"duration": 1},
+                        "execution": {"iopub.execute_input": "t"},
+                    },
+                    "source": "x = 1",
+                    "outputs": [],
+                }
+            ],
+            metadata={"kernelspec": {}, "papermill": {"parameters": {"label": "S1"}}},
+        )
+        message, text = self.clean_file(nb)
+        self.assertIsNone(message)
+        out = json.loads(text)
+        self.assertNotIn("papermill", out["metadata"])
+        self.assertEqual(out["cells"][0]["metadata"], {"tags": ["parameters"]})
 
     def test_list_source_splits_only_on_newlines(self):
         source = ["a\x0cb\u2028c\n", "d\n", "e"]

@@ -21,8 +21,9 @@ Needs the Container Manager role. Project steps also work for a project Owner.
    - Standalone Docker or Swarm: `POST /xapi/docker/pull?image=<repository>:<tag>`
      pulls the image through XNAT's Docker server and reads its `org.nrg.commands` label.
    - Kubernetes: that endpoint doesn't pull into the cluster, and reading the label
-     fails. Post the attached `command.json` as the body of `POST /xapi/commands`; the
-     cluster pulls the image at launch.
+     fails. Post each command in the attached `command.json` as the body of its own
+     `POST /xapi/commands` (it takes one command object, not an array); the cluster pulls
+     the image at launch.
 2. Enable for the site: `PUT /xapi/commands/{id}/wrappers/{name}/enabled`
 3. Enable for the project:
    `PUT /xapi/projects/<project>/commands/{id}/wrappers/{name}/enabled`
