@@ -346,6 +346,11 @@ class Store:
                 (username,),
             )
 
+    async def usernames(self, logins: set[str]) -> list[str]:
+        async with self.connection() as conn:
+            rows = await (await conn.execute("SELECT username FROM people")).fetchall()
+        return [r["username"] for r in rows if xnat.login(r["username"]) in logins]
+
     async def knows_xnat(self, username: str) -> bool:
         async with self.connection() as conn:
             row = await (

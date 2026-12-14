@@ -694,6 +694,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             user.username,
             display_name(request, user),
             role,
+            app.state.lists,
         )
         return {"asked": role}
 

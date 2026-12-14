@@ -16,9 +16,18 @@ LAUNCHPAD = "http://launchpad.scout-core.svc.cluster.local:3000"
 SETTINGS = Settings(client_secret="x" * 32, notifications_url=LAUNCHPAD)
 PEOPLE = [
     {"login": "alice", "GROUP_ID": "P1_owner"},
+    {"login": "jane_wustl.edu", "GROUP_ID": "P1_owner"},
     {"login": "erin", "GROUP_ID": "P1_owner"},
     {"login": "bob", "GROUP_ID": "P1_member"},
 ]
+# Data Explorer's people directory: Scout usernames, whose XNAT logins the openid plugin makes.
+# erin owns P1 but never opened Data Explorer.
+DIRECTORY = ["alice", "jane@wustl.edu", "bob", "carol"]
+
+
+class Directory:
+    async def usernames(self, logins):
+        return [u for u in DIRECTORY if xnat.login(u) in logins]
 
 
 @pytest.fixture
@@ -67,11 +76,12 @@ def ask(scout, settings=SETTINGS, name="Carol Chen"):
             "carol",
             name,
             "collaborator",
+            Directory(),
         )
     )
 
 
-def test_a_request_tells_the_projects_owners_as_the_app(scout, people):
+def test_a_request_tells_the_projects_owners_by_their_scout_usernames(scout, people):
     ask(scout)
     [(auth, form)] = scout["keycloak"]
     assert auth == "Basic " + base64.b64encode(b"data-explorer:" + b"x" * 32).decode()
@@ -83,7 +93,7 @@ def test_a_request_tells_the_projects_owners_as_the_app(scout, people):
     assert (sent.method, str(sent.url)) == ("POST", LAUNCHPAD + "/api/notifications")
     assert sent.headers["authorization"] == "Bearer app"
     assert json.loads(sent.content) == {
-        "recipients": {"users": ["alice", "erin"]},
+        "recipients": {"users": ["alice", "jane@wustl.edu"]},
         "category": "access-request",
         "title": "Carol Chen asked to join P1",
         "detail": "Asked to be a collaborator. Approve or decline under People.",

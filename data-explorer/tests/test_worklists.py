@@ -628,6 +628,11 @@ def test_owners_are_told_of_a_request_until_one_answers(as_user, groups, monkeyp
         sent.append((method, request))
 
     monkeypatch.setattr(notices, "_send", send)
+    held, _ = groups
+    held["jane_wustl.edu"] = {"owner"}
+    held["erin"] = {"owner"}
+    for owner in ("alice", JANE):
+        as_user(owner).get("/api/me")
     carol = as_user("carol")
     carol.app.state.settings.notifications_url = "http://launchpad"
     carol.cookies.set(
@@ -642,7 +647,7 @@ def test_owners_are_told_of_a_request_until_one_answers(as_user, groups, monkeyp
             "POST",
             {
                 "json": {
-                    "recipients": {"users": ["alice"]},
+                    "recipients": {"users": ["alice", JANE]},
                     "category": "access-request",
                     "title": "Carol Chen asked to join P1",
                     "detail": "Asked to be a collaborator. Approve or decline under People.",
