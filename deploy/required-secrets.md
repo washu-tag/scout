@@ -33,7 +33,7 @@ the secret analog of `required-vars.txt`. Namespaces below are the base's logica
 | `valkey-cache-auth` | `password`, `password-file`, `report-viewer-password`, `superset-password` | cache Valkey chart + exporter (`password`/`password-file` for the default ACL user, one key per other ACL user) |
 | `launchpad-keycloak-secret` | `client-secret` | launchpad OIDC login (pod-side; = the realm's `launchpad_client` value, not that key) |
 | `launchpad-nextauth-secret` | `secret` | launchpad next-auth session signing (generate-once) |
-| `launchpad-db-secret` | `url` | launchpad notices database, read only while `enable_notifications` is `"true"` (ADR 0043). A `postgresql://` URL that reaches Postgres directly, not a transaction pooler; on-prem it is `postgresql://launchpad:<launchpad_postgres_password>@${postgres_host}:${db_port}/launchpad?sslmode=no-verify` |
+| `launchpad-db-secret` | `url` | launchpad notices database, read only while `enable_notifications` is `"true"` (ADR 0043; plus `iam-url` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)). A `postgresql://` URL that reaches Postgres directly, not a transaction pooler; on-prem it is `postgresql://launchpad:<launchpad_postgres_password>@${postgres_host}:${db_port}/launchpad?sslmode=no-verify` |
 | `launchpad-db-owner` | `username`, `password` | on-prem only: the `launchpad-db-init` Job, which creates the `launchpad` role and database while `enable_notifications` is `"true"` (= the password in `launchpad-db-secret`) |
 | `opa-bundle-writer` | `access-key`, `secret-key` | Keycloak OPA bundle publisher (on-prem: MinIO creds; aws: present with **empty** values, else they shadow IRSA) |
 | `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on launchpad (also in `${scout_analytics_namespace}` for superset and `${scout_extractor_namespace}` for the Temporal UI); the `oauth2-proxy` client |
@@ -168,6 +168,7 @@ defaults to SSE-KMS, each role also needs `kms:Decrypt` (+ `kms:GenerateDataKey`
 | `-hl7-transformer` | `${scout_extractor_namespace}` | `hl7-transformer` | lake read/write; scratch read |
 | `-opa-bundle-writer` | `${keycloak_namespace}` | `keycloak-opa-bundle-writer` | OPA bundle bucket write; `rds-db:connect` for `keycloak_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 | `-opa-bundle-reader` | `${scout_analytics_namespace}` | `opa-trino` | OPA bundle bucket read |
+| `-launchpad` | `${scout_core_namespace}` | `launchpad` | none; `rds-db:connect` for `launchpad_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 
 `hive-metastore-readonly` carries the writer annotation but does no S3 I/O (no storage
 authorization listener, SELECT-only DB role).
@@ -228,6 +229,7 @@ flips it as below.
 | client | login role | ServiceAccount (namespace) | flip |
 | --- | --- | --- | --- |
 | Keycloak | `keycloak_iam` | `keycloak-opa-bundle-writer` (`${keycloak_namespace}`) | `keycloak-db-secret` key `iam-username: keycloak_iam`, then the CR patch below |
+| Launchpad notices | `launchpad_iam` | `launchpad` (`${scout_core_namespace}`) | `launchpad-db-secret` key `iam-url`, then the HelmRelease patch below |
 
 ### Keycloak
 The scout keycloak image ships the AWS Advanced JDBC Wrapper in
@@ -284,3 +286,63 @@ patch to the `keycloak-instance` Flux Kustomization's `spec.patches`:
 - To stage the flip, first apply the patch with `wrapperPlugins=` (empty) and without the
   `usernameSecret` and `passwordSecret` ops. That proves the driver swap,
   re-augmentation and verify-full TLS on password auth before switching to IAM.
+
+### Launchpad notices
+With notices on (`enable_notifications`), the launchpad logs in with tokens once the site sets
+`notifications.database.rdsIamAuth`: every new connection, pooled or the replica's `LISTEN`
+connection, logs in as the URL's user with a fresh token. A site turning notices on for the
+first time can create the owner `launchpad` `NOLOGIN` and never give it a password. The URL's
+host is the instance's RDS endpoint, not a CNAME (the token is signed for that host) and not
+an RDS Proxy.
+
+**Stage (inert).** Add a key `iam-url` to `launchpad-db-secret`, holding no credential:
+`postgresql://launchpad_iam@<rds-endpoint>:5432/launchpad?sslmode=verify-full&sslrootcert=/etc/rds/global-bundle.pem`.
+Nothing reads it yet. Append to the `launchpad` Flux Kustomization's `spec.patches`:
+
+```yaml
+- target: {kind: HelmRelease, name: launchpad}
+  patch: |
+    - op: add
+      path: /spec/values/serviceAccount
+      value: {annotations: {eks.amazonaws.com/role-arn: '${irsa_role_prefix}-launchpad'}}
+    - op: add
+      path: /spec/values/volumes
+      value: [{name: rds-ca, configMap: {name: rds-global-bundle}}]
+    - op: add
+      path: /spec/values/volumeMounts
+      value: [{name: rds-ca, mountPath: /etc/rds, readOnly: true}]
+```
+
+The launchpad still logs in with its password, so this proves the ServiceAccount, the IRSA
+trust and the CA mount on their own. Moving `url` to the same `sslmode=verify-full&sslrootcert=...`
+then proves TLS on password auth too. If the site already sets `serviceAccount`, `volumes` or
+`volumeMounts`, add to them instead
+(`/spec/values/serviceAccount/annotations/eks.amazonaws.com~1role-arn`,
+`/spec/values/volumes/-`). `${irsa_role_prefix}` resolves in that Kustomization's postBuild
+(write `$${irsa_role_prefix}` if the manifest carrying the patch is itself substituted).
+
+**Flip.** Add two ops to the same patch:
+
+```yaml
+    - op: add
+      path: /spec/values/notifications/database/existingSecretKey
+      value: iam-url
+    - op: add
+      path: /spec/values/notifications/database/rdsIamAuth
+      value: true
+```
+
+The pod rolls and its replacement logs in as `launchpad_iam`; the schema and its tables stay
+the owner's. **Rollback** is removing those two ops. Keep `url` and the owner's password
+login until the cutover soaks.
+
+- RDS checks a token only at login, so pooled connections and the `LISTEN` connection
+  outlive its 15 minutes, and each new connection (a reconnect after a restart or failover
+  too) gets a fresh one.
+- Tokens are signed with the SDK's default credentials (the ServiceAccount's web identity)
+  in `AWS_REGION`, which the EKS pod identity webhook sets.
+- The launchpad sends no token unless the URL asks for `sslmode=verify-full` and carries no
+  password. Otherwise notices fail as with an unreachable database: the reason is logged
+  (`[notifications] database migration failed`), notice requests get 503, and the rest of the
+  launchpad keeps working.
+- On-prem keeps the `launchpad-db-init` Job and its password.
