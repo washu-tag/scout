@@ -1,0 +1,81 @@
+"""Setup the test files share: the app's Origin, a signed-in client and XNAT as each user sees
+it. The XNAT token in these tests is the username, as fakexnat expects."""
+
+import pytest
+from data_explorer_app import projects, search
+from data_explorer_app.app import create_app
+from data_explorer_app.auth import User, get_user
+from data_explorer_app.oidc import SESSION_COOKIE
+from data_explorer_app.settings import Settings
+from fastapi.testclient import TestClient
+
+
+@pytest.fixture
+def origin() -> dict[str, str]:
+    """The Origin header the app takes writes from."""
+    return {"origin": Settings().app_url}
+
+
+@pytest.fixture
+def signed_in(origin):
+    """Makes a client signed in as a user, sending the Origin writes need."""
+
+    def client(username: str = "jsmith", **settings) -> TestClient:
+        app = create_app(Settings(session_secret="x" * 32, **settings))
+        app.dependency_overrides[get_user] = lambda: User(
+            username=username, token=username, app_token="app-token"
+        )
+        made = TestClient(app, follow_redirects=False, headers=origin)
+        made.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
+        return made
+
+    return client
+
+
+@pytest.fixture
+def readable(monkeypatch):
+    """Sets the sessions each user can read, {user: {session: project}}, and their role in
+    each project, by default owner of the projects they read. Returns the ID lists each lookup
+    asked XNAT about."""
+    asked: list[list[str]] = []
+
+    def set_up(access: dict, roles: dict | None = None) -> list[list[str]]:
+        async def listed(settings, token):
+            held = (
+                roles.get(token, {})
+                if roles is not None
+                else {p: "owner" for p in access.get(token, {}).values()}
+            )
+            return [{"id": p, "name": p, "role": r} for p, r in sorted(held.items())]
+
+        async def types(settings, token):
+            return ["xnat:ctSessionData"]
+
+        async def lookup(viewer, ids):
+            ids = search.session_ids(ids)
+            asked.append(ids)
+            mine = access.get(viewer.username, {})
+            return [
+                {
+                    "id": i,
+                    "label": f"{i}_CT",
+                    "project": mine[i],
+                    "subjectId": f"S{i}",
+                    "subjectLabel": f"SUBJ_{i}",
+                    "date": "2020-01-01",
+                    "modality": "CT",
+                    "accession": f"A{i}",
+                    "type": "",
+                    "inserted": "",
+                    "xsiType": "xnat:ctSessionData",
+                }
+                for i in ids
+                if i in mine
+            ]
+
+        monkeypatch.setattr(projects, "projects", listed)
+        monkeypatch.setattr(search, "session_types", types)
+        monkeypatch.setattr(search, "lookup", lookup)
+        return asked
+
+    return set_up

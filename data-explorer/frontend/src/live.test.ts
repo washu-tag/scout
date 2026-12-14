@@ -76,12 +76,16 @@ describe('live XNAT', () => {
     expect(calls.filter((c) => c.startsWith('/api/xnat/data/prearchive'))).toHaveLength(2);
   });
 
-  it('keeps worklists in this browser when the site has no database', async () => {
-    stub({ '/api/me': { username: 'u', name: 'U', sharedWorklists: false } });
+  it('keeps worklists and downloads on the server', async () => {
+    const calls = stub({
+      '/api/worklists': { worklists: [] },
+      '/api/downloads': { downloads: [] },
+    });
     const api = liveApi();
-    await api.me();
-    expect(api.listsWhere()).toBe('browser');
-    expect(api.downloadId()).toMatch(/^local-/);
+    expect(await api.lists()).toEqual([]);
+    expect(await api.listDownloads()).toEqual([]);
+    expect(calls).toEqual(['/api/worklists', '/api/downloads']);
+    expect(api.downloadId()).not.toMatch(/^local-/);
   });
 });
 

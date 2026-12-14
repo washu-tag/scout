@@ -1,18 +1,25 @@
 /* Data Explorer home, the project tables (sessions, people, incoming), downloads and the selection tray. */
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
 import { TypeBar, TypeLegend, modColor, splitCounts } from './charts';
-import { ZIP_LIMIT, canPickFolder, isLive, useDownloadFeed } from './downloads';
+import {
+  ZIP_LIMIT,
+  canPickFolder,
+  downloadArchive,
+  isLive,
+  openDownloadTab,
+  useDownloadFeed,
+} from './downloads';
 import { OutLink, xnatHref } from './explorer';
-import { ROLE, fmt, sortedBy } from './format';
-import { isInactive, projectRoles } from './inactive';
+import { MEMBER_ROLES, ROLE, ROLE_ORDER, fmt, sortedBy } from './format';
+import { errorText } from './http';
+import { countsOf, isInactive, projectRoles } from './inactive';
 import { isMr, isRoutine } from './scans';
 import type {
+  Dir,
   DownloadPlan,
   FileGroup,
-  ModalityCounts,
   Person,
   Prearchived,
   Project,
@@ -38,74 +45,29 @@ import {
   projectTile,
   projectTotal,
   StatusPill,
+  SortTh,
   Tile,
   useDebounced,
   useLoad,
+  usePage,
   useSessions,
   useSlow,
 } from './ui';
+import { COLUMNS, PAGE, SELECT_MAX, SelectAllNote, SessionTable } from './sessiontable';
 import { AddToWorklist, WorklistCards } from './worklists';
-
-type Sort = [string, number];
-
-function SortTh({
-  col,
-  sort,
-  setSort,
-  children,
-  cls,
-}: {
-  col: string;
-  sort: Sort;
-  setSort: (sort: Sort) => void;
-  children?: ReactNode;
-  cls?: string;
-}) {
-  const on = sort[0] === col;
-  return (
-    <th className={cls} aria-sort={on ? (sort[1] > 0 ? 'ascending' : 'descending') : 'none'}>
-      <button
-        onClick={() =>
-          setSort([col, on ? -sort[1] : ['name', 'label', 'subject'].includes(col) ? 1 : -1])
-        }
-      >
-        {children}
-        {on && <span style={{ fontSize: '10px' }}>{sort[1] > 0 ? '▲' : '▼'}</span>}
-      </button>
-    </th>
-  );
-}
 
 /* ---------- home ---------- */
 type ProjectCol = 'name' | 'size' | 'role';
-const ROLE_RANK: Record<ProjectRole, number> = {
-  owner: 0,
-  member: 1,
-  collaborator: 2,
-  viewer: 3,
-  none: 4,
-};
-
-/** A project's counts, Inactive projects adding up the projects inside. */
-const countsOf = (
-  p: Project,
-  counts: Record<string, ModalityCounts> | null,
-): ModalityCounts | null => {
-  if (!counts) return null;
-  if (!p.parts) return counts[p.id] || null;
-  const sum: ModalityCounts = { MR: 0, CT: 0, PET: 0, other: 0, total: 0 };
-  for (const x of p.parts) {
-    const c = counts[x.id];
-    if (c) (Object.keys(sum) as (keyof ModalityCounts)[]).forEach((k) => (sum[k] += c[k] || 0));
-  }
-  return sum;
+const roleRank = (r: ProjectRole) => {
+  const i = ROLE_ORDER.indexOf(r);
+  return i < 0 ? ROLE_ORDER.length : i;
 };
 
 export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
   const { api, nav, projects: all } = ctx;
   const [q, setQ] = useState('');
   const [role, setRole] = useState('all');
-  const [sort, setSort] = useState<Sort>(['name', 1]);
+  const [sort, setSort] = useState<[ProjectCol, Dir]>(['name', 'asc']);
   const [more, setMore] = useState(false);
   const prearc = useLoad(() => api.prearchive(), []);
   const recentIds = api
@@ -122,7 +84,8 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
   const projects = useMemo(() => {
     const size = (p: Project) => projectTotal(p, counts) ?? -1;
     const s = q.trim().toLowerCase();
-    const [c, d] = sort as [ProjectCol, number];
+    const [c, dir] = sort;
+    const d = dir === 'asc' ? 1 : -1;
     const list = all.filter(
       (p) =>
         (role === 'all' || p.role === role) &&
@@ -134,7 +97,7 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
     );
     const byName = sortedBy(list, (p) => p.name, 1);
     if (c === 'name') return d > 0 ? byName : byName.reverse();
-    const key = (p: Project) => (c === 'size' ? size(p) : (ROLE_RANK[p.role] ?? 5));
+    const key = (p: Project) => (c === 'size' ? size(p) : roleRank(p.role));
     return [...byName].sort((a, b) => (key(a) - key(b)) * (c === 'size' ? d : -d));
   }, [all, q, role, sort, counts]);
   const tally = all.reduce<Record<string, number>>(
@@ -171,8 +134,7 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
         <section className="sec">
           <div className="sec-h">
             <div>
-              <h2>Pick up where you left off</h2>
-              <span className="sub">Sessions you opened recently</span>
+              <h2>Recent sessions</h2>
             </div>
           </div>
           {picks.length > 0 && (
@@ -208,7 +170,7 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
           )}
           {recent.missing.length > 0 && (
             <p className="muted gone">
-              <Icon name="lock" size={14} />
+              <Icon name="lock" />
               {fmt.plural(recent.missing.length, 'session')}
               {' you opened recently '}
               {recent.missing.length === 1 ? 'is' : 'are'}
@@ -235,7 +197,6 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
               {attention
                 ? `${attention} need${attention === 1 ? 's' : ''} a decision before archiving. `
                 : ''}
-              Received from scanners and uploads into projects you can add data to.
             </p>
           </span>
           <span className="link">
@@ -258,12 +219,7 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
         </div>
         <div className="p-row">
           <div className="seg" role="tablist" aria-label="Your role">
-            {[
-              ['all', 'All'],
-              ['owner', 'Owner'],
-              ['member', 'Member'],
-              ['collaborator', 'Collaborator'],
-            ].map(([k, l]) => (
+            {[['all', 'All'], ...MEMBER_ROLES.map((r) => [r, ROLE[r].label])].map(([k, l]) => (
               <button
                 key={k}
                 role="tab"
@@ -301,10 +257,10 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
                 <SortTh col="name" sort={sort} setSort={setSort}>
                   Project
                 </SortTh>
-                <SortTh col="role" sort={sort} setSort={setSort}>
+                <SortTh col="role" sort={sort} setSort={setSort} first="desc">
                   Your role
                 </SortTh>
-                <SortTh col="size" sort={sort} setSort={setSort} cls="p-size">
+                <SortTh col="size" sort={sort} setSort={setSort} first="desc" cls="p-size">
                   Sessions by type
                 </SortTh>
               </tr>
@@ -392,8 +348,6 @@ export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
 }
 
 /* ---------- sessions table ---------- */
-const PAGE = 50;
-const SELECT_MAX = 1000;
 const yearsAgo = (n: number) => {
   const t = new Date();
   t.setFullYear(t.getFullYear() - n);
@@ -423,18 +377,10 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
   const [mods, setMods] = useState<string[]>([]);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [sort, setSort] = useState<Sort>(['date', -1]);
+  const [sort, setSort] = useState<[SessionSort, Dir]>(['date', 'desc']);
   const filters = { q, modality: mods, from, to };
-  const fkey = JSON.stringify([filters, sort]);
-  const [paged, setPaged] = useState({ key: fkey, page: 1 });
-  const page = paged.key === fkey ? paged.page : 1;
-  const query: SessionQuery = {
-    ...filters,
-    sort: sort[0] as SessionSort,
-    dir: sort[1] > 0 ? 'asc' : 'desc',
-    page,
-    size: PAGE,
-  };
+  const [page, setPage] = usePage(JSON.stringify([filters, sort]));
+  const query: SessionQuery = { ...filters, sort: sort[0], dir: sort[1], page, size: PAGE };
   const got = useLoad(
     () => api.projectSessions(project.id, query),
     [project.id, JSON.stringify(query)],
@@ -463,8 +409,6 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
   const chips = [...new Set([...counts.keys(), ...mods])];
   const since =
     DATES.find(([k, , f]) => k !== 'all' && from === f() && !to)?.[0] || (from || to ? '' : 'all');
-  const ids = rows.map((r) => r.id);
-  const pageSel = ids.length > 0 && ids.every((id) => ctx.sel.has(id));
   const toggleMod = (m: string) =>
     setMods(mods.includes(m) ? mods.filter((x) => x !== m) : [...mods, m]);
   const selectAll = async () => {
@@ -479,7 +423,7 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
           : `Selected all ${fmt.plural(want, 'session')}.`,
       );
     } catch (e) {
-      ctx.toast((e as Error).message);
+      ctx.toast(errorText(e));
     }
     setBusy(false);
   };
@@ -560,90 +504,37 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
           />
         </label>
       </div>
-      {pageSel && total > ids.length && (
-        <div className="note t-indigo sel-note">
-          <Icon name="check" />
-          <span>
-            {'The '}
-            {fmt.plural(ids.length, 'session')}
-            {' on this page are selected. '}
-            <button className="link" disabled={busy} onClick={selectAll}>
-              {busy
-                ? 'Selecting…'
-                : total > SELECT_MAX
-                  ? `Select the first ${fmt.num(SELECT_MAX)} of ${fmt.num(total)} matching`
-                  : `Select all ${fmt.num(total)} matching`}
-            </button>
-          </span>
-        </div>
-      )}
+      <SelectAllNote ctx={ctx} rows={rows} total={total} busy={busy} onSelectAll={selectAll} />
       {got.error && <Failed error={got.error} />}
-      <div className={`tbl${got.loading && data ? ' busy' : ''}`}>
-        <table>
-          <thead>
-            <tr>
-              <th style={{ width: '1%' }}>
-                <input
-                  type="checkbox"
-                  className="check"
-                  aria-label="Select the sessions on this page"
-                  checked={pageSel}
-                  disabled={!ids.length}
-                  onChange={() => ctx.toggleSel(ids, !pageSel)}
-                />
-              </th>
-              <SortTh col="label" sort={sort} setSort={setSort}>
-                Session
-              </SortTh>
-              <SortTh col="subject" sort={sort} setSort={setSort}>
-                Subject
-              </SortTh>
-              {isInactive(project) && <th>Project</th>}
-              <SortTh col="date" sort={sort} setSort={setSort}>
-                Exam date
-              </SortTh>
-              <SortTh col="modality" sort={sort} setSort={setSort}>
-                Modality
-              </SortTh>
-              <th>Accession</th>
-              <th>Exam</th>
-              <SortTh col="inserted" sort={sort} setSort={setSort}>
-                Added
-              </SortTh>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr
-                key={r.id}
-                className={`click${ctx.sel.has(r.id) ? ' sel' : ''}`}
-                onClick={() =>
-                  ctx.nav({ project: project.id, subject: r.subjectId, session: r.id })
-                }
-              >
-                <td onClick={(ev) => ev.stopPropagation()}>
-                  <input
-                    type="checkbox"
-                    className="check"
-                    aria-label={`Select ${r.label}`}
-                    checked={ctx.sel.has(r.id)}
-                    onChange={() => ctx.toggleSel([r.id])}
-                  />
-                </td>
-                <td style={{ fontWeight: 600 }}>{r.label}</td>
-                <td>{r.subjectLabel}</td>
-                {isInactive(project) && <td className="mono muted">{r.xnatProject}</td>}
-                <td className="num">{fmt.date(r.date)}</td>
-                <td>
-                  <Mod m={r.modality} />
-                </td>
-                <td className="mono muted">{r.accession || '—'}</td>
-                <td className="muted">{r.type || '—'}</td>
-                <td className="muted">{fmt.rel(r.inserted)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <SessionTable
+        ctx={ctx}
+        rows={rows}
+        columns={[
+          {
+            head: 'Session',
+            sort: 'label',
+            cell: (r) => <td style={{ fontWeight: 600 }}>{r.label}</td>,
+          },
+          { head: 'Subject', sort: 'subject', cell: (r) => <td>{r.subjectLabel}</td> },
+          ...(isInactive(project)
+            ? [
+                {
+                  head: 'Project',
+                  cell: (r: Session) => <td className="mono muted">{r.xnatProject}</td>,
+                },
+              ]
+            : []),
+          COLUMNS.date,
+          COLUMNS.modality,
+          COLUMNS.accession,
+          { head: 'Exam', cell: (r) => <td className="muted">{r.type || '—'}</td> },
+          COLUMNS.added,
+        ]}
+        sort={sort}
+        setSort={setSort}
+        onOpen={(r) => ctx.nav({ project: project.id, subject: r.subjectId, session: r.id })}
+        busy={got.loading && !!data}
+      >
         {!data &&
           !got.error &&
           (slow ? (
@@ -660,15 +551,8 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
             </span>
           </div>
         )}
-      </div>
-      {data && (
-        <Pager
-          page={data.page}
-          size={data.size || PAGE}
-          total={total}
-          onPage={(p) => setPaged({ key: fkey, page: p })}
-        />
-      )}
+      </SessionTable>
+      {data && <Pager page={data.page} size={data.size || PAGE} total={total} onPage={setPage} />}
     </div>
   );
 }
@@ -699,6 +583,8 @@ export function People({ ctx, project }: { ctx: Ctx; project: Project }) {
   const members: PersonRow[] = people.data || [];
   const pending: PersonRow[] = reqs.data || [];
   const list = tab === 'members' ? members : pending;
+  // Members carry their XNAT login, requests their Scout username.
+  const mine = tab === 'members' ? (ctx.me.xnatLogin ?? ctx.me.username) : ctx.me.username;
   // XNAT's member listing has no join dates and a request no email; their columns show only with data.
   const emails = list.some((p) => p.email);
   const dates = tab === 'requests' || list.some((p) => p.since);
@@ -706,7 +592,7 @@ export function People({ ctx, project }: { ctx: Ctx; project: Project }) {
     try {
       await work;
     } catch (e) {
-      ctx.toast((e as Error).message);
+      ctx.toast(errorText(e));
       return false;
     }
     ctx.toast(msg);
@@ -715,7 +601,6 @@ export function People({ ctx, project }: { ctx: Ctx; project: Project }) {
     setVersion((v) => v + 1);
     return true;
   };
-  const admin = ctx.me.launchpadUrl ? ctx.me.launchpadUrl.replace(/\/$/, '') + '/admin/users' : '';
   return (
     <div className="wrap" style={{ gap: '20px', paddingTop: '20px' }}>
       <div className="p-row">
@@ -747,19 +632,6 @@ export function People({ ctx, project }: { ctx: Ctx; project: Project }) {
             </button>
           ))}
         </div>
-        <span className="muted" style={{ fontSize: '13px', maxWidth: '60ch' }}>
-          {
-            "Project roles decide who can open this project's data in XNAT. Scout sign-in and data-access attributes live in "
-          }
-          {admin ? (
-            <a className="link" href={admin} target="_top">
-              User administration
-            </a>
-          ) : (
-            'User administration'
-          )}
-          .
-        </span>
         {owner && tab === 'members' && (
           <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => setAdding(true)}>
             <Icon name="plus" />
@@ -790,7 +662,7 @@ export function People({ ctx, project }: { ctx: Ctx; project: Project }) {
                       <div>
                         <div style={{ fontWeight: 600 }}>
                           {p.name}
-                          {p.login === ctx.me.username && (
+                          {p.login === mine && (
                             <>
                               {' '}
                               <span className="muted" style={{ fontWeight: 400 }}>
@@ -865,7 +737,7 @@ function RolePicker({
 }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }} role="radiogroup">
-      {(['owner', 'member', 'collaborator'] as const).map((k) => (
+      {MEMBER_ROLES.map((k) => (
         <label key={k} className={`radio-card${role === k ? ' on' : ''}`}>
           <input
             type="radio"
@@ -909,7 +781,9 @@ function AddPeople({
     const t = setTimeout(() => api.findPeople(q).then(setFound, () => setFound([])), 200);
     return () => clearTimeout(t);
   }, [q, api]);
-  const suggestions = found.filter((p) => !members.some((m) => m.login === p.username));
+  const suggestions = found.filter(
+    (p) => !members.some((m) => m.login === (p.login ?? p.username)),
+  );
   const add = async () => {
     if (!who) return;
     setBusy(true);
@@ -959,7 +833,7 @@ function AddPeople({
           </div>
         ) : (
           <>
-            <div className="field">
+            <div className="field combo">
               <input
                 id="people-q"
                 autoFocus
@@ -971,36 +845,35 @@ function AddPeople({
                   if (!ev.target.value.trim()) setFound([]);
                 }}
               />
-            </div>
-            {q.trim() && (
-              <div className="suggest" role="listbox" aria-label="People">
-                {suggestions.map((p) => (
-                  <button
-                    key={p.username}
-                    className="li"
-                    role="option"
-                    aria-selected={false}
-                    disabled={p.xnat === false}
-                    onClick={() => setWho(p)}
-                  >
-                    <Avatar name={p.name || p.username} />
-                    <span className="row-main">
-                      <span style={{ fontWeight: 600 }}>{p.name || p.username}</span>
-                      <span className="row-l2">
-                        {p.username}
-                        {p.xnat === false ? ' · no XNAT account yet' : ''}
+              {q.trim() && (
+                <div className="suggest" role="listbox" aria-label="People">
+                  {suggestions.map((p) => (
+                    <button
+                      key={p.username}
+                      className="li"
+                      role="option"
+                      aria-selected={false}
+                      disabled={p.xnat === false}
+                      onClick={() => setWho(p)}
+                    >
+                      <Avatar name={p.name || p.username} />
+                      <span className="row-main">
+                        <span style={{ fontWeight: 600 }}>{p.name || p.username}</span>
+                        <span className="row-l2">
+                          {p.username}
+                          {p.xnat === false ? ' · no XNAT account yet' : ''}
+                        </span>
                       </span>
-                    </span>
-                  </button>
-                ))}
-                {!suggestions.length && (
-                  <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-                    No one by that name who isn't already here has opened Data Explorer. People
-                    appear once they have.
-                  </p>
-                )}
-              </div>
-            )}
+                    </button>
+                  ))}
+                  {!suggestions.length && (
+                    <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
+                      No one by that name has opened Data Explorer yet.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           </>
         )}
       </div>
@@ -1085,7 +958,7 @@ function PersonDrawer({
     <>
       <button
         className="btn danger"
-        disabled={busy || person.login === ctx.me.username}
+        disabled={busy || person.login === (ctx.me.xnatLogin ?? ctx.me.username)}
         onClick={() =>
           run(
             api.removeMember(project.id, person.login),
@@ -1188,7 +1061,7 @@ export function Incoming({ ctx, project }: { ctx: Ctx; project?: Project }) {
         ) : (
           <div className="panel empty">
             <Tile tone="emerald" icon="inbox" />
-            <span>Nothing waiting. New sessions appear here while they are being received.</span>
+            <span>Nothing waiting.</span>
           </div>
         ))}
       {open && <IncomingDrawer ctx={ctx} row={open} onClose={() => setOpen(null)} onDone={done} />}
@@ -1244,7 +1117,7 @@ function IncomingDrawer({
       await work();
       onDone(msg, row);
     } catch (e) {
-      ctx.toast((e as Error).message);
+      ctx.toast(errorText(e));
     }
     setBusy(false);
   };
@@ -1255,7 +1128,7 @@ function IncomingDrawer({
       `Archived ${row.name} into ${row.project}${chosen ? ' under ' + chosen : ''}.`,
     );
   const remove = () => {
-    if (confirm(`Delete ${row.name} from Incoming? Its images are removed from XNAT's prearchive.`))
+    if (confirm(`Delete ${row.name} and its images from Incoming?`))
       run(() => api.deleteIncoming(row), `Deleted ${row.name}.`);
   };
   const tone = row.status === 'ERROR' ? 'rose' : row.status === 'CONFLICT' ? 'amber' : 'indigo';
@@ -1508,7 +1381,7 @@ function useSessionFiles(ctx: Ctx, sessions: Session[] | null) {
         : null,
   };
 }
-const OUTSIDE = 'It opens in a new tab.';
+const OUTSIDE = 'Opens in a new tab.';
 type Phase =
   | { step: 'choose' }
   | { step: 'preparing' }
@@ -1629,7 +1502,6 @@ export function DownloadModal({
   // Opens the download tab within the click, at its final address: inside the launchpad the
   // browser gives no handle to a new window, so it can't be pointed somewhere later. The plan is
   // saved meanwhile, and the tab waits for it.
-  const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const openTab = (mode: 'folder' | 'parts') => {
     const id = ctx.api.downloadId();
     const saving = ctx.api.createDownload({ ...plan(), mode, id });
@@ -1641,35 +1513,25 @@ export function DownloadModal({
             sessions.map((s) => s.id),
             false,
           );
-          ctx.nav({ view: 'download', download: id });
+          openDownloadTab(ctx, id);
         },
-        (e) => setPhase({ step: 'error', message: why(e) }),
+        (e) => setPhase({ step: 'error', message: errorText(e) }),
       );
       return;
     }
-    const url = `/downloads/${encodeURIComponent(id)}`;
-    window.open(url, '_blank', 'noopener');
-    setPhase({ step: 'tab', url, id });
-    saving.catch((e) => setPhase({ step: 'error', message: why(e) }));
+    openDownloadTab(ctx, id);
+    setPhase({ step: 'tab', url: ctx.href({ view: 'download', download: id }), id });
+    saving.catch((e) => setPhase({ step: 'error', message: errorText(e) }));
   };
   const start = async () => {
     setPhase({ step: 'preparing' });
     try {
-      const r = await ctx.api.prepareArchive(plan());
+      const { size, href } = await downloadArchive(ctx, plan(), name);
       if (ctx.api.recordsZips())
-        ctx.api.createDownload({ ...plan(), mode: 'zip', size: r.size || null }).catch(() => {});
-      const href = ctx.api.archiveUrl(r.id, name);
-      if (href) {
-        const a = document.createElement('a');
-        a.href = href;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }
-      setPhase({ step: 'started', size: r.size || estimate, sample: !href });
+        ctx.api.createDownload({ ...plan(), mode: 'zip', size: size || null }).catch(() => {});
+      setPhase({ step: 'started', size: size || estimate, sample: !href });
     } catch (e) {
-      setPhase({ step: 'error', message: why(e) });
+      setPhase({ step: 'error', message: errorText(e) });
     }
   };
   const title =
@@ -1686,7 +1548,6 @@ export function DownloadModal({
             {'Gathering '}
             {fmt.plural(scanCount, 'scan')}
           </h3>
-          <p className="muted">XNAT is building the list of files for your zip.</p>
         </div>
       ) : phase.step === 'tab' ? (
         (() => {
@@ -1745,18 +1606,13 @@ export function DownloadModal({
                 </span>
               )}
               {line && <p className="muted num">{line}</p>}
-              {!done && !cancelled && (
+              {!done && !cancelled && !on && (
                 <p className="muted dl-note">
-                  You can close this and keep working.
-                  {!on && (
-                    <>
-                      {" If you don't see it, "}
-                      <a href={phase.url} target="_blank" rel="noopener">
-                        open the download tab
-                      </a>
-                      .
-                    </>
-                  )}
+                  {"If you don't see it, "}
+                  <a href={phase.url} target="_blank" rel="noopener">
+                    open the download tab
+                  </a>
+                  .
                 </p>
               )}
             </div>
@@ -1770,10 +1626,7 @@ export function DownloadModal({
           <p className="muted">
             {phase.size ? `${fmt.bytes(phase.size)} · ` : ''}
             {fmt.plural(sessions.length, 'session')}
-            {'. '}
-            {phase.sample
-              ? 'Sample data has no files.'
-              : "Your browser shows its progress. You can keep working; closing this doesn't stop it."}
+            {phase.sample ? '. Sample data has no files.' : ''}
           </p>
         </div>
       ) : (
@@ -1828,7 +1681,7 @@ export function DownloadModal({
             {fmt.bytes(estimate)}
             {'. '}
             {folder
-              ? `Saves file by file to a folder you choose, with progress, and picks up where it stopped.${live ? ' ' + OUTSIDE : ''}`
+              ? `Resumes if it stops.${live ? ' ' + OUTSIDE : ''}`
               : `Splits into zips of about 2 GB.`}
           </>
         ) : (
@@ -1945,7 +1798,7 @@ export function DownloadModal({
                     aria-pressed={chosenFmts.has(k)}
                     onClick={() => toggle(chosenFmts, setFmts, k)}
                   >
-                    <Icon name={chosenFmts.has(k) ? 'check' : 'plus'} size={14} />
+                    <Icon name={chosenFmts.has(k) ? 'check' : 'plus'} />
                     <b>{FORMAT_NAMES[k] || k}</b>
                     <span className="muted num">{fmt.bytes(n * scale)}</span>
                   </button>
@@ -2034,14 +1887,12 @@ export function DownloadModal({
             </div>
             {scale > 1 && (
               <p className="muted dl-note">
-                {'Scan types come from '}
+                {'Scan types from '}
                 {fmt.num(plans.data.sampled)}
                 {' of '}
                 {fmt.num(sessions.length)}
-                {' sessions picked at random. '}
-                {exact
-                  ? "The total is XNAT's exact size for all of them."
-                  : 'XNAT is working out the exact total…'}
+                {' sessions, picked at random.'}
+                {exact ? '' : ' Working out the exact total…'}
               </p>
             )}
           </div>
@@ -2121,7 +1972,7 @@ export function Tray({ ctx }: { ctx: Ctx }) {
           >
             <span className="tl">Clear</span>
             <span className="ti">
-              <Icon name="x" size={16} />
+              <Icon name="x" />
             </span>
           </button>
           {ctx.me.showDownloads && (

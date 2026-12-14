@@ -14,8 +14,6 @@ settings:
   xnatUrl: ''
   # In-cluster XNAT for API calls.
   xnatApiUrl: http://xnat.xnat
-  # Shown on the mock rail only in sample mode; the launchpad draws the real one.
-  siteName: ''
 client:
   id: data-explorer
   secretName: data-explorer-keycloak-client
@@ -52,9 +50,9 @@ downloads:
 # the patient, as in projects that hold studies filed by patient ID.
 inactiveProjects:
   mergeSubjectsByLabel: false
-# Shared worklists live in Postgres: name a Secret holding the database URL
-# (postgresql://user:password@host:5432/db?sslmode=require). Without one, worklists stay in each
-# browser and cannot be shared.
+# Worklists and the download log live in Postgres: name a Secret holding the database URL
+# (postgresql://user:password@host:5432/db?sslmode=require). Without one, worklists and downloads
+# too large for one zip are unavailable.
 database:
   secretName: ''
   secretKey: database-url

@@ -1,13 +1,14 @@
 /* Worklists: sessions to work through one at a time, alone or shared. Each has a kind that decides
- the task on every session: a plain review, scan QC, annotation in the viewer, or an XNAT
- container run. Owners share a worklist, assign its sessions and change the task; readers take
+ the task on every session: scan QC, annotation in the viewer, or an XNAT container run. Owners share a worklist, assign its sessions and change the task; readers take
  the next session and work it. A worklist holds session references only: everyone sees just the
  sessions their own XNAT access shows. Annotations and runs live in XNAT and are read back. */
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx, Worklists } from './ctx';
+import { clickLink } from './downloads';
 import { Gone, OutLink, ScanView, SessionDetail, xnatHref } from './explorer';
 import { EMPTY_FILTER } from './filters';
+import { errorText } from './http';
 import { describeFilter } from './find';
 import { fmt, iso } from './format';
 import { isNonImage } from './scans';
@@ -59,7 +60,6 @@ type RunPhase = 'none' | 'final' | 'live';
 /** An item with its QC result and annotation count read out of ``result``. */
 type Item = WorklistItem & { qc: QcResult | null; found: number };
 type LoadedWorklist = Omit<Worklist, 'items'> & { items: Item[] };
-type LegacyItem = WorklistItem & { qc?: ItemResult; found?: unknown };
 type ItemBody = { state: ItemState; result?: ItemResult };
 interface PanelHandle {
   verdict?: (v: 'pass' | 'fail') => void;
@@ -69,12 +69,6 @@ interface PanelHandle {
 
 const MAX_ITEMS = 1000;
 const KINDS: Record<WorklistKind, KindInfo> = {
-  review: {
-    label: 'Review',
-    icon: 'eye',
-    tone: 'indigo',
-    about: 'Open each session and mark it done.',
-  },
   qc: {
     label: 'Scan QC',
     icon: 'check',
@@ -85,13 +79,13 @@ const KINDS: Record<WorklistKind, KindInfo> = {
     label: 'Annotate',
     icon: 'layers',
     tone: 'rose',
-    about: 'Draw in the viewer. XNAT keeps the ROI collections, and the worklist checks for them.',
+    about: 'Draw in the viewer.',
   },
   process: {
     label: 'Process',
     icon: 'orchestrator',
     tone: 'cyan',
-    about: 'Run an XNAT container command on every session and follow the runs.',
+    about: 'Run a container command on every session.',
   },
 };
 const KIND_LIST = Object.entries(KINDS) as [WorklistKind, KindInfo][];
@@ -127,7 +121,6 @@ const nameOf = (w: { members: Member[] } | null, username: string | null | undef
 };
 const youOr = (ctx: Ctx, w: { members: Member[] }, username: string | null | undefined) =>
   username === ctx.me.username ? 'you' : nameOf(w, username);
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** The full filter a saved worklist was made from: older ones may have kept only some fields. */
 const fullFilter = (f: Partial<Filter> | null | undefined): Filter => ({ ...EMPTY_FILTER, ...f });
 
@@ -167,10 +160,10 @@ const Bar = ({ pct, label }: { pct: number; label: string }) => (
   </span>
 );
 const KindPill = ({ kind }: { kind: WorklistKind }) => {
-  const k = KINDS[kind] || KINDS.review;
+  const k = KINDS[kind];
   return (
     <Pill tone={k.tone}>
-      <Icon name={k.icon} size={13} />
+      <Icon name={k.icon} />
       {k.label}
     </Pill>
   );
@@ -313,7 +306,7 @@ function TaskPicker({
                 />
                 <span>
                   <b>
-                    <Icon name={v.icon} size={14} /> {v.label}
+                    <Icon name={v.icon} /> {v.label}
                   </b>
                   <span>{v.about}</span>
                 </span>
@@ -362,8 +355,7 @@ function TaskPicker({
             ) : (
               <div className="note t-amber">
                 <Icon name="alert" />
-                No XNAT container command is enabled for these sessions. A project owner enables
-                commands in the legacy view.
+                No container command is enabled for these sessions.
               </div>
             ))}
         </div>
@@ -373,11 +365,6 @@ function TaskPicker({
 }
 
 /* ---------- saving ---------- */
-const WHERE: Record<ReturnType<Api['listsWhere']>, string> = {
-  server: 'Only you see it until you share it.',
-  browser: 'Saved in this browser.',
-  sample: 'Sample data, saved in this browser.',
-};
 export function SaveWorklist({
   ctx,
   ids,
@@ -404,7 +391,7 @@ export function SaveWorklist({
   const summary = describeFilter(filter, ctx).join(' · ');
   const dated = `${ctx.me.username}_${iso(new Date()).slice(2).replace(/-/g, '')}`;
   const [name, setName] = useState(ask || dated);
-  const [kind, setKind] = useState<WorklistKind>('review');
+  const [kind, setKind] = useState<WorklistKind>('qc');
   const [command, setCommand] = useState<WorklistCommand | null>(null);
   const [busy, setBusy] = useState(false);
   const items = (known.loading ? ids : sessions.map((s) => s.id)).slice(0, MAX_ITEMS);
@@ -437,8 +424,7 @@ export function SaveWorklist({
       foot={
         <>
           <span className="muted" style={{ fontSize: '13px' }}>
-            {WHERE[ctx.api.listsWhere()]}
-            {' You can change the task later.'}
+            {ctx.api.mode === 'sample' && 'Sample data, saved in this browser.'}
           </span>
           <span className="actions">
             <button className="btn" onClick={onClose}>
@@ -502,7 +488,6 @@ export function SaveWorklist({
   );
 }
 
-// From the selection bar: start a worklist with the selected sessions, or add them to one you own.
 // Adds sessions to a new worklist or one the user owns: from the selection bar, or from Find,
 // which passes all its results (and the request and filters behind them) for a new worklist.
 export function AddToWorklist({
@@ -565,9 +550,7 @@ export function AddToWorklist({
       onClose={onClose}
       foot={
         <>
-          <span className="muted" style={{ fontSize: '13px' }}>
-            Sessions already in the worklist are skipped.
-          </span>
+          <span />
           <span className="actions">
             <button className="btn" onClick={onClose}>
               Cancel
@@ -593,14 +576,13 @@ export function AddToWorklist({
           />
           <span>
             <b>
-              <Icon name="plus" size={14} />
+              <Icon name="plus" />
               {' New worklist'}
             </b>
-            <span>Choose a name and a task for these sessions.</span>
           </span>
         </label>
         {mine.map((w) => {
-          const k = KINDS[w.kind] || KINDS.review;
+          const k = KINDS[w.kind];
           return (
             <label key={w.id} className={`radio-card${target === w.id ? ' on' : ''}`}>
               <input
@@ -611,7 +593,7 @@ export function AddToWorklist({
               />
               <span>
                 <b>
-                  <Icon name={k.icon} size={14} /> {w.name}
+                  <Icon name={k.icon} /> {w.name}
                 </b>
                 <span>
                   {k.label}
@@ -628,8 +610,7 @@ export function AddToWorklist({
       </div>
       {!mine.length && (
         <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-          You don't own any worklists yet. Worklists shared with you as a reader can't take new
-          sessions.
+          You don't own any worklists yet.
         </p>
       )}
     </Modal>
@@ -652,10 +633,9 @@ function ChangeTask({
     () => w.items.map((i) => known.map.get(i.id)).filter((s): s is Session => !!s),
     [w.items, known.map],
   );
-  const was = w.kind || 'review';
+  const was = w.kind;
   const [kind, setKind] = useState<WorklistKind>(was);
   const [command, setCommand] = useState<WorklistCommand | null>(w.command || null);
-  const started = w.items.filter((i) => i.state !== 'todo').length;
   const unchanged =
     kind === was &&
     (kind !== 'process' || (command && w.command && command.wrapperId === w.command.wrapperId));
@@ -676,11 +656,7 @@ function ChangeTask({
       onClose={onClose}
       foot={
         <>
-          <span className="muted" style={{ fontSize: '13px' }}>
-            {kind !== was && started
-              ? `Clears the progress on ${fmt.plural(started, 'session')}${w.members.length > 1 ? ', for everyone' : ''}.`
-              : ''}
-          </span>
+          <span />
           <span className="actions">
             <button className="btn" onClick={onClose}>
               Cancel
@@ -744,9 +720,7 @@ function ShareModal({ ctx, wl, onClose }: { ctx: Ctx; wl: OpenWorklist; onClose:
       onClose={onClose}
       foot={
         <>
-          <span className="muted" style={{ fontSize: '13px' }}>
-            Each person sees only the sessions their own XNAT access shows.
-          </span>
+          <span />
           <span className="actions">
             <button className="btn primary" onClick={onClose}>
               Done
@@ -810,8 +784,7 @@ function ShareModal({ ctx, wl, onClose }: { ctx: Ctx; wl: OpenWorklist; onClose:
               ))}
               {!suggestions.length && (
                 <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-                  No one by that name has opened Data Explorer yet. Add “{q.trim()}” as a username
-                  and the worklist appears when they sign in.
+                  No one by that name has opened Data Explorer yet. Add “{q.trim()}” as a username.
                 </p>
               )}
             </div>
@@ -864,15 +837,12 @@ function ShareModal({ ctx, wl, onClose }: { ctx: Ctx; wl: OpenWorklist; onClose:
                     title="Remove"
                     onClick={() => wl.unshare(m.username)}
                   >
-                    <Icon name="x" size={16} />
+                    <Icon name="x" />
                   </button>
                 )}
           </div>
         ))}
       </div>
-      <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-        Readers take sessions and work them. Owners also share, assign and change the task.
-      </p>
     </Modal>
   );
 }
@@ -880,7 +850,7 @@ function ShareModal({ ctx, wl, onClose }: { ctx: Ctx; wl: OpenWorklist; onClose:
 /* ---------- home cards ---------- */
 function MoveLocal({ ctx }: { ctx: Ctx }) {
   const [legacy, setLegacy] = useState<StoredWorklist[]>(() =>
-    ctx.api.listsWhere() === 'server' ? legacyWorklists() : [],
+    ctx.api.mode === 'live' ? legacyWorklists() : [],
   );
   const [busy, setBusy] = useState(false);
   if (!legacy.length) return null;
@@ -898,11 +868,7 @@ function MoveLocal({ ctx }: { ctx: Ctx }) {
       const items = w.items
         .filter((i) => seen.has(i.id))
         .slice(0, MAX_ITEMS)
-        .map((i: LegacyItem) => ({
-          session: i.id,
-          state: i.state || 'todo',
-          result: i.qc || (i.found ? { found: i.found } : null),
-        }));
+        .map((i) => ({ session: i.id, state: i.state || 'todo', result: i.result }));
       if (!items.length) {
         moved.push(w.id);
         continue;
@@ -910,7 +876,7 @@ function MoveLocal({ ctx }: { ctx: Ctx }) {
       try {
         await ctx.api.createList({
           name: w.name,
-          kind: w.kind || 'review',
+          kind: w.kind,
           command: w.command || null,
           ask: w.ask || '',
           filter: w.filter || {},
@@ -925,18 +891,14 @@ function MoveLocal({ ctx }: { ctx: Ctx }) {
     setLegacy(legacyWorklists());
     setBusy(false);
     ctx.worklists.reload();
-    if (moved.length)
-      ctx.toast(`Moved ${fmt.plural(moved.length, 'worklist')}. You can share them now.`);
+    if (moved.length) ctx.toast(`Moved ${fmt.plural(moved.length, 'worklist')}.`);
   };
   return (
     <div className="note t-indigo" style={{ alignItems: 'center' }}>
       <Icon name="report" />
       <span style={{ flex: 1 }}>
         {fmt.plural(legacy.length, 'worklist')} {legacy.length === 1 ? 'is' : 'are'}
-        {' saved only in this browser. Move '}
-        {legacy.length === 1 ? 'it' : 'them'}
-        {' to Data Explorer to share and keep '}
-        {legacy.length === 1 ? 'it' : 'them'}.
+        {' saved only in this browser.'}
       </span>
       <button className="btn sm" disabled={busy} onClick={move}>
         {busy ? 'Moving…' : 'Move'}
@@ -964,7 +926,7 @@ export function WorklistsButton({ ctx }: { ctx: Ctx }) {
       head={lists.length ? undefined : `No worklists yet. ${WORKLIST_HOW}`}
       items={lists.map((w) => ({
         label: `${w.name} · ${fmt.plural(w.counts.total, 'session')}`,
-        icon: (KINDS[w.kind] || KINDS.review).icon,
+        icon: KINDS[w.kind].icon,
         badge: complete(w) && <CompletePill />,
         onSelect: () => ctx.nav({ view: 'worklist', worklist: w.id }),
       }))}
@@ -974,6 +936,18 @@ export function WorklistsButton({ ctx }: { ctx: Ctx }) {
     </MenuButton>
   );
 }
+
+const Experimental = () => (
+  <div className="note t-amber">
+    <Icon name="alert" />
+    <div>
+      <b>Experimental feature</b>
+      <div>
+        Worklists may be removed completely or fundamentally changed in a subsequent version.
+      </div>
+    </div>
+  </div>
+);
 
 export function WorklistCards({ ctx }: { ctx: Ctx }) {
   const lists = ctx.worklists.all;
@@ -987,6 +961,7 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
             <span className="sub">None yet</span>
           </div>
         </div>
+        <Experimental />
         {move}
         <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
           {WORKLIST_HOW}
@@ -1001,18 +976,15 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
         <div>
           <h2>Worklists</h2>
           <span className="sub">
-            {mine
-              ? `${fmt.plural(mine, 'session')} assigned to you`
-              : ctx.api.listsWhere() === 'browser'
-                ? 'Saved in this browser'
-                : 'Yours and shared with you'}
+            {mine ? `${fmt.plural(mine, 'session')} assigned to you` : 'Yours and shared with you'}
           </span>
         </div>
       </div>
+      <Experimental />
       {move}
       <div className="grid3">
         {shown.map((w) => {
-          const k = KINDS[w.kind] || KINDS.review;
+          const k = KINDS[w.kind];
           const c = w.counts;
           const fin = c.done + c.skipped;
           const pct = c.total ? Math.round((fin / c.total) * 100) : 0;
@@ -1093,7 +1065,7 @@ function useWorklist(ctx: Ctx, id: string) {
     load();
   }, [load]);
   useEffect(() => {
-    if (api.listsWhere() !== 'server') return undefined;
+    if (api.mode !== 'live') return undefined;
     const t = setInterval(() => {
       if (document.visibilityState === 'visible') load();
     }, 15000);
@@ -1211,12 +1183,7 @@ function csv(rows: unknown[][]) {
 }
 function saveFile(name: string, text: string, toast: (text: string) => void) {
   try {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    clickLink(URL.createObjectURL(new Blob([text], { type: 'text/csv' })), { download: name });
   } catch {
     toast('This browser blocked the download.');
   }
@@ -1260,7 +1227,6 @@ function Overview({
   const w = wl.w;
   const me = ctx.me.username;
   const owner = w.role === 'owner';
-  const shared = ctx.api.listsWhere() !== 'browser';
   const p = progress(w, runs.runs);
   const go = (id: string) => ctx.nav({ view: 'worklist', worklist: w.id, session: id });
   const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
@@ -1268,7 +1234,8 @@ function Overview({
   const [modal, setModal] = useState<'share' | 'task' | null>(null);
   const [show, setShow] = useState<Show>('all');
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
-  const k = KINDS[w.kind] || KINDS.review;
+  const k = KINDS[w.kind];
+  const started = !!w.launchedAt || w.items.some((i) => i.state !== 'todo' || i.result);
   const runMap = runs.runs;
   const goneIds = new Set(known.missing);
   const notRun =
@@ -1357,9 +1324,7 @@ function Overview({
     if (
       !cmd ||
       !ids.length ||
-      !confirm(
-        `Run ${cmd.label} on ${fmt.plural(ids.length, 'session')}? Each run creates output in XNAT.`,
-      )
+      !confirm(`Run ${cmd.label} on ${fmt.plural(ids.length, 'session')}?`)
     )
       return;
     setLaunching(true);
@@ -1446,13 +1411,14 @@ function Overview({
 
   return (
     <div className="wrap" style={{ gap: '24px' }}>
+      <Experimental />
       <header className="head-row">
         <div style={{ minWidth: 0 }}>
           <div className="chips" style={{ marginBottom: '8px' }}>
             <KindPill kind={w.kind} />
             {multi && (
               <Pill tone="slate">
-                <Icon name="users" size={13} />
+                <Icon name="users" />
                 {'Shared · '}
                 {owner ? 'owner' : 'reader'}
               </Pill>
@@ -1462,21 +1428,24 @@ function Overview({
           <p className="lede">{lede}</p>
         </div>
         <div className="actions">
-          {shared && (
-            <button className="btn" onClick={() => setModal('share')}>
-              <span className="faces">
-                {w.members.slice(0, 3).map((m) => (
-                  <Avatar key={m.username} name={m.name || m.username} />
-                ))}
-              </span>
-              {owner ? 'Share' : 'People'}
-            </button>
-          )}
+          <button className="btn" onClick={() => setModal('share')}>
+            <span className="faces">
+              {w.members.slice(0, 3).map((m) => (
+                <Avatar key={m.username} name={m.name || m.username} />
+              ))}
+            </span>
+            {owner ? 'Share' : 'People'}
+          </button>
           {owner && (
-            <button className="btn" onClick={() => setModal('task')}>
-              <Icon name={k.icon} />
-              Change task
-            </button>
+            <span
+              title={started ? "Work has started, so the task can't change." : undefined}
+              style={{ display: 'flex' }}
+            >
+              <button className="btn" disabled={started} onClick={() => setModal('task')}>
+                <Icon name={k.icon} />
+                Change task
+              </button>
+            </span>
           )}
           {ctx.me.showDownloads && (
             <button className="btn" onClick={() => ctx.openDownload(w.items.map((i) => i.id))}>
@@ -1526,9 +1495,6 @@ function Overview({
             </h3>
             <p className="muted" style={{ margin: '4px 0 0', fontSize: '13.5px' }}>
               {w.command && (w.command.description || '').replace(/([^.!?])$/, '$1.')}
-              {
-                " Runs listed are the XNAT containers you launched. Their output appears under each session's Files."
-              }
             </p>
             <div className="stats" style={{ marginTop: '10px', alignItems: 'center' }}>
               <Bar pct={p.pct} label={`${p.done} of ${p.total} finished`} />
@@ -1565,8 +1531,7 @@ function Overview({
             ) : (
               <span className="note t-slate" style={{ maxWidth: '34ch' }}>
                 <Icon name="lock" />
-                Launching is turned off for Data Explorer here. An administrator turns it on in the
-                chart.
+                Launching is turned off here.
               </span>
             )}
           </div>
@@ -1630,11 +1595,7 @@ function Overview({
           {fmt.plural(known.missing.length, 'session')}
           {' in this worklist '}
           {known.missing.length === 1 ? 'is' : 'are'}
-          {' no longer visible to you. '}
-          {known.missing.length === 1 ? 'It was' : 'They were'}
-          {" deleted, or moved to a project you can't open, so "}
-          {known.missing.length === 1 ? 'it shows' : 'they show'}
-          {' by ID only.'}
+          {' no longer visible to you.'}
         </div>
       )}
       {known.error && <Failed error={known.error} />}
@@ -1644,9 +1605,7 @@ function Overview({
           {fmt.plural(w.hidden, 'more session')}
           {' in this worklist '}
           {w.hidden === 1 ? 'is' : 'are'}
-          {" in XNAT projects you can't open, so "}
-          {w.hidden === 1 ? 'it is' : 'they are'}
-          {' left out here.'}
+          {" in projects you can't open."}
         </div>
       )}
       <div className="wl-tools">
@@ -1877,7 +1836,7 @@ function Activity({ ctx, w, known }: { ctx: Ctx; w: LoadedWorklist; known: Known
       case 'split':
         return `split ${fmt.plural(d.items || 0, 'session')} among ${(d.among || []).map((u) => who(u)).join(', ')}`;
       case 'task':
-        return `changed the task to ${((d.kind && KINDS[d.kind]) || KINDS.review).label}${d.command ? ` (${d.command})` : ''}`;
+        return `changed the task${d.kind && KINDS[d.kind] ? ` to ${KINDS[d.kind].label}` : ''}${d.command ? ` (${d.command})` : ''}`;
       case 'renamed':
         return `renamed it “${d.name}”`;
       case 'launched':
@@ -2177,11 +2136,6 @@ function Runner({
   );
 }
 
-const KEPT: Record<ReturnType<Api['listsWhere']>, string> = {
-  server: ' · saved in Data Explorer',
-  browser: ' · kept in this browser',
-  sample: '',
-};
 function QcPanel({
   ctx,
   item,
@@ -2204,6 +2158,31 @@ function QcPanel({
   }));
   const [note, setNote] = useState((item.qc && item.qc.note) || '');
   const [at, setAt] = useState(0);
+  const open = ctx.route.scan;
+  const self = useRef<HTMLElement>(null);
+  const rows = useRef<HTMLDivElement>(null);
+  // Keys work as soon as the panel shows, wherever focus was before.
+  useEffect(() => {
+    if (!/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || ''))
+      self.current?.focus({ preventScroll: true });
+  }, []);
+  // The cursor starts on the open scan, such as one in a link.
+  const [placed, setPlaced] = useState<string | undefined>();
+  const opened = list.findIndex((s) => s.id === open);
+  if (open !== placed && opened >= 0) {
+    setPlaced(open);
+    setAt(opened);
+  }
+  useEffect(() => {
+    rows.current?.children[at]?.scrollIntoView({ block: 'nearest' });
+  }, [at, open]);
+  // While a scan is open, moving the cursor opens the scan it lands on.
+  const move = (n: number) => {
+    const to = Math.max(0, Math.min(list.length - 1, n));
+    setAt(to);
+    if (open && list[to] && list[to].id !== open)
+      ctx.nav({ ...ctx.route, scan: list[to].id }, true);
+  };
   const value = (s: Scan) =>
     ratings[s.id] || ctx.quality[session.id + '/' + s.id] || s.quality || '';
   const role = projectRoles(ctx.projects).get(xnatProject(session));
@@ -2231,12 +2210,16 @@ function QcPanel({
       const k = ev.key.toLowerCase();
       if (k === 'j' || k === 'k') {
         ev.preventDefault();
-        setAt((a) => Math.max(0, Math.min(list.length - 1, a + (k === 'j' ? 1 : -1))));
+        move(at + (k === 'j' ? 1 : -1));
+      }
+      if (k === 'o' && list[at]) {
+        ev.preventDefault();
+        ctx.nav({ ...ctx.route, scan: list[at].id });
       }
       if (['1', '2', '3'].includes(k) && list[at]) {
         ev.preventDefault();
         rate(list[at], QUALITY[+k - 1][0]);
-        setAt((a) => Math.min(list.length - 1, a + 1));
+        move(at + 1);
       }
       if (k === 'p' && item.state === 'todo') {
         ev.preventDefault();
@@ -2250,7 +2233,7 @@ function QcPanel({
   }));
   const flagged = list.filter((s) => value(s) && value(s) !== 'usable').length;
   return (
-    <section className="panel task-panel" aria-label="Scan QC">
+    <section className="panel task-panel" aria-label="Scan QC" ref={self} tabIndex={-1}>
       <div className="p-row">
         <h3 style={{ margin: 0 }}>
           <Icon name="check" />
@@ -2260,6 +2243,8 @@ function QcPanel({
           <span className="muted" style={{ fontSize: '12.5px' }}>
             <kbd>J</kbd> <kbd>K</kbd>
             {' move · '}
+            <kbd>O</kbd>
+            {' open · '}
             <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>
             {' rate · '}
             <kbd>P</kbd>
@@ -2271,25 +2256,32 @@ function QcPanel({
       </div>
       {scans.loading && <Loading what="scans" />}
       {scans.error && <Failed error={scans.error} />}
-      <div className="qc-list">
+      <div className={`qc-list${open ? ' open' : ''}`} ref={rows}>
         {list.map((s, n) => (
           <div key={s.id} className={`qc-row${n === at ? ' on' : ''}`} onClick={() => setAt(n)}>
-            <span className="qc-thumb">
-              <Thumb api={ctx.api} sessionId={session.id} scan={s} size={56} />
-            </span>
-            <span className="row-main">
-              <span className="trunc" style={{ fontWeight: 600 }}>
-                {s.id}
-                {' · '}
-                {s.desc}
+            <button
+              className="qc-open"
+              aria-label={`Open scan ${s.id}, ${s.desc}`}
+              aria-current={ctx.route.scan === s.id ? 'page' : undefined}
+              onClick={() => ctx.nav({ ...ctx.route, scan: s.id })}
+            >
+              <span className="qc-thumb">
+                <Thumb api={ctx.api} sessionId={session.id} scan={s} size={56} />
               </span>
-              <span className="row-l2">
-                {s.frames ? fmt.plural(s.frames, 'image') : s.type}
-                {s.quality && ratings[s.id] && ratings[s.id] !== s.quality
-                  ? ` · XNAT says ${s.quality}`
-                  : ''}
+              <span className="row-main">
+                <span className="trunc qc-name">
+                  {s.id}
+                  {' · '}
+                  {s.desc}
+                </span>
+                <span className="row-l2">
+                  {s.frames ? fmt.plural(s.frames, 'image') : s.type}
+                  {s.quality && ratings[s.id] && ratings[s.id] !== s.quality
+                    ? ` · XNAT says ${s.quality}`
+                    : ''}
+                </span>
               </span>
-            </span>
+            </button>
             <span className="seg" role="radiogroup" aria-label={`Quality of scan ${s.id}`}>
               {QUALITY.map(([v, l, t], qi) => (
                 <button
@@ -2328,12 +2320,6 @@ function QcPanel({
         </div>
         <span className="muted" style={{ fontSize: '13px' }}>
           {flagged ? `${fmt.plural(flagged, 'scan')} flagged` : 'No scans flagged'}
-          {KEPT[ctx.api.listsWhere()]}
-          {ctx.api.mode === 'sample'
-            ? ''
-            : toXnat
-              ? '; ratings also set XNAT scan quality'
-              : ', not in XNAT: only owners and members can set scan quality there'}
         </span>
       </div>
     </section>
@@ -2435,8 +2421,7 @@ function ProcessPanel({
   }, [runStatus, refresh]);
   const launch = async () => {
     const cmd = w.command;
-    if (!cmd || !confirm(`Run ${cmd.label} on ${session.label}? The run creates output in XNAT.`))
-      return;
+    if (!cmd || !confirm(`Run ${cmd.label} on ${session.label}?`)) return;
     setBusy(true);
     try {
       await ctx.api.launch(cmd.wrapperId, cmd.root, [session.id]);
@@ -2477,9 +2462,9 @@ function ProcessPanel({
         {!run
           ? 'Not run on this session yet.'
           : RUN(run.status)[2] === 'live'
-            ? 'Running in XNAT. This updates by itself.'
+            ? 'Running.'
             : RUN(run.status)[0] === 'Complete'
-              ? 'Finished. Its output is listed under Files below.'
+              ? 'Finished.'
               : `The run ended with status “${run.status}”. `}
         {run && RUN(run.status)[2] !== 'live' && RUN(run.status)[0] !== 'Complete' && (
           <OutLink

@@ -4,6 +4,7 @@ import { iso, sortedBy } from './format';
 import { ApiError, uuid } from './http';
 import { INACTIVE, foldInactive, xnatProject } from './inactive';
 import { localDownload, localLists, readRecent, type StoredWorklist } from './lists';
+import { mulberry } from './slices';
 import type {
   AccessRequest,
   WorklistItem,
@@ -170,16 +171,6 @@ function sampleHeader(s: Session, scan: Scan, subject: SampleSubject | undefined
         ]
       : []),
   ];
-}
-
-function mulberry(a: number) {
-  return function () {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 type ScanTemplate = [id: string, desc: string, type: string, frames: number, kind: string];
@@ -425,7 +416,6 @@ function buildSample(): SampleDb {
     me: {
       username: PEOPLE[0][0],
       name: PEOPLE[0][1],
-      site: 'demo',
       xnatUrl: 'https://xnat.example.org',
       launchpadUrl: '',
       canLaunch: true,
@@ -756,6 +746,16 @@ export function sampleApi(): Api {
     }
     return [...n].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count);
   };
+  const hasRest = (r: FindRequest) =>
+    !!(
+      r.projects?.length ||
+      r.from ||
+      r.to ||
+      r.q ||
+      r.accession ||
+      r.scan?.length ||
+      r.addedSince
+    );
   const facets = (list: Session[]) => ({
     modality: facet(list, (s) => s.modality),
     year: facet(list, (s) => (s.date || '').slice(0, 4)),
@@ -772,10 +772,16 @@ export function sampleApi(): Api {
   };
   const dated = (s: Session, from?: string, to?: string) =>
     (!from || (s.date || '') >= from) && (!to || (!!s.date && s.date <= to));
-  const scanned = (id: string, terms: string[]) =>
-    terms.every((t) =>
-      (db.scans[id] || []).some((x) => x.type.toLowerCase().includes(t.toLowerCase())),
-    );
+  const scanned = (id: string, terms: string[], all?: boolean) => {
+    const has = (entry: string) =>
+      (db.scans[id] || []).some((x) =>
+        entry
+          .toLowerCase()
+          .split(/\s+/)
+          .every((w) => x.type.toLowerCase().includes(w)),
+      );
+    return all ? terms.every(has) : terms.some(has);
+  };
   const matches = (r: FindRequest) => (s: Session) =>
     (!r.projects?.length || r.projects.includes(xnatProject(s))) &&
     (!r.modalities?.length || r.modalities.includes(s.modality)) &&
@@ -788,7 +794,7 @@ export function sampleApi(): Api {
           ? !s.accession
           : s.accession.includes(r.accession))) &&
     (!r.addedSince || s.inserted >= r.addedSince) &&
-    (!r.scan?.length || scanned(s.id, r.scan));
+    (!r.scan?.length || scanned(s.id, r.scan, r.scanAll));
   const inProject = (pid: string, q: SessionQuery) =>
     sessionsOf(pid).filter(
       (s) =>
@@ -820,7 +826,6 @@ export function sampleApi(): Api {
   };
   return {
     ...lists,
-    listsWhere: () => 'sample',
     mode: 'sample',
     me: () => wait(db.me, 10),
     projects: () =>
@@ -900,21 +905,17 @@ export function sampleApi(): Api {
     session: (id) => wait(byId.get(id) ?? null, 60),
     find: (r) => {
       const ok = matches(r);
-      if (
-        !r.projects?.length &&
-        !r.modalities?.length &&
-        !r.from &&
-        !r.to &&
-        !r.q &&
-        !r.accession &&
-        !r.scan?.length &&
-        !r.addedSince
-      )
+      if (!r.modalities?.length && !hasRest(r))
         return Promise.reject(new ApiError(400, 'Choose at least one filter.'));
       const list = all.filter(ok);
       const token = uuid();
       searches.set(token, list);
-      return wait({ token, ...page(list, { ...r, page: 1 }), facets: facets(list) }, 300);
+      const found = facets(list);
+      const { modalities, ...rest } = r;
+      // As the server does: the modalities a Find could add, counted without its own.
+      if (modalities?.length && hasRest(rest))
+        found.modality = facets(all.filter(matches(rest))).modality;
+      return wait({ token, ...page(list, { ...r, page: 1 }), facets: found }, 300);
     },
     findPage: async (token, at, sort, dir) => {
       const list = search(token);

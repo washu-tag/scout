@@ -12,13 +12,13 @@ export type ProjectRole = 'owner' | 'member' | 'collaborator' | 'viewer' | 'none
 
 export interface Me {
   username: string;
+  /** The XNAT login the openid plugin made from username, as XNAT's member lists name it. */
+  xnatLogin?: string;
   name: string;
-  site?: string;
   xnatUrl: string;
   launchpadUrl: string;
   canLaunch: boolean;
   showDownloads: boolean;
-  sharedWorklists?: boolean;
   /** Scout's reports can be searched here. */
   reports?: boolean;
   /** Subjects that share a label across inactive projects are one subject. */
@@ -126,6 +126,7 @@ export interface FindRequest {
   q?: string;
   accession?: 'present' | 'missing' | string;
   scan?: string[];
+  scanAll?: boolean;
   addedSince?: string;
   sort?: SessionSort;
   dir?: Dir;
@@ -289,7 +290,10 @@ export interface Filter {
   yearTo: number | null;
   addedWithinDays: number | null;
   accession: 'with' | 'without' | null;
+  /** Each a scan's type: the words typed together are all in one scan's type. */
   scanTerms: string[];
+  /** A scan for every one of scanTerms, not for any one of them. */
+  scanAll?: boolean;
   /** Words a session label, subject label or accession number contains. */
   q?: string;
   unmapped?: string[];
@@ -312,7 +316,7 @@ export interface Recent {
 
 /* ---------- worklists ---------- */
 
-export type WorklistKind = 'review' | 'qc' | 'annotate' | 'process';
+export type WorklistKind = 'qc' | 'annotate' | 'process';
 export type ItemState = 'todo' | 'done' | 'skipped';
 
 export interface WorklistCommand {
@@ -399,7 +403,7 @@ export interface Worklist {
 
 export interface NewWorklist {
   name: string;
-  kind?: WorklistKind;
+  kind: WorklistKind;
   command?: WorklistCommand | null;
   ask?: string;
   filter?: Partial<Filter>;
@@ -416,6 +420,8 @@ export interface WorklistPatch {
 
 export interface Person {
   username: string;
+  /** Their XNAT account, as Me.xnatLogin. */
+  login?: string;
   name: string;
   /** XNAT has answered as them, so they have an account a project owner can add. */
   xnat?: boolean;
@@ -536,7 +542,6 @@ export interface Api extends ListStore {
   runs(project: string): Promise<Run[]>;
   launch(wrapperId: number, root: string, sessions: string[]): Promise<Launched>;
   annotated?(session: string): void;
-  listsWhere(): 'server' | 'browser' | 'sample';
   downloadUrl(path: string, zip?: boolean): string | null;
   /** A small file from the Files listing, decoded as UTF-8 text. */
   text(path: string): Promise<FileText>;

@@ -10,8 +10,10 @@ import type {
   SetStateAction,
 } from 'react';
 import { Meters, Timeline, Years, modColor } from './charts';
+import { clickLink } from './downloads';
 import type { Ctx } from './ctx';
 import { fmt, parseDate, reflow, sortedBy, stripLabel } from './format';
+import { errorText } from './http';
 import { isInactive, projectRoles, shownProject, xnatProject, xnatSubject } from './inactive';
 import { remember } from './lists';
 import type { Go, ProjectTab } from './route';
@@ -47,6 +49,7 @@ import {
   useDebounced,
   useEscape,
   useLoad,
+  usePage,
   useSlow,
 } from './ui';
 import type { Loaded } from './ui';
@@ -55,15 +58,7 @@ import { AddToWorklist } from './worklists';
 
 const LAUNCHPAD_ACK_MS = 500;
 
-function newTab(href: string) {
-  const a = document.createElement('a');
-  a.href = href;
-  a.target = '_blank';
-  a.rel = 'noopener';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
+const newTab = (href: string) => clickLink(href, { target: '_blank', rel: 'noopener' });
 
 // Opens another Scout page inside the launchpad when framed. The launchpad answers `scout:opened`
 // for a page one of its tiles owns and stays silent otherwise; then the page opens in a new tab.
@@ -191,17 +186,14 @@ export function ViewerModal({
               aria-label="Close the viewer"
               title="Close (Esc)"
             >
-              <Icon name="x" size={18} />
+              <Icon name="x" />
             </button>
           </span>
         </div>
         {ctx.api.mode === 'sample' ? (
           <div className="viewer-frame sample">
-            <Icon name="eye" size={28} />
-            <p>
-              XNAT's viewer opens here on this session's images. Annotations saved in it are stored
-              in XNAT as ROI collections.
-            </p>
+            <Icon name="eye" />
+            <p>XNAT's viewer opens here on this session's images.</p>
             <button className="btn" disabled={saved} onClick={save}>
               {saved ? 'ROI collection saved' : 'Save an ROI collection'}
             </button>
@@ -217,7 +209,7 @@ export function ViewerModal({
           </div>
         ) : !ready.data?.viewable ? (
           <div className="viewer-frame sample">
-            <Icon name="eye" size={28} />
+            <Icon name="eye" />
             <p>None of this session's scans can be shown in XNAT's viewer.</p>
           </div>
         ) : (
@@ -274,12 +266,7 @@ export function openWorkstation(ctx: Ctx, s: Session, scan: Scan | undefined, sh
     opened = true;
   };
   window.addEventListener('blur', onBlur, { once: true });
-  const a = document.createElement('a');
-  a.href = workstationHref(ctx, s, scan);
-  a.target = '_top';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  clickLink(workstationHref(ctx, s, scan), { target: '_top' });
   window.setTimeout(() => {
     window.removeEventListener('blur', onBlur);
     if (!opened) show();
@@ -329,9 +316,7 @@ export function WorkstationModal({
       }
     >
       <p className="muted" style={{ margin: 0 }}>
-        Your browser asks to open XNAT Workstation, the desktop viewer, at this{' '}
-        {scan ? 'scan' : 'session'}. If nothing opens, your copy can't open links yet: open it
-        yourself, then
+        If XNAT Workstation doesn't open this {scan ? 'scan' : 'session'}, open it yourself, then:
       </p>
       <ol className="ws-steps">
         <li>
@@ -489,7 +474,7 @@ export function DicomHeader({ ctx, session, scan }: { ctx: Ctx; session: Session
           ? (s ? `${fmt.num(matches)} of ${fmt.plural(total, 'tag')}` : fmt.plural(total, 'tag')) +
             ' · '
           : ''}
-        from one image of this series in XNAT
+        from one image of this series
       </p>
       {tags.loading && <Loading what="the DICOM header" />}
       {tags.error && <Failed error={tags.error} />}
@@ -534,7 +519,7 @@ export function DicomHeader({ ctx, session, scan }: { ctx: Ctx; session: Session
                           aria-expanded={open}
                           aria-label={`${open ? 'Hide' : 'Show'} the ${t.fields ? 'fields' : 'items'} in ${t.name || t.tag}`}
                         >
-                          <Icon name={open ? 'down' : 'right'} size={14} />
+                          <Icon name={open ? 'down' : 'right'} />
                         </button>
                       )}
                       {t.tag}
@@ -686,7 +671,7 @@ function ProjectBar({
               label={`Combines ${fmt.plural(parts.length, 'project')}`}
               cls="pill t-cyan btn-pill"
               width={300}
-              head="Projects marked inactive in XNAT, shown as one. Open one in the legacy view:"
+              head="Open an inactive project in the legacy view:"
               items={parts.map((p) => ({
                 label: ctx.counts?.[p.id]
                   ? `${p.id} · ${fmt.plural(ctx.counts[p.id].total, 'session')}`
@@ -694,9 +679,9 @@ function ProjectBar({
                 onSelect: () => openOut(ctx, xnatHref(ctx, `/data/projects/${p.id}?format=html`)),
               }))}
             >
-              <Icon name="layers" size={13} />
+              <Icon name="layers" />
               {`Combines ${fmt.plural(parts.length, 'project')}`}
-              <Icon name="down" size={12} />
+              <Icon name="down" />
             </MenuButton>
           )}
         </div>
@@ -710,7 +695,7 @@ function ProjectBar({
           {total != null && <span className="num">{fmt.plural(total, 'session')}</span>}
           {project.access && (
             <span className="p-access">
-              <Icon name="lock" size={13} />
+              <Icon name="lock" />
               {project.access[0].toUpperCase() + project.access.slice(1)}
             </span>
           )}
@@ -768,9 +753,9 @@ function NoAccess({ ctx, project }: { ctx: Ctx; project: Project }) {
     try {
       await ctx.api.requestAccess(project.id, 'collaborator', note.trim());
       setSent(true);
-      ctx.toast('Access requested. The project owners see it under People.');
+      ctx.toast('Access requested.');
     } catch (e) {
-      ctx.toast((e as Error).message);
+      ctx.toast(errorText(e));
     }
     setBusy(false);
   };
@@ -809,8 +794,7 @@ function NoAccess({ ctx, project }: { ctx: Ctx; project: Project }) {
           </div>
           <div className="note t-slate">
             <Icon name="shield" />
-            You can see this project exists because it is protected. Its subjects and images stay
-            hidden until an owner adds you.
+            You don't have access to this project.
           </div>
           {!asked && !mine.loading && (
             <div className="field" style={{ width: '100%' }}>
@@ -878,9 +862,7 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
   const [text, setText] = useState('');
   const q = useDebounced(text.trim(), 400);
   const [sort, setSort] = useState<'inserted' | 'label'>('inserted');
-  const listKey = `${project.id}|${q}|${sort}`;
-  const [paged, setPaged] = useState({ key: listKey, page: 1 });
-  const page = paged.key === listKey ? paged.page : 1;
+  const [page, setPage] = usePage(`${project.id}|${q}|${sort}`);
   const subjects = useLoad(
     () =>
       api.projectSubjects(project.id, {
@@ -1060,7 +1042,7 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
               size={subjects.data.size || SUBJECTS_PAGE}
               total={subjects.data.total}
               label="subject"
-              onPage={(p) => setPaged({ key: listKey, page: p })}
+              onPage={setPage}
             />
           </div>
         )}
@@ -1197,9 +1179,7 @@ export function Gone({ what, id, error }: { what: string; id: string; error?: Er
       <span>
         {`This ${what} (`}
         <span className="mono">{id}</span>
-        {
-          ") is no longer visible to you. It may have been deleted, or moved to a project you can't open."
-        }
+        {') is no longer visible to you.'}
       </span>
     </div>
   );
@@ -1309,7 +1289,7 @@ function ProjectOverview({
               onClick={() => ctx.nav({ project: project.id, tab: 'sessions' })}
             >
               {`All ${fmt.plural(data.total, 'session')}`}
-              <Icon name="right" size={14} />
+              <Icon name="right" />
             </button>
           </h3>
           {recent.map((s) => (
@@ -1510,9 +1490,7 @@ export function QualitySelect({ ctx, session, scan }: { ctx: Ctx; session: Sessi
   if (ctx.api.mode === 'live' && role !== 'owner' && role !== 'member')
     return (
       <Pill tone={QTONE[q] || 'slate'}>
-        <span title="Quality in XNAT. Project members and owners can change it.">
-          {q[0].toUpperCase() + q.slice(1)}
-        </span>
+        <span>{q[0].toUpperCase() + q.slice(1)}</span>
       </Pill>
     );
   return (
@@ -1665,7 +1643,7 @@ export function SessionDetail({
         <div className="chips">
           {x.assessors.map((a) => (
             <Pill key={a.id} tone={a.tone}>
-              <Icon name="layers" size={13} />
+              <Icon name="layers" />
               {a.type}
             </Pill>
           ))}
@@ -1691,7 +1669,7 @@ export function SessionDetail({
           href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
           cls="link tab-link"
         >
-          <Icon name="external" size={14} />
+          <Icon name="external" />
           Legacy view
         </OutLink>
       </div>
@@ -2151,7 +2129,7 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
           title={`All scans in ${session.label}`}
           onClick={() => ctx.nav({ ...ctx.route, scan: undefined })}
         >
-          <Icon name="left" size={18} />
+          <Icon name="left" />
         </button>
         <div className="sv-title">
           <h2 className="trunc">
@@ -2461,7 +2439,7 @@ function Stage({ ctx, session, scan }: { ctx: Ctx; session: Session; scan: Scan 
               aria-pressed={seg}
               onClick={() => setSeg(!seg)}
             >
-              <Icon name="layers" size={14} />
+              <Icon name="layers" />
               Segmentation
             </button>
           )}

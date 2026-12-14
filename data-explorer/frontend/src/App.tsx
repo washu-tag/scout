@@ -6,6 +6,7 @@ import { ProjectPage, ViewerModal } from './explorer';
 import { EMPTY_FILTER } from './filters';
 import { Find } from './find';
 import { fmt } from './format';
+import { errorText } from './http';
 import { INACTIVE } from './inactive';
 import { fromPath, normalize, toPath, type Go, type Route } from './route';
 import type { Api, Me, Project, Session } from './types';
@@ -15,7 +16,6 @@ import {
   Loading,
   Palette,
   Pill,
-  Rail,
   Switcher,
   Toast,
   projectTotal,
@@ -64,7 +64,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   const [palette, setPalette] = useState(false);
   const [download, setDownload] = useState<{ ids: string[]; scanType?: string } | null>(null);
   const [viewer, setViewer] = useState<{ session: Session; after?: () => void } | null>(null);
-  const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
   const [crumb, setCrumb] = useState<{ key: string; rect: DOMRect } | null>(null);
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const timer = useRef(0);
@@ -149,11 +148,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       }),
     [],
   );
-  const theme = () => {
-    const d = !dark;
-    setDark(d);
-    document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light');
-  };
 
   const ctx: Ctx = {
     api,
@@ -186,7 +180,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
             else next[key] = before;
             return next;
           });
-          showToast(`Not saved: ${e instanceof Error ? e.message : 'XNAT refused the change.'}`);
+          showToast(`Not saved: ${errorText(e)}`);
         },
       );
     },
@@ -452,9 +446,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   const open = crumb && crumbs.find((x) => x.key === crumb.key);
   return (
     <div className="shell">
-      {!live && (
-        <Rail me={me} dark={dark} onTheme={theme} toast={showToast} goHome={() => nav({})} />
-      )}
       <div className="app">
         <div className="topbar">
           <nav className="crumbs" aria-label="Breadcrumb">
@@ -497,19 +488,14 @@ export default function App({ api, me }: { api: Api; me: Me }) {
                   <span className="lbl trunc">{c.label}</span>
                   {(c.items || c.search) && (
                     <span className="chev">
-                      <Icon name="down" size={12} />
+                      <Icon name="down" />
                     </span>
                   )}
                 </button>
               </span>
             ))}
           </nav>
-          <Pill
-            tone="violet"
-            title="Data Explorer is still being built. Some features are missing, and some may change."
-          >
-            Early access
-          </Pill>
+          <Pill tone="violet">Early access</Pill>
           {!live && <Pill tone="amber">Sample data</Pill>}
           <button className="searchbtn" aria-label="Search" onClick={() => setPalette(true)}>
             <Icon name="search" />

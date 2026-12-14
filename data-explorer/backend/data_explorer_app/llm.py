@@ -11,10 +11,10 @@ from typing import Any
 import httpx
 from fastapi import HTTPException
 
+from .members import ROLES
 from .search import INACTIVE_ID, MAX_SCAN_TERMS, SCAN_TERM
 from .settings import Settings
 
-ROLES = ["owner", "member", "collaborator"]
 MAX_PROJECTS = 400
 _NOTE = re.compile(r"[\r\n\t]+")
 
@@ -46,6 +46,7 @@ def schema(vocab: dict) -> dict:
         "added_within_days": {"type": ["integer", "null"]},
         "accession": {"type": "string", "enum": ["any", "with", "without"]},
         "scan_terms": {"type": "array", "items": {"type": "string"}},
+        "scan_all": {"type": "boolean"},
         "unmapped": {"type": "array", "items": {"type": "string"}},
     }
     return {"type": "object", "properties": properties, "required": list(properties)}
@@ -68,8 +69,11 @@ unless the request asks for it.
 - year_from, year_to: years of the exam date. "Last year" is {today.year - 1}.
 - added_within_days: only when the request is about when sessions were added to the archive.
 - accession: "with" or "without" only when the request mentions accession numbers, else "any".
-- scan_terms: words a scan's type (usually its series description) must contain, for a body
-  part, contrast or sequence, such as "chest", "contrast" or "t1". Lowercase, at most 3.
+- scan_terms: one entry per scan the request asks for, each the words that scan's type
+  (usually its series description) must contain, for a body part, contrast or sequence, such
+  as "t1", "flair" or "chest contrast". Lowercase, at most 3.
+- scan_all: true when a session needs a scan for every entry ("T1 and FLAIR"), false when
+  any one will do ("T1 or FLAIR").
 - unmapped: short phrases from the request that none of these filters can express.
 
 Projects (ID: name):
@@ -93,6 +97,7 @@ def clean(raw: Any, vocab: dict) -> dict:
     terms = [
         t.strip().lower() for t in raw.get("scan_terms") or [] if isinstance(t, str)
     ]
+    terms = [t for t in dict.fromkeys(terms) if SCAN_TERM.match(t)][:MAX_SCAN_TERMS]
     notes = [
         _NOTE.sub(" ", n).strip()[:80]
         for n in raw.get("unmapped") or []
@@ -107,9 +112,8 @@ def clean(raw: Any, vocab: dict) -> dict:
         "yearTo": number("year_to", 1900, 2100),
         "addedWithinDays": number("added_within_days", 1, 3650),
         "accession": accession if accession in ("with", "without") else None,
-        "scanTerms": [t for t in dict.fromkeys(terms) if SCAN_TERM.match(t)][
-            :MAX_SCAN_TERMS
-        ],
+        "scanTerms": terms,
+        "scanAll": raw.get("scan_all") is True and len(terms) > 1,
         "unmapped": [n for n in notes if n][:5],
     }
 

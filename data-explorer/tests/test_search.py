@@ -9,18 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 from data_explorer_app import projects, search, views
-from data_explorer_app.app import create_app
-from data_explorer_app.auth import User, get_user
-from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.search import Filters, Viewer
 from data_explorer_app.settings import Settings
 from fakexnat import NS, FakeXnat, Session, install
 from fakexnat import User as XnatUser
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
 
 MR, CT = "xnat:mrSessionData", "xnat:ctSessionData"
-ORIGIN = {"origin": "https://data-explorer.localtest.me:9443"}
 
 
 def sessions() -> list[Session]:
@@ -388,6 +383,25 @@ def test_a_rebuild_runs_as_the_latest_request_with_its_session_types(fake, monke
     assert {r["xsiType"] for r in both["rows"]} == {MR, CT}
 
 
+def test_a_finds_modality_facet_counts_the_modalities_it_could_add(fake):
+    found = run(
+        views.find(
+            viewer(), search.Searches(), {"modalities": ["CT"], "projects": ["P1"]}
+        )
+    )
+    assert {r["xsiType"] for r in found["rows"]} == {CT}
+    counts = {f["value"]: f["count"] for f in found["facets"]["modality"]}
+    both = run(
+        views.find(
+            viewer(),
+            search.Searches(),
+            {"modalities": ["CT", "MR"], "projects": ["P1"]},
+        )
+    )
+    assert counts["MR"] > 0
+    assert counts["CT"] + counts["MR"] == both["total"]
+
+
 def test_a_finds_pages_rebuild_as_the_latest_request(fake):
     async def scenario():
         s = search.Searches()
@@ -456,11 +470,90 @@ def test_find_needs_a_filter_and_its_token_expires(fake):
     assert exc.value.status_code == 410
 
 
-def test_find_matches_every_scan_word_in_one_scan(fake):
+def test_find_matches_every_word_of_a_scan_type_in_one_scan(fake):
     v, s = viewer(), search.Searches()
-    assert run(views.find(v, s, {"scan": ["chest", "contrast"]}))["total"] == 5
-    assert run(views.find(v, s, {"scan": ["t1", "flair"]}))["total"] == 0
+    assert run(views.find(v, s, {"scan": ["chest contrast"]}))["total"] == 5
+    assert run(views.find(v, s, {"scan": ["contrast chest"]}))["total"] == 5
+    assert run(views.find(v, s, {"scan": ["t1 flair"]}))["total"] == 0
     assert run(views.find(v, s, {"scan": ["t1"], "projects": ["P1"]}))["total"] == 6
+
+
+def test_scan_types_are_any_of_them_in_one_search():
+    where = Filters(scan=("t1 axial", "flair")).where(MR)
+    (either,) = (
+        ET.fromstring(f'<w xmlns:xdat="{NS["xdat"]}">{x}</w>')[0] for x in where
+    )
+    assert either.get("method") == "OR"
+    entries = [
+        [c.find("xdat:value", NS).text for c in s.findall("xdat:criteria", NS)]
+        for s in either.findall("xdat:child_set", NS)
+    ]
+    assert [s.get("method") for s in either] == ["AND", "AND"]
+    assert entries == [["%t1%", "%axial%"], ["%flair%"]]
+    assert Filters(scan=("t1", "flair"), scan_all=True).where(MR) == []
+
+
+def test_find_matches_any_or_all_scan_types(fake):
+    v, s = viewer(), search.Searches()
+
+    def total(body):
+        return run(views.find(v, s, body))["total"]
+
+    assert total({"scan": ["t1", "chest"]}) == 11
+    assert total({"scan": ["t1", "chest"], "scanAll": False}) == 11
+    assert total({"scan": ["t1", "flair"], "scanAll": True}) == 6
+    assert total({"scan": ["t1 axial", "flair"], "scanAll": True}) == 6
+    assert total({"scan": ["t1", "chest"], "scanAll": True}) == 0
+    assert total({"scan": ["t1"], "scanAll": True}) == 6
+    assert total({"scan": ["t1", "flair"], "scanAll": True, "modalities": ["CT"]}) == 0
+
+
+@pytest.fixture
+def dwi(fake):
+    """Two P1 MR sessions and one CT with a DWI scan, the CT with a T1 too."""
+    for sid in ("E00", "E02"):
+        fake.sessions[sid].scans = ["T1 AXIAL", "FLAIR", "DWI B1000"]
+    fake.sessions["E01"].scans = ["CT CHEST W CONTRAST", "DWI", "T1 AXIAL"]
+    return fake
+
+
+def test_all_scan_types_narrow_by_id_and_page_sort_and_count(dwi, monkeypatch):
+    monkeypatch.setattr(search, "ALL_SCANS_MAX", 3)
+    monkeypatch.setattr(search, "MAX_LOOKUP", 1)
+    v, s = viewer(), search.Searches()
+    body = {"scan": ["dwi", "t1"], "scanAll": True, "size": 1}
+    out = run(views.find(v, s, body))
+    assert out["total"] == 3 and [r["id"] for r in out["rows"]] == ["E00"]
+    assert out["facets"]["modality"] == [
+        {"value": "MR", "count": 2},
+        {"value": "CT", "count": 1},
+    ]
+    pages = [run(views.find_page(v, s, out["token"], n, None, None)) for n in (2, 3)]
+    assert [p["rows"][0]["id"] for p in pages] == ["E01", "E02"]
+    asc = run(views.find_page(v, s, out["token"], 1, "date", "asc"))
+    assert [r["id"] for r in asc["rows"]] == ["E02"]
+    assert len(s.by_token("alice", out["token"]).parts) == 3
+    scan_sets = [b.count('<xdat:child_set method="AND">') for b in dwi.posts]
+    assert max(scan_sets) == 1
+    by_id = [
+        b
+        for b in dwi.posts
+        if f"<xdat:schema_field>{MR}/ID<" in b and "scans/scan/type" in b
+    ]
+    assert len(by_id) == 2 and all("%t1%" in b for b in by_id)
+
+
+@pytest.mark.parametrize("most", [1, 2])
+def test_all_scan_types_past_the_cap_ask_for_a_narrower_search(dwi, monkeypatch, most):
+    monkeypatch.setattr(search, "ALL_SCANS_MAX", most)
+    with pytest.raises(HTTPException) as exc:
+        run(
+            views.find(
+                viewer(), search.Searches(), {"scan": ["dwi", "t1"], "scanAll": True}
+            )
+        )
+    assert exc.value.status_code == 400
+    assert "Add a filter or choose Any" in exc.value.detail
 
 
 @pytest.mark.parametrize("second_size", [2, 3])
@@ -806,11 +899,10 @@ def test_counts_are_one_site_wide_copy_fresh_for_five_minutes(fake, monkeypatch)
     assert run(scenario()) == 1
 
 
-def test_counts_endpoint_answers_only_the_callers_projects(fake):
-    client = app_client("bob")
-    found = client.get("/api/projects/counts").json()
+def test_counts_endpoint_answers_only_the_callers_projects(fake, signed_in):
+    found = signed_in("bob").get("/api/projects/counts").json()
     assert list(found["counts"]) == ["P2"] and found["built"]
-    alice = app_client("alice").get("/api/projects/counts").json()["counts"]
+    alice = signed_in("alice").get("/api/projects/counts").json()["counts"]
     assert alice["~inactive"] == {"MR": 1, "CT": 1, "PET": 0, "other": 0, "total": 2}
     assert set(alice) == {"P1", "P2", "P3", "PI", "PJ", "~inactive"}
 
@@ -911,6 +1003,7 @@ def test_typed_text_outside_the_safe_set_never_reaches_xnat(fake, text):
         {"from": "01/01/2020"},
         {"addedSince": "yesterday"},
         {"scan": ["a", "b", "c", "d", "e", "f"]},
+        {"scan": ["t1", "flair"], "scanAll": "yes"},
         {"q": "ok", "sort": "password"},
         {"q": "ok", "size": 1000},
     ],
@@ -977,16 +1070,8 @@ def test_an_underscore_is_kept_and_matches_like_xnat_does(fake):
 # Endpoints.
 
 
-def app_client(username: str, settings: Settings | None = None) -> TestClient:
-    app = create_app(settings or Settings(session_secret="x" * 32))
-    app.dependency_overrides[get_user] = lambda: User(username=username, token=username)
-    client = TestClient(app, headers=ORIGIN)
-    client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
-    return client
-
-
-def test_the_endpoints_serve_each_view(fake):
-    client = app_client("alice")
+def test_the_endpoints_serve_each_view(fake, signed_in):
+    client = signed_in("alice")
     listed = client.get("/api/projects").json()["projects"]
     assert [p["id"] for p in listed] == ["P1", "P2", "P3", "~inactive"]
     assert "sessions" not in listed[0] and "subjects" not in listed[0]
@@ -1010,6 +1095,7 @@ def test_the_endpoints_serve_each_view(fake):
     assert [s["id"] for s in looked["sessions"]] == ["E01", "E90"]
     assert client.get("/api/sessions/E01").json()["label"] == "L01"
     assert client.get("/api/sessions/E99").status_code == 404
+    assert client.get("/api/sessions/E01'x").status_code == 404
     found = client.post("/api/find", json={"q": "L0", "size": 2}).json()
     assert found["total"] == 10
     again = client.get(f"/api/find/{found['token']}?page=2").json()
@@ -1027,8 +1113,8 @@ def test_the_endpoints_serve_each_view(fake):
     assert client.get("/api/quick?q=x").status_code == 422
 
 
-def test_select_all_on_a_project_reuses_the_views_searches(fake):
-    client = app_client("alice")
+def test_select_all_on_a_project_reuses_the_views_searches(fake, signed_in):
+    client = signed_in("alice")
     query = "modality=CT&modality=MR&from=2024-01-01&sort=label&dir=asc"
     page = client.get(f"/api/projects/P1/sessions?{query}&size=2").json()
     posts = len(fake.posts)
@@ -1076,7 +1162,9 @@ def test_quick_puts_labels_starting_with_the_words_first(fake):
     ]
 
 
-def test_interpret_takes_its_words_from_the_project_list_and_counts(fake, monkeypatch):
+def test_interpret_takes_its_words_from_the_project_list_and_counts(
+    fake, monkeypatch, signed_in
+):
     from data_explorer_app import llm
 
     seen = {}
@@ -1086,7 +1174,7 @@ def test_interpret_takes_its_words_from_the_project_list_and_counts(fake, monkey
         return {"filter": {}, "model": "m"}
 
     monkeypatch.setattr(llm, "interpret", interpret)
-    client = app_client("alice")
+    client = signed_in("alice")
     assert client.get("/api/find/interpret?q=chest ct").status_code == 200
     # Not P3, which alice can only ask to join: Find takes only projects she can open.
     assert seen["projects"] == [
@@ -1098,15 +1186,15 @@ def test_interpret_takes_its_words_from_the_project_list_and_counts(fake, monkey
     assert not [c for c in fake.calls if c[1] == "/data/experiments"]
 
 
-def test_the_index_endpoints_are_gone(fake):
-    client = app_client("alice")
+def test_the_index_endpoints_are_gone(fake, signed_in):
+    client = signed_in("alice")
     assert client.get("/api/sessions").status_code == 404
     assert client.get("/api/find/scans?term=t1").status_code == 410
     assert "X-Index-Age" not in client.get("/api/projects").headers
 
 
-def test_find_and_lookup_take_only_same_origin_json(fake):
-    client = app_client("alice")
+def test_find_and_lookup_take_only_same_origin_json(fake, signed_in, origin):
+    client = signed_in("alice")
     client.headers.pop("origin")
     assert client.post("/api/find", json={"q": "L0"}).status_code == 405
     assert client.post("/api/sessions/lookup", json={"ids": ["E01"]}).status_code == 405
@@ -1114,7 +1202,7 @@ def test_find_and_lookup_take_only_same_origin_json(fake):
         client.post(
             "/api/find",
             content="q=L0",
-            headers={**ORIGIN, "content-type": "text/plain"},
+            headers={**origin, "content-type": "text/plain"},
         ).status_code
         == 405
     )

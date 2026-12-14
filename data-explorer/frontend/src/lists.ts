@@ -1,5 +1,5 @@
-/* Worklists and downloads kept in this browser: sample data, or a site without a database, where
-   sharing is simulated. The server's shared store answers the same calls when there is one. */
+/* Sample data's worklists and downloads, kept in this browser by the server's rules with sharing
+   simulated, and the worklists a browser kept before the server did, to move there. */
 import { iso } from './format';
 import { ApiError, getJson, send, uuid } from './http';
 import type {
@@ -9,6 +9,7 @@ import type {
   DownloadPlan,
   DownloadProgress,
   DownloadRecord,
+  ItemResult,
   ListStore,
   Me,
   Member,
@@ -16,6 +17,7 @@ import type {
   Recent,
   Worklist,
   WorklistItem,
+  WorklistKind,
 } from './types';
 
 const LISTS_KEY = 'scout-data-explorer-worklists';
@@ -26,7 +28,12 @@ const NOT_SHARED = 'This worklist does not exist or is not shared with you.';
 /** A worklist as this browser keeps it. */
 export type StoredWorklist = Omit<Worklist, 'role' | 'hidden' | 'counts'>;
 
-type LegacyItem = WorklistItem & { qc?: WorklistItem['result']; found?: unknown };
+type LegacyItem = WorklistItem & { qc?: ItemResult; found?: unknown };
+/** An item as kept before ``result`` held its QC result and annotation count. */
+const upgradeItem = (i: LegacyItem): WorklistItem => ({
+  ...i,
+  result: i.result !== undefined ? i.result : i.qc || (i.found ? { found: i.found } : null),
+});
 
 function readLists(): StoredWorklist[] {
   try {
@@ -37,7 +44,18 @@ function readLists(): StoredWorklist[] {
   }
 }
 
-export const legacyWorklists = readLists;
+const TASKS: readonly string[] = ['qc', 'annotate', 'process'] satisfies WorklistKind[];
+const NOT_A_TASK = 'That is not a valid task.';
+
+/** Worklists saved only in this browser. Ones without a current task are dropped from storage. */
+export const legacyWorklists = () => {
+  const all = readLists();
+  const stale = all.filter((w) => !TASKS.includes(w.kind)).map((w) => w.id);
+  if (stale.length) dropLegacyWorklists(stale);
+  return all
+    .filter((w) => !stale.includes(w.id))
+    .map((w) => ({ ...w, items: w.items.map(upgradeItem) }));
+};
 
 export const dropLegacyWorklists = (ids: string[]) => {
   try {
@@ -69,8 +87,8 @@ export const remember = (id: string) => {
   }
 };
 
-/* A download plan for the download tab: kept on the server (the download log) when Data Explorer has a
-   database, otherwise in this browser, which the tab shares with the page that opened it. */
+/* A download plan for the download tab, kept in this browser, which the tab shares with the page
+   that opened it. */
 const DOWNLOAD_KEY = 'data-explorer-download-';
 const readDownload = (id: string): DownloadRecord | null =>
   JSON.parse(localStorage.getItem(DOWNLOAD_KEY + id) || 'null');
@@ -134,21 +152,6 @@ export const localDownload = {
   },
 };
 
-export const LIST_CALLS: (keyof ListStore)[] = [
-  'lists',
-  'list',
-  'createList',
-  'updateList',
-  'deleteList',
-  'setItem',
-  'next',
-  'assign',
-  'share',
-  'unshare',
-  'findPeople',
-  'addItems',
-];
-
 export function localLists(
   me: Pick<Me, 'username' | 'name'>,
   directory: Person[],
@@ -164,15 +167,16 @@ export function localLists(
     launchedAt: w.launchedAt ?? null,
     activity: w.activity || [],
     members: w.members || [{ username: me.username, name: me.name, role: 'owner' }],
-    items: w.items.map((i: LegacyItem) => ({
-      ...i,
+    items: w.items.map((i) => ({
+      ...upgradeItem(i),
       assignee: i.assignee ?? null,
       doneBy: i.doneBy ?? null,
       doneAt: i.doneAt ?? null,
-      result: i.result !== undefined ? i.result : i.qc || (i.found ? { found: i.found } : null),
     })),
   });
-  let all = readLists().map(upgrade);
+  let all = readLists()
+    .filter((w) => TASKS.includes(w.kind))
+    .map(upgrade);
   try {
     if (seed && !localStorage.getItem(SEEDED_KEY)) {
       all.push(seed);
@@ -246,6 +250,7 @@ export function localLists(
       return later({ ...w, role: roleOf(w), hidden: 0, counts: counts(w) });
     },
     createList: async (body) => {
+      if (!TASKS.includes(body.kind)) fail(400, NOT_A_TASK);
       const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       const items = body.items.map((it): WorklistItem => {
         const fin = !!it.state && it.state !== 'todo';
@@ -261,7 +266,7 @@ export function localLists(
       const w: StoredWorklist = {
         id,
         name: body.name,
-        kind: body.kind || 'review',
+        kind: body.kind,
         command: body.command || null,
         ask: body.ask || '',
         filter: body.filter || {},
@@ -288,18 +293,13 @@ export function localLists(
         log(w, 'renamed', null, { name: patch.name });
       }
       if (patch.kind !== undefined) {
-        if (patch.kind !== w.kind) {
-          w.items = w.items.map((i) => ({
-            ...i,
-            state: 'todo',
-            doneBy: null,
-            doneAt: null,
-            result: null,
-          }));
-          w.launchedAt = null;
-        }
+        if (!TASKS.includes(patch.kind)) fail(400, NOT_A_TASK);
+        const command = patch.kind === 'process' ? patch.command || null : null;
+        const started = !!w.launchedAt || w.items.some((i) => i.state !== 'todo' || i.result);
+        if (started && (patch.kind !== w.kind || command?.wrapperId !== w.command?.wrapperId))
+          fail(409, "Work has started on this worklist, so its task can't change.");
         w.kind = patch.kind;
-        w.command = patch.kind === 'process' ? patch.command || null : null;
+        w.command = command;
         log(w, 'task', null, { kind: w.kind, command: w.command && w.command.label });
       }
       return done({ ok: true });
@@ -386,7 +386,7 @@ export function localLists(
     share: async (id, who, role) => {
       const w = get(id);
       owner(w);
-      if (!/^[A-Za-z0-9_.@-]{1,128}$/.test(who)) fail(400, 'That is not a valid username.');
+      if (!/^[A-Za-z][A-Za-z0-9_.'@-]{0,63}$/.test(who)) fail(400, 'That is not a valid username.');
       if (role !== 'owner') keepOwner(w, who);
       const known = directory.find((p) => p.username === who);
       const m = w.members.find((x) => x.username === who);

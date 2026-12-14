@@ -2,22 +2,18 @@
 project's owners). Moving someone to another role is an add to the new group and a removal from
 the old, the way XNAT's own approval does it, and a project always keeps an owner."""
 
-import re
-
 from fastapi import HTTPException
 
 from . import xnat
 from .settings import Settings
 
 ROLES = ("owner", "member", "collaborator")
-PROJECT = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,127}$")
-LOGIN = re.compile(r"^[A-Za-z0-9_@-][A-Za-z0-9_.@-]{0,127}$")
 
 
 def check(project: str, login: str | None = None, role: str | None = None) -> None:
-    if not PROJECT.match(project):
+    if not xnat.PROJECT_ID.match(project):
         raise HTTPException(404, "Not found in XNAT.")
-    if login is not None and not LOGIN.match(login):
+    if login is not None and not xnat.USERNAME.match(login):
         raise HTTPException(400, "That is not a valid username.")
     if role is not None and role not in ROLES:
         raise HTTPException(400, "A project role is owner, member or collaborator.")
