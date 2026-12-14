@@ -12,6 +12,7 @@ import { fromPath, normalize, toPath, type Go, type Route } from './route';
 import { RunsButton, RunsPage, useRunNotices } from './runs';
 import type { Api, Me, Project, Session } from './types';
 import {
+  Broken,
   Failed,
   Icon,
   Loading,
@@ -343,33 +344,17 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       sub: 'Sessions waiting to be archived',
       go: { view: 'incoming' },
     },
-    ...worklists.all.map(
-      (w): PaletteItem => ({
-        key: 'w' + w.id,
-        icon: 'report',
-        tone: 'violet',
-        title: w.name,
-        sub: `Worklist · ${fmt.plural(w.counts.total, 'session')}`,
-        go: { view: 'worklist', worklist: w.id },
-      }),
-    ),
+    ...worklists.all.map((w): PaletteItem => ({
+      key: 'w' + w.id,
+      icon: 'report',
+      tone: 'violet',
+      title: w.name,
+      sub: `Worklist · ${fmt.plural(w.counts.total, 'session')}`,
+      go: { view: 'worklist', worklist: w.id },
+    })),
   ];
   let body;
-  if (error)
-    body = (
-      <div className="page">
-        <div className="wrap">
-          <Failed error={error} />
-          <button
-            className="btn"
-            style={{ alignSelf: 'flex-start' }}
-            onClick={() => location.reload()}
-          >
-            Reload
-          </button>
-        </div>
-      </div>
-    );
+  if (error) body = <Broken error={error} />;
   else if (!projects)
     body = (
       <div className="page">

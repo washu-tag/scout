@@ -369,36 +369,30 @@ export function Palette({
           (p.description || '').toLowerCase().includes(s),
       )
       .slice(0, s ? 6 : 4)
-      .map(
-        (p): PaletteItem => ({
-          key: 'p' + p.id,
-          ...projectTile(p),
-          title: p.name,
-          sub: `${isInactive(p) ? fmt.plural(p.parts?.length, 'project') : p.id}${sized(p)}`,
-          go: { project: p.id },
-        }),
-      );
+      .map((p): PaletteItem => ({
+        key: 'p' + p.id,
+        ...projectTile(p),
+        title: p.name,
+        sub: `${isInactive(p) ? fmt.plural(p.parts?.length, 'project') : p.id}${sized(p)}`,
+        go: { project: p.id },
+      }));
     const hit = s.length >= 2 && found.data ? found.data : null;
-    const subjects = (hit?.subjects || []).slice(0, 6).map(
-      (x): PaletteItem => ({
-        key: 's' + x.project + x.id,
-        icon: 'user',
-        tone: 'slate',
-        title: x.label,
-        sub: name(x.project),
-        go: { project: x.project, subject: x.id },
-      }),
-    );
-    const sessions = (hit?.sessions || []).slice(0, 8).map(
-      (x): PaletteItem => ({
-        key: 'e' + x.id,
-        icon: 'session',
-        tone: MOD_TONE[x.modality] || 'slate',
-        title: x.label,
-        sub: `${name(x.project)} · ${fmt.date(x.date)}${x.accession ? ' · Accession ' + x.accession : ''}`,
-        go: { project: x.project, subject: x.subjectId, session: x.id },
-      }),
-    );
+    const subjects = (hit?.subjects || []).slice(0, 6).map((x): PaletteItem => ({
+      key: 's' + x.project + x.id,
+      icon: 'user',
+      tone: 'slate',
+      title: x.label,
+      sub: name(x.project),
+      go: { project: x.project, subject: x.id },
+    }));
+    const sessions = (hit?.sessions || []).slice(0, 8).map((x): PaletteItem => ({
+      key: 'e' + x.id,
+      icon: 'session',
+      tone: MOD_TONE[x.modality] || 'slate',
+      title: x.label,
+      sub: `${name(x.project)} · ${fmt.date(x.date)}${x.accession ? ' · Accession ' + x.accession : ''}`,
+      go: { project: x.project, subject: x.subjectId, session: x.id },
+    }));
     const acts = actions.filter((a) => !s || a.title.toLowerCase().includes(s));
     const asking = ask && s.length >= 2 ? [ask(q.trim())] : [];
     return (
@@ -983,4 +977,16 @@ export const Failed = ({ error, compact }: { error: unknown; compact?: boolean }
   <Notice kind="error" compact={compact}>
     {(error instanceof Error && error.message) || 'Something went wrong.'}
   </Notice>
+);
+
+/** What stopped the page, and a way to start it again. */
+export const Broken = ({ error }: { error: unknown }) => (
+  <div className="page">
+    <div className="wrap">
+      <Failed error={error} />
+      <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => location.reload()}>
+        Reload
+      </button>
+    </div>
+  </div>
 );

@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createApi } from './api';
 import App from './App';
-import { Failed } from './ui';
+import { Broken } from './ui';
 import '@fontsource/geist/400.css';
 import '@fontsource/geist/500.css';
 import '@fontsource/geist/600.css';
@@ -17,11 +17,7 @@ async function boot() {
   try {
     api = await createApi();
   } catch (e) {
-    root.render(
-      <div className="wrap">
-        <Failed error={e} />
-      </div>,
-    );
+    root.render(<Broken error={e} />);
     return;
   }
   if (!api) return;
