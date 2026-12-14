@@ -413,12 +413,14 @@ Account sync's dry-run has kept planned account changes from being applied for a
 metric `scout_xnat_role_reconciler_planned_account_changes` then has a sample for each
 `action`, and a 0 is a planned count. The metric has no sample until the start-up fill and
 the reads of both approval groups (A14), of XNAT's site settings and of every account's
-flags have succeeded. The metric has no sample again from the first Keycloak check after
-a failed flags read (`event=profiles_read_failed`) until, at the latest, the first
-Keycloak check after a flags read succeeds. Without a sample, `event=account_planned` may
-list part of the plan or none of it. Review `event=account_planned`, then set to false
-whichever is true, `xnat_role_reconciler_account_sync_dry_run` or
-`xnat_role_reconciler_dry_run`, and run `make install-xnat`.
+flags have succeeded. After a failed flags read (`event=profiles_read_failed`), the
+metric drops its sample at the next Keycloak check that reads both approval groups and
+XNAT's site settings, and has a sample again once a flags read has succeeded and the
+dry-run plan is made again, at the latest at the next such Keycloak check. Without a
+sample, `event=account_planned` may list part of the plan or none of it. Review
+`event=account_planned`, then set to false whichever is true,
+`xnat_role_reconciler_account_sync_dry_run` or `xnat_role_reconciler_dry_run`, and run
+`make install-xnat`.
 
 ### Other situations
 
