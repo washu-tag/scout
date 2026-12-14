@@ -23,6 +23,7 @@ import { fmt, iso } from './format';
 import { annotations, viewable, type Annotation } from './dicom';
 import { projectRoles, xnatProject } from './inactive';
 import { dropLegacyWorklists, legacyWorklists, type StoredWorklist } from './lists';
+import { pool } from './pool';
 import {
   COMPLETE_AGAIN,
   PickCommand,
@@ -200,7 +201,7 @@ const normalize = (w: Worklist | LoadedWorklist): LoadedWorklist => ({
 /* ---------- runs from XNAT, for processing worklists ---------- */
 /** A worklist's runs by session, newest first. */
 type RunMap = Map<string, Run[]>;
-function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
+export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
   const [runs, setRuns] = useState<RunMap | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
@@ -216,22 +217,34 @@ function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
               })
               .filter(Boolean),
           ),
-        ]
-          .slice(0, 20)
-          .join()
+        ].join()
       : '';
   const wrapperId = w?.command?.wrapperId;
   const launchedAt = w?.launchedAt;
   useEffect(() => {
-    if (!projectKey || wrapperId == null) return;
-    Promise.all(projectKey.split(',').map((p) => api.runs(p))).then((lists) => {
-      const m: RunMap = new Map();
-      for (const r of lists.flat())
-        if (r.wrapperId === wrapperId) m.set(r.session, [...(m.get(r.session) || []), r]);
-      for (const l of m.values()) l.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
-      setRuns(m);
-      setError(null);
-    }, setError);
+    if (!projectKey || wrapperId == null) return undefined;
+    const stop = new AbortController();
+    const m: RunMap = new Map();
+    pool(
+      projectKey.split(','),
+      6,
+      async (p) => {
+        for (const r of await api.runs(p))
+          if (r.wrapperId === wrapperId) m.set(r.session, [...(m.get(r.session) || []), r]);
+      },
+      { signal: stop.signal },
+    ).then(
+      () => {
+        if (stop.signal.aborted) return;
+        for (const l of m.values()) l.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+        setRuns(m);
+        setError(null);
+      },
+      (e: Error) => {
+        if (!stop.signal.aborted) setError(e);
+      },
+    );
+    return () => stop.abort();
   }, [api, projectKey, wrapperId, tick, launchedAt]);
   const me = ctx.me.username;
   const live = !!runs && !!w && w.items.some((i) => runState(me, i, runs.get(i.id))[2] === 'live');
