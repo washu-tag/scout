@@ -132,7 +132,21 @@ questions and facts about gated models.
 ### 3. Interview the builder
 
 Ask every question the analysis didn't settle, and no others. For each, put your
-proposed answer first, with the reason from the analysis. Go in the order below, since
+proposed answer first, with the reason from the analysis.
+
+The builder is usually a researcher, not an XNAT or server administrator. The notes under
+each question below are for you, not for them. Ask in plain English, about their own work:
+what the code reads, what it produces, what it needs to run. Leave out server terms (JVM
+property, Job spec, compute node, Kubernetes, backend, mount, output handler, derived
+input): decide those yourself, or put them in `HANDOFF.md` for the site admin. If a
+researcher would have to ask someone to answer, don't ask: take your proposed answer and
+list it in the contract. For example, instead of "Run-time download needs compute nodes
+that reach huggingface.co and an admin-set JVM property delivered as `HF_TOKEN`; is that
+confirmed with your site admin?", ask "Your model needs a Hugging Face login. I'll put
+the model into the image when it's built, so it runs without your token or internet
+access. Does your Hugging Face account have access to it?"
+
+Go in the order below, since
 early answers change later questions (the unit of work decides the inputs); requests
 left over from step 1 come first. Don't ask which XNAT or Container Service version the
 site runs: step 6 works out the oldest release the command needs, and whoever installs it
@@ -188,11 +202,14 @@ they still owe.
 6. **Compute.** GPU required? Memory reserve and limit? PyTorch data loaders with workers
    need `shm-size` above the 64 MB default; on Kubernetes `/dev/shm` is memory-backed and
    counts toward the memory limit.
-7. **Models and network.** Do compute nodes reach the internet? Which models are gated
-   (need `HF_TOKEN`)? Bake weights in at build time (recommended) or download at run time
-   with a Container Service secret? A runtime secret needs the site admin's agreement (they
-   set it on the server), and on Kubernetes anyone who can read the Job spec can read it. Baked
-   gated weights go to anyone who can pull the image: check the model's licence terms.
+7. **Models.** Which models need a Hugging Face login (gated), and does the builder's
+   account have access? Bake the weights in at build time: the container then needs
+   neither the internet nor a token at run time. Offer run-time download only if the
+   builder asks for it (for example, the weights are too large to bake). It needs compute
+   nodes that reach the internet and a Container Service secret the site admin sets on the
+   server, and on Kubernetes anyone who can read the Job spec can read the token: put those
+   in `HANDOFF.md`, not in a question. Baked gated weights go to anyone who can pull the
+   image: tell the builder to check the model's licence terms.
 8. **REST.** Does the container need the XNAT REST API at all? Inputs come from mounts;
    files, assessors, and derived scans go out through output handlers. If it still
    does, which calls?
