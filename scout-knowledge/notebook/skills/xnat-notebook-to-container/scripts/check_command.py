@@ -315,7 +315,9 @@ def check_gpu(cmd, report):
             "A base image that lacks it sets it in the Dockerfile instead"
         )
     if "gpus" in cmd:
-        report.warn('"gpus" is stored but no backend applies it; use runtime and generic-resources')
+        report.warn(
+            '"gpus" is stored but no backend applies it; use runtime and generic-resources'
+        )
 
 
 def truthy(value):
@@ -518,7 +520,7 @@ def check(cmd, report, cs_version=None):
                         report.error(
                             f"{iwhere}: a {wtype} input can't provide files for a mount "
                             "(Container Service: \"I don't know how to provide files to a "
-                            "mount\"); use one of " + ", ".join(sorted(MOUNTABLE_TYPES))
+                            'mount"); use one of ' + ", ".join(sorted(MOUNTABLE_TYPES))
                         )
         for wi in listed["derived-inputs"]:
             iwhere = f"{where} derived-input {wi.get('name')}"

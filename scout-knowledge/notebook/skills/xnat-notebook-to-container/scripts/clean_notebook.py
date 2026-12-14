@@ -49,7 +49,9 @@ def clean(nb):
                 counts["data URIs"] += found
                 joined = DATA_URI.sub("data:(removed)", joined)
                 cell["source"] = (
-                    re.findall(r"[^\n]*\n|[^\n]+", joined) if isinstance(text, list) else joined
+                    re.findall(r"[^\n]*\n|[^\n]+", joined)
+                    if isinstance(text, list)
+                    else joined
                 )
     widgets = nb.get("metadata", {}).pop("widgets", None)
     counts["widget state"] = 1 if widgets else 0
@@ -71,8 +73,14 @@ def validate(nb):
 
 def assert_clean(nb):
     for cell in nb["cells"]:
-        if cell.get("outputs") or cell.get("attachments") or cell.get("execution_count") is not None:
-            sys.exit("internal error: a cell still has outputs, attachments or an execution count")
+        if (
+            cell.get("outputs")
+            or cell.get("attachments")
+            or cell.get("execution_count") is not None
+        ):
+            sys.exit(
+                "internal error: a cell still has outputs, attachments or an execution count"
+            )
 
 
 def main(src, dest):
