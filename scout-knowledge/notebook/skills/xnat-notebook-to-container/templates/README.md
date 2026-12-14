@@ -43,8 +43,8 @@ On a failed item: <skip it, list it in `failures.txt`, exit 0 / fail the contain
 
 ## Site requirements
 
-- XNAT version: site runs <version or unknown>; this command needs <minimum>.
-- Container Service version: site runs <version or unknown>; this command needs <minimum>.
+- XNAT: needs <a minimum, such as 1.10 for a dynamic data type, or none>.
+- Container Service: <the last line of `check_command.py`>
 - GPU commands only: the server's GPU vendor setting (`nvidia` or `amd`) is set, and on
   Kubernetes its tolerations let jobs onto GPU nodes.
 - Pull access to `<registry host>` from the nodes.

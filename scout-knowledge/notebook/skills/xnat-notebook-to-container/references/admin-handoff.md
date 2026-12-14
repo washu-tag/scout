@@ -12,6 +12,7 @@ from the build directory, or write "unknown". Never write secret values. -->
 - GPU: <yes/no>
 - Memory: reserve `<value>`, limit `<value>`
 - Secrets (names only): <`HF_TOKEN`, or none>
+- Container Service: <the last line of `check_command.py`>
 
 ## What to run
 
@@ -33,7 +34,7 @@ Needs the Container Manager role. Project steps also work for a project Owner.
 
 ## Site facts we need back
 
-- XNAT version and Container Service version
+- Only if the site runs an older Container Service than the one named above: its version
 - Backend: standalone Docker, Swarm or Kubernetes
 - GPU commands only:
   - the GPU vendor setting

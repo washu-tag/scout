@@ -11,9 +11,10 @@
         --mount slides=./sample --mount output=./out --set patch_encoder=uni_v1
 
 Checks references between inputs, mounts, outputs, and wrappers; field names (from the
-Container Service source); GPU fields; and auth hazards. With --cs-version, a field newer
-than that Container Service release is an ERROR (a trailing suffix such as -INTERNAL is
-ignored). Exit code 1 if any ERROR.
+Container Service source); GPU fields; and auth hazards. It prints the oldest Container
+Service release the command needs, from the fields it uses, so nobody has to look up the
+site's version. With --cs-version, a field newer than that release is an ERROR (a
+trailing suffix such as -INTERNAL is ignored). Exit code 1 if any ERROR.
 
 The docker run line resolves the command line and environment the way Container
 Service does: booleans map to true-value/false-value; a blank value drops its flag;
@@ -217,6 +218,7 @@ SECRET_HINT = re.compile(
 class Report:
     def __init__(self):
         self.errors, self.warnings = [], []
+        self.fields = set()  # version-limited fields the command uses
 
     def error(self, msg):
         self.errors.append(msg)
@@ -272,6 +274,7 @@ def dotted(version):
 
 
 def floor_check(version, field, where, report):
+    report.fields.add(field)
     if version is None:
         return
     floor = FIELD_FLOORS[field]
@@ -286,6 +289,20 @@ def floor_check(version, field, where, report):
             f"{where}: {field} is missing from Container Service {dotted(gap[0])} until "
             f"{dotted(gap[1])}; the site runs {dotted(version)}"
         )
+
+
+def needs_line(fields):
+    """The oldest Container Service release with every field in `fields`, as a sentence."""
+    if not fields:
+        return "Needs any Container Service release: no version-limited fields."
+    line = (
+        f"Needs Container Service {dotted(max(FIELD_FLOORS[f] for f in fields))} or "
+        f"later, for {', '.join(sorted(fields))}."
+    )
+    for field in sorted(fields & FIELD_GAPS.keys()):
+        first, end = FIELD_GAPS[field]
+        line += f" Releases from {dotted(first)} up to, not including, {dotted(end)} lack {field}."
+    return line
 
 
 def check_gpu(cmd, report):
@@ -752,6 +769,7 @@ def main():
     for msg in report.warnings:
         print(f"WARN:  {msg}")
     print(f"{len(report.errors)} errors, {len(report.warnings)} warnings")
+    print(needs_line(report.fields))
 
     if args.docker and first is None:
         print("WARN:  no command object to build a docker run line from")

@@ -352,6 +352,23 @@ class CheckCommandTest(unittest.TestCase):
             self.assertEqual(report.errors, [], version)
         self.assertEqual(check_command.parse_version("3.9.1-INTERNAL"), (3, 9, 1))
 
+    def test_needs_line_names_the_oldest_release(self):
+        self.assertEqual(
+            check_command.needs_line(set()),
+            "Needs any Container Service release: no version-limited fields.",
+        )
+        cmd = reference_example()
+        self.assertEqual(
+            check_command.needs_line(checked(cmd).fields),
+            "Needs Container Service 2.1.1 or later, for as-a-child-of, select-values.",
+        )
+        cmd["xnat"][0]["output-handlers"][0]["xsi-type"] = "x:y"
+        self.assertEqual(
+            check_command.needs_line(checked(cmd).fields),
+            "Needs Container Service 2.1.1 or later, for as-a-child-of, select-values, "
+            "xsi-type. Releases from 3.0.0 up to, not including, 3.2.0 lack xsi-type.",
+        )
+
     def gpu_warnings(self, mutate):
         cmd = reference_example()
         mutate(cmd)

@@ -134,31 +134,29 @@ questions and facts about gated models.
 Ask every question the analysis didn't settle, and no others. For each, put your
 proposed answer first, with the reason from the analysis. Go in the order below, since
 early answers change later questions (the unit of work decides the inputs); requests
-left over from step 1 come first. Use a structured question tool if you have one, over
+left over from step 1 come first. Don't ask which XNAT or Container Service version the
+site runs: step 6 works out the oldest release the command needs, and whoever installs it
+checks that. Use a structured question tool if you have one, over
 several calls if it caps how many fit in one; otherwise ask numbered questions in plain
 text and wait for answers. Don't generate files while an answer that changes
 `command.json` is open, unless the builder tells you
 to go ahead; then take the smallest option and list it in the contract as a decision
 they still owe.
 
-1. **Site versions.** Which XNAT and Container Service versions does the target site
-   run? The answer limits which `command.json` fields you may use (`check_command.py
-   --cs-version`, step 6). If the builder doesn't know, the contract says unknown and the
-   builder asks their site admin (through `HANDOFF.md` when one is written).
-2. **Unit of work.** One container processes one scan, session, subject, or project? Where
+1. **Unit of work.** One container processes one scan, session, subject, or project? Where
    do the input files live (resource label, on which object type, and which scans, by
    type or other matcher)? If the layout is uncertain, the builder can launch NRG's debug
    command with `ls -laR /input` on one item (see `references/command-json.md`). A
    subject-level container mounts a derived `Session` or `Resource`, because a `Subject`
    input can't provide files. Will they bulk-launch it? GPU models with a slow load favor
    a session or project per container over a scan per container.
-3. **Inputs.** Show a table of proposed launch-time inputs (name, type, default, choices)
+2. **Inputs.** Show a table of proposed launch-time inputs (name, type, default, choices)
    and the values you plan to fix in the image. XNAT IDs and labels come from derived
    inputs, never from the user typing them. Container Service refuses to launch when any
    input value contains `;`, `&&`, `||`, a backtick, or `(`: warn the builder when a
    default, or a likely value (a session label, a free-text field), could contain one.
    `check_command.py` errors on such a default.
-4. **Outputs and failures.** What goes back to XNAT? Results are stored in XNAT through
+3. **Outputs and failures.** What goes back to XNAT? Results are stored in XNAT through
    output handlers, not left on a workspace. Propose files as a resource (on which object,
    with what label): it needs no site setup. Propose an assessor or a derived scan only
    when the builder asks for one or the code already writes one; see
@@ -176,29 +174,29 @@ they still owe.
    Should one bad item fail the container, or be skipped, logged, and listed in a
    failures file while the container exits 0? Either way, a run where every item fails
    exits non-zero, so it isn't mistaken for success.
-5. **Mode.** Notebook mode runs the notebook with papermill and saves the executed copy
+4. **Mode.** Notebook mode runs the notebook with papermill and saves the executed copy
    as a report; the notebook stays the source of truth. Script mode extracts `run.py`.
    Recommend notebook mode if the builder will keep editing the notebook. Recommend script
    mode if it is stable, or if much of it is exploration, plotting, or dead code that the
    container shouldn't run. In notebook mode: upload the executed copy from
    `/output/report/`? It can hold per-item results, which can be identifying; if yes,
    declare `report` as an output with its own resource.
-6. **Environment.** Build from the same Jupyter image (recommended: exact match), or a
+5. **Environment.** Build from the same Jupyter image (recommended: exact match), or a
    slimmer runtime image? A custom kernel (conda or venv in `/workspace`) is rebuilt from
    the report. Local changes to an editable install are vendored at a pinned commit.
    See `references/jupyter-to-container.md`.
-7. **Compute.** GPU required? Memory reserve and limit? PyTorch data loaders with workers
+6. **Compute.** GPU required? Memory reserve and limit? PyTorch data loaders with workers
    need `shm-size` above the 64 MB default; on Kubernetes `/dev/shm` is memory-backed and
    counts toward the memory limit.
-8. **Models and network.** Do compute nodes reach the internet? Which models are gated
+7. **Models and network.** Do compute nodes reach the internet? Which models are gated
    (need `HF_TOKEN`)? Bake weights in at build time (recommended) or download at run time
    with a Container Service secret? A runtime secret needs the site admin's agreement (they
    set it on the server), and on Kubernetes anyone who can read the Job spec can read it. Baked
    gated weights go to anyone who can pull the image: check the model's licence terms.
-9. **REST.** Does the container need the XNAT REST API at all? Inputs come from mounts;
+8. **REST.** Does the container need the XNAT REST API at all? Inputs come from mounts;
    files, assessors, and derived scans go out through output handlers. If it still
    does, which calls?
-10. **Naming.** Image repository and tag, command name and label, and registry. Use a
+9. **Naming.** Image repository and tag, command name and label, and registry. Use a
    new tag for every build: nodes cache images by tag, so a rebuilt tag can keep running
    the old image. Record the git commit each tag was built from. A private registry is
    required if gated model weights are baked in; how the site pulls from it depends on the
@@ -300,8 +298,10 @@ uv run <skill-dir>/scripts/check_command.py command.json --docker <repo/name:tag
     --set <input>=<value> ...                                 # prints a docker run line
 ```
 
-Add `--cs-version <X.Y.Z>` when the site's Container Service version is known: it errors
-on fields that version predates. `check_command.py` needs no Docker.
+`check_command.py` needs no Docker. Its last line is the oldest Container Service release
+the command needs, from the fields it uses: copy it into the contract's site requirements
+and into `HANDOFF.md` when there is one. Add `--cs-version <X.Y.Z>` only if the builder
+already knows the site's version; it errors on fields that version predates.
 
 If there is no Docker here (Scout notebook servers have none), run the two
 `check_command.py` lines, then package the build directory, from its parent folder, so
