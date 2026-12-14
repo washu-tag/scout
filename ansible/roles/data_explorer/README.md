@@ -43,14 +43,6 @@ The Runs page and the processing notices read XNAT's batch launch plugin (`/xapi
 Without it, the Runs page says it needs the plugin, no processing notices are sent, and a
 session's and a project's runs still show.
 
-## Turning it on
-
-A site that ran Data Explorer as a `pluggable_apps` entry named `data-explorer`, in namespace
-`data-explorer` with database `data_explorer`, can switch without losing worklists: delete the
-entry rather than setting `state: absent`, which would uninstall the release, set
-`data_explorer_db_password` to the entry's database password, and run the role. It upgrades the
-same release in place, so the Keycloak client and its secret stay.
-
 ## Removing it
 
 Set `enable_data_explorer` to false, which stops `make all` from installing it, then uninstall

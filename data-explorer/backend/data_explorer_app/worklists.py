@@ -32,13 +32,17 @@ UNAVAILABLE = "Worklist storage is temporarily unavailable."
 # Which of these sessions the reader's XNAT access shows, asked of XNAT as the reader.
 Visible = Callable[[list[str]], Awaitable[set[str]]]
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS people (
+# Each entry takes the schema from the version before it to the next; the first creates it.
+# schema_version records the versions applied.
+MIGRATIONS = (
+    """
+CREATE TABLE people (
     username text PRIMARY KEY,
     name text NOT NULL DEFAULT '',
-    seen_at timestamptz NOT NULL DEFAULT now()
+    seen_at timestamptz NOT NULL DEFAULT now(),
+    xnat_at timestamptz
 );
-CREATE TABLE IF NOT EXISTS worklists (
+CREATE TABLE worklists (
     id uuid PRIMARY KEY,
     name text NOT NULL,
     kind text NOT NULL CHECK (kind IN ('qc', 'annotate', 'process')),
@@ -49,7 +53,7 @@ CREATE TABLE IF NOT EXISTS worklists (
     created_at timestamptz NOT NULL DEFAULT now(),
     launched_at timestamptz
 );
-CREATE TABLE IF NOT EXISTS members (
+CREATE TABLE members (
     worklist_id uuid NOT NULL REFERENCES worklists ON DELETE CASCADE,
     username text NOT NULL,
     role text NOT NULL CHECK (role IN ('owner', 'reader')),
@@ -57,8 +61,8 @@ CREATE TABLE IF NOT EXISTS members (
     added_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (worklist_id, username)
 );
-CREATE INDEX IF NOT EXISTS members_username_idx ON members (username);
-CREATE TABLE IF NOT EXISTS items (
+CREATE INDEX members_username_idx ON members (username);
+CREATE TABLE items (
     worklist_id uuid NOT NULL REFERENCES worklists ON DELETE CASCADE,
     session_id text NOT NULL,
     project text NOT NULL,
@@ -69,10 +73,12 @@ CREATE TABLE IF NOT EXISTS items (
     done_by text,
     done_at timestamptz,
     result jsonb,
+    launched_by text,
+    launched_at timestamptz,
     PRIMARY KEY (worklist_id, session_id)
 );
-CREATE INDEX IF NOT EXISTS items_position_idx ON items (worklist_id, position);
-CREATE TABLE IF NOT EXISTS events (
+CREATE INDEX items_position_idx ON items (worklist_id, position);
+CREATE TABLE events (
     id bigserial PRIMARY KEY,
     worklist_id uuid NOT NULL,
     session_id text,
@@ -81,8 +87,8 @@ CREATE TABLE IF NOT EXISTS events (
     detail jsonb,
     at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS events_worklist_idx ON events (worklist_id, id);
-CREATE TABLE IF NOT EXISTS downloads (
+CREATE INDEX events_worklist_idx ON events (worklist_id, id);
+CREATE TABLE downloads (
     id uuid PRIMARY KEY,
     username text NOT NULL,
     mode text NOT NULL,
@@ -93,20 +99,17 @@ CREATE TABLE IF NOT EXISTS downloads (
     simplified boolean NOT NULL,
     catalog text,
     size bigint,
-    created_at timestamptz NOT NULL DEFAULT now()
+    created_at timestamptz NOT NULL DEFAULT now(),
+    status text NOT NULL DEFAULT 'started',
+    files_total integer,
+    files_done integer,
+    bytes_total bigint,
+    bytes_done bigint,
+    failed integer,
+    updated_at timestamptz
 );
-CREATE INDEX IF NOT EXISTS downloads_user_idx ON downloads (username, created_at);
-ALTER TABLE downloads ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'started';
-ALTER TABLE downloads ADD COLUMN IF NOT EXISTS files_total integer;
-ALTER TABLE downloads ADD COLUMN IF NOT EXISTS files_done integer;
-ALTER TABLE downloads ADD COLUMN IF NOT EXISTS bytes_total bigint;
-ALTER TABLE downloads ADD COLUMN IF NOT EXISTS bytes_done bigint;
-ALTER TABLE downloads ADD COLUMN IF NOT EXISTS failed integer;
-ALTER TABLE downloads ADD COLUMN IF NOT EXISTS updated_at timestamptz;
-ALTER TABLE people ADD COLUMN IF NOT EXISTS xnat_at timestamptz;
-ALTER TABLE items ADD COLUMN IF NOT EXISTS launched_by text;
-ALTER TABLE items ADD COLUMN IF NOT EXISTS launched_at timestamptz;
-CREATE TABLE IF NOT EXISTS access_requests (
+CREATE INDEX downloads_user_idx ON downloads (username, created_at);
+CREATE TABLE access_requests (
     project text NOT NULL,
     username text NOT NULL,
     role text NOT NULL CHECK (role IN ('owner', 'member', 'collaborator')),
@@ -114,27 +117,14 @@ CREATE TABLE IF NOT EXISTS access_requests (
     asked_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project, username)
 );
-CREATE TABLE IF NOT EXISTS run_notices (
+CREATE TABLE run_notices (
     username text NOT NULL,
     launch text NOT NULL,
     sent_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (username, launch)
 );
-DO $$
-BEGIN
-    IF EXISTS (
-        SELECT 1 FROM pg_constraint
-        WHERE conname = 'worklists_kind_check'
-        AND pg_get_constraintdef(oid) LIKE '%review%'
-    ) THEN
-        DELETE FROM events WHERE worklist_id IN (SELECT id FROM worklists WHERE kind = 'review');
-        DELETE FROM worklists WHERE kind = 'review';
-        ALTER TABLE worklists DROP CONSTRAINT worklists_kind_check;
-        ALTER TABLE worklists ADD CONSTRAINT worklists_kind_check
-            CHECK (kind IN ('qc', 'annotate', 'process'));
-    END IF;
-END $$;
-"""
+""",
+)
 
 
 def _bad(message: str) -> HTTPException:
@@ -236,9 +226,21 @@ class Store:
 
     async def open(self):
         await self.pool.open(wait=True, timeout=10)
-        async with self.pool.connection() as conn:
+        async with self.pool.connection() as conn, conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock(734031006)")
-            await conn.execute(SCHEMA)
+            await conn.execute(
+                "CREATE TABLE IF NOT EXISTS schema_version (version integer PRIMARY KEY,"
+                " applied_at timestamptz NOT NULL DEFAULT now())"
+            )
+            row = await (
+                await conn.execute("SELECT max(version) AS v FROM schema_version")
+            ).fetchone()
+            current = row["v"] or 0
+            for version, sql in enumerate(MIGRATIONS[current:], current + 1):
+                await conn.execute(sql)
+                await conn.execute(
+                    "INSERT INTO schema_version (version) VALUES (%s)", (version,)
+                )
 
     async def close(self):
         await self.pool.close()
