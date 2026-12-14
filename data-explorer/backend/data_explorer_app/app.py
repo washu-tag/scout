@@ -230,6 +230,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         else:
             response = await call_next(request)
+        renewed = getattr(request.state, "renewed", None)
+        if renewed and "set-cookie" not in response.headers:
+            session_cookie(response, app.state.settings, renewed)
         if path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"

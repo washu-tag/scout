@@ -110,9 +110,11 @@ def read_session(request: Request) -> dict | None:
     )
 
 
-async def get_user(request: Request, response: Response) -> User:
+async def get_user(request: Request) -> User:
     """The signed-in user, with a current access token minted from the session's refresh token.
-    Only the encrypted session cookie identifies a user; headers never do."""
+    Only the encrypted session cookie identifies a user; headers never do. A renewed refresh
+    token is left on the request for the app to seal into the cookie on whatever answer goes
+    back."""
     state = request.app.state
     session = read_session(request)
     refresh_token = session.get("rt") if session else None
@@ -123,9 +125,7 @@ async def get_user(request: Request, response: Response) -> User:
     except SessionEnded:
         raise _expired(state.settings) from None
     if renewed:
-        session_cookie(
-            response, state.settings, state.cookies.seal({**session, "rt": renewed})
-        )
+        request.state.renewed = state.cookies.seal({**session, "rt": renewed})
     # Verification can fetch keys over the network; keep that off the event loop.
     user = await run_in_threadpool(state.verifier.verify, access_token)
     xnat_token = await state.oidc.exchange_for(access_token, XNAT_SCOPE, XNAT_REFUSED)
