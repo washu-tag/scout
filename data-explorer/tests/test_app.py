@@ -629,6 +629,7 @@ def test_runs_keep_who_launched_them_the_session_and_status(monkeypatch):
             "at": 1700000000000,
             "launched": None,
             "launch": "",
+            "workflow": "",
             "user": user,
             "backend": "",
         }

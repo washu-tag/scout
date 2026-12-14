@@ -3,9 +3,9 @@
  everyone's. */
 import { useEffect, useMemo, useState } from 'react';
 import type { Ctx } from './ctx';
-import { ROLE_ORDER, fmt } from './format';
+import { fmt } from './format';
 import { errorText } from './http';
-import { INACTIVE, projectRoles, xnatProject } from './inactive';
+import { xnatProject } from './inactive';
 import {
   COMPLETE_AGAIN,
   RUN,
@@ -229,8 +229,6 @@ export function SessionRuns({
 }
 
 /* ---------- the runs page ---------- */
-// The most projects whose runs the page reads, one listing each.
-export const RUNS_PROJECTS = 25;
 // How far a launch's runs may seem to precede it, for the clocks of this browser and XNAT.
 const SKEW_MS = 2 * 60 * 1000;
 type Placed = Run & { project: string };
@@ -247,13 +245,6 @@ const STATUS: [string, string, (l: Launch) => boolean][] = [
   ['running', 'Running', (l) => l.runs.some(isLive)],
   ['failed', 'Failed', (l) => latestOf(l.runs).some((r) => RUN(r.status)[0] === 'Failed')],
 ];
-
-async function inTurn<T, U>(items: T[], n: number, fn: (x: T) => Promise<U>): Promise<U[]> {
-  const out: U[] = [];
-  for (let i = 0; i < items.length; i += n)
-    out.push(...(await Promise.all(items.slice(i, i + n).map(fn))));
-  return out;
-}
 
 /** Runs grouped by the launch that queued them, as Container Service's launch ID says; a run
  without one is a launch of its own. Newest first. */
@@ -326,15 +317,10 @@ function Progress({ runs }: { runs: Run[] }) {
   );
 }
 
-/** The runs XNAT shows the user across their projects, as a table of launches, newest first; the
- launch picked opens beside it with its runs, and the run picked with its log. */
+/** The user's runs, or every run XNAT shows them, in every project, as a table of launches,
+ newest first; the launch picked opens beside it with its runs, and the run picked with its log. */
 export function RunsPage({ ctx }: { ctx: Ctx }) {
-  const roles = projectRoles(ctx.projects);
-  const all = [...roles]
-    .filter(([id, role]) => id !== INACTIVE && role !== 'none')
-    .sort((a, b) => ROLE_ORDER.indexOf(a[1]) - ROLE_ORDER.indexOf(b[1]))
-    .map(([id]) => id);
-  const projects = all.slice(0, RUNS_PROJECTS);
+  const [mine, setMine] = useState(true);
   const [tick, setTick] = useState(0);
   const [status, setStatus] = useState('all');
   const [where, setWhere] = useState('');
@@ -344,22 +330,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const [cancelling, setCancelling] = useState<string | null>(null);
   const command = ctx.route.command;
   const since = ctx.route.since;
-  const got = useLoad(
-    async () => {
-      const lists = await inTurn(projects, 4, (p) =>
-        ctx.api.runs(p).then(
-          (l) => ({ p, runs: l.map((r): Placed => ({ ...r, project: p })), failed: false }),
-          () => ({ p, runs: [] as Placed[], failed: true }),
-        ),
-      );
-      return {
-        runs: lists.flatMap((l) => l.runs),
-        failed: lists.filter((l) => l.failed).map((l) => l.p),
-      };
-    },
-    [projects.join()],
-    { refresh: tick, keep: true },
-  );
+  const got = useLoad(() => ctx.api.allRuns(mine), [mine], { refresh: tick, keep: true });
   const runs = useMemo(() => got.data?.runs || [], [got.data]);
   const ids = useMemo(
     () => [...new Set([...runs].sort(newestFirst).map((r) => r.session))].slice(0, 1000),
@@ -381,8 +352,13 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
     const t = setTimeout(() => setTick((n) => n + 1), pollMs(mode, live));
     return () => clearTimeout(t);
   }, [live, got.data, mode]);
+  const named = ctx.route.launch
+    ? groups.find((l) => l.key.endsWith(`|${ctx.route.launch}`))
+    : null;
   const open =
-    groups.find((l) => l.key === picked) || (since || groups.length === 1 ? groups[0] : null);
+    groups.find((l) => l.key === picked) ||
+    named ||
+    (since || groups.length === 1 ? groups[0] : null);
   const nameOf = (r: Run) => known.map.get(r.session)?.label || r.session;
   const projectName = (id: string) => ctx.projects.find((p) => p.id === id)?.name ?? id;
   const rerunLaunch = async (l: Launch) => {
@@ -434,6 +410,24 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   return (
     <div className="wrap" style={{ gap: '16px' }}>
       <div className="wl-tools">
+        <div className="seg" role="tablist" aria-label="Launched by">
+          {(
+            [
+              [true, 'Mine'],
+              [false, 'Everyone'],
+            ] as const
+          ).map(([v, l]) => (
+            <button
+              key={l}
+              role="tab"
+              aria-selected={mine === v}
+              className={mine === v ? 'on' : ''}
+              onClick={() => setMine(v)}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
         <div className="seg" role="tablist" aria-label="Status">
           {STATUS.map(([k, l]) => (
             <button
@@ -473,11 +467,6 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
           </span>
         )}
       </div>
-      {all.length > projects.length && (
-        <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-          {`Runs in ${fmt.plural(projects.length, 'project')}; ${fmt.plural(all.length - projects.length, 'more project')} left out.`}
-        </p>
-      )}
       {got.data?.failed.length ? (
         <Notice kind="warning">
           {`XNAT did not list the runs in ${got.data.failed.join(', ')}.`}

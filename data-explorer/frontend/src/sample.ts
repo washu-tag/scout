@@ -30,6 +30,7 @@ import type {
   ProjectPerson,
   ProjectRole,
   Recent,
+  Run,
   Scan,
   Session,
   SessionPage,
@@ -767,6 +768,24 @@ export function sampleApi(): Api {
           : 'Complete';
   };
   const wait = <T>(v: T, ms?: number) => new Promise<T>((ok) => setTimeout(() => ok(v), ms || 120));
+  const projectOf = (session: string) => db.sessions.find((x) => x.id === session)?.project;
+  const runsIn = (project: string): Run[] =>
+    runs
+      .filter((r) => projectOf(r.session) === project)
+      .map((r) => ({
+        id: r.id,
+        session: r.session,
+        scan: r.scan ?? null,
+        wrapperId: r.wrapperId,
+        at: r.killed ?? r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
+        status: runStatus(r),
+        user: db.me.username,
+        launched: r.at,
+        launch: r.job,
+        commandId: COMMAND_OF[r.wrapperId],
+        root: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.root,
+        image: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.image,
+      }));
   // What a simulated run logs so far: a line a second while it runs, and why it failed on stderr.
   const runLines = (r: SampleRun, file: LogFile) => {
     const status = runStatus(r);
@@ -1263,26 +1282,21 @@ export function sampleApi(): Api {
       defaults[key] = { ...defaults[key], ...inputs };
       return wait({ ok: true }, 200);
     },
-    runs: (project) =>
-      wait(
-        runs
-          .filter((r) => db.sessions.find((x) => x.id === r.session)?.project === project)
-          .map((r) => ({
-            id: r.id,
-            session: r.session,
-            scan: r.scan ?? null,
-            wrapperId: r.wrapperId,
-            at: r.killed ?? r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
-            status: runStatus(r),
-            user: db.me.username,
-            launched: r.at,
-            launch: r.job,
-            commandId: COMMAND_OF[r.wrapperId],
-            root: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.root,
-            image: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.image,
-          })),
+    runs: (project) => wait(runsIn(project), 150),
+    allRuns: (mine) => {
+      const projects = [...new Set(runs.map((r) => projectOf(r.session)))].filter(
+        (p): p is string => !!p,
+      );
+      return wait(
+        {
+          runs: projects
+            .flatMap((p) => runsIn(p).map((r) => ({ ...r, project: p })))
+            .filter((r) => !mine || r.user === db.me.username),
+          failed: [],
+        },
         150,
-      ),
+      );
+    },
     commandWrappers: (commandId) =>
       wait(
         SAMPLE_COMMANDS.filter((c) => COMMAND_OF[c.wrapperId] === commandId).map((c) => ({

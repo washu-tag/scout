@@ -34,6 +34,15 @@ INPUT_TYPES = {"text", "password", "boolean", "select-one", "select-many"}
 _JOBS: dict[str, str] = {}
 JOBS_MAX = 20000
 WORKFLOW_READS = 300
+# The batch launch plugin's listing of the workflows a user may see, in every project at once.
+WORKFLOWS_PATH = "/xapi/workflows"
+WORKFLOW_PAGE = 1000
+WORKFLOW_PAGES = 5
+RUN_DAYS = 90
+LAUNCHED = "Container launch"
+# The plugin's text filters take only these characters.
+_LIKE = re.compile(r"^[A-Za-z0-9_.\-/ ]+$")
+NEEDS_PLUGIN = "The Runs page needs XNAT's batch launch plugin."
 
 
 def require_launch(settings: Settings) -> None:
@@ -380,11 +389,14 @@ async def _jobs(settings: Settings, token: str, workflows: list[str]) -> None:
     await asyncio.gather(*(one(w) for w in todo))
 
 
-async def runs(settings: Settings, token: str, project: str) -> list[dict]:
+async def runs(
+    settings: Settings, token: str, project: str, only: set[str] | None = None
+) -> list[dict]:
     """The project's containers XNAT shows this user, each with the command, the launch it was
     part of, who launched it and when, and the session, and the scan for a scan's run, it ran on.
     XNAT shows a user the runs they launched, and every run in a project they own. A run's first
-    history entry is its creation, a few seconds after the launch that queued it."""
+    history entry is its creation, a few seconds after the launch that queued it. With `only`,
+    just the runs of those XNAT workflows."""
     project = _check(project, xnat.PROJECT_ID, "project")
     found = await xnat.json_get(
         settings, token, f"/xapi/projects/{project}/containers", {}
@@ -393,6 +405,8 @@ async def runs(settings: Settings, token: str, project: str) -> list[dict]:
     workflow = {
         id(c): w for c in found if _WORKFLOW.match(w := str(c.get("workflow-id") or ""))
     }
+    if only is not None:
+        found = [c for c in found if workflow.get(id(c)) in only]
     await _jobs(settings, token, list(workflow.values()))
     out = []
     for c in found:
@@ -429,11 +443,85 @@ async def runs(settings: Settings, token: str, project: str) -> list[dict]:
                 "at": c.get("status-time"),
                 "launched": min(times) if times else None,
                 "launch": _JOBS.get(workflow.get(id(c), ""), ""),
+                "workflow": workflow.get(id(c), ""),
                 "user": _text(c.get("user-id"), 200),
                 "backend": _text(c.get("backend"), 40),
             }
         )
     return out
+
+
+async def workflows(
+    settings: Settings, token: str, login: str, mine: bool, days: int
+) -> list[dict]:
+    """The Container Service workflows of the last `days` days the user may see in any project,
+    or only those they launched, newest first, from the batch launch plugin's listing.
+    """
+    filters = {"justification": {"backend": "sql_string", "like": LAUNCHED}}
+    if mine and _LIKE.match(login):
+        filters["createUser"] = {"backend": "sql_string", "like": login}
+    out = []
+    for page in range(1, WORKFLOW_PAGES + 1):
+        body = {
+            "data_type": "xdat:user",
+            "sortable": True,
+            "days": days,
+            "page": page,
+            "size": WORKFLOW_PAGE,
+            "sort_col": "wfid",
+            "sort_dir": "desc",
+            "filters": filters,
+        }
+        try:
+            found = await xnat.post_json(settings, token, WORKFLOWS_PATH, body)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                raise HTTPException(501, NEEDS_PLUGIN) from None
+            raise
+        rows = (
+            [w for w in found if isinstance(w, dict)] if isinstance(found, list) else []
+        )
+        out += [
+            w
+            for w in rows
+            if w.get("justification") == LAUNCHED
+            and _WORKFLOW.match(str(w.get("wfid") or ""))
+            and (not mine or w.get("createUser") == login)
+        ]
+        if len(rows) < WORKFLOW_PAGE:
+            break
+    return out
+
+
+async def all_runs(settings: Settings, token: str, login: str, mine: bool) -> dict:
+    """The runs of the user's Container Service workflows, or of every one they may see, in every
+    project: the plugin's listing names the workflows, then each project that holds one is read.
+    Lists the projects whose runs XNAT didn't list."""
+    flows = await workflows(settings, token, login, mine, RUN_DAYS)
+    wanted = {str(w["wfid"]) for w in flows}
+    projects = sorted(
+        {
+            p
+            for w in flows
+            if isinstance(p := w.get("externalId"), str)
+            and xnat.PROJECT_ID.fullmatch(p)
+        }
+    )
+    gate = asyncio.Semaphore(6)
+
+    async def one(project: str) -> list[dict] | None:
+        async with gate:
+            try:
+                found = await runs(settings, token, project, wanted)
+            except HTTPException:
+                return None
+        return [dict(r, project=project) for r in found]
+
+    lists = await asyncio.gather(*(one(p) for p in projects))
+    return {
+        "runs": [r for found in lists if found for r in found],
+        "failed": [p for p, found in zip(projects, lists) if found is None],
+    }
 
 
 async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:

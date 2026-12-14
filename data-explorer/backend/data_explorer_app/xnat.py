@@ -117,7 +117,7 @@ def _refused(status: int, body: bytes) -> HTTPException:
                 409, "Open XNAT once to create your account, then reload."
             )
         return HTTPException(403, "XNAT did not allow this request.")
-    if status == 404:
+    if status in (404, 405):
         return HTTPException(404, "Not found in XNAT.")
     return HTTPException(502, f"XNAT answered {status}.")
 

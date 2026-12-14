@@ -75,3 +75,11 @@ it('reads only numbers for the runs page', () => {
     since: undefined,
   });
 });
+
+it('keeps the launch a notice links to in the runs address', () => {
+  const path = toPath(normalize({ view: 'runs', launch: 'bulk-alex123' }));
+  expect(path).toBe('/runs?launch=bulk-alex123');
+  const [pathname, search] = path.split('?');
+  expect(fromPath(pathname, '?' + search)).toMatchObject({ view: 'runs', launch: 'bulk-alex123' });
+  expect(fromPath('/runs', '?launch=a%3Cb').launch).toBeUndefined();
+});

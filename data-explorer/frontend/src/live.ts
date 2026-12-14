@@ -480,6 +480,7 @@ export function liveApi(): Api {
       }),
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
+    allRuns: (mine) => getJson(`/api/process/runs?${qs({ mine: String(mine) })}`),
     commandWrappers: (commandId) =>
       once(
         `wrappers:${commandId}`,

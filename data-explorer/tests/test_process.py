@@ -739,6 +739,7 @@ def test_runs_say_when_and_how_each_was_launched(monkeypatch):
         "at": 1700000050000,
         "launched": 1700000030000,
         "launch": "",
+        "workflow": "",
         "user": "jsmith",
         "backend": "",
     }

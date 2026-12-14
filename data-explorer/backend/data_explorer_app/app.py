@@ -857,7 +857,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get(RUNS_PATH)
-    async def process_runs(user: CurrentUser, project: str):
+    async def process_runs(
+        user: CurrentUser, project: str | None = None, mine: bool = True
+    ):
+        if project is None:
+            return await process.all_runs(
+                app.state.settings, user.token, xnat.login(user.username), mine
+            )
         return {"runs": await process.runs(app.state.settings, user.token, project)}
 
     @app.get(RUNS_PATH + "/{container}")

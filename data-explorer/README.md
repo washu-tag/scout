@@ -81,9 +81,12 @@ and namespace use the `data-explorer` id too.
   Runs are named from `/xapi/commands/{id}`, with the wrapper's name added where two of a
   command's wrappers share a label, and dated by the first entry of their history, which Container
   Service writes when it makes the run. The Runs page (`/runs`, always in the top bar) lists the
-  runs XNAT shows the user in up to 25 of their projects, owned ones first, one
-  `/xapi/projects/{p}/containers` read each, and says how many projects it left out; it never uses
-  Container Service's site-wide listings. Runs are grouped by launch, by the job ID Container
+  user's runs of the last 90 days, or every run XNAT shows them, in every project. It needs XNAT's
+  batch launch plugin: one `POST /xapi/workflows` lists the user's Container Service workflows in
+  every project they may read, then `/xapi/projects/{p}/containers` is read only in the projects
+  those name, keeping the runs of those workflows; it never uses Container Service's site-wide
+  listings. Without the plugin the page says so, and session and project runs still show. Runs
+  are grouped by launch, by the job ID Container
   Service gives every run of one bulk launch in a project, read from each run's XNAT workflow
   (`/data/workflows/{id}`) once and kept in memory, at most 300 new reads a listing; a run without
   one is a launch of its own. The launch picked shows its runs, cancels its running ones and
