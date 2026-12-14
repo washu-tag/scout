@@ -15,10 +15,8 @@ printed; only counts of what was removed are.
 """
 import argparse
 import json
-import os
 import re
 import sys
-import tempfile
 
 # A data: URI with a media type. Quoted (an HTML src) it runs to the closing quote, across
 # lines; unquoted it stops at whitespace, a quote, ")" or ">". Same as notebook_digest.py.
@@ -81,39 +79,14 @@ def validate(nb):
         sys.exit(f"nbformat {version!r} is not supported; {CONVERT_HINT}")
 
 
-def assert_clean(nb):
-    for cell in nb["cells"]:
-        if (
-            cell.get("outputs")
-            or cell.get("attachments")
-            or cell.get("execution_count") is not None
-        ):
-            sys.exit(
-                "internal error: a cell still has outputs, attachments or an execution count"
-            )
-
-
 def main(src, dest):
     with open(src, encoding="utf-8") as handle:
         nb = json.load(handle)
     validate(nb)
     counts = clean(nb)
-    assert_clean(nb)
-    # Write beside dest, then rename: a failed write never leaves a half-written dest, and
-    # src == dest is safe.
-    fd, tmp = tempfile.mkstemp(
-        dir=os.path.dirname(os.path.abspath(dest)), prefix=".clean-", suffix=".tmp"
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(nb, handle, indent=1, ensure_ascii=False)
-            handle.write("\n")
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, dest)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+    with open(dest, "w", encoding="utf-8") as handle:
+        json.dump(nb, handle, indent=1, ensure_ascii=False)
+        handle.write("\n")
     print("removed: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
 
 

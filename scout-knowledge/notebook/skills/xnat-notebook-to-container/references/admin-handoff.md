@@ -19,7 +19,8 @@ Needs the Container Manager role. Project steps also work for a project Owner.
 
 1. Install, for the site's backend:
    - Standalone Docker or Swarm: `POST /xapi/docker/pull?image=<repository>:<tag>`
-     pulls the image through XNAT's Docker server and reads its `org.nrg.commands` label.
+     pulls the image through XNAT's Docker server and reads its `org.nrg.commands` label
+     (or Administer > Plugin Settings > Container Service > Images & Commands).
    - Kubernetes: that endpoint doesn't pull into the cluster, and reading the label
      fails. Post each command in the attached `command.json` as the body of its own
      `POST /xapi/commands` (it takes one command object, not an array); the cluster pulls

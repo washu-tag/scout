@@ -47,14 +47,10 @@ directory. The scripts need only the Python standard library: run them with
 - Test runs use synthetic or public sample files and a development XNAT only. If the
   target XNAT holds real patient data, or you can't tell, give the builder the commands
   to run and ask for scrubbed output.
-- Ask before pushing an image, or installing or enabling a command on any XNAT. Adding a
-  command (`POST /xapi/commands`) and enabling a wrapper site-wide need the Container
-  Manager role (Container Service 3.7.0 and later; earlier versions need XNAT's
-  Administrator role). The Administrator role alone doesn't grant it. Enabling on a
-  project needs Container Manager or project Owner. Previewing and launching need read
-  access on the project. Never create data types or custom forms; an XNAT administrator
-  does that. In text for the builder, call whoever installs and enables commands their
-  site admin (someone with the Container Manager role).
+- Ask before pushing an image, or installing or enabling a command on any XNAT (roles:
+  step 7). Never create data types or custom forms; an XNAT administrator does that. In
+  text for the builder, call whoever installs and enables commands their site admin
+  (someone with the Container Manager role).
 
 ## Workflow
 
@@ -100,10 +96,7 @@ report comes from the interpreter of the environment that runs them: the builder
 environment the builder named; if it differs, ask for a rerun.
 
 **No report** (only `requirements.txt` or `environment.yml`, for example the kernel is
-gone): pin from that file and mark those pins "unverified" in the contract's Decisions.
-If the file has no versions, resolve it in the base image, pin what resolves, and tell the
-builder results may differ from their original run. See "Requirements" in
-`references/jupyter-to-container.md`.
+gone): follow "No environment report" in `references/jupyter-to-container.md`.
 
 ### 2. Analyze
 
@@ -207,12 +200,8 @@ they still owe.
 10. **Naming.** Image repository and tag, command name and label, and registry. Use a
    new tag for every build: nodes cache images by tag, so a rebuilt tag can keep running
    the old image. Record the git commit each tag was built from. A private registry is
-   required if gated model weights are baked in. Pull credentials depend on the backend.
-   Kubernetes: none, so the nodes or the namespace's `default` service account must be
-   able to pull. Swarm: Container Service uses the Docker Hub entry whose URL matches the
-   registry host, else the XNAT host's Docker config. Standalone Docker: it pulls a
-   missing image with no credentials, so install a private image beforehand with
-   `/xapi/docker/pull`.
+   required if gated model weights are baked in; how the site pulls from it depends on the
+   backend (see "Embedding the command in the image" in `references/command-json.md`).
 
 ### 4. Write the contract
 
@@ -243,7 +232,7 @@ Start from `templates/` and `references/command-json.md`. Rules:
   a local `docker run` behaves the same.
 - **Notebook mode.** Put the notebook into `app/` only through
   `scripts/clean_notebook.py IN.ipynb app/notebook.ipynb`, which strips outputs,
-  attachments, embedded images and widget state. Then edit only that cleaned copy, with a
+  attachments, embedded images, widget state and run metadata. Then edit only that cleaned copy, with a
   script that changes cell sources: add a first code cell that reads every setting from
   the environment, and apply the failure policy (see "Failure policy in notebook mode" in
   `references/jupyter-to-container.md`). Never edit or read the original. Show the builder
@@ -267,13 +256,8 @@ Start from `templates/` and `references/command-json.md`. Rules:
   cells; save figures worth keeping to the output mount. Use `run_batch.py` instead when
   the tool takes a folder in one call, runs its own worker pool or GPU batching, or loads
   a model once for all files: you fill `run_tool` and `failed_items`. The contract records which template was used.
-- **Helper modules.** Copy modules imported from the notebook's own folder into `app/` at
-  the same relative path. The Dockerfile sets `PYTHONPATH=/app`, which `--cwd /tmp` needs
-  for `import helpers`.
-- **Chained notebooks.** Either run them one after another with papermill in the same
-  container (one command line joining the papermill calls with `&&`, each executed copy
-  saved under `/output/report/`), or merge them into one `run.py`. Recommend merging when
-  the chain is stable.
+- **Helper modules and chained notebooks.** Follow "Helper modules and chained notebooks"
+  in `references/jupyter-to-container.md`.
 - **Auth.** Follow `references/xnat-sessions.md`: no REST if mounts and output handlers
   (resources, assessors, scans) are enough; otherwise one session per container
   through `templates/xnat_client.py`, opened in a `with` block when first needed. Never put `XNAT_USER`, `XNAT_PASS`, or
@@ -283,21 +267,18 @@ Start from `templates/` and `references/command-json.md`. Rules:
   the existing assessor's ID from an optional derived input, to update it on a rerun),
   values in the type's custom form fields, a derived-scan ID that can't collide with
   acquired scans, and session and project from derived inputs only.
-- **Users and caches.** The image runs as root, the usual Container Service convention:
-  the Dockerfile template installs as root and never switches user, whatever the base
-  image's default. Don't ask the builder about UIDs. A site can still run it as another
-  UID (the server's container user setting, or Kubernetes `runAsUser`), so the template
-  keeps code and weights world-readable and sets `WORKDIR`, `HOME`, and caches to `/tmp`. Bake model weights into a world-readable path and set
+- **Users and caches.** Keep the template's user setup: it runs as root, the usual
+  Container Service convention, and keeps code, weights and caches usable by any UID a
+  site sets. Don't ask the builder about UIDs. Bake model weights into a world-readable
+  path and set
   `HF_HUB_OFFLINE=1` (TRIDENT also needs `local_ckpts.json` entries; see
   `references/trident.md`).
 - **Pins.** Follow "Requirements" in `references/jupyter-to-container.md`: list only what
   the base image lacks, pin to the report's versions, resolve the set before building, and
   install editable or git packages from git at a commit, never by name.
 - **GPU.** When a GPU is needed, set both `"runtime": "nvidia"` and
-  `"generic-resources": {"gpu": "1"}`. Each backend ignores the other's field, so one
-  `command.json` works on standalone Docker and Kubernetes. On Swarm, the admin replaces
-  the `gpu` key with the resource name the nodes advertise. Never set
-  `NVIDIA_VISIBLE_DEVICES` in `command.json` (see `references/command-json.md`).
+  `"generic-resources": {"gpu": "1"}`, and never `NVIDIA_VISIBLE_DEVICES`; see "GPU" in
+  `references/command-json.md`.
 
 For TRIDENT, bake weights with `templates/trident_fetch_weights.py` as
 `references/trident.md` describes.
@@ -348,31 +329,26 @@ A builder without the Administrator role lists this check as not tested and adds
 
 ### 7. Install and launch once
 
+Installing a command and enabling it for the site need the Container Manager role
+(Container Service 3.7.0 and later; XNAT's Administrator role alone doesn't grant it).
+Before 3.7.0 they need the Administrator role. Enabling on a project needs Container
+Manager or project Owner; previewing and launching need read access on the project.
+
 Ask the builder whether they hold the Container Manager role on the target XNAT. If
 they're unsure, treat it as no.
 
 **No:** fill `references/admin-handoff.md` into `<build-dir>/HANDOFF.md`, tell the
 builder to send it to their site admin (someone with the Container Manager role), and
-stop. Attempt no install or enable. A project Owner without the role can still do the
-project enable and the test launch (items 2 and 4) once the site admin has installed and
-site-enabled the command.
+stop. Attempt no install or enable. Once the site admin has installed and site-enabled
+the command, a project Owner without the role can still enable it for the project and
+make the test launch (item 3 below).
 
 **Yes:** with the builder's go-ahead, and on a development XNAT first:
 
-1. Push the image, then install it:
-   - Standalone Docker or Swarm: `POST /xapi/docker/pull?image=<repo/name:tag>` pulls the
-     image through XNAT's Docker server and reads its `org.nrg.commands` label (or use
-     Administer > Plugin Settings > Container Service > Images & Commands).
-   - Kubernetes: there is no Docker daemon. That endpoint doesn't pull into the cluster
-     and reading the label fails. Post each command in `command.json` as the body of its
-     own `POST /xapi/commands` (one object, not an array); the cluster pulls the image at
-     launch.
-2. Enable the wrapper for the site
-   (`PUT /xapi/commands/{id}/wrappers/{name}/enabled`) and the project
-   (`PUT /xapi/projects/{project}/commands/{id}/wrappers/{name}/enabled`).
-3. Preview resolution without launching:
-   `GET /xapi/projects/{project}/wrappers/{wrapperId}/launch?<external-input>=<uri>`.
-4. Launch on one item, read the container's stdout and stderr in the UI, and check the
+1. Push the image.
+2. Install for the site's backend, enable for the site and the project, and preview, as
+   "What to run" in `references/admin-handoff.md` lists.
+3. Launch on one item, read the container's stdout and stderr in the UI, and check the
    output resource. Then bulk-launch.
 
 On an XNAT with real patient data, give the builder these steps instead of running them.

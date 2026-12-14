@@ -40,11 +40,6 @@ Write the builder's real Jupyter values, not these, except subject or session la
 user names, and home or workspace paths: replace those with a neutral value. Every later
 reference to a path or setting uses these names.
 
-Order of edits: the original `.ipynb` is never edited or read directly (it can hold
-outputs). First run `scripts/clean_notebook.py` into `app/notebook.ipynb`. Then edit only
-that copy, with a script that changes cell sources. Show the builder the change as a diff
-of `notebook_digest.py` output for the original and for the edited copy.
-
 ## Failure policy in notebook mode
 
 Papermill exits non-zero on any cell error, and Container Service then discards every
@@ -65,11 +60,8 @@ if len(failures) == len(items):
     raise RuntimeError("every item failed; see failures.txt")
 ```
 
-With zero matching inputs, stop with a clear error before the loop, for example
-`raise FileNotFoundError("No *.svs files under /input")`. This matches `templates/run.py`,
-which logs an error and exits 2. Don't let the notebook crash later (for example on
-`rows[0]` when building CSV headers) or succeed with an empty CSV: a run that finds no
-inputs must fail, so Container Service doesn't upload empty results.
+The `if not items` guard makes a run that finds no inputs fail, as `templates/run.py` does
+(exit 2), so Container Service doesn't upload empty results.
 
 ## Choosing the base image
 
@@ -129,8 +121,7 @@ environment the builder named.
 file instead of the report's `packages`, and mark every such pin "unverified" in the
 contract's Decisions. If the file has no versions, install it in the base image
 (`pip install -r requirements.txt && pip freeze`), pin the direct packages to what
-resolved, and tell the builder results may differ from their original run. Before the `docker run` test, check the image imports cleanly:
-`docker run --rm --entrypoint '' <image> python -c "import <each top-level import>"`.
+resolved, and tell the builder results may differ from their original run.
 
 ## Helper modules and chained notebooks
 

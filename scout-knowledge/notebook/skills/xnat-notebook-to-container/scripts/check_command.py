@@ -160,12 +160,12 @@ WRAPPER_INPUT_TYPES = OBJECT_TYPES | {
     "File[]",
     "Config",
 }
-# Wrapper external inputs of these types are not resolved to an XNAT object.
-UNRESOLVED_EXTERNAL_TYPES = {"Directory", "File", "File[]", "Config"}
-# Derived inputs of these types are not implemented in Container Service.
-UNIMPLEMENTED_DERIVED_TYPES = {"Config", "number", "boolean"}
 # Derived inputs of these types resolve only from a Resource parent.
 RESOURCE_DERIVED_TYPES = {"Directory", "File", "File[]"}
+# Wrapper external inputs of these types are not resolved to an XNAT object.
+UNRESOLVED_EXTERNAL_TYPES = RESOURCE_DERIVED_TYPES | {"Config"}
+# Derived inputs of these types are not implemented in Container Service.
+UNIMPLEMENTED_DERIVED_TYPES = {"Config", "number", "boolean"}
 HANDLER_TYPES = {"Resource", "Assessor", "Scan"}
 # Container Service reads a derived string as JSONPath $.<property> on the parent object's
 # JSON, so any field of the object works. These are the documented ones plus the fields of
@@ -195,16 +195,7 @@ PROPERTIES = {
 }
 # Only wrapper inputs of these types can provide files to a mount
 # (provides-files-for-command-mount); any other type fails the launch.
-MOUNTABLE_TYPES = {
-    "Project",
-    "ProjectAsset",
-    "SubjectAssessor",
-    "Session",
-    "Scan",
-    "Assessor",
-    "Resource",
-    "File",
-}
+MOUNTABLE_TYPES = (OBJECT_TYPES - {"Subject"}) | {"File"}
 # Container Service refuses to launch when any input value contains one of these.
 UNSAFE_SEQUENCES = (";", "&&", "||", "`", "(")
 # First Container Service release with each field.
@@ -272,15 +263,8 @@ def parse_version(text):
     """Leading numeric version as a 3-tuple: "3.9.1-INTERNAL" -> (3, 9, 1)."""
     match = re.match(r"\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?", text)
     if not match:
-        raise ValueError(f'"{text}" has no leading numeric version')
+        raise argparse.ArgumentTypeError(f'"{text}" has no leading numeric version')
     return tuple(int(part or 0) for part in match.groups())
-
-
-def version_arg(text):
-    try:
-        return parse_version(text)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(str(exc))
 
 
 def dotted(version):
@@ -738,7 +722,7 @@ def main():
     parser.add_argument("command_json")
     parser.add_argument(
         "--cs-version",
-        type=version_arg,
+        type=parse_version,
         metavar="X.Y.Z",
         help="the site's Container Service version; error on fields newer than it",
     )

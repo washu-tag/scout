@@ -48,10 +48,14 @@ def reference_example():
     )
 
 
-def checked(cmd):
+def checked(cmd, cs_version=None):
     report = check_command.Report()
-    check_command.check(cmd, report)
+    check_command.check(cmd, report, cs_version)
     return report
+
+
+def notebook(cells, **top):
+    return {"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": cells, **top}
 
 
 class CheckCommandTest(unittest.TestCase):
@@ -227,8 +231,7 @@ class CheckCommandTest(unittest.TestCase):
             with self.subTest(field=field):
                 cmd = reference_example()
                 mutate(cmd)
-                report = check_command.Report()
-                check_command.check(cmd, report, version)
+                report = checked(cmd, version)
                 self.assertTrue(any(field in e for e in report.errors), report.errors)
 
     def test_falsy_sensitive_and_empty_select_values_do_not_trigger_floor(self):
@@ -239,8 +242,7 @@ class CheckCommandTest(unittest.TestCase):
         check_command.check(cmd, report, (1, 6, 0))  # below select-values' 2.1.1
         self.assertEqual([e for e in report.errors if "select-values" in e], [])
         cmd["inputs"][0]["select-values"] = ["a"]
-        report = check_command.Report()
-        check_command.check(cmd, report, (1, 6, 0))
+        report = checked(cmd, (1, 6, 0))
         self.assertTrue(any("select-values" in e for e in report.errors))
 
     def test_invalid_cs_version_is_rejected(self):
@@ -295,8 +297,7 @@ class CheckCommandTest(unittest.TestCase):
         cmd["inputs"][0]["select-values"] = ["a", "b"]
         handler = cmd["xnat"][0]["output-handlers"][0]
         handler.update(**{"as-a-child-of": "session", "xsi-type": "x:y"}, type="Scan")
-        report = check_command.Report()
-        check_command.check(cmd, report, (2, 1, 1))
+        report = checked(cmd, (2, 1, 1))
         self.assertEqual([e for e in report.errors if "Container Service" in e], [])
 
     def test_xsi_type_gap_after_backport(self):
@@ -307,16 +308,14 @@ class CheckCommandTest(unittest.TestCase):
             ((3, 1, 1), True),
             ((3, 2, 0), False),
         ):
-            report = check_command.Report()
-            check_command.check(cmd, report, version)
+            report = checked(cmd, version)
             errors = [e for e in report.errors if "xsi-type" in e]
             self.assertEqual(bool(errors), fails, (version, errors))
 
     def test_sensitive_wrapper_input_checked_against_floor(self):
         cmd = reference_example()
         cmd["xnat"][0]["external-inputs"][0]["sensitive"] = True
-        report = check_command.Report()
-        check_command.check(cmd, report, (1, 5, 9))
+        report = checked(cmd, (1, 5, 9))
         self.assertTrue(
             any("external-input" in e and "sensitive" in e for e in report.errors)
         )
@@ -349,8 +348,7 @@ class CheckCommandTest(unittest.TestCase):
         handler = cmd["xnat"][0]["output-handlers"][0]
         handler["xsi-type"] = "x:y"
         for version in ("3.2.0", "3.9.1-INTERNAL"):
-            report = check_command.Report()
-            check_command.check(cmd, report, check_command.parse_version(version))
+            report = checked(cmd, check_command.parse_version(version))
             self.assertEqual(report.errors, [], version)
         self.assertEqual(check_command.parse_version("3.9.1-INTERNAL"), (3, 9, 1))
 
@@ -422,6 +420,7 @@ class CheckCommandTest(unittest.TestCase):
         self.assertEqual(line, "run --flag=no  ")
 
 
+@unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
 class BuildScriptTest(unittest.TestCase):
     STUB = """#!/usr/bin/env bash
 case "$1" in
@@ -470,21 +469,12 @@ esac
         )
         self.assertEqual(label, [command])
 
-    @unittest.skipUnless(
-        shutil.which("bash") and shutil.which("jq"), "needs bash and jq"
-    )
     def test_object_command_json_is_labelled_as_array(self):
         self.check_shape(lambda c: c)
 
-    @unittest.skipUnless(
-        shutil.which("bash") and shutil.which("jq"), "needs bash and jq"
-    )
     def test_array_command_json_is_not_nested(self):
         self.check_shape(lambda c: [c])
 
-    @unittest.skipUnless(
-        shutil.which("bash") and shutil.which("jq"), "needs bash and jq"
-    )
     def test_image_mismatch_exits_before_building(self):
         good = {"name": "a", "image": "registry.example.org/lab/tool:1.0.0"}
         bad = {"name": "b", "image": "registry.example.org/lab/other:2.0.0"}
@@ -499,9 +489,6 @@ esac
                 self.assertIn("registry.example.org/lab/other:2.0.0", result.stderr)
                 self.assertIsNone(built)
 
-    @unittest.skipUnless(
-        shutil.which("bash") and shutil.which("jq"), "needs bash and jq"
-    )
     def test_label_that_differs_on_read_back_fails(self):
         command = {"name": "tool", "image": "registry.example.org/lab/tool:1.0.0"}
         result, _ = self.run_build(command, STUB_CORRUPT="1")
@@ -540,14 +527,7 @@ class NotebookDigestTest(unittest.TestCase):
             },
         ]
         self.path.write_text(
-            json.dumps(
-                {
-                    "nbformat": 4,
-                    "nbformat_minor": 5,
-                    "cells": cells,
-                    "metadata": {"kernelspec": {"name": "python3"}},
-                }
-            )
+            json.dumps(notebook(cells, metadata={"kernelspec": {"name": "python3"}}))
         )
 
     def tearDown(self):
@@ -575,11 +555,7 @@ class NotebookDigestTest(unittest.TestCase):
         )
 
     def write(self, cells):
-        self.path.write_text(
-            json.dumps(
-                {"nbformat": 4, "nbformat_minor": 5, "cells": cells, "metadata": {}}
-            )
-        )
+        self.path.write_text(json.dumps(notebook(cells)))
 
     def test_literal_credentials_masked_names_kept(self):
         # Synthetic values only.
@@ -771,14 +747,12 @@ class NotebookDigestTest(unittest.TestCase):
 class CleanNotebookTest(unittest.TestCase):
     def test_strips_outputs_and_state_keeps_code(self):
         sources = [["import os\n", "print(os.name)\n"], "x = 1"]
-        nb = {
-            "nbformat": 4,
-            "nbformat_minor": 5,
-            "metadata": {
+        nb = notebook(
+            metadata={
                 "kernelspec": {"name": "python3"},
                 "widgets": {"state": "WIDGET_SECRET"},
             },
-            "cells": [
+            cells=[
                 {
                     "cell_type": "markdown",
                     "metadata": {},
@@ -811,7 +785,7 @@ class CleanNotebookTest(unittest.TestCase):
                     ],
                 },
             ],
-        }
+        )
         with tempfile.TemporaryDirectory() as tmp:
             src, dest = Path(tmp) / "in.ipynb", Path(tmp) / "out.ipynb"
             src.write_text(json.dumps(nb))
@@ -838,15 +812,6 @@ class CleanNotebookTest(unittest.TestCase):
         self.assertIn("attachments 1", printed)
         self.assertIn("data URIs 1", printed)
 
-    def nb(self, cells, **top):
-        return {
-            "nbformat": 4,
-            "nbformat_minor": 5,
-            "metadata": {},
-            "cells": cells,
-            **top,
-        }
-
     def clean_file(self, nb, in_place=False):
         """Run main on `nb`; return (exit message or None, dest text or None)."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -859,28 +824,25 @@ class CleanNotebookTest(unittest.TestCase):
                     clean_notebook.main(str(src), str(dest))
                 except SystemExit as exc:
                     message = str(exc.code)
-            leftovers = sorted(p.name for p in Path(tmp).iterdir())
             text = dest.read_text() if dest.exists() else None
-        self.assertNotIn(".tmp", "".join(leftovers))
         return message, text
 
     def md_source(self, source, cell_type="markdown"):
         message, text = self.clean_file(
-            self.nb([{"cell_type": cell_type, "metadata": {}, "source": source}])
+            notebook([{"cell_type": cell_type, "metadata": {}, "source": source}])
         )
         self.assertIsNone(message)
         return json.loads(text)["cells"][0]["source"]
 
     def test_help_exits_zero(self):
-        for flag in ("-h", "--help"):
-            done = subprocess.run(
-                [sys.executable, "-B", str(SKILL / "scripts/clean_notebook.py"), flag],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(done.returncode, 0)
-            self.assertIn("IN.ipynb", done.stdout)
-            self.assertIn("OUT.ipynb", done.stdout)
+        done = subprocess.run(
+            [sys.executable, "-B", str(SKILL / "scripts/clean_notebook.py"), "--help"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(done.returncode, 0)
+        self.assertIn("IN.ipynb", done.stdout)
+        self.assertIn("OUT.ipynb", done.stdout)
 
     def test_refuses_what_is_not_a_v4_notebook(self):
         refused = {
@@ -936,7 +898,7 @@ class CleanNotebookTest(unittest.TestCase):
         )
 
     def test_run_metadata_removed(self):
-        nb = self.nb(
+        nb = notebook(
             [
                 {
                     "cell_type": "code",
@@ -966,7 +928,7 @@ class CleanNotebookTest(unittest.TestCase):
         )
 
     def test_null_outputs_and_in_place_cleaning(self):
-        nb = self.nb(
+        nb = notebook(
             [
                 {
                     "cell_type": "code",

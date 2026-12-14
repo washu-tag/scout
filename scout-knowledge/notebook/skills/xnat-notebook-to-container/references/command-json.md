@@ -207,7 +207,7 @@ For a GPU command set both fields; each backend ignores the other's:
 
 One `command.json` then works on standalone Docker and Kubernetes. On Swarm, replace the
 `gpu` key with the name the admin reports; `check_command.py`'s "keys other than gpu"
-warning is then expected. Validation accepts both fields together.
+warning is then expected.
 
 Never put `NVIDIA_VISIBLE_DEVICES` in `environment-variables`. Container Service sets no GPU
 environment variable, and on Kubernetes a command's variables become plain env entries in

@@ -3,10 +3,8 @@
 # Base: the builder's Jupyter image, pinned by digest.
 FROM quay.io/jupyter/pytorch-notebook:cuda12-hub-4.0.2@sha256:REPLACE_WITH_DIGEST
 
-# Every step runs as root, and the image keeps root as its user whatever the base's
-# default (docker-stacks images default to UID 1000): the usual Container Service
-# convention. A site can still run it as another UID (its container user setting), so
-# code and weights stay world-readable and every write goes under /tmp.
+# Runs as root whatever the base's default user, the usual Container Service convention.
+# A site may set another UID, so code stays world-readable and writes go under /tmp.
 USER root
 
 # System libraries the base lacks (libgl1 and libglib2.0-0 are for opencv-python), and the

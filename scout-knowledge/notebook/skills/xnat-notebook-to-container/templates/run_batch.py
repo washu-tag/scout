@@ -29,6 +29,11 @@ def setting(name: str, default: str = "") -> str:
     )
 
 
+def setting_bool(name: str, default: bool) -> bool:
+    value = setting(name)
+    return default if value == "" else value.strip().lower() in {"true", "1", "yes"}
+
+
 # One line per command input:
 # MAG = float(setting("MAG", "20"))
 INPUT_DIR = Path(setting("INPUT_DIR", "/input"))
@@ -69,9 +74,8 @@ def main() -> int:
     if exit_code:
         log.warning("Tool exited %d", exit_code)
 
-    # Failure policy from the contract. This one lists failed items and exits non-zero only
-    # when nothing succeeded, because Container Service uploads no outputs at all from a
-    # container that exits non-zero. To fail on any error instead, return exit_code.
+    # Contract's failure policy: exit non-zero only if nothing succeeded (Container Service
+    # uploads nothing then). To fail on any error, return exit_code.
     failures = failed_items(inputs, exit_code)
     if exit_code and not failures:
         # The tool failed but no item can be blamed: don't upload outputs that may be partial.

@@ -2,10 +2,8 @@
 # Build the image with command.json as its org.nrg.commands label, then check that the
 # label reads back as the same JSON.
 #
-# Install routes: on Docker or Swarm, XNAT pulls the image and reads this label
-# (POST /xapi/docker/pull). On Kubernetes it can't; an admin posts command.json to
-# POST /xapi/commands and the cluster pulls the image at launch. The label is written either
-# way: it proves the image and the JSON match.
+# Written on every backend, though Kubernetes installs from command.json instead: the
+# label proves the image and the JSON match. Install steps: references/admin-handoff.md.
 #
 #   ./build.sh <repo/name:tag> [extra docker build args]
 #   ./build.sh registry.example.org/lab/trident-features:1.0.0 --secret id=hf_token,env=HF_TOKEN
