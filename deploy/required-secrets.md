@@ -25,7 +25,7 @@ the secret analog of `required-vars.txt`. Namespaces below are the base's logica
 | --- | --- | --- |
 | `superuser-secret` | `username`, `password` | CNPG `Cluster.superuserSecret` (on-prem only; `username` is exactly `postgres`) |
 | `cnpg-role-{hive,hive-readonly,keycloak,superset,extractor,temporal}` | `username`, `password` | CNPG managed roles (on-prem only; `username` equals the role name: `hive`, `hive_readonly`, `keycloak`, `superset`, `${postgres_user}`, `temporal`) |
-| `keycloak-db-secret` | `username`, `password` | Keycloak CR datasource (= the keycloak role) |
+| `keycloak-db-secret` | `username`, `password` | Keycloak CR datasource (= the keycloak role; plus `iam-username` = `keycloak_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
 | `keycloak-admin-secret` | `username`, `password` | Keycloak bootstrap admin + config-cli |
 | `keycloak-client-secrets` | `oauth2_proxy`, `superset`, `superset_svc`, `jupyterhub`, `grafana`, `temporal`, `launchpad_client`, `minio`, `open_webui`, `report_viewer_svc`, `fragment_reconciler_svc`; `github_client_id`/`github_client_secret` (when `github.enabled`); `microsoft_client_id`/`microsoft_client_secret`/`microsoft_tenant_id` (when `microsoft.enabled`); `xnat` and `xnat_role_reconciler_svc` (when `enableXnat`) | config-cli realm import (`envFrom`; keys are the `$(env:...)` var-substitution names). `fragment_reconciler_svc` is also read pod-side by the fragment reconciler, which is the one key with a second consumer |
 | `keycloak-client-secrets-site` | any keys a site IdP document names (`deploy/README.md`) | config-cli realm import, **optional**. Read before `keycloak-client-secrets`, which wins on a name clash, so don't reuse its key names |
@@ -55,7 +55,7 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | --- | --- | --- |
 | `s3-secret` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | hl7log-extractor + hl7-transformer (lake-writer; cloud = IRSA instead) |
 | `postgres-secret` | `DB_PASSWORD` (+ DB coords) | extractor datasource (= the extractor role) |
-| `temporal-db-secret` | `password` | Temporal server + schema Job (= the temporal CNPG role; not read under [RDS IAM auth](#temporal-rds-iam-database-auth-aws-opt-in)) |
+| `temporal-db-secret` | `password` | Temporal server + schema Job (= the temporal CNPG role; not read under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
 | `temporal-web-oidc` | `client-secret` | Temporal UI OIDC login, both modes (= the realm's `temporal` value in `keycloak-client-secrets`) |
 | `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on the Temporal UI (see scout-core) |
 | `trino-rw-s3` | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | trino-rw (lake-writer; cloud = IRSA instead) |
@@ -166,9 +166,9 @@ defaults to SSE-KMS, each role also needs `kms:Decrypt` (+ `kms:GenerateDataKey`
 | `-trino-rw` | `${scout_extractor_namespace}` | `trino-rw` | lake read/write |
 | `-hl7log-extractor` | `${scout_extractor_namespace}` | `hl7log-extractor` | HL7 source read; lake + scratch read/write |
 | `-hl7-transformer` | `${scout_extractor_namespace}` | `hl7-transformer` | lake read/write; scratch read |
-| `-opa-bundle-writer` | `${keycloak_namespace}` | `keycloak-opa-bundle-writer` | OPA bundle bucket write |
+| `-opa-bundle-writer` | `${keycloak_namespace}` | `keycloak-opa-bundle-writer` | OPA bundle bucket write; `rds-db:connect` for `keycloak_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 | `-opa-bundle-reader` | `${scout_analytics_namespace}` | `opa-trino` | OPA bundle bucket read |
-| `-temporal` | `${scout_extractor_namespace}` | `temporal` | none; `rds-db:connect` for `temporal_iam` under [RDS IAM auth](#temporal-rds-iam-database-auth-aws-opt-in) |
+| `-temporal` | `${scout_extractor_namespace}` | `temporal` | none; `rds-db:connect` for `temporal_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 
 `hive-metastore-readonly` carries the writer annotation but does no S3 I/O (no storage
 authorization listener, SELECT-only DB role).
@@ -201,41 +201,114 @@ authorization listener, SELECT-only DB role).
   fail-closed (an ExternalSecret that errors if a source key is absent), and only enable
   an IdP or the XNAT client once its key exists.
 
-## Temporal: RDS IAM database auth (aws, opt-in)
-An aws site can move the Temporal server and its schema Job to passwordless RDS IAM auth
-with `temporal_db_auth: iam` (default `password`, which renders as before). Every
-connection then logs in as `temporal_iam` with a 15-minute token over `verify-full` TLS.
-The server's `passwordCommand` reads the token on each new connection, a native sidecar
-(`rds-iam-token`, the AWS CLI image) refreshes it every 5 minutes, and the chart's schema
-Job reads the same token through a `temporal-sql-tool` wrapper. The chart shares those
-settings with the admintools Deployment, so that pod holds a token too, as the server pods
-do. Native sidecars need Kubernetes 1.29+. The web UI keeps the `default` ServiceAccount.
+## RDS IAM database auth (aws, opt-in)
+An aws site can move Postgres clients to passwordless RDS IAM auth, one component at a
+time. Nothing in the base turns it on: a client keeps its password login until the site
+flips it as below.
 
-Before the flip:
-- **Login role.** As the RDS master: `CREATE ROLE temporal_iam LOGIN; GRANT temporal TO
-  temporal_iam; GRANT rds_iam TO temporal_iam; ALTER ROLE temporal_iam SET role = 'temporal';`.
-  Sessions act as `temporal`, which keeps owning the tables, and `temporal` keeps its
-  password for rollback. Never grant `rds_iam` to a role the master is a member of, and never
-  make the master a member of `temporal_iam`: RDS makes any login that reaches `rds_iam`,
-  through any membership grant (on PG 16+ even one held only `WITH ADMIN OPTION`), IAM-only,
-  and the master would lose its password login. Before the `rds_iam` grant, revoke any grant
-  of `temporal_iam` to the master that `CREATE ROLE` left (`pg_auth_members`); after it,
-  `SELECT pg_has_role('<master>', 'rds_iam', 'MEMBER')` must be false.
-- **TLS.** A ConfigMap `rds-ca-bundle` in `${scout_extractor_namespace}` with key
-  `global-bundle.pem` (the RDS global bundle,
-  `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`), mounted at `/etc/rds`;
-  for example a trust-manager `Bundle` with that bundle inline (trust-manager is Layer 0,
-  ADR 0045).
-  `postgres_host` must be the instance endpoint, not a CNAME: `verify-full` checks the
-  certificate's RDS hostnames, and the token is signed for that host.
-- **IRSA.** The `-temporal` role above with `rds-db:connect` on
-  `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/temporal_iam`. The DbiResourceId
+- **Login roles.** For each owner role `R` whose client flips, create a separate login role
+  `R_iam` with no password, and point the client's username at it:
+  `CREATE ROLE R_iam LOGIN; GRANT R TO R_iam; GRANT rds_iam TO R_iam; ALTER ROLE R_iam SET role = 'R';`.
+  Sessions then act as `R`, so objects stay owned by `R`. `R` keeps its password during the
+  cutover, so rollback is switching the client's username back to `R`.
+- **Never grant `rds_iam` to a role the RDS master user is a member of** (the owner roles,
+  typically), and never make the master a member of an `R_iam`. RDS makes any login role
+  that reaches `rds_iam` through membership IAM-only, so the master would lose its password
+  login. On PG 16+ that includes a grant held only `WITH ADMIN OPTION` (no INHERIT, no SET).
+  Unlike vanilla PG 16+, RDS gives the master no grant on the roles it creates, yet the
+  master can still grant them (RDS records the grant as `rdsadmin`'s; the recipe was run as
+  the master on RDS PostgreSQL 18.6), so the recipe above leaves the master out.
+  `SELECT pg_has_role('<master>', 'rds_iam', 'MEMBER')` must stay false.
+- **TLS.** RDS accepts IAM tokens over TLS only. Clients use `sslmode=verify-full` against a
+  site-provided ConfigMap (key `global-bundle.pem`, from
+  `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`) in each namespace with
+  a flipped client, mounted at `/etc/rds`. Keycloak's patch below names it
+  `rds-global-bundle` (the site's choice); Temporal's variant expects `rds-ca-bundle`. A
+  trust-manager `Bundle` with the bundle inline can write it into each namespace
+  (trust-manager is Layer 0, ADR 0045).
+- **IRSA.** The client's ServiceAccount role needs `rds-db:connect` on
+  `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/R_iam`. The DbiResourceId
   changes when the instance is restored from a snapshot.
 
-The flip is the var alone. On the next upgrade the chart's schema Job (a pre-upgrade hook)
-connects as `temporal_iam` before any server pod changes, so a missing role or grant fails
-there, and a missing CA ConfigMap leaves the hook pending until the HelmRelease times out;
-either way the running pods stay on the password. Every Temporal pod then restarts once for
-the new ServiceAccount. Rollback is `temporal_db_auth: password`; keep `temporal-db-secret`
-until the cutover has soaked. Don't add `require_auth` to the stores' `connectAttributes`:
-IAM auth sends the token as a cleartext password over TLS.
+| client | login role | ServiceAccount (namespace) | flip |
+| --- | --- | --- | --- |
+| Keycloak | `keycloak_iam` | `keycloak-opa-bundle-writer` (`${keycloak_namespace}`) | `keycloak-db-secret` key `iam-username: keycloak_iam`, then the CR patch below |
+| Temporal | `temporal_iam` | `temporal` (`${scout_extractor_namespace}`) | site var `temporal_db_auth: iam` (below) |
+
+### Keycloak
+The scout keycloak image ships the AWS Advanced JDBC Wrapper in
+`providers/`, unused unless `db-driver` selects the wrapper. `db-driver` is a build-time
+option, so the CR also needs `startOptimized: false`: Keycloak re-augments at each start
+(a few seconds; `/opt/keycloak/lib` must stay writable, as in the stock image). Left on
+`--optimized`, a changed `db-driver` makes Keycloak exit at startup. Append this JSON6902
+patch to the `keycloak-instance` Flux Kustomization's `spec.patches`:
+
+```yaml
+- target: {kind: Keycloak, name: keycloak}
+  patch: |
+    - op: add
+      path: /spec/startOptimized
+      value: false
+    - op: add
+      path: /spec/db/url
+      value: jdbc:aws-wrapper:postgresql://${postgres_host}:5432/keycloak?wrapperPlugins=iam&sslmode=verify-full&sslrootcert=/etc/rds/global-bundle.pem
+    - op: replace
+      path: /spec/db/usernameSecret/key
+      value: iam-username
+    - op: remove
+      path: /spec/db/passwordSecret
+    - op: add
+      path: /spec/additionalOptions/-
+      value: {name: db-driver, value: software.amazon.jdbc.Driver}
+    - op: add
+      path: /spec/unsupported/podTemplate/spec/volumes
+      value: [{name: rds-ca, configMap: {name: rds-global-bundle}}]
+    - op: add
+      path: /spec/unsupported/podTemplate/spec/containers
+      value: [{name: keycloak, volumeMounts: [{name: rds-ca, mountPath: /etc/rds, readOnly: true}]}]
+```
+
+- `db.url` overrides the CR's host/port/database. `${postgres_host}` resolves in that
+  Kustomization's postBuild (write `$${postgres_host}` if the manifest carrying the patch is
+  itself substituted). Use the instance's RDS endpoint, not a CNAME: `verify-full` matches
+  the certificate's RDS hostnames, and the wrapper takes the token's region from it.
+- `op: add` on a list path replaces the list. `/spec/additionalOptions/-` appends to the list
+  the base CR always sets; replacing it would drop the metrics and OPA-bundle options. If the
+  site already patches `podTemplate.spec.volumes` or `containers` (a keystore, say), append
+  to those lists too (`/volumes/-`, and the mount on the existing `keycloak` entry).
+- Keep `wrapperPlugins=iam` explicit: the wrapper's default plugins target Aurora failover and
+  open extra monitoring connections (on Aurora add `failover2`, as Keycloak's docs advise).
+- The pod runs as `keycloak-opa-bundle-writer`, so the `rds-db:connect` grant for
+  `keycloak_iam` goes on that SA's role (`${irsa_role_prefix}-opa-bundle-writer`), next to its
+  OPA-bundle S3 grant. The wrapper uses the SDK default credential chain (web identity).
+- Add the `iam-username` key first; nothing reads it yet (the operator restarts Keycloak on
+  any change to the Secret). The flip is then the patch alone, one `keycloak-instance`
+  reconcile, and rollback is dropping it. Changing `username` in place instead can't land
+  atomically with the patch: either alone fails the login, and `keycloak-instance`
+  (`wait: true`) and everything after it stall until both are in. Keep `password` until
+  the cutover soaks.
+- To stage the flip, first apply the patch with `wrapperPlugins=` (empty) and without the
+  `usernameSecret` and `passwordSecret` ops. That proves the driver swap,
+  re-augmentation and verify-full TLS on password auth before switching to IAM.
+
+### Temporal
+`temporal_db_auth: iam` (default `password`, which renders as before) moves the Temporal
+server and the chart's schema Job to `temporal_iam` (owner `temporal`) over `verify-full`.
+The server's `passwordCommand` reads a token on each new connection, a native sidecar
+(`rds-iam-token`, the AWS CLI image) refreshes it every 5 minutes, and the schema Job reads
+the same token through a `temporal-sql-tool` wrapper. The chart shares those settings with
+the admintools Deployment, so that pod holds a token too. Native sidecars need Kubernetes
+1.29+. The pods run as the base's `temporal` ServiceAccount (the `-temporal` IRSA role); the
+web UI keeps `default`.
+
+- The CA ConfigMap is `rds-ca-bundle` in `${scout_extractor_namespace}`.
+- `postgres_host` must be the instance endpoint, not a CNAME: `verify-full` checks the
+  certificate's RDS hostnames, and the token is signed for that host.
+- The flip is the var alone. On the next upgrade the schema Job (a pre-upgrade hook) connects
+  as `temporal_iam` before any server pod changes, so a missing role or grant fails there,
+  and a missing CA ConfigMap leaves the hook pending until the HelmRelease times out; either
+  way the running pods stay on the password. Every Temporal pod then restarts once for the
+  new ServiceAccount. Rollback is `temporal_db_auth: password`; keep `temporal-db-secret`
+  until the cutover has soaked.
+- Don't add `require_auth` to the stores' `connectAttributes`: IAM auth sends the token as a
+  cleartext password over TLS.

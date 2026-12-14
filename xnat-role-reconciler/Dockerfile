@@ -7,6 +7,7 @@ FROM ${BASE_IMAGE}
 RUN apt-get update && apt-get install -y --no-install-recommends --only-upgrade \
         perl-base libsqlite3-0 gzip libpcre2-8-0 zlib1g libzstd1 \
         openssl libssl3t64 openssl-provider-legacy \
+        libc6 libc-bin \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONUNBUFFERED=1 \
