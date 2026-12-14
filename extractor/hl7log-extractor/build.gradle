@@ -18,7 +18,7 @@ repositories {
 	mavenCentral()
 }
 
-def temporalVersion = "1.40.0"
+def temporalVersion = "1.41.1"
 def s3Version = "2.55.15"
 def checkstyleVersion = "13.4.2"
 

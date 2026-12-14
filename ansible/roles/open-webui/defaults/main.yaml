@@ -75,7 +75,7 @@ open_webui_trust_traefik_ca: false
 
 # Air-gapped clusters route OWUI's outbound HTTPS (external model APIs) through
 # the staging Squid proxy. Only HTTPS_PROXY is set, so http:// calls never use it.
-open_webui_https_proxy: '{{ squid_proxy_url }}'
+open_webui_https_proxy: '{{ squid_llm_proxy_url }}'
 open_webui_no_proxy: >-
   {{ (squid_no_proxy + [server_hostname, '.' ~ server_hostname]) | unique | join(',') }}
 
@@ -142,23 +142,25 @@ open_webui_csp_enabled: true
 # Postgres DB. Naively, env-var changes after first launch would be silent
 # no-ops because the admin UI is authoritative thereafter.
 #
-# To work around that, the bootstrap Job re-pushes the three inventory-tunable
+# To work around that, the bootstrap Job re-pushes these inventory-tunable
 # fields through OWUI's REST API on every deploy:
 #   - tool_server_connections   → POST /api/v1/configs/tool_servers
 #   - open_webui_default_model_id  → POST /api/v1/configs/models
 #   - open_webui_task_model_id     → POST /api/v1/tasks/config/update
+#   - open_webui_task_model_external_id → POST /api/v1/tasks/config/update
+#   - open_webui_enable_tags_generation, open_webui_enable_follow_up_generation → same
 # So these ARE fully declarative — change inventory, re-run make install-chat,
 # done. No SQL surgery on the `config` table needed.
 #
 # The Job also force-disables chat sharing (user.permissions.chat.share) on
 # every deploy — a fixed safety policy, not an inventory knob; see the role
-# README and issue #506.
+# README and issue #506. Likewise it turns on rag.bypass_embedding_and_retrieval
+# so file uploads skip the embedding call (issue #1051).
 #
-# RAG_TEMPLATE is intentionally NOT pushed: Scout Explorer models run with
-# function_calling: native, which bypasses OWUI's RAG auto-injection path.
-# The schema/charting instructions that RAG would otherwise carry are inlined
-# into the system prompt (helm/open-webui-bootstrap/files/payloads/scout-system-prompt.md)
-# instead.
+# RAG_TEMPLATE is intentionally NOT pushed: Scout Explorer models inject no
+# RAG context (native function calling skips knowledge injection, and
+# `file_context: false` skips attachments). Schema and query rules come from
+# scout_knowledge_dir instead.
 #
 # Genuinely seed-only (we set once at first launch and don't expect to change):
 #   - ENABLE_EVALUATION_ARENA_MODELS, ENABLE_SIGNUP, ENABLE_LOGIN_FORM,
@@ -177,22 +179,24 @@ open_webui_enable_arena_models: false
 open_webui_show_release_notes: false
 open_webui_enable_version_update_check: false
 
-# Default selected model in the picker for new chats. MUST match an Ollama tag
-# exactly — point this at whichever Scout Explorer variant should be the default
-# first impression. The default `gemma4-31b-long` is resident, dense, no thinking-
-# step latency, and fast enough for most asks.
+# True lets admins edit every user's workspace items, including Scout's skills.
+open_webui_bypass_admin_access_control: false
+
+# Model preselected in the picker for new chats.
 open_webui_default_model_id: '{{ ollama_default_model }}'
 
-# Model used for OWUI's auxiliary tasks (chat title generation, follow-up
-# question suggestions, tag generation, web-search/RAG query refinement).
-# Without this, OWUI uses whichever Scout Explorer the user selected — which
-# means a 5-word title generation can trigger a slow cold-load of a large model.
-#
-# Pick a model that's already preloaded (preload: true) so task gen reuses
-# VRAM. MUST match the `name` of a resident scout_models entry exactly — the
-# raw `gemma4:31b` would be a different Ollama model loaded into a separate
-# VRAM slot.
+# Background task models (titles, tags, follow-ups) for Ollama chats and for
+# open_webui_openai_connections chats. Empty keeps OWUI's setting. Use a resident
+# scout_models `name` so tasks don't load a second model.
 open_webui_task_model_id: '{{ ollama_default_model }}'
+open_webui_task_model_external_id: ''
+
+# Chat tags and follow-up suggestions after each reply.
+open_webui_enable_tags_generation: false
+open_webui_enable_follow_up_generation: false
+
+# Max tool calls per reply.
+open_webui_max_tool_call_iterations: 32
 
 # ----------------------------------------------------------------------------
 # Admin bootstrap
@@ -221,7 +225,7 @@ open_webui_bootstrap_name: 'Scout Deploy Bot'
 # External OpenAI-compatible model APIs; shape documented at `openaiConnections`
 # in helm/open-webui-bootstrap/values.yaml. Secret values go in
 # open_webui_openai_connection_secrets (vault). Air-gapped clusters also need
-# each url and tokenUrl host in squid_extra_allowed_domains.
+# each url and tokenUrl host in squid_llm_domains.
 open_webui_openai_connections: []
 open_webui_openai_connection_secrets: {}
 
@@ -285,7 +289,7 @@ open_webui_tool_functions:
 # A scout_models entry with NO `ui:` block is left as a plain Ollama model
 # (still selectable but without Scout Explorer system prompt / tools / display
 # name / advanced params).
-open_webui_scout_system_prompt_file: scout-system-prompt.md
+open_webui_scout_system_prompt_file: owui-system-prompt.md
 open_webui_scout_tool_ids:
   - scout_report_viewer_tool
 open_webui_scout_default_reasoning_effort: high
@@ -302,6 +306,8 @@ open_webui_scout_keep_alive_cold_load: '5m'
 # a custom model row with id=base, base_model_id=null, is_active=false; OWUI's
 # merge logic removes it from the picker. Set false to keep raw bases visible
 # (e.g., for debugging or to let users compare raw vs Scout-configured behavior).
+# Either way the row sets file_context: false; on a row that already exists the
+# bootstrap Job changes only that and is_active, keeping admin UI edits.
 open_webui_hide_base_models: true
 
 # Default suggestion prompt cards shown when starting a new chat with a Scout
@@ -337,10 +343,11 @@ open_webui_scout_default_suggestion_prompts:
     content: 'How many patients have more than one brain MRI report mentioning dementia?'
 
 # Default profile image (avatar): the bootstrap chart embeds
-# helm/open-webui-bootstrap/files/payloads/scout-logo-128.png.b64 as a data
-# URL on every Scout Explorer entry. To swap the logo, replace that file
-# (pre-encoded base64, ~24 KB, source docs/diagrams/logos/scout.png resized
-# to 128×128). Per-model overrides still work via scout_models[].ui.profile_image_url.
+# helm/open-webui-bootstrap/files/payloads/scout-avatar-256.png.b64 as a data
+# URL on every Scout Explorer entry. Open WebUI crops avatars to a circle, so
+# the source is helm/open-webui-bootstrap/files/scout-avatar.svg, the logo on
+# a round indigo tile that reads in light and dark, rendered at 256×256 and
+# base64 encoded. Per-model overrides still work via scout_models[].ui.profile_image_url.
 
 # Default capability flags. OWUI's DEFAULT_CAPABILITIES has everything `true`,
 # but a few are unsafe for Scout's air-gapped + PHI-handling deployment:
@@ -349,18 +356,24 @@ open_webui_scout_default_suggestion_prompts:
 #   - code_interpreter:  arbitrary code execution can exfiltrate or escape
 #   - terminal:          shell access — same risks, broader blast radius
 #   - vision:            unused by Scout (no images in the data)
-# Capabilities not listed here keep their OWUI default (true): file_context,
-# file_upload, status_updates.
-#   - citations: Scout bypasses OWUI's RAG (native function-calling inlines
-#     schema docs into the system prompt instead), so there are never any
-#     sources to cite; leaving this on just renders an empty "No sources
-#     found" pill on every turn.
+#   - file_context:      OWUI's files handler runs under native function calling
+#     too, and would paste an attachment's text (e.g. an uploaded ID list) into
+#     the prompt. Attachments reach the report-viewer tool as __files__ instead.
+#     Must stay off whenever `rag.bypass_embedding_and_retrieval` is on (the
+#     bootstrap Job sets it), or the whole file is inserted.
+#   - citations:         with no RAG sources there is nothing to cite; on, it
+#     renders an empty "No sources found" pill on every turn.
+# A per-model `ui.capabilities` is merged over this dict and changes only the
+# keys it lists.
+# Capabilities not listed here keep their OWUI default (true): file_upload,
+# status_updates.
 open_webui_scout_default_capabilities:
   vision: false
   web_search: false
   image_generation: false
   code_interpreter: false
   terminal: false
+  file_context: false
   citations: false
 
 # Builtin tools (OWUI 0.9.x) — per-category enable/disable for the helper
@@ -374,16 +387,18 @@ open_webui_scout_default_capabilities:
 # All categories default true upstream. Disable the ones that need outbound
 # internet (won't work air-gapped) and the ones that would inject empty/risky
 # tools given Scout's setup: knowledge (no knowledge collections attached —
-# schema docs are inlined into the system prompt), code_interpreter (already
-# capability-blocked; defensive redundant gate).
+# schema docs are in the system prompt), code_interpreter (already
+# capability-blocked; defensive redundant gate), tools (create_tool).
 # Leave the rest at default — `time` and `tasks` are useful; `chats` and
 # `memory` are gated further by env/permission and have local-only effect;
 # `notes`/`channels`/`automations`/`calendar` are gated by ENABLE_X envs
 # that default off in Scout's Helm values.
+# A per-model `ui.builtin_tools` is merged over this dict and changes only the
+# keys it lists.
 open_webui_scout_default_builtin_tools:
   web_search: false # requires internet
   image_generation: false # requires internet (DALL-E etc.)
   code_interpreter: false # arbitrary code execution; already blocked via capabilities, kept here for defense in depth
   knowledge: false # no knowledge collections attached; would inject empty discovery tools
   tools: false # OWUI 0.13+: create_tool writes Python tools that run in the OWUI server
-  skills: false # OWUI 0.12+: create_skill and skill-file edits
+  skills: true # create_skill still needs admin or the workspace.skills permission

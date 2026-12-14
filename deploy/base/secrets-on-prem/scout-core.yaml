@@ -123,10 +123,10 @@ stringData:
   launchpad_client: ${sq}${keycloak_launchpad_client_secret}${sq}
   minio: ${sq}${keycloak_minio_client_secret}${sq}
   open_webui: ${sq}${keycloak_open_webui_client_secret}${sq}
-  voila_svc: ${sq}${keycloak_voila_svc_client_secret}${sq}
   report_viewer_svc: ${sq}${keycloak_report_viewer_svc_client_secret}${sq}
   fragment_reconciler_svc: ${sq}${keycloak_fragment_reconciler_svc_client_secret}${sq}
   xnat: ${sq}${keycloak_xnat_client_secret:=}${sq}
+  xnat_role_reconciler_svc: ${sq}${keycloak_xnat_role_reconciler_svc_client_secret:=}${sq}
   github_client_id: ${sq}${keycloak_gh_client_id:=}${sq}
   github_client_secret: ${sq}${keycloak_gh_client_secret:=}${sq}
   microsoft_client_id: ${sq}${keycloak_microsoft_client_id:=}${sq}
@@ -155,6 +155,18 @@ stringData:
   password: ${sq}${valkey_password}${sq}
   password-file: '{"redis://localhost:6379": "${valkey_password}"}'
 ---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: valkey-cache-auth
+  namespace: ${valkey_namespace}
+type: Opaque
+stringData:
+  password: ${sq}${valkey_cache_password}${sq}
+  password-file: '{"redis://localhost:6379": "${valkey_cache_password}"}'
+  report-viewer-password: ${sq}${valkey_cache_report_viewer_password}${sq}
+  superset-password: ${sq}${valkey_cache_superset_password}${sq}
+---
 # The Ansible-installed chart owns this name; keep stops the Flux upgrade deleting it.
 apiVersion: v1
 kind: Secret
@@ -177,3 +189,28 @@ metadata:
 type: Opaque
 stringData:
   secret: ${sq}${launchpad_nextauth_secret}${sq}
+---
+# In-app notices (ADR 0043). Both render empty, and nothing reads them, until
+# enable_notifications is "true" with launchpad_postgres_password set. The
+# launchpad-db-init Job (base/launchpad/db) creates the role from the first; the
+# launchpad connects with the second.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: launchpad-db-owner
+  namespace: ${postgres_cluster_namespace}
+  labels:
+    cnpg.io/reload: 'true'
+type: Opaque
+stringData:
+  username: launchpad
+  password: ${sq}${launchpad_postgres_password:=}${sq}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: launchpad-db-secret
+  namespace: ${scout_core_namespace}
+type: Opaque
+stringData:
+  url: ${sq}postgresql://launchpad:${launchpad_postgres_password:=}@${postgres_host}:${db_port}/launchpad?sslmode=no-verify${sq}

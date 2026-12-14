@@ -11,8 +11,12 @@
     "docs-assets": "tsx scripts/generate-doc-assets.ts"
   },
   "dependencies": {
+    "@aws-sdk/rds-signer": "^3.1188.0",
+    "jose": "^6.2.17",
     "next": "^16.4.1",
     "next-auth": "^4.24.12",
+    "pg": "^8.23.1",
+    "pg-connection-string": "^2.14.1",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-icons": "^5.7.0",
@@ -23,6 +27,7 @@
     "@eslint/eslintrc": "^3",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^26",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "eslint": "^9",
@@ -30,10 +35,5 @@
     "tailwindcss": "^4",
     "tsx": "^4.23.15",
     "typescript": "^7"
-  },
-  "//overrides": "postcss pinned to >=8.5.10 to patch GHSA-qx2v-qp2m-jg93 (XSS in CSS stringify); the fix only lives on next canary as of 16.3.0-canary.6. sharp pinned to >=0.35.5 to patch GHSA-wq5f-xc86-pv6w (HIGH librsvg CVE); next optionally depends on sharp ^0.34.5, which has no fix, so we force the 0.35.x line. Remove each once a stable next release ships the fix.",
-  "overrides": {
-    "postcss": "^8.5.10",
-    "sharp": "^0.35.5"
   }
 }

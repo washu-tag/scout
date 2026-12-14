@@ -12,8 +12,8 @@ from collections.abc import Collection
 import pytest
 from conftest import HOSTNAME, TIERS, fragment_text, with_fields
 
+from scout_keycloak_fragment_reconciler.contract import API_VERSION
 from scout_keycloak_fragment_reconciler.fragment import (
-    API_VERSION,
     RESERVED_CLAIMS,
     FragmentError,
     check_site_rules,
@@ -43,6 +43,7 @@ clients:
       scout-user: [rich-user]
       scout-admin: [rich-admin]
     clientScopes: [xnat-audience]
+    sendNotifications: true
 """
 
 
@@ -108,6 +109,7 @@ class TestHappyPath:
         assert spec.client_scopes == []
         assert spec.grants == {}
         assert spec.description == ""
+        assert spec.send_notifications is False
 
 
 class TestVersionGate:
@@ -160,6 +162,36 @@ class TestUnknownFieldsAreRejected:
     def test_a_typo_is_not_silently_dropped(self):
         with pytest.raises(FragmentError, match="redirectUrls|Extra"):
             parse(fragment_text().replace("redirectUris:", "redirectUrls:"))
+
+
+class TestSendNotifications:
+    """The one way a fragment gets a service account, and only as Scout reads it."""
+
+    def test_it_parses(self):
+        assert parsed(with_fields("    sendNotifications: true")).send_notifications
+
+    @pytest.mark.parametrize("value", ['"true"', "1", "[]"])
+    def test_only_a_yaml_boolean_is_accepted(self, value):
+        with pytest.raises(FragmentError, match="sendNotifications"):
+            parse(with_fields(f"    sendNotifications: {value}"))
+
+    def test_it_needs_a_lowercase_client_id(self):
+        """Two clientIds that differ only in case would share a service account
+        username, so the second would get none."""
+        text = with_fields("    sendNotifications: true").replace(
+            "clientId: hello", "clientId: Hello"
+        )
+        with pytest.raises(FragmentError, match="must be lowercase"):
+            parse(text)
+        assert parse(fragment_text().replace("clientId: hello", "clientId: Hello"))
+
+    def test_it_does_not_open_the_service_account_switch(self):
+        with pytest.raises(FragmentError, match="Extra inputs|extra"):
+            parse(
+                with_fields(
+                    "    sendNotifications: true", "    serviceAccountsEnabled: true"
+                )
+            )
 
 
 class TestGrantsAreConstrained:
@@ -510,6 +542,7 @@ class TestNestingDepth:
             "scout-admin": ["rich-admin"],
         }
         assert spec.client_scopes == ["xnat-audience"]
+        assert spec.send_notifications is True
 
     def test_one_level_past_the_cap_names_the_limit(self):
         with pytest.raises(FragmentError, match=f"{MAX_DEPTH}-level limit"):

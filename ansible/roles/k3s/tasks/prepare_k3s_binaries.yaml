@@ -35,6 +35,10 @@
   when:
     - not (air_gapped | default(false) | bool)
     - not (k3s_install_script_stat.stat.exists | default(false))
+  register: k3s_install_script_result
+  until: k3s_install_script_result is succeeded
+  retries: 3
+  delay: 15
 
 ################################################################################
 # Air-Gapped Mode: Download binaries to Ansible control node

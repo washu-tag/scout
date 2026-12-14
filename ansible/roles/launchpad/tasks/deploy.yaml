@@ -6,6 +6,80 @@
   vars:
     ns: '{{ launchpad_namespace }}'
 
+- name: Mirror Traefik TLS cert into the launchpad namespace as a CA bundle
+  when: launchpad_trust_traefik_ca | bool
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: traefik_ca_secret
+  vars:
+    traefik_ca_secret_name: launchpad-trusted-ca
+    traefik_ca_secret_namespace: '{{ launchpad_namespace }}'
+
+- name: Provision the launchpad database for in-app notices
+  when: enable_notifications | bool
+  block:
+    - name: Require the launchpad database password
+      ansible.builtin.assert:
+        that:
+          - launchpad_postgres_password is defined
+          - launchpad_postgres_password | length > 0
+        fail_msg: >
+          launchpad_postgres_password is required when enable_notifications is true.
+          Set it in inventory.yaml (use Ansible Vault).
+          Example: openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
+        quiet: true
+
+    - name: Initialize the launchpad database
+      ansible.builtin.include_role:
+        name: scout_common
+        tasks_from: create_db_with_owner
+      vars:
+        db_name: '{{ launchpad_database }}'
+        db_owner: '{{ launchpad_postgres_user }}'
+        db_owner_pass: '{{ launchpad_postgres_password }}'
+
+    - name: Grant schema ownership to the launchpad role
+      ansible.builtin.include_role:
+        name: scout_common
+        tasks_from: execute_sql
+      vars:
+        sql_script: 'ALTER SCHEMA public OWNER TO {{ launchpad_postgres_user }};'
+        sql_dbname: '{{ launchpad_database }}'
+
+    # no-verify: encrypted, without checking the server's certificate, like the
+    # psql Jobs' sslmode=require. node-postgres reads require as verify-full.
+    - name: Create the launchpad database Secret
+      no_log: true
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: launchpad-db-secret
+            namespace: '{{ launchpad_namespace }}'
+          type: Opaque
+          stringData:
+            url: >-
+              postgresql://{{ launchpad_postgres_user }}:{{ launchpad_postgres_password | urlencode | replace('/', '%2F') }}@{{ db_host }}:{{ db_port }}/{{ launchpad_database }}?sslmode=no-verify
+
+- name: Read the launchpad's security headers middleware
+  kubernetes.core.k8s_info:
+    api_version: traefik.io/v1alpha1
+    kind: Middleware
+    name: security-headers-app-csp
+    namespace: '{{ traefik_namespace }}'
+  register: _launchpad_headers_middleware
+
+# Traefik drops a route whose middleware is missing, which would take the launchpad down.
+- name: Require the launchpad's security headers middleware
+  ansible.builtin.assert:
+    that: _launchpad_headers_middleware.resources | length > 0
+    fail_msg: >-
+      Middleware {{ traefik_namespace }}/security-headers-app-csp is missing. Run
+      `make config-traefik` before `make install-launchpad`.
+    quiet: true
+
 - name: Deploy Launchpad
   ansible.builtin.include_role:
     name: scout_common
@@ -22,6 +96,15 @@
           image:
             repository: '{{ launchpad_sidecar_image }}'
             tag: '{{ launchpad_sidecar_image_tag }}'
+        imaging:
+          title: '{{ launchpad_imaging_group_title }}'
+          description: '{{ launchpad_imaging_group_description }}'
+      notifications:
+        enabled: '{{ enable_notifications | bool | lower }}'
+        database:
+          existingSecret: launchpad-db-secret
+        disabledSenders: '{{ launchpad_notification_disabled_senders }}'
+        rateLimit: '{{ launchpad_notification_rate_limit }}'
       scoutEnv: '{{ scout_env }}'
       deployerName: '{{ deployer_name }}'
       docsUrl: '{{ scout_docs_url }}'
@@ -46,7 +129,7 @@
           traefik.ingress.kubernetes.io/router.middlewares: >-
             kube-system-oauth2-proxy-error@kubernetescrd,
             kube-system-oauth2-proxy-auth@kubernetescrd,
-            kube-system-security-headers@kubernetescrd
+            kube-system-security-headers-app-csp@kubernetescrd
         hosts:
           - host: '{{ server_hostname }}'
             paths:
@@ -57,3 +140,77 @@
       faviconPublicRoute:
         enabled: true
         host: '{{ server_hostname }}'
+      env: >-
+        {{ [{'name': 'NODE_EXTRA_CA_CERTS', 'value': '/etc/pki/trust/ca.crt'}]
+        if launchpad_trust_traefik_ca | bool else [] }}
+      volumes: >-
+        {{ [{'name': 'trusted-ca', 'secret': {'secretName': 'launchpad-trusted-ca'}}]
+        if launchpad_trust_traefik_ca | bool else [] }}
+      volumeMounts: >-
+        {{ [{'name': 'trusted-ca', 'mountPath': '/etc/pki/trust', 'readOnly': true}]
+        if launchpad_trust_traefik_ca | bool else [] }}
+
+# A top-level page load of a Scout service URL goes to the launchpad, which opens it
+# inside the shell at the same page (ADR 0042): a bookmark or shared link, a new tab
+# from another app, a sign-in callback. Frame loads, form posts and API clients (which
+# send no Sec-Fetch headers) reach the service directly, as does same-origin navigation
+# everywhere but JupyterHub, whose VS Code and terminal pages can't reopen themselves.
+# Created here, after the launchpad that serves /open is up, so no link is sent to a
+# launchpad without it.
+- name: Create open-in-launchpad Middleware
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: traefik.io/v1alpha1
+      kind: Middleware
+      metadata:
+        name: open-in-launchpad
+        namespace: '{{ traefik_namespace }}'
+      spec:
+        redirectRegex:
+          regex: '^https://((?:[a-z0-9-]+\.)?[a-z0-9-]+\.{{ server_hostname | regex_escape }})/(.*)'
+          replacement: 'https://{{ server_hostname }}/open/${1}/${2}'
+          permanent: false
+
+- name: Create open-in-launchpad IngressRoute
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: traefik.io/v1alpha1
+      kind: IngressRoute
+      metadata:
+        name: open-in-launchpad
+        namespace: '{{ traefik_namespace }}'
+      spec:
+        entryPoints:
+          - websecure
+        routes:
+          - kind: Rule
+            match: >-
+              HostRegexp(`^[a-z0-9-]+\.{{ server_hostname | regex_escape }}$`)
+              && !Host(`{{ keycloak_subdomain }}.{{ server_hostname }}`)
+              && !Host(`{{ oauth2_proxy_subdomain }}.{{ server_hostname }}`)
+              && Method(`GET`)
+              && Header(`Sec-Fetch-Dest`, `document`)
+              && HeaderRegexp(`Sec-Fetch-Site`, `^(none|cross-site|same-site)$`)
+            priority: 10000
+            middlewares:
+              - name: security-headers
+              - name: open-in-launchpad
+            services:
+              - kind: TraefikService
+                name: noop@internal
+          - kind: Rule
+            match: >-
+              HostRegexp(`^([a-z0-9-]+\.)?jupyter\.{{ server_hostname | regex_escape }}$`)
+              && Method(`GET`)
+              && Header(`Sec-Fetch-Dest`, `document`)
+              && HeaderRegexp(`Sec-Fetch-Site`, `^(none|cross-site|same-site|same-origin)$`)
+            priority: 10000
+            middlewares:
+              - name: security-headers
+              - name: open-in-launchpad
+            services:
+              - kind: TraefikService
+                name: noop@internal
+        tls: {}

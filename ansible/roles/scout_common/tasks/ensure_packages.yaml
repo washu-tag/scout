@@ -89,6 +89,10 @@
     name: '{{ package_names }}'
     state: present
   when: packages_check.rc != 0
+  register: package_install_result
+  until: package_install_result is succeeded
+  retries: 3
+  delay: 15
 
 ################################################################################
 # Verification (Optional)

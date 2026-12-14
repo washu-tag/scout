@@ -115,6 +115,11 @@ update_file "ansible/roles/keycloak_fragment_reconciler/defaults/main.yaml" \
     "\\1 $DOCKER_TAG" \
     "keycloak_fragment_reconciler_image_tag"
 
+update_file "ansible/roles/xnat_role_reconciler/defaults/main.yaml" \
+    "^(xnat_role_reconciler_image_tag:) .+$" \
+    "\\1 $DOCKER_TAG" \
+    "xnat_role_reconciler_image_tag"
+
 echo ""
 echo "Python packages..."
 update_file "extractor/hl7-transformer/pyproject.toml" \
@@ -132,6 +137,11 @@ update_file "keycloak-fragment-reconciler/pyproject.toml" \
     "\\1$PYTHON_VERSION\\2" \
     "pyproject.toml version"
 
+update_file "xnat-role-reconciler/pyproject.toml" \
+    '^(version = ")[^"]+(")'  \
+    "\\1$PYTHON_VERSION\\2" \
+    "pyproject.toml version"
+
 update_file "examples/xnat-explore-poc/pyproject.toml" \
     '^(version = ")[^"]+(")'  \
     "\\1$PYTHON_VERSION\\2" \
@@ -145,6 +155,9 @@ echo "  - VERSION file: report-viewer/VERSION"
 
 echo "$DOCKER_TAG" > "keycloak-fragment-reconciler/VERSION"
 echo "  - VERSION file: keycloak-fragment-reconciler/VERSION"
+
+echo "$DOCKER_TAG" > "xnat-role-reconciler/VERSION"
+echo "  - VERSION file: xnat-role-reconciler/VERSION"
 
 echo "$DOCKER_TAG" > "examples/xnat-explore-poc/VERSION"
 echo "  - VERSION file: examples/xnat-explore-poc/VERSION"
@@ -188,16 +201,6 @@ update_file "tests/auth/package.json" \
 # set both at publish time in ci.yaml and release.yaml, so the placeholders never
 # ship. launchpad and report-viewer fall through to .Chart.AppVersion for their
 # image tag.
-#
-# voila is the exception. Its appVersion is Voila's own version, not a Scout image
-# version, so the AppVersion fallback would resolve scout-notebook:0.5.11. Its
-# image.tag stays stamped until that conflation is untangled.
-echo ""
-echo "Helm values.yaml (voila image.tag -- see note above)..."
-update_file "helm/voila/values.yaml" \
-    "^(  tag:) .+$" \
-    "\\1 $DOCKER_TAG" \
-    "voila image.tag"
 
 echo ""
 echo "VERSION files..."

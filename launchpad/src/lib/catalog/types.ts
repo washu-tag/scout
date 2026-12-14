@@ -1,7 +1,7 @@
 import type { ToneName } from './tones';
 
 export type Audience = 'user' | 'admin';
-export type GroupLayout = 'cards' | 'rows' | 'tiles';
+export type GroupLayout = 'cards' | 'carousel' | 'rows' | 'tiles';
 export type GroupWidth = 'full' | 'half';
 
 export interface ChipLink {
@@ -10,9 +10,23 @@ export interface ChipLink {
   url?: string;
 }
 
+export type ChipStage = 'early-access' | 'beta';
+
+export interface ChipBadge {
+  text: string;
+  tone: ToneName;
+}
+
+// A section heading's link: `url` opens in a new tab; `link` is a chip destination.
 export interface FooterLink {
   text: string;
-  url: string;
+  url?: string;
+  link?: ChipLink;
+}
+
+export interface RenderFooterLink {
+  text: string;
+  chip: RenderChip;
 }
 
 // A chip as validated and normalized from a catalog document (ADR 0034).
@@ -23,12 +37,18 @@ export interface Chip {
   icon: string;
   iconData?: string;
   tone: ToneName;
+  badge?: ChipBadge;
+  stage?: ChipStage;
   link: ChipLink;
   newTab: boolean;
+  sandbox: boolean;
+  crossOriginClipboard: boolean;
   group: string;
   weight: number;
   audience: Audience;
   enabled: boolean;
+  // Lowercased usernames: when set, only these users see the chip.
+  users?: string[];
   source: string;
 }
 
@@ -42,6 +62,7 @@ export interface Group {
   maxColumns: number;
   width: GroupWidth;
   audience: Audience;
+  railMenu?: string;
   footerLink?: FooterLink;
   source: string;
   // Lower ranks win when two documents define the same group id. The mounted
@@ -65,6 +86,10 @@ export interface Catalog {
   diagnostics: Diagnostic[];
 }
 
+// Where a chip leads: a Scout service on its own subdomain, a launchpad page,
+// or an outside URL.
+export type ChipKind = 'service' | 'page' | 'external';
+
 // The client-serializable render model: names instead of components, hrefs
 // instead of link descriptors, already audience-filtered and laid out.
 export interface RenderChip {
@@ -77,8 +102,13 @@ export interface RenderChip {
   icon: string;
   iconData?: string;
   tone: ToneName;
+  kind: ChipKind;
+  badge?: ChipBadge;
+  stage?: ChipStage;
   href: string;
   newTab: boolean;
+  sandbox: boolean;
+  crossOriginClipboard: boolean;
 }
 
 export interface RenderGroup {
@@ -89,8 +119,10 @@ export interface RenderGroup {
   layout: GroupLayout;
   columns: number;
   width: GroupWidth;
+  audience: Audience;
+  railMenu?: string;
   chips: RenderChip[];
-  footerLink?: FooterLink;
+  footerLink?: RenderFooterLink;
 }
 
 // One visual band of the page: a single full-width group, or two half-width

@@ -31,10 +31,12 @@ vulnerabilities:
   # another local user writing the same temp dir. The worker's tmpdir is the
   # container's private /tmp, used only by its single spark user. Fixed in 1.11.4.
   - id: CVE-2026-106451 # at.yawk.lz4:lz4-java 1.11.0
-  # ReDoS in JLine's interactive built-in `grep` (a REPL command). Spark bundles
-  # jline 3.29.0 for spark-shell and hadoop-client-runtime shades 3.9.0; the
-  # headless worker never starts a REPL, and neither upstream has moved yet.
+  # ReDoS in JLine's interactive built-ins `grep` and the `less` pager's search
+  # (REPL commands). Spark bundles jline 3.29.0 for spark-shell and
+  # hadoop-client-runtime shades 3.9.0; the headless worker never starts a REPL,
+  # and neither upstream has moved yet.
   - id: CVE-2026-77422 # org.jline:jline-builtins 3.29.0 (Spark) / 3.9.0 (shaded in hadoop-client-runtime)
+  - id: CVE-2026-77423 # org.jline:jline-builtins, the same two jars
   # jackson bundled by Spark (2.21.2, also in the yarn-shuffle jar), parquet-jackson
   # (2.19.2) and hadoop-client-runtime (2.18.6). Fixed in 2.21.7 / 2.22.3; no
   # Spark release ships a fixed Jackson yet.
@@ -49,7 +51,7 @@ vulnerabilities:
       - opt/spark/jars/parquet-jackson-1.17.0.jar
       - opt/spark/jars/jackson-core-2.21.2.jar
       - opt/spark/yarn/spark-4.2.0-yarn-shuffle.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: >-
       Upstream Jackson async-parser limit bypass (GHSA-r7wm-3cxj-wff9).
       Scout reads HL7 as text and uses Delta, without an async JSON request
@@ -60,7 +62,7 @@ vulnerabilities:
       - opt/spark/jars/parquet-jackson-1.17.0.jar
       - opt/spark/jars/jackson-core-2.21.2.jar
       - opt/spark/yarn/spark-4.2.0-yarn-shuffle.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: >-
       Upstream Jackson numeric-string coercion can consume excessive CPU.
       No JSON request body is ingested by the worker, but transitive parser
@@ -71,7 +73,7 @@ vulnerabilities:
       - opt/spark/jars/parquet-jackson-1.17.0.jar
       - opt/spark/jars/jackson-core-2.21.2.jar
       - opt/spark/yarn/spark-4.2.0-yarn-shuffle.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: >-
       Upstream Jackson DataInput parsing can exhaust memory on malformed tokens.
       Scout does not directly create DataInput JSON parsers; accept residual
@@ -82,7 +84,7 @@ vulnerabilities:
       - opt/spark/jars/parquet-jackson-1.17.0.jar
       - opt/spark/jars/jackson-databind-2.21.2.jar
       - opt/spark/yarn/spark-4.2.0-yarn-shuffle.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: >-
       Upstream Jackson retains unknown polymorphic type IDs with a fallback.
       Scout does not configure this JSON mapping; accept residual transitive
@@ -93,7 +95,7 @@ vulnerabilities:
       - opt/spark/jars/parquet-jackson-1.17.0.jar
       - opt/spark/jars/jackson-databind-2.21.2.jar
       - opt/spark/yarn/spark-4.2.0-yarn-shuffle.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: >-
       Upstream Jackson identity-enabled collections can cause quadratic CPU work.
       Scout does not configure identity-enabled JSON mappings; accept residual
@@ -119,7 +121,7 @@ vulnerabilities:
       - opt/spark/jars/spark-network-common_2.13-4.2.0.jar
       - opt/spark/jars/hadoop-client-runtime-3.5.0.jar
       - opt/spark/jars/connect-repl/spark-connect-client-jvm_2.13-4.2.0.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: >-
       Guava deserialization DoS in Spark's bundled and shaded copies; no Spark
       release ships a fixed Guava yet. The worker never Java-deserializes
@@ -127,7 +129,7 @@ vulnerabilities:
   - id: CVE-2026-93451
     paths:
       - opt/spark/jars/snappy-java-1.1.10.8.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: &spark-snappy >-
       snappy-java bundled by Spark; no Spark release ships a fixed version yet.
       The worker only decompresses its own shuffle blocks and the Parquet files
@@ -136,5 +138,5 @@ vulnerabilities:
   - id: CVE-2026-108106
     paths:
       - opt/spark/jars/snappy-java-1.1.10.8.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: *spark-snappy

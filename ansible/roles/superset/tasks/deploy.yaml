@@ -31,6 +31,20 @@
         favicon.ico: '{{ lookup("community.general.binary_file", superset_favicon_path) }}'
     kubeconfig: '{{ local_kubeconfig_yaml }}'
 
+- name: Create ConfigMap hiding Superset's logo inside the launchpad
+  delegate_to: localhost
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: superset-head-extra
+        namespace: '{{ superset_namespace }}'
+      data:
+        head_custom_extra.html: '{{ lookup("file", "head_custom_extra.html") }}'
+    kubeconfig: '{{ local_kubeconfig_yaml }}'
+
 - name: Create ConfigMap for StatsD exporter mapping
   delegate_to: localhost
   kubernetes.core.k8s:
@@ -67,6 +81,16 @@
         selector:
           app: superset
 
+- name: Check the cache Valkey password is set
+  ansible.builtin.assert:
+    that:
+      - valkey_cache_superset_password | default('') | length > 0
+    fail_msg: >
+      valkey_cache_superset_password is required (the cache Valkey's superset
+      user). Set it in inventory.yaml (use Ansible Vault).
+      Example: openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
+    quiet: true
+
 - name: Create Secret with Valkey password for Superset
   no_log: true
   kubernetes.core.k8s:
@@ -80,6 +104,18 @@
       type: Opaque
       stringData:
         REDIS_PASSWORD: '{{ valkey_password }}'
+        VALKEY_CACHE_PASSWORD: '{{ valkey_cache_superset_password }}'
+
+- name: Publish launchpad frame-location script
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: frame_location
+  vars:
+    frame_location_configmap: superset-frame-location
+    frame_location_namespace: '{{ superset_namespace }}'
+    frame_location_files:
+      tail_js_custom_extra.html: tail_js_custom_extra.html
+      scout-frame-location.js: frame-location.js
 
 - name: Parse Superset Helm values
   ansible.builtin.set_fact:
@@ -164,13 +200,13 @@
         repository: '{{ superset_image_repository }}'
         tag: '{{ superset_image_tag }}'
       trino:
-        user: '{{ trino_user }}'
+        # The JWT's own principal, so a connection with no user behind it (the
+        # import Job) impersonates no one. OPA refuses impersonating a view
+        # owner such as `trino`, which bypasses every row filter.
+        user: service-account-superset_svc
         namespace: '{{ trino_namespace }}'
         port: '{{ trino_https_port }}'
         scheme: https
+        caConfigMap: scout-internal-ca
       bundles:
         enabled: '{{ scout_dashboard_bundles }}'
-      supersetRelease:
-        # cert-manager-issued Trino TLS bundle. The import Job mounts this
-        # to verify Trino's self-signed cert during dataset validation.
-        trinoCaSecret: trino-tls

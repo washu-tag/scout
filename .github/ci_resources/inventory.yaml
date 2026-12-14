@@ -39,7 +39,10 @@ k3s_cluster:
     # (below) moves the local-path PVs there too. K3S_DATA_DIR is templated in
     # by the "Prepare inventory.yaml" workflow step. CI-only: production keeps
     # the default data-dir (/var/lib/rancher/k3s).
-    k3s_extra_args: '--data-dir K3S_DATA_DIR'
+    # etcd-compaction-interval=0 stops the API server's datastore compaction
+    # requests: k3s can exit when one compaction step reaches its 5 s limit, and a
+    # CI cluster does not live long enough to need compaction. CI-only.
+    k3s_extra_args: '--data-dir K3S_DATA_DIR --kube-apiserver-arg=etcd-compaction-interval=0'
 
     # CoreDNS: resolve *.scout.test to the node IP inside the cluster
     coredns_extra_server_blocks:
@@ -55,14 +58,14 @@ k3s_cluster:
             NODE_IP temporal.scout.test
             NODE_IP minio.scout.test
             NODE_IP chat.scout.test
-            NODE_IP playbooks.scout.test
             NODE_IP report-viewer.scout.test
             NODE_IP testuser.jupyter.scout.test
             fallthrough
           }
         }
 
-    # OIDC config
+    # OIDC config. smoke-test-analytics turns MinIO's on (with minio_trust_traefik_ca);
+    # deploy-and-test runs no Keycloak.
     minio_oidc_enabled: false
     temporal_oidc_enabled: false
 
@@ -84,6 +87,7 @@ k3s_cluster:
     grafana_storage_size: 1Gi
     grafana_admin_password: ci-grafana-admin-password
     grafana_alerts_enabled: false
+    grafana_trust_traefik_ca: true
 
     # Jupyter config
     jupyter_hub_storage_size: 1Gi
@@ -130,6 +134,8 @@ k3s_cluster:
     trino_coordinator_max_heap: 512M
     trino_coordinator_cpu_limit: 4
     trino_worker_cpu_limit: 4
+    # Nothing in CI scrapes the jmx-exporter sidecars; keep them request-free.
+    trino_jmx_exporter_resources: {}
     # RW Trino kept on so the NetworkPolicy tests have a real service to
     # probe, with small requests, half the heap, and no jmx-exporter sidecar
     # so the seed/test Jobs still schedule on the 4-CPU runner. Limits stay
@@ -192,8 +198,11 @@ k3s_cluster:
     # deploy doesn't fail at template render.
     trino_internal_shared_secret: ci-trino-internal-shared-secret
 
-    # Valkey (single shared password for all services)
+    # Valkey: the shared instance, then the cache instance and its ACL users
     valkey_password: valkey123
+    valkey_cache_password: valkey123-cache
+    valkey_cache_report_viewer_password: valkey123-cache-rv
+    valkey_cache_superset_password: valkey123-cache-superset
 
     # OAuth2 Proxy forwardAuth: use internal service URL to avoid TLS
     # verification issues with self-signed certs inside the Traefik container
@@ -216,10 +225,9 @@ k3s_cluster:
     # Trino AuthZ service principals (ADR 0022). Same client-credentials
     # pattern as the regular client secrets above; one per Trino-backed
     # surface that impersonates end users via X-Trino-User. The realm
-    # template references all three unconditionally; without them defined
+    # template references each unconditionally; without them defined
     # the realm import fails to render.
     keycloak_superset_svc_client_secret: ci-secret-svc-superset
-    keycloak_voila_svc_client_secret: ci-secret-svc-voila
     keycloak_report_viewer_svc_client_secret: ci-secret-svc-report-viewer
     keycloak_fragment_reconciler_svc_client_secret: ci-secret-svc-fragment-reconciler
 
@@ -256,6 +264,7 @@ k3s_cluster:
     open_webui_secret_key: ciopenwebuisecretkeyvalue12345678
     open_webui_bootstrap_password: cibootstrappasswordvalue12345678
     open_webui_trust_traefik_ca: true
+    launchpad_trust_traefik_ca: true
     scout_model_create: false
     ollama_models: []
     ollama_gpu_enabled: false
@@ -267,9 +276,6 @@ k3s_cluster:
       limits:
         cpu: 500m
         memory: 256Mi
-
-    # Playbooks (Voilà)
-    enable_playbooks: true
 
     # Report Viewer
     report_viewer_db_password: report-viewer123
@@ -293,13 +299,6 @@ k3s_cluster:
     # with no limits — Helm --wait still observes readiness, but the
     # scheduler can place the pod immediately.
     grafana_resources:
-      requests:
-        cpu: 50m
-        memory: 256Mi
-    # Voila's default request (100m cpu / 512Mi memory) is too big for
-    # the runner once the rest of the stack is up. Trim to small
-    # requests with no limits.
-    voila_resources:
       requests:
         cpu: 50m
         memory: 256Mi

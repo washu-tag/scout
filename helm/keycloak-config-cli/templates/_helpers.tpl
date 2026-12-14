@@ -55,6 +55,28 @@ allowed_facilities:
 {{- end }}
 
 {{/*
+siteGroups as a JSON list, after checking each name: lowercase letters, digits
+and hyphens, no `scout-` prefix (Scout's own groups), and no repeats.
+*/}}
+{{- define "keycloak-config-cli.siteGroups" -}}
+{{- $seen := dict -}}
+{{- range $group := .Values.siteGroups -}}
+{{- $name := $group.name | default "" | toString -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9-]*$" $name) -}}
+{{- fail (printf "siteGroups: name %q must be lowercase letters, digits and hyphens" $name) -}}
+{{- end -}}
+{{- if hasPrefix "scout-" $name -}}
+{{- fail (printf "siteGroups: name %q uses the scout- prefix, which is reserved for Scout's own groups" $name) -}}
+{{- end -}}
+{{- if hasKey $seen $name -}}
+{{- fail (printf "siteGroups: name %q is listed twice" $name) -}}
+{{- end -}}
+{{- $_ := set $seen $name true -}}
+{{- end -}}
+{{- .Values.siteGroups | default list | toJson -}}
+{{- end }}
+
+{{/*
 Create chart name and version as used by the chart label.
 */}}
 {{- define "keycloak-config-cli.chart" -}}

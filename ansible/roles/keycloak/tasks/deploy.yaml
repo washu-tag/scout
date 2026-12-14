@@ -1,10 +1,10 @@
 ---
 - name: Create Keycloak namespace
-  kubernetes.core.k8s:
-    name: '{{ keycloak_namespace }}'
-    api_version: v1
-    kind: Namespace
-    state: present
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: namespace
+  vars:
+    ns: '{{ keycloak_namespace }}'
 
 - name: Deploy Keycloak Operator and CRDs
   delegate_to: localhost
@@ -19,6 +19,9 @@
         url: '{{ keycloak_operator_url }}/kustomization.yml'
         return_content: true
       register: keycloak_operator_release
+      until: keycloak_operator_release is succeeded
+      retries: 3
+      delay: 15
 
     - name: Apply Keycloak CRDs
       no_log: true
@@ -26,6 +29,10 @@
         state: present
         src: '{{ keycloak_operator_url }}/{{ item }}'
       loop: "{{ (keycloak_operator_release.content | from_yaml).resources | reject('equalto', 'kubernetes.yml') | list }}"
+      register: keycloak_crds_result
+      until: keycloak_crds_result is succeeded
+      retries: 3
+      delay: 15
 
     - name: Apply Keycloak Operator
       no_log: true
@@ -33,6 +40,10 @@
         state: present
         src: '{{ keycloak_operator_url }}/kubernetes.yml'
         namespace: '{{ keycloak_namespace }}'
+      register: keycloak_operator_result
+      until: keycloak_operator_result is succeeded
+      retries: 3
+      delay: 15
 
 - name: Override Keycloak operator image pull policy
   when: keycloak_image_pull_policy is defined
@@ -147,6 +158,18 @@
   when: not (air_gapped | default(false) | bool)
   ansible.builtin.set_fact:
     _keycloak_proxy_options: []
+
+- name: Let the Keycloak server reach Squid's identity provider port
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: staging_client
+  vars:
+    ns: '{{ keycloak_namespace }}'
+    staging_client: keycloak
+    staging_client_pod_labels:
+      app.kubernetes.io/instance: keycloak
+      app.kubernetes.io/component: server
+    staging_client_ports: "{{ [squid_proxy_url | urlsplit('port')] if _keycloak_proxy_options | length > 0 else [] }}"
 
 - name: Create OPA bundle writer Secret for Keycloak
   no_log: true

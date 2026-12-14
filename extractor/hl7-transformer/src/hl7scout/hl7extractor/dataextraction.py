@@ -69,7 +69,10 @@ def perform_table_operations(
 
 
 def process_derivative_data(
-    spark: SparkSession, report_table_name: str, create_mapping: bool = True
+    spark: SparkSession,
+    report_table_name: str,
+    create_mapping: bool = True,
+    publish_app_views: bool = False,
 ):
     derivative_tables = define_derivative_tables(report_table_name)
     activity.heartbeat()
@@ -103,6 +106,9 @@ def process_derivative_data(
     for child_table in derivative_tables.keys():
         if child_table != mapping_table_name:
             add_epic_views(spark, child_table, mapping_table_name)
+
+    if publish_app_views:
+        add_app_views(mapping_table_name)
 
 
 def perform_derivative_operation_with_heartbeat(table_operation: StreamingQuery):
@@ -148,23 +154,60 @@ def add_epic_views(spark: SparkSession, source_table: str, mapping_table_name: s
 
     spark.sql(view_sql(f"{source_table}_spark_epic_view"))
 
-    # Skip the Trino-side view creation when TRINO_VIEW_ENABLED is set to
-    # something falsy. Defaults to enabled. Used by CI environments that
-    # don't stand up trino-rw to keep the deploy footprint smaller.
-    if os.environ.get("TRINO_VIEW_ENABLED", "true").strip().lower() != "true":
+    if not trino_views_enabled():
         return
-
-    def trino_connection():
-        return trino.dbapi.connect(
-            host=os.environ["TRINO_HOST"],
-            port=int(os.environ["TRINO_PORT"]),
-            user=os.environ["TRINO_USER"],
-            catalog=os.environ["TRINO_CATALOG"],
-            schema="default",
-            http_scheme=os.environ["TRINO_SCHEME"],
-        )
 
     with trino_connection() as conn:
         cur = conn.cursor()
         cur.execute(view_sql(f"{source_table}_epic_view"))
         cur.fetchall()  # Trino DB-API requires fetching to actually execute
+
+
+# Views Scout publishes for Pluggable Apps to read as themselves (ADR 0046), in a
+# schema users can't see. An app's grant names a view, so each view's name and
+# columns are a contract, independent of report_delta_table_name.
+APP_VIEW_SCHEMA = "app_views"
+APP_VIEW_COLUMNS = {
+    "patient_id_links": ("scout_patient_id", "consistent", "mpi", "epic_mrn"),
+}
+
+
+def app_view_query(view: str, mapping_table: str) -> str:
+    return f"SELECT {', '.join(APP_VIEW_COLUMNS[view])} FROM {mapping_table}"
+
+
+def add_app_views(mapping_table_name: str):
+    if not trino_views_enabled():
+        return
+    catalog = os.environ["TRINO_CATALOG"]
+    with trino_connection() as conn:
+        cur = conn.cursor()
+        # DDL identifiers can't be bound as parameters. These come from this
+        # module's constants and the operator's report table name.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query
+        cur.execute(f"CREATE SCHEMA IF NOT EXISTS {APP_VIEW_SCHEMA}")
+        cur.fetchall()
+        for view in APP_VIEW_COLUMNS:
+            source = f"{catalog}.default.{mapping_table_name}"
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+            cur.execute(
+                f"CREATE OR REPLACE VIEW {APP_VIEW_SCHEMA}.{view} SECURITY DEFINER AS "
+                + app_view_query(view, source)
+            )
+            cur.fetchall()
+
+
+def trino_views_enabled() -> bool:
+    """False in CI environments that don't stand up trino-rw."""
+    return os.environ.get("TRINO_VIEW_ENABLED", "true").strip().lower() == "true"
+
+
+def trino_connection():
+    return trino.dbapi.connect(
+        host=os.environ["TRINO_HOST"],
+        port=int(os.environ["TRINO_PORT"]),
+        user=os.environ["TRINO_USER"],
+        catalog=os.environ["TRINO_CATALOG"],
+        schema="default",
+        http_scheme=os.environ["TRINO_SCHEME"],
+    )

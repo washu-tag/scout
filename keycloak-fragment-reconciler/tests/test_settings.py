@@ -38,6 +38,7 @@ CHART_ENV = {
     "TIER_ROLES": "scout-user,scout-admin",
     "WATCHED_NAMESPACES": "",
     "OFFERED_CLIENT_SCOPES": "",
+    "OFFERED_APP_VIEWS": "",
     "RESYNC_SECONDS": "300",
     "ORPHAN_GRACE_SECONDS": "300",
     "DEBOUNCE_SECONDS": "2",
@@ -142,6 +143,42 @@ class TestOfferedClientScopes:
         """Every client not asking for the scope would lose it."""
         env(OFFERED_CLIENT_SCOPES=f"xnat-audience,{scope}")
         with pytest.raises(SystemExit, match="given to every fragment client"):
+            RequiredSettings()
+
+    def test_the_notifications_scope_cannot_be_offered(self, env):
+        """Offered, it could be linked to a client with token exchange on,
+        which is a way to a user's token that can send."""
+        env(OFFERED_CLIENT_SCOPES="launchpad-notifications")
+        with pytest.raises(
+            SystemExit, match="comes with a fragment's sendNotifications"
+        ):
+            RequiredSettings()
+
+
+class TestOfferedAppViews:
+    def test_the_chart_default_offers_none(self, env):
+        env()
+        assert RequiredSettings().offered_app_views == []
+
+    def test_views_can_be_offered(self, env):
+        env(OFFERED_APP_VIEWS="patient_id_links, other_view")
+        assert RequiredSettings().offered_app_views == [
+            "patient_id_links",
+            "other_view",
+        ]
+
+    def test_all_offers_every_view(self, env):
+        env(OFFERED_APP_VIEWS="ALL")
+        assert RequiredSettings().offered_app_views == ["ALL"]
+
+    def test_all_stands_alone(self, env):
+        env(OFFERED_APP_VIEWS="ALL,patient_id_links")
+        with pytest.raises(SystemExit, match="cannot be combined"):
+            RequiredSettings()
+
+    def test_only_app_view_names_are_accepted(self, env):
+        env(OFFERED_APP_VIEWS="patient_id_links,default.reports")
+        with pytest.raises(SystemExit, match="not an app view name"):
             RequiredSettings()
 
 

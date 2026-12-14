@@ -118,6 +118,32 @@ The joined `*_epic_view` views (created by the HL7 transformer with `SECURITY DE
 
 For administrators who legitimately need direct mapping-table access (e.g., for cross-facility patient-ID reconciliation), set `bypass_hidden_tables` to `"true"` on that specific user. Use sparingly — every user with this attribute can enumerate the full cross-facility patient population.
 
+## Metadata tables
+
+Trino serves metadata tables next to every Delta table, such as `reports$history` and `reports$partitions`. Column masks do not reach the column values some of them hold, so all of them are denied to every user, including users with `bypass_hidden_tables`. The one exception is Report Viewer, which reads `$history` under its own service account to key its query cache.
+
+(app-views)=
+## App views
+
+Everything above governs what a person sees, including through a Pluggable App that queries as its signed-in user. An app can also query as itself, with no person behind the query: to look up a patient's identifiers in a background job, for example. With no user, there are no attributes to filter by, so such an app can't read the report tables at all. It reads **app views** instead: views that Scout's ingest creates in the `app_views` schema, each holding only the columns one kind of app needs. [Data Schema](../reference/dataschema.md#app-views) lists them.
+
+An app reads an app view only when both of these hold:
+
+* **The app asks for it.** The app's chart declares which views it reads, in an [AppPrincipal](../customize/service-authentication.md#an-appprincipal-your-app-acting-as-itself). Installing the app approves what it declares.
+* **Your site offers it.** Scout offers every app view by default, including views a later release of Scout adds.
+
+An app reads its app views in full: every row, from every facility, with no masked columns. `patient_id_links`, for example, holds the same cross-facility identifiers as the view-only mapping table above. No user can query an app view, with or without `bypass_hidden_tables`.
+
+To withdraw some views or all of them, narrow the offer in your inventory ({ref}`Pluggable Apps' Access to Trino <pluggable-apps-trino>`). An app that declares a view you don't offer loses all its app views until it declares only offered ones.
+
+To see which apps declare which views:
+
+```bash
+kubectl get configmap -A -l keycloak.scout.xnat.org/fragment=true -o json \
+  | jq -r '.items[] | .metadata.namespace as $ns | .data[]
+           | select(test("kind: *AppPrincipal")) | "# \($ns)\n\(.)"'
+```
+
 (adding-a-new-restriction-dimension)=
 ## Adding a new restriction dimension
 
@@ -149,4 +175,4 @@ Useful when the transformer adds new derivative tables sharing a naming conventi
 
 * [Data Authorization](../user/data_authorization.md) — the end-user view of these restrictions
 * [Inventory](inventory.md) — Ansible configuration for per-deployment filter dimensions and view-only tables
-* [Data Schema](../reference/dataschema.md) — column-level details of the report tables
+* [Data Schema](../reference/dataschema.md) — column-level details of the report tables and app views

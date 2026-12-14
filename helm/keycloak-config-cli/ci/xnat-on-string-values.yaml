@@ -1,0 +1,2 @@
+# The string form, which Ansible and the chart default pass.
+enableXnat: 'true'

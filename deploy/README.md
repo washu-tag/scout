@@ -33,7 +33,14 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   kustomize-controller with `StrictPostBuildSubstitutions` so an undefined `${var}`
   fails the build; without it the var renders empty. aws sites set `s3_sse_type` to
   `S3` when an SCP or bucket policy requires an SSE header on writes, else `NONE`
-  (bucket default, which keeps an SSE-KMS default intact).
+  (bucket default, which keeps an SSE-KMS default intact). The free-text keys
+  `deployer_name` and `launchpad_imaging_group_*` are substituted inside double
+  quotes, so they may not contain `"`, `\` or a control character;
+  `gen_cluster_vars.py` rejects such values.
+  `keycloak_fragment_reconciler_offered_app_views` is the app views every Pluggable
+  App's principal may read: `ALL`, which Ansible defaults to, a
+  comma-separated list, or empty for none. It is a cluster-var because it is site
+  configuration.
 - **Chart/image refs** are stamped from the build-lane haul at config-artifact
   publish (placeholder in git, concrete only in the published artifact). Upstream
   chart versions are pinned in `versions.yaml` + Renovate-tracked.
@@ -68,7 +75,9 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
 
 ## Site prerequisites (Layer 0)
 A site provides these runtime dependencies before reconciling the artifact: cert-manager with the
-`scout-internal-ca` ClusterIssuer, External Secrets Operator + a `ClusterSecretStore`
+`scout-internal-ca` ClusterIssuer, trust-manager with the `scout-internal-ca` Bundle that
+publishes the CA's certificate to every namespace (ADR 0045; Ansible's `cert_manager` role and
+`scout_common` `cluster_issuer_setup` tasks install both), External Secrets Operator + a `ClusterSecretStore`
 (cloud), and on aws the `alb` IngressClass/IngressClassParams plus the IRSA roles in
 `required-secrets.md`. A site that seeds secrets from a Kustomization the artifact
 `dependsOn` must pre-create the scout namespaces; the artifact's copies carry
@@ -80,6 +89,10 @@ and the `scout-secret-values` Secret in `flux-system` before `secrets-ready` rec
 apply it from a site Kustomization (with `decryption` for SOPS) that the Kustomizations
 reconciling `./flux` and `./modes/on-prem` dependsOn. Generate it with
 `tooling/deploy/gen_secret_values.py`.
+
+On-prem, the `security-headers*` Traefik Middlewares in `kube-system` that the base's
+routes name come from Ansible's `make config-traefik`, not from this artifact. Re-run it
+when a release adds or changes one: Traefik drops a route whose Middleware is missing.
 
 Those two Kustomizations (the site roots) live in `flux-system`, next to `cluster-vars`
 and the `scout-config` source, because Flux substitutes only from its own namespace.
@@ -114,7 +127,7 @@ oauth2-proxy, opa, trino (ro+rw), superset (+ dashboards), launchpad.
 
 Also shipped: launchpad, the aws ingress edge, and the on-prem Secret templates.
 Remaining components: jupyter, report-viewer, monitoring, and the feature Components
-(chat/voila/xnat/data-generator/gpu).
+(chat/xnat/data-generator/gpu).
 
 Done since the scaffold: the per-namespace foundation bases (`base/scout-*-foundation`,
 one owner per Namespace + shared HelmRepository) and the config-artifact publish job

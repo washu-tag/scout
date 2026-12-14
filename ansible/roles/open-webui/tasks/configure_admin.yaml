@@ -43,6 +43,13 @@
           | first) }}
   failed_when: _owui_bootstrap_image | length == 0
 
+- name: Publish Scout knowledge
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: scout_knowledge
+  vars:
+    scout_knowledge_namespace: '{{ chatbot_namespace }}'
+
 - name: 'Deploy open-webui-bootstrap Helm chart (post-install/upgrade Job)'
   ansible.builtin.include_role:
     name: scout_common
@@ -65,14 +72,20 @@
         tool_server_connections: '{{ tool_server_connections | default([]) }}'
         default_model_id: '{{ open_webui_default_model_id | default("") }}'
         task_model_id: '{{ open_webui_task_model_id | default("") }}'
+        task_model_external_id: '{{ open_webui_task_model_external_id | default("") }}'
+        enable_tags_generation: '{{ open_webui_enable_tags_generation | bool }}'
+        enable_follow_up_generation: '{{ open_webui_enable_follow_up_generation | bool }}'
         jwt_expires_in: '{{ keycloak_token_lifespan }}s'
+      knowledge:
+        configMap: scout-knowledge
+        checksum: '{{ scout_knowledge_checksum }}'
       filterFunctions: '{{ open_webui_filter_functions | default([]) }}'
       eventFunctions: '{{ open_webui_event_functions | default([]) }}'
       toolFunctions: '{{ open_webui_tool_functions | default([]) }}'
       scoutModels: '{{ scout_models | default([]) }}'
       scoutDefaults:
         systemPromptFile: '{{ open_webui_scout_system_prompt_file }}'
-        profileImageFile: scout-logo-128.png.b64
+        profileImageFile: scout-avatar-256.png.b64
         toolIds: '{{ open_webui_scout_tool_ids }}'
         suggestionPrompts: '{{ open_webui_scout_default_suggestion_prompts }}'
         capabilities: '{{ open_webui_scout_default_capabilities }}'

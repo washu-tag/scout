@@ -64,22 +64,8 @@
 - name: Create Kubernetes Secret for sensitive env vars
   ansible.builtin.include_tasks: create_secret.yaml
 
-# For air-gapped deployments: ensure NFS directory structure exists BEFORE deploying Ollama
-# Production Ollama mounts NFS read-only, so it can't create these directories itself
-- name: Pre-create Ollama directory structure on NFS (air-gapped)
-  block:
-    - name: Create Ollama blobs and manifests directories
-      ansible.builtin.file:
-        path: '{{ ollama_nfs_path }}/{{ item }}'
-        state: directory
-        mode: '0755'
-      loop:
-        - blobs
-        - manifests
-      delegate_to: '{{ (groups["staging"] | default([inventory_hostname]))[0] }}'
-  when:
-    - air_gapped | default(false) | bool
-    - ollama_nfs_path is defined and ollama_nfs_path | length > 0
+- name: Prepare shared Ollama model storage before Helm
+  ansible.builtin.import_tasks: prepare_model_storage.yaml
 
 # Create Traefik middleware for Content Security Policy (CSP)
 # Mitigates LLM data exfiltration attacks where malicious/manipulated model output
@@ -94,27 +80,45 @@
 
 - name: Mirror Traefik TLS cert into OWUI namespace as CA bundle
   when: open_webui_trust_traefik_ca | bool
-  block:
-    - name: Read Traefik TLS secret
-      no_log: true
-      kubernetes.core.k8s_info:
-        api_version: v1
-        kind: Secret
-        name: '{{ traefik_tls_secret_name }}'
-        namespace: '{{ traefik_namespace }}'
-      register: _traefik_tls_secret
-    - name: Create open-webui-trusted-ca secret
-      no_log: true
-      kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: open-webui-trusted-ca
-            namespace: '{{ chatbot_namespace }}'
-          data:
-            ca.crt: '{{ _traefik_tls_secret.resources[0].data["tls.crt"] }}'
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: traefik_ca_secret
+  vars:
+    traefik_ca_secret_name: open-webui-trusted-ca
+    traefik_ca_secret_namespace: '{{ chatbot_namespace }}'
+
+- name: Publish launchpad frame-location script
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: frame_location
+  vars:
+    frame_location_configmap: open-webui-frame-location
+    frame_location_namespace: '{{ chatbot_namespace }}'
+    frame_location_files: { loader.js: frame-location.js }
+
+- name: Let Open WebUI reach Squid's model gateway port
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: staging_client
+  vars:
+    ns: '{{ chatbot_namespace }}'
+    staging_client: open-webui
+    staging_client_pod_labels:
+      app.kubernetes.io/name: open-webui
+      app.kubernetes.io/component: open-webui
+    staging_client_ports: "{{ [open_webui_https_proxy | urlsplit('port')] if open_webui_https_proxy | length > 0 else [] }}"
+
+# Its Job and token-refresh CronJob request model gateway tokens.
+- name: Let open-webui-bootstrap reach Squid's model gateway port
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: staging_client
+  vars:
+    ns: '{{ chatbot_namespace }}'
+    staging_client: open-webui-bootstrap
+    staging_client_pod_labels:
+      app.kubernetes.io/name: open-webui-bootstrap
+    staging_client_ports: "{{ [open_webui_https_proxy | urlsplit('port')] if open_webui_https_proxy | length > 0 else [] }}"
 
 - name: Parse Helm values
   ansible.builtin.set_fact:
@@ -213,5 +217,6 @@
           icon: chat
           tone: emerald
           link: { subdomain: chat }
+          sandbox: true
           group: core
           weight: 10

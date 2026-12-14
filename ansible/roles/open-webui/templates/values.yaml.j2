@@ -1,5 +1,13 @@
 nameOverride: ''
 namespaceOverride: ''
+podAnnotations:
+  # Rolls the pod when the launchpad frame-location script changes (subPath mount).
+  checksum/frame-location: '{{ frame_location_checksum }}'
+
+readinessProbe:
+  httpGet:
+    path: /health/db
+    port: http
 
 # Image is intentionally NOT pinned here — the OWUI chart's appVersion is the
 # single source of truth. Renovate bumps `open_webui_helm_chart_version` in
@@ -149,6 +157,40 @@ extraResources:
                     port:
                       name: http
 {% endfor %}
+  # loader.js is the launchpad frame-location script at a fixed URL with no
+  # Cache-Control, so browsers would keep running an old copy for days.
+  - apiVersion: traefik.io/v1alpha1
+    kind: Middleware
+    metadata:
+      name: open-webui-no-cache
+      namespace: {{ chatbot_namespace }}
+    spec:
+      headers:
+        customResponseHeaders:
+          Cache-Control: no-cache
+  - apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: {{ open_webui_helm_release_name }}-loader
+      namespace: {{ chatbot_namespace }}
+      annotations:
+        traefik.ingress.kubernetes.io/router.middlewares: >-
+          kube-system-oauth2-proxy-auth@kubernetescrd,
+          {{ chatbot_namespace }}-open-webui-no-cache@kubernetescrd,
+          kube-system-security-headers@kubernetescrd
+    spec:
+      ingressClassName: traefik
+      rules:
+        - host: chat.{{ server_hostname }}
+          http:
+            paths:
+              - path: /static/loader.js
+                pathType: Exact
+                backend:
+                  service:
+                    name: {{ open_webui_helm_release_name }}
+                    port:
+                      name: http
 
 persistence:
   enabled: true
@@ -205,12 +247,12 @@ extraEnvVars:
   # because pod DNS to huggingface.co fails fast, but internet-
   # connected clusters (CI) succeed slowly: ~250MB of model weights
   # over 2-3 minutes, racing the open-webui-bootstrap Job's signin
-  # retry budget and causing atomic Helm rollback. Scout doesn't
-  # actively use RAG (Scout Explorer's function_calling: native
-  # bypasses OWUI's RAG auto-injection per the role README), so
-  # the engine choice is functionally moot — but pointing at Ollama
-  # prevents the HF lookup entirely and makes startup deterministic
-  # everywhere.
+  # retry budget and causing atomic Helm rollback. Scout never
+  # embeds: the bootstrap Job turns on
+  # rag.bypass_embedding_and_retrieval and Scout Explorer models set
+  # file_context: false (see the role README), so the engine choice
+  # is moot — but pointing at Ollama prevents the HF lookup entirely
+  # and makes startup deterministic everywhere.
   - name: RAG_EMBEDDING_ENGINE
     value: 'ollama'
 
@@ -316,6 +358,9 @@ extraEnvVars:
   - name: ENABLE_INITIAL_ADMIN_SIGNUP
     value: 'true'
 
+  - name: BYPASS_ADMIN_ACCESS_CONTROL
+    value: '{{ open_webui_bypass_admin_access_control | bool | string | lower }}'
+
   # Off stops the GitHub poll behind the Settings > About link and update toast.
   - name: ENABLE_VERSION_UPDATE_CHECK
     value: '{{ open_webui_enable_version_update_check | bool | string | lower }}'
@@ -345,9 +390,8 @@ extraEnvVars:
   # gRPC's bundled roots still trust the compromised eMudhra chain (0.13.0); use the system store.
   - name: GRPC_DEFAULT_SSL_ROOTS_FILE_PATH
     value: /etc/ssl/certs/ca-certificates.crt
-  # 0.13 raised the default per-reply tool-call cap from 256 to 1024; keep 256.
   - name: CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS
-    value: '256'
+    value: '{{ open_webui_max_tool_call_iterations }}'
 {% if open_webui_https_proxy %}
   - name: HTTPS_PROXY
     value: '{{ open_webui_https_proxy }}'
@@ -360,17 +404,29 @@ extraEnvVars:
     value: /etc/pki/trust/ca.crt
   - name: SSL_CERT_FILE
     value: /etc/pki/trust/ca.crt
+{% endif %}
 
 volumes:
+  - name: frame-location
+    configMap:
+      name: open-webui-frame-location
+{% if open_webui_trust_traefik_ca | bool %}
   - name: trusted-ca
     secret:
       secretName: open-webui-trusted-ca
       items:
         - key: ca.crt
           path: ca.crt
+{% endif %}
 
 volumeMounts:
   container:
+    # Open WebUI copies build/static/loader.js into the static files it serves.
+    - name: frame-location
+      mountPath: /app/build/static/loader.js
+      subPath: loader.js
+      readOnly: true
+{% if open_webui_trust_traefik_ca | bool %}
     - name: trusted-ca
       mountPath: /etc/pki/trust
       readOnly: true

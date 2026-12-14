@@ -38,6 +38,11 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.supersetRelease.valkeyAuthSecret }}
                   key: REDIS_PASSWORD
+            - name: VALKEY_CACHE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.supersetRelease.valkeyAuthSecret }}
+                  key: VALKEY_CACHE_PASSWORD
             - name: GAMMA_SCHEMA_ACCESS_SCHEMA
               value: {{ .Values.gammaSchemaAccess | quote }}
           command:
@@ -71,11 +76,8 @@ spec:
             - name: dashboard-config
               mountPath: /app/dashboard-config
               readOnly: true
-            {{- if .Values.supersetRelease.trinoCaSecret }}
-            # Mirrors the trino-ca mount on the Superset Deployment so the
-            # import process's DB_CONNECTION_MUTATOR can verify Trino's
-            # self-signed cert at /etc/trino-ca/ca.crt when validating
-            # dataset references during import.
+            {{- if .Values.trino.caConfigMap }}
+            # Mirrors the trino-ca mount on the Superset Deployment.
             - name: trino-ca
               mountPath: /etc/trino-ca
               readOnly: true
@@ -89,10 +91,10 @@ spec:
             name: dashboard-config
             items:
               {{- include "scout-dashboards.configMapItems" . | nindent 14 }}
-        {{- if .Values.supersetRelease.trinoCaSecret }}
+        {{- if .Values.trino.caConfigMap }}
         - name: trino-ca
-          secret:
-            secretName: {{ .Values.supersetRelease.trinoCaSecret }}
+          configMap:
+            name: {{ .Values.trino.caConfigMap }}
             items:
               - key: ca.crt
                 path: ca.crt

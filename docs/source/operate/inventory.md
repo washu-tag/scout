@@ -429,7 +429,7 @@ prometheus_resources:
     memory: 4Gi
 ```
 
-**Services supporting partial overrides:** temporal, postgres, minio, hive, prometheus, grafana, loki, superset, superset_statsd, jupyter_hub, hl7log_extractor, redis_operator, redis_cluster_node, voila, orthanc, dcm4chee, ollama, open_webui, cassandra_system_logger, data_generator
+**Services supporting partial overrides:** temporal, postgres, minio, hive, prometheus, grafana, loki, superset, superset_statsd, jupyter_hub, hl7log_extractor, redis_operator, redis_cluster_node, orthanc, dcm4chee, ollama, open_webui, cassandra_system_logger, data_generator, xnat_postgres
 
 **Services NOT supporting partial overrides** (use flattened variables instead): Trino coordinator/worker, Cassandra (main container), Elasticsearch, HL7 Transformer. These services use individual variables (e.g., `cassandra_max_heap`, `trino_worker_cpu_limit`) because JVM heap sizes drive memory calculations with different multipliers for requests vs limits. Note: Cassandra's system logger sidecar (Vector) does support partial overrides via `cassandra_system_logger_resources`.
 
@@ -489,6 +489,8 @@ trino_coordinator_cpu_request: 1
 trino_coordinator_cpu_limit: 3
 # Optional: Override query memory allocation (default 0.3 = 30% of heap)
 # trino_per_node_query_memory_fraction: 0.3
+# Optional: Longest query text Trino accepts, in characters (default 3,000,000)
+# trino_query_max_length: 3000000
 ```
 
 Memory is computed automatically from heap size (requests = 1x heap, limits = 2x heap).
@@ -498,6 +500,13 @@ Memory is computed automatically from heap size (requests = 1x heap, limits = 2x
 - `query.max-memory` (cluster-wide) is calculated as `worker_count × worker_heap × trino_per_node_query_memory_fraction`
 - These limits scale automatically with worker count and heap size changes
 - Only override `trino_per_node_query_memory_fraction` if you understand [Trino's memory management](https://trino.io/docs/current/admin/properties-resource-management.html)
+
+**Query Length Limit:**
+- `trino_query_max_length` sets Trino's `query.max-length`, the longest query text it accepts, in characters. Longer queries fail with `QUERY_TEXT_TOO_LARGE`.
+- The default, 3,000,000 characters, leaves room for queries listing many IDs: about 200,000 accession numbers. Trino's own default is 1,000,000.
+- The coordinator keeps each finished query for at least 15 minutes, and a long query holds roughly 28 times its length in coordinator heap: about 85 MB at 3,000,000 characters, or about 280 MB at 10,000,000. The default 1 GB coordinator heap has room for several queries at the default limit. **Raise `trino_coordinator_max_heap` before raising this limit**: with a 1 GB heap, a second 10,000,000-character query runs the coordinator out of memory, which restarts Trino and fails every running query. A 3 GB heap handled six such queries in a row.
+- Very long `IN` lists also take longer to plan, and planning runs on the coordinator.
+- GitOps sites set it as `trino_query_max_length` in `cluster-vars`; it defaults to 3,000,000 when unset.
 
 #### MinIO
 
@@ -582,6 +591,80 @@ jupyter_hub_resources:
   limits:
     cpu: 2
     memory: 2G
+
+# Optional site-wide env for notebook pods, e.g. an LLM gateway for coding agents.
+# A key here replaces Scout's own value for that variable, such as HF_HOME. Its
+# ANTHROPIC_* keys, other than credentials, are also written to Claude Code's managed
+# settings, so users cannot override them. See ansible/README.md "VS Code and Coding
+# Agents" for air-gapped requirements.
+jupyter_singleuser_environment:
+  ANTHROPIC_BASE_URL: 'https://llm-gateway.example.org/anthropic'
+  ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-5-direct'
+  ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-5-direct'
+  ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5-direct'
+  # Other Claude Code settings that are env vars belong here too, not in a starter file.
+  CLAUDE_CODE_AUTO_CONNECT_IDE: 'true'
+
+# Optional Claude Code model allowlist, written to the managed settings as
+# availableModels, which users cannot override. Entries match by prefix. This limits
+# Claude Code only; restrict models on the gateway to cover every client.
+jupyter_claude_available_models:
+  - claude-opus-5-5-direct
+  - claude-sonnet-5-direct
+  - claude-haiku-4-5-direct
+
+# Optional Codex requirements, mounted at /etc/codex/requirements.toml, which users
+# cannot override. Pin the gateway provider here rather than in a starter config.toml,
+# so a changed URL reaches every user. Users' keys are exported into env_key's variable.
+# Scout adds its own additional_developer_instructions, so leave that key out.
+jupyter_codex_requirements: |
+  model_provider = "gateway"
+
+  [model_providers.gateway]
+  name = "LLM gateway"
+  base_url = "https://llm-gateway.example.org/v1"
+  env_key = "LLM_GATEWAY_KEY"
+  wire_api = "responses"
+
+# Optional VS Code chat models, in chatLanguageModels.json's format. Whenever VS Code
+# starts, the Scout extension merges them into each user's file, replacing providers of
+# the same name and keeping the user's own, and puts the user's key in place of
+# REPLACE_WITH_YOUR_GATEWAY_KEY. Changes here reach every user.
+jupyter_vscode_chat_models:
+  - name: 'LLM gateway'
+    vendor: customendpoint
+    apiKey: 'REPLACE_WITH_YOUR_GATEWAY_KEY'
+    apiType: responses
+    models:
+      - id: gpt-5.4-mini
+        name: 'GPT-5.4 mini (gateway)'
+        url: https://llm-gateway.example.org/v1/responses
+        apiType: responses
+        toolCalling: true
+        requestHeaders:
+          x-api-key: 'REPLACE_WITH_YOUR_GATEWAY_KEY'
+
+# Optional starter files for each user's home directory, keyed by path relative to home.
+# Each is copied in at pod start only when the user has no file at that path, so users
+# own it after that: changes here reach new users only. Dicts and lists are written as
+# JSON, strings as-is. Use them for per-user values such as key placeholders, which users
+# replace with their own keys. Put shared values such as gateway URLs in
+# jupyter_singleuser_environment, jupyter_codex_requirements and
+# jupyter_vscode_chat_models instead.
+jupyter_user_starter_files:
+  .claude/settings.json:
+    env:
+      ANTHROPIC_AUTH_TOKEN: 'REPLACE_WITH_YOUR_GATEWAY_KEY'
+  .codex/auth.json:
+    OPENAI_API_KEY: 'REPLACE_WITH_YOUR_GATEWAY_KEY'
+  .codex/config.toml: |
+    model = "gpt-5.4-mini"
+
+# Starter VS Code keybindings. The default unbinds the terminal's paste command so the
+# browser's own paste reaches the terminal, which works in every browser. Like other
+# starter files, it is copied only for users without a keybindings.json. To ship no
+# file:
+# jupyter_vscode_keybindings: []
 ```
 
 #### Other Services
@@ -737,6 +820,36 @@ tls_key_path: '/path/to/key.pem'    # Optional TLS key
 minio_volumes_per_server: 2  # Must be >= 2 if minio_hosts has > 1 node
 ```
 
+(valkey-config)=
+#### Valkey
+
+Scout runs two Valkey instances. The shared one holds data that must not be
+lost under memory pressure (oauth2-proxy sessions, Superset's Celery queue, Open
+WebUI); it persists to disk and never evicts. The cache instance, `valkey-cache`,
+holds only evictable query results (Report Viewer's cache and Superset's query
+caches); it never writes to disk and evicts least-recently-used entries once
+full. Each needs its passwords, the cache one per ACL user:
+
+```yaml
+valkey_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+valkey_cache_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+valkey_cache_report_viewer_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+valkey_cache_superset_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+```
+
+Size the cache instance with `valkey_cache_memory_mib` (default 2048). It sets the
+pod's memory request and limit, so the node reserves what the cache can grow to,
+and Valkey's `maxmemory` is three quarters of it:
+
+```yaml
+valkey_cache_memory_mib: 4096
+```
+
+Three Grafana alerts watch them:
+- the shared instance above 75% of its memory limit (`valkey-high-memory-usage-alert.json.j2`);
+- the cache instance evicting constantly, a sign it is too small (`valkey-cache-evictions-alert.json.j2`);
+- the cache pod above 90% of its memory limit (`valkey-cache-memory-alert.json.j2`).
+
 #### Grafana Alerting
 
 Configure alert notifications via Slack or email:
@@ -781,11 +894,9 @@ two additional dashboards are opt-in per inventory.
 # ships. Add bundle names to install more.
 #   core      - Scout main dashboard (default)
 #   quality   - Quality & TAT dashboard
-#   followup  - Follow-up Detection dashboard
 scout_dashboard_bundles:
   - core
   - quality
-  - followup
 ```
 
 Removing a bundle stops **new** installs from receiving its assets, but
@@ -796,10 +907,24 @@ Superset UI). For site-specific dashboards see the README in
 
 #### Report Viewer
 
-Report-viewer requires one secret with no default — the deploy fails without it:
+Report-viewer requires two secrets with no default — the deploy fails without either:
+its database password, and its cache Valkey password (see {ref}`Valkey <valkey-config>`):
 
 ```yaml
 report_viewer_db_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+valkey_cache_report_viewer_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+```
+
+It also caches each user's search cohorts, charts and accession lists in the cache
+Valkey, as that instance's `report-viewer` user (`valkey_cache_report_viewer_password`,
+see {ref}`Valkey <valkey-config>`), so reopening a search or clicking one of its action buttons
+skips the Trino query. A change to the user's permissions or the access policy makes
+older entries unreachable as soon as OPA has the change, and a write to any Delta table
+the query reads does within about a minute; otherwise an entry is served for up to
+`report_viewer_cache_ttl_seconds`. Set it to `0` to turn caching off:
+
+```yaml
+report_viewer_cache_ttl_seconds: 14400  # 4 hours (default); 0 disables the cache
 ```
 
 The search-detail toolbar (Explain Search, Download CSV, and any site-added buttons) is
@@ -832,6 +957,78 @@ for the full field reference, including the `backend-call` action type and its
 two-secret auth scheme. This feature — and report-viewer's browser-facing UI in
 general — only works in on-prem mode today, because report-viewer has no aws-mode
 Ingress yet (ADR 0035).
+
+(launchpad-notices)=
+
+#### Launchpad Notices (optional)
+
+The launchpad can show notices from Scout services and Pluggable Apps under a bell in
+its rail ([Send Notices to the Scout Launchpad](../customize/launchpad-notifications.md)).
+They are off by default. Turning them on gives the launchpad a database on the platform
+Postgres:
+
+```yaml
+enable_notifications: true
+launchpad_postgres_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+```
+
+Then run `make install-launchpad`. It creates a `launchpad` role owning a `launchpad`
+database, puts the connection URL in the `launchpad-db-secret` Secret in the launchpad's
+namespace, and adds a sidecar that collects apps' sender registrations. The launchpad
+creates its tables when it starts. An app sends with a Keycloak service account that
+its fragment asks for, which needs the realm (`make install-auth`) and the fragment
+reconciler of the same release.
+
+- **Connect directly.** The URL names the Postgres primary (`db_host`). Don't point it
+  at a transaction-pooling proxy, such as PgBouncer in transaction mode or RDS Proxy:
+  each launchpad replica keeps a `LISTEN` connection open to hear about notices sent
+  through the others.
+- **Serve HTTP/2.** Each open Scout tab holds a stream to the launchpad. Over HTTP/1.1
+  a browser allows six connections to a host across all its tabs, so the seventh tab
+  stalls. Traefik offers HTTP/2 on its TLS entrypoint by default, and so do AWS ALBs; a
+  proxy in front of them that terminates TLS must offer it as well.
+  `curl -sI --http2 https://<server_hostname>/favicon.ico` should answer `HTTP/2 200`.
+- **Back it up.** The database lives in the platform Postgres, so whatever backs up that
+  cluster at your site covers it; Scout doesn't configure Postgres backups itself. It
+  records who was sent which notice and when they read it, so handle it like the
+  platform's other PHI-adjacent data. Notices are deleted after 90 days.
+- **Turn off one sender.** `launchpad_notification_disabled_senders` takes
+  comma-separated Keycloak client ids. The launchpad refuses their sends and hides the
+  notices they already sent. Taking a client off the list shows its notices again.
+- **Limit how often an app calls.** `launchpad_notification_rate_limit` is the sends
+  and withdrawals each app may make a minute, across all launchpad replicas (default
+  60). Past it the launchpad answers `429` with `Retry-After`.
+- **Turn notices off.** Set `enable_notifications: false` and re-run
+  `make install-launchpad`. The bell goes away. The database and `launchpad-db-secret`
+  stay, so turning notices on again keeps what was there; drop them by hand to remove
+  them.
+
+On a GitOps site these are cluster-vars of the same names (`enable_notifications`,
+`launchpad_notification_disabled_senders`, `launchpad_notification_rate_limit`), with
+`launchpad_postgres_password` in the site's secret values; an aws site creates the
+database in RDS itself (`deploy/required-secrets.md`).
+
+(pluggable-apps-trino)=
+#### Pluggable Apps' Access to Trino
+
+A Pluggable App can query Trino as its signed-in user, or as itself through
+[app views](data_authorization.md#app-views), which it reads unfiltered. Installing the app
+is the approval, so both are offered to every app by default. Narrow either offer
+site-wide:
+
+```yaml
+# Client scopes a fragment may ask for. trino-audience lets an app query as its user;
+# drop it to stop that. Default: trino-audience, plus xnat-audience with enable_xnat.
+keycloak_fragment_reconciler_offered_client_scopes: [trino-audience]
+# App views an app may read as itself, unfiltered: ALL (the default), a list, or [].
+keycloak_fragment_reconciler_offered_app_views: [patient_id_links]
+```
+
+Then run `make install-auth`. An app that names something the site
+no longer offers keeps its Keycloak client but loses that access.
+
+On a GitOps site, `keycloak_fragment_reconciler_offered_app_views` is a cluster-var:
+`ALL`, a comma-separated list, or empty for none.
 
 #### Ollama Models
 
@@ -952,18 +1149,18 @@ Nexus itself is configured in the `staging` vars section of the inventory (see {
 
 #### Notebook Egress Network Policy
 
-By default, JupyterHub's network policy blocks notebook pod egress to private IP ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) while allowing public internet access. When `package_proxy_mode` is `nexus` and the staging node is on a private network, notebook pods cannot reach the Nexus proxy without an explicit egress allowance.
+By default, JupyterHub's network policy blocks notebook pod egress to private IP ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) while allowing public internet access. When the staging node is on a private network, notebook pods cannot reach the Nexus proxy, or the Squid proxy that carries their outbound HTTPS in air-gapped deployments with a coding-agent gateway configured, without an explicit egress allowance. In that case the Jupyter deploy fails until this is set.
 
 ```yaml
 # CIDR notation required — use /32 for a single IP
 jupyter_egress_allow_cidr: '10.27.107.0/24'
 ```
 
-Set this to the staging node's IP (`/32`) or subnet CIDR to allow notebook pods to connect to the package proxy. Leave empty (default) when the staging node is reachable via a public or non-private IP.
+Set this to the staging node's IP (`/32`) or subnet CIDR to allow notebook pods to connect to the package and Squid proxies. Leave empty (default) when the staging node is reachable via a public or non-private IP.
 
 #### JupyterLab Extension Manager
 
-Control whether users can install and manage JupyterLab extensions:
+Control whether users can install and manage JupyterLab and VS Code extensions:
 
 ```yaml
 # Extension Manager configuration
@@ -975,6 +1172,8 @@ jupyter_extension_manager_mode: 'disabled'  # Options: 'disabled', 'readonly', '
 - **`disabled`** (Scout default, recommended): Completely hides the Extension Manager icon from JupyterLab. Users cannot see or access extension installation UI. This is the recommended setting for air-gapped and production environments where extension installation is not desired.
 - **`readonly`**: Shows the Extension Manager UI with a list of installed extensions. Users can enable or disable extensions that are already installed in the image, but cannot install new ones from PyPI.
 - **`enabled`**: Full extension management capabilities. Users can search for, install, and manage extensions from PyPI. Only recommended for development environments with internet access and where users need to customize their JupyterLab environment.
+
+The same setting covers VS Code. In `disabled` and `readonly`, VS Code loads only the extensions built into the image (Claude Code, Python, Jupyter); installing from the marketplace or from a `.vsix` file fails, and extensions a user installed earlier stop loading. In `enabled`, users can install VS Code extensions into their home directory, including by uploading a `.vsix` file.
 
 :::{note}
 In air-gapped environments, users cannot install extensions anyway due to lack of PyPI access. The `disabled` mode provides a cleaner user experience by hiding the non-functional Extension Manager UI.
@@ -1004,11 +1203,13 @@ The confidential client requires a secret — required only when `enable_xnat` i
 keycloak_xnat_client_secret: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
 ```
 
-XNAT's CNPG-managed Postgres also needs a password when enabled:
+XNAT runs its own Postgres cluster, separate from Scout's shared one, which also needs a password when enabled:
 
 ```yaml
 xnat_postgres_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
 ```
+
+Its defaults are sized for development. For production, set `xnat_postgres_storage_size`, `xnat_postgres_resources` and `xnat_postgres_parameters` (and optionally `xnat_postgres_storage_class`, which defaults to `xnat_storage_class`); `inventory.example.yaml` has a starting point. Size storage generously, because local-path volumes can't be enlarged later.
 
 So does `xnat_admin_password`, which seeds XNAT's built-in `admin` account on first boot via the `[system] defaultAdminPassword` preference, replacing XNAT's insecure `admin:admin` default. **The deploy fails if it is unset**, so a deployed XNAT never ships with the default admin credentials. Set a strong, vault-encrypted value:
 
@@ -1018,6 +1219,46 @@ xnat_admin_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vau
 
 Outbound emails will be sent from the `xnat_admin_email` value. This must be overriden with a real address; the 
 default placeholder `admin@{{ server_hostname }}` may not exist.
+
+XNAT site roles such as `Administrator`, and roles that XNAT plugins define, follow Keycloak groups through the XNAT role reconciler (ADR 0044), which
+`make install-xnat` deploys after XNAT. By default members of `/scout-admin` get
+`Administrator`, and lose it about a minute after they leave the group, are disabled or
+are offboarded. The reconciler uses its own local XNAT account and Keycloak client, which
+need two more vault-encrypted values when `enable_xnat` is `true`:
+
+```yaml
+keycloak_xnat_role_reconciler_svc_client_secret: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+xnat_role_reconciler_xnat_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+```
+
+The reconciler runs live: it removes `Administrator` from every XNAT account linked to
+Keycloak whose user is not a direct member of `/scout-admin`. When you add it to an XNAT
+that already has XNAT site roles granted by hand, set `xnat_role_reconciler_dry_run: true`
+first: the reconciler then logs the changes it would make and applies none. Review them on
+the Grafana dashboard "XNAT role sync" or in its log, then set dry-run back to false.
+Setting the mapping list replaces the whole default list:
+
+```yaml
+xnat_role_reconciler_mappings:
+  - { keycloak_group: /scout-admin, xnat_role: Administrator }
+  - { keycloak_group: /xnat-form-manager, xnat_role: CustomFormManager }
+```
+
+A mapped group other than `/scout-admin` and `/scout-user` has to exist in Keycloak. Declare it in
+`keycloak_site_groups` and `make install-auth` creates it, and administrators then add and
+remove its members from the user console on the launchpad:
+
+```yaml
+keycloak_site_groups:
+  - name: xnat-form-manager
+    display_name: Form managers                               # optional
+    description: Can build and publish custom forms in XNAT   # optional
+```
+
+A name is lowercase letters, digits and hyphens, and cannot start with `scout-`. Removing a
+group from the list leaves it in Keycloak; delete it in the Keycloak admin console.
+
+The `xnat_role_reconciler` role README has the details and the runbook for its alerts.
 
 Plugins beyond the bundled openid plugin are **additive**: entries in `xnat_plugins` are installed *in addition to* the role's `xnat_plugins_default` (which carries the required openid plugin), so you never repeat or risk dropping it. Each entry names a source (`file`, `url`, `coordinates`, `s3`, or `image`) and optional config files — see the `xnat` role README.
 
@@ -1032,14 +1273,24 @@ xnat_plugin_s3_secret_access_key: $(echo -n ... | ansible-vault encrypt_string -
 The remaining XNAT variables have sane defaults and only need to be set to override them:
 
 ```yaml
-# Site config seeded on XNAT's first boot (skips the setup wizard).
+# The name Scout shows users for this XNAT (default: XNAT Core Services)
+xnat_site_name: XNAT Core Services
+
+# The description on XNAT's launchpad chip, which is titled xnat_site_name. The
+# chip sits in the launchpad's Imaging section, which launchpad_imaging_group_title
+# and launchpad_imaging_group_description rename.
+xnat_launchpad_description: Store, organize, and process imaging studies
+
+# Site config seeded on XNAT's first boot (skips the setup wizard). The site ID
+# prefixes XNAT-generated IDs: a letter, then letters, digits and underscores,
+# at most 24 characters.
 xnat_site_id: SCOUT
 
 # Namespace where XNAT is deployed (default: xnat)
 xnat_namespace: xnat
 
-# XNAT Helm chart version to deploy from GHCR (default: 3.3.0)
-xnat_chart_version: 3.3.0
+# XNAT Helm chart version to deploy from GHCR (default: 5.0.1)
+xnat_chart_version: 5.0.1
 
 # ghcr.io/nrgxnat/xnat image tag (default: 1.10.1)
 xnat_image_tag: '1.10.1'

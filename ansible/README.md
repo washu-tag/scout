@@ -334,7 +334,7 @@ This works through Ansible's `combine` filter with `recursive=true`. Role defaul
 **Services supporting partial resource overrides:**
 - temporal, postgres, minio, hive, prometheus, grafana, loki
 - superset, superset_statsd, jupyter_hub, hl7log_extractor
-- redis_operator, redis_cluster_node, voila, orthanc, dcm4chee
+- redis_operator, redis_cluster_node, orthanc, dcm4chee
 - ollama, open_webui
 
 **Services NOT supporting partial overrides** (use flattened variables instead):
@@ -457,6 +457,46 @@ Harbor project, for the admission policy). See ADR 0041.
 ```yaml
 logins: "{{ {'name': app.name, 'chart': app.chart, 'registry': app.registry | default(none), 'registries': app.registries | default(none)} | pluggable_app_logins }}"
 chart_login: "{{ logins | pluggable_app_login_for(app.chart) }}"  # None when no login covers it
+```
+
+#### `xnat_role_reconciler_needed_repairs`, `xnat_role_reconciler_account_state`, `xnat_role_reconciler_sso_linked`
+
+Used by the xnat_role_reconciler role (ADR 0044). `xnat_role_reconciler_needed_repairs`
+keeps the repair requests for the reconciler's XNAT account that XNAT's answers show are
+needed: the "enabled and verified" `PUT` when the account is not both, the password
+`PUT` when the sign-in with the reconciler's credentials did not answer 200, and one
+role `PUT` per missing XNAT site role. A request whose need cannot be read from the
+answers is kept. `xnat_role_reconciler_account_state` reads `absent`, `disabled`,
+`enabled` or `unknown` from the account's enabled flag and XNAT's login list: the
+enabled flag decides when XNAT answers it with a boolean, and the account is `absent`
+only when a non-empty login list lacks it (XNAT answers an empty list when its query
+fails).
+`xnat_role_reconciler_sso_linked` is true when the account's auth details hold any
+method other than XNAT's own password (`localdb`), and raises on an answer that is not
+a JSON list.
+
+```yaml
+repairs: "{{ requests | xnat_role_reconciler_needed_repairs(account_stdout, roles_stdout, signin_stdout) }}"
+state: "{{ login | xnat_role_reconciler_account_state(logins_stdout, enabled_stdout) }}"
+linked: "{{ auth_details_stdout | xnat_role_reconciler_sso_linked }}"
+```
+
+#### `xnat_api_responses`
+
+Removes the secrets from the registered results of the xnat role's
+`tasks/xnat_api.yaml` calls to XNAT's REST API. `xnat_api_failures` lists the
+results whose status the request does not accept, which is all the role's status
+check prints. Each registered result holds the request, whose body can carry a
+password, and a failed call's message, which can quote the command with the admin
+password and the base64 request body. Each result the filter returns holds the
+request's method, path, label and accepted-status regex, and `stdout`: the HTTP
+status line, then the response body only for a request sent without a body or
+marked `show_response`. A failed call's message comes back with the admin password
+and the request body masked.
+
+```yaml
+_xnat_api_responses: "{{ _xnat_api_calls | xnat_api_responses(xnat_admin_password) }}"
+failures: "{{ _xnat_api_responses | xnat_api_failures }}"
 ```
 
 ### Creating Custom Filters
@@ -616,6 +656,70 @@ jupyter_profiles:
       extra_resource_limits:
         nvidia.com/gpu: '1'
 ```
+
+### VS Code and Coding Agents
+
+Every notebook server also runs VS Code in the browser
+([code-server](https://github.com/coder/code-server)) with the Claude Code and Codex
+coding agents. Each profile gets an **Interface** option, VS Code (the default),
+JupyterLab, or Terminal, that picks the page the server opens on. The choices are
+`jupyter_interfaces`. To change the default for one profile, override only the
+`default` flags in that profile:
+
+```yaml
+jupyter_profiles:
+  - '{{ jupyter_cpu_profile }}'
+  - display_name: 'GPU'
+    # ...
+    profile_options:
+      interface:
+        choices:
+          vscode:
+            default: false
+          jupyterlab:
+            default: true
+```
+
+Users bring their own LLM keys (see the user docs). To point everyone at a shared
+gateway, set it in inventory. A key in `jupyter_singleuser_environment` also replaces
+Scout's own value for that variable, such as `HF_HOME`. Its `ANTHROPIC_*` keys, other
+than credentials, are also written to Claude Code's managed settings, and
+`jupyter_codex_requirements` is mounted as Codex's `/etc/codex/requirements.toml`, so
+users cannot override the gateway:
+
+```yaml
+jupyter_singleuser_environment:
+  ANTHROPIC_BASE_URL: 'https://llm-gateway.example.org/anthropic'
+jupyter_codex_requirements: |
+  model_provider = "gateway"
+
+  [model_providers.gateway]
+  name = "LLM gateway"
+  base_url = "https://llm-gateway.example.org/v1"
+  env_key = "LLM_GATEWAY_KEY"
+  wire_api = "responses"
+```
+
+For VS Code chat, set `jupyter_vscode_chat_models`. The Scout extension merges it into
+each user's `chatLanguageModels.json` whenever VS Code starts, so model and URL changes
+reach existing users. Keep per-user values, such as key placeholders, in
+`jupyter_user_starter_files`.
+
+Claude Code, Codex and VS Code chat also get Scout's knowledge from
+`scout_knowledge_dir` (ADR 0047): `notebook/notebook.md` and `core.md` as Claude Code's
+managed `CLAUDE.md`, as Codex's `additional_developer_instructions`, which the role puts
+ahead of `jupyter_codex_requirements` in `requirements.toml`, and as a VS Code
+instructions file. The skills in `skills/` and `notebook/skills/` go under
+`/etc/claude-code/.claude/skills`, `/etc/codex/skills` and `/opt/scout/vscode/skills`,
+and VS Code chat reads `/opt/scout/vscode` through a `~/.scout-vscode` link, since it
+only accepts folders under home.
+
+On air-gapped clusters, add the gateway domain to `squid_llm_domains` and make sure
+`jupyter_egress_allow_cidr` covers the staging node. Notebook pods reach it through
+Squid's LLM port.
+
+VS Code needs a slightly looser Content Security Policy than the rest of Scout, so
+JupyterHub uses its own `jupyter-security-headers` middleware.
 
 ### Completely Replacing Default Profiles
 

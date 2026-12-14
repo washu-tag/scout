@@ -87,11 +87,13 @@ final class BundleAssembler {
      * @param enabled    {@link org.keycloak.models.UserModel#isEnabled()}
      * @param groups     list of group names the user belongs to; never null
      * @param attributes {@link org.keycloak.models.UserModel#getAttributes()}
+     * @param appViews   the app views a service account's client grants, or
+     *                   null when the user is not a service account
      * @return a payload map suitable for inclusion under
      *         {@code data.users.&lt;username&gt;} in the bundle
      */
-    static Map<String, Object> userPayload(
-            boolean enabled, List<String> groups, Map<String, List<String>> attributes) {
+    static Map<String, Object> userPayload(boolean enabled, List<String> groups,
+            Map<String, List<String>> attributes, List<String> appViews) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("enabled", enabled);
         payload.put("groups", groups != null ? groups : List.of());
@@ -111,6 +113,13 @@ final class BundleAssembler {
                 }
                 payload.put(key, e.getValue());
             }
+        }
+        // After the attributes, so that no attribute can supply either.
+        payload.put("service_account", appViews != null);
+        if (appViews != null) {
+            payload.put("app_views", appViews);
+        } else {
+            payload.remove("app_views");
         }
         return payload;
     }

@@ -10,9 +10,17 @@ nothing XNAT is created — and the Keycloak realm omits the `xnat` client and t
 `xnat-access` role (gated on the realm's `enableXnat` value in
 `helm/keycloak-config-cli/files/scout-realm.json`).
 
-> **Toggle-off caveat:** flipping `enable_xnat` from true back to false deletes
-> the `xnat` Keycloak client on the next `make install-auth` (keycloak-config-cli
-> reconciles the realm), orphaning provisioned XNAT users.
+XNAT site roles (`Administrator`, plugin roles) follow Keycloak groups through the
+`xnat_role_reconciler` role, which this playbook runs after XNAT (ADR 0044).
+
+> **Toggle-off caveat:** flipping `enable_xnat` from true back to false leaves
+> the `xnat` Keycloak client and its `xnat-access` role in Keycloak
+> (keycloak-config-cli runs in no-delete mode). Deleting the client by hand
+> orphans provisioned XNAT users. The toggle does remove the grant of
+> `xnat-access` from the Keycloak groups `/scout-user` and `/scout-admin`, so
+> Keycloak sign-in to an XNAT that still runs is refused. The Keycloak client
+> `xnat_role_reconciler_svc` (the XNAT role reconciler's service account, with the
+> realm-management role `view-users`) also stays until it is deleted by hand.
 
 > **Authorization note:** oauth2-proxy admits approved Scout users at the edge,
 > and the openid plugin then requires the `xnat-access` client role, both at
@@ -23,6 +31,20 @@ nothing XNAT is created — and the Keycloak realm omits the `xnat` client and t
 > in `prefs-override.ini`), and XNAT alias tokens they have already created keep
 > working until they expire. ADR 0026 records the earlier posture, when the role
 > was not enforced.
+>
+> Requests to `/data/`, `/REST/` and `/xapi/` whose `Authorization` headers are all
+> bearer tokens skip oauth2-proxy, which doesn't accept bearer tokens, and go straight
+> to XNAT with their cookies removed (the `xnat-bearer` IngressRoute), so XNAT
+> authenticates them by the token alone. Desktop tools such as XNAT Workstation, and
+> scripts, sign in through the realm's public `xnat-tools` client and call XNAT this way.
+> Their tokens name XNAT twice in `aud`, as `xnat` and as `https://xnat.<server_hostname>`,
+> so a desktop tool can check that a token is for this XNAT before it sends it. The plugin
+> checks the `xnat` audience and the `xnat-access` role, and refuses a token for a user
+> with no XNAT account. Only the `scout-user` group
+> grants `xnat-access`, and it also grants the edge's `oauth2-proxy-user`, so a
+> bearer request meets at least the edge's bar. The same route also serves the public
+> `/.well-known/oauth-protected-resource` document, from which the Workstation learns
+> the realm and its client ID; the openid plugin publishes it.
 
 ## How it deploys
 
@@ -35,14 +57,67 @@ nothing XNAT is created — and the Keycloak realm omits the `xnat` client and t
 2. **Secrets** (`create_secrets.yaml`): all Secrets are created by Ansible and
    referenced by name in the templated values — the chart owns no Secrets. This
    includes the first-boot `xnat-prefs-init`, the every-boot `xnat-prefs-override`
-   (which pins the session timeout to the Scout SSO lifetime), per-plugin config
-   Secrets, and any Pattern-A jar Secrets.
-3. **Values** (`templates/values.yaml.j2`): templated from inventory, including
+   (which pins the session timeout to the Scout SSO lifetime, and holds any
+   [DICOM file name](#dicom-file-names) settings), the database
+   credentials, per-plugin config Secrets, and any Pattern-A jar Secrets.
+3. **Database** (`postgres.yaml`): XNAT's own CNPG cluster, outside the Helm
+   release. See [Database](#database).
+4. **Values** (`templates/values.yaml.j2`): templated from inventory, including
    the generated `plugins` / `authplugins` / `extraConfig` / `extraVolumes` blocks
    derived from `xnat_plugins_all`. The role writes no `initContainers` of its
    own — the chart renders one per plugin from the `plugins` map.
-4. **Helm install** via the shared `deploy_helm_chart` wrapper, with a 20-minute
+5. **Helm install** via the shared `deploy_helm_chart` wrapper, with a 20-minute
    `--wait` to cover Hibernate's first-boot DDL.
+6. **Launchpad chip**: the `xnat-launchpad` ConfigMap puts XNAT in the launchpad's
+   Imaging section, titled `xnat_site_name` and described by
+   `xnat_launchpad_description`. Every Scout user sees it, but only users with
+   `xnat-access` can get in.
+
+## Database
+
+XNAT uses its own CloudNativePG cluster, `xnat-postgres`, separate from Scout's
+shared one; the chart's bundled database is turned off. It runs Scout's pinned
+Postgres image (`postgres_image_tag`). The role defaults are sized for dev; size
+prod in inventory with `xnat_postgres_storage_size`, `xnat_postgres_storage_class`
+(default `xnat_storage_class`), `xnat_postgres_resources` (merged over
+`xnat_postgres_resources_default`), `xnat_postgres_parameters` (replaces the
+default dict) and `xnat_postgres_instances`. `inventory.example.yaml` has a
+starting point. Set the storage size generously: local-path volumes can't be
+enlarged later.
+
+Each XNAT replica opens up to 40 database connections, so keep `max_connections`
+above 40 × `xnat_replica_count` with some headroom. The database's metrics appear
+on Grafana's CloudNativePG dashboard (namespace `xnat`).
+
+An XNAT deployed with the chart's bundled database has to be wiped or migrated
+before it moves to this one, because Helm deletes the bundled cluster on upgrade.
+The role stops with the wipe steps if it finds one.
+
+### Migrating the chart's database
+
+To keep the data, hand the existing cluster to the role instead of wiping it:
+
+1. Stop XNAT (`kubectl -n xnat scale statefulset xnat --replicas=0`) and back up
+   the database: `pg_dump`, or hibernate the cluster (annotation
+   `cnpg.io/hibernation=on`), copy its volume, and remove the annotation.
+2. Take the cluster out of the Helm release so the next upgrade keeps it and the
+   role's check passes: annotate the `xnat-postgres` Cluster and the chart's
+   `xnat-postgres-app-credentials` Secret with `helm.sh/resource-policy=keep`, and
+   remove the Cluster's `app.kubernetes.io/managed-by` label and its
+   `meta.helm.sh/release-name` and `meta.helm.sh/release-namespace` annotations.
+3. Upgrade Postgres in place to the major version of `postgres_image_tag`
+   (CloudNativePG 1.26 or later). The upgrade needs the old and new images built
+   on the same OS, and the chart's image is older, so first set the Cluster's
+   `spec.imageName` to a Postgres image of the current major version on the same
+   OS as `postgres_image_tag` (for example `15.20-system-trixie` before
+   `18.3-system-trixie`) and wait for the cluster to be healthy. Then set it to
+   `postgres_image:postgres_image_tag`.
+4. Run `make install-xnat`. The role applies its spec to the cluster, with
+   credentials in `xnat-postgres-credentials` (the same `xnat_postgres_password`),
+   and brings XNAT back.
+
+The chart's `xnat-postgres-app-credentials` Secret is unused afterwards and can be
+deleted.
 
 ## Plugins
 
@@ -219,12 +294,83 @@ Grafana. The chart's bundled bokysan/postfix subchart is disabled
 > `prefs-init.ini` only seeds preferences on **first boot**; afterward change
 > them via the admin UI / config service.
 
+## DICOM receivers
+
+`xnat_dicom_scp_receivers` declares XNAT's DICOM C-STORE receivers. After each
+deploy, `tasks/configure_dicom_scp.yaml` makes every listed receiver match its
+entry through XNAT's `/xapi/dicomscp` API, keyed on AE title + port: it creates a
+missing one and updates only the fields that differ. Receivers you don't list are
+left alone. The enabled receivers' ports are exposed on the `xnat-dicom-scp`
+Service (`xnat_dicom_scp_service_type`, NodePort by default).
+
+The default lists the `XNAT:8104` receiver that XNAT creates on first boot, so it
+changes nothing. To turn that receiver off and add others:
+
+```yaml
+xnat_dicom_scp_receivers:
+  - {ae_title: XNAT, port: 8104, enabled: false}
+  - ae_title: MYAE
+    port: 8105
+    settings:                       # any other field of the /xapi/dicomscp API
+      identifier: myObjectIdentifier
+      customProcessing: true
+```
+
+## Site-wide anonymization
+
+`xnat_site_anon_script_file` names a file holding XNAT's site-wide DicomEdit
+script, which XNAT applies to every DICOM import, and `xnat_site_anon_enabled`
+turns it on or off. After each deploy, `tasks/configure_site_anon.yaml` compares
+them with XNAT's `/xapi/anonymize/settings` and writes only what differs. Either
+one left unset keeps XNAT's current value, so by default the role changes nothing.
+
+The file is read on the machine that runs Ansible. A relative path starts from the
+directory that holds the inventory file; if the inventory is a symlink, from the
+directory of the file it links to. A path that names no file fails the deploy
+before anything is installed.
+
+```yaml
+xnat_site_anon_enabled: true
+xnat_site_anon_script_file: ../../de-script/site-anon.das
+```
+
+## DICOM file names
+
+XNAT names each DICOM file it receives from its `dicomFileNameTemplate`
+preference, filled in from the file as received, before anonymization. XNAT's
+default template starts with `${StudyInstanceUID}`, so a site whose anonymization
+script replaces UIDs still stores the original Study Instance UID in every file
+name. Such a site should set a template that keeps UIDs out of file names.
+
+`xnat_dicom_file_name_template` sets the template, and
+`xnat_use_sop_instance_uid_to_identify_dicom` sets
+`useSopInstanceUidToUniquelyIdentifyDicom`. XNAT's
+[DICOM Instance File Naming and Uniqueness](https://wiki.xnat.org/documentation/dicom-instance-file-naming-and-uniqueness)
+page explains both, including the template syntax and why to identify files by
+SOP Instance UID before changing the template.
+
+```yaml
+xnat_dicom_file_name_template: '${SeriesNumber}-${InstanceNumber}-${HashSOPClassUIDWithSOPInstanceUID}'
+xnat_use_sop_instance_uid_to_identify_dicom: true
+```
+
+Both go in `prefs-override.ini`, so XNAT applies them on every restart. Unset,
+they're left out and XNAT keeps its own values. XNAT stores what it applies, so
+unsetting a variable later keeps the last value rather than restoring XNAT's
+default. The role doesn't check the template; XNAT fails to start if it names a
+tag that isn't a DICOM keyword.
+
 ## Key variables
 
 See `defaults/main.yaml`. Commonly set in inventory: `enable_xnat`,
 `keycloak_xnat_client_secret`, `xnat_postgres_password`, `xnat_admin_password`,
-`xnat_site_id`, `xnat_admin_email`, `xnat_smtp_host`, `xnat_plugins`,
-`xnat_chart_version`, `xnat_image_tag`.
+`xnat_site_name`, `xnat_launchpad_description`, `xnat_site_id`, `xnat_admin_email`,
+`xnat_smtp_host`, `xnat_plugins`, `xnat_dicom_scp_receivers`,
+`xnat_site_anon_script_file`, and the `xnat_postgres_*` sizing variables. Chart and
+image versions are pinned in `group_vars/all/versions.yaml`.
+
+Startup and readiness use the unauthenticated `/xapi/siteConfig/buildInfo`
+endpoint; liveness checks the TCP listener.
 
 `keycloak_xnat_client_secret`, `xnat_postgres_password`, and
 `xnat_admin_password` are **required** when `enable_xnat` is true; the role

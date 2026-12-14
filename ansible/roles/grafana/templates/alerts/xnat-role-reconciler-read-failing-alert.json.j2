@@ -1,0 +1,101 @@
+{%- if enable_xnat | default(false) | bool %}
+{
+  "apiVersion": 1,
+  "groups": [
+    {
+      "orgId": 1,
+      "name": "1m-evaluations",
+      "folder": "Scout",
+      "interval": "1m",
+      "rules": [
+        {
+          "uid": "xnat_role_rec_read_failing_alert_01",
+          "title": "XNAT Role Reconciler: XNAT Reads Failing",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus_datasource_01",
+              "model": {
+                "editorMode": "code",
+                "expr": "sum(increase(scout_xnat_role_reconciler_read_failures_total{namespace=\"[% xnat_namespace %]\"}[1h]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "B",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [3.5],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": []
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "B",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "for": "0s",
+          "annotations": {
+            "summary": "XNAT answered more than 3 reads of the XNAT role reconciler with an error or an incomplete list in one hour, so grants or the full read of XNAT wait.",
+            "description": "See the call label (holders, logins, links, settings, roles) and event=holder_read_failed, login_list_failed, link_read_failed, full_read_list_failed or protected_settings_unreadable (status). Runbook: ansible/roles/xnat_role_reconciler/README.md, section \"A10 XNAT reads failing\".",
+            "URL": "[% server_hostname %]"
+          },
+          "labels": {},
+          "isPaused": [% alert_is_disabled | default(false) | bool | tojson %],
+          "notification_settings": {
+            "receiver": "[% grafana_alert_contact_point %]"
+          }
+        }
+      ]
+    }
+  ]
+}
+{%- else %}
+{
+  "apiVersion": 1,
+  "deleteRules": [
+    {
+      "orgId": 1,
+      "uid": "xnat_role_rec_read_failing_alert_01"
+    }
+  ]
+}
+{%- endif %}

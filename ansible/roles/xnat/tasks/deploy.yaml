@@ -32,6 +32,17 @@
       change the existing account.
     quiet: true
 
+# XNAT's admin UI enforces this rule, but prefs-init.ini bypasses it.
+- name: Validate the site ID
+  ansible.builtin.assert:
+    that:
+      - xnat_site_id | string is match('^[A-Za-z][A-Za-z0-9_]{0,23}$')
+    fail_msg: >-
+      xnat_site_id must start with a letter and contain only letters, digits and
+      underscores, at most 24 characters. Put a name with spaces in
+      xnat_site_name instead.
+    quiet: true
+
 # Plugin names/entries become Kubernetes object names (Secrets, volumes, init
 # containers), which must be lowercase RFC 1123 — fail fast with a clear
 # message instead of a mid-deploy API-server rejection.
@@ -52,6 +63,28 @@
       (a-z, 0-9, '-'; start/end alphanumeric) — they become Kubernetes Secret,
       volume, and init-container names. Offending values: {{ _bad_names }}
     quiet: true
+
+- name: Locate the site-wide anonymization script
+  when: xnat_site_anon_script_file | default('', true) | length > 0
+  ansible.builtin.set_fact:
+    _xnat_site_anon_script_path: >-
+      {{ [inventory_file | realpath | dirname, xnat_site_anon_script_file | expanduser] | path_join | realpath }}
+
+- name: Validate the site-wide anonymization script
+  when: _xnat_site_anon_script_path is defined
+  ansible.builtin.assert:
+    that:
+      - _xnat_site_anon_script_path is file
+    fail_msg: >-
+      xnat_site_anon_script_file resolves to {{ _xnat_site_anon_script_path }},
+      which is not a file. A relative path starts from the directory that holds
+      the inventory file, after following symlinks.
+    quiet: true
+
+- name: Read the site-wide anonymization switch
+  when: xnat_site_anon_enabled not in [none, '']
+  ansible.builtin.set_fact:
+    _xnat_site_anon_enabled: '{{ xnat_site_anon_enabled | bool }}'
 
 - name: Create namespace
   ansible.builtin.include_role:
@@ -134,6 +167,9 @@
 - name: Create Kubernetes Secrets
   ansible.builtin.include_tasks: create_secrets.yaml
 
+- name: Deploy the XNAT Postgres cluster
+  ansible.builtin.include_tasks: postgres.yaml
+
 # Stage a locally-built WAR / plugin jars into MinIO; the chart's developWar
 # init containers (values.yaml.j2) pull them at pod start. Dev/test only —
 # no-op unless xnat_dev_war / xnat_dev_plugins is set.
@@ -149,12 +185,73 @@
   ansible.builtin.include_tasks: dev_activemq.yaml
   when: xnat_dev_activemq | bool
 
+- name: Publish launchpad frame-location script
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: frame_location
+  vars:
+    frame_location_configmap: xnat-frame-location
+    frame_location_namespace: '{{ xnat_namespace }}'
+    frame_location_file: scout-frame-location.jar
+
+# The global security headers, except that XNAT's own UI and the launchpad may
+# frame its pages. The ingress and the bearer route both use it.
+- name: Apply the same-origin security headers middleware
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: traefik.io/v1alpha1
+      kind: Middleware
+      metadata:
+        name: security-headers-sameorigin
+        namespace: '{{ xnat_namespace }}'
+      spec:
+        headers:
+          stsSeconds: 31536000
+          stsIncludeSubdomains: true
+          frameDeny: false
+          customFrameOptionsValue: SAMEORIGIN
+          contentTypeNosniff: true
+          referrerPolicy: strict-origin-when-cross-origin
+          contentSecurityPolicy: >-
+            default-src 'self';
+            script-src 'self' 'unsafe-inline' 'unsafe-eval';
+            style-src 'self' 'unsafe-inline';
+            img-src 'self' data: blob:;
+            font-src 'self' data:;
+            connect-src 'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }};
+            form-action 'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }};
+            frame-ancestors {{ traefik_sameorigin_frame_ancestors }}
+          customResponseHeaders:
+            Permissions-Policy: 'camera=(), microphone=(), geolocation=(), payment=()'
+            Cross-Origin-Opener-Policy: 'same-origin'
+            X-Powered-By: ''
+            Server: ''
+
 # no_log: the rendered values contain xnat_postgres_password — a parse failure
 # (or -vvv) would otherwise print the whole document including the secret.
 - name: Parse Helm values
   no_log: true
   ansible.builtin.set_fact:
     xnat_helm_chart_values: "{{ lookup('template', 'values.yaml.j2') | from_yaml }}"
+
+# Init containers download coordinates and s3 plugins from Nexus.
+- name: Let XNAT reach Nexus
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: staging_client
+  vars:
+    ns: '{{ xnat_namespace }}'
+    staging_client: xnat
+    staging_client_pod_labels:
+      app.kubernetes.io/name: xnat
+      app.kubernetes.io/instance: '{{ xnat_helm_release_name }}'
+    staging_client_ports: >-
+      {{ [maven_proxy_url | urlsplit('port') | default(443, true)]
+         if package_proxy_mode | default('none') == 'nexus'
+            and (xnat_plugins_all | selectattr('source.type', 'equalto', 'coordinates') | list | length > 0
+                 or xnat_s3_plugin_sources | length > 0)
+         else [] }}
 
 - name: Deploy XNAT using Helm
   ansible.builtin.include_role:
@@ -174,6 +271,15 @@
     helm_chart_create_namespace: false
     helm_chart_values: '{{ xnat_helm_chart_values }}'
     helm_chart_timeout: '{{ xnat_helm_timeout }}'
+
+- name: Remove the copy of the same-origin headers middleware the traefik role used to apply
+  kubernetes.core.k8s:
+    state: absent
+    api_version: traefik.io/v1alpha1
+    kind: Middleware
+    name: security-headers-sameorigin
+    namespace: '{{ traefik_namespace }}'
+  when: traefik_namespace != xnat_namespace
 
 # XNAT is session-based and Traefik load-balances across pod endpoints, so with
 # >1 replica the login/openid handshake bounces between pods (no shared session
@@ -196,8 +302,38 @@
           traefik.ingress.kubernetes.io/service.sticky.cookie: 'true'
           traefik.ingress.kubernetes.io/service.sticky.cookie.name: xnat_lb
 
+- name: Route bearer-token API requests
+  ansible.builtin.include_tasks: bearer_route.yaml
+
+- name: Publish launchpad catalog entry
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: launchpad_catalog
+  vars:
+    catalog_configmap_name: xnat-launchpad
+    catalog_namespace: '{{ xnat_namespace }}'
+    catalog_document:
+      apiVersion: launchpad.scout.xnat.org/v1alpha1
+      kind: Catalog
+      chips:
+        - id: xnat
+          title: "{{ xnat_site_name | default('', true) | trim or 'XNAT Core Services' }}"
+          description: '{{ xnat_launchpad_description }}'
+          icon: archive
+          tone: cyan
+          link: { subdomain: xnat }
+          group: imaging
+          weight: 10
+
 # Point container-service at the Kubernetes backend (not the local Docker
 # socket). Post-deploy + idempotent; no-op unless CS is enabled.
 - name: Configure the container-service Kubernetes backend
   ansible.builtin.include_tasks: configure_cs.yaml
   when: xnat_container_service | bool
+
+- name: Configure the site-wide anonymization script
+  ansible.builtin.include_tasks: configure_site_anon.yaml
+  when: _xnat_site_anon_script_path is defined or _xnat_site_anon_enabled is defined
+
+- name: Configure the DICOM SCP receivers
+  ansible.builtin.include_tasks: configure_dicom_scp.yaml

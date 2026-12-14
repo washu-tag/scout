@@ -1,0 +1,13 @@
+{{- if .Values.dashboard.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "xnat-role-reconciler.fullname" . }}-dashboard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "xnat-role-reconciler.labels" . | nindent 4 }}
+    grafana_dashboard: '1'
+data:
+  xnat-role-reconciler.json: |-
+{{ .Files.Get "files/dashboard.json" | indent 4 }}
+{{- end }}

@@ -38,3 +38,19 @@ data:
         # offers the scope, i.e. one running XNAT; elsewhere the whole fragment
         # is rejected.
         # clientScopes: [xnat-audience]
+        {{- if .Values.notifications.enabled }}
+        # A service account whose client-credentials token, asked for with
+        # scope=launchpad-notifications, can send launchpad notices.
+        sendNotifications: true
+        {{- end }}
+  {{- if .Values.trino.enabled }}
+  # The app's own identity for reading the lake, with no user involved.
+  principal.yaml: |
+    apiVersion: keycloak.scout.xnat.org/v1alpha1
+    kind: AppPrincipal
+    clientId: {{ include "example.principalId" . }}
+    description: Reference pluggable app's reader; safe to uninstall
+    secretRef:
+      name: {{ include "example.principalSecretName" . }}
+    appViews: [patient_id_links]
+  {{- end }}

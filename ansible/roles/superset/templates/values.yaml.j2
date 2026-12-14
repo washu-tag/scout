@@ -13,6 +13,11 @@ extraEnvRaw:
       secretKeyRef:
         name: superset-valkey-auth
         key: REDIS_PASSWORD
+  - name: VALKEY_CACHE_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: superset-valkey-auth
+        key: VALKEY_CACHE_PASSWORD
 extraSecretEnv:
   SUPERSET_SECRET_KEY: "{{ superset_secret }}"
   # superset_svc client_credentials — used by DB_CONNECTION_MUTATOR (below)
@@ -44,6 +49,10 @@ ingress:
 postgresql:
   enabled: false
 supersetNode:
+  podAnnotations:
+    # Rolls the pods when a subPath-mounted template changes.
+    checksum/frame-location: '{{ frame_location_checksum }}'
+    checksum/head-extra: "{{ lookup('file', role_path + '/files/head_custom_extra.html') | hash('sha256') }}"
   command:
     - /bin/sh
     - -c
@@ -206,6 +215,21 @@ configOverrides:
     FEATURE_FLAGS = {
         "CACHE_QUERY_BY_USER": True,
     }
+  valkey_cache: |
+    # Query caches go to the evictable cache Valkey; the Celery queue stays on the
+    # shared instance, whose keys must never be evicted.
+    import os
+    from urllib.parse import quote
+
+    CACHE_CONFIG = {
+        "CACHE_TYPE": "RedisCache",
+        "CACHE_DEFAULT_TIMEOUT": 300,
+        "CACHE_KEY_PREFIX": "superset_",
+        "CACHE_REDIS_URL": "redis://superset:{}@{{ valkey_cache_helm_release_name }}.{{ valkey_namespace }}:6379/0".format(
+            quote(os.environ.get("VALKEY_CACHE_PASSWORD", ""), safe="")
+        ),
+    }
+    DATA_CACHE_CONFIG = CACHE_CONFIG
   prometheus_metrics: |
 {{ lookup('file', role_path + '/files/superset_metrics.py') | indent(4, first=True) }}
   trino_auth: |
@@ -225,15 +249,20 @@ extraVolumes:
   - name: statsd-mapping
     configMap:
       name: superset-statsd-mapping
-  # CA cert from the same Secret cert-manager populates for Trino's TLS
-  # listener. DB_CONNECTION_MUTATOR passes /etc/trino-ca/ca.crt as the
-  # http_session.verify so Trino's self-signed cert is trusted.
+  # Scout's internal CA. DB_CONNECTION_MUTATOR verifies Trino against
+  # /etc/trino-ca/ca.crt.
   - name: trino-ca
-    secret:
-      secretName: trino-tls
+    configMap:
+      name: scout-internal-ca
       items:
         - key: ca.crt
           path: ca.crt
+  - name: frame-location
+    configMap:
+      name: superset-frame-location
+  - name: head-extra
+    configMap:
+      name: superset-head-extra
 extraVolumeMounts:
   - name: scout-logo
     mountPath: /app/superset/static/assets/images/scout.png
@@ -245,6 +274,18 @@ extraVolumeMounts:
     readOnly: true
   - name: trino-ca
     mountPath: /etc/trino-ca
+    readOnly: true
+  - name: frame-location
+    mountPath: /app/superset/templates/tail_js_custom_extra.html
+    subPath: tail_js_custom_extra.html
+    readOnly: true
+  - name: frame-location
+    mountPath: /app/superset/templates/scout-frame-location.js
+    subPath: scout-frame-location.js
+    readOnly: true
+  - name: head-extra
+    mountPath: /app/superset/templates/head_custom_extra.html
+    subPath: head_custom_extra.html
     readOnly: true
 init:
   # Override the apache/superset chart's default firstname/lastname so the

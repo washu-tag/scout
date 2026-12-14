@@ -1,8 +1,10 @@
 # ADR 0021: OPA User Attribute Distribution via MinIO Bundles
 
 **Date**: 2026-05-22
-**Status**: Accepted
+**Status**: Accepted (amended by [ADR 0046](0046-trino-for-pluggable-apps.md))
 **Decision Owner**: TAG Team
+
+**Amended by [ADR 0046](0046-trino-for-pluggable-apps.md).** For a service account, the listener also synthesizes `service_account` and its client's `app_views`, and it handles `CLIENT` admin events and removed users.
 
 ## Context
 

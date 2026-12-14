@@ -34,7 +34,6 @@ xnat_replica_count: 1
 # --- Storage --------------------------------------------------------------
 # Empty storage class = cluster default (dynamic provisioning per ADR 0004).
 xnat_storage_class: ''
-xnat_postgres_storage_size: 10Gi
 xnat_volume_sizes:
   xnatdata: 10Gi
   build: 5Gi
@@ -42,8 +41,21 @@ xnat_volume_sizes:
   archive: 10Gi
   prearchive: 5Gi
 
+# --- Display name ----------------------------------------------------------
+# The name Scout shows users for this XNAT. Unlike xnat_site_id, it may contain
+# spaces. Blank shows "XNAT Core Services".
+xnat_site_name: ''
+# The description on XNAT's launchpad chip, whose title is xnat_site_name.
+xnat_launchpad_description: Store, organize, and process imaging studies
+
+# --- Framing ---------------------------------------------------------------
+# Who may frame XNAT's pages: XNAT itself and the launchpad, plus any app a site
+# adds that shows XNAT pages in a frame.
+traefik_sameorigin_frame_ancestors: "'self' https://{{ server_hostname }}"
+
 # --- First-boot site config (prefs-init.ini) ------------------------------
-# siteId prefixes XNAT-generated IDs, so it must be alphanumeric (no hyphens).
+# siteId prefixes XNAT-generated IDs: a letter, then letters, digits and
+# underscores, at most 24 characters.
 xnat_site_id: XNAT
 # Password set on the built-in `admin` account at first boot (via the [system]
 # defaultAdminPassword seed), replacing XNAT's default admin:admin. REQUIRED when
@@ -67,11 +79,61 @@ xnat_smtp_enabled: true
 xnat_smtp_host: mailhog-service.mailhog
 xnat_smtp_port: '1025'
 
-# --- Postgres (CNPG-managed, like the rest of Scout) ----------------------
+# --- DICOM C-STORE receivers ----------------------------------------------
+# After each deploy the role makes every listed receiver (identified by ae_title +
+# port) match its entry in XNAT; receivers not listed are left alone. The default
+# matches the receiver XNAT creates on first boot. Per receiver:
+#   ae_title, port   - receivers may share a port; XNAT routes by called AE title
+#   enabled          - default true; false stops the receiver in XNAT. The
+#                      xnat-dicom-scp Service exposes each port an enabled
+#                      receiver uses.
+#   settings         - other receiver fields, named as in XNAT's /xapi/dicomscp
+#                      API (identifier, customProcessing, anonymizationEnabled, ...)
+#   nodePort / loadBalancerIP - Service-only, for those service types; the first
+#                      enabled receiver on a port that sets one wins
+xnat_dicom_scp_service_type: NodePort
+xnat_dicom_scp_annotations: {}
+xnat_dicom_scp_receivers:
+  - ae_title: XNAT
+    port: 8104
+
+# --- Site-wide anonymization ----------------------------------------------
+# XNAT's site-wide DicomEdit script and whether XNAT applies it. After each
+# deploy the role makes XNAT match whichever of these is set; unset or empty
+# leaves XNAT's current value alone. The script is read from a file whose path
+# is absolute or relative to the inventory file's directory (after following
+# symlinks), e.g.
+#
+# xnat_site_anon_script_file: ../../de-script/site-anon.das
+xnat_site_anon_enabled: null
+
+# --- DICOM file names -----------------------------------------------------
+# XNAT's dicomFileNameTemplate and useSopInstanceUidToUniquelyIdentifyDicom
+# preferences. Unset, XNAT keeps its own values. A site whose anonymization
+# script replaces UIDs should keep them out of file names (see the README).
+xnat_dicom_file_name_template: null
+xnat_use_sop_instance_uid_to_identify_dicom: null
+
+# --- Postgres -------------------------------------------------------------
+# XNAT's own CNPG cluster, separate from Scout's shared one. Sized for dev;
+# size prod in inventory. Each XNAT replica opens up to 40 connections.
 # REQUIRED when enable_xnat is true — set in inventory (vault-encrypted).
 xnat_postgres_password: ''
 xnat_postgres_db: xnat
 xnat_postgres_user: xnat
+xnat_postgres_instances: 1
+xnat_postgres_storage_size: 10Gi
+xnat_postgres_storage_class: '{{ xnat_storage_class }}'
+xnat_postgres_resources_default:
+  requests:
+    cpu: 250m
+    memory: 1Gi
+  limits:
+    cpu: 2
+    memory: 2Gi
+xnat_postgres_parameters:
+  max_connections: '100'
+  shared_buffers: '256MB'
 
 # --- Startup probe --------------------------------------------------------
 # 60 * 10s = 10 min budget for Hibernate's first-boot DDL (3-5 min). Pairs with

@@ -21,8 +21,7 @@ helm_chart_values_files: []
 # Superset: superset_image_repository and superset_image_tag (see roles/superset/defaults/main.yaml)
 # Extractors: hl7log_extractor_image_repository/tag and hl7_transformer_image_repository/tag (see roles/extractor/defaults/main.yaml)
 
-# Shared notebook image (scipy-notebook + trino-python-client + voila).
-# Used as JupyterHub's singleuser image and as Voila's image.
+# JupyterHub's singleuser image (scipy-notebook + trino-python-client + voila).
 scout_notebook_image_name: ghcr.io/washu-tag/scout-notebook
 scout_notebook_image_tag: latest
 
@@ -60,6 +59,13 @@ local_kubeconfig_yaml: "{{ (local_kubeconfig_dir + '/config') if ansible_control
 # Used for scout-local helm charts, analytics files, logos, and kubeconfig storage
 # Default assumes running Ansible from within the cloned scout repo
 scout_repo_dir: '{{ (playbook_dir ~ "/../..") | realpath }}'
+
+# Knowledge for chat and notebook agents. A site's files in scout_knowledge_site_dir are
+# added or replace the same path; scout_knowledge_exclude drops shared skill folders or
+# files, e.g. skills/scout-report-search.
+scout_knowledge_dir: '{{ scout_repo_dir }}/scout-knowledge'
+scout_knowledge_site_dir: ''
+scout_knowledge_exclude: []
 
 # Clone/update scout repo to scout_repo_dir before deployment
 # Default: false (assumes running from within cloned repo)
@@ -99,23 +105,66 @@ squid_letsencrypt_domains:
   - acme-v02.api.letsencrypt.org
   - acme-staging-v02.api.letsencrypt.org
 
-# Squid forward proxy on the staging node for air-gapped clusters
+# Squid forward proxy on the staging node for air-gapped clusters. Each kind of client
+# gets its own port and allowlist: identity providers (Keycloak), ACME (cert-manager),
+# and model gateways (notebooks, Open WebUI).
 squid_port: 3128
-squid_proxy_url: >-
-  {{ ('http://' ~ (hostvars[groups['staging'][0]].external_url | default(groups['staging'][0]))
-      ~ ':' ~ (hostvars[groups['staging'][0]].squid_port | default(squid_port)))
+squid_acme_port: 3129
+squid_llm_port: 3131
+squid_proxy_host: >-
+  {{ (hostvars[groups['staging'][0]].external_url | default(groups['staging'][0]))
      if (air_gapped | default(false) | bool
          and (groups['staging'] | default([]) | length > 0))
      else '' }}
+squid_proxy_url: >-
+  {{ ('http://' ~ squid_proxy_host ~ ':' ~ (hostvars[groups['staging'][0]].squid_port | default(squid_port)))
+     if squid_proxy_host | length > 0 else '' }}
+squid_acme_proxy_url: >-
+  {{ ('http://' ~ squid_proxy_host ~ ':' ~ (hostvars[groups['staging'][0]].squid_acme_port | default(squid_acme_port)))
+     if squid_proxy_host | length > 0 else '' }}
+squid_llm_proxy_url: >-
+  {{ ('http://' ~ squid_proxy_host ~ ':' ~ (hostvars[groups['staging'][0]].squid_llm_port | default(squid_llm_port)))
+     if squid_proxy_host | length > 0 else '' }}
+
+# Staging guard (air-gapped): a NetworkPolicy in every namespace the deploy creates keeps
+# pods off the staging node. Client policies give only Squid's and Harbor's or Nexus's
+# own clients their ports on it.
+staging_guard_enabled: '{{ squid_proxy_host | length > 0 }}'
+# The guard blocks every IPv4 address these names resolve to on the first server node,
+# plus the staging node's own addresses (e.g. a VPN's) outside staging_guard_ignore_cidrs.
+# Rerun the deploy after those addresses change.
+staging_guard_hostnames: >-
+  {{ ([squid_proxy_host,
+       (hostvars[groups['staging'][0]].harbor_subdomain | default('harbor')) ~ '.' ~ squid_proxy_host,
+       nexus_host] | select | unique | list)
+     if squid_proxy_host | length > 0 else [] }}
+# More addresses or subnets to block, for routes to the staging node it can't report,
+# such as a NAT address.
+staging_guard_addresses: []
+# The staging node's own Kubernetes pod and service networks (k3s defaults), which
+# overlap the cluster's and must not be blocked.
+staging_guard_ignore_cidrs: ['10.42.0.0/16', '10.43.0.0/16']
+# Pods with their own egress policy, which must leave out the staging node itself.
+# Honoured only in Scout's own namespaces, not Pluggable Apps'.
+staging_guard_opt_out_label: scout.xnat.org/own-egress-policy
+# Scout's own namespaces. Listed explicitly, since a *_namespace lookup also matches
+# play-scoped vars and varies between runs.
+scout_namespaces:
+  - '{{ scout_core_namespace }}'
+  - '{{ scout_data_namespace }}'
+  - '{{ scout_extractor_namespace }}'
+  - '{{ scout_analytics_namespace }}'
+  - '{{ scout_operators_namespace }}'
+  - '{{ scout_monitoring_namespace }}'
+  - '{{ traefik_namespace }}'
+  - '{{ xnat_namespace }}'
+  - '{{ jupyter_namespace }}'
 # Namespace suffixes keep {svc}.{ns} hosts direct. Listed explicitly, since a
 # *_namespace lookup also matches play-scoped vars and varies between runs.
 squid_no_proxy: >-
   {{ ['10.42.0.0/16', '10.43.0.0/16', '.svc', '.svc.cluster.local', '127.0.0.1',
       'localhost', 'kubernetes.default']
-     + ([scout_core_namespace, scout_data_namespace, scout_extractor_namespace,
-         scout_analytics_namespace, scout_operators_namespace, scout_monitoring_namespace,
-         traefik_namespace, xnat_namespace]
-        | map('regex_replace', '^', '.') | list) }}
+     + (scout_namespaces | map('regex_replace', '^', '.') | list) }}
 
 # Domains required by each IdP for air-gapped proxy access
 # Used by both squid (allowlist) and keycloak (proxy mappings)
@@ -151,6 +200,7 @@ postgres_cluster_namespace: '{{ scout_core_namespace }}'
 keycloak_namespace: '{{ scout_core_namespace }}'
 valkey_namespace: '{{ scout_core_namespace }}'
 valkey_helm_release_name: valkey
+valkey_cache_helm_release_name: valkey-cache
 launchpad_namespace: '{{ scout_core_namespace }}'
 
 # Data layer
@@ -168,6 +218,9 @@ data_generator_namespace: '{{ scout_data_namespace }}'
 
 # XNAT runs in its own namespace (independent of the consolidated scout_* namespaces)
 xnat_namespace: xnat
+# The XNAT chart connects to <release>-postgres-rw, so this must be the XNAT
+# release name plus -postgres.
+xnat_postgres_cluster_name: xnat-postgres
 
 # Extractor & workflow orchestration
 extractor_namespace: '{{ scout_extractor_namespace }}'
@@ -188,6 +241,14 @@ trino_rw_endpoint_port: 8080
 # NetworkPolicy/alerts) can reference it without depending on the opa
 # role being loaded.
 opa_namespace: '{{ trino_namespace }}'
+# OPA's bundle pull cadence. Lower bound on staleness for a Keycloak admin
+# action propagating to a Trino decision. Comfortably inside ADR 0020's
+# "user disabled at their partner institution must lose access within
+# seconds" requirement; tune downward at proportional MinIO request-rate
+# cost if a deployment needs tighter convergence. Report Viewer's cache stores
+# nothing until a newly published bundle is older than the max.
+opa_bundle_min_delay_seconds: 5
+opa_bundle_max_delay_seconds: 10
 superset_namespace: '{{ scout_analytics_namespace }}'
 jupyter_namespace: '{{ scout_analytics_namespace }}'
 chatbot_namespace: '{{ scout_analytics_namespace }}'
@@ -313,15 +374,17 @@ keycloak_subdomain: keycloak
 
 # Feature flags (override from inventory to enable/disable features)
 enable_chat: false
-enable_playbooks: false
 enable_hl7_listener: false
 enable_telepresence: false
+# In-app notices in the launchpad bell (ADR 0043): the launchpad gets a database
+# on the platform Postgres. launchpad_postgres_password is required when true.
+enable_notifications: false
 
 # When false, nothing XNAT is created (no namespace/deploy; the Keycloak realm
 # omits the xnat client + xnat-access role). keycloak_xnat_client_secret is only
 # required when true.
-# NOTE: toggling this off deletes the xnat client on the next auth deploy,
-# orphaning provisioned XNAT users.
+# NOTE: toggling this off leaves an existing xnat client and its xnat-access role
+# in Keycloak (keycloak-config-cli runs in no-delete mode); delete them by hand.
 enable_xnat: false
 
 # --- XNAT plugins (shared) -------------------------------------------------
@@ -398,9 +461,9 @@ xnat_plugins_default:
           openid.keycloak.givenNameProperty: given_name
           openid.keycloak.familyNameProperty: family_name
           openid.keycloak.pkceEnabled: 'true'
-          # Our realm and its published signing keys. The bearer path checks access tokens
-          # against them (issuer, signature, expiry); plugin 2.0.0 and later check the
-          # browser path's ID token against them too.
+          # Our realm and its published signing keys. Both the bearer path's access tokens
+          # and the browser path's ID token are checked against them (issuer, signature,
+          # expiry).
           openid.keycloak.issuer: '{{ keycloak_realm_url }}'
           openid.keycloak.jwksUri: '{{ keycloak_oidc_certs_url }}'
           # Reject a token of the wrong type, such as an access token presented as an ID token.
@@ -432,12 +495,20 @@ xnat_plugins_default:
           # someone with no XNAT account is refused rather than silently provisioning
           # one; they sign in through the browser once first.
           openid.keycloak.bearer.forceUserCreate: 'false'
+          # Publish /.well-known/oauth-protected-resource, which tells a desktop tool which
+          # realm and client to sign in with. Tools without an entry of their own use the
+          # default one.
+          openid.discovery.enabled: 'true'
+          openid.discovery.provider: keycloak
+          openid.discovery.clients.default.clientId: xnat-tools
           # Skip the login page when the user already has a Keycloak session (prompt=none).
           openid.keycloak.autoLogin: 'true'
           # Log out through oauth2-proxy, as the other Scout services do: it clears the edge
-          # session and ends the Keycloak one. XNAT's idle timeout also lands here, which is
-          # why the xnat role pins that timeout to the SSO lifetime (prefs-override.ini).
+          # session and ends the Keycloak one.
           openid.keycloak.logoutUri: '{{ oauth2_proxy_signout_url }}'
+          # An expired XNAT session (idle timeout included) signs in again through Keycloak
+          # rather than signing out of Scout.
+          openid.keycloak.session.onInvalid: reauth
 
 # Combined list the xnat role's templates/tasks iterate. xnat_plugins is
 # operator-supplied (defaulted to [] inline here).
@@ -485,6 +556,22 @@ enable_data_generator: false
 # genuinely useful for non-GPU pods.
 enable_gpu_node_taint: true
 
+# Trino service principals that own SECURITY DEFINER views. When an
+# invoker queries a view, Trino re-evaluates the view's underlying
+# reads against the view OWNER's identity — both /allow and /rowFilters
+# /batchColumnMasks. If the owner has restrictive AuthZ attributes (or
+# none, like the default `trino` admin user), the underlying reads get
+# clamped to zero rows, breaking the view for every invoker.
+#
+# Owners listed here bypass row filters and column masks so the view
+# can materialize unrestricted; the invoker's AuthZ is still applied at
+# the view level via trino_filtered_tables. Defaults to the Trino
+# password-auth admin (`trino`), which is what hl7-transformer connects
+# as when running CREATE VIEW. The opa role puts these in OPA's data
+# document, and the keycloak role reserves them as usernames (ADR 0046).
+trino_view_owner_principals:
+  - trino
+
 # Scout AuthZ: maps Keycloak user attributes to the SQL columns the Trino
 # OPA policy filters on. Single source of truth consumed by two roles:
 #   - keycloak: renders one User Profile attribute per key here so each
@@ -506,11 +593,10 @@ trino_attribute_filters:
     # multi-select enforced server-side; absent, the attribute stays free-text
     # (validated by value_pattern). "*" grants all facilities.
 
-# Superset dashboard bundles to install. Built-in bundles: core, quality,
-# followup, patients. Override in inventory to add more (e.g. [core, quality]).
+# Superset dashboard bundles to install. Built-in bundles: core, quality.
+# Override in inventory to add more (e.g. [core, quality]).
 scout_dashboard_bundles:
   - core
-  - patients
 
 # Package proxy configuration (per ADR-0016, following ADR-0011 service-mode pattern)
 # Options: none, nexus, external
@@ -598,7 +684,7 @@ keycloak_access_token_lifespan: 300
 keycloak_token_lifespan: 28800
 
 # Internal Keycloak URL for in-cluster service-to-service token minting
-# (e.g. Superset/Voila minting a *_svc client_credentials JWT for Trino).
+# (e.g. Superset minting a *_svc client_credentials JWT for Trino).
 # Bypasses Traefik + TLS entirely — avoids self-signed-cert trust issues
 # in CI smoke-test (which can't reach the external hostname over a
 # verified cert) and reduces a network hop on every token mint in

@@ -29,8 +29,10 @@
   },
 
   // Dependency dashboard (GitHub issue) for overview of all detected dependencies
-  "dependencyDashboard": true,
-  "dependencyDashboardOSVVulnerabilitySummary": "all",
+  "dependencyDashboard": {
+    "enabled": true,
+    "osvVulnerabilitySummary": "all"
+  },
 
   // Limit concurrent PRs to avoid noise
   "prConcurrentLimit": 5,
@@ -56,6 +58,12 @@
       "matchDepNames": ["quay.io/keycloak/keycloak", "apache/superset"],
       "enabled": false
     },
+    // Keycloak pins the wrapper version it tests; it moves with the server bump (note below).
+    {
+      "matchManagers": ["gradle"],
+      "matchPackageNames": ["software.amazon.jdbc:aws-advanced-jdbc-wrapper"],
+      "enabled": false
+    },
     {
       "matchDepNames": ["quay.io/jupyter/scipy-notebook"],
       "versioning": "regex:^python-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
@@ -64,6 +72,12 @@
     {
       "matchFileNames": ["extractor/hl7-transformer/pyproject.toml"],
       "rangeStrategy": "bump"
+    },
+    // temporalio 1.36+ needs Python 3.11; the transformer image has 3.10 (#1135).
+    {
+      "matchFileNames": ["extractor/hl7-transformer/pyproject.toml"],
+      "matchPackageNames": ["temporalio"],
+      "allowedVersions": "<1.36"
     },
     // k3s uses non-standard versioning (v1.34.1+k3s1); regex versioning
     // keeps the +k3s suffix locked and tracks the build number
@@ -164,7 +178,8 @@
     {
       "matchDepNames": ["quay.io/keycloak/keycloak"],
       "prBodyNotes": [
-        "**Operator-manifest reminder:** The Keycloak Operator and its CRDs come from the keycloak-k8s-resources release at the new tag, which this diff doesn't show. Check the [release diff](https://github.com/keycloak/keycloak-k8s-resources/compare/{{{currentValue}}}...{{{newValue}}}) for objects it drops or renames: Flux prunes those, except CRDs."
+        "**Operator-manifest reminder:** The Keycloak Operator and its CRDs come from the keycloak-k8s-resources release at the new tag, which this diff doesn't show. Check the [release diff](https://github.com/keycloak/keycloak-k8s-resources/compare/{{{currentValue}}}...{{{newValue}}}) for objects it drops or renames: Flux prunes those, except CRDs.",
+        "**JDBC wrapper reminder:** Set `awsJdbcWrapperVersion` in `keycloak/event-listener/build.gradle` to `aws-jdbc-wrapper.version` in [keycloak-parent {{{newValue}}}](https://repo1.maven.org/maven2/org/keycloak/keycloak-parent/{{{newValue}}}/keycloak-parent-{{{newValue}}}.pom)."
       ]
     },
     {
@@ -173,6 +188,31 @@
       "prBodyNotes": [
         "**Version-coupling reminder:** `temporal_admin_tools_image_tag` must equal the Temporal chart's appVersion (the server version) so the bundled `temporal` CLI matches the running server. When the temporal chart bumps, confirm admin-tools lands on the same server version (check the chart's appVersion for the new chart version)."
       ]
+    },
+    {
+      "matchDepNames": [
+        "valkey",
+        "valkey/valkey",
+        "ghcr.io/oliver006/redis_exporter"
+      ],
+      "groupName": "Valkey chart + images",
+      "prBodyNotes": [
+        "**Version-coupling reminder:** `valkey_image_tag` must stay on the same minor version as the Valkey chart's appVersion, and `redis_exporter_image_tag` on the same minor as the chart's `metrics.exporter.image.tag` default; newer patches are fine. The `allowedVersions` regexes on both images in `renovate.json5` hold them there. When the chart moves to a new minor of either, update both regexes and `versions.yaml` together."
+      ]
+    },
+    // The Valkey images are pinned only so offline bundles carry them (#1054),
+    // so they stay on the minor versions the chart ships (appVersion 9.1,
+    // exporter default v1.79). Renovate looks the chart and images up
+    // independently, so these hold the images to those minors; patches are
+    // fine. On a chart bump that changes either minor, update the regex here,
+    // the tag in versions.yaml and its deploy/ mirrors together.
+    {
+      "matchDepNames": ["valkey/valkey"],
+      "allowedVersions": "/^9\\.1\\.\\d+$/"
+    },
+    {
+      "matchDepNames": ["ghcr.io/oliver006/redis_exporter"],
+      "allowedVersions": "/^v1\\.79\\.\\d+$/"
     },
     {
       "matchDepNames": ["open-webui", "ghcr.io/open-webui/open-webui"],
@@ -207,6 +247,16 @@
       "matchDepNames": ["goharbor/harbor-core"],
       "allowedVersions": "/^v2\\.15\\./"
     },
+    // Open VSX's API gives no release dates, so a minimum age would hold these
+    // updates forever. The Jupyter extension depends on the Python one.
+    {
+      "matchDatasources": ["custom.open-vsx"],
+      "minimumReleaseAge": null
+    },
+    {
+      "matchDepNames": ["ms-python/python", "ms-toolsai/jupyter"],
+      "groupName": "VS Code Python + Jupyter extensions"
+    },
     // A new Postgres major is a database major upgrade, which needs planning;
     // keep Renovate on the running major. To move majors, change
     // postgres_image_tag and this regex together.
@@ -225,6 +275,17 @@
     "npm",
     "pep621"
   ],
+
+  // scout-notebook installs VS Code extensions from Open VSX, which has no built-in
+  // datasource. GitHub releases list versions Open VSX doesn't carry.
+  "customDatasources": {
+    "open-vsx": {
+      "defaultRegistryUrlTemplate": "https://open-vsx.org/api/{{packageName}}",
+      "transformTemplates": [
+        "{\"releases\": $map($keys(allVersions)[$ != 'latest' and $ != 'pre-release'], function($v) { {\"version\": $v} })}"
+      ]
+    }
+  },
 
   // Replaces config:recommended's default, which would skip tests/.
   "ignorePaths": ["**/node_modules/**", "examples/**", "docs/**", "verify-node/**"],
@@ -257,6 +318,16 @@
         //   # renovate: datasource=docker depName=org/image
         //   image: org/image:1.2.3
         "#\\s*renovate:\\s*datasource=(?<datasource>[^\\s]+)\\s+depName=(?<depName>[^\\s]+?)(?:\\s+versioning=(?<versioning>[^\\s]+?))?(?:\\s+extractVersion=(?<extractVersion>[^\\s]+?))?\\n\\s*(?:image|imageName):\\s*['\"]?[^\\s'\"@]+:(?<currentValue>[^\\s'\"@]+)"
+      ]
+    },
+    // scout-notebook pins its downloaded tools as annotated Dockerfile ARGs:
+    //   # renovate: datasource=github-releases depName=jesseduffield/lazygit extractVersion=^v(?<version>.+)$
+    //   ARG LAZYGIT_VERSION=1.2.3
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["helm/scout-notebook/Dockerfile"],
+      "matchStrings": [
+        "#\\s*renovate:\\s*datasource=(?<datasource>[^\\s]+)\\s+depName=(?<depName>[^\\s]+?)(?:\\s+extractVersion=(?<extractVersion>[^\\s]+?))?\\nARG\\s+[A-Z0-9_]+=(?<currentValue>[^\\s]+)"
       ]
     },
     // Keycloak version is also baked into two non-yaml files that need

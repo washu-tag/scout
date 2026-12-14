@@ -1,10 +1,10 @@
-# Generated cluster-vars output contract (Phase 3, ADR 0031). The generator emits
-# every key below for the ConfigMap referenced by postBuild.substituteFrom.
-# StrictPostBuildSubstitutions rejects missing variables without native defaults.
-# Flux defaults s3_sse_type, s3_username, minio_oidc_enabled and temporal_web_auth
-# to NONE, minio, on and oidc. Superset init-image repository/tag default to
-# apache/superset and dockerize in Flux and the generator, preserving older inputs
-# and ConfigMaps while keeping both keys in generated output. Auto-derived from the
+# Required cluster-vars (Phase 3, ADR 0031). A site/CI must provide every key
+# below in the `cluster-vars` ConfigMap that the Flux Kustomizations reference via
+# postBuild.substituteFrom. Run the kustomize-controller with
+# StrictPostBuildSubstitutions so a missing key fails the build; without it a missing
+# key renders empty. The exceptions are keys the bases use as ${key:=default}, such
+# as s3_sse_type, scheduled_ingest_cron and the superset_init_image_* pair, which
+# take that default. Auto-derived from the
 # ${...} vars used across deploy/ and enforced by validate-deploy.yaml; regenerate
 # with the snippet in that workflow when bases add
 # or drop a substitution. Site-repo CI (Phase 4) and the staging reconciler
@@ -15,6 +15,7 @@ cnpg_operator_namespace
 db_port
 delta_lake_path
 deployer_name
+enable_notifications
 extractor_data_dir
 hive_metastore_endpoint
 hive_metastore_endpoint_readonly
@@ -43,6 +44,7 @@ keycloak_alb_oidc_hosts
 keycloak_bootstrap_admin_user
 keycloak_default_provider
 keycloak_enable_xnat
+keycloak_fragment_reconciler_offered_app_views
 keycloak_github_enabled
 keycloak_internal_url
 keycloak_microsoft_enabled
@@ -50,6 +52,10 @@ keycloak_namespace
 keycloak_realm_name
 keycloak_realm_url
 lake_bucket
+launchpad_imaging_group_description
+launchpad_imaging_group_title
+launchpad_notification_disabled_senders
+launchpad_notification_rate_limit
 loki_admin_bucket
 loki_chunks_bucket
 loki_ruler_bucket
@@ -94,6 +100,8 @@ s3_path_style_access
 s3_region
 s3_sse_type
 s3_username
+scheduled_ingest_cron
+scheduled_ingest_enabled
 scout_analytics_namespace
 scout_core_namespace
 scout_data_namespace
@@ -111,6 +119,7 @@ superset_init_image_tag
 temporal_web_auth
 timezone
 trino_https_port
+trino_query_max_length
 trino_rw_endpoint_host
 trino_rw_endpoint_port
 trino_user

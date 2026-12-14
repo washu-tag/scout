@@ -33,11 +33,15 @@ albOidcHosts: '{{ keycloak_alb_oidc_hosts | join(",") }}'
 
 oauth2ProxySubdomain: '{{ oauth2_proxy_subdomain }}'
 
+reservedUsernames: '{{ trino_view_owner_principals | join(",") }}'
+
 termsLocalizations:
   {{ keycloak_terms_localizations | to_nice_yaml(indent=2) | indent(2) }}
 
 trinoAttributeFilters:
   {{ trino_attribute_filters | to_nice_yaml(indent=2) | indent(2) }}
+
+siteGroups: {{ keycloak_site_groups | to_json }}
 
 smtp:
   host: '{{ keycloak_smtp_host }}'

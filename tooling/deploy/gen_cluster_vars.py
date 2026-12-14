@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -39,6 +40,20 @@ sys.path.insert(0, str(_REPO / "ansible" / "filter_plugins"))
 from jvm_memory import jvm_memory_to_k8s  # noqa: E402
 
 DEFAULT_REQUIRED = _REPO / "deploy" / "required-vars.txt"
+
+# Keys the bases substitute inside ${dq} double quotes.
+DOUBLE_QUOTED = (
+    "deployer_name",
+    "launchpad_imaging_group_description",
+    "launchpad_imaging_group_title",
+)
+_UNQUOTABLE = re.compile(r'["\\\x00-\x1f\x7f]')
+
+
+def unquotable(data: dict) -> list:
+    """DOUBLE_QUOTED keys whose value holds a double quote, backslash or control
+    character, any of which would break out of the quotes."""
+    return sorted(k for k in DOUBLE_QUOTED if _UNQUOTABLE.search(data.get(k, "")))
 
 
 def load_required(path) -> list:
@@ -130,15 +145,22 @@ def derive(values: dict) -> dict:
 
 def build(values: dict, required: list) -> dict:
     """Full cluster-vars data: derived keys + pass-through of every other
-    required var straight from the input (stringified, ConfigMap data is strings).
+    required var straight from the input (stringified, ConfigMap data is strings;
+    a list becomes the comma-separated form the charts take).
     """
     out = derive(values)
     for key in required:
         if key in out:
             continue  # derived; don't let a stray input shadow it
         if key in values:
-            out[key] = str(values[key])
+            out[key] = _string(values[key])
     return out
+
+
+def _string(value) -> str:
+    if isinstance(value, list):
+        return ",".join(str(item) for item in value)
+    return str(value)
 
 
 def check(data: dict, required: list) -> tuple:
@@ -200,6 +222,13 @@ def main(argv=None) -> None:
             sys.stderr.write("  MISSING (declared but not produced): {}\n".format(k))
         for k in extra:
             sys.stderr.write("  EXTRA (produced but not declared): {}\n".format(k))
+        raise SystemExit(1)
+
+    bad = unquotable(data)
+    if bad:
+        sys.stderr.write(
+            'may not contain ", \\ or a control character: {}\n'.format(", ".join(bad))
+        )
         raise SystemExit(1)
 
     text = render_configmap(data, args.name, args.namespace)

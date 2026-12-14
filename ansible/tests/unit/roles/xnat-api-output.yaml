@@ -1,0 +1,22 @@
+---
+# Run by xnat-api.yaml with -v: calls that XNAT accepts must print no response.
+- name: Call XNAT's REST API with accepted requests
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    xnat_namespace: xnat
+    xnat_helm_release_name: xnat
+    xnat_admin_password: test-password
+  tasks:
+    - name: Run xnat_api.yaml
+      ansible.builtin.include_role:
+        name: '{{ playbook_dir }}/../../../roles/xnat'
+        tasks_from: xnat_api
+      vars:
+        _xnat_api_requests:
+          - { method: GET, path: /xapi/users, label: list logins }
+          - method: POST
+            path: /xapi/dicomscp
+            body: { aeTitle: XNAT, port: 8104 }
+            show_response: true
