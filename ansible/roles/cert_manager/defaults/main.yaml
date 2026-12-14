@@ -1,6 +1,6 @@
 ---
 # Route cert-manager through the staging Squid proxy on air-gapped clusters.
-cert_manager_http_proxy: '{{ squid_proxy_url }}'
+cert_manager_http_proxy: '{{ squid_acme_proxy_url }}'
 cert_manager_https_proxy: '{{ cert_manager_http_proxy }}'
 cert_manager_no_proxy: "{{ squid_no_proxy | unique | join(',') }}"
 

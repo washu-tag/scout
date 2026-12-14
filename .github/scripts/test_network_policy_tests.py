@@ -37,7 +37,7 @@ elif verb == "logs":
 """
 
 
-def run_script(tmp_path, pods):
+def run_script(tmp_path, pods, include="trino-apps"):
     kubectl = tmp_path / "kubectl"
     kubectl.write_text(FAKE_KUBECTL)
     kubectl.chmod(0o755)
@@ -45,7 +45,7 @@ def run_script(tmp_path, pods):
     calls.touch()
     (tmp_path / "pods.json").write_text(json.dumps(pods))
     result = subprocess.run(
-        ["bash", str(SCRIPT), "--include", "trino-apps"],
+        ["bash", str(SCRIPT), "--include", include],
         env={
             **os.environ,
             "KUBECTL": str(kubectl),
@@ -113,3 +113,12 @@ def test_a_pod_the_script_did_not_create_is_not_read(tmp_path):
     assert f'pods "{ALLOWED}" already exists' in output
     assert not [c for c in calls if re.search(rf"^(wait|logs) (pod/)?{ALLOWED} ", c)]
     assert any(c.startswith(f"delete pod {ALLOWED} ") for c in calls)
+
+
+def test_a_denied_egress_from_a_new_pod_is_checked_after_its_policies_apply(tmp_path):
+    _, _, calls = run_script(tmp_path, {}, include="staging-guard")
+    runs = {c.split()[1]: c for c in calls if c.startswith("run ")}
+    assert "guard-scout-core" in runs and "guard-kube-system" in runs
+    assert "sleep 15" in runs["guard-scout-core"]
+    assert "sleep 15" in runs["guard-core-3131"]
+    assert "sleep 0" in runs["guard-core-elsewhere"]

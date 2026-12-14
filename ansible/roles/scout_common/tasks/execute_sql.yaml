@@ -28,13 +28,9 @@
     fail_msg: 'Provide sql_script as a non-empty string.'
 
 - name: Ensure maintenance namespace exists
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: v1
-      kind: Namespace
-      metadata:
-        name: '{{ maintenance_namespace }}'
+  ansible.builtin.include_tasks: namespace.yaml
+  vars:
+    ns: '{{ maintenance_namespace }}'
 
 - name: Submit PSQL job
   no_log: true

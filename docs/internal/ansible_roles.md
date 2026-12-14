@@ -57,7 +57,8 @@ Variables are resolved in order of precedence (lowest to highest):
 
 Shared role providing common tasks used by multiple services:
 
-- **namespace.yaml**: Creates Kubernetes namespaces
+- **namespace.yaml**: Creates Kubernetes namespaces, and air-gapped, their staging guard. The only way roles create a namespace; `deploy_helm_chart.yaml` calls it too
+- **staging_client.yaml**: Lets one client's pods reach their ports on the staging node, past the guard
 - **storage_dir.yaml**: Creates directories on cluster nodes for persistent storage
 - **storage_setup.yaml**: Configures Kubernetes PersistentVolumes and StorageClasses
 

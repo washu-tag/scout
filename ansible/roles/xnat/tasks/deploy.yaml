@@ -235,6 +235,24 @@
   ansible.builtin.set_fact:
     xnat_helm_chart_values: "{{ lookup('template', 'values.yaml.j2') | from_yaml }}"
 
+# Init containers download coordinates and s3 plugins from Nexus.
+- name: Let XNAT reach Nexus
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: staging_client
+  vars:
+    ns: '{{ xnat_namespace }}'
+    staging_client: xnat
+    staging_client_pod_labels:
+      app.kubernetes.io/name: xnat
+      app.kubernetes.io/instance: '{{ xnat_helm_release_name }}'
+    staging_client_ports: >-
+      {{ [maven_proxy_url | urlsplit('port') | default(443, true)]
+         if package_proxy_mode | default('none') == 'nexus'
+            and (xnat_plugins_all | selectattr('source.type', 'equalto', 'coordinates') | list | length > 0
+                 or xnat_s3_plugin_sources | length > 0)
+         else [] }}
+
 - name: Deploy XNAT using Helm
   ansible.builtin.include_role:
     name: scout_common

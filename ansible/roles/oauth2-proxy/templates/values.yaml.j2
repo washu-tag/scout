@@ -17,6 +17,9 @@ config:
     real_client_ip_header =  "X-Forwarded-For"
     trusted_proxy_ips = {{ oauth2_proxy_trusted_proxy_ips | to_json }}
     code_challenge_method = "S256"
+    # One CSRF cookie per sign-in, so sign-ins started in several tabs don't overwrite each other's.
+    cookie_csrf_per_request = true
+    cookie_csrf_per_request_limit = 5
     custom_templates_dir = "/etc/oauth2-proxy/templates"
     custom_sign_in_logo = "/var/www/static/logo/logo.png"
     # No leading dot, the browser already scopes to subdomains; dot triggers spurious warnings.

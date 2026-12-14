@@ -67,6 +67,9 @@ spec:
         # Trusted reverse-proxy CIDR (K3s pod CIDR = Traefik pods); overlays tune.
         trusted_proxy_ips = ["10.42.0.0/16"]
         code_challenge_method = "S256"
+        # One CSRF cookie per sign-in, so sign-ins started in several tabs don't overwrite each other's.
+        cookie_csrf_per_request = true
+        cookie_csrf_per_request_limit = 5
         custom_templates_dir = "/etc/oauth2-proxy/templates"
         custom_sign_in_logo = "/var/www/static/logo/logo.png"
         # No leading dot: browser already scopes to subdomains; a dot triggers spurious warnings.
