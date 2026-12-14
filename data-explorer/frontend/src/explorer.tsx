@@ -12,23 +12,14 @@ import type {
 import { Meters, Timeline, Years, modColor } from './charts';
 import { clickLink } from './downloads';
 import type { Ctx } from './ctx';
-import { fmt, parseDate, reflow, sortedBy, stripLabel } from './format';
+import { fmt, parseDate, sortedBy } from './format';
 import { errorText } from './http';
 import { isInactive, projectRoles, shownProject, xnatProject } from './inactive';
 import { remember } from './lists';
 import { ProcessingTab, RunMenu } from './process';
 import { SessionRuns, launchSummary, type Pending } from './runs';
 import type { Go, ProjectTab } from './route';
-import type {
-  DicomTag,
-  FileEntry,
-  FileGroup,
-  Project,
-  Report,
-  Scan,
-  Session,
-  Subject,
-} from './types';
+import type { DicomTag, FileEntry, FileGroup, Project, Scan, Session, Subject } from './types';
 import {
   Failed,
   Icon,
@@ -720,9 +711,6 @@ const ageInDays = (d: string | null | undefined) => {
 };
 const isNew = (d: string | null | undefined) => (ageInDays(d) ?? Infinity) < NEW_DAYS;
 
-const impressionOf = (r: Report | null | undefined) =>
-  r ? reflow(stripLabel(r.impression, 'impression')).join(' ') : '';
-
 /** The session the route names: from the subject's sessions when they hold it, else from XNAT. */
 function useRouteSession(ctx: Ctx, project: string, subject?: string, session?: string) {
   const { api } = ctx;
@@ -1407,14 +1395,6 @@ export function SessionDetail({
 }) {
   const scans = useLoad(() => ctx.api.scans(session.id), [session.id]);
   const extras = useLoad(() => ctx.api.extras(session.id), [session.id]);
-  const reportsHere =
-    !!session.accession && (ctx.api.mode === 'sample' || ctx.me.reports !== false);
-  const [reportFor, setReportFor] = useState<string | null>(null);
-  const shown = reportFor === session.id;
-  const report = useLoad(
-    () => (shown ? ctx.api.report(session.id) : Promise.resolve(null)),
-    [session.id, shown],
-  );
   const files = useLoad(() => ctx.api.files(session.id), [session.id]);
   useEffect(() => remember(session.id), [session.id]);
   const x = extras.data || { assessors: [], resources: [] };
@@ -1441,16 +1421,6 @@ export function SessionDetail({
     (files.data
       ? groups.filter((g) => g.kind === 'scan' && g.owner === s.id).reduce((a, g) => a + g.size, 0)
       : null);
-  const siblings = useLoad(
-    () =>
-      inProject && reportsHere
-        ? ctx.api.subjectSessions(session.project, session.subjectId)
-        : Promise.resolve(null),
-    [inProject, reportsHere, session.project, session.subjectId],
-  );
-  const prior = (siblings.data || [])
-    .filter((s) => s.id !== session.id && s.date && s.date < session.date)
-    .sort((a, b) => b.date.localeCompare(a.date))[0];
   const tabs: [SessionTab, string, number | undefined][] = [
     ['scans', 'Scans', scans.data?.length],
     ['files', 'Files', files.data ? nFiles : undefined],
@@ -1656,86 +1626,6 @@ export function SessionDetail({
                 scan={shownScan}
                 onScanPage={() => ctx.nav({ ...ctx.route, scan: shownScan.id })}
               />
-            )}
-            {reportsHere && (
-              <aside className="panel s-report" id="report" aria-label="Report">
-                <h3>
-                  <span className="h3-i">
-                    <Icon name="report" />
-                    Report
-                  </span>
-                  {shown && (
-                    <button className="btn ghost sm" onClick={() => setReportFor(null)}>
-                      Hide
-                    </button>
-                  )}
-                </h3>
-                {!shown ? (
-                  <>
-                    <p className="muted">
-                      Report text isn't de-identified and can name the patient.
-                    </p>
-                    <button className="btn sm" onClick={() => setReportFor(session.id)}>
-                      Show report
-                    </button>
-                  </>
-                ) : report.loading ? (
-                  <span className="muted">
-                    {'Looking up accession '}
-                    {session.accession}…
-                  </span>
-                ) : report.error ? (
-                  <Failed error={report.error} />
-                ) : !report.data ? (
-                  <span className="muted">Scout has no report for this accession.</span>
-                ) : (
-                  <div className="report">
-                    {impressionOf(report.data) && (
-                      <div className="imp">
-                        <h4>Impression</h4>
-                        <p>
-                          {report.data.followUp ? (
-                            <mark>{impressionOf(report.data)}</mark>
-                          ) : (
-                            impressionOf(report.data)
-                          )}
-                        </p>
-                      </div>
-                    )}
-                    {impressionOf(report.data) && (
-                      <h4>{report.data.findings ? 'Findings' : 'Report text'}</h4>
-                    )}
-                    {reflow(report.data.findings || report.data.text).map((l, i) => {
-                      const m = l.match(/^([^:]{1,40}):\s+(.*)$/);
-                      return m ? (
-                        <p key={i}>
-                          <b>{m[1]}:</b> {m[2]}
-                        </p>
-                      ) : (
-                        <p key={i}>{l}</p>
-                      );
-                    })}
-                  </div>
-                )}
-                {prior && (
-                  <div className="s-report-f">
-                    <button
-                      className="btn ghost sm"
-                      onClick={() =>
-                        ctx.nav({
-                          project: session.project,
-                          subject: prior.subjectId,
-                          session: prior.id,
-                        })
-                      }
-                    >
-                      <Icon name="left" />
-                      {'Prior: '}
-                      {fmt.date(prior.date)}
-                    </button>
-                  </div>
-                )}
-              </aside>
             )}
           </div>
         </div>

@@ -19,8 +19,6 @@ export interface Me {
   launchpadUrl: string;
   canLaunch: boolean;
   showDownloads: boolean;
-  /** Scout's reports can be searched here. */
-  reports?: boolean;
   /** Subjects that share a label across inactive projects are one subject. */
   mergeInactiveSubjects?: boolean;
 }
@@ -229,13 +227,6 @@ export interface Prearchived {
   message: string;
   /** The prearchive folder, when it differs from the session's name. */
   folder?: string;
-}
-
-export interface Report {
-  text: string;
-  findings: string;
-  impression: string;
-  followUp?: boolean;
 }
 
 export interface FileEntry {
@@ -618,7 +609,6 @@ export interface Api extends ListStore {
   incomingReason(row: Prearchived): Promise<string>;
   archiveIncoming(row: Prearchived, how: { merge: boolean; subject?: string }): Promise<unknown>;
   deleteIncoming(row: Prearchived): Promise<unknown>;
-  report(session: string): Promise<Report | null>;
   files(session: string): Promise<FileGroup[]>;
   refresh(session: string): void;
   commands(project: string, xsiType: string): Promise<Command[]>;

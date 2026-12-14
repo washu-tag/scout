@@ -31,11 +31,6 @@ class Settings(BaseSettings):
     app_url: str = "https://data-explorer.localtest.me:9443"
     frame_ancestors: str = "'none'"
     launchpad_url: str = ""
-    trino_host: str = ""
-    trino_port: int = 8443
-    trino_catalog: str = "delta"
-    trino_schema: str = "default"
-    trino_ca_file: Path | None = None
     download_read_timeout: float = Field(default=600, gt=0)
     download_buffer_bytes: int = Field(default=1024 * MIB, gt=0)
     # Below the chart's tmpSizeLimit, leaving room for each download's segment in use.

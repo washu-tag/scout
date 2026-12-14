@@ -11,9 +11,6 @@ spec:
     metadata:
       labels:
         {{- include "data-explorer.selector" . | nindent 8 }}
-        {{- if .Values.trino.enabled }}
-        trino.scout.xnat.org/client: 'true'
-        {{- end }}
       annotations:
         checksum/fragment: {{ include (print $.Template.BasePath "/keycloak.yaml") . | sha256sum }}
     spec:
@@ -27,10 +24,6 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: {{ .Values.tmpSizeLimit }}
-      {{- if .Values.trino.enabled }}
-        - name: scout-ca
-          configMap: {name: scout-internal-ca}
-      {{- end }}
       containers:
         - name: data-explorer
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -48,11 +41,6 @@ spec:
             {{- if .Values.launchpad.shell }}
             - {name: DATA_EXPLORER_FRAME_ANCESTORS, value: {{ printf "https://%s" .Values.domain | quote }}}
             - {name: DATA_EXPLORER_LAUNCHPAD_URL, value: {{ printf "https://%s" .Values.domain | quote }}}
-            {{- end }}
-            {{- if .Values.trino.enabled }}
-            - {name: DATA_EXPLORER_TRINO_HOST, value: {{ .Values.trino.host | quote }}}
-            - {name: DATA_EXPLORER_TRINO_PORT, value: {{ .Values.trino.port | quote }}}
-            - {name: DATA_EXPLORER_TRINO_CA_FILE, value: /etc/scout-ca/ca.crt}
             {{- end }}
             {{- if .Values.processing.launch }}
             - {name: DATA_EXPLORER_ALLOW_LAUNCH, value: "true"}
@@ -94,9 +82,6 @@ spec:
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
-          {{- if .Values.trino.enabled }}
-            - {name: scout-ca, mountPath: /etc/scout-ca, readOnly: true}
-          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

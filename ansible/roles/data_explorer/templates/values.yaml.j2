@@ -32,11 +32,6 @@ notifications:
   enabled: {{ enable_notifications | bool | to_json }}
   launchpadUrl: 'http://launchpad.{{ launchpad_namespace }}.svc.cluster.local:3000'
 
-trino:
-  enabled: {{ data_explorer_reports | bool | to_json }}
-  host: 'trino.{{ trino_namespace }}.svc'
-  port: {{ trino_https_port }}
-
 llm:
   url: '{{ data_explorer_llm_url }}'
   model: '{{ data_explorer_llm_model }}'

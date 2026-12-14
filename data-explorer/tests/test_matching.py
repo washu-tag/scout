@@ -1,9 +1,8 @@
-"""How the backend reads XNAT's and Trino's answers: session modalities, error statuses, the
+"""How the backend reads XNAT's answers: session modalities, error statuses, the
 openid plugin's no-account page, scan types, search columns and counts."""
 
 import pytest
-import trino
-from data_explorer_app import report, search, views, xnat
+from data_explorer_app import search, views, xnat
 from data_explorer_app.app import SCAN_XSI
 from data_explorer_app.settings import Settings
 from fastapi import HTTPException
@@ -24,32 +23,6 @@ def test_a_session_without_a_modality_takes_its_types(xsi, modality):
     assert search.session({"key": "E1", "c2": "OT"}, part)["modality"] == "OT"
     rest = views.rest_session({"ID": "E1", "label": "E1", "xsiType": xsi})
     assert rest["modality"] == modality
-
-
-@pytest.mark.parametrize(
-    ("message", "status"),
-    [
-        ("error 403: denied", 403),
-        ("error 401: sign in", 403),
-        ("error 500: id 00403_ab", 502),
-    ],
-)
-def test_trinos_status_comes_from_its_status_not_its_body(monkeypatch, message, status):
-    class Cursor:
-        def execute(self, sql, params):
-            raise trino.exceptions.HttpError(message)
-
-    class Connection:
-        def cursor(self):
-            return Cursor()
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(trino.dbapi, "connect", lambda **kwargs: Connection())
-    with pytest.raises(HTTPException) as exc:
-        report.lookup(Settings(trino_host="trino"), "t", "A1", 2020)
-    assert exc.value.status_code == status
 
 
 def test_the_openid_plugins_no_account_page_is_read_in_any_case():

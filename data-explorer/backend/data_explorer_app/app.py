@@ -27,7 +27,6 @@ from . import (
     notices,
     process,
     projects,
-    report,
     search,
     views,
     worklists,
@@ -359,7 +358,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "launchpadUrl": settings.launchpad_url,
             "canLaunch": settings.allow_launch,
             "showDownloads": settings.show_downloads,
-            "reports": bool(settings.trino_host),
             "mergeInactiveSubjects": settings.merge_inactive_subjects,
         }
 
@@ -827,29 +825,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def quick(user: CurrentUser, q: str = Query(min_length=2, max_length=64)):
         found = await user_projects(user)
         return await views.quick(await viewer(user), projects.fold(found), q)
-
-    # The report of one of the user's own sessions, by its accession number in XNAT.
-    @app.get("/api/report")
-    async def session_report(user: CurrentUser, session: str = Query(max_length=128)):
-        found = await one_session(user, session)
-        accession = found["accession"]
-        if not accession:
-            return {"report": None}
-        date = found["date"]
-        year = int(date[:4]) if date[:4].isdigit() else None
-        token = await trino_token(user)
-        return {
-            "report": await run_in_threadpool(
-                report.lookup, app.state.settings, token, accession, year
-            )
-        }
-
-    async def trino_token(user) -> str:
-        if not app.state.settings.trino_host:
-            raise HTTPException(404, report.NOT_SET_UP)
-        return await app.state.oidc.exchange_for(
-            user.app_token, report.SCOPE, report.REFUSED
-        )
 
     @app.get("/api/process/commands")
     async def process_commands(

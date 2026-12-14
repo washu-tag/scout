@@ -24,10 +24,6 @@ data_explorer_database: data_explorer
 data_explorer_db_user: data_explorer
 data_explorer_database_secret_name: data-explorer-database
 
-# Shows a session's radiology report from the lake, read in Trino as the signed-in
-# user, when the user asks for it. Report text isn't de-identified.
-data_explorer_reports: false
-
 # The language model that reads Find requests: an Ollama API (api: ollama, url
 # without a path) or an OpenAI-style one (api: openai, url ending in /v1). An
 # empty url reads requests by keyword matching. With enable_chat, Scout's Ollama

@@ -88,33 +88,6 @@ export const fmt = {
   },
 };
 
-/** ``text`` without a leading section label such as "IMPRESSION:". */
-export function stripLabel(text: string | null | undefined, label: string) {
-  const start = (text || '').trimStart();
-  if (start.slice(0, label.length).toLowerCase() !== label.toLowerCase()) return text || '';
-  const rest = start.slice(label.length).trimStart();
-  return rest.startsWith(':') ? rest.slice(1).trimStart() : text || '';
-}
-
-/** A report's non-empty lines, rejoined where the source wrapped one sentence across lines. */
-export function reflow(text: string | null | undefined): string[] {
-  const out: string[] = [];
-  let gap = false;
-  for (const raw of (text || '').split('\n')) {
-    const line = raw.trim();
-    if (!line) {
-      gap = true;
-      continue;
-    }
-    const prev = out[out.length - 1];
-    if (prev !== undefined && !gap && !/[.:;!?]$/.test(prev) && /^[a-z(]/.test(line))
-      out[out.length - 1] = `${prev} ${line}`;
-    else out.push(line);
-    gap = false;
-  }
-  return out;
-}
-
 export const MOD_TONE: Record<string, Tone> = {
   CT: 'cyan',
   MR: 'violet',

@@ -23,8 +23,6 @@ In the `data-explorer` namespace:
 
 The defaults in `defaults/main.yaml` describe each one:
 
-- `data_explorer_reports`: show a session's report from the lake, read in Trino as the signed-in
-  user, when the user asks.
 - `data_explorer_llm_url`, `data_explorer_llm_model`, `data_explorer_llm_api`: the language model
   that reads Find requests. Without one, Find reads them by keyword matching.
 - `data_explorer_processing_launch`: let Data Explorer launch and cancel XNAT Container Service

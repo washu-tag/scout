@@ -39,11 +39,6 @@ and namespace use the `data-explorer` id too.
   a session matches any of them or, when the user picks All, all of them, in different scans
   or not. XNAT joins a session's scans once per search, so All searches each scan type alone,
   then searches the sessions found in every one by ID, up to 5,000 of them.
-- **Reports** are off unless `trino.enabled=true`. A session's report is fetched only when the
-  user clicks Show report, since report text isn't de-identified while the images are; the app
-  reads only the report text and its findings and impression sections, nothing else from the
-  report row. Find doesn't search report text, so a search can't turn identifying words into
-  the de-identified sessions they belong to.
 - Worklists made from Find results are kept in Postgres, in the database whose URL is in the
   Secret `database.secretName` names; without one, worklists and downloads too large for one zip
   are unavailable. Owners share a worklist
@@ -176,9 +171,7 @@ build, and pre-commit formats both.
 Ansible deploys the app when `enable_data_explorer` is true, with `make install-data-explorer` or
 as part of `make all`; see `ansible/roles/data_explorer/README.md`.
 
-Reports (`trino.enabled=true`) follow Scout's guide for apps that query Trino
-(`docs/source/customize/trino.md`). A site whose launchpad has no shell sets
-`launchpad.shell=false` to run the app on its own host.
+A site whose launchpad has no shell sets `launchpad.shell=false` to run the app on its own host.
 
 ## Remove
 
