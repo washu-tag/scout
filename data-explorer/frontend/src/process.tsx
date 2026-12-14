@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
-import { OutLink, xnatHref } from './explorer';
+import { OutLink, xnatHref } from './links';
 import { fmt } from './format';
 import { errorText } from './http';
 import { projectRoles, xnatProject } from './inactive';

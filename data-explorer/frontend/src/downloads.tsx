@@ -4,6 +4,7 @@ import type { Ctx } from './ctx';
 import { fmt } from './format';
 import { endedSession, errorText } from './http';
 import { xnatProject } from './inactive';
+import { clickLink } from './links';
 import { pool } from './pool';
 import type {
   DownloadMode,
@@ -371,17 +372,6 @@ export const openDownloadTab = (ctx: Ctx, id: string, how: 'tab' | 'here' = 'tab
   else if (how === 'here') location.assign(ctx.href(go));
   else window.open(ctx.href(go), '_blank', 'noopener');
 };
-
-/** Follows a link as the user's click would: a file to save, a new tab or the top window. */
-export function clickLink(
-  href: string,
-  attrs: Partial<Pick<HTMLAnchorElement, 'download' | 'target' | 'rel'>> = {},
-) {
-  const a = Object.assign(document.createElement('a'), { href }, attrs);
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
 
 /** A download record's plan, without its ID, mode and progress. */
 export const planOf = (d: DownloadPlan): DownloadPlan => ({

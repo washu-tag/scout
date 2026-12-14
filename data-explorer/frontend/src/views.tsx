@@ -12,7 +12,7 @@ import {
   useDownloadFeed,
 } from './downloads';
 import { pool } from './pool';
-import { OutLink, xnatHref } from './explorer';
+import { OutLink, xnatHref } from './links';
 import { MEMBER_ROLES, ROLE, ROLE_ORDER, fmt, sortedBy } from './format';
 import { errorText } from './http';
 import { countsOf, isInactive, projectRoles } from './inactive';

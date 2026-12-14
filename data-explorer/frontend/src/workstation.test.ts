@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
-import { WORKSTATION_FOCUS_MS, openWorkstation, workstationHref } from './explorer';
+import { WORKSTATION_FOCUS_MS, openWorkstation, workstationHref } from './links';
 import type { Scan, Session } from './types';
 
 describe('opening XNAT Workstation', () => {

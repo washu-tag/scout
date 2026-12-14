@@ -5,16 +5,8 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx, Worklists } from './ctx';
-import { clickLink } from './downloads';
-import {
-  Gone,
-  OutLink,
-  ScanView,
-  SessionDetail,
-  WorkstationModal,
-  openWorkstation,
-  xnatHref,
-} from './explorer';
+import { Gone, ScanView, SessionDetail } from './explorer';
+import { OutLink, WorkstationModal, clickLink, openWorkstation, xnatHref } from './links';
 import { EMPTY_FILTER, toFilter } from './filters';
 import { ImageViewer } from './viewer';
 import { errorText } from './http';
