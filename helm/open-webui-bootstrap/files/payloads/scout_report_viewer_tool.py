@@ -27,6 +27,8 @@ log = logging.getLogger(__name__)
 
 _MAX_GET_IDS = 100
 _MD_CELL_MAX = 400
+_QUERY_MAX_ROWS = 200
+_QUERY_MAX_CHARS = 40_000
 _MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 EmbedKind = Literal["cohort", "chart"]
 _EMBED_COHORT: EmbedKind = "cohort"
@@ -897,13 +899,33 @@ class Tools:
     def _format_aggregate(agg: dict) -> str:
         """Render an aggregate result as a small markdown table so the
         LLM can drop it straight into its prose reply. Service returns
-        `{columns, rows}`. Empty result → a literal "no rows" marker the
-        LLM can phrase around."""
+        `{columns, rows, truncated}`. Empty result → a literal "no rows"
+        marker the LLM can phrase around. At most _QUERY_MAX_ROWS rows and
+        _QUERY_MAX_CHARS characters, so one result can't fill the context."""
         cols: list[str] = agg.get("columns") or []
         rows: list[dict] = agg.get("rows") or []
         if not rows:
             return "Aggregate query returned no rows."
-        return "\n".join(_md_table(cols, rows))
+        lines = _md_table(cols, rows[:_QUERY_MAX_ROWS])
+        size = sum(len(line) + 1 for line in lines[:2])
+        kept = 2
+        for line in lines[2:]:
+            size += len(line) + 1
+            if size > _QUERY_MAX_CHARS:
+                break
+            kept += 1
+        lines = lines[:kept]
+        shown = kept - 2
+        if shown == len(rows) and not agg.get("truncated"):
+            return "\n".join(lines)
+        total = f"more than {len(rows)}" if agg.get("truncated") else str(len(rows))
+        lines.append("")
+        lines.append(
+            f"Showing {shown} of {total} rows. For a count, aggregate further; "
+            "for the top rows, ORDER BY and LIMIT; for a list of reports the "
+            "user can browse, use scout_find_reports."
+        )
+        return "\n".join(lines)
 
     @staticmethod
     def _render_chart_data(plot: dict) -> str:

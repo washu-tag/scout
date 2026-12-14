@@ -875,3 +875,64 @@ async def test_file_mode_query_forwards_the_column_choice(monkeypatch):
     assert "chat-9" in seen["body"]
     assert 'the CSV column "Patient ID"' in out
     assert "| 3 |" in out
+
+
+def _patient_rows(n):
+    return [{"epic_mrn": f"M{i:07d}", "exams": 3} for i in range(n)]
+
+
+def test_small_query_result_is_the_whole_table():
+    out = Tools._format_aggregate(
+        {"columns": ["epic_mrn", "exams"], "rows": _patient_rows(3)}
+    )
+    assert out.count("\n| M") == 3
+    assert "Showing" not in out
+
+
+def test_long_query_result_is_cut_at_the_row_cap_with_the_total():
+    out = Tools._format_aggregate(
+        {"columns": ["epic_mrn", "exams"], "rows": _patient_rows(5000)}
+    )
+    assert out.count("\n| M") == _mod._QUERY_MAX_ROWS
+    assert f"Showing {_mod._QUERY_MAX_ROWS} of 5000 rows." in out
+
+
+def test_rows_the_service_cut_are_reported_as_more():
+    out = Tools._format_aggregate(
+        {
+            "columns": ["epic_mrn", "exams"],
+            "rows": _patient_rows(1000),
+            "truncated": True,
+        }
+    )
+    assert f"Showing {_mod._QUERY_MAX_ROWS} of more than 1000 rows." in out
+
+
+def test_wide_query_result_is_cut_at_the_character_budget():
+    rows = [{"text": "x" * 1000} for _ in range(150)]
+    out = Tools._format_aggregate({"columns": ["text"], "rows": rows})
+    assert len(out) < _mod._QUERY_MAX_CHARS + 300
+    shown = out.count("\n| x")
+    assert 0 < shown < 150
+    assert f"Showing {shown} of 150 rows." in out
+
+
+@pytest.mark.asyncio
+async def test_query_sql_returns_the_cut_table(monkeypatch):
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "columns": ["epic_mrn", "exams"],
+                "rows": _patient_rows(1000),
+                "truncated": True,
+            },
+        )
+
+    tool = _tool_with_transport(handler, monkeypatch)
+    out = await tool.scout_query_sql(
+        sql="SELECT epic_mrn, count(*) exams FROM reports_latest GROUP BY 1",
+        __oauth_token__="tok",
+    )
+    assert out.count("\n| M") == _mod._QUERY_MAX_ROWS
+    assert "of more than 1000 rows" in out
