@@ -35,7 +35,8 @@ and namespace use the `data-explorer` id too.
 - **Find** searches every session the user can open, once at least one filter is set. A
   request in plain words goes to the site's language model (an Ollama or OpenAI-style API),
   which only picks among the user's own projects and modalities, and returns ordinary facet
-  filters; without a model, the page reads requests by keyword matching. Each scan type typed
+  filters; without a model, the backend reads requests by keyword matching, from the same
+  projects and modalities. Each scan type typed
   in matches a scan's type (usually its series description), every word in the same scan, and
   a session matches any of them or, when the user picks All, all of them, in different scans
   or not. XNAT joins a session's scans once per search, so All searches each scan type alone,
