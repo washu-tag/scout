@@ -34,9 +34,10 @@ directory. The scripts need only the Python standard library: run them with
 
 - Notebook outputs and attachments can hold patient data. Never read the `.ipynb` file
   directly (no `cat`, `Read`, or `jq` on it). Read it only through
-  `scripts/notebook_digest.py`, which drops outputs and attachments but prints code and
-  markdown as written. Add `--code-only` when the XNAT holds real patient data: markdown
-  notes can hold case lists. Copy it only with `scripts/clean_notebook.py`.
+  `scripts/notebook_digest.py`, which drops outputs and attachments and masks literal
+  credential values, but otherwise prints code and markdown as written; a secret under
+  another name still shows. Add `--code-only` when the XNAT holds real patient data:
+  markdown notes can hold case lists. Copy it only with `scripts/clean_notebook.py`.
 - Never list, open, or copy files under `/data`, `/workspace`, or an XNAT archive, except
   the notebook (through the digest) and `env-report.json`. Never print the values of
   environment variables. Names are fine; values of `XNAT_PASS`,

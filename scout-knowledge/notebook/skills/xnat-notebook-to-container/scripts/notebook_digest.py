@@ -10,9 +10,10 @@
 
 Outputs and attachments are never printed (they can hold patient data); only their
 counts are. Inline base64 images in markdown are removed. Code and markdown are
-printed as written: use --code-only to leave out markdown and raw cells when their
-text might hold identifiers. Findings are regex heuristics with cell and line
-references: read the code before acting on them.
+printed as written, except literal credential values, which are masked (see mask):
+use --code-only to leave out markdown and raw cells when their text might hold
+identifiers. Findings are regex heuristics with cell and line references: read the
+code before acting on them.
 """
 import json
 import re
@@ -20,6 +21,33 @@ import sys
 from collections import defaultdict
 
 DATA_URI = re.compile(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=\s]+")
+
+# Literal credential values, masked wherever text is printed. The name is kept, so the
+# reader still sees that a secret is hardcoded. These are heuristics: a secret under
+# another name is printed as written, so never print what the code holds.
+REDACTED = "<redacted>"
+SECRET_ASSIGNMENT = re.compile(
+    r"""(\b\w*(?:password|passwd|pwd|token|secret|api_?key|access_?key)\w*['"]?\]?"""
+    r"""\s*[:=]\s*[rbuf]{0,2})(['"])([^'"\n]+)(\2)""",
+    re.IGNORECASE,
+)
+BASIC_AUTH = re.compile(
+    r"""(\bauth\s*=\s*\(\s*(['"])[^'"\n]*\2\s*,\s*)(['"])([^'"\n]+)(\3)"""
+)
+CURL_USER = re.compile(r"""((?:\s-u|--user)[=\s]+['"]?[^\s:'"]+:)([^\s'"]+)""")
+TOKEN_SHAPES = re.compile(
+    r"\b(?:hf_[A-Za-z0-9]{30,}|A[SK]IA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_\w{20,})\b"
+)
+
+
+def mask(text):
+    """Return text with literal credential values replaced, and the number replaced."""
+    text, a = SECRET_ASSIGNMENT.subn(lambda m: m[1] + m[2] + REDACTED + m[4], text)
+    text, b = BASIC_AUTH.subn(lambda m: m[1] + m[3] + REDACTED + m[5], text)
+    text, c = CURL_USER.subn(lambda m: m[1] + REDACTED, text)
+    text, d = TOKEN_SHAPES.subn(REDACTED, text)
+    return text, a + b + c + d
+
 
 # (section, pattern, note). A line can match several sections.
 RULES = [
@@ -184,7 +212,7 @@ def main(path, code_only=False):
                         else ""
                     )
                     findings[section].append(
-                        f"{where}: {note}{extra}: `{line.strip()[:160]}`"
+                        f"{where}: {note}{extra}: `{mask(line.strip())[0][:160]}`"
                     )
             match = IMPORT.match(line)
             if match:
@@ -195,7 +223,7 @@ def main(path, code_only=False):
                     n.strip().split(" ")[0].split(".")[0] for n in names if n.strip()
                 )
             if MAGIC.match(line):
-                magics.append(f"{where}: `{line.strip()[:160]}`")
+                magics.append(f"{where}: `{mask(line.strip())[0][:160]}`")
 
     out = [f"# Notebook digest: {path}", ""]
     out.append(
@@ -212,6 +240,12 @@ def main(path, code_only=False):
         f"- papermill `parameters` cell: {', '.join(map(str, params_cells)) or 'none'}"
     )
     out.append(f"- top-level imports: {', '.join(sorted(imports)) or 'none'}")
+    shown = [c for c in cells if c.get("cell_type") == "code" or not code_only]
+    masked = sum(mask(source(c))[1] for c in shown)
+    out.append(
+        f"- literal credential values masked: {masked} (names kept; a secret under "
+        "another name is printed as written)"
+    )
     code = "\n".join(source(c) for c in cells if c.get("cell_type") == "code")
     connects = len(re.findall(r"xnat\.connect\s*\(", code))
     in_with = len(re.findall(r"with\s+xnat\.connect\s*\(", code))
@@ -241,7 +275,7 @@ def main(path, code_only=False):
         out.append(
             f"### Cell {index} [{kind}]" + (f" tags: {', '.join(tags)}" if tags else "")
         )
-        text = DATA_URI.sub("data:(removed)", source(cell)).rstrip()
+        text = mask(DATA_URI.sub("data:(removed)", source(cell)).rstrip())[0]
         fence = "python" if kind == "code" else ""
         out.extend([f"```{fence}", text, "```", ""])
     print("\n".join(out))

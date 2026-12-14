@@ -228,9 +228,7 @@ class CheckCommandTest(unittest.TestCase):
                 mutate(cmd)
                 report = check_command.Report()
                 check_command.check(cmd, report, version)
-                self.assertTrue(
-                    any(field in e for e in report.errors), report.errors
-                )
+                self.assertTrue(any(field in e for e in report.errors), report.errors)
 
     def test_falsy_sensitive_and_empty_select_values_do_not_trigger_floor(self):
         cmd = reference_example()
@@ -249,8 +247,14 @@ class CheckCommandTest(unittest.TestCase):
             path = Path(tmp) / "command.json"
             path.write_text(json.dumps(reference_example()))
             result = subprocess.run(
-                [sys.executable, "-B", str(SKILL / "scripts/check_command.py"),
-                 str(path), "--cs-version", "x"],
+                [
+                    sys.executable,
+                    "-B",
+                    str(SKILL / "scripts/check_command.py"),
+                    str(path),
+                    "--cs-version",
+                    "x",
+                ],
                 capture_output=True,
                 text=True,
             )
@@ -292,7 +296,9 @@ class CheckCommandTest(unittest.TestCase):
         handler.update(**{"as-a-child-of": "session"}, type="Scan")
         report = check_command.Report()
         check_command.check(cmd, report, (2, 1, 1))
-        self.assertEqual([e for e in report.errors if "needs Container Service" in e], [])
+        self.assertEqual(
+            [e for e in report.errors if "needs Container Service" in e], []
+        )
 
     def test_file_providing_input_must_be_mountable_type(self):
         cmd = reference_example()
@@ -300,11 +306,14 @@ class CheckCommandTest(unittest.TestCase):
         derived = wrapper["derived-inputs"][0]
         self.assertIn("provides-files-for-command-mount", derived)
         parent = next(
-            i for i in wrapper["external-inputs"]
+            i
+            for i in wrapper["external-inputs"]
             if i["name"] == derived["derived-from-wrapper-input"]
         )
         parent["type"] = "Subject"
-        parent["provides-files-for-command-mount"] = derived["provides-files-for-command-mount"]
+        parent["provides-files-for-command-mount"] = derived[
+            "provides-files-for-command-mount"
+        ]
         errors = [e for e in checked(cmd).errors if "can't provide files" in e]
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("Subject", errors[0])
@@ -431,20 +440,26 @@ esac
         result, label = self.run_build(wrap(command))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
-            "OK: registry.example.org/lab/tool:1.0.0 carries command.json", result.stdout
+            "OK: registry.example.org/lab/tool:1.0.0 carries command.json",
+            result.stdout,
         )
         self.assertEqual(label, [command])
 
-    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+    @unittest.skipUnless(
+        shutil.which("bash") and shutil.which("jq"), "needs bash and jq"
+    )
     def test_object_command_json_is_labelled_as_array(self):
         self.check_shape(lambda c: c)
 
-    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+    @unittest.skipUnless(
+        shutil.which("bash") and shutil.which("jq"), "needs bash and jq"
+    )
     def test_array_command_json_is_not_nested(self):
         self.check_shape(lambda c: [c])
 
-
-    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+    @unittest.skipUnless(
+        shutil.which("bash") and shutil.which("jq"), "needs bash and jq"
+    )
     def test_image_mismatch_exits_before_building(self):
         good = {"name": "a", "image": "registry.example.org/lab/tool:1.0.0"}
         bad = {"name": "b", "image": "registry.example.org/lab/other:2.0.0"}
@@ -459,7 +474,9 @@ esac
                 self.assertIn("registry.example.org/lab/other:2.0.0", result.stderr)
                 self.assertIsNone(built)
 
-    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+    @unittest.skipUnless(
+        shutil.which("bash") and shutil.which("jq"), "needs bash and jq"
+    )
     def test_label_that_differs_on_read_back_fails(self):
         command = {"name": "tool", "image": "registry.example.org/lab/tool:1.0.0"}
         result, _ = self.run_build(command, STUB_CORRUPT="1")
@@ -532,6 +549,156 @@ class NotebookDigestTest(unittest.TestCase):
             "xnat.connect calls: 1, in `with`: 0, `.disconnect()` calls: 0", text
         )
 
+    def write(self, cells):
+        self.path.write_text(
+            json.dumps(
+                {"nbformat": 4, "nbformat_minor": 5, "cells": cells, "metadata": {}}
+            )
+        )
+
+    def test_literal_credentials_masked_names_kept(self):
+        # Synthetic values only.
+        code = (
+            'password = "SyntheticPw-1"\n'
+            "HF_TOKEN = 'hf_" + "A" * 34 + "'\n"
+            'os.environ["HF_TOKEN"] = "SyntheticTok-2"\n'
+            'cfg = {"api_key": "SyntheticKey-3"}\n'
+            'requests.get(url, auth=("alice", "SyntheticPw-4"))\n'
+            "!curl -u alice:SyntheticPw-5 https://xnat.example.org/data/projects\n"
+            'key = "AKIAABCDEFGHIJKLMNOP"\n'
+        )
+        self.write(
+            [
+                {"cell_type": "code", "metadata": {}, "source": code, "outputs": []},
+                {
+                    "cell_type": "markdown",
+                    "metadata": {},
+                    "source": 'token = "SyntheticTok-6"',
+                },
+            ]
+        )
+        text = self.digest()
+        for secret in (
+            "SyntheticPw-1",
+            "hf_" + "A" * 34,
+            "SyntheticTok-2",
+            "SyntheticKey-3",
+            "SyntheticPw-4",
+            "SyntheticPw-5",
+            "AKIAABCDEFGHIJKLMNOP",
+            "SyntheticTok-6",
+        ):
+            self.assertNotIn(secret, text)
+        for kept in (
+            'password = "<redacted>"',
+            "HF_TOKEN = '<redacted>'",
+            'os.environ["HF_TOKEN"] = "<redacted>"',
+            '{"api_key": "<redacted>"}',
+            'auth=("alice", "<redacted>")',
+            "-u alice:<redacted> https://xnat.example.org/data/projects",
+            'key = "<redacted>"',
+            'token = "<redacted>"',
+        ):
+            self.assertIn(kept, text)
+        self.assertIn("literal credential values masked: 8", text)
+        self.assertIn("literal credential?", text)
+        code_only = self.digest(code_only=True)
+        self.assertIn("literal credential values masked: 7", code_only)
+        self.assertNotIn("SyntheticTok-6", code_only)
+
+    def test_code_and_markdown_printed_exactly_as_written(self):
+        code = (
+            "def f(x):\n"
+            "\tif x > 0:  # tab indent, trailing comment\n"
+            '        return f"{x!r:>10} {{literal}} \\n"\n'
+            "s = 'single \" double \\' escaped'\n"
+            'name = "Ünïcødé — ✓"\n'
+            "long = '" + "x" * 200 + "'\n"
+            "%time sum(range(10))\n"
+            "!echo $HOME | grep -E '^/h' > /tmp/out.txt\n"
+            "doc = '''triple\n"
+            "  quoted ``` fence'''\n"
+            "\n"
+            "    \n"
+            "y = [1, 2,\n"
+            "     3]  # continuation"
+        )
+        markdown = "# Title\n\n- item with `code` and $math$\n\n| a | b |\n|---|---|"
+        self.write(
+            [
+                {"cell_type": "markdown", "metadata": {}, "source": markdown},
+                {
+                    "cell_type": "code",
+                    "metadata": {},
+                    "source": code.splitlines(keepends=True),
+                    "outputs": [],
+                },
+            ]
+        )
+        text = self.digest()
+        self.assertIn("literal credential values masked: 0", text)
+        code_block = text.split("### Cell 2 [code]\n```python\n", 1)[1]
+        self.assertTrue(code_block.startswith(code.rstrip() + "\n```\n"))
+        md_block = text.split("### Cell 1 [markdown]\n```\n", 1)[1]
+        self.assertTrue(md_block.startswith(markdown + "\n```\n"))
+        for line in code.splitlines():
+            if line.strip():
+                self.assertIn(line, text)
+
+    def test_attachments_data_uris_and_all_output_types_never_printed(self):
+        self.write(
+            [
+                {
+                    "cell_type": "markdown",
+                    "metadata": {},
+                    "source": "Figure ![x](data:image/png;base64,QUJDRA==) after",
+                    "attachments": {"a.png": {"image/png": "ATTACHMENT_SECRET"}},
+                },
+                {
+                    "cell_type": "code",
+                    "metadata": {},
+                    "source": "print(1)",
+                    "outputs": [
+                        {
+                            "output_type": "stream",
+                            "name": "stderr",
+                            "text": "STDERR_SECRET",
+                        },
+                        {
+                            "output_type": "execute_result",
+                            "data": {"text/plain": "RESULT_SECRET"},
+                            "metadata": {},
+                        },
+                        {
+                            "output_type": "display_data",
+                            "data": {"image/png": "IMAGE_SECRET"},
+                            "metadata": {},
+                        },
+                        {
+                            "output_type": "error",
+                            "ename": "E",
+                            "evalue": "ERROR_SECRET",
+                            "traceback": ["TRACE_SECRET"],
+                        },
+                    ],
+                },
+            ]
+        )
+        text = self.digest()
+        for secret in (
+            "ATTACHMENT_SECRET",
+            "QUJDRA==",
+            "STDERR_SECRET",
+            "RESULT_SECRET",
+            "IMAGE_SECRET",
+            "ERROR_SECRET",
+            "TRACE_SECRET",
+        ):
+            self.assertNotIn(secret, text)
+        self.assertIn("Figure ![x](data:(removed)) after", text)
+        self.assertIn("outputs in 1 cells, attachments in 1 cells", text)
+        self.assertIn("print(1)", text)
+
 
 class CleanNotebookTest(unittest.TestCase):
     def test_strips_outputs_and_state_keeps_code(self):
@@ -556,7 +723,11 @@ class CleanNotebookTest(unittest.TestCase):
                     "execution_count": 3,
                     "source": sources[0],
                     "outputs": [
-                        {"output_type": "stream", "name": "stdout", "text": "OUTPUT_SECRET"}
+                        {
+                            "output_type": "stream",
+                            "name": "stdout",
+                            "text": "OUTPUT_SECRET",
+                        }
                     ],
                 },
                 {
@@ -565,7 +736,10 @@ class CleanNotebookTest(unittest.TestCase):
                     "execution_count": 4,
                     "source": sources[1],
                     "outputs": [
-                        {"output_type": "display_data", "data": {"text/plain": "OUTPUT_SECRET2"}}
+                        {
+                            "output_type": "display_data",
+                            "data": {"text/plain": "OUTPUT_SECRET2"},
+                        }
                     ],
                 },
             ],
@@ -596,9 +770,14 @@ class CleanNotebookTest(unittest.TestCase):
         self.assertIn("attachments 1", printed)
         self.assertIn("data URIs 1", printed)
 
-
     def nb(self, cells, **top):
-        return {"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": cells, **top}
+        return {
+            "nbformat": 4,
+            "nbformat_minor": 5,
+            "metadata": {},
+            "cells": cells,
+            **top,
+        }
 
     def clean_file(self, nb, in_place=False):
         """Run main on `nb`; return (exit message or None, dest text or None)."""
@@ -654,7 +833,9 @@ class CleanNotebookTest(unittest.TestCase):
     def test_removes_data_uris_in_raw_and_markdown_cells(self):
         uri = "data:image/png;base64,QUJD"
         self.assertEqual(self.md_source(f"x {uri}", "raw"), "x data:(removed)")
-        self.assertEqual(self.md_source([f"{uri}\n", "end"], "raw"), ["data:(removed)\n", "end"])
+        self.assertEqual(
+            self.md_source([f"{uri}\n", "end"], "raw"), ["data:(removed)\n", "end"]
+        )
 
     def test_removes_uri_with_params_and_non_base64_forms(self):
         for uri in (
@@ -687,11 +868,20 @@ class CleanNotebookTest(unittest.TestCase):
     def test_null_outputs_and_in_place_cleaning(self):
         nb = self.nb(
             [
-                {"cell_type": "code", "metadata": {}, "source": "x = 1",
-                 "outputs": None, "execution_count": 2},
-                {"cell_type": "code", "metadata": {}, "source": "y",
-                 "outputs": [{"output_type": "stream", "text": "SECRET"}],
-                 "execution_count": 3},
+                {
+                    "cell_type": "code",
+                    "metadata": {},
+                    "source": "x = 1",
+                    "outputs": None,
+                    "execution_count": 2,
+                },
+                {
+                    "cell_type": "code",
+                    "metadata": {},
+                    "source": "y",
+                    "outputs": [{"output_type": "stream", "text": "SECRET"}],
+                    "execution_count": 3,
+                },
             ]
         )
         message, text = self.clean_file(nb, in_place=True)
