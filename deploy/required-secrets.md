@@ -45,8 +45,8 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 
 | secret | keys | consumed by |
 | --- | --- | --- |
-| `hive-metastore-secret` / `-readonly-secret` | `S3_SECRET_KEY`, `HIVE_METASTORE_PASSWORD` | hive-metastore Deployments (aws: `S3_SECRET_KEY` present but empty) |
-| `superuser-secret` | `username`, `password` | `hive-db-init` grant Job (both modes; aws = the RDS master) |
+| `hive-metastore-secret` / `-readonly-secret` | `S3_SECRET_KEY`, `HIVE_METASTORE_PASSWORD` | hive-metastore Deployments (aws: `S3_SECRET_KEY` present but empty; `HIVE_METASTORE_PASSWORD` unused under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
+| `superuser-secret` | `username`, `password` | `hive-db-init` grant Job (both modes; aws = the RDS master; not read under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
 | `minio-scout-env-configuration` | `config.env` (root creds + region/OIDC) | MinIO `Tenant.configSecret` (in-cluster MinIO only) |
 | `${s3_*}-creds` (lake r/w, loki-writer, opa-bundle r/w) | `CONSOLE_ACCESS_KEY`, `CONSOLE_SECRET_KEY` | `bootstrap-minio-iam` Job (in-cluster MinIO only) |
 
@@ -161,7 +161,9 @@ defaults to SSE-KMS, each role also needs `kms:Decrypt` (+ `kms:GenerateDataKey`
 
 | role suffix | namespace | ServiceAccount | S3 access |
 | --- | --- | --- | --- |
-| `-hive-metastore` | `${hive_namespace}` | `hive-metastore` | lake read/write |
+| `-hive-metastore` | `${hive_namespace}` | `hive-metastore` | lake read/write; `rds-db:connect` for `hive_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
+| `-hive-metastore-readonly` | `${hive_namespace}` | `hive-metastore-readonly` | none; `rds-db:connect` for `hive_readonly_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
+| `-hive-db-init` | `${hive_namespace}` | `hive-db-init` | none; only under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in), `rds-db:connect` for `hive_iam` |
 | `-trino` | `${scout_analytics_namespace}` | `trino` | lake read |
 | `-trino-rw` | `${scout_extractor_namespace}` | `trino-rw` | lake read/write |
 | `-hl7log-extractor` | `${scout_extractor_namespace}` | `hl7log-extractor` | HL7 source read; lake + scratch read/write |
@@ -169,8 +171,8 @@ defaults to SSE-KMS, each role also needs `kms:Decrypt` (+ `kms:GenerateDataKey`
 | `-opa-bundle-writer` | `${keycloak_namespace}` | `keycloak-opa-bundle-writer` | OPA bundle bucket write; `rds-db:connect` for `keycloak_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 | `-opa-bundle-reader` | `${scout_analytics_namespace}` | `opa-trino` | OPA bundle bucket read |
 
-`hive-metastore-readonly` carries the writer annotation but does no S3 I/O (no storage
-authorization listener, SELECT-only DB role).
+`hive-metastore-readonly` does no S3 I/O (no storage authorization listener, SELECT-only DB
+role), so its role needs no S3 grant; it needs the role only under RDS IAM auth.
 
 ## Notes for cloud setups
 - Provision the backing values with your IaC; keep them out of git. A typical AWS estate
@@ -219,15 +221,18 @@ flips it as below.
   the master on RDS PostgreSQL 18.6), so the recipe above leaves the master out.
   `SELECT pg_has_role('<master>', 'rds_iam', 'MEMBER')` must stay false.
 - **TLS.** RDS accepts IAM tokens over TLS only. Clients use `sslmode=verify-full` against a
-  site-provided ConfigMap `rds-global-bundle` (key `global-bundle.pem`, from
+  site-provided ConfigMap `rds-ca-bundle` (key `global-bundle.pem`, from
   `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`) in each namespace with
-  a flipped client, mounted at `/etc/rds`.
+  a flipped client, mounted at `/etc/rds`. A trust-manager `Bundle` with the bundle inline
+  can write it into each namespace (trust-manager is Layer 0, ADR 0045).
 - **IRSA.** The client's ServiceAccount role needs `rds-db:connect` on
   `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/R_iam`.
 
 | client | login role | ServiceAccount (namespace) | flip |
 | --- | --- | --- | --- |
 | Keycloak | `keycloak_iam` | `keycloak-opa-bundle-writer` (`${keycloak_namespace}`) | `keycloak-db-secret` key `iam-username: keycloak_iam`, then the CR patch below |
+| Hive metastores | `hive_iam`, `hive_readonly_iam` | `hive-metastore`, `hive-metastore-readonly` (`${hive_namespace}`) | `dbAuth: iam` on both HelmReleases (below) |
+| `hive-db-init` grant Job | `hive_iam` | `hive-db-init` (`${hive_namespace}`) | `hive-db` Kustomization path `./base/hive/db-iam` (below) |
 
 ### Keycloak
 The scout keycloak image ships the AWS Advanced JDBC Wrapper in
@@ -256,7 +261,7 @@ patch to the `keycloak-instance` Flux Kustomization's `spec.patches`:
       value: {name: db-driver, value: software.amazon.jdbc.Driver}
     - op: add
       path: /spec/unsupported/podTemplate/spec/volumes
-      value: [{name: rds-ca, configMap: {name: rds-global-bundle}}]
+      value: [{name: rds-ca, configMap: {name: rds-ca-bundle}}]
     - op: add
       path: /spec/unsupported/podTemplate/spec/containers
       value: [{name: keycloak, volumeMounts: [{name: rds-ca, mountPath: /etc/rds, readOnly: true}]}]
@@ -284,3 +289,37 @@ patch to the `keycloak-instance` Flux Kustomization's `spec.patches`:
 - To stage the flip, first apply the patch with `wrapperPlugins=` (empty) and without the
   `usernameSecret` and `passwordSecret` ops. That proves the driver swap,
   re-augmentation and verify-full TLS on password auth before switching to IAM.
+
+### Hive
+The hive-metastore image ships the AWS JDBC wrapper, unused until the chart's `dbAuth: iam`.
+That rewrites the base's `HIVE_METASTORE_JDBC_URL` for the wrapper (`wrapperPlugins=iam`,
+`sslmode=verify-full`) and logs in as `dbIamUser`. The wrapper signs tokens with the pod's
+IRSA credentials and reuses each for up to 15 minutes. RDS checks a token only at login, so
+pooled connections outlive it.
+
+`deploy/base/hive/db-iam` runs the same grants as `hive_iam`, acting as the owner `hive`; an
+init container (the AWS CLI image) mints its token into a pgpass file for psql.
+
+**Flip.** Point the `hive-db` Flux Kustomization's `spec.path` at `./base/hive/db-iam`, and
+append to the `hive-metastore` Flux Kustomization's `spec.patches`:
+
+```yaml
+- target: {kind: HelmRelease, name: "^hive-metastore(-readonly)?$"}
+  patch: |
+    - op: add
+      path: /spec/values/dbAuth
+      value: iam
+```
+
+- `hive-metastore` depends on `hive-db`, so the Job logs in as `hive_iam` first. If that
+  fails (role, `rds_iam`, CA), `hive-metastore` doesn't reconcile and the metastores keep
+  their passwords.
+- Each metastore pod stops before its replacement starts, so a replacement that can't log in
+  (its own role's `rds-db:connect`, `hive_readonly_iam`) leaves that metastore down until
+  rollback. To stage, flip `hive-db` first, then `hive-metastore-readonly` alone (name the
+  release in `target`), then both.
+- `postgres_host` must be the instance endpoint, not a CNAME: `verify-full` checks the
+  certificate's RDS hostnames, and the wrapper takes the token's region from it.
+- Rollback is reverting both. Keep the owners' passwords, `HIVE_METASTORE_PASSWORD` and
+  `superuser-secret` until the cutover soaks; then nothing in `${hive_namespace}` reads
+  `superuser-secret`.

@@ -1,0 +1,80 @@
+# psql logs in as hive_iam, which acts as the owner hive, with a token from the pgpass file.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: hive-db-init
+  namespace: '${hive_namespace}'
+spec:
+  template:
+    spec:
+      serviceAccountName: hive-db-init
+      # Lets the non-root containers read the IRSA web identity token.
+      securityContext:
+        fsGroup: 26
+      initContainers:
+        - name: rds-iam-token
+          # renovate: datasource=docker depName=amazon/aws-cli
+          image: docker.io/amazon/aws-cli:2.40.1
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 26
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: HOME
+              value: /tmp
+            - name: PGHOST
+              value: '${postgres_host}'
+            - name: PGPORT
+              value: '5432'
+            - name: PGUSER
+              value: hive_iam
+          command:
+            - sh
+            - -ec
+            - |
+              # The region from the endpoint (<id>.<hash>.<region>.rds.amazonaws.com), as the wrapper does.
+              token=$$(aws rds generate-db-auth-token --region "$$(echo "$$PGHOST" | cut -d. -f3)" \
+                --hostname "$$PGHOST" --port "$$PGPORT" --username "$$PGUSER")
+              umask 077
+              # pgpass escapes : and \ (the token starts with host:port).
+              printf '*:*:*:*:%s\n' "$$(printf '%s' "$$token" | sed 's/[\\:]/\\&/g')" > /var/run/rds-iam/pgpass
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: rds-iam
+              mountPath: /var/run/rds-iam
+      containers:
+        - name: psql
+          env:
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /etc/rds/global-bundle.pem
+            - name: PGPASSFILE
+              value: /var/run/rds-iam/pgpass
+            - name: PGUSER
+              value: hive_iam
+              valueFrom: null
+            - name: PGPASSWORD
+              $patch: delete
+          volumeMounts:
+            - name: rds-iam
+              mountPath: /var/run/rds-iam
+              readOnly: true
+            - name: rds-ca
+              mountPath: /etc/rds
+              readOnly: true
+      volumes:
+        - name: rds-iam
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: rds-ca
+          configMap:
+            name: rds-ca-bundle

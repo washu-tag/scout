@@ -1,8 +1,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # Readonly metastore for the user-facing Trino. Same chart + hive DB as write, but
-# connects as SELECT-only hive_readonly with lake-reader S3 creds. This patch IS the
-# entire write-vs-readonly difference.
+# connects as SELECT-only hive_readonly with lake-reader S3 creds and its own IRSA role.
+# This patch IS the entire write-vs-readonly difference.
 resources:
   - ../../_base
 patches:
@@ -33,6 +33,12 @@ patches:
       - op: replace
         path: /spec/values/envFrom/0/secretRef/name
         value: hive-metastore-readonly-secret
+      - op: replace
+        path: /spec/values/serviceAccount/annotations/eks.amazonaws.com~1role-arn
+        value: ${irsa_role_prefix}-hive-metastore-readonly
+      - op: replace
+        path: /spec/values/dbIamUser
+        value: hive_readonly_iam
       # SELECT-only, so it starts after the write metastore upgrades the schema.
       - op: add
         path: /spec/dependsOn
