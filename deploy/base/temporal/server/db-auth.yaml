@@ -104,7 +104,7 @@ data:
             defaultMode: 0555
         - name: rds-ca
           configMap:
-            name: rds-ca-bundle
+            name: rds-global-bundle
       additionalVolumeMounts:
         - name: rds-iam-token
           mountPath: /var/run/rds-iam
@@ -167,7 +167,7 @@ data:
             defaultMode: 0555
         - name: rds-ca
           configMap:
-            name: rds-ca-bundle
+            name: rds-global-bundle
       additionalVolumeMounts:
         - name: rds-iam-token
           mountPath: /var/run/rds-iam
