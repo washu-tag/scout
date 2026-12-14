@@ -161,12 +161,15 @@ they still owe.
    input value contains `;`, `&&`, `||`, a backtick, or `(`: warn the builder when a
    default, or a likely value (a session label, a free-text field), could contain one.
    `check_command.py` errors on such a default.
-4. **Outputs and failures.** What goes back to XNAT, and as what: files as a resource
-   (on which object, with what label), values as an assessor, or a derived scan? See
+4. **Outputs and failures.** What goes back to XNAT? Results are stored in XNAT through
+   output handlers, not left on a workspace. Propose files as a resource (on which object,
+   with what label): it needs no site setup. Propose an assessor or a derived scan only
+   when the builder asks for one or the code already writes one; see
    `references/assessor-and-scan-xml.md`. An assessor needs its data type on the site
-   first: does one exist, or will a site admin create a dynamic data type (XNAT 1.10+)
-   with a custom form for the values? Should a rerun update the assessor or add one?
-   What is dropped? On a rerun, Container
+   first: does one exist, or will an XNAT administrator create a dynamic data type (XNAT
+   1.10+) with a custom form for the values? Should a rerun update the assessor or add
+   one? Don't assume a later step that combines every item's results or feeds another
+   tool unless the builder describes one. What is dropped? On a rerun, Container
    Service reuses the resource with the same label: files at the same path are
    replaced, other old files stay. Is that acceptable, or do outputs need a
    run-specific subfolder? Container Service uploads
