@@ -88,6 +88,8 @@ Hugging Face. Gated (approved account plus `HF_TOKEN`): UNI, UNI2, CONCH v1 and 
 Virchow and Virchow2, H-optimus-0 and -1, Prov-GigaPath, Hibou-L, and the slide encoders
 (TITAN, Threads, PRISM, GigaPath, Feather). Free: Phikon, Phikon-v2, KEEP, Midnight,
 GPFM, PLIP, Kaiko, Lunit, among others. Check licenses: several are non-commercial.
+Baking gated weights into an image gives them to anyone who can pull it: check the
+model's licence terms, and keep the registry private.
 
 TRIDENT checks for internet access itself, once, when its model modules are imported: a
 socket connection to `HF_ENDPOINT` (default `huggingface.co:443`, 3-second timeout), then

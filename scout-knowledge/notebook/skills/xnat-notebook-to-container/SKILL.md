@@ -34,7 +34,7 @@ directory. The scripts need only the Python standard library: run them with
   directly (no `cat`, `Read`, or `jq` on it). Read it only through
   `scripts/notebook_digest.py`, which drops outputs and attachments but prints code and
   markdown as written. Add `--code-only` when the XNAT holds real patient data: markdown
-  notes can hold case lists.
+  notes can hold case lists. Copy it only with `scripts/clean_notebook.py`.
 - Never list, open, or copy files under `/data`, `/workspace`, or an XNAT archive, except
   the notebook (through the digest) and `env-report.json`. Never print the values of
   environment variables. Names are fine; values of `XNAT_PASS`,
@@ -101,8 +101,12 @@ See "Requirements" in `references/jupyter-to-container.md`.
 ### 2. Analyze
 
 ```bash
-uv run <skill-dir>/scripts/notebook_digest.py notebook.ipynb > digest.md
+mkdir -p /tmp/<name>-nb2c
+uv run <skill-dir>/scripts/notebook_digest.py notebook.ipynb > /tmp/<name>-nb2c/digest.md
 ```
+
+Keep `digest.md`, `env-report.json` and other working files in that folder, outside any
+git repo. Delete it once the builder approves the contract.
 
 Read `digest.md` and `env-report.json` (for scripts, the scripts themselves). Work out,
 with cell references:
@@ -160,8 +164,10 @@ they still owe.
    replaced, other old files stay. Is that acceptable, or do outputs need a
    run-specific subfolder? Container Service uploads
    outputs only when the container succeeds, so a non-zero exit discards every item's
-   results. Should one bad item fail the container, or be skipped, logged, and listed in
-   a failures file while the container exits 0?
+   results. Every run starts with empty output folders: a tool that skips finished items
+   won't resume from an earlier run unless it reads those outputs through an input mount.
+   Should one bad item fail the container, or be skipped, logged, and listed in a
+   failures file while the container exits 0?
 5. **Mode.** Notebook mode runs the notebook with papermill and saves the executed copy
    as a report; the notebook stays the source of truth. Script mode extracts `run.py`.
    Recommend notebook mode if the builder will keep editing the notebook. Recommend script
@@ -177,7 +183,8 @@ they still owe.
 8. **Models and network.** Do compute nodes reach the internet? Which models are gated
    (need `HF_TOKEN`)? Bake weights in at build time (recommended) or download at run time
    with a Container Service secret? On Kubernetes a runtime secret is readable in the Job
-   spec, so baking is recommended and a secret needs the site admin's agreement.
+   spec, so baking is recommended and a secret needs the site admin's agreement. Baked
+   gated weights go to anyone who can pull the image: check the model's licence terms.
 9. **REST.** Does the container need the XNAT REST API at all? Inputs come from mounts;
    files, assessors, and derived scans go out through output handlers. If it still
    does, which calls?
@@ -214,8 +221,10 @@ Start from `templates/` and `references/command-json.md`. Rules:
 - **Entry point.** Set `"override-entrypoint": true` (Container Service then runs
   `/bin/sh -c "<command-line>"` on every backend) and `ENTRYPOINT []` in the Dockerfile so
   a local `docker run` behaves the same.
-- **Notebook mode.** The first code cell reads every setting from the environment. The
-  command line is
+- **Notebook mode.** Put the notebook into `app/` only through
+  `scripts/clean_notebook.py IN.ipynb app/notebook.ipynb`, which strips outputs,
+  attachments, embedded images and widget state. The first code cell reads every
+  setting from the environment. The command line is
   `mkdir -p /output/report && papermill /app/notebook.ipynb /output/report/<name>.ipynb --log-output -k python3 --cwd /tmp`
   (papermill doesn't create the output folder). Pass `-k` with a kernel that exists in
   the image; a custom kernel name from Jupyter usually doesn't. Add `papermill` to the

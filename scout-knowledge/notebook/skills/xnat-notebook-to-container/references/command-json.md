@@ -70,7 +70,14 @@ line fixed, so values with spaces or quotes can't break it.
   supplies its files with `provides-files-for-command-mount`. Container Service mounts the
   archive directory of that object (a resource directory includes XNAT's
   `*_catalog.xml`). A writable input mount gets a copy, not the archive. A mount no
-  input provides is an empty writable directory: use those for outputs.
+  input provides is an empty writable directory: use those for outputs. Every container
+  gets new, empty output folders.
+- A `Project` input mounts the project's current archive folder, `<archive>/<project>/arc001`:
+  one folder per session, each holding that session's scans and resources. Project-level
+  and subject-level resources are not under it. For a shared project, Container Service
+  mounts a hard-link folder built from the shared sessions. XNAT's Jupyter instead shows
+  `/data/projects/<p>/experiments/<label>/...` and `/data/projects/<p>/resources/...`, so
+  code that reads project resources there needs a `Resource` input.
 - Output: `{"name": "features", "mount": "output", "path": "trident", "required": true}`.
   `path` is relative to the mount and templatable. Everything under `path` is uploaded,
   subdirectories included. `glob` is accepted but ignored (Container Service lists the

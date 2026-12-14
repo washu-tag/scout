@@ -34,6 +34,7 @@ def load(relative):
 
 check_command = load("scripts/check_command.py")
 notebook_digest = load("scripts/notebook_digest.py")
+clean_notebook = load("scripts/clean_notebook.py")
 capture_env = load("scripts/capture_env.py")
 xnat_xml = load("templates/xnat_xml.py")
 
@@ -403,6 +404,70 @@ class NotebookDigestTest(unittest.TestCase):
         self.assertIn(
             "xnat.connect calls: 1, in `with`: 0, `.disconnect()` calls: 0", text
         )
+
+
+class CleanNotebookTest(unittest.TestCase):
+    def test_strips_outputs_and_state_keeps_code(self):
+        sources = [["import os\n", "print(os.name)\n"], "x = 1"]
+        nb = {
+            "nbformat": 4,
+            "nbformat_minor": 5,
+            "metadata": {
+                "kernelspec": {"name": "python3"},
+                "widgets": {"state": "WIDGET_SECRET"},
+            },
+            "cells": [
+                {
+                    "cell_type": "markdown",
+                    "metadata": {},
+                    "source": ["Notes\n", "![i](data:image/png;base64,QUJD/+=)\n"],
+                    "attachments": {"a.png": {"image/png": "ATTACH_SECRET"}},
+                },
+                {
+                    "cell_type": "code",
+                    "metadata": {},
+                    "execution_count": 3,
+                    "source": sources[0],
+                    "outputs": [
+                        {"output_type": "stream", "name": "stdout", "text": "OUTPUT_SECRET"}
+                    ],
+                },
+                {
+                    "cell_type": "code",
+                    "metadata": {},
+                    "execution_count": 4,
+                    "source": sources[1],
+                    "outputs": [
+                        {"output_type": "display_data", "data": {"text/plain": "OUTPUT_SECRET2"}}
+                    ],
+                },
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dest = Path(tmp) / "in.ipynb", Path(tmp) / "out.ipynb"
+            src.write_text(json.dumps(nb))
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                clean_notebook.main(str(src), str(dest))
+            raw = dest.read_text()
+            printed = buffer.getvalue()
+        for secret in ("OUTPUT_SECRET", "ATTACH_SECRET", "WIDGET_SECRET", "QUJD"):
+            self.assertNotIn(secret, raw)
+            self.assertNotIn(secret, printed)
+        out = json.loads(raw)
+        self.assertNotIn("widgets", out["metadata"])
+        self.assertEqual(out["metadata"]["kernelspec"], {"name": "python3"})
+        md, *code = out["cells"]
+        self.assertNotIn("attachments", md)
+        self.assertIn("data:(removed)", "".join(md["source"]))
+        self.assertTrue("".join(md["source"]).startswith("Notes\n"))
+        for cell, source in zip(code, sources):
+            self.assertEqual(cell["source"], source)
+            self.assertEqual(cell["outputs"], [])
+            self.assertIsNone(cell["execution_count"])
+        self.assertIn("outputs 2", printed)
+        self.assertIn("attachments 1", printed)
+        self.assertIn("data URIs 1", printed)
 
 
 class CaptureEnvTest(unittest.TestCase):
