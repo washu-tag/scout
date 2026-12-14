@@ -324,14 +324,14 @@ export const toRerun = (l: Launch, all: Run[]) => {
   );
 };
 
-const TONES: Tone[] = ['emerald', 'rose', 'amber', 'indigo'];
+const TONES: Tone[] = ['emerald', 'rose', 'amber', 'indigo', 'slate'];
 /** A launch's progress: a bar of its latest runs by state, and how far it is in words. */
 function Progress({ runs }: { runs: Run[] }) {
   const last = latestOf(runs);
   const counts = new Map<string, [number, Tone]>();
   for (const r of last) {
     const [k, tone] = RUN(r.status);
-    counts.set(k, [(counts.get(k)?.[0] || 0) + 1, tone]);
+    counts.set(k, [(counts.get(k)?.[0] || 0) + 1, isLive(r) ? 'slate' : tone]);
   }
   const parts = [...counts].sort((a, b) => TONES.indexOf(a[1][1]) - TONES.indexOf(b[1][1]));
   const going = last.filter(isLive).length;
