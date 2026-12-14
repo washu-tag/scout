@@ -636,7 +636,7 @@ export default function ShellClient({
     section.railTitle && (
       <p
         aria-hidden="true"
-        className="w-full px-1 pb-0.5 text-center text-[11px] font-semibold leading-tight text-slate-600 dark:text-slate-400 max-sm:flex max-sm:items-center max-sm:gap-2.5 max-sm:px-2 max-sm:pb-1 max-sm:text-left max-sm:text-[13px] max-sm:after:h-px max-sm:after:flex-1 max-sm:after:bg-slate-300 max-sm:after:content-[''] dark:max-sm:after:bg-slate-700"
+        className="w-full px-1 pt-2 pb-1 text-center text-[10px] font-semibold leading-tight tracking-[0.06em] text-slate-500 dark:text-slate-400 max-sm:flex max-sm:items-center max-sm:gap-2.5 max-sm:px-2 max-sm:pt-0 max-sm:pb-1 max-sm:text-left max-sm:text-[13px] max-sm:tracking-normal max-sm:text-slate-600 dark:max-sm:text-slate-400 max-sm:after:h-px max-sm:after:flex-1 max-sm:after:bg-slate-300 max-sm:after:content-[''] dark:max-sm:after:bg-slate-700"
       >
         {section.railTitle}
       </p>
