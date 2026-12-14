@@ -481,9 +481,9 @@ scenario_live_group_missing() {
     log "SKIP live-group-missing: set ALLOW_GROUP_RENAME=true on a Scout nobody else uses"
     return
   fi
-  local group_id before
+  local group_id before after
   group_id=$(kc_group_id scout-user)
-  before=$(run_flags)
+  before=$(run_flags) || fail "cannot read the run's account flags"
   RENAMED_GROUP="scout-user-$SUFFIX"
   kc PUT "/groups/$group_id" "$(jq -nc --arg n "$RENAMED_GROUP" '{name: $n}')" >/dev/null
   log "renamed /scout-user to /$RENAMED_GROUP"
@@ -491,7 +491,8 @@ scenario_live_group_missing() {
     metric_at_least approval_group_unavailable 'group="/scout-user"' 1
   wait_checks 1
   wait_profiles_read
-  [ "$(run_flags)" = "$before" ] || fail "a flag of the run's accounts changed while /scout-user was missing"
+  after=$(run_flags) || fail "cannot read the run's account flags"
+  [ "$after" = "$before" ] || fail "a flag of the run's accounts changed while /scout-user was missing"
   log "ok: no flag of the run's accounts changed while /scout-user was missing"
   rename_group_back || fail "could not rename /$RENAMED_GROUP back to /scout-user"
   wait_for "approval_group_unavailable has no /scout-user sample" approval_group_back
@@ -508,21 +509,26 @@ rename_group_back() {
   log "renamed the group back to /scout-user"
 }
 
-# run_flags: the enabled and verified flags of the run's XNAT accounts.
+# run_flags: the enabled and verified flags of the run's XNAT accounts; fails
+# when a read fails.
 run_flags() {
-  local user
+  local user login enabled verified
   for user in "$U1" "$U2" "$U4"; do
-    echo "$user $(account_field "$(derived_login "$user")" enabled)/$(account_field "$(derived_login "$user")" verified)"
+    login=$(derived_login "$user")
+    enabled=$(account_field "$login" enabled) || return 1
+    verified=$(account_field "$login" verified) || return 1
+    echo "$user $enabled/$verified"
   done
 }
 
 scenario_off_again() {
   begin off-again
-  local before event
-  before=$(run_flags)
+  local before after event
+  before=$(run_flags) || fail "cannot read the run's account flags"
   switch false false
   wait_checks 2
-  [ "$(run_flags)" = "$before" ] || fail "an account's flags changed after account sync was switched off"
+  after=$(run_flags) || fail "cannot read the run's account flags"
+  [ "$after" = "$before" ] || fail "an account's flags changed after account sync was switched off"
   for event in account_created account_disabled account_enabled account_verified; do
     ! logged "$event" || fail "event=$event logged with account sync off"
   done
