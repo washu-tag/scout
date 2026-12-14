@@ -48,10 +48,14 @@ export const RUN = (status: string | null | undefined): [string, Tone, RunPhase]
 /** A run that ended without finishing, so it may be run again: failed or cancelled. */
 export const unfinished = (status: string | null | undefined) =>
   ['Failed', 'Cancelled'].includes(RUN(status)[0]);
-export const when = (at: number | string | null | undefined) =>
-  at == null
-    ? ''
-    : new Date(typeof at === 'number' ? at : String(at).replace(' ', 'T')).toISOString();
+/** A time from XNAT as ISO text, or '' when it is missing or unreadable. */
+export const when = (at: number | string | null | undefined) => {
+  const t =
+    at == null
+      ? NaN
+      : new Date(typeof at === 'number' ? at : String(at).replace(' ', 'T')).getTime();
+  return isNaN(t) ? '' : new Date(t).toISOString();
+};
 
 /** A session's runs, newest first, as the latest on each thing they ran on: the session itself,
  or each scan. */
@@ -362,7 +366,7 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
 }
 
 const clock = (at: number | string | null, seconds = true) =>
-  at == null
+  !when(at)
     ? ''
     : new Date(when(at)).toLocaleString(undefined, {
         month: 'short',
@@ -379,8 +383,7 @@ export const shortTime = (at: number) => {
     ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
     : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 };
-export const ms = (at: number | string | null | undefined) =>
-  at == null ? 0 : Date.parse(when(at));
+export const ms = (at: number | string | null | undefined) => Date.parse(when(at)) || 0;
 /** When a run was launched, or its last change where XNAT gave no history. */
 export const launchedAt = (r: Run) => ms(r.launched ?? r.at);
 
