@@ -107,7 +107,12 @@ inside the installed package. Absolute paths are used as-is.
 - Some loaders reject a local path (`hibou_l`, MUSK, and H0-mini raised
   `NotImplementedError`). Those need network access at run time.
 - The loader decides whether the path is a file or a directory: read the encoder's branch
-  in `trident/patch_encoder_models/load.py` at the pinned commit.
+  in `trident/patch_encoder_models/load.py` at the pinned commit. An encoder that loads with
+  Transformers reads the registered file's folder, so bake its `config.json` next to the
+  weights (list both files in the template's `WEIGHTS`).
+- Run from a clone, `run_batch_of_slides.py` imports the clone's `trident` folder, not
+  the installed package. If the image runs it from a clone, install that clone editable
+  (`pip install -e`), so the weights are registered where the script reads them.
 - `hest` builds torchvision's `deeplabv3_resnet50(weights=None)`, which still downloads
   the ImageNet ResNet-50 backbone (`weights_backbone` defaults to `IMAGENET1K_V1`) into
   `TORCH_HOME`. Bake it too, and set `TORCH_HOME` to the baked path.
@@ -131,8 +136,12 @@ ENV HF_HUB_OFFLINE=1
 TRIDENT must be installed (from `requirements.txt`) before this block, since the script
 writes into the installed package. Build with
 `./build.sh <image> --secret id=hf_token,env=HF_TOKEN`. An image with gated weights inside
-must stay in a private registry. The template has not been run against real weights yet:
-check the first build's output.
+must stay in a private registry. With no gated models, drop the `--mount=type=secret` line
+and the `HF_TOKEN=...` prefix, and build without `--secret`.
+
+Tested with a patch encoder and `hest` at TRIDENT 0.3.2: the build's `--verify` step and a run
+with no network as another UID both pass. For other models, check the first build's
+output.
 
 If the nodes do have internet access, the alternative is a run-time download with
 `HF_TOKEN` passed as a Container Service secret (see `command-json.md`). Each container

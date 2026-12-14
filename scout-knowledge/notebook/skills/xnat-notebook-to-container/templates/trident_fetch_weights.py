@@ -1,7 +1,9 @@
 """Build-time only: bake TRIDENT model weights into the image and register them.
 
-    HF_TOKEN=... python fetch_weights.py /opt/models   # download, register in local_ckpts.json
-    python fetch_weights.py --verify                    # with no network: load each model
+    python fetch_weights.py /opt/models   # download, register in local_ckpts.json
+    python fetch_weights.py --verify      # with no network: load each model
+
+Gated models also need HF_TOKEN in the environment (a BuildKit secret, never ARG or ENV).
 
 TRIDENT won't download weights when it can't reach huggingface.co, even with a filled
 Hugging Face cache, so each file is registered by absolute path in the local_ckpts.json
@@ -19,14 +21,18 @@ import sys
 from importlib.util import find_spec
 from pathlib import Path
 
-# (registry folder in the trident package, model name, Hugging Face repo, file)
+# (registry folder in the trident package, model name, Hugging Face repo, files). The first
+# file is registered; the rest are downloaded next to it. Encoders that load with
+# Transformers read the registered file's folder, so list their config.json too.
 WEIGHTS = [
-    ("patch_encoder_models", "uni_v1", "MahmoodLab/UNI", "pytorch_model.bin"),  # gated
+    # Gated: needs HF_TOKEN.
+    ("patch_encoder_models", "uni_v1", "MahmoodLab/UNI", ("pytorch_model.bin",)),
+    # ("patch_encoder_models", "<name>", "<org>/<repo>", ("model.safetensors", "config.json")),
     (
         "segmentation_models",
         "hest",
         "MahmoodLab/hest-tissue-seg",
-        "deeplabv3_seg_v4.ckpt",
+        ("deeplabv3_seg_v4.ckpt",),
     ),
 ]
 NEEDS_RESNET50_BACKBONE = {"hest"}
@@ -40,8 +46,11 @@ def registry(folder: str) -> Path:
 def fetch(root: Path) -> None:
     from huggingface_hub import hf_hub_download
 
-    for folder, name, repo, filename in WEIGHTS:
-        path = Path(hf_hub_download(repo, filename, local_dir=root / name)).resolve()
+    for folder, name, repo, files in WEIGHTS:
+        path, *_ = [
+            Path(hf_hub_download(repo, f, local_dir=root / name)).resolve()
+            for f in files
+        ]
         ckpts = registry(folder)
         entries = json.loads(ckpts.read_text())
         entries[name] = str(path)
