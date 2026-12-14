@@ -106,6 +106,9 @@ smtp:
   debug: 'false'
 # Terms-of-use localization overrides (realm messageBundles.en).
 termsLocalizations: {}
+# The site's name, as the launchpad shows it beside XNAT. Titles the Terms of Use
+# ("<siteName> Terms of Use") unless termsLocalizations sets termsTitle. Empty is XNAT.
+siteName: ''
 # Trino AuthZ user-profile attributes (OPA data-access dimensions). The realm reads
 # display_name/options/max_length/value_pattern per attribute; column is the OPA
 # side of the same map (unused here). options set per site turns an attribute into a

@@ -62,8 +62,8 @@ notifications:
   # keeps the launchpad's default, 60.
   rateLimit: ''
 
-# Environment label shown next to the Scout brand (e.g. "synthetic", "production").
-# Empty string falls back to "local" in the UI.
+# The site's name (e.g. "synthetic", "MIRRIR 2.0"), shown beside XNAT and in the
+# home page's welcome. Empty shows "local" beside XNAT and "Welcome to XNAT".
 scoutEnv: ''
 
 # Name of the institution/organization running this deployment, shown in the

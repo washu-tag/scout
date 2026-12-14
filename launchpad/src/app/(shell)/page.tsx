@@ -10,6 +10,7 @@ export default async function Home() {
     <HomeClient
       model={await requestModel()}
       environment={process.env.SCOUT_ENV ?? 'local'}
+      siteName={process.env.SCOUT_ENV || 'XNAT'}
       deployerName={process.env.DEPLOYER_NAME}
     />
   );

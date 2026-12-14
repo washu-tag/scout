@@ -42,10 +42,12 @@
     {{- /* Scout Terms of Use text overrides for the "en" locale. Imported by
         keycloak-config-cli into realm localization texts; the
         ScoutTermsRequiredAction SPI reads `termsBody` at request time via
-        getRealmLocalizationTextsByLocale. Empty dict is valid — SPI falls
-        back to the scout login theme's baked-in messages_en.properties. */}}
+        getRealmLocalizationTextsByLocale. termsTitle carries the site's name
+        unless the site sets it; whatever else is missing falls back to the
+        scout login theme's messages_en.properties. */}}
+    {{- $termsTitle := printf "%s Terms of Use" (include "keycloak-config-cli.siteName" .) }}
     "messageBundles": {
-      "en": {{ .Values.termsLocalizations | default dict | toJson }}
+      "en": {{ mergeOverwrite (dict "termsTitle" $termsTitle) (.Values.termsLocalizations | default dict | deepCopy) | toJson }}
     },
     "eventsListeners": [
       "user-approval-email",
@@ -1493,7 +1495,7 @@
     "requiredActions": [
       {
         "alias": "SCOUT_TERMS",
-        "name": "Accept XNAT Terms of Use",
+        "name": {{ printf "Accept %s Terms of Use" (include "keycloak-config-cli.siteName" .) | toJson }},
         "providerId": "SCOUT_TERMS",
         "enabled": true,
         "defaultAction": false,

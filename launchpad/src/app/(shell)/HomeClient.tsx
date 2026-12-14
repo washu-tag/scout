@@ -1,20 +1,23 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useSession } from 'next-auth/react';
 import CatalogSections from '@/components/catalog/CatalogSections';
 import type { RenderModel } from '@/lib/catalog/types';
 
 interface HomeClientProps {
   model: RenderModel;
   environment: string;
+  siteName: string;
   deployerName?: string;
 }
 
-export default function HomeClient({ model, environment, deployerName }: HomeClientProps) {
+export default function HomeClient({
+  model,
+  environment,
+  siteName,
+  deployerName,
+}: HomeClientProps) {
   const [mounted, setMounted] = useState(false);
-  const { data: session } = useSession();
-  const firstName = session?.user?.name?.split(' ')[0] || session?.user?.username;
 
   useEffect(() => {
     setMounted(true);
@@ -31,7 +34,7 @@ export default function HomeClient({ model, environment, deployerName }: HomeCli
             XNAT · {environment}
           </span>
           <h1 className="text-3xl sm:text-4xl tall:sm:text-[2.75rem] leading-[1.05] font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            Welcome{firstName ? `, ${firstName}` : ''}.
+            Welcome to {siteName}
           </h1>
         </header>
 

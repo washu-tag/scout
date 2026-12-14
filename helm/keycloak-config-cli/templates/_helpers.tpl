@@ -77,6 +77,13 @@ and hyphens, no `scout-` prefix (Scout's own groups), and no repeats.
 {{- end }}
 
 {{/*
+The site's name for titles, XNAT when siteName is empty.
+*/}}
+{{- define "keycloak-config-cli.siteName" -}}
+{{- .Values.siteName | default "" | toString | trim | default "XNAT" -}}
+{{- end }}
+
+{{/*
 legacyXnatGroups as a JSON list, after checking that each names scout-admin, scout-user
 or a group in siteGroups.
 */}}

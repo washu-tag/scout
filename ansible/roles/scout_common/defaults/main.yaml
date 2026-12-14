@@ -33,6 +33,11 @@ open_webui_database: openwebui
 # if the links in those files change.
 scout_docs_latest_url: https://washu-scout.readthedocs.io/en/latest
 
+# The site's name (e.g. "synthetic", "MIRRIR 2.0"): the label beside XNAT on the
+# launchpad, its welcome, and the Terms of Use title. Empty shows "local" in the
+# label and "XNAT" elsewhere.
+scout_env: ''
+
 # Base URL for Scout user documentation links surfaced in deployed services
 # (Launchpad, OAuth2 Proxy error page, JupyterHub spawn page, quickstart
 # notebooks). No trailing slash. Override in inventory to pin users to the
