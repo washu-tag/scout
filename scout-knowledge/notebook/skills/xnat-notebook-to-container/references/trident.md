@@ -121,7 +121,7 @@ it with the commented weights block in `templates/Dockerfile`:
 ```dockerfile
 ENV TORCH_HOME=/opt/models/torch HF_HOME=/opt/models/hf
 COPY app/fetch_weights.py /app/fetch_weights.py
-RUN --mount=type=secret,id=hf_token,uid=${NB_UID},required=true \
+RUN --mount=type=secret,id=hf_token,required=true \
     HF_TOKEN="$(cat /run/secrets/hf_token)" python /app/fetch_weights.py /opt/models \
     && chmod -R a+rX /opt/models
 RUN --network=none python /app/fetch_weights.py --verify

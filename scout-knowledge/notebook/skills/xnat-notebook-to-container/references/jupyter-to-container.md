@@ -6,7 +6,7 @@
 |---|---|---|
 | Data | `XNAT_DATA=/data`; read-only views such as `/data/projects/<p>/experiments/<label>/SCANS/<scan>/<resource>/...` and `/data/projects/<p>/resources/...` | Only the directories that wrapper inputs mount, at the mount paths in `command.json` |
 | Writable space | `/workspace/<username>` (persistent, `JUPYTERHUB_ROOT_DIR`); also `XDG_CONFIG_HOME` | Output mounts (uploaded after exit) and `/tmp` |
-| User | `jovyan` (UID 1000) in docker-stacks images | Whatever the server's container user is (Docker `--user`, Kubernetes `runAsUser`); may not exist in `/etc/passwd` |
+| User | `jovyan` (UID 1000) in docker-stacks images | The image's user (root, from the template) unless the site sets a container user (Docker `--user`, Kubernetes `runAsUser`), which may not exist in `/etc/passwd` |
 | Credentials | `XNAT_HOST`, `XNAT_USER`, `XNAT_PASS` (a token issued at server start) | The same names, with a token issued per launch |
 | Extra env | Set on the Jupyter environment and hardware in Administer > Plugin Settings > JupyterHub > Jupyter Environments | Only what `command.json` sets |
 | Entry point | `start-notebook.py` under `tini` | `/bin/sh -c "<command-line>"` with `override-entrypoint: true` |
@@ -146,15 +146,15 @@ resolved, and tell the builder results may differ from their original run. Befor
 
 From `templates/Dockerfile`:
 
-- `USER root` for system packages, then `USER ${NB_UID}` (docker-stacks images) or a fixed
-  non-root UID.
+- `USER root` for every step, and no switch back: the image runs as root whatever the
+  base's default user, the usual Container Service convention.
 - `ENV HOME=/tmp` and caches under `/tmp` (`XDG_CACHE_HOME`, `MPLCONFIGDIR`,
   `TORCH_HOME` unless weights are baked, `NUMBA_CACHE_DIR`) so an arbitrary UID can write.
-- Baked model weights in `/opt/models`, created by a root step and owned by the notebook
-  user, with `chmod -R a+rX` in the same `RUN` as the download (a separate chmod layer
-  copies every file again). The fetch script is copied before the rest of the code, so a
-  code change doesn't download the weights again. A `RUN --network=none` step loads every
-  model to prove the image works offline. Then `HF_HUB_OFFLINE=1`.
+- Baked model weights in `/opt/models`, with `chmod -R a+rX` in the same `RUN` as the
+  download (a separate chmod layer copies every file again). The fetch script is copied
+  before the rest of the code, so a code change doesn't download the weights again. A
+  `RUN --network=none` step loads every model to prove the image works offline. Then
+  `HF_HUB_OFFLINE=1`.
 - Build-time secrets only through BuildKit (`RUN --mount=type=secret,id=hf_token ...`).
   Never `ARG` or `ENV` for tokens: they stay in the image history.
 - `ENTRYPOINT []` and `CMD []`, matching `override-entrypoint: true`.

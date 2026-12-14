@@ -278,9 +278,11 @@ Start from `templates/` and `references/command-json.md`. Rules:
   the existing assessor's ID from an optional derived input, to update it on a rerun),
   values in the type's custom form fields, a derived-scan ID that can't collide with
   acquired scans, and session and project from derived inputs only.
-- **Users and caches.** The container may run as an arbitrary UID (the server's container
-  user setting, or Kubernetes `runAsUser`). The Dockerfile template sets `WORKDIR`,
-  `HOME`, and caches to `/tmp`. Bake model weights into a world-readable path and set
+- **Users and caches.** The image runs as root, the usual Container Service convention:
+  the Dockerfile template installs as root and never switches user, whatever the base
+  image's default. Don't ask the builder about UIDs. A site can still run it as another
+  UID (the server's container user setting, or Kubernetes `runAsUser`), so the template
+  keeps code and weights world-readable and sets `WORKDIR`, `HOME`, and caches to `/tmp`. Bake model weights into a world-readable path and set
   `HF_HUB_OFFLINE=1` (TRIDENT also needs `local_ckpts.json` entries; see
   `references/trident.md`).
 - **Pins.** Follow "Requirements" in `references/jupyter-to-container.md`: list only what
