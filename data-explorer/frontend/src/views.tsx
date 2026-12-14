@@ -11,6 +11,7 @@ import {
   openDownloadTab,
   useDownloadFeed,
 } from './downloads';
+import { pool } from './pool';
 import { OutLink, xnatHref } from './explorer';
 import { MEMBER_ROLES, ROLE, ROLE_ORDER, fmt, sortedBy } from './format';
 import { errorText } from './http';
@@ -1300,45 +1301,45 @@ interface TypeTally {
   routine: boolean;
 }
 
-function useSessionFiles(ctx: Ctx, sessions: Session[] | null) {
-  const [rows, setRows] = useState<Checked[]>([]);
-  const [done, setDone] = useState(false);
+export function useSessionFiles(ctx: Ctx, sessions: Session[] | null) {
+  const [found, setFound] = useState<{ of: Session[] | null; rows: Checked[]; done: boolean }>({
+    of: null,
+    rows: [],
+    done: false,
+  });
   const { api } = ctx;
   useEffect(() => {
     if (!sessions) return undefined;
-    let live = true;
+    const stop = new AbortController();
     const got: Checked[] = [];
-    let next = 0;
     const order = sessions.length <= CHECK_ALL ? sessions : shuffled(sessions).slice(0, CHECK_ALL);
-    const flush = () => {
-      if (live) setRows([...got]);
-    };
-    const t = setInterval(flush, 400);
-    Promise.all(
-      Array.from({ length: Math.min(6, order.length) }, async () => {
-        while (next < order.length) {
-          const s = order[next++];
-          try {
-            const [scans, files] = await Promise.all([
-              api.scans(s.id),
-              api.files(s.id).catch(() => []),
-            ]);
-            got.push({ s, scans, files });
-          } catch {
-            // Left out.
-          }
+    const flush = (done: boolean) => setFound({ of: sessions, rows: [...got], done });
+    const t = setInterval(() => flush(false), 400);
+    pool(
+      order,
+      6,
+      async (s) => {
+        try {
+          const [scans, files] = await Promise.all([
+            api.scans(s.id),
+            api.files(s.id).catch(() => []),
+          ]);
+          got.push({ s, scans, files });
+        } catch {
+          // Left out.
         }
-      }),
+      },
+      { signal: stop.signal },
     ).then(() => {
       clearInterval(t);
-      flush();
-      if (live) setDone(true);
+      if (!stop.signal.aborted) flush(true);
     });
     return () => {
-      live = false;
+      stop.abort();
       clearInterval(t);
     };
   }, [api, sessions]);
+  const { rows, done } = found.of === sessions ? found : { rows: [] as Checked[], done: false };
   const data = useMemo(() => {
     if (!rows.length) return null;
     const types = new Map<string, TypeTally>();

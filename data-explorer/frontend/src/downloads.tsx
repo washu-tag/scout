@@ -4,6 +4,7 @@ import type { Ctx } from './ctx';
 import { fmt } from './format';
 import { endedSession, errorText } from './http';
 import { xnatProject } from './inactive';
+import { pool } from './pool';
 import type {
   DownloadMode,
   DownloadPlan,
@@ -78,23 +79,6 @@ export const jobName = (job: DownloadRecord, sessions: Session[], attempt = 1) =
     ? safe(sessions[0].label)
     : `data-explorer-${job.sessions.length}-sessions-${String(job.created).slice(0, 10)}`) +
   (attempt > 1 ? `-${attempt}` : '');
-async function pool<T>(
-  items: T[],
-  n: number,
-  fn: (item: T, k: number) => Promise<void>,
-  onEach?: () => void,
-) {
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(n, items.length) }, async () => {
-      while (next < items.length) {
-        const k = next++;
-        await fn(items[k], k);
-        if (onEach) onEach();
-      }
-    }),
-  );
-}
 
 interface Entry {
   sid: string;
@@ -169,7 +153,7 @@ export async function listFiles(
       }
       perSession.set(s.id, bytes);
     },
-    () => onProgress(++listed),
+    { onEach: () => onProgress(++listed) },
   );
   return { entries, perSession };
 }
