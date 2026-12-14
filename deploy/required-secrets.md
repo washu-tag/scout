@@ -220,7 +220,7 @@ flips it as below.
   the master on RDS PostgreSQL 18.6), so the recipe above leaves the master out.
   `SELECT pg_has_role('<master>', 'rds_iam', 'MEMBER')` must stay false.
 - **TLS.** RDS accepts IAM tokens over TLS only. Clients use `sslmode=verify-full` against a
-  site-provided ConfigMap `rds-ca-bundle` (key `global-bundle.pem`, from
+  site-provided ConfigMap `rds-global-bundle` (key `global-bundle.pem`, from
   `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`) in each namespace with
   a client on `verify-full`, mounted at `/etc/rds` (the staging steps below already mount it).
 - **IRSA.** The client's ServiceAccount role needs `rds-db:connect` on
@@ -260,7 +260,7 @@ patch to the `keycloak-instance` Flux Kustomization's `spec.patches`:
       value: {name: db-driver, value: software.amazon.jdbc.Driver}
     - op: add
       path: /spec/unsupported/podTemplate/spec/volumes
-      value: [{name: rds-ca, configMap: {name: rds-ca-bundle}}]
+      value: [{name: rds-ca, configMap: {name: rds-global-bundle}}]
     - op: add
       path: /spec/unsupported/podTemplate/spec/containers
       value: [{name: keycloak, volumeMounts: [{name: rds-ca, mountPath: /etc/rds, readOnly: true}]}]
@@ -409,7 +409,7 @@ Kustomization's `spec.patches`:
                 patch: |
                   - op: add
                     path: /spec/template/spec/volumes/-
-                    value: {name: rds-ca, configMap: {name: rds-ca-bundle}}
+                    value: {name: rds-ca, configMap: {name: rds-global-bundle}}
                   - op: add
                     path: /spec/template/spec/containers/0/volumeMounts/-
                     value: {name: rds-ca, mountPath: /etc/rds, readOnly: true}
