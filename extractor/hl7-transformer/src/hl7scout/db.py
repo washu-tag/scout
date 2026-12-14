@@ -27,7 +27,7 @@ def get_db_connection_args():
     """psycopg connect kwargs; with DB_IAM_USER, a new RDS IAM token as password."""
     args = {
         "host": os.getenv("DB_HOST"),
-        "port": os.getenv("DB_PORT", "5432"),
+        "port": os.getenv("DB_PORT") or "5432",
         "dbname": os.getenv("DB_NAME"),
     }
     iam_user = os.getenv("DB_IAM_USER")
@@ -37,8 +37,8 @@ def get_db_connection_args():
             "user": os.getenv("DB_USER"),
             "password": os.getenv("DB_PASSWORD"),
         }
-    region = os.getenv("AWS_REGION") or os.environ["AWS_DEFAULT_REGION"]
-    token = _rds_client(region).generate_db_auth_token(
+    # botocore falls back to AWS_DEFAULT_REGION but doesn't read AWS_REGION.
+    token = _rds_client(os.getenv("AWS_REGION")).generate_db_auth_token(
         DBHostname=args["host"], Port=int(args["port"]), DBUsername=iam_user
     )
     return {
@@ -46,7 +46,7 @@ def get_db_connection_args():
         "user": iam_user,
         "password": token,
         "sslmode": "verify-full",
-        "sslrootcert": os.getenv("DB_SSLROOTCERT") or "/etc/rds/global-bundle.pem",
+        "sslrootcert": os.getenv("PGSSLROOTCERT") or "/etc/rds/global-bundle.pem",
     }
 
 

@@ -59,7 +59,7 @@
       "enabled": false
     },
     // The JDBC wrapper is pinned by hand: Keycloak's is the version it tests and moves with the
-    // server bump (note below); the extractor's must be built against an AWS SDK no newer than its s3Version.
+    // server bump (note below); the extractor's, see its build.gradle.
     {
       "matchManagers": ["gradle"],
       "matchPackageNames": ["software.amazon.jdbc:aws-advanced-jdbc-wrapper"],

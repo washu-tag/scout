@@ -290,15 +290,15 @@ patch to the `keycloak-instance` Flux Kustomization's `spec.patches`:
 ### hl7log-extractor and hl7-transformer
 The hl7log-extractor image ships the AWS Advanced JDBC Wrapper and hl7-transformer a token
 mode, both unused until the site patches below. Both clients connect to
-`${ingest_postgres_table_name}`.
+`${ingest_postgres_table_name}`. Flip only on images and an extractor chart that include them:
+older ones take the flip without error and keep the password login.
 
 - **Logins.** The extractor's `${postgres_user}_iam` acts as the owner `${postgres_user}`:
   Flyway migrations and materialized-view refreshes need the owner. The transformer's
   `hl7_transformer_iam` acts as a non-owner role. Its only write is a `COPY` into
-  `file_statuses`, whose trigger runs as the caller and upserts `current_file_statuses`. As the
-  RDS master (`CREATE ROLE` needs CREATEROLE), in `${ingest_postgres_table_name}`; `SET ROLE`
-  needs the master to be a member of `${postgres_user}` (`GRANT ${postgres_user} TO <master>` if
-  not, which doesn't reach `rds_iam`):
+  `file_statuses`, whose trigger runs as the caller and upserts `current_file_statuses`. Run as
+  the RDS master in `${ingest_postgres_table_name}`; `SET ROLE` needs it to be a member of
+  `${postgres_user}` (`GRANT ${postgres_user} TO <master>` if not; that doesn't reach `rds_iam`):
 
   ```sql
   CREATE ROLE hl7_transformer NOLOGIN;
@@ -355,9 +355,7 @@ Kustomization's `spec.patches`:
 
 The CA mount is a post-render patch that appends to `volumes` and `volumeMounts`: the edge
 ConfigMap owns those lists, and a values patch would replace them. If the site already sets
-`postRenderers` on either release, append to it instead. `${postgres_host}` and the other
-vars resolve in that Kustomization's postBuild (write `$${postgres_host}` if the manifest
-carrying the patch is itself substituted).
+`postRenderers` on either release, append to it instead. Vars resolve as in Keycloak's patch.
 
 **Flip**, one client at a time; **rollback** is undoing that client's flip (for the
 extractor, the URL goes back to `wrapperPlugins=` too).
@@ -369,8 +367,6 @@ extractor, the URL goes back to `wrapperPlugins=` too).
       value: ${postgres_user}_iam
   ```
 
-  `SPRING_DATASOURCE_PASSWORD` stays wired; the wrapper replaces it with a token on each new
-  connection.
 - Transformer: add
 
   ```yaml
@@ -379,12 +375,15 @@ extractor, the URL goes back to `wrapperPlugins=` too).
       value: {name: DB_IAM_USER, value: hl7_transformer_iam}
   ```
 
-  It then logs in as `DB_IAM_USER` with a new token per connection and ignores
-  `DB_USER`/`DB_PASSWORD`. TLS is always `verify-full` (the stage's `PGSSL*` env no longer
-  applies); `DB_SSLROOTCERT` moves the CA file from `/etc/rds/global-bundle.pem`. Tokens are
-  minted in `AWS_REGION` (set by the EKS pod identity webhook), else `AWS_DEFAULT_REGION`;
-  with neither, the first status write fails.
+  It then logs in as `DB_IAM_USER` with a new token per connection, over `verify-full` with the
+  stage's `PGSSLROOTCERT`, and ignores `DB_USER`/`DB_PASSWORD`. Tokens are minted in
+  `AWS_REGION` (set by the EKS pod identity webhook), else `AWS_DEFAULT_REGION`.
+
+Confirm each flip in `pg_stat_activity` on `${ingest_postgres_table_name}`: the extractor's pool
+shows `${postgres_user}_iam`, and the transformer's short connections show `hl7_transformer_iam`
+while it writes statuses (or in the connection log, with `log_connections` on).
 
 RDS checks a token only at login, so the extractor's pooled connections outlive its 15
 minutes. Keep `DB_PASSWORD` in `postgres-secret` (the extractor's `secretKeyRef` isn't
-optional) and the owner's password login until the cutover soaks.
+optional; after its flip the wrapper replaces it with a token) and the owner's password login
+until the cutover soaks.

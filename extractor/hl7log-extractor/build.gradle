@@ -21,7 +21,7 @@ repositories {
 def temporalVersion = "1.41.1"
 def s3Version = "2.55.15"
 // AWS JDBC Wrapper for opt-in RDS IAM auth (deploy/required-secrets.md). Keep it on a release
-// built against an AWS SDK no newer than s3Version (its pom lists it); Renovate skips it.
+// built against an AWS SDK no newer than s3Version (its pom lists it).
 def awsJdbcWrapperVersion = "4.6.0"
 def checkstyleVersion = "13.4.2"
 
@@ -81,6 +81,7 @@ dependencies {
 	implementation "org.flywaydb:flyway-database-postgresql"
 
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'
+	testImplementation "software.amazon.jdbc:aws-advanced-jdbc-wrapper:${awsJdbcWrapperVersion}"
 	testImplementation 'org.junit.jupiter:junit-jupiter-api'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
