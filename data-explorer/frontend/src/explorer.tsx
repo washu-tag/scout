@@ -16,7 +16,8 @@ import { fmt, parseDate, reflow, sortedBy, stripLabel } from './format';
 import { errorText } from './http';
 import { isInactive, projectRoles, shownProject, xnatProject, xnatSubject } from './inactive';
 import { remember } from './lists';
-import { RunCommand, SessionRuns, launchSummary, type Pending } from './runs';
+import { ProcessingTab, RunMenu } from './process';
+import { SessionRuns, launchSummary, type Pending } from './runs';
 import type { Go, ProjectTab } from './route';
 import { defaultWindow, drawSlice, drawTile, montageTiles, windowsFor } from './slices';
 import type {
@@ -626,6 +627,7 @@ export function ProjectPage({ ctx }: { ctx: Ctx }) {
           <Incoming ctx={ctx} project={project} />
         </div>
       )}
+      {tab === 'processing' && <ProcessingTab ctx={ctx} project={project} />}
     </div>
   );
 }
@@ -652,6 +654,7 @@ function ProjectBar({
       : ([
           ['people', 'People'],
           ['incoming', 'Incoming'],
+          ...(ctx.me.canLaunch && project.role === 'owner' ? [['processing', 'Processing']] : []),
         ] as [ProjectTab, string][])),
   ];
   const legacy = xnatHref(ctx, `/data/projects/${project.id}?format=html`);
@@ -1544,7 +1547,6 @@ export function SessionDetail({
   const [ws, setWs] = useState(false);
   const [header, setHeader] = useState<Scan | null>(null);
   const [adding, setAdding] = useState(false);
-  const [running, setRunning] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const inProject = ctx.route.view === 'project';
   const groups = files.data || [];
@@ -1624,10 +1626,19 @@ export function SessionDetail({
             </button>
           )}
           {ctx.me.canLaunch && (
-            <button className="btn" onClick={() => setRunning(true)}>
-              <Icon name="orchestrator" />
-              Run a command
-            </button>
+            <RunMenu
+              ctx={ctx}
+              sessions={[session]}
+              onLaunched={(command, r) => {
+                setPending({
+                  wrapperId: command.wrapperId,
+                  label: command.label,
+                  at: r.at || Date.now(),
+                });
+                setTab('runs');
+                ctx.toast(launchSummary(r));
+              }}
+            />
           )}
           <span className="split-btn">
             <button
@@ -1856,23 +1867,6 @@ export function SessionDetail({
         </div>
       )}
       {adding && <AddToWorklist ctx={ctx} ids={[session.id]} onClose={() => setAdding(false)} />}
-      {running && (
-        <RunCommand
-          ctx={ctx}
-          sessions={[session]}
-          onLaunched={(command, r) => {
-            setRunning(false);
-            setPending({
-              wrapperId: command.wrapperId,
-              label: command.label,
-              at: r.at || Date.now(),
-            });
-            setTab('runs');
-            ctx.toast(launchSummary(r));
-          }}
-          onClose={() => setRunning(false)}
-        />
-      )}
       {ws && <WorkstationModal ctx={ctx} session={session} onClose={() => setWs(false)} />}
       {header && (
         <DicomHeaderModal

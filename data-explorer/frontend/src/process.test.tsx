@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import type { Ctx } from './ctx';
-import { CommandPicker } from './process';
+import { PickCommand } from './process';
 import { ApiError } from './http';
 import { sampleApi } from './sample';
 import type { Api, Session } from './types';
@@ -34,12 +34,23 @@ async function openList(api: Api) {
   await act(async () => fireEvent.click(card));
 }
 
-async function launchDialog(name: RegExp) {
-  const button = await screen.findByRole('button', { name }, { timeout: 3000 });
-  await act(async () => fireEvent.click(button));
-  const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
-  await within(dialog).findByLabelText(/^command/, {}, { timeout: 3000 });
+/** Opens the run sheet from a button and shows its inputs. */
+async function runSheet(button: RegExp | string, title: RegExp | string, show = true) {
+  const open = await screen.findByRole('button', { name: button }, { timeout: 3000 });
+  await act(async () => fireEvent.click(open));
+  const dialog = await screen.findByRole('dialog', { name: title });
+  if (show) {
+    const change = await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(change));
+  }
   return dialog;
+}
+
+async function openItem(api: Api, s: Session) {
+  await openList(api);
+  const row = await screen.findByText(s.label, {}, { timeout: 3000 });
+  await act(async () => fireEvent.click(row));
+  return screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
 }
 
 describe('launching a command', () => {
@@ -49,13 +60,15 @@ describe('launching a command', () => {
     const { id } = await processList(api, sessions);
     const launch = vi.spyOn(api, 'launch');
     await openList(api);
-    const dialog = await launchDialog(/^Launch on 2 sessions/);
+    const dialog = await runSheet('Run on 2 to do', 'Run debug-session on 2 sessions');
+    expect(within(dialog).getByText(/Project defaults · 2 set/)).toBeInTheDocument();
     const command = within(dialog).getByLabelText(/^command/);
     expect(command).toHaveValue('echo hello world');
     expect(within(dialog).getByLabelText(/^output-file/)).toHaveValue('out.txt');
     fireEvent.change(command, { target: { value: 'ls /input' } });
+    expect(within(dialog).getByText(/1 changed/)).toBeInTheDocument();
     await act(async () =>
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 2 sessions' })),
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 2 sessions' })),
     );
     await waitFor(() =>
       expect(launch).toHaveBeenCalledWith(
@@ -72,8 +85,8 @@ describe('launching a command', () => {
     const api = sampleApi();
     await processList(api, await someSessions(api));
     await openList(api);
-    const dialog = await launchDialog(/^Launch on 2 sessions/);
-    const go = within(dialog).getByRole('button', { name: 'Launch on 2 sessions' });
+    const dialog = await runSheet('Run on 2 to do', 'Run debug-session on 2 sessions');
+    const go = within(dialog).getByRole('button', { name: 'Run on 2 sessions' });
     const command = within(dialog).getByLabelText(/^command/);
     fireEvent.change(command, { target: { value: '' } });
     expect(within(dialog).getByText('command needs a value.')).toBeInTheDocument();
@@ -95,43 +108,74 @@ describe('launching a command', () => {
     await api.share(id, me.username, 'reader');
     const launch = vi.spyOn(api, 'launch');
     await openList(api);
-    const dialog = await launchDialog(/^Launch on 2 sessions/);
+    const dialog = await runSheet('Run on 2 to do', 'Run debug-session on 2 sessions');
     expect(within(dialog).getByLabelText(/^command/)).toHaveValue('pwd');
     expect(within(dialog).getByLabelText(/^command/)).toBeDisabled();
     await act(async () =>
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 2 sessions' })),
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 2 sessions' })),
     );
     expect(launch.mock.calls[0][3]).toEqual({ command: 'pwd' });
+  });
+
+  it('skips sessions in projects where the reader collaborates, and says so', async () => {
+    const api = sampleApi();
+    const sessions = await someSessions(api);
+    const projects = await api.projects();
+    api.projects = async () =>
+      projects.map((p) => (p.id === 'PULM_NODULE' ? { ...p, role: 'collaborator' as const } : p));
+    await processList(api, sessions);
+    await openList(api);
+    const dialog = await runSheet('Run on 2 to do', 'Run debug-session on 2 sessions', false);
+    expect(within(dialog).getByText("Collaborators can't run commands.")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('2 sessions skipped: you collaborate there'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Run on 0 sessions' })).toBeDisabled();
   });
 });
 
 const DCM = { wrapperId: 9, label: 'dcm2niix', root: 'scan', level: 'scan' as const };
 
+async function changeTaskToProcess(api: Api, project = 'PULM_NODULE') {
+  const sessions = (await api.projectSessions(project, { size: 2 })).rows;
+  const { id } = await api.createList({
+    kind: 'qc',
+    name: 'Debug runs',
+    items: sessions.map((s) => ({ session: s.id })),
+  });
+  await openList(api);
+  const change = await screen.findByRole('button', { name: 'Change task' }, { timeout: 3000 });
+  await act(async () => fireEvent.click(change));
+  const dialog = await screen.findByRole('dialog', { name: 'Change task' });
+  await act(async () => fireEvent.click(within(dialog).getByLabelText(/Process/)));
+  await within(dialog).findByRole('radio', { name: /^debug-session/ }, { timeout: 3000 });
+  return { dialog, id };
+}
+
 describe('commands made for scans', () => {
   it('are offered beside session commands and keep their level', async () => {
     const api = sampleApi();
-    const sessions = await someSessions(api);
-    const { id } = await api.createList({
-      kind: 'qc',
-      name: 'Debug runs',
-      items: sessions.map((s) => ({ session: s.id })),
-    });
-    await openList(api);
-    const change = await screen.findByRole('button', { name: 'Change task' }, { timeout: 3000 });
-    await act(async () => fireEvent.click(change));
-    const dialog = await screen.findByRole('dialog', { name: 'Change task' });
-    await act(async () => fireEvent.click(within(dialog).getByLabelText(/Process/)));
-    const scanCommand = await within(dialog).findByRole(
-      'radio',
-      { name: /^dcm2niix .*Runs on the scans you choose/ },
-      { timeout: 3000 },
-    );
-    expect(within(dialog).getByRole('radio', { name: /^debug-session/ })).toBeInTheDocument();
+    const { dialog, id } = await changeTaskToProcess(api);
+    const scanCommand = within(dialog).getByRole('radio', { name: /^dcm2niix.*Each scan$/ });
     await act(async () => fireEvent.click(scanCommand));
     await act(async () =>
       fireEvent.click(within(dialog).getByRole('button', { name: 'Change task' })),
     );
     await waitFor(async () => expect((await api.list(id)).command?.level).toBe('scan'));
+  });
+
+  it('find a command by what it does', async () => {
+    const api = sampleApi();
+    const { dialog } = await changeTaskToProcess(api);
+    fireEvent.change(within(dialog).getByLabelText('Search commands'), {
+      target: { value: 'nifti' },
+    });
+    const list = dialog.querySelector<HTMLElement>('.cmd-choice')!;
+    expect(
+      within(list)
+        .getAllByRole('radio')
+        .map((r) => r.closest('label')!.textContent),
+    ).toEqual([expect.stringMatching(/^dcm2niix/)]);
   });
 
   it('run on the scans the owner picks, and the choice is kept', async () => {
@@ -140,24 +184,17 @@ describe('commands made for scans', () => {
     const { id } = await processList(api, sessions, { command: DCM });
     const launch = vi.spyOn(api, 'launch');
     await openList(api);
-    const button = await screen.findByRole(
-      'button',
-      { name: /^Launch on 2 sessions/ },
-      { timeout: 3000 },
-    );
-    await act(async () => fireEvent.click(button));
-    const dialog = await screen.findByRole('dialog', { name: 'Run dcm2niix' });
-    await within(dialog).findByLabelText(/^Write a BIDS sidecar/, {}, { timeout: 3000 });
+    const dialog = await runSheet('Run on 2 to do', 'Run dcm2niix on 2 sessions');
     fireEvent.change(within(dialog).getByLabelText('Scans'), { target: { value: 'lung, MIP' } });
     const scans = await Promise.all(sessions.map((s) => api.scans(s.id)));
     const picked = scans[0].filter((x) => /lung|mip/i.test(`${x.type} ${x.desc}`));
     expect(
       within(dialog).getByText(
-        new RegExp(`^In ${sessions[0].label}: ${picked.length} of ${scans[0].length} scans`),
+        `${picked.length} of ${scans[0].length} scans in ${sessions[0].label}`,
       ),
     ).toBeInTheDocument();
     await act(async () =>
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 2 sessions' })),
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 2 sessions' })),
     );
     const targets = sessions.flatMap((s, n) =>
       scans[n]
@@ -178,12 +215,11 @@ describe('commands made for scans', () => {
       'scan',
       scans.slice(0, 2).map((x) => ({ session: s.id, scan: x.id })),
     );
-    await openList(api);
-    const row = await screen.findByText(s.label, {}, { timeout: 3000 });
-    await act(async () => fireEvent.click(row));
-    const runs = await screen.findByRole('generic', { name: 'Runs' }, { timeout: 3000 });
+    const panel = await openItem(api, s);
     for (const x of scans.slice(0, 2))
-      expect(within(runs).getByText(`Scan ${x.id}`)).toBeInTheDocument();
+      expect(
+        await within(panel).findByRole('button', { name: new RegExp(`^Scan ${x.id}\\b`) }),
+      ).toBeInTheDocument();
   });
 });
 
@@ -191,10 +227,7 @@ describe('run logs', () => {
   async function openSession(api: Api, s: Session, status: string) {
     await processList(api, [s]);
     api.runs = async () => [{ id: 7, session: s.id, wrapperId: 4, at: Date.now(), status }];
-    await openList(api);
-    const row = await screen.findByText(s.label, {}, { timeout: 3000 });
-    await act(async () => fireEvent.click(row));
-    return screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
+    return openItem(api, s);
   }
 
   it("follow a live run's log and keep what came before", async () => {
@@ -212,9 +245,8 @@ describe('run logs', () => {
       .mockResolvedValue({ text: 'two\n', since: null, done: true, whole: false, tooLarge: false });
     api.runLog = log;
     const panel = await openSession(api, s, 'Running');
-    await act(async () =>
-      fireEvent.click(within(panel).getByRole('button', { name: /^Launched/ })),
-    );
+    const row = await within(panel).findByRole('button', { name: 'Session' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(row));
     expect(await within(panel).findByText('one')).toBeInTheDocument();
     await waitFor(() => expect(within(panel).getByText(/^one\s+two\s*$/)).toBeInTheDocument(), {
       timeout: 3000,
@@ -262,10 +294,7 @@ describe('run logs', () => {
       tooLarge: false,
     });
     api.runLog = log;
-    await openList(api);
-    const row = await screen.findByText(s.label, {}, { timeout: 3000 });
-    await act(async () => fireEvent.click(row));
-    const panel = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
+    const panel = await openItem(api, s);
     expect(await within(panel).findByText('boom')).toBeInTheDocument();
     expect(within(panel).getByText('Log', { selector: '.label' })).toBeInTheDocument();
     expect(within(panel).queryByRole('tab', { name: 'stderr' })).toBeNull();
@@ -290,19 +319,15 @@ describe('cancelling', () => {
     await api.launch(4, 'session', [{ session: s.id }]);
     const kill = vi.spyOn(api, 'kill');
     const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
-    await openList(api);
-    const row = await screen.findByText(s.label, {}, { timeout: 3000 });
+    const panel = await openItem(api, s);
+    const row = await within(panel).findByRole('button', { name: 'Session' }, { timeout: 3000 });
     await act(async () => fireEvent.click(row));
-    const cancel = await screen.findByRole(
-      'button',
-      { name: 'Cancel the run on this session' },
-      { timeout: 3000 },
-    );
-    await act(async () => fireEvent.click(cancel));
-    expect(ask).toHaveBeenCalledWith(expect.stringMatching(/^Cancel the run on /));
+    await act(async () => fireEvent.click(within(panel).getByRole('button', { name: 'Cancel' })));
+    expect(ask).toHaveBeenCalledWith('Cancel this run?');
     await waitFor(() => expect(kill).toHaveBeenCalledWith(s.project, 1));
-    const panel = screen.getByRole('region', { name: 'Processing' });
-    expect(await within(panel).findByText('Cancelled', {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(
+      (await within(panel).findAllByText('Cancelled', {}, { timeout: 3000 })).length,
+    ).toBeGreaterThan(0);
     ask.mockRestore();
   });
 
@@ -313,10 +338,7 @@ describe('cancelling', () => {
     api.runs = async () => [
       { id: 7, session: s.id, wrapperId: 4, at: Date.now(), status: 'Failed (Killed)' },
     ];
-    await openList(api);
-    const row = await screen.findByText(s.label, {}, { timeout: 3000 });
-    await act(async () => fireEvent.click(row));
-    const panel = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
+    const panel = await openItem(api, s);
     expect(await within(panel).findByText('Cancelled', {}, { timeout: 3000 })).toBeInTheDocument();
   });
 
@@ -362,14 +384,15 @@ describe('run details', () => {
     await openList(api);
     expect(await screen.findByText('2 runs', {}, { timeout: 3000 })).toBeInTheDocument();
     await act(async () => fireEvent.click(screen.getByText(s.label)));
-    const runs = await screen.findByRole('generic', { name: 'Runs' }, { timeout: 3000 });
-    const rows = within(runs).getAllByRole('button', { name: /^Launched/ });
+    const panel = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
+    const rows = await within(panel).findAllByRole('button', { name: 'Session' });
     expect(rows).toHaveLength(2);
     await act(async () => fireEvent.click(rows[1]));
-    expect(await within(runs).findByText('busybox:latest')).toBeInTheDocument();
-    expect(within(runs).getByText('ls /input')).toBeInTheDocument();
-    expect(within(runs).getByText(`/archive/experiments/${s.id}`)).toBeInTheDocument();
-    expect(within(runs).getByText('Created')).toBeInTheDocument();
+    await act(async () => fireEvent.click(within(panel).getByText('Inputs and history')));
+    expect(await within(panel).findByText('busybox:latest')).toBeInTheDocument();
+    expect(within(panel).getByText('ls /input')).toBeInTheDocument();
+    expect(within(panel).queryByText(`/archive/experiments/${s.id}`)).not.toBeInTheDocument();
+    expect(within(panel).getByText('Created')).toBeInTheDocument();
   });
 
   it("say so when another person's run details are hidden", async () => {
@@ -377,7 +400,7 @@ describe('run details', () => {
     const [s] = await someSessions(api, 1);
     await processList(api, [s]);
     api.runs = async () => [
-      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), status: 'Complete' },
+      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), status: 'Complete', user: 'mlin' },
     ];
     api.runDetail = async () => ({
       id: 7,
@@ -392,13 +415,12 @@ describe('run details', () => {
       history: [],
     });
     api.runLog = async () => ({ text: '', since: null, done: true, whole: true, tooLarge: false });
-    await openList(api);
-    const item = await screen.findByText(s.label, {}, { timeout: 3000 });
-    await act(async () => fireEvent.click(item));
-    const row = await screen.findByRole('button', { name: /^Launched/ }, { timeout: 3000 });
+    const panel = await openItem(api, s);
+    const row = await within(panel).findByRole('button', { name: 'Session' }, { timeout: 3000 });
     await act(async () => fireEvent.click(row));
-    expect(await screen.findByText("This run's details aren't shown to you.")).toBeInTheDocument();
-    expect(screen.getByText('mlin')).toBeInTheDocument();
+    await act(async () => fireEvent.click(within(panel).getByText('Inputs and history')));
+    expect(await within(panel).findByText('Details hidden.')).toBeInTheDocument();
+    expect(within(row.closest('tr')!).getByText('mlin')).toBeInTheDocument();
   });
 });
 
@@ -427,7 +449,7 @@ describe('shared processing worklists', () => {
     api = sampleApi();
     await openList(api);
     expect(
-      await screen.findByRole('button', { name: 'Launch on 1 session' }, { timeout: 3000 }),
+      await screen.findByRole('button', { name: 'Run on 1 to do' }, { timeout: 3000 }),
     ).toBeInTheDocument();
     const row = screen.getByText(sessions[0].label).closest('tr')!;
     expect(within(row).getByText('Launched')).toBeInTheDocument();
@@ -455,7 +477,7 @@ describe('shared processing worklists', () => {
     expect(
       await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 3000 }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Launch on/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Run on \d+ to do/ })).not.toBeInTheDocument();
   });
 });
 
@@ -464,34 +486,16 @@ describe('more ways to launch', () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);
     const launch = vi.spyOn(api, 'launch');
-    render(<App api={api} me={await api.me()} />);
-    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
-    await act(async () => fireEvent.click(project));
-    const sessions = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
-    const subject = await within(sessions).findByText(s.subjectLabel, {}, { timeout: 3000 });
-    await act(async () => fireEvent.click(subject));
-    const row = await screen.findByText(s.label, {}, { timeout: 3000 });
-    await act(async () => fireEvent.click(row));
-    const run = await screen.findByRole('button', { name: 'Run a command' }, { timeout: 3000 });
-    await act(async () => fireEvent.click(run));
-    const picker = await screen.findByRole('dialog', { name: `Run a command on ${s.label}` });
-    const debug = await within(picker).findByRole(
-      'radio',
-      { name: /^debug-session/ },
-      { timeout: 3000 },
-    );
-    await act(async () => fireEvent.click(debug));
-    await act(async () => fireEvent.click(within(picker).getByRole('button', { name: 'Next' })));
-    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
-    await within(dialog).findByLabelText(/^command/, {}, { timeout: 3000 });
+    await openSessionPage(api, s);
+    await pickFromRunMenu(/^debug-session/);
+    const dialog = await screen.findByRole('dialog', { name: 'Run on 1 session' });
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
     await act(async () =>
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 1 session' })),
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 1 session' })),
     );
     await waitFor(
       () => expect(launch).toHaveBeenCalledWith(4, 'session', [{ session: s.id }], {}),
-      {
-        timeout: 3000,
-      },
+      { timeout: 3000 },
     );
     expect(await screen.findByText(/^Launched 1 run\./, {}, { timeout: 3000 })).toBeInTheDocument();
   });
@@ -509,13 +513,7 @@ describe('more ways to launch', () => {
         status: 'Complete',
       }));
     await openList(api);
-    const button = await screen.findByRole(
-      'button',
-      { name: 'Rerun 2 complete' },
-      { timeout: 3000 },
-    );
-    await act(async () => fireEvent.click(button));
-    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
+    const dialog = await runSheet('Run again on 2', 'Run debug-session on 2 sessions', false);
     expect(within(dialog).getByText(/already has a complete run/)).toBeInTheDocument();
   });
 
@@ -524,6 +522,8 @@ describe('more ways to launch', () => {
     const ids: string[] = [];
     for (const p of ['PULM_NODULE', 'LIRADS', 'LIVER_METS'])
       ids.push(...(await api.projectSessions(p, { size: 250 })).rows.map((s) => s.id));
+    const projects = await api.projects();
+    api.projects = async () => projects.map((p) => ({ ...p, role: 'member' as const }));
     const { id } = await api.createList({
       name: 'Debug runs',
       kind: 'process',
@@ -534,14 +534,14 @@ describe('more ways to launch', () => {
     await openList(api);
     const button = await screen.findByRole(
       'button',
-      { name: 'Launch on 250 sessions' },
+      { name: 'Run on 250 to do' },
       { timeout: 5000 },
     );
     await act(async () => fireEvent.click(button));
-    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
-    await within(dialog).findByLabelText(/^command/, {}, { timeout: 3000 });
+    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session on 250 sessions' });
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
     await act(async () =>
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 250 sessions' })),
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 250 sessions' })),
     );
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(2), { timeout: 5000 });
     expect(launch.mock.calls.map((c) => c[2].length)).toEqual([200, 50]);
@@ -551,62 +551,41 @@ describe('more ways to launch', () => {
   }, 30000);
 });
 
-describe("a project owner's command settings", () => {
-  async function changeTask(api: Api, project = 'PULM_NODULE') {
-    const sessions = (await api.projectSessions(project, { size: 2 })).rows;
-    await api.createList({
-      kind: 'qc',
-      name: 'Debug runs',
-      items: sessions.map((s) => ({ session: s.id })),
-    });
-    await openList(api);
-    const change = await screen.findByRole('button', { name: 'Change task' }, { timeout: 3000 });
-    await act(async () => fireEvent.click(change));
-    const dialog = await screen.findByRole('dialog', { name: 'Change task' });
-    await act(async () => fireEvent.click(within(dialog).getByLabelText(/Process/)));
-    await within(dialog).findByRole('radio', { name: /^debug-session/ }, { timeout: 3000 });
-    return dialog;
+describe("a project's Processing tab", () => {
+  async function openTab(api: Api) {
+    render(<App api={api} me={await api.me()} />);
+    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(project));
+    const tab = await screen.findByRole('tab', { name: 'Processing' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(tab));
+    return screen.findByRole('table', {}, { timeout: 3000 });
   }
 
-  it('turn a command off for their project and set its defaults', async () => {
+  it("lists the project's commands and sets their defaults for owners", async () => {
     const api = sampleApi();
-    const enable = vi.spyOn(api, 'setCommandEnabled');
     const save = vi.spyOn(api, 'saveCommandDefaults');
-    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
-    const picker = await changeTask(api);
-    const card = within(picker)
-      .getByRole('radio', { name: /^debug-session/ })
-      .closest('label')!;
-    await act(async () =>
-      fireEvent.click(
-        within(card).getByRole('button', { name: 'Settings for Pulmonary Nodule Cohort' }),
-      ),
-    );
-    const settings = await screen.findByRole('dialog', {
-      name: 'debug-session in Pulmonary Nodule Cohort',
-    });
-    const command = await within(settings).findByLabelText(/^command/, {}, { timeout: 3000 });
+    const table = await openTab(api);
+    const row = (await within(table).findByText('debug-session')).closest('tr')!;
+    expect(within(row).getByText('CT sessions')).toBeInTheDocument();
+    expect(
+      within((await within(table).findByText('dcm2niix')).closest('tr')!).getByText('CT scans'),
+    ).toBeInTheDocument();
+    await act(async () => fireEvent.click(within(row).getByRole('button', { name: 'Defaults' })));
+    const editor = await screen.findByRole('region', { name: 'debug-session defaults' });
+    const command = await within(editor).findByLabelText(/^command/, {}, { timeout: 3000 });
     fireEvent.change(command, { target: { value: 'pwd' } });
-    await act(async () =>
-      fireEvent.click(within(settings).getByRole('button', { name: 'Save defaults' })),
-    );
+    await act(async () => fireEvent.click(within(editor).getByRole('button', { name: 'Save' })));
     await waitFor(() => expect(save).toHaveBeenCalledWith('PULM_NODULE', 4, { command: 'pwd' }));
-    await waitFor(() => expect(within(settings).getByLabelText(/^command/)).toHaveValue('pwd'));
-    await act(async () => fireEvent.click(within(settings).getByLabelText('On for this project')));
-    expect(ask).toHaveBeenCalledWith(expect.stringMatching(/^Turn off debug-session/));
-    await waitFor(() => expect(enable).toHaveBeenCalledWith('PULM_NODULE', 4, false));
-    await act(async () => fireEvent.click(within(settings).getByRole('button', { name: 'Done' })));
-    await waitFor(() =>
-      expect(within(picker).getByRole('radio', { name: /^debug-session/ })).toBeDisabled(),
-    );
-    expect(within(picker).getByText(/Not enabled in PULM_NODULE/)).toBeInTheDocument();
-    ask.mockRestore();
+    await waitFor(() => expect(within(editor).getByLabelText(/^command/)).toHaveValue('pwd'));
   });
 
-  it('are not offered where the user is not an owner', async () => {
+  it('is only for owners', async () => {
     const api = sampleApi();
-    const picker = await changeTask(api, 'LIRADS');
-    expect(within(picker).queryByRole('button', { name: /^Settings for/ })).not.toBeInTheDocument();
+    render(<App api={api} me={await api.me()} />);
+    const project = await screen.findByText('Liver Mets Segmentation', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(project));
+    await screen.findByRole('tab', { name: 'People' }, { timeout: 3000 });
+    expect(screen.queryByRole('tab', { name: 'Processing' })).not.toBeInTheDocument();
   });
 });
 
@@ -626,7 +605,7 @@ it("keeps a worklist's command when its task is changed", async () => {
   expect(within(dialog).getByRole('radio', { name: /^dcm2niix/ })).not.toBeChecked();
 });
 
-it("labels a session's runs by when and by whom they were launched", async () => {
+it("names who launched a session's runs", async () => {
   const api = sampleApi();
   const [s] = await someSessions(api, 1);
   await processList(api, [s]);
@@ -639,20 +618,15 @@ it("labels a session's runs by when and by whom they were launched", async () =>
       wrapperId: 4,
       at,
       launched: at - 3600e3,
-      status: 'Failed',
+      status: 'Complete',
       user: 'arivera',
     },
   ];
-  await openList(api);
-  const row = await screen.findByText(s.label, {}, { timeout: 3000 });
-  await act(async () => fireEvent.click(row));
-  const runs = await screen.findByRole('generic', { name: 'Runs' }, { timeout: 3000 });
-  const labels = within(runs)
-    .getAllByRole('button', { name: /^Launched/ })
-    .map((b) => b.querySelector('.run-what')!.textContent);
-  expect(labels).toEqual([
-    expect.stringMatching(/^Launched Dec 11, 8:25.*by mlin$/),
-    expect.stringMatching(/^Launched Dec 11, 7:25.*by you$/),
+  const panel = await openItem(api, s);
+  const rows = await within(panel).findAllByRole('button', { name: 'Session' }, { timeout: 3000 });
+  expect(rows.map((r) => within(r.closest('tr')!).getAllByRole('cell')[2].textContent)).toEqual([
+    'mlin',
+    'You',
   ]);
 });
 
@@ -667,6 +641,16 @@ async function openSessionPage(api: Api, s: Session) {
   await act(async () => fireEvent.click(row));
 }
 
+/** Picks a command from the Run menu. */
+async function pickFromRunMenu(name: RegExp, scope: HTMLElement = document.body) {
+  const run = await within(scope).findByRole('button', { name: 'Run' }, { timeout: 3000 });
+  await waitFor(() => expect(run).toBeEnabled());
+  await act(async () => fireEvent.click(run));
+  const menu = await screen.findByRole('menu');
+  const item = await within(menu).findByRole('menuitem', { name }, { timeout: 3000 });
+  await act(async () => fireEvent.click(item));
+}
+
 describe("a session's runs", () => {
   it('list every command run on the session, newest first, outside any worklist', async () => {
     const api = sampleApi();
@@ -678,41 +662,31 @@ describe("a session's runs", () => {
     await openSessionPage(api, s);
     const tab = await screen.findByRole('tab', { name: /^Runs/ }, { timeout: 3000 });
     await act(async () => fireEvent.click(tab));
-    const runs = await screen.findByRole('generic', { name: 'Runs' }, { timeout: 3000 });
+    const table = await screen.findByRole('table', {}, { timeout: 3000 });
     await waitFor(() =>
-      expect(within(runs).getAllByText(/debug-session|dcm2niix/)).toHaveLength(2),
+      expect(within(table).getAllByRole('button', { name: /debug-session|dcm2niix/ })).toHaveLength(
+        2,
+      ),
     );
-    const rows = within(runs).getAllByRole('button', { name: /^(debug-session|dcm2niix)/ });
-    expect(rows[0]).toHaveAccessibleName(new RegExp(`^dcm2niix\\s*· Scan ${scan.id}`));
-    expect(rows[1]).toHaveAccessibleName(/^debug-session\s*· Launched .* by you/);
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows[0]).toHaveTextContent(new RegExp(`^dcm2niix${scan.id}`));
+    expect(rows[1]).toHaveTextContent(/^debug-sessionSession/);
+    expect(within(rows[1]).getByText('You')).toBeInTheDocument();
   });
 
   it('show a launch from the session page at once, then its run', async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);
     await openSessionPage(api, s);
-    const run = await screen.findByRole('button', { name: 'Run a command' }, { timeout: 3000 });
-    await act(async () => fireEvent.click(run));
-    const picker = await screen.findByRole('dialog', { name: `Run a command on ${s.label}` });
-    const debug = await within(picker).findByRole('radio', { name: /^debug-session/ });
-    await act(async () => fireEvent.click(debug));
-    await act(async () => fireEvent.click(within(picker).getByRole('button', { name: 'Next' })));
-    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
-    await within(dialog).findByLabelText(/^command/, {}, { timeout: 3000 });
+    await pickFromRunMenu(/^debug-session/);
+    const dialog = await screen.findByRole('dialog', { name: 'Run on 1 session' });
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
     await act(async () =>
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 1 session' })),
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 1 session' })),
     );
-    const panel = await screen.findByRole(
-      'generic',
-      { name: 'Runs on this session' },
-      { timeout: 3000 },
-    );
+    const table = await screen.findByRole('table', {}, { timeout: 4000 });
     expect(
-      await within(panel).findByRole(
-        'button',
-        { name: /^debug-session\s*· Launched/ },
-        { timeout: 4000 },
-      ),
+      await within(table).findByRole('button', { name: 'debug-session' }, { timeout: 4000 }),
     ).toBeInTheDocument();
   });
 
@@ -736,106 +710,124 @@ describe("a session's runs", () => {
     await openSessionPage(api, s);
     const tab = await screen.findByRole('tab', { name: /^Runs/ }, { timeout: 3000 });
     await act(async () => fireEvent.click(tab));
-    const row = await screen.findByRole('button', { name: /^debug-session/ }, { timeout: 3000 });
+    const row = await screen.findByRole('button', { name: 'debug-session' }, { timeout: 3000 });
     await act(async () => fireEvent.click(row));
     const again = await screen.findByRole('button', { name: 'Run again' }, { timeout: 3000 });
     await act(async () => fireEvent.click(again));
-    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
-    expect(await within(dialog).findByLabelText(/^command/, {}, { timeout: 3000 })).toHaveValue(
-      'ls /input',
-    );
+    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session again' });
+    const change = await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(change));
+    expect(within(dialog).getByLabelText(/^command/)).toHaveValue('ls /input');
   });
 });
 
 describe('the runs page', () => {
   const T = new Date(2026, 11, 11, 8, 0).getTime();
   const MIN = 60_000;
-  async function withRuns(api: Api) {
+  const run = (
+    id: number,
+    session: Session,
+    launched: number,
+    status: string,
+    launch: string,
+    user = 'arivera',
+  ) => ({
+    id,
+    session: session.id,
+    wrapperId: 4,
+    commandId: 1,
+    root: 'session',
+    at: launched,
+    launched,
+    status,
+    user,
+    launch,
+  });
+  async function withRuns(
+    api: Api,
+    more: (a: Session, b: Session) => ReturnType<typeof run>[] = () => [],
+  ) {
     const [a, b] = await someSessions(api, 2);
-    const run = (
-      id: number,
-      session: Session,
-      launched: number,
-      status: string,
-      user = 'arivera',
-      wrapperId = 4,
-    ) => ({
-      id,
-      session: session.id,
-      wrapperId,
-      commandId: 1,
-      root: 'session',
-      at: launched,
-      launched,
-      status,
-      user,
-    });
     const runs = [
-      run(1, a, T, 'Complete'),
-      run(2, b, T + MIN, 'Failed'),
-      run(3, a, T + 30 * MIN, 'Running'),
-      run(4, b, T + 31 * MIN, 'Complete', 'mlin'),
+      run(1, a, T, 'Complete', 'j1'),
+      run(2, b, T + 20 * MIN, 'Failed', 'j1'),
+      run(3, a, T + 30 * MIN, 'Running', 'j2'),
+      run(4, a, T + 31 * MIN, 'Complete', 'j3', 'mlin'),
+      ...more(a, b),
     ];
     api.runs = async (p) => (p === 'PULM_NODULE' ? runs : []);
     return [a, b];
   }
-
-  it('groups runs by launch, newest first, and filters them', async () => {
-    const api = sampleApi();
-    const [a, b] = await withRuns(api);
+  async function openRuns(api: Api) {
     render(<App api={api} me={await api.me()} />);
     await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
-    const launches = await screen.findAllByRole(
-      'region',
-      { name: 'debug-session launch' },
-      { timeout: 3000 },
-    );
-    expect(launches.map((l) => l.querySelector('.run-launch')!.textContent)).toEqual([
-      expect.stringMatching(/1 run on 1 session · launched Dec 11, 8:31 AM by mlin$/),
-      expect.stringMatching(/1 run on 1 session · launched Dec 11, 8:30 AM by you$/),
-      expect.stringMatching(/2 runs on 2 sessions · launched Dec 11, 8:00 AM by you$/),
-    ]);
-    expect(within(launches[2]).getByRole('button', { name: 'Rerun 1 failed' })).toBeInTheDocument();
-    expect(
-      within(launches[1]).getByRole('button', { name: 'Cancel 1 running' }),
-    ).toBeInTheDocument();
-    await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Failed' })));
-    const failed = screen.getAllByRole('region', { name: 'debug-session launch' });
-    expect(failed).toHaveLength(1);
+    const table = await screen.findByRole('table', {}, { timeout: 3000 });
+    await within(table).findAllByRole('button', { name: 'debug-session' }, { timeout: 3000 });
+    return table;
+  }
+  const openLaunch = async (table: HTMLElement, n: number) => {
     await act(async () =>
-      fireEvent.click(within(failed[0]).getByRole('button', { name: /2 runs/ })),
+      fireEvent.click(within(table).getAllByRole('button', { name: 'debug-session' })[n]),
     );
-    expect(within(failed[0]).getByText(b.label)).toBeInTheDocument();
-    expect(within(failed[0]).queryByText(a.label)).not.toBeInTheDocument();
+    return screen.findByRole('complementary', { name: 'debug-session launch' });
+  };
+
+  it('groups runs by launch ID, newest first, and filters them', async () => {
+    const api = sampleApi();
+    const [a, b] = await withRuns(api);
+    const table = await openRuns(api);
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows.map((r) => within(r).getAllByRole('cell')[3].textContent)).toEqual([
+      'mlin',
+      'You',
+      'You',
+    ]);
+    expect(rows[2]).toHaveTextContent('1 complete · 1 failed');
+    const first = await openLaunch(table, 2);
+    expect(within(first).getByRole('button', { name: 'Rerun 1 failed' })).toBeInTheDocument();
+    expect(within(first).getByText(a.label)).toBeInTheDocument();
+    expect(within(first).getByText(b.label)).toBeInTheDocument();
+    const second = await openLaunch(table, 1);
+    expect(within(second).getByRole('button', { name: 'Cancel 1 running' })).toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Failed' })));
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
   });
 
   it('reruns the failed runs of a launch', async () => {
     const api = sampleApi();
     const [, b] = await withRuns(api);
     const launch = vi.spyOn(api, 'launch');
-    render(<App api={api} me={await api.me()} />);
-    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
-    const rerun = await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 3000 });
+    const table = await openRuns(api);
+    const panel = await openLaunch(table, 2);
+    const rerun = within(panel).getByRole('button', { name: 'Rerun 1 failed' });
     await waitFor(() => expect(rerun).toBeEnabled());
     await act(async () => fireEvent.click(rerun));
-    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
-    await within(dialog).findByLabelText(/^command/, {}, { timeout: 3000 });
+    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session again' });
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
     await act(async () =>
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 1 session' })),
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 1 session' })),
     );
     await waitFor(() => expect(launch).toHaveBeenCalledWith(4, 'session', [{ session: b.id }], {}));
+  });
+
+  it('skips sessions a later launch finished', async () => {
+    const api = sampleApi();
+    await withRuns(api, (_a, b) => [run(5, b, T + 40 * MIN, 'Complete', 'j4')]);
+    const table = await openRuns(api);
+    const panel = await openLaunch(table, 3);
+    expect(within(panel).queryByRole('button', { name: /^Rerun/ })).not.toBeInTheDocument();
   });
 
   it("names a launch's rerun for what ended its runs", async () => {
     const api = sampleApi();
     const [a, b] = await someSessions(api, 2);
     const at = Date.now() - 60_000;
-    const run = { wrapperId: 4, at, launched: at, user: 'alex', commandId: 1 };
+    const r = { wrapperId: 4, at, launched: at, user: 'alex', commandId: 1, launch: 'j' };
     api.runs = async (p) =>
       p === a.project
         ? [
-            { ...run, id: 1, session: a.id, status: 'Failed (Killed)' },
-            { ...run, id: 2, session: b.id, status: 'Failed (Killed)' },
+            { ...r, id: 1, session: a.id, status: 'Failed (Killed)' },
+            { ...r, id: 2, session: b.id, status: 'Failed (Killed)' },
           ]
         : [];
     render(<App api={api} me={await api.me()} />);
@@ -860,15 +852,20 @@ describe('the runs page', () => {
     render(<App api={api} me={await api.me()} />);
     await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
     expect(
-      await screen.findByText(
-        /Runs from 25 projects you own or work in are listed; 5 more projects are left out/,
-      ),
+      await screen.findByText('Runs in 25 projects; 5 more projects left out.'),
     ).toBeInTheDocument();
     await waitFor(() => expect(runs).toHaveBeenCalledTimes(25));
   });
+
+  it('shows even where launching is off', async () => {
+    const api = sampleApi();
+    const me = { ...(await api.me()), canLaunch: false };
+    render(<App api={api} me={me} />);
+    expect(await screen.findByRole('button', { name: 'Runs' })).toBeInTheDocument();
+  });
 });
 
-it('runs a command on selected sessions and links to their runs', async () => {
+it('runs a command on selected sessions and opens their runs', async () => {
   const api = sampleApi();
   const launch = vi.spyOn(api, 'launch');
   render(<App api={api} me={await api.me()} />);
@@ -882,52 +879,29 @@ it('runs a command on selected sessions and links to their runs', async () => {
   fireEvent.click(boxes[0]);
   fireEvent.click(boxes[1]);
   const tray = screen.getByRole('region', { name: 'Selected sessions' });
-  const run = within(tray).getByRole('button', { name: 'Run a command' });
-  await waitFor(() => expect(run).toBeEnabled());
-  await act(async () => fireEvent.click(run));
-  const picker = await screen.findByRole('dialog', { name: 'Run a command on 2 sessions' });
-  const debug = await within(picker).findByRole('radio', { name: /^debug-session/ });
-  await act(async () => fireEvent.click(debug));
-  await act(async () => fireEvent.click(within(picker).getByRole('button', { name: 'Next' })));
-  const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
-  await within(dialog).findByLabelText(/^command/, {}, { timeout: 3000 });
+  await pickFromRunMenu(/^debug-session/, tray);
+  const dialog = await screen.findByRole('dialog', { name: 'Run on 2 sessions' });
+  await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
   await act(async () =>
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 2 sessions' })),
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 2 sessions' })),
   );
-  const done = await screen.findByRole(
-    'dialog',
-    { name: 'Launched debug-session' },
-    { timeout: 3000 },
-  );
+  expect(
+    await screen.findByText(/^Your launches since/, {}, { timeout: 3000 }),
+  ).toBeInTheDocument();
   expect(launch.mock.calls[0][2]).toHaveLength(2);
-  expect(within(done).getByText(/^Launched 2 runs\./)).toBeInTheDocument();
-  await act(async () =>
-    fireEvent.click(within(done).getByRole('button', { name: 'See the runs' })),
-  );
-  expect(await screen.findByText(/^Runs of debug-session you launched since/)).toBeInTheDocument();
-  const launches = await screen.findAllByRole(
-    'region',
+  const panel = await screen.findByRole(
+    'complementary',
     { name: 'debug-session launch' },
     { timeout: 3000 },
   );
-  expect(launches).toHaveLength(1);
-  expect(within(launches[0]).getByText(/2 runs on 2 sessions/)).toBeInTheDocument();
+  expect(within(panel).getByText(/2 sessions · by you/)).toBeInTheDocument();
 });
 
 describe('scan types', () => {
   it('offer commands written for the scan types the sessions hold', async () => {
     const api = sampleApi();
     const asked = vi.spyOn(api, 'commands');
-    await api.createList({
-      kind: 'qc',
-      name: 'Debug runs',
-      items: (await someSessions(api)).map((s) => ({ session: s.id })),
-    });
-    await openList(api);
-    const change = await screen.findByRole('button', { name: 'Change task' }, { timeout: 3000 });
-    await act(async () => fireEvent.click(change));
-    const dialog = await screen.findByRole('dialog', { name: 'Change task' });
-    await act(async () => fireEvent.click(within(dialog).getByLabelText(/Process/)));
+    const { dialog } = await changeTaskToProcess(api);
     expect(
       await within(dialog).findByRole('radio', { name: /^dose-report/ }, { timeout: 3000 }),
     ).toBeInTheDocument();
@@ -942,7 +916,7 @@ describe('scan types', () => {
     api.scans = async () => [];
     const asked = vi.spyOn(api, 'commands');
     const ctx = { api, me: await api.me(), projects: await api.projects() } as unknown as Ctx;
-    render(<CommandPicker ctx={ctx} sessions={[custom]} command={null} setCommand={() => {}} />);
+    render(<PickCommand ctx={ctx} sessions={[custom]} command={null} setCommand={() => {}} />);
     expect(
       await screen.findByRole('radio', { name: /^debug-session/ }, { timeout: 3000 }),
     ).toBeInTheDocument();
@@ -959,23 +933,14 @@ describe('scan types', () => {
     expect(dose.length).toBeGreaterThan(0);
     const launch = vi.spyOn(api, 'launch');
     await openList(api);
-    const button = await screen.findByRole(
-      'button',
-      { name: 'Launch on 1 session' },
-      { timeout: 3000 },
-    );
-    await act(async () => fireEvent.click(button));
-    const dialog = await screen.findByRole('dialog', { name: 'Run dcm2niix' });
+    const dialog = await runSheet('Run on 1 to do', 'Run dcm2niix on 1 session');
     expect(
-      await within(dialog).findByText(
-        /more scans? matche?s?, but dcm2niix doesn't take (its|their) type/,
-        {},
-        { timeout: 3000 },
+      within(dialog).getByText(
+        `${scans.length - dose.length} of ${scans.length} scans in ${s.label}`,
       ),
     ).toBeInTheDocument();
-    await within(dialog).findByLabelText(/^Write a BIDS sidecar/, {}, { timeout: 3000 });
     await act(async () =>
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Launch on 1 session' })),
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 1 session' })),
     );
     await waitFor(() => expect(launch).toHaveBeenCalled(), { timeout: 3000 });
     const sent = launch.mock.calls[0][2].map((t) => t.scan);

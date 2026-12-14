@@ -55,7 +55,8 @@ import {
 } from './ui';
 import { COLUMNS, PAGE, SELECT_MAX, SelectAllNote, SessionTable } from './sessiontable';
 import { AddToWorklist, WorklistCards } from './worklists';
-import { RunOnSelection } from './runs';
+import { RunMenu } from './process';
+import { launchSummary } from './runs';
 
 /* ---------- home ---------- */
 type ProjectCol = 'name' | 'size' | 'role';
@@ -1941,7 +1942,6 @@ export function DownloadModal({
 export function Tray({ ctx }: { ctx: Ctx }) {
   const n = ctx.sel.size;
   const [adding, setAdding] = useState(false);
-  const [running, setRunning] = useState(false);
   const ids = useMemo(() => [...ctx.sel], [ctx.sel]);
   const known = useSessions(ctx.api, ids);
   if (!n) return null;
@@ -1988,15 +1988,15 @@ export function Tray({ ctx }: { ctx: Ctx }) {
             </button>
           )}
           {ctx.me.canLaunch && (
-            <button
-              className="btn sm"
-              disabled={known.loading || !known.map.size}
-              onClick={() => setRunning(true)}
-              aria-label="Run a command"
-            >
-              <Icon name="orchestrator" />
-              <span className="tl">Run a command</span>
-            </button>
+            <RunMenu
+              ctx={ctx}
+              cls="btn sm"
+              sessions={ids.map((id) => known.map.get(id)).filter((s): s is Session => !!s)}
+              onLaunched={(command, r) => {
+                ctx.toast(launchSummary(r));
+                ctx.nav({ view: 'runs', command: command.wrapperId, since: r.at || Date.now() });
+              }}
+            />
           )}
           <button className="btn sm primary" onClick={() => setAdding(true)}>
             <Icon name="plus" />
@@ -2005,13 +2005,6 @@ export function Tray({ ctx }: { ctx: Ctx }) {
         </span>
       </div>
       {adding && <AddToWorklist ctx={ctx} ids={[...ctx.sel]} onClose={() => setAdding(false)} />}
-      {running && (
-        <RunOnSelection
-          ctx={ctx}
-          sessions={ids.map((id) => known.map.get(id)).filter((s): s is Session => !!s)}
-          onClose={() => setRunning(false)}
-        />
-      )}
     </Fragment>
   );
 }

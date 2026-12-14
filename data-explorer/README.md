@@ -53,75 +53,76 @@ and namespace use the `data-explorer` id too.
   CSV, not written to XNAT), **Annotate** (opens the XNAT viewer and reads ROI collections back from
   XNAT), or **Process** (an XNAT Container Service command run on every session, below).
 - **Processing** runs XNAT Container Service commands as the signed-in user. Run status is read
-  from the containers XNAT shows the user, each with who launched it: their own, and everyone's
-  in projects they own. A worklist also keeps who last launched its command on each session
-  from it, so a member sees "Launched" and by whom where XNAT hides the run from them, and isn't
-  offered to launch it again. A launch from the worklist that has no run in XNAT after five
-  minutes shows as "Did not start" and is offered for a rerun: Container Service starts runs
-  from a queue, and one that fails before it starts leaves no container, only an entry in the
-  session's history in the legacy view. Commands come from asking XNAT what runs on each session
-  type and on each scan type, since XNAT lists a command made for scans only for a scan type (and
-  its children). The scan types are those the scans of up to 20 of the chosen sessions hold, at
-  most 10 per project; where none of a project's sessions could be read, the type that goes with
-  the session type (`xnat:mrScanData` for `xnat:mrSessionData`). A type XNAT doesn't know counts
-  as having no commands. A launch sends only the scans whose type XNAT lists the command for,
-  asking once per type and at most 40 types a launch, and says how many it left out. A scan
-  command runs once per scan, on every scan
-  of each session or on those whose type or series description holds one of the words the owner
-  keeps on the worklist; rerunning one runs only the scans whose last run failed. Scans whose IDs
-  hold spaces or commas are left out. A worklist launches on every session not run yet, then
-  reruns the ones that failed, were cancelled or did not start, then, with a caution that it adds
-  output, the complete ones; more than 200 runs go to XNAT 200 at a time, one batch after the
-  other. A session's page also runs a command on that session alone, outside any worklist, and
-  its Runs tab lists every run on the session that XNAT shows the user, of any command and
-  launcher, newest first, each with its details, log, cancel and Run again, which starts from the
-  inputs the run ran with where XNAT shows them. A launch from the page shows there at once, as
-  starting, until XNAT makes its run. Runs are named from `/xapi/commands/{id}`, with the
-  wrapper's name added where two of a command's wrappers share a label, and dated by the
-  first entry of their history, which Container Service writes when it makes the run. The Runs
-  page (`/runs`, in the top bar where launching is on) lists the runs XNAT shows the user in up
-  to 25 of their projects, owned ones first, one `/xapi/projects/{p}/containers` read each, and
-  says how many projects it left out; it never uses Container Service's site-wide listings. Runs
-  are grouped by launch: one command by one person, each run made within three minutes of the
-  last, since Container Service gives a launch no ID its runs carry and makes them one after
-  another from a queue. Each launch can cancel its running runs and rerun its failed ones, with
-  status and command filters. Sessions selected anywhere, in a project or in Find's results, can
-  run a command without a worklist, from the selection bar, with the same picker, inputs, choice
-  of scans and batches; the launch ends with a link to the Runs page showing that command's
-  runs the user launched since (allowing two minutes for the clocks of the browser and XNAT). A
-  project's owners see a Settings link on each command where they choose one: it turns the
-  command on or off for the project (`/xapi/projects/{p}/wrappers/{id}/enabled` or `/disabled`)
-  and sets the project's defaults for its inputs (`.../config`). Container Service keeps one
+  from the containers XNAT shows the user, each with who launched it: their own, and everyone's in
+  projects they own. A worklist also keeps who last launched its command on each session from it,
+  so a member sees "Launched" and by whom where XNAT hides the run from them, and isn't offered to
+  launch it again. A launch from the worklist that has no run in XNAT after five minutes shows as
+  "Did not start" and is offered for a rerun: Container Service starts runs from a queue, and one
+  that fails before it starts leaves no container, only an entry in the session's history in the
+  legacy view. Commands come from asking XNAT what runs on each session type and on each scan
+  type, since XNAT lists a command made for scans only for a scan type (and its children); a site
+  can limit them with `processing.commands`, a list of Container Service wrapper or command names.
+  Container Service's own per-project on/off switch doesn't apply here: 3.9 never checks it at
+  launch, only for XNAT's own menus. The scan types are those the scans of up to 20 of the chosen
+  sessions hold, at most 10 per project; where none of a project's sessions could be read, the
+  type that goes with the session type (`xnat:mrScanData` for `xnat:mrSessionData`). A type XNAT
+  doesn't know counts as having no commands. A launch sends only the scans whose type XNAT lists
+  the command for, asking once per type and at most 40 types a launch, and says how many it left
+  out. A scan command runs once per scan, on every scan of each session or on those whose type or
+  series description holds one of the words the owner keeps on the worklist; rerunning one runs
+  only the scans whose last run failed. Scans whose IDs hold spaces or commas are left out. A
+  worklist runs its command on the sessions not run yet, reruns the ones that failed, were
+  cancelled or did not start, and, with a caution that it adds output, runs the complete ones
+  again; more than 200 runs go to XNAT 200 at a time, one batch after the other. The Run menu on a
+  session's page and on a selection lists the commands last launched in the project and those for
+  the sessions, each opening one run sheet that also lists every command with a search. Sessions
+  in projects where the user is a collaborator are skipped, since Container Service accepts their
+  launch but never starts it. A session's Runs tab lists every run on the session that XNAT shows
+  the user, of any command and launcher, newest first; the run picked shows its log, its inputs
+  and history, cancel and Run again, which starts from the inputs the run ran with where XNAT
+  shows them. A launch from the page shows there at once, as starting, until XNAT makes its run.
+  Runs are named from `/xapi/commands/{id}`, with the wrapper's name added where two of a
+  command's wrappers share a label, and dated by the first entry of their history, which Container
+  Service writes when it makes the run. The Runs page (`/runs`, always in the top bar) lists the
+  runs XNAT shows the user in up to 25 of their projects, owned ones first, one
+  `/xapi/projects/{p}/containers` read each, and says how many projects it left out; it never uses
+  Container Service's site-wide listings. Runs are grouped by launch, by the job ID Container
+  Service gives every run of one bulk launch in a project, read from each run's XNAT workflow
+  (`/data/workflows/{id}`) once and kept in memory, at most 300 new reads a listing; a run without
+  one is a launch of its own. The launch picked shows its runs, cancels its running ones and
+  reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
+  is going on or finished. A launch from a selection opens the Runs page on the user's launches
+  since. A project's owners have a Processing tab listing the commands for its latest 20 sessions,
+  what each runs on and when it last ran there, where they set the project's defaults for a
+  command's inputs (`/xapi/projects/{p}/wrappers/{id}/config`). Container Service keeps one
   configuration per project and replaces it whole, so the page writes back the one it read with
-  only those defaults changed, as XNAT's own settings page does, and with `enable=false`, since
-  saving a configuration otherwise turns the command on. XNAT refuses anyone but the project's
-  owners. Before a
-  launch the page reads the command's inputs from
-  Container Service's bulk launcher for one of the sessions and shows the ones a user may set,
-  with that project's defaults. Values that differ from the defaults go with every run, and
-  owners' changes are kept on the worklist for the next launch; a password's value is never read
-  back or kept, and a value Container Service would refuse (`;`, `&&`, `||`, a backtick or `(`)
-  is refused before the launch. Launching is a same-origin JSON POST, sent with the user's token,
-  off unless `processing.launch=true`. Opening a run shows its stdout or stderr from Container
-  Service's `logSince`, which reads a live run's log and, once the run is over, the saved file; a
-  live run's log is followed every few seconds from where the last read ended. A run on the
-  Kubernetes backend has one log, stdout and stderr together, which Container Service gives as
-  stdout, so the page shows that log alone. A log over 1 MiB
-  is offered as a link to XNAT instead, and of a log it follows the page keeps the last 1 MiB.
-  Container Service lets a run's launcher, the project's owners and site data admins read its
-  log; anyone else is told so. A running run can be cancelled, one at a time or every running
-  run in a worklist, after a confirmation (`/xapi/projects/{p}/containers/{id}/kill`, also off
-  unless `processing.launch=true`); Container Service allows it to the launcher, the project's
-  owners and site data admins and answers anyone else 401. A cancelled run shows as Cancelled
-  and is rerun with the failed ones: Container Service marks it `Failed (Killed)`, and when the
-  Kubernetes backend then reports it `Failed`, the `kill` in its history still names it
-  cancelled. A session lists every run on it, not only the latest, and
-  an opened run shows who launched it, its image, exit code, inputs, outputs and status history
-  from `/xapi/containers/{id}`. The backend picks those fields one by one: the environment
-  (`XNAT_USER` with the alias token, `XNAT_PASS`, which Container Service shows as `******`),
-  mounts, command line, labels and secrets are never passed on, nor an input marked sensitive
-  (shown as `*****`) or the raw values sent at launch. To anyone but the launcher and the project's
-  owners Container Service redacts all of it but the status, and the page says so.
+  only those defaults changed, as XNAT's own settings page does, and with `enable=false`, which
+  leaves the project's on/off switch as it is. XNAT refuses anyone but the project's owners.
+  Before a launch the page reads the command's inputs from Container Service's bulk launcher for
+  one of the sessions and shows the ones a user may set, with that project's defaults. Values that
+  differ from the defaults go with every run, and owners' changes are kept on the worklist for the
+  next launch; a password's value is never read back or kept, and a value Container Service would
+  refuse (`;`, `&&`, `||`, a backtick or `(`) is refused before the launch. Launching is a
+  same-origin JSON POST, sent with the user's token, off unless `processing.launch=true`. Opening
+  a run shows its stdout or stderr from Container Service's `logSince`, which reads a live run's
+  log and, once the run is over, the saved file; a live run's log is followed every few seconds
+  from where the last read ended. A run on the Kubernetes backend has one log, stdout and stderr
+  together, which Container Service gives as stdout, so the page shows that log alone. A log over
+  1 MiB is offered as a link to XNAT instead, and of a log it follows the page keeps the last 1
+  MiB. Container Service lets a run's launcher, the project's owners and site data admins read its
+  log; anyone else is told so. A running run can be cancelled, one at a time or every running run
+  in a worklist, after a confirmation (`/xapi/projects/{p}/containers/{id}/kill`, also off unless
+  `processing.launch=true`); Container Service allows it to the launcher, the project's owners and
+  site data admins and answers anyone else 401. A cancelled run shows as Cancelled and is rerun
+  with the failed ones: Container Service marks it `Failed (Killed)`, and when the Kubernetes
+  backend then reports it `Failed`, the `kill` in its history still names it cancelled. A session
+  lists every run on it, not only the latest, and an opened run shows who launched it, its image,
+  exit code, inputs, outputs and status history from `/xapi/containers/{id}`. The backend picks
+  those fields one by one: the environment (`XNAT_USER` with the alias token, `XNAT_PASS`, which
+  Container Service shows as `******`), mounts, command line, labels and secrets are never passed
+  on, nor an input marked sensitive (shown as `*****`) or the raw values sent at launch. To anyone
+  but the launcher and the project's owners Container Service redacts all of it but the status,
+  and the page says so.
 - Downloads: up to about 2 GB, one zip that XNAT builds from a download catalog
   (`/xapi/archive/downloadwithsize`, then `/xapi/archive/download/{id}/zip`). Larger ones open a
   download tab (`/downloads/<id>`, outside the launchpad's frame, since browsers refuse a folder

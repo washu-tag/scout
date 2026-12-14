@@ -2595,50 +2595,6 @@ tr.sel td {
   gap: 12px;
   border-color: var(--indigo-line);
 }
-/* Runs on a session, in its processing panel. */
-.run-list {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  overflow: hidden;
-}
-.run-item {
-  border-top: 1px solid var(--line-soft);
-}
-.run-item:first-child {
-  border-top: 0;
-}
-.run-item.old .run-row {
-  opacity: 0.7;
-}
-.run-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-right: 12px;
-}
-.run-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 8px 12px;
-  border: 0;
-  background: none;
-  font-size: 13.5px;
-  text-align: left;
-  cursor: pointer;
-}
-.run-row:hover {
-  background: var(--sel);
-}
-.run-more {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 4px 12px 12px 38px;
-}
 .run-log,
 .run-detail {
   display: flex;
@@ -2677,18 +2633,188 @@ tr.sel td {
   font-size: 13px;
   line-height: 1.6;
 }
-.run-launch {
-  min-width: 0;
-  color: var(--ink);
-  text-align: left;
-}
 .run-what {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A command's inputs, in the launch dialog. */
+/* The Run menu and the run sheet. */
+.menu-head {
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line-soft);
+}
+.cmd-choice,
+.sheet-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cmd-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cmd-card > span:not(.cmd-meta) {
+  flex: 1;
+  min-width: 0;
+}
+.cmd-meta {
+  margin-left: auto;
+  padding-left: 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cmd-fixed {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+}
+.sheet-on {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.cmd-about {
+  max-width: 48ch;
+  white-space: normal;
+}
+/* Runs: a table, with the launch or run picked open beside or below it. */
+.runs-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.runs-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.runs-split.open {
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+}
+@media (max-width: 1100px) {
+  .runs-split.open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.launch-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 16px;
+}
+.launch-runs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.launch-runs li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.launch-run {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  font-size: 13.5px;
+  text-align: left;
+  color: var(--ink);
+  cursor: pointer;
+}
+.launch-run:hover,
+.launch-run.on {
+  background: var(--sel);
+}
+.run-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bar);
+}
+.run-panel summary {
+  font-size: 13.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.run-panel details[open] summary {
+  margin-bottom: 10px;
+}
+.row-link {
+  color: var(--ink);
+  text-align: left;
+}
+.launch-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.seg-bar {
+  display: flex;
+  gap: 2px;
+  width: 90px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+.seg-bar i {
+  min-width: 4px;
+}
+.seg-bar i.t-emerald {
+  background: var(--emerald-ink);
+}
+.seg-bar i.t-rose {
+  background: var(--rose-ink);
+}
+.seg-bar i.t-amber {
+  background: var(--amber-ink);
+}
+.seg-bar i.t-indigo {
+  background: var(--indigo-ink);
+}
+.seg-bar i.t-slate {
+  background: var(--muted);
+}
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--emerald-text);
+}
+.live i {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--emerald-ink);
+}
+/* A command's inputs, in the run sheet. */
 .inputs {
   display: flex;
   flex-direction: column;

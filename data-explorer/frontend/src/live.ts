@@ -498,10 +498,6 @@ export function liveApi(): Api {
         `/api/process/runs/${enc(String(id))}/log/${file}${since ? `?${qs({ since })}` : ''}`,
       ),
     kill: (project, id) => send('POST', `/api/process/runs/${enc(String(id))}/kill`, { project }),
-    setCommandEnabled: async (project, wrapperId, enabled) => {
-      await send('PUT', `/api/process/settings/${enc(project)}/${wrapperId}/enabled`, { enabled });
-      forget(`cmd:${project}:`);
-    },
     saveCommandDefaults: async (project, wrapperId, inputs) => {
       await send('PUT', `/api/process/settings/${enc(project)}/${wrapperId}/defaults`, { inputs });
       forget(`inputs:${project}:`);

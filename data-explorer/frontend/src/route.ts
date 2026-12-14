@@ -10,7 +10,7 @@ export type View =
   | 'downloads'
   | 'download'
   | 'runs';
-export type ProjectTab = 'sessions' | 'people' | 'incoming';
+export type ProjectTab = 'sessions' | 'people' | 'incoming' | 'processing';
 
 export interface Route {
   view: View;
@@ -94,7 +94,7 @@ export function fromPath(path: string, search = ''): Route {
   const w = path.match(/^\/w\/([^/]+)(?:\/e\/([^/]+))?(?:\/scan\/([^/]+))?\/?$/);
   if (w) return { view: 'worklist', worklist: d(w[1]), session: d(w[2]), scan: d(w[3]) };
   const m = path.match(
-    /^\/p\/([^/]+)(?:\/(sessions|people|incoming))?(?:\/s\/([^/]+))?(?:\/e\/([^/]+))?(?:\/scan\/([^/]+))?\/?$/,
+    /^\/p\/([^/]+)(?:\/(sessions|people|incoming|processing))?(?:\/s\/([^/]+))?(?:\/e\/([^/]+))?(?:\/scan\/([^/]+))?\/?$/,
   );
   if (!m) return { view: 'home' };
   return {

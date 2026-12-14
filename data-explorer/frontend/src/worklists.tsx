@@ -16,20 +16,19 @@ import { projectRoles, xnatProject } from './inactive';
 import { dropLegacyWorklists, legacyWorklists, type StoredWorklist } from './lists';
 import {
   COMPLETE_AGAIN,
-  CommandPicker,
-  LaunchDialog,
+  PickCommand,
+  RunPanel,
+  RunSheet,
+  RunTable,
   STARTING_MS,
   sameCommand,
   RUN,
-  RunList,
   byScan,
-  launchedBy,
   useScanNames,
   cancelRuns,
   isLive,
   latest,
   summary,
-  tallyOf,
   unfinished,
   when,
 } from './process';
@@ -280,13 +279,16 @@ function TaskPicker({
         </div>
       </div>
       {kind === 'process' && (
-        <CommandPicker
-          ctx={ctx}
-          sessions={sessions}
-          command={command}
-          setCommand={setCommand}
-          name="wl-cmd"
-        />
+        <div>
+          <span className="label">Command</span>
+          <PickCommand
+            ctx={ctx}
+            sessions={sessions}
+            command={command}
+            setCommand={setCommand}
+            name="wl-cmd"
+          />
+        </div>
       )}
     </>
   );
@@ -1156,7 +1158,10 @@ function Overview({
   const p = progress(w, runs.runs, ctx.me.username);
   const go = (id: string) => ctx.nav({ view: 'worklist', worklist: w.id, session: id });
   const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
-  const [launching, setLaunching] = useState<Session[] | null>(null);
+  const [launching, setLaunching] = useState<{
+    sessions: Session[];
+    rerun: boolean;
+  } | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [modal, setModal] = useState<'share' | 'task' | null>(null);
   const [show, setShow] = useState<Show>('all');
@@ -1182,8 +1187,6 @@ function Overview({
     w.kind === 'process' && runMap
       ? w.items.filter((i) => known.map.has(i.id) && stateOf(i)[0] === 'Complete')
       : [];
-  const toLaunch = notRun.length ? notRun : failed.length ? failed : complete;
-  const again = !notRun.length && !failed.length;
   // A scan command reruns only the scans whose last run did not finish.
   const failedScans = (ids: string[]) =>
     Object.fromEntries(
@@ -1288,8 +1291,11 @@ function Overview({
         : 'No new annotations in XNAT.',
     );
   };
-  const launch = () =>
-    setLaunching(toLaunch.map((i) => known.map.get(i.id)).filter((s): s is Session => !!s));
+  const launch = (items: Item[], rerun: boolean) =>
+    setLaunching({
+      sessions: items.map((i) => known.map.get(i.id)).filter((s): s is Session => !!s),
+      rerun,
+    });
   const launched = (r: Launched) => {
     setLaunching(null);
     wl.update({ launched: true, count: r.launched, sessions: r.sessions });
@@ -1441,17 +1447,7 @@ function Overview({
         <div className="panel task">
           <Tile tone="cyan" icon="orchestrator" />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <h3 style={{ margin: 0 }}>
-              {w.command ? w.command.label : 'No command chosen'}{' '}
-              {w.command && (
-                <span className="mono muted" style={{ fontWeight: 400, fontSize: '12px' }}>
-                  {w.command.image}
-                </span>
-              )}
-            </h3>
-            <p className="muted" style={{ margin: '4px 0 0', fontSize: '13.5px' }}>
-              {w.command && (w.command.description || '').replace(/([^.!?])$/, '$1.')}
-            </p>
+            <h3 style={{ margin: 0 }}>{w.command ? w.command.label : 'No command chosen'}</h3>
             <div className="stats" style={{ marginTop: '10px', alignItems: 'center' }}>
               <Bar pct={p.pct} label={`${p.done} of ${p.total} finished`} />
               {Object.entries(tally).map(([l, c]) => (
@@ -1467,28 +1463,41 @@ function Overview({
                 {runs.error.message}
               </span>
             )}
-            <button className="btn" onClick={runs.reload}>
-              Refresh
-            </button>
-            {ctx.me.canLaunch && running.length > 0 && (
-              <button className="btn" disabled={cancelling} onClick={cancelAll}>
-                {cancelling ? 'Cancelling…' : `Cancel ${fmt.num(running.length)} running`}
-              </button>
-            )}
             {ctx.me.canLaunch ? (
-              (toLaunch.length > 0 || !runs.runs) && (
-                <button
-                  className="btn primary"
-                  disabled={!w.command || !runs.runs || !!launching}
-                  onClick={launch}
-                >
-                  {notRun.length || !runs.runs
-                    ? `Launch on ${fmt.plural(notRun.length, 'session')}`
-                    : again
-                      ? `Rerun ${fmt.num(complete.length)} complete`
-                      : `Rerun ${fmt.num(failed.length)} ${ended.size > 1 ? 'failed or cancelled' : ended.has('cancelled') ? 'cancelled' : 'failed'}`}
-                </button>
-              )
+              <>
+                {running.length > 0 && (
+                  <button className="btn" disabled={cancelling} onClick={cancelAll}>
+                    {cancelling ? 'Cancelling…' : `Cancel ${fmt.num(running.length)} running`}
+                  </button>
+                )}
+                {failed.length > 0 && (
+                  <button
+                    className={`btn${notRun.length ? '' : ' primary'}`}
+                    disabled={!w.command || !!launching}
+                    onClick={() => launch(failed, true)}
+                  >
+                    {`Rerun ${fmt.num(failed.length)} ${ended.size > 1 ? 'failed or cancelled' : ended.has('cancelled') ? 'cancelled' : 'failed'}`}
+                  </button>
+                )}
+                {(notRun.length > 0 || !runs.runs) && (
+                  <button
+                    className="btn primary"
+                    disabled={!w.command || !runs.runs || !!launching}
+                    onClick={() => launch(notRun, false)}
+                  >
+                    {`Run on ${fmt.num(notRun.length)} to do`}
+                  </button>
+                )}
+                {runs.runs && !notRun.length && !failed.length && complete.length > 0 && (
+                  <button
+                    className="btn"
+                    disabled={!w.command || !!launching}
+                    onClick={() => launch(complete, false)}
+                  >
+                    {`Run again on ${fmt.num(complete.length)}`}
+                  </button>
+                )}
+              </>
             ) : (
               <span className="note t-slate" style={{ maxWidth: '34ch' }}>
                 <Icon name="lock" />
@@ -1766,26 +1775,28 @@ function Overview({
       )}
       {modal === 'share' && <ShareModal ctx={ctx} wl={wl} onClose={() => setModal(null)} />}
       {launching && w.command && (
-        <LaunchDialog
+        <RunSheet
           ctx={ctx}
           command={w.command}
-          sessions={launching}
+          sessions={launching.sessions}
           only={
-            onScans && !notRun.length && !again
-              ? failedScans(launching.map((s) => s.id))
+            onScans && launching.rerun
+              ? failedScans(launching.sessions.map((s) => s.id))
               : undefined
           }
-          what={
-            notRun.length
-              ? `On ${fmt.plural(launching.length, 'session')} not run yet.`
-              : again
-                ? `On ${fmt.plural(launching.length, 'session')} whose last run is complete.`
-                : `On ${fmt.plural(launching.length, 'session')} whose last run did not finish.`
+          title={
+            launching.rerun
+              ? `Rerun ${w.command.label}`
+              : `Run ${w.command.label} on ${fmt.plural(launching.sessions.length, 'session')}`
           }
-          warn={again ? COMPLETE_AGAIN : undefined}
+          warn={
+            !launching.rerun && launching.sessions.every((s) => complete.some((i) => i.id === s.id))
+              ? COMPLETE_AGAIN
+              : undefined
+          }
           canEdit={owner}
           onSave={(patch) => wl.update(patch)}
-          onLaunched={launched}
+          onLaunched={(_c, r) => launched(r)}
           onClose={() => setLaunching(null)}
         />
       )}
@@ -2426,14 +2437,14 @@ function ProcessPanel({
   const w = wl.w;
   const [launching, setLaunching] = useState(false);
   const all = runs.runs?.get(session.id) || [];
-  const [state, , phase] = runState(ctx.me.username, item, all);
+  const [state] = runState(ctx.me.username, item, all);
   const onScans = w.command?.level === 'scan';
   const scanNames = useScanNames(ctx, session, onScans);
-  const who = (u: string) => nameOf(w, u) || u;
   const failedScans = latest(all)
     .filter((r) => unfinished(r.status) && r.scan)
     .map((r) => r.scan!);
-  const failedRun = latest(all).find((r) => RUN(r.status)[0] === 'Failed')?.id;
+  const failedRun = latest(all).find((r) => RUN(r.status)[0] === 'Failed')?.id ?? null;
+  const [picked, setPicked] = useState<Run['id'] | null>(failedRun);
   const runStatus = run?.status;
   const prev = useRef(runStatus);
   useEffect(() => {
@@ -2447,99 +2458,87 @@ function ProcessPanel({
     runs.reload();
   };
   const since = fmt.rel(item.launchedAt);
+  const open = all.find((r) => r.id === picked) || null;
+  const what = (r: Run) =>
+    r.scan ? (
+      <>
+        {`Scan ${r.scan}`}
+        {scanNames.get(r.scan) && <span className="muted"> · {scanNames.get(r.scan)}</span>}
+      </>
+    ) : (
+      'Session'
+    );
   return (
     <section className="panel task-panel" aria-label="Processing">
       <div className="p-row">
         <h3 style={{ margin: 0 }}>
           <Icon name="orchestrator" /> {w.command ? w.command.label : 'No command'}
         </h3>
-        <span className="actions">
-          {run && run.at && (
-            <span className="muted" style={{ fontSize: '13px' }}>
-              {'Updated '}
-              {fmt.rel(when(run.at))}
-            </span>
-          )}
-          {phase !== 'final' && (
-            <button className="btn sm" onClick={runs.reload}>
-              Check now
+        {w.command &&
+          ctx.me.canLaunch &&
+          (state === 'Not run' || state === 'Complete' || RERUN.includes(state)) && (
+            <button className="btn sm primary" onClick={() => setLaunching(true)}>
+              {state === 'Not run'
+                ? 'Run on this session'
+                : onScans && failedScans.length
+                  ? 'Rerun unfinished scans'
+                  : RERUN.includes(state)
+                    ? 'Rerun'
+                    : 'Run again'}
             </button>
           )}
-          {w.command &&
-            ctx.me.canLaunch &&
-            (state === 'Not run' || state === 'Complete' || RERUN.includes(state)) && (
-              <button className="btn sm primary" onClick={() => setLaunching(true)}>
-                {state === 'Not run'
-                  ? 'Run on this session'
-                  : onScans && failedScans.length
-                    ? 'Rerun unfinished scans'
-                    : 'Run again'}
-              </button>
-            )}
-        </span>
       </div>
-      <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
-        {!run
-          ? state === 'Starting'
+      {!run && (
+        <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
+          {state === 'Starting'
             ? `Launched ${since}. Waiting to start.`
             : state === 'Did not start'
               ? `Launched ${since}, but it didn't start. `
               : state === 'Launched'
                 ? `${nameOf(w, item.launchedBy)} launched it ${since}.`
-                : 'Not run on this session yet.'
-          : onScans
-            ? `Last run on each scan: ${tallyOf(latest(all))}.`
-            : RUN(run.status)[2] === 'live'
-              ? 'Running.'
-              : RUN(run.status)[0] === 'Complete'
-                ? 'Finished.'
-                : `The run ended with status “${run.status}”.${run.id === failedRun ? ' Its log is below.' : ''}`}
-        {state === 'Did not start' && (
-          <OutLink
-            ctx={ctx}
-            href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
-            cls="link"
-          >
-            See why in the legacy view
-          </OutLink>
-        )}
-      </p>
+                : 'Not run yet.'}
+          {state === 'Did not start' && (
+            <OutLink
+              ctx={ctx}
+              href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
+              cls="link"
+            >
+              See why in the legacy view
+            </OutLink>
+          )}
+        </p>
+      )}
       {all.length > 0 && (
-        <RunList
-          key={failedRun ?? 'runs'}
+        <RunTable
           ctx={ctx}
           runs={byScan(all)}
-          what={(r) =>
-            r.scan ? (
-              <>
-                {`Scan ${r.scan}`}
-                {scanNames.get(r.scan) && <span className="muted"> {scanNames.get(r.scan)}</span>}
-                {r.user && r.user !== ctx.me.username && (
-                  <span className="muted"> · by {who(r.user)}</span>
-                )}
-              </>
-            ) : (
-              launchedBy(ctx, r, who)
-            )
-          }
-          place={(r) => (r.scan ? `the run on scan ${r.scan}` : 'the run on this session')}
-          project={() => xnatProject(session)}
-          open={failedRun}
-          canAct={ctx.me.canLaunch}
+          cols={[[onScans ? 'Scan' : 'Run', what]]}
+          picked={picked}
+          onPick={(r) => setPicked(picked === r.id ? null : r.id)}
+          name={(u) => nameOf(w, u) || u}
+        />
+      )}
+      {open && (
+        <RunPanel
+          key={open.id}
+          ctx={ctx}
+          run={open}
+          title={<b>{what(open)}</b>}
+          project={xnatProject(session)}
           onChanged={runs.reload}
         />
       )}
       {launching && w.command && (
-        <LaunchDialog
+        <RunSheet
           ctx={ctx}
           command={w.command}
           sessions={[session]}
           only={onScans && failedScans.length ? { [session.id]: failedScans } : undefined}
-          what={`On ${session.label}${run ? ', again' : ''}.`}
+          title={`Run ${w.command.label}`}
           warn={state === 'Complete' ? COMPLETE_AGAIN : undefined}
           canEdit={w.role === 'owner'}
           onSave={(patch) => wl.update(patch)}
-          onLaunched={launched}
+          onLaunched={(_c, r) => launched(r)}
           onClose={() => setLaunching(false)}
         />
       )}

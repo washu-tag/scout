@@ -682,7 +682,6 @@ const SAMPLE_COMMANDS: Command[] = [
     description: 'Run the debug container with a session mounted and create an output resource',
     image: 'busybox:latest',
     root: 'session',
-    enabled: true,
   },
   {
     wrapperId: 5,
@@ -691,7 +690,6 @@ const SAMPLE_COMMANDS: Command[] = [
     description: 'Run the debug container with a scan mounted and create an output resource',
     image: 'busybox:latest',
     root: 'scan',
-    enabled: true,
   },
   {
     wrapperId: 9,
@@ -700,7 +698,6 @@ const SAMPLE_COMMANDS: Command[] = [
     description: "Convert a scan's DICOM to NIfTI, with a BIDS sidecar",
     image: 'xnat/dcm2niix:1.0',
     root: 'scan',
-    enabled: true,
   },
   {
     wrapperId: 11,
@@ -709,7 +706,6 @@ const SAMPLE_COMMANDS: Command[] = [
     description: "Read the radiation dose from a scanner's dose report",
     image: 'xnat/dose-reader:1.0',
     root: 'scan',
-    enabled: true,
   },
 ];
 // The types each wrapper runs on, as its contexts; XNAT also matches their children, and every scan
@@ -785,12 +781,13 @@ interface SampleRun {
   at: number;
   inputs: InputValues;
   killed?: number;
+  /** The launch that queued it, as Container Service's job ID. */
+  job: string;
 }
 export function sampleApi(): Api {
   const db = buildSample();
   const runs: SampleRun[] = [];
-  // Each project's commands turned off, and its defaults, by "project:wrapper".
-  const off = new Set<string>();
+  // Each project's defaults, by "project:wrapper".
   const defaults: Record<string, InputValues> = {};
   const asOwner = (project: string) =>
     db.projects.find((p) => p.id === project)?.role === 'owner'
@@ -1263,9 +1260,7 @@ export function sampleApi(): Api {
         return Promise.reject(new ApiError(502, 'XNAT answered 500.'));
       const parents = scan ? [xsiType, 'xnat:imageScanData'] : [xsiType, 'xnat:imageSessionData'];
       return wait(
-        SAMPLE_COMMANDS.filter((c) => CONTEXTS[c.wrapperId].some((t) => parents.includes(t))).map(
-          (c) => ({ ...c, enabled: !off.has(`${project}:${c.wrapperId}`) }),
-        ),
+        SAMPLE_COMMANDS.filter((c) => CONTEXTS[c.wrapperId].some((t) => parents.includes(t))),
         200,
       );
     },
@@ -1277,12 +1272,6 @@ export function sampleApi(): Api {
         ),
         250,
       );
-    },
-    setCommandEnabled: async (project, wrapperId, enabled) => {
-      await asOwner(project);
-      if (enabled) off.delete(`${project}:${wrapperId}`);
-      else off.add(`${project}:${wrapperId}`);
-      return wait({ ok: true }, 200);
     },
     saveCommandDefaults: async (project, wrapperId, inputs) => {
       await asOwner(project);
@@ -1303,6 +1292,7 @@ export function sampleApi(): Api {
             status: runStatus(r),
             user: db.me.username,
             launched: r.at,
+            launch: r.job,
             commandId: COMMAND_OF[r.wrapperId],
             root: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.root,
             image: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.image,
@@ -1404,8 +1394,16 @@ export function sampleApi(): Api {
       return wait({ ok: true }, 200);
     },
     launch: (wrapperId, root, targets, inputs) => {
+      const job = `bulk-${db.me.username}${Date.now()}`;
       for (const t of targets)
-        runs.push({ id: runs.length + 1, ...t, wrapperId, at: Date.now(), inputs: inputs || {} });
+        runs.push({
+          id: runs.length + 1,
+          ...t,
+          wrapperId,
+          at: Date.now(),
+          inputs: inputs || {},
+          job,
+        });
       return wait(
         {
           launched: targets.length,

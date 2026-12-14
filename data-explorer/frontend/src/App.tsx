@@ -46,8 +46,7 @@ const TITLES: Partial<Record<Route['view'], string>> = {
 
 function fromUrl(me: Me): Route {
   const r = fromPath(location.pathname, location.search);
-  return (me.showDownloads || (r.view !== 'download' && r.view !== 'downloads')) &&
-    (me.canLaunch || r.view !== 'runs')
+  return me.showDownloads || (r.view !== 'download' && r.view !== 'downloads')
     ? r
     : { view: 'home' };
 }
@@ -513,7 +512,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
             <kbd>⌘K</kbd>
           </button>
           {me.showDownloads && <DownloadsButton ctx={ctx} />}
-          {me.canLaunch && <RunsButton ctx={ctx} />}
+          <RunsButton ctx={ctx} />
           <WorklistsButton ctx={ctx} />
           <span className="bar-actions" ref={setBarSlot} />
           {projects && route.view !== 'find' && (

@@ -265,7 +265,6 @@ export interface Command {
   description: string;
   image: string;
   root: string;
-  enabled: boolean;
 }
 
 /** An input a user may set on a command. A password's value is never read back. */
@@ -304,6 +303,8 @@ export interface Run {
   user?: string;
   /** When XNAT made it, soon after the launch that queued it. */
   launched?: number | string | null;
+  /** Container Service's ID for the launch that queued it, shared by that launch's runs. */
+  launch?: string;
   commandId?: number | null;
   /** The command input it ran on, as session or scan. */
   root?: string;
@@ -634,8 +635,6 @@ export interface Api extends ListStore {
   runLog(id: Run['id'], file: LogFile, since?: string | null): Promise<RunLog>;
   /** Stops a run; XNAT lets its launcher, the project's owners and site data admins. */
   kill(project: string, id: Run['id']): Promise<unknown>;
-  /** Turns a command on or off for a project; XNAT lets the project's owners. */
-  setCommandEnabled(project: string, wrapperId: number, enabled: boolean): Promise<unknown>;
   /** Sets a project's defaults for a command's inputs; XNAT lets the project's owners. */
   saveCommandDefaults(project: string, wrapperId: number, inputs: InputValues): Promise<unknown>;
   launch(
