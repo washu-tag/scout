@@ -64,7 +64,9 @@ Use option 1 unless image size is a real problem for the builder.
 
 The report's `kernel_name` and `python.prefix` show whether the notebook runs in the
 image's own environment or a custom one. `kernel_name` must match the notebook's
-kernelspec in the digest; if it doesn't, the report came from another kernel.
+kernelspec in the digest; if it doesn't, the report came from another kernel. A report
+from a terminal run (scripts) has no `kernel_name`; its `python.executable` must match the
+environment the builder named.
 
 - **Image environment plus `%pip install` cells.** `FROM` the image, then install the
   extra packages (see "Requirements").
@@ -92,6 +94,21 @@ kernelspec in the digest; if it doesn't, the report came from another kernel.
    hold conflicting versions that pip installed anyway (for example `numpy==1.26.4` next
    to an `opencv-python` that needs numpy 2). Move the conflicting pin to the nearest
    version that resolves, and record the change in the contract.
+
+**No environment report** (only `requirements.txt` or `environment.yml`): pin from that
+file instead of the report's `packages`, and mark every such pin "unverified" in the
+contract's Decisions. Before the `docker run` test, check the image imports cleanly:
+`docker run --rm --entrypoint '' <image> python -c "import <each top-level import>"`.
+
+## Helper modules and chained notebooks
+
+- A module the notebook imports from its own folder (`import helpers`) is not in the
+  image. Copy it into `app/` at the same relative path; `--cwd` or `WORKDIR` must let the
+  import resolve (papermill's `--cwd /tmp` does not: set `PYTHONPATH=/app`).
+- Notebooks that hand files to each other: digest each, find the files that pass between
+  them, and make that folder a `/tmp` path both read. Run them in order with papermill
+  in one command line, each executed copy saved under `/output/report/`, or merge them
+  into one `run.py`. Merge when the chain is stable.
 
 ## Dockerfile essentials
 

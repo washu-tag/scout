@@ -17,6 +17,8 @@ The result is a build directory the builder owns:
   app/               copied to /app in the image
     notebook.ipynb   notebook mode, run with papermill    } one of
     run.py           script mode                          }
+    run_batch.py     script mode, whole-folder tool       }
+    helpers.py       modules the code imports from its own folder, same relative path
     xnat_xml.py      only if results become an assessor or a scan
     xnat_client.py   only if the container calls the XNAT REST API
     fetch_weights.py only if model weights are baked in
@@ -82,6 +84,19 @@ Otherwise, for example for a notebook in XNAT's JupyterHub, ask the builder for:
    digest), it came from another kernel: ask for a rerun.
 3. For each editable install that is `dirty` or has empty `on_remote_branches`: the
    source, as a commit pushed to a fork or branch, or `git diff` output from the clone.
+4. Modules the code imports from its own folder (for example `import helpers`). They are
+   code: read them directly.
+
+**Scripts, no notebook.** Plain `.py` files hold no cell outputs, so read them directly;
+any data paths in them still follow the safety rules. Use script mode (step 5). The
+report comes from the interpreter of the environment that runs them: the builder runs
+`<that python> capture_env.py` in a terminal in the scripts' folder, and sends
+`env-report.json`. It has no `kernel_name`; compare `python.executable` with the
+environment the builder named; if it differs, ask for a rerun.
+
+**No report** (only `requirements.txt` or `environment.yml`, for example the kernel is
+gone): pin from that file and mark those pins "unverified" in the contract's Decisions.
+See "Requirements" in `references/jupyter-to-container.md`.
 
 ### 2. Analyze
 
@@ -89,7 +104,8 @@ Otherwise, for example for a notebook in XNAT's JupyterHub, ask the builder for:
 uv run <skill-dir>/scripts/notebook_digest.py notebook.ipynb > digest.md
 ```
 
-Read `digest.md` and `env-report.json`. Work out, with cell references:
+Read `digest.md` and `env-report.json` (for scripts, the scripts themselves). Work out,
+with cell references:
 
 - Inputs: files it reads (Jupyter mount paths under `/data/projects/...`, REST downloads),
   tunable constants, and XNAT identifiers.
@@ -101,6 +117,8 @@ Read `digest.md` and `env-report.json`. Work out, with cell references:
 - Interactive-only cells: widgets, `input()`, plots shown but not saved.
 - Dead code: cells or helpers whose results nothing uses. Leave them out of the
   container, and say so in the contract.
+
+Chained notebooks (one writes files the next reads): digest each one.
 
 If the notebook imports `trident`, read `references/trident.md` now: it adds interview
 questions and facts about gated models.
@@ -205,7 +223,15 @@ Start from `templates/` and `references/command-json.md`. Rules:
   contract's failure policy. The template skips a failed item and lists it in
   `failures.txt`, and exits non-zero only when every item failed. Remove the `try` if the
   builder chose to fail on any error. Drop display-only cells; save figures worth keeping
-  to the output mount.
+  to the output mount. Use `run_batch.py` instead when the tool takes a folder in one
+  call, runs its own worker pool or GPU batching, or loads a model once for all files:
+  you fill `run_tool` and `failed_items`. The contract records which template was used.
+- **Helper modules.** Copy modules imported from the notebook's own folder into `app/` at
+  the same relative path.
+- **Chained notebooks.** Either run them one after another with papermill in the same
+  container (one command line joining the papermill calls with `&&`, each executed copy
+  saved under `/output/report/`), or merge them into one `run.py`. Recommend merging when
+  the chain is stable.
 - **Auth.** Follow `references/xnat-sessions.md`: no REST if mounts and output handlers
   (resources, assessors, scans) are enough; otherwise one session per container
   through `templates/xnat_client.py`, opened in a `with` block when first needed. Never put `XNAT_USER`, `XNAT_PASS`, or

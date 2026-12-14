@@ -416,6 +416,20 @@ class CaptureEnvTest(unittest.TestCase):
         packages, _, _ = capture_env.packages()
         self.assertTrue(all("==" in p for p in packages))
 
+    def test_report_outside_a_kernel_records_the_interpreter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            done = subprocess.run(
+                [sys.executable, str(SKILL / "scripts/capture_env.py")],
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            report = json.loads(Path(tmp, "env-report.json").read_text())
+        self.assertNotIn("kernel_name", report)
+        self.assertEqual(report["python"]["executable"], sys.executable)
+        self.assertIn("%run", done.stdout)
+
     def test_local_only_commit_has_no_remote_branches(self):
         with tempfile.TemporaryDirectory() as repo:
             git = [
@@ -434,6 +448,40 @@ class CaptureEnvTest(unittest.TestCase):
             info = capture_env.git_info(repo)
         self.assertEqual(info["on_remote_branches"], [])
         self.assertFalse(info["dirty"])
+
+
+class RunBatchTest(unittest.TestCase):
+    def test_empty_input_returns_2_without_calling_the_tool(self):
+        run_batch = load("templates/run_batch.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            run_batch.INPUT_DIR = Path(tmp)
+            run_batch.OUTPUT_DIR = Path(tmp) / "out"
+            run_batch.run_tool = lambda *a: self.fail("tool called")
+            with self.assertLogs("run", "ERROR"):
+                self.assertEqual(run_batch.main(), 2)
+
+    def test_policy_from_exit_code_and_failed_items(self):
+        # (tool exit code, failed items) -> container exit code
+        cases = {
+            (0, ()): 0,
+            (1, ("b.svs",)): 0,  # some items failed: list them, upload the rest
+            (1, ("a.svs", "b.svs")): 1,  # nothing succeeded
+            (1, ()): 1,  # the tool failed and no item can be blamed
+        }
+        for (code, failed), expected in cases.items():
+            run_batch = load("templates/run_batch.py")
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                (tmp / "in").mkdir()
+                for name in ("a.svs", "b.svs"):
+                    (tmp / "in" / name).write_bytes(b"")
+                run_batch.INPUT_DIR, run_batch.OUTPUT_DIR = tmp / "in", tmp / "out"
+                run_batch.run_tool = lambda *a, code=code: code
+                run_batch.failed_items = lambda *a, failed=failed: list(failed)
+                with self.assertLogs("run", "INFO"):
+                    self.assertEqual(run_batch.main(), expected, (code, failed))
+                listed = tmp / "out" / "failures.txt"
+                self.assertEqual(listed.exists(), bool(failed), (code, failed))
 
 
 class XnatXmlTest(unittest.TestCase):

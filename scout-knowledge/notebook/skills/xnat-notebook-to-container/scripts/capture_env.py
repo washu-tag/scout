@@ -3,14 +3,20 @@
 # requires-python = ">=3.8"
 # dependencies = []
 # ///
-"""Report the environment a notebook runs in, for the xnat-notebook-to-container skill.
+"""Report the environment a notebook or script runs in, for the xnat-notebook-to-container skill.
 
-Run it in a cell of the notebook itself, so it reports that kernel's environment:
+For a notebook, run it in a cell of the notebook itself, so it reports that kernel's
+environment:
 
     %run capture_env.py
 
-It writes env-report.json in the current directory. It records environment variable
-names, never their values (except the Jupyter image name).
+For plain scripts, run it with the interpreter that runs them:
+
+    <that environment's python> capture_env.py
+
+It writes env-report.json in the current directory. It always records the interpreter
+(`python.executable`); `kernel_name` appears only when run from a kernel. It records environment
+variable names, never their values (except the Jupyter image name).
 """
 import importlib.metadata
 import importlib.util
@@ -170,6 +176,7 @@ def gpu():
 
 def main():
     pkgs, direct, editable = packages()
+    kernel = kernel_name()
     report = {
         "jupyter_image": os.environ.get("JUPYTER_IMAGE_SPEC")
         or os.environ.get("JUPYTER_IMAGE"),
@@ -184,7 +191,6 @@ def main():
             "in_workspace": sys.prefix.startswith("/workspace"),
             "in_home": sys.prefix.startswith(str(Path.home())),
         },
-        "kernel_name": kernel_name(),
         "kernels": kernels(),
         "packages": pkgs,
         "direct_references": direct,  # git and URL installs: name==version can't reproduce them
@@ -193,11 +199,13 @@ def main():
         "gpu": gpu(),
         "env_var_names": sorted(os.environ),
     }
+    if kernel:
+        report["kernel_name"] = kernel
     path = Path.cwd() / "env-report.json"
     path.write_text(json.dumps(report, indent=2) + "\n")
     print(f"Wrote {path}")
     print(
-        f"kernel={report['kernel_name']} image={report['jupyter_image']} python={report['python']['version']} "
+        f"{'kernel=' + kernel if kernel else 'interpreter=' + sys.executable} image={report['jupyter_image']} python={report['python']['version']} "
         f"prefix={sys.prefix} packages={len(report['packages'])} "
         f"editable={len(report['editable'])} cuda={report['gpu'].get('cuda_available')}"
     )
@@ -208,9 +216,10 @@ def main():
     ]
     if local:
         print("Editable installs with changes not on any remote:", ", ".join(local))
-    if report["kernel_name"] is None:
+    if not kernel:
         print(
-            "Not run from a notebook kernel: run it with %run in the notebook itself."
+            "Not run from a notebook kernel: the report records the interpreter, not a "
+            "kernel. For a notebook, run it with %run in the notebook itself."
         )
 
 
