@@ -747,6 +747,8 @@ def test_csp_frames_nothing_and_lets_the_viewer_decode_with_webassembly(client):
     assert "worker-src 'self';" in csp
     assert "unsafe-eval'" not in csp.replace("'wasm-unsafe-eval'", "")
     assert "frame-ancestors https://demo.example.org" in csp
+    assert "style-src 'self'; font-src 'self';" in csp
+    assert "https:" not in csp.replace("https://demo.example.org", "")
 
 
 def test_prepare_names_sessions_from_the_users_index(monkeypatch):

@@ -85,7 +85,7 @@ def content_security_policy(settings: Settings) -> str:
     return (
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; "
         "img-src 'self' data: blob:; "
-        "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+        "style-src 'self'; font-src 'self'; "
         "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; "
         f"frame-ancestors {settings.frame_ancestors}"
     )
