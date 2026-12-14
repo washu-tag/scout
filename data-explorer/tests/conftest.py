@@ -23,7 +23,7 @@ def signed_in(origin):
     def client(username: str = "jsmith", **settings) -> TestClient:
         app = create_app(Settings(session_secret="x" * 32, **settings))
         app.dependency_overrides[get_user] = lambda: User(
-            username=username, token=username, app_token="app-token"
+            username=username, token=username
         )
         made = TestClient(app, follow_redirects=False, headers=origin)
         made.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))

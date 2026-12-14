@@ -25,8 +25,6 @@ class User:
     username: str
     # For XNAT (audience xnat), exchanged from the app's own access token.
     token: str = field(repr=False)
-    # The app's own access token, which other Scout services' tokens are exchanged from.
-    app_token: str = field(default="", repr=False)
 
 
 class TokenVerifier:
@@ -129,7 +127,7 @@ async def get_user(request: Request) -> User:
     # Verification can fetch keys over the network; keep that off the event loop.
     user = await run_in_threadpool(state.verifier.verify, access_token)
     xnat_token = await state.oidc.exchange_for(access_token, XNAT_SCOPE, XNAT_REFUSED)
-    return User(username=user.username, token=xnat_token, app_token=access_token)
+    return User(username=user.username, token=xnat_token)
 
 
 CurrentUser = Annotated[User, Depends(get_user)]
