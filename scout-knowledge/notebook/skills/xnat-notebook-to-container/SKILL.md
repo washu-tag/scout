@@ -70,8 +70,10 @@ Move `env-report.json` from that folder into the working folder (step 2).
 Otherwise, for example for a notebook in XNAT's JupyterHub, ask the builder for:
 
 1. The notebook, downloaded from JupyterLab (right-click > Download).
-2. An environment report, which must come from the notebook's own kernel in their
-   Jupyter server. You can't reach that kernel from here, so copy
+2. An environment report. If `env-report.json` came with the notebook, use it. If not,
+   recommend that the builder run `scripts/capture_env.py` in their Jupyter environment:
+   it records the image and the exact package versions the notebook ran with. It must
+   come from the notebook's own kernel, which you can't reach from here, so copy
    `scripts/capture_env.py` into the working directory and give the builder these steps:
    1. In JupyterLab's file browser, open the folder that holds the notebook and drag
       `capture_env.py` into it (or use the Upload button).
@@ -82,7 +84,8 @@ Otherwise, for example for a notebook in XNAT's JupyterHub, ask the builder for:
    If uploads are blocked, they can paste the script's contents into a cell instead.
    The report holds package versions, the image name, and environment variable names,
    never values. If its `kernel_name` differs from the notebook's kernelspec (in the
-   digest), it came from another kernel: ask for a rerun.
+   digest), it came from another kernel: ask for a rerun. If the builder would rather not
+   run it, go on without it ("No report" below).
 3. For each editable install that is `dirty` or has empty `on_remote_branches`: the
    source, as a commit pushed to a fork or branch, or `git diff` output from the clone.
 4. Modules the code imports from its own folder (for example `import helpers`). They are
@@ -94,8 +97,8 @@ which Python environment runs them; the builder runs `<that python> capture_env.
 terminal in the scripts' folder and sends `env-report.json`. It has no `kernel_name`: if
 its `python.executable` isn't that environment's interpreter, ask for a rerun.
 
-**No report** (only `requirements.txt` or `environment.yml`, for example the kernel is
-gone): follow "No environment report" in `references/jupyter-to-container.md`.
+**No report** (the builder didn't run `capture_env.py`, or the kernel is gone): follow
+"No environment report" in `references/jupyter-to-container.md`.
 
 ### 2. Analyze
 

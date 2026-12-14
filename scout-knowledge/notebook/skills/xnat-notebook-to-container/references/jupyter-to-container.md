@@ -118,11 +118,12 @@ interpreter of the environment the builder said runs the scripts.
    example `numpy==1.26.4` next to an `opencv-python` that needs numpy 2). Move the conflicting pin to the nearest
    version that resolves, and record the change in the contract.
 
-**No environment report** (only `requirements.txt` or `environment.yml`): pin from that
-file instead of the report's `packages`, and mark every such pin "unverified" in the
-contract's Decisions. If the file has no versions, install it in the base image
-(`pip install -r requirements.txt && pip freeze`), pin the direct packages to what
-resolved, and tell the builder results may differ from their original run.
+**No environment report**: pin from what lists the packages instead of the report's
+`packages`: a `requirements.txt` or `environment.yml`, else an install script or the
+notebook's `%pip` lines and imports. Mark every such pin "unverified" in the contract's
+Decisions. Where there are no versions, install the packages in the base image
+(`pip install ... && pip freeze`), pin the direct packages to what resolved, and tell
+the builder results may differ from their original run.
 
 ## Helper modules and chained notebooks
 
