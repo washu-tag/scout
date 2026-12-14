@@ -32,6 +32,8 @@ UNAVAILABLE = "Worklist storage is temporarily unavailable."
 # How long a claim on a processing notice holds without the notice being sent: longer than a
 # send can take.
 CLAIM_SECONDS = 300
+# Longer than the Runs page looks back.
+LAUNCH_IDS_KEPT_DAYS = 120
 # Which of these sessions the reader's XNAT access shows, asked of XNAT as the reader.
 Visible = Callable[[list[str]], Awaitable[set[str]]]
 
@@ -120,6 +122,12 @@ CREATE TABLE access_requests (
     asked_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project, username)
 );
+CREATE TABLE workflow_launches (
+    workflow text PRIMARY KEY,
+    launch text NOT NULL,
+    read_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX workflow_launches_read_idx ON workflow_launches (read_at);
 CREATE TABLE run_notices (
     username text NOT NULL,
     launch text NOT NULL,
@@ -280,6 +288,31 @@ class Store:
                 )
             ).fetchone()
         return row is not None
+
+    async def launch_ids(self, workflows: list[str]) -> dict[str, str]:
+        async with self.pool.connection() as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT workflow, launch FROM workflow_launches WHERE workflow = ANY(%s)",
+                    (workflows,),
+                )
+            ).fetchall()
+        return {r["workflow"]: r["launch"] for r in rows}
+
+    async def keep_launch_ids(self, found: dict[str, str]) -> None:
+        """Keeps launch IDs, dropping those read long before any workflow the app still asks
+        about was made."""
+        async with self.pool.connection() as conn, conn.transaction():
+            async with conn.cursor() as cur:
+                await cur.executemany(
+                    "INSERT INTO workflow_launches (workflow, launch) VALUES (%s, %s)"
+                    " ON CONFLICT (workflow) DO NOTHING",
+                    list(found.items()),
+                )
+            await conn.execute(
+                "DELETE FROM workflow_launches WHERE read_at < now() - make_interval(days => %s)",
+                (LAUNCH_IDS_KEPT_DAYS,),
+            )
 
     async def sent_run_notice(self, username: str, launch: str) -> None:
         async with self.pool.connection() as conn:

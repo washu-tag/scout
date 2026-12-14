@@ -871,9 +871,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         if project is None:
             return await process.all_runs(
-                app.state.settings, user.token, xnat.login(user.username), mine
+                app.state.settings,
+                user.token,
+                xnat.login(user.username),
+                mine,
+                app.state.lists,
             )
-        return {"runs": await process.runs(app.state.settings, user.token, project)}
+        return {
+            "runs": await process.runs(
+                app.state.settings, user.token, project, app.state.lists
+            )
+        }
 
     @app.post(NOTIFY_PATH)
     async def process_notify(user: CurrentUser):
@@ -882,7 +890,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not settings.notifications_url or not store:
             return {"pending": 0, "sent": 0}
         done, pending = await process.finished_launches(
-            settings, user.token, xnat.login(user.username), NOTICE_DAYS
+            settings, user.token, xnat.login(user.username), NOTICE_DAYS, store
         )
         told = await store.run_notices(user.username, [d["launch"] for d in done])
         sent = 0

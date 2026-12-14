@@ -89,8 +89,10 @@ and namespace use the `data-explorer` id too.
   listings. Without the plugin the page says so, and session and project runs still show. Runs
   are grouped by launch, by the job ID Container
   Service gives every run of one bulk launch in a project, read from each run's XNAT workflow
-  (`/data/workflows/{id}`) once and kept in memory, at most 300 new reads a listing; a run without
-  one is a launch of its own. The launch picked shows its runs, cancels its running ones and
+  (`/data/workflows/{id}`) once and kept in Postgres (`workflow_launches`), at most 300 new reads
+  a listing; a run without one, or whose workflow XNAT didn't answer for, is a launch of its own.
+  A launch counts as going while a run of the same command in its project has no launch ID read
+  yet, so a large launch is told of once. The launch picked shows its runs, cancels its running ones and
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
   is going on or finished. A launch from a selection opens the Runs page on the user's launches
   since. A project's owners have a Processing tab listing the commands for its latest 20 sessions,

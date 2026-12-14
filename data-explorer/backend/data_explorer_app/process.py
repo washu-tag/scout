@@ -7,6 +7,7 @@ import asyncio
 import json
 import re
 from collections import Counter, defaultdict
+from typing import Protocol
 
 from fastapi import HTTPException
 
@@ -30,9 +31,7 @@ MAX_VALUE = 10000
 # Container Service refuses an input value holding any of these.
 ILLEGAL = (";", "&&", "||", "`", "(")
 INPUT_TYPES = {"text", "password", "boolean", "select-one", "select-many"}
-# Launch IDs by XNAT workflow, which never change; read for at most WORKFLOW_READS runs a call.
-_JOBS: dict[str, str] = {}
-JOBS_MAX = 20000
+# Workflows whose launch IDs are read from XNAT in one call, at most.
 WORKFLOW_READS = 300
 # The batch launch plugin's listing of the workflows a user may see, in every project at once.
 WORKFLOWS_PATH = "/xapi/workflows"
@@ -44,6 +43,15 @@ LAUNCHED = "Container launch"
 _LIKE = re.compile(r"^[A-Za-z0-9_.\-/ ]+$")
 _FINAL = re.compile(r"^(complete|failed|killed|died|error)", re.IGNORECASE)
 NEEDS_PLUGIN = "The Runs page needs XNAT's batch launch plugin."
+
+
+class LaunchIds(Protocol):
+    """Each XNAT workflow's launch ID once read, which never changes; '' for a workflow with
+    none or whose read failed."""
+
+    async def launch_ids(self, workflows: list[str]) -> dict[str, str]: ...
+
+    async def keep_launch_ids(self, found: dict[str, str]) -> None: ...
 
 
 def require_launch(settings: Settings) -> None:
@@ -373,25 +381,33 @@ async def _job(settings: Settings, token: str, workflow: str) -> str:
     return _text(fields.get("jobID"), 200) if isinstance(fields, dict) else ""
 
 
-async def _jobs(settings: Settings, token: str, workflows: list[str]) -> None:
-    """Reads the launch ID of each run's XNAT workflow not read before. Container Service gives
-    every run of one bulk launch in a project the same one."""
-    todo = [w for w in dict.fromkeys(workflows) if w not in _JOBS][:WORKFLOW_READS]
+async def _jobs(
+    settings: Settings, token: str, workflows: list[str], launches: LaunchIds
+) -> dict[str, str]:
+    """The launch ID of each workflow read so far, reading at most WORKFLOW_READS more from
+    XNAT and keeping them; a workflow left out is not read yet. Container Service gives every
+    run of one bulk launch in a project the same one."""
+    wanted = list(dict.fromkeys(workflows))
+    known = await launches.launch_ids(wanted)
+    todo = [w for w in wanted if w not in known][:WORKFLOW_READS]
     gate = asyncio.Semaphore(8)
 
-    async def one(workflow: str) -> None:
+    async def one(workflow: str) -> tuple[str, str]:
         async with gate:
-            job = await _job(settings, token, workflow)
-        if job:
-            if len(_JOBS) >= JOBS_MAX:
-                _JOBS.clear()
-            _JOBS[workflow] = job
+            return workflow, await _job(settings, token, workflow)
 
-    await asyncio.gather(*(one(w) for w in todo))
+    found = dict(await asyncio.gather(*map(one, todo)))
+    if found:
+        await launches.keep_launch_ids(found)
+    return {**known, **found}
 
 
 async def runs(
-    settings: Settings, token: str, project: str, only: set[str] | None = None
+    settings: Settings,
+    token: str,
+    project: str,
+    launches: LaunchIds,
+    only: set[str] | None = None,
 ) -> list[dict]:
     """The project's containers XNAT shows this user, each with the command, the launch it was
     part of, who launched it and when, and the session, and the scan for a scan's run, it ran on.
@@ -408,7 +424,7 @@ async def runs(
     }
     if only is not None:
         found = [c for c in found if workflow.get(id(c)) in only]
-    await _jobs(settings, token, list(workflow.values()))
+    jobs = await _jobs(settings, token, list(workflow.values()), launches)
     out = []
     for c in found:
         on = next(
@@ -443,7 +459,7 @@ async def runs(
                 "status": _status(c),
                 "at": c.get("status-time"),
                 "launched": min(times) if times else None,
-                "launch": _JOBS.get(workflow.get(id(c), ""), ""),
+                "launch": jobs.get(workflow.get(id(c), ""), ""),
                 "workflow": workflow.get(id(c), ""),
                 "user": _text(c.get("user-id"), 200),
                 "backend": _text(c.get("backend"), 40),
@@ -494,7 +510,9 @@ async def workflows(
     return out
 
 
-async def all_runs(settings: Settings, token: str, login: str, mine: bool) -> dict:
+async def all_runs(
+    settings: Settings, token: str, login: str, mine: bool, launches: LaunchIds
+) -> dict:
     """The runs of the user's Container Service workflows, or of every one they may see, in every
     project: the plugin's listing names the workflows, then each project that holds one is read.
     Lists the projects whose runs XNAT didn't list."""
@@ -513,7 +531,7 @@ async def all_runs(settings: Settings, token: str, login: str, mine: bool) -> di
     async def one(project: str) -> list[dict] | None:
         async with gate:
             try:
-                found = await runs(settings, token, project, wanted)
+                found = await runs(settings, token, project, launches, wanted)
             except HTTPException:
                 return None
         return [dict(r, project=project) for r in found]
@@ -534,23 +552,34 @@ def _outcome(status) -> str:
     return "failed"
 
 
+def _place(workflow: dict) -> tuple:
+    return workflow.get("externalId"), workflow.get("pipelineName")
+
+
 async def finished_launches(
-    settings: Settings, token: str, login: str, days: int
+    settings: Settings, token: str, login: str, days: int, launches: LaunchIds
 ) -> tuple[list[dict], int]:
     """The user's launches of the last `days` days whose every run has ended, each with its
     command, sessions and outcomes, and how many launches still have runs going. A launch is the
-    runs Container Service queued together; a run without its launch ID is one of its own.
-    """
+    runs Container Service queued together; a run without its launch ID is one of its own. A
+    workflow whose launch ID isn't read yet could belong to any launch of its command in its
+    project, so those launches count as going until it is."""
     flows = await workflows(settings, token, login, True, days)
-    await _jobs(settings, token, [str(w["wfid"]) for w in flows])
+    jobs = await _jobs(settings, token, [str(w["wfid"]) for w in flows], launches)
+    unplaced = {_place(w) for w in flows if str(w["wfid"]) not in jobs}
     groups: dict[str, list[dict]] = defaultdict(list)
     for w in flows:
         wfid = str(w["wfid"])
-        groups[_JOBS.get(wfid) or f"wf-{wfid}"].append(w)
-    done, going = [], 0
+        if wfid in jobs:
+            groups[jobs[wfid] or f"wf-{wfid}"].append(w)
+    done, going, waiting = [], 0, set(unplaced)
     for key, ws in groups.items():
-        if not all(_FINAL.match(str(w.get("status") or "")) for w in ws):
+        places = {_place(w) for w in ws}
+        if places & unplaced or not all(
+            _FINAL.match(str(w.get("status") or "")) for w in ws
+        ):
             going += 1
+            waiting -= places
             continue
         done.append(
             {
@@ -561,7 +590,7 @@ async def finished_launches(
                 "outcomes": Counter(_outcome(w.get("status")) for w in ws),
             }
         )
-    return done, going
+    return done, going + len(waiting)
 
 
 async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:

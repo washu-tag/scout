@@ -5,7 +5,7 @@ import httpx
 import pytest
 from data_explorer_app import process, xnat
 from data_explorer_app.settings import Settings
-from fakexnat import mock_xnat
+from fakexnat import LaunchIds, mock_xnat
 from fastapi import HTTPException
 
 # What Container Service's bulk launcher answers for dev05's debug-session wrapper.
@@ -299,7 +299,7 @@ def test_runs_name_the_scan_a_scan_command_ran_on(monkeypatch):
             container(4, "/archive/experiments/E1/resources/NIFTI"),
         ],
     )
-    found = asyncio.run(process.runs(Settings(), "t", "P1"))
+    found = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
     assert [(r["id"], r["session"], r["scan"]) for r in found] == [
         (1, "E1", "3"),
         (2, "E1", None),
@@ -663,7 +663,7 @@ def test_commands_are_every_one_xnat_offers_or_the_sites_list(monkeypatch):
 
 
 def test_runs_carry_their_launch_from_xnats_workflow_read_once(monkeypatch):
-    process._JOBS.clear()
+    launches = LaunchIds()
     asked = []
     runs = [
         {"id": n, "wrapper-id": 4, "workflow-id": w, "inputs": [TARGET]}
@@ -682,14 +682,14 @@ def test_runs_carry_their_launch_from_xnats_workflow_read_once(monkeypatch):
         return json.dumps(runs).encode(), "application/json"
 
     monkeypatch.setattr(xnat, "fetch", fake_fetch)
-    found = asyncio.run(process.runs(Settings(), "t", "P1"))
+    found = asyncio.run(process.runs(Settings(), "t", "P1", launches))
     assert [r["launch"] for r in found] == ["bulk-a1", "bulk-a1", "", ""]
     assert sorted(p for p in asked if p.startswith("/data/workflows/")) == [
         "/data/workflows/11",
         "/data/workflows/12",
     ]
     asked.clear()
-    asyncio.run(process.runs(Settings(), "t", "P1"))
+    asyncio.run(process.runs(Settings(), "t", "P1", launches))
     assert asked == ["/xapi/projects/P1/containers"]
 
 
@@ -726,7 +726,7 @@ def test_runs_say_when_and_how_each_was_launched(monkeypatch):
         ],
     }
     fake_get(monkeypatch, [run, {**run, "id": 4, "history": []}])
-    found = asyncio.run(process.runs(Settings(), "t", "P1"))
+    found = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
     assert found[0] == {
         "id": 3,
         "session": "E1",
@@ -797,7 +797,7 @@ def test_a_runs_launch_time_may_come_as_a_date_string(monkeypatch):
         ],
     }
     fake_get(monkeypatch, [run])
-    [found] = asyncio.run(process.runs(Settings(), "t", "P1"))
+    [found] = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
     assert found["launched"] == "2026-12-11T09:00:00.000+0000"
 
 
@@ -822,7 +822,7 @@ def test_a_cancelled_run_stays_cancelled_when_kubernetes_reports_it_failed(monke
     }
     failed = {**run, "id": 22, "history": run["history"][:1] + run["history"][2:]}
     fake_get(monkeypatch, [run, failed])
-    found = asyncio.run(process.runs(Settings(), "t", "P1"))
+    found = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
     assert [(r["status"], r["backend"]) for r in found] == [
         ("Failed (Killed)", "kubernetes"),
         ("Failed", "kubernetes"),

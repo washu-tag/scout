@@ -427,6 +427,19 @@ class FakeXnat:
         return self.result(rows[: int(params.get("limit") or 10**6)])
 
 
+class LaunchIds:
+    """The launch ID of each XNAT workflow read so far, as the app keeps them in Postgres."""
+
+    def __init__(self):
+        self.ids: dict[str, str] = {}
+
+    async def launch_ids(self, workflows):
+        return {w: self.ids[w] for w in workflows if w in self.ids}
+
+    async def keep_launch_ids(self, found):
+        self.ids.update(found)
+
+
 def mock_xnat(monkeypatch, handler) -> None:
     """Sends every request to XNAT to `handler`, with the user's token as its bearer token."""
     from data_explorer_app import xnat

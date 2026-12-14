@@ -4,7 +4,7 @@ import pytest
 from data_explorer_app import xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.settings import MIB, Settings
-from fakexnat import mock_xnat
+from fakexnat import LaunchIds, mock_xnat
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -651,7 +651,7 @@ def test_runs_keep_who_launched_them_the_session_and_status(monkeypatch):
         )
 
     monkeypatch.setattr(xnat, "fetch", fake_fetch)
-    assert asyncio.run(process.runs(Settings(), "t", "P1")) == [
+    assert asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds())) == [
         {
             "id": n,
             "session": "E1",
