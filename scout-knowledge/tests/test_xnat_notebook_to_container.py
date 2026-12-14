@@ -951,10 +951,10 @@ class RunBatchTest(unittest.TestCase):
         # (tool exit code, failed items) -> container exit code
         cases = {
             (0, ()): 0,
-            (0, ("b.svs",)): 0,  # tool exit 0 but one item failed: list it
-            (0, ("a.svs", "b.svs")): 1,  # tool exit 0 but every item failed
-            (1, ("b.svs",)): 0,  # some items failed: list them, upload the rest
-            (1, ("a.svs", "b.svs")): 1,  # nothing succeeded
+            (0, ("b.dat",)): 0,  # tool exit 0 but one item failed: list it
+            (0, ("a.dat", "b.dat")): 1,  # tool exit 0 but every item failed
+            (1, ("b.dat",)): 0,  # some items failed: list them, upload the rest
+            (1, ("a.dat", "b.dat")): 1,  # nothing succeeded
             (1, ()): 1,  # the tool failed and no item can be blamed
         }
         for (code, failed), expected in cases.items():
@@ -962,9 +962,10 @@ class RunBatchTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 tmp = Path(tmp)
                 (tmp / "in").mkdir()
-                for name in ("a.svs", "b.svs"):
+                for name in ("a.dat", "b.dat"):
                     (tmp / "in" / name).write_bytes(b"")
                 run_batch.INPUT_DIR, run_batch.OUTPUT_DIR = tmp / "in", tmp / "out"
+                run_batch.INPUT_EXTENSIONS = {".dat"}
                 run_batch.run_tool = lambda *a, code=code: code
                 run_batch.failed_items = lambda *a, failed=failed: list(failed)
                 with self.assertLogs("run", "INFO"):

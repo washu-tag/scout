@@ -13,9 +13,9 @@ from pathlib import Path
 
 log = logging.getLogger("run")
 
-INPUT_EXTENSIONS = {
-    ".svs"
-}  # Mounted resources also hold *_catalog.xml; select by extension.
+# The input format(s), lower case, for example {".csv"}. Mounted resources also hold
+# *_catalog.xml, so select by extension.
+INPUT_EXTENSIONS = {"<.ext>"}
 
 
 def setting(name: str, default: str = "") -> str:
