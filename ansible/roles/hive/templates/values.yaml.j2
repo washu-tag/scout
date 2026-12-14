@@ -3,6 +3,7 @@ image:
   tag: '{{ hive_metastore_image_tag }}'
 
 fullnameOverride: '{{ hive_fullname_override | default("") }}'
+readonly: {{ hive_readonly | default(false) | bool | lower }}
 
 {% if aws_deployment %}
 mode: aws
@@ -34,14 +35,6 @@ env:
     value: '{{ s3_region }}'
   - name: HIVE_METASTORE_USERS_IN_ADMIN_ROLE
     value: 'admin'
-{% if hive_readonly | default(false) %}
-  # SELECT-only: skip the schema upgrade, and leave Hive's housekeeping to the write
-  # metastore (static election names a leader host this pod never is).
-  - name: IS_RESUME
-    value: 'true'
-  - name: SERVICE_OPTS
-    value: '-Dmetastore.housekeeping.leader.election=host -Dmetastore.housekeeping.leader.hostname={{ hive_metastore_instance }}'
-{% endif %}
 
 envFrom:
   - secretRef:

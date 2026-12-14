@@ -1,6 +1,4 @@
-# Trivy Rego ignore-policy (wired in by .github/actions/trivy-scan-image). Gate on the
-# OS packages, which this image upgrades, and the jars it adds under opt/hive/auxlib/.
-# The other jars are Apache's Hive and Hadoop builds, which Scout can't patch here.
+# Gate on OS packages and the jars under opt/hive/auxlib/ (docs/internal/ci-security-scanning.md).
 package trivy
 
 default ignore = false

@@ -78,7 +78,13 @@ spec:
           volumeMounts:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- with .Values.env }}
+          {{- $env := .Values.env | default list }}
+          {{- if .Values.readonly }}
+          {{- /* Skip the schema upgrade, and name a housekeeping leader host no pod has, so
+                 this one never takes Hive's housekeeping lease. */}}
+          {{- $env = concat $env (list (dict "name" "IS_RESUME" "value" "true") (dict "name" "SERVICE_OPTS" "value" "-Dmetastore.housekeeping.leader.election=host -Dmetastore.housekeeping.leader.hostname=write-metastore")) }}
+          {{- end }}
+          {{- with $env }}
           env:
             {{- /* Quote value so a boolean-ish var renders as a string. A caller sets these
                    from cluster-vars via Flux postBuild (e.g. S3_PATH_STYLE_ACCESS from

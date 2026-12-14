@@ -134,6 +134,10 @@ tolerations: []
 
 affinity: {}
 
+# For a metastore whose database user can only SELECT: it skips the schema upgrade and
+# leaves Hive's housekeeping to the write metastore. Sets IS_RESUME and SERVICE_OPTS.
+readonly: false
+
 env:
   - name: HIVE_METASTORE_DRIVER
     value: 'org.postgresql.Driver'

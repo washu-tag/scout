@@ -333,17 +333,6 @@
         "#\\s*renovate:\\s*datasource=(?<datasource>[^\\s]+)\\s+depName=(?<depName>[^\\s]+?)(?:\\s+versioning=(?<versioning>[^\\s]+?))?(?:\\s+extractVersion=(?<extractVersion>[^\\s]+?))?\\n\\s*(?:image|imageName):\\s*['\"]?[^\\s'\"@]+:(?<currentValue>[^\\s'\"@]+)"
       ]
     },
-    // A workflow input that pins the same tool as an image, annotated so both bump in
-    // one PR (hive-metastore's Gradle):
-    //   # renovate: datasource=docker depName=gradle
-    //   gradle-version: '1.2.3'
-    {
-      "customType": "regex",
-      "managerFilePatterns": [".github/workflows/gradle-dependency-submission.yaml"],
-      "matchStrings": [
-        "#\\s*renovate:\\s*datasource=(?<datasource>[^\\s]+)\\s+depName=(?<depName>[^\\s]+?)\\n\\s*gradle-version:\\s*['\"]?(?<currentValue>[^\\s'\"]+)"
-      ]
-    },
     // scout-notebook pins its downloaded tools as annotated Dockerfile ARGs:
     //   # renovate: datasource=github-releases depName=jesseduffield/lazygit extractVersion=^v(?<version>.+)$
     //   ARG LAZYGIT_VERSION=1.2.3

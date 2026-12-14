@@ -1344,8 +1344,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # Pre-import only the images each side deploys (common: keycloak,
-      # keycloak-fragment-reconciler, launchpad; per-side pushes gate on
-      # matrix.side).
+      # keycloak-fragment-reconciler, launchpad, hive-metastore; per-side pushes
+      # gate on matrix.side).
       - name: 'Push image to k3s - keycloak'
         uses: ./.github/actions/k3s-image-import-or-pull
         with:

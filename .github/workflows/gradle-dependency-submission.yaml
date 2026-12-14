@@ -77,7 +77,4 @@ jobs:
       - uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           build-root-directory: hive-metastore
-          # No wrapper: the Dockerfile resolves the jars in the gradle image, same version.
-          # renovate: datasource=docker depName=gradle
-          gradle-version: '9.8.0'
           dependency-graph-include-configurations: 'runtimeClasspath'
