@@ -14,17 +14,19 @@ and namespace use the `data-explorer` id too.
   GET proxy to XNAT that sends only the signed-in user's token for XNAT (`xnat-audience`, got by
   token exchange). No service account. Its writes to XNAT, each as the signed-in user so XNAT
   decides who may: launching Container Service commands (off unless `processing.launch=true`),
-  adding and removing project members, archiving or deleting a session in the prearchive,
-  setting a scan's quality, and readying the viewer for a session, which XNAT's own session
-  page also does.
+  adding and removing project members, archiving or deleting a session in the prearchive, and
+  setting a scan's quality.
   Downloads stream through the same proxy as attachments, so they need no separate XNAT sign-in.
+  The image viewer reads a scan's DICOM files the same way and draws them with Cornerstone3D,
+  loaded only when a viewer first shows; it decodes compressed files with WebAssembly in a
+  worker, which is all the page's CSP allows beyond its own scripts.
   A text file of up to 1 MiB (a log, a container's output) also opens in the page as plain text,
   read through the same path checks.
 - Each page reads only what it shows, from XNAT as the signed-in user (`search.py`,
   `views.py`). A project's sessions and Find are XNAT saved searches, one per session type the
   user can browse, merged in XNAT's order and paged; paging, sorting and facets re-use them,
   and a search XNAT has dropped (an hour after its last read) is built again. A session shared
-  into a project carries that project's labels there. Downloads, the viewer, worklists and the
+  into a project carries that project's labels there. Downloads, worklists and the
   other checks look up only the sessions involved, at most 1,000 at a time. Text typed into a
   search is held to letters, digits, spaces and `. _ - / + : #`; an underscore matches any one
   character, as XNAT can't escape it. Project counts come from one search for the whole site,
@@ -50,8 +52,8 @@ and namespace use the `data-explorer` id too.
   and work it. A worklist stores session references only, and every read is narrowed to the
   sessions the reader's own XNAT access shows, so sharing a worklist never shares images. Each
   has a kind: **Scan QC** (ratings and pass/fail kept in the worklist, exported as
-  CSV, not written to XNAT), **Annotate** (opens the XNAT viewer and reads ROI collections back from
-  XNAT), or **Process** (an XNAT Container Service command run on every session; run status is
+  CSV, not written to XNAT), **Annotate** (opens the session in XNAT Workstation and counts the SEG,
+  RTSTRUCT and SR scans saved there), or **Process** (an XNAT Container Service command run on every session; run status is
   read from the containers the user launched). Launching is a same-origin JSON POST, sent with
   the user's token, off unless `processing.launch=true`.
 - Downloads: up to about 2 GB, one zip that XNAT builds from a download catalog

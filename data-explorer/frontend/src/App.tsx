@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Ctx } from './ctx';
 import { DownloadManager, DownloadsButton, DownloadsPage } from './downloads';
-import { ProjectPage, ViewerModal } from './explorer';
+import { ProjectPage } from './explorer';
 import { EMPTY_FILTER } from './filters';
 import { Find } from './find';
 import { fmt } from './format';
@@ -63,7 +63,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   const [toast, setToastText] = useState('');
   const [palette, setPalette] = useState(false);
   const [download, setDownload] = useState<{ ids: string[]; scanType?: string } | null>(null);
-  const [viewer, setViewer] = useState<{ session: Session; after?: () => void } | null>(null);
   const [crumb, setCrumb] = useState<{ key: string; rect: DOMRect } | null>(null);
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const timer = useRef(0);
@@ -187,7 +186,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     markDone: (k) => setDone((d) => new Set(d).add(k)),
     openPalette: () => setPalette(true),
     openDownload: (ids, scanType) => setDownload({ ids, scanType }),
-    openViewer: (session, after) => setViewer({ session, after }),
   };
 
   const project = projects && route.project ? projects.find((p) => p.id === route.project) : null;
@@ -574,16 +572,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
           ids={download.ids}
           scanType={download.scanType}
           onClose={() => setDownload(null)}
-        />
-      )}
-      {viewer && (
-        <ViewerModal
-          ctx={ctx}
-          session={viewer.session}
-          onClose={() => {
-            setViewer(null);
-            if (viewer.after) viewer.after();
-          }}
         />
       )}
     </div>

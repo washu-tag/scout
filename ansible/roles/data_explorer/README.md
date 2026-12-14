@@ -36,10 +36,6 @@ The defaults in `defaults/main.yaml` describe each one:
 
 ## Turning it on
 
-Data Explorer shows XNAT's viewer in a frame, so `enable_data_explorer` also adds its host to the
-sites that may frame XNAT (`traefik_sameorigin_frame_ancestors`). That setting belongs to XNAT,
-so run `make install-xnat` as well as `make install-data-explorer`, or `make all`.
-
 A site that ran Data Explorer as a `pluggable_apps` entry named `data-explorer`, in namespace
 `data-explorer` with database `data_explorer`, can switch without losing worklists: delete the
 entry rather than setting `state: absent`, which would uninstall the release, set

@@ -43,6 +43,7 @@ const P: Record<string, string> = {
   scan: 'M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M8 12a4 4 0 1 0 8 0 4 4 0 0 0-8 0z',
   alert: 'M12 3l10 18H2zM12 10v5M12 18v.5',
   plus: 'M12 5v14M5 12h14',
+  minus: 'M5 12h14',
   grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
   shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 3',

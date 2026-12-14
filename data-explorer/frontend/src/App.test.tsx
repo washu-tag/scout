@@ -316,7 +316,7 @@ describe('the sample site', () => {
     expect(within(card).queryByRole('button', { name: 'Check now' }) !== null).toBe(shown);
   });
 
-  it("opens a scan's page from scan QC, by click or with O", async () => {
+  it('shows scan QC one scan at a time, and opens its page with O', async () => {
     const api = sampleApi();
     const me = await api.me();
     const [s] = await someSessions(api, 1);
@@ -326,19 +326,23 @@ describe('the sample site', () => {
     expect(panel).toHaveFocus();
     const [first, second] = await within(panel).findAllByRole(
       'button',
-      { name: /^Open scan / },
+      { name: /^Scan \S+, / },
       { timeout: 3000 },
     );
+    expect(first).toHaveAttribute('aria-current', 'true');
     await act(async () => fireEvent.click(second));
-    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    const name = second.getAttribute('aria-label')!.replace(/^Open scan (\S+), /, '$1 · ');
-    expect(await within(crumbs).findByText(name)).toBeInTheDocument();
-    expect(second).toHaveAttribute('aria-current', 'page');
+    expect(second).toHaveAttribute('aria-current', 'true');
+    const id = second.getAttribute('aria-label')!.replace(/^Scan (\S+), .*$/, '$1');
+    expect(within(panel).getByRole('radiogroup')).toHaveAccessibleName(`Quality of scan ${id}`);
 
+    await act(async () => fireEvent.keyDown(window, { key: 'o' }));
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    const name = second.getAttribute('aria-label')!.replace(/^Scan (\S+), /, '$1 · ');
+    expect(await within(crumbs).findByText(name)).toBeInTheDocument();
     await act(async () => fireEvent.keyDown(window, { key: 'k' }));
-    expect(first).toHaveAttribute('aria-current', 'page');
+    expect(first).toHaveAttribute('aria-current', 'true');
     await act(async () => fireEvent.keyDown(window, { key: '1' }));
-    expect(second).toHaveAttribute('aria-current', 'page');
+    expect(second).toHaveAttribute('aria-current', 'true');
   });
 
   it('links a session in a worklist to its project', async () => {

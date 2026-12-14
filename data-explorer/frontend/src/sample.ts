@@ -4,7 +4,9 @@ import { iso, sortedBy } from './format';
 import { ApiError, uuid } from './http';
 import { INACTIVE, foldInactive, xnatProject } from './inactive';
 import { localDownload, localLists, readRecent, type StoredWorklist } from './lists';
-import { mulberry } from './slices';
+import { writeDicom } from './dicom';
+import { isRoutine } from './scans';
+import { mulberry, sampleHasImages, sliceValues } from './slices';
 import type {
   AccessRequest,
   WorklistItem,
@@ -211,6 +213,30 @@ const TEMPLATES: Record<string, ScanTemplate[]> = {
     ['6', 'T2 TSE AX', 'T2 TSE', 40, 'mr-brain-t2'],
   ],
 };
+// Sample images are made in the browser, small enough to make a slice as it is shown.
+const SAMPLE_PIXELS = 192;
+
+/** A SEG scan as XNAT Workstation saves one: drawn on scan `on`, numbered 30NN, 31NN... */
+function segScan(scans: Scan[], on: string): Scan {
+  const ids = new Set(scans.map((x) => x.id));
+  let prefix = 30;
+  while (ids.has(`${prefix}${on.padStart(2, '0')}`)) prefix++;
+  return {
+    id: `${prefix}${on.padStart(2, '0')}`,
+    desc: 'Segmentation',
+    type: 'SEG',
+    xsiType: 'xnat:segScanData',
+    frames: 1,
+    quality: '',
+    modality: 'SEG',
+    kind: 'seg',
+    note: '',
+    uid: '',
+    files: 1,
+    size: 2.1e5,
+  };
+}
+
 const REPORTS = {
   nodule: (size: number, lobe: string) => ({
     findings: `Lungs: ${size} mm solid nodule in the ${lobe} (series 2). No consolidation or pleural effusion. Mild centrilobular emphysema. Airways are patent.\nMediastinum: No lymphadenopathy. Heart size is normal.\nUpper abdomen: Unremarkable.`,
@@ -530,17 +556,12 @@ function buildSample(): SampleDb {
         const assessors: Assessor[] = [],
           resources: Extras['resources'] = [];
         if (d.seg && r() < 0.75) {
-          db.scans[id].find((x) => x.id === '3')!.seg = true;
-          assessors.push({
-            id: `XNAT_E${String(++eNum).padStart(5, '0')}`,
-            label: `${s.label}_SEG_liver`,
-            type: 'Segmentation',
-            detail: `DICOM SEG · ${between(2, 5)} segments · from scan 3`,
-            by: pick(PEOPLE)[0],
-            date: iso(daysAgo(between(5, 90))),
-            tone: 'rose',
-            roi: true,
-          });
+          db.scans[id].push(segScan(db.scans[id], '3'));
+          // The draws a segmentation assessor made here, so the rest of the sample stays the same.
+          ++eNum;
+          between(2, 5);
+          pick(PEOPLE);
+          between(5, 90);
         }
         if (d.qc)
           assessors.push({
@@ -977,7 +998,34 @@ export function sampleApi(): Api {
         150,
       ),
     setScanQuality: () => wait(null, 80),
-    prepareViewer: () => wait({ viewable: true }, 80),
+    images: (eid, scan) => {
+      const frames = scan.frames || 0;
+      if (!sampleHasImages(scan) || !frames) return wait(null, 60);
+      const uid = scan.uid || `2.25.${scan.seed || 7}`;
+      return wait(
+        {
+          count: frames,
+          image: (i: number) => {
+            const v = sliceValues(scan, frames > 1 ? i / (frames - 1) : 0.5, SAMPLE_PIXELS);
+            return writeDicom({
+              studyUid: `${uid}.0`,
+              seriesUid: uid,
+              instanceUid: `${uid}.${i + 1}`,
+              modality: v.modality,
+              instance: i + 1,
+              rows: SAMPLE_PIXELS,
+              columns: SAMPLE_PIXELS,
+              spacing: 1.5,
+              z: -i * 1.5,
+              center: v.center,
+              width: v.width,
+              pixels: v.values,
+            });
+          },
+        },
+        120,
+      );
+    },
     extras: (eid) =>
       wait({
         ...(db.extras[eid] || { assessors: [], resources: [] }),
@@ -1116,18 +1164,9 @@ export function sampleApi(): Api {
       return wait({ launched: sessions.length, failed: 0, messages: [] }, 500);
     },
     annotated: (eid) => {
-      const x = db.extras[eid] || (db.extras[eid] = { assessors: [], resources: [] });
-      if (!x.assessors.some((a) => a.id === eid + '_ROI'))
-        x.assessors.push({
-          id: eid + '_ROI',
-          label: 'ROI collection',
-          type: 'ROI collection',
-          detail: 'icr:roiCollectionData · 1 contour',
-          by: db.me.username,
-          date: iso(new Date()),
-          tone: 'rose',
-          roi: true,
-        });
+      const scans = db.scans[eid] || [];
+      const on = scans.find((x) => sampleHasImages(x) && !isRoutine(x));
+      if (on) scans.push(segScan(scans, on.id));
     },
     interpret: (q) =>
       wait(
@@ -1138,7 +1177,6 @@ export function sampleApi(): Api {
         450,
       ),
     thumb: () => null,
-    montage: () => null,
     recent: () => {
       const r = readRecent();
       return r.length ? r : db.recent;

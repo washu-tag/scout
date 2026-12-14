@@ -171,7 +171,7 @@ def test_proxied_images_are_not_cached(monkeypatch, signed_in):
 
     monkeypatch.setattr(xnat, "fetch", fetch)
     client = signed_in("alice")
-    response = client.get("/api/xnat/xapi/experiments/E1/scan/2/snapshot/4X4")
+    response = client.get("/api/xnat/xapi/experiments/E1/scan/2/thumbnail")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
 
@@ -274,7 +274,6 @@ SENDS = {
     ),
     "post_json": lambda s: xnat.post_json(s, "t", "/xapi/projects/./P1", {}),
     "write": lambda s: xnat._write(s, "t", "DELETE", "/data/projects/P1/users/../x"),
-    "viewer": lambda s: xnat.prepare_viewer(s, "t", "P1", ".."),
     "zip": lambda s: xnat.stream_zip(
         s, "t", "/data/experiments/E1/resources/../files?format=zip", "x.zip"
     ),

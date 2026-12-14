@@ -160,7 +160,6 @@ export interface Scan {
   seed?: number;
   files?: number;
   size?: number;
-  seg?: boolean;
 }
 
 /** One element of a DICOM header. */
@@ -174,6 +173,9 @@ export interface DicomTag {
   /** The named fields XNAT decodes from a Siemens CSA private header. */
   fields?: DicomTag[];
 }
+
+/** A scan's DICOM files to fetch, or sample mode's synthetic ones made on demand. */
+export type ImageSource = { urls: string[] } | { count: number; image: (i: number) => ArrayBuffer };
 
 export interface Resource {
   label: string;
@@ -190,7 +192,6 @@ export interface Assessor {
   by?: string;
   date: string;
   tone: Tone;
-  roi?: boolean;
 }
 
 export interface Extras {
@@ -517,7 +518,8 @@ export interface Api extends ListStore {
   scanResources(session: string, scan: string): Promise<Resource[]>;
   dicomHeader(session: Session, scan: Scan): Promise<DicomTag[]>;
   setScanQuality(session: string, scan: string, quality: string): Promise<unknown>;
-  prepareViewer(session: Session): Promise<{ viewable: boolean }>;
+  /** Where a scan's DICOM images come from; null when it has none. */
+  images(session: string, scan: Scan): Promise<ImageSource | null>;
   extras(session: string): Promise<Extras>;
   people(project: string): Promise<ProjectPerson[]>;
   requests(project: string): Promise<AccessRequest[]>;
@@ -558,7 +560,6 @@ export interface Api extends ListStore {
   recordsZips(): boolean;
   interpret(q: string): Promise<Interpreted>;
   thumb(session: string, scan: Scan): string | null;
-  montage(session: string, scan: Scan): string | null;
   recent(): Recent[];
   xnatUrl(): string;
 }

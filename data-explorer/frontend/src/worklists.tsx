@@ -1,17 +1,26 @@
 /* Worklists: sessions to work through one at a time, alone or shared. Each has a kind that decides
- the task on every session: scan QC, annotation in the viewer, or an XNAT container run. Owners share a worklist, assign its sessions and change the task; readers take
+ the task on every session: scan QC, annotation in XNAT Workstation, or an XNAT container run. Owners share a worklist, assign its sessions and change the task; readers take
  the next session and work it. A worklist holds session references only: everyone sees just the
  sessions their own XNAT access shows. Annotations and runs live in XNAT and are read back. */
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx, Worklists } from './ctx';
 import { clickLink } from './downloads';
-import { Gone, OutLink, ScanView, SessionDetail, xnatHref } from './explorer';
+import {
+  Gone,
+  OutLink,
+  ScanView,
+  SessionDetail,
+  WorkstationModal,
+  openWorkstation,
+  xnatHref,
+} from './explorer';
 import { EMPTY_FILTER } from './filters';
+import { ImageViewer } from './viewer';
 import { errorText } from './http';
 import { describeFilter } from './find';
 import { fmt, iso } from './format';
-import { isNonImage } from './scans';
+import { annotations, viewable, type Annotation } from './dicom';
 import { projectRoles, xnatProject } from './inactive';
 import { dropLegacyWorklists, legacyWorklists, type StoredWorklist } from './lists';
 import type {
@@ -79,7 +88,7 @@ const KINDS: Record<WorklistKind, KindInfo> = {
     label: 'Annotate',
     icon: 'layers',
     tone: 'rose',
-    about: 'Draw in the viewer.',
+    about: 'Annotate in XNAT Workstation.',
   },
   process: {
     label: 'Process',
@@ -1296,8 +1305,8 @@ function Overview({
       await Promise.all(
         list.slice(i, i + 4).map(async (it) => {
           ctx.api.refresh(it.id);
-          const x = await ctx.api.extras(it.id).catch(() => null);
-          const c = x ? x.assessors.filter((a) => a.roi).length : 0;
+          const x = await ctx.api.scans(it.id).catch(() => null);
+          const c = x ? annotations(x).length : 0;
           if (
             c &&
             (await ctx.api
@@ -1684,7 +1693,7 @@ function Overview({
                   <th>Note</th>
                 </>
               )}
-              {w.kind === 'annotate' && <th>ROI collections</th>}
+              {w.kind === 'annotate' && <th>Annotations</th>}
               {w.kind === 'process' && <th>Updated</th>}
             </tr>
           </thead>
@@ -2088,7 +2097,6 @@ function Runner({
                 <AnnotatePanel
                   key={item.id + rev}
                   ctx={ctx}
-                  item={item}
                   session={session}
                   ref={panel}
                   recheck={() => {
@@ -2152,7 +2160,7 @@ function QcPanel({
   readOnly: boolean;
 }) {
   const scans = useLoad(() => ctx.api.scans(session.id), [session.id]);
-  const list = (scans.data || []).filter((s) => !isNonImage(s));
+  const list = (scans.data || []).filter(viewable);
   const [ratings, setRatings] = useState<Record<string, string>>(() => ({
     ...((item.qc && item.qc.scans) || {}),
   }));
@@ -2232,6 +2240,8 @@ function QcPanel({
     },
   }));
   const flagged = list.filter((s) => value(s) && value(s) !== 'usable').length;
+  const cur = list[at];
+  const labelOf = (v: string) => (QUALITY.find((q) => q[0] === v) || [])[1];
   return (
     <section className="panel task-panel" aria-label="Scan QC" ref={self} tabIndex={-1}>
       <div className="p-row">
@@ -2244,7 +2254,7 @@ function QcPanel({
             <kbd>J</kbd> <kbd>K</kbd>
             {' move · '}
             <kbd>O</kbd>
-            {' open · '}
+            {' scan page · '}
             <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>
             {' rate · '}
             <kbd>P</kbd>
@@ -2256,54 +2266,79 @@ function QcPanel({
       </div>
       {scans.loading && <Loading what="scans" />}
       {scans.error && <Failed error={scans.error} />}
-      <div className={`qc-list${open ? ' open' : ''}`} ref={rows}>
-        {list.map((s, n) => (
-          <div key={s.id} className={`qc-row${n === at ? ' on' : ''}`} onClick={() => setAt(n)}>
-            <button
-              className="qc-open"
-              aria-label={`Open scan ${s.id}, ${s.desc}`}
-              aria-current={ctx.route.scan === s.id ? 'page' : undefined}
-              onClick={() => ctx.nav({ ...ctx.route, scan: s.id })}
-            >
-              <span className="qc-thumb">
-                <Thumb api={ctx.api} sessionId={session.id} scan={s} size={56} />
-              </span>
-              <span className="row-main">
-                <span className="trunc qc-name">
-                  {s.id}
+      {cur && (
+        <div className={`qc-one${open ? ' open' : ''}`}>
+          <div className="qc-main">
+            <div className="qc-rate">
+              <span className="qc-at">
+                <span className="num muted">
+                  {'Scan '}
+                  {at + 1}
+                  {' of '}
+                  {list.length}
+                </span>
+                <b className="trunc">
+                  {cur.id}
                   {' · '}
-                  {s.desc}
-                </span>
-                <span className="row-l2">
-                  {s.frames ? fmt.plural(s.frames, 'image') : s.type}
-                  {s.quality && ratings[s.id] && ratings[s.id] !== s.quality
-                    ? ` · XNAT says ${s.quality}`
-                    : ''}
-                </span>
+                  {cur.desc}
+                </b>
               </span>
-            </button>
-            <span className="seg" role="radiogroup" aria-label={`Quality of scan ${s.id}`}>
-              {QUALITY.map(([v, l, t], qi) => (
-                <button
-                  key={v}
-                  role="radio"
-                  disabled={readOnly}
-                  aria-checked={value(s) === v}
-                  className={value(s) === v ? `on q-${t}` : ''}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    setAt(n);
-                    rate(s, v);
-                  }}
-                  title={`${l} (${qi + 1})`}
-                >
-                  {l}
-                </button>
-              ))}
-            </span>
+              <span className="seg" role="radiogroup" aria-label={`Quality of scan ${cur.id}`}>
+                {QUALITY.map(([v, l, t], qi) => (
+                  <button
+                    key={v}
+                    role="radio"
+                    disabled={readOnly}
+                    aria-checked={value(cur) === v}
+                    className={value(cur) === v ? `on q-${t}` : ''}
+                    onClick={() => rate(cur, v)}
+                    title={`${l} (${qi + 1})`}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </span>
+            </div>
+            {!open && (
+              <ImageViewer
+                ctx={ctx}
+                session={session}
+                scan={cur}
+                onScanPage={() => ctx.nav({ ...ctx.route, scan: cur.id })}
+              />
+            )}
           </div>
-        ))}
-      </div>
+          <div className="qc-list" ref={rows} role="list" aria-label="Scans">
+            {list.map((s, n) => (
+              <div key={s.id} role="listitem" className={`qc-row${n === at ? ' on' : ''}`}>
+                <button
+                  className="qc-open"
+                  aria-label={`Scan ${s.id}, ${s.desc}`}
+                  aria-current={n === at ? 'true' : undefined}
+                  onClick={() => move(n)}
+                >
+                  <span className="qc-thumb">
+                    <Thumb api={ctx.api} sessionId={session.id} scan={s} size={48} />
+                  </span>
+                  <span className="row-main">
+                    <span className="trunc qc-name">
+                      {s.id}
+                      {' · '}
+                      {s.desc}
+                    </span>
+                    <span className="row-l2">
+                      {labelOf(value(s)) || 'To rate'}
+                      {s.quality && ratings[s.id] && ratings[s.id] !== s.quality
+                        ? ` · XNAT says ${s.quality}`
+                        : ''}
+                    </span>
+                  </span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="p-row" style={{ alignItems: 'flex-end' }}>
         <div className="field" style={{ flex: 1, minWidth: '240px' }}>
           <label className="sr" htmlFor="qc-note">
@@ -2328,69 +2363,95 @@ function QcPanel({
 
 function AnnotatePanel({
   ctx,
-  item,
   session,
   recheck,
   ref,
 }: {
   ctx: Ctx;
-  item: Item;
   session: Session;
   recheck: () => void;
   ref: Ref<PanelHandle>;
 }) {
-  const extras = useLoad(() => ctx.api.extras(session.id), [session.id]);
-  const rois = ((extras.data && extras.data.assessors) || []).filter((a) => a.roi);
-  useImperativeHandle(ref, () => ({ found: rois.length }), [rois.length]);
+  const scans = useLoad(() => ctx.api.scans(session.id), [session.id]);
+  const found: Annotation[] = annotations(scans.data || []);
+  const name = new Map((scans.data || []).map((s) => [s.id, s.desc]));
+  const [ws, setWs] = useState(false);
+  const away = useRef(false);
+  useImperativeHandle(ref, () => ({ found: found.length }), [found.length]);
+  // Back from XNAT Workstation: look again for what was saved there.
+  useEffect(() => {
+    const back = () => {
+      if (!away.current) return;
+      away.current = false;
+      recheck();
+    };
+    window.addEventListener('focus', back);
+    return () => window.removeEventListener('focus', back);
+  }, [recheck]);
   return (
-    <section className="panel task-panel" aria-label="Annotation">
+    <section className="panel task-panel" aria-label="Annotations">
       <div className="p-row">
         <h3 style={{ margin: 0 }}>
           <Icon name="layers" />
-          {' Annotate in the viewer'}
+          {' Annotations'}
         </h3>
         <span className="actions">
           <button className="btn sm" onClick={recheck}>
             Check again
           </button>
-          <button className="btn sm primary" onClick={() => ctx.openViewer(session, recheck)}>
-            <Icon name="eye" />
-            Open viewer
+          <button
+            className="btn sm primary"
+            onClick={() => {
+              away.current = true;
+              openWorkstation(ctx, session, undefined, () => setWs(true));
+            }}
+          >
+            <Icon name="desktop" />
+            Open in XNAT Workstation
           </button>
         </span>
       </div>
-      {extras.loading ? (
-        <span className="muted">Looking for annotations in XNAT…</span>
-      ) : rois.length ? (
-        <>
-          <div className="list">
-            {rois.map((a) => (
-              <div key={a.id} className="li">
-                <Tile tone="rose" icon="layers" />
-                <span className="row-main">
-                  <span style={{ fontWeight: 600 }}>{a.label || a.type}</span>
-                  <span className="row-l2">
-                    {a.detail}
-                    {a.by ? ` · ${a.by}` : ''}
-                    {a.date ? ` · ${fmt.date(a.date)}` : ''}
-                  </span>
+      {scans.loading ? (
+        <Loading what="scans" />
+      ) : scans.error ? (
+        <Failed error={scans.error} />
+      ) : found.length ? (
+        <div className="list">
+          {found.map((a) => (
+            <div key={a.scan.id} className="li">
+              <Tile tone="rose" icon="layers" />
+              <span className="row-main">
+                <span style={{ fontWeight: 600 }}>
+                  {a.kind}
+                  {' · Scan '}
+                  {a.scan.id}
                 </span>
-              </div>
-            ))}
-          </div>
-          {item.state === 'todo' && (
-            <p className="muted" style={{ margin: '8px 0 0', fontSize: '13px' }}>
-              {'XNAT has '}
-              {fmt.plural(rois.length, 'annotation')}
-              {" on this session. Mark it annotated when you're done."}
-            </p>
-          )}
-        </>
+                <span className="row-l2">
+                  {a.source
+                    ? `on scan ${a.source}${name.get(a.source) ? ' · ' + name.get(a.source) : ''}`
+                    : a.scan.desc}
+                </span>
+              </span>
+            </div>
+          ))}
+        </div>
       ) : (
         <p className="muted" style={{ margin: 0, fontSize: '14px' }}>
-          No ROI collections or segmentations on this session yet. Draw in the viewer and save
-          there, then check again.
+          None yet.
         </p>
+      )}
+      {ws && (
+        <WorkstationModal
+          ctx={ctx}
+          session={session}
+          onClose={() => {
+            setWs(false);
+            if (ctx.api.annotated) {
+              ctx.api.annotated(session.id);
+              recheck();
+            }
+          }}
+        />
       )}
     </section>
   );

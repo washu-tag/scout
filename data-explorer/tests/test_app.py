@@ -32,8 +32,8 @@ def client(tmp_path):
         "/data/experiments/XNAT_E00001/scans/2/resources",
         "/data/prearchive/projects",
         "/xapi/experiments/XNAT_E00001/scan/2/thumbnail",
-        "/xapi/experiments/XNAT_E00001/scan/2/snapshot/4X4",
         "/data/experiments/XNAT_E00001/scans/AXIAL CHEST,2/resources",
+        "/data/experiments/XNAT_E00001/scans/2/resources/DICOM/files",
         "/xapi/experiments/XNAT_E00001/scan/AXIAL CHEST,2/thumbnail",
         "/data/prearchive/projects/P1/20260101_101010123/S1_MR/logs",
     ],
@@ -51,7 +51,8 @@ def test_allowed_paths(path):
         "/data/experiments/../user",
         "/xapi/users",
         "/data/services/archive",
-        "/xapi/experiments/E/scan/1/snapshot/10X10",
+        "/xapi/experiments/E/scan/1/snapshot/4X4",
+        "/data/experiments/E/scans/1/resources/DICOM/files/1.dcm",
         "/data/projects/P 1/subjects",
     ],
 )
@@ -308,9 +309,8 @@ def test_saved_searches_are_kept_per_user_within_bounds(monkeypatch):
     [
         lambda s: xnat.search(s, "t", "<x/>", {}),
         lambda s: xnat.post_json(s, "t", "/xapi/archive/downloadwithsize", {}),
-        lambda s: xnat.prepare_viewer(s, "t", "P1", "E1"),
     ],
-    ids=["search", "post_json", "viewer"],
+    ids=["search", "post_json"],
 )
 def test_an_xnat_answer_over_the_size_cap_is_refused(monkeypatch, call):
     import asyncio
@@ -744,20 +744,13 @@ def test_openai_style_model_gets_a_json_schema_and_the_key(monkeypatch):
     )
 
 
-def test_csp_lets_the_page_frame_xnat_and_its_keycloak_sign_in_only(client):
+def test_csp_frames_nothing_and_lets_the_viewer_decode_with_webassembly(client):
     csp = client.get("/healthz").headers["content-security-policy"]
-    assert (
-        "frame-src https://xnat.localtest.me:9443 https://keycloak.localtest.me:9443;"
-        in csp
-    )
+    assert "frame-src 'none';" in csp
+    assert "script-src 'self' 'wasm-unsafe-eval';" in csp
+    assert "worker-src 'self';" in csp
+    assert "unsafe-eval'" not in csp.replace("'wasm-unsafe-eval'", "")
     assert "frame-ancestors https://demo.example.org" in csp
-    from data_explorer_app.app import content_security_policy
-
-    same = Settings(
-        xnat_url="https://scout.example.org",
-        oidc_issuer="https://scout.example.org/realms/s",
-    )
-    assert "frame-src https://scout.example.org;" in content_security_policy(same)
 
 
 def test_prepare_names_sessions_from_the_users_index(monkeypatch):
@@ -879,46 +872,6 @@ def fake_xnat(monkeypatch, routes):
     return calls
 
 
-def test_the_viewer_gets_its_session_description_written_first(monkeypatch):
-    import asyncio
-
-    base = "/xapi/viewer/projects/P1/experiments/E1"
-    calls = fake_xnat(
-        monkeypatch,
-        {
-            f"GET {base}/exists": (404, None),
-            f"POST {base}": (201, None),
-            f"GET {base}": (
-                200,
-                {"studies": [{"series": [{"instances": [{"url": "x"}]}]}]},
-            ),
-        },
-    )
-    assert asyncio.run(xnat.prepare_viewer(Settings(), "t", "P1", "E1")) == {
-        "viewable": True
-    }
-    assert calls == [f"GET {base}/exists", f"POST {base}", f"GET {base}"]
-
-
-def test_the_viewer_uses_dicomweb_when_xnat_says_so(monkeypatch):
-    import asyncio
-
-    base = "/projects/P1/experiments/E1"
-    calls = fake_xnat(
-        monkeypatch,
-        {
-            f"GET /xapi/viewer{base}/exists": (200, None),
-            f"GET /xapi/viewer{base}": (200, {"isDicomWeb": True, "studies": []}),
-            f"GET /xapi/viewerDicomweb{base}/exists": (404, None),
-            f"POST /xapi/viewerDicomweb{base}": (200, None),
-        },
-    )
-    assert asyncio.run(xnat.prepare_viewer(Settings(), "t", "P1", "E1")) == {
-        "viewable": True
-    }
-    assert calls[-1] == f"POST /xapi/viewerDicomweb{base}"
-
-
 def test_downloads_name_sessions_from_a_lookup_of_only_those_asked(
     monkeypatch, signed_in, readable
 ):
@@ -944,27 +897,18 @@ def test_downloads_name_sessions_from_a_lookup_of_only_those_asked(
     )
 
 
-def test_the_viewer_and_a_launch_are_only_for_sessions_the_user_can_read(
+def test_a_launch_is_only_for_sessions_the_user_can_read(
     monkeypatch, signed_in, readable
 ):
     readable({"jsmith": {"E1": "P1", "E2": "P2"}})
-    readied, launched = [], []
-
-    async def prepare_viewer(settings, token, project, session):
-        readied.append((project, session))
-        return {"viewable": True}
+    launched = []
 
     async def fake_post(settings, token, path, body):
         launched.append(path)
         return {"successes": [{}], "failures": []}
 
-    monkeypatch.setattr(xnat, "prepare_viewer", prepare_viewer)
     monkeypatch.setattr(xnat, "post_json", fake_post)
     client = signed_in(allow_launch=True)
-    assert client.post("/api/viewer/E2", json={}).json() == {"viewable": True}
-    assert client.post("/api/viewer/E9", json={}).status_code == 404
-    assert client.post("/api/viewer/E1'x", json={}).status_code == 404
-    assert readied == [("P2", "E2")]
     body = {"wrapperId": 4, "root": "session", "sessions": ["E1", "E2"]}
     assert client.post("/api/process/launch", json=body).json()["launched"] == 2
     assert sorted(launched) == [
@@ -1011,7 +955,6 @@ def test_scan_quality_is_written_to_xnat_as_the_user(monkeypatch, signed_in, rea
     assert client.post(url, json={"quality": "usable"}).status_code == 405
     client.headers.pop("origin")
     assert client.put(url, json={"quality": "usable"}).status_code == 405
-    assert client.post("/api/viewer/E1", json={}).status_code == 405
 
 
 def test_incoming_sessions_are_archived_and_deleted_in_xnat_as_the_user(
