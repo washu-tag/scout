@@ -108,9 +108,29 @@ interface Plan {
   perSession: Map<string, number>;
 }
 
+// Each session's folder, laid out the way XNAT lays out its zips. Sessions whose folders would have
+// the same name on disk each get their ID added, so none writes over or skips another's files.
+function sessionFolders(sessions: Session[], layout: string) {
+  const folder = (s: Session) =>
+    [...(layout === 'project' ? [xnatProject(s), s.subjectLabel] : []), s.label].map(safe);
+  const key = (parts: string[]) => parts.join('/').toLowerCase();
+  const seen = new Map<string, number>();
+  for (const s of sessions) {
+    const k = key(folder(s));
+    seen.set(k, (seen.get(k) || 0) + 1);
+  }
+  return new Map(
+    sessions.map((s) => {
+      const parts = folder(s);
+      if (seen.get(key(parts))! > 1) parts.push(safe(`${parts.pop()}-${s.id}`));
+      return [s.id, [...parts, 'scans']];
+    }),
+  );
+}
+
 // Every file the plan covers, from each session's file listing: scan resources whose scan type
-// and resource label were chosen, laid out the way XNAT lays out its zips.
-async function listFiles(
+// and resource label were chosen.
+export async function listFiles(
   ctx: Ctx,
   job: DownloadRecord,
   sessions: Session[],
@@ -120,6 +140,7 @@ async function listFiles(
   const formats = new Set(job.formats);
   const entries: Entry[] = [];
   const perSession = new Map<string, number>();
+  const heads = sessionFolders(sessions, job.layout);
   let listed = 0;
   await pool(
     sessions,
@@ -132,11 +153,7 @@ async function listFiles(
         const scan = g.kind === 'scan' && scanOf.get(g.owner);
         const type = scan && (scan.type || scan.desc);
         if (!scan || !type || !types.has(type) || !formats.has(g.label)) continue;
-        const head = [
-          ...(job.layout === 'project' ? [xnatProject(s), s.subjectLabel] : []),
-          s.label,
-          'scans',
-        ].map(safe);
+        const head = heads.get(s.id)!;
         const folder = job.simplified
           ? [safe(`${scan.id}-${type}`), safe(g.label)]
           : [safe(scan.id), 'resources', safe(g.label), 'files'];

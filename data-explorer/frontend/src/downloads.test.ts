@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import type { Ctx } from './ctx';
 import {
   attempts,
   isLive,
   jobName,
+  listFiles,
   reopenLabel,
   rowStatus,
   withFeed,
   type Feed,
 } from './downloads';
-import type { DownloadRecord, Session } from './types';
+import type { DownloadRecord, FileGroup, Scan, Session } from './types';
 
 const record = (over: Partial<DownloadRecord> = {}): DownloadRecord => ({
   id: 'a',
@@ -113,5 +115,59 @@ describe('the folder a download writes', () => {
     expect(jobName(record(), sessions, 1)).toBe('data-explorer-2-sessions-2026-12-08');
     expect(jobName(record(), sessions, 2)).toBe('data-explorer-2-sessions-2026-12-08-2');
     expect(jobName(record({ sessions: ['s1'] }), [{ label: 'CT/1' } as Session], 3)).toBe('CT_1-3');
+  });
+});
+
+describe('the files a folder download writes', () => {
+  const session = (id: string, project: string, label: string) =>
+    ({ id, project, label, subjectLabel: 'SUBJ' }) as Session;
+  const ctx = {
+    api: {
+      scans: async () => [{ id: '3', type: 'T1', desc: 'T1' }] as Scan[],
+      files: async (id: string) =>
+        [
+          {
+            kind: 'scan',
+            owner: '3',
+            label: 'DICOM',
+            files: [{ name: '1.dcm', path: `/files/${id}/1.dcm`, size: 10 }],
+          },
+        ] as FileGroup[],
+      downloadUrl: (path: string) => path,
+    },
+  } as unknown as Ctx;
+  const paths = async (sessions: Session[], layout = 'session') =>
+    (await listFiles(ctx, record({ layout, scanTypes: ['T1'] }), sessions, () => {})).entries
+      .sort((a, b) => a.url!.localeCompare(b.url!))
+      .map((e) => e.path.join('/'));
+
+  it('names each session by its label', async () => {
+    expect(await paths([session('E1', 'A', 'MR1'), session('E2', 'B', 'MR2')])).toEqual([
+      'MR1/scans/3-T1/DICOM/1.dcm',
+      'MR2/scans/3-T1/DICOM/1.dcm',
+    ]);
+  });
+
+  it('keeps sessions apart whose labels are the same as saved', async () => {
+    const twins = [
+      session('E1', 'A', 'MR1'),
+      session('E2', 'B', 'MR1'),
+      session('E3', 'C', 'mr:1'),
+    ];
+    const got = await paths([...twins, session('E4', 'C', 'mr_1')]);
+    expect(new Set(got.map((p) => p.toLowerCase())).size).toBe(4);
+    expect(got).toEqual([
+      'MR1-E1/scans/3-T1/DICOM/1.dcm',
+      'MR1-E2/scans/3-T1/DICOM/1.dcm',
+      'mr_1-E3/scans/3-T1/DICOM/1.dcm',
+      'mr_1-E4/scans/3-T1/DICOM/1.dcm',
+    ]);
+  });
+
+  it('keeps projects apart in the project layout without renaming', async () => {
+    expect(await paths([session('E1', 'A', 'MR1'), session('E2', 'B', 'MR1')], 'project')).toEqual([
+      'A/SUBJ/MR1/scans/3-T1/DICOM/1.dcm',
+      'B/SUBJ/MR1/scans/3-T1/DICOM/1.dcm',
+    ]);
   });
 });
