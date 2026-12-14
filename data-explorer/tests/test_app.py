@@ -698,7 +698,6 @@ def test_worklist_writes_need_same_origin(client, origin):
 
 def test_openai_style_model_gets_a_json_schema_and_the_key(monkeypatch):
     import asyncio
-    import json
 
     import httpx
     from data_explorer_app import llm
