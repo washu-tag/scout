@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createApi } from './api';
 import App from './App';
-import { Broken } from './ui';
+import { Broken, ErrorBoundary } from './ui';
 import '@fontsource/geist/400.css';
 import '@fontsource/geist/500.css';
 import '@fontsource/geist/600.css';
@@ -13,15 +13,15 @@ import './style.css';
 
 async function boot() {
   const root = createRoot(document.getElementById('root')!);
-  let api;
+  let api, me;
   try {
     api = await createApi();
+    if (!api) return;
+    me = await api.me();
   } catch (e) {
     root.render(<Broken error={e} />);
     return;
   }
-  if (!api) return;
-  const me = await api.me();
   // The download tab runs on its own, outside the launchpad's frame.
   if (
     api.mode === 'live' &&
@@ -36,7 +36,9 @@ async function boot() {
   }
   root.render(
     <StrictMode>
-      <App api={api} me={me} />
+      <ErrorBoundary>
+        <App api={api} me={me} />
+      </ErrorBoundary>
     </StrictMode>,
   );
 }

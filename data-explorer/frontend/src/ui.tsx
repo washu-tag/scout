@@ -1,5 +1,5 @@
 /* Shared pieces, drawn like the launchpad: tone tiles, pills, drawers and dialogs. */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   DependencyList,
@@ -996,3 +996,17 @@ export const Broken = ({ error }: { error: unknown }) => (
     </div>
   </div>
 );
+
+/** Shows what broke the page inside it, with Reload, instead of leaving it blank. */
+export class ErrorBoundary extends Component<
+  { children: ReactNode },
+  { broken: boolean; error: unknown }
+> {
+  state = { broken: false, error: null as unknown };
+  static getDerivedStateFromError(error: unknown) {
+    return { broken: true, error };
+  }
+  render() {
+    return this.state.broken ? <Broken error={this.state.error} /> : this.props.children;
+  }
+}
