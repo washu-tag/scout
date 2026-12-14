@@ -1,5 +1,6 @@
+import { fmt } from './format';
 import { isNonImage } from './scans';
-import type { Scan } from './types';
+import type { FileGroup, Scan } from './types';
 
 export type AnnotationKind = 'SEG' | 'RTSTRUCT' | 'SR';
 
@@ -49,6 +50,28 @@ export function annotations(scans: Scan[]): Annotation[] {
   }
   return out;
 }
+
+export const ANNOTATION_NAME: Record<AnnotationKind, string> = {
+  SEG: 'Segmentation',
+  RTSTRUCT: 'RT structure set',
+  SR: 'Structured report',
+};
+
+/** What a scan holds, in words: an annotation's kind and its file count where known, else the
+    images XNAT counted, or nothing where it counted none. */
+export function contents(scan: Scan, files?: number | null) {
+  const kind = annotationKind(scan);
+  if (!kind) return scan.frames ? fmt.plural(scan.frames, 'image') : '';
+  return [ANNOTATION_NAME[kind], files != null ? fmt.plural(files, 'file') : '']
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** How many DICOM files a scan has in a session's file listing. */
+export const dicomFiles = (groups: FileGroup[], scan: string) =>
+  groups
+    .filter((g) => g.kind === 'scan' && g.owner === scan)
+    .reduce((n, g) => n + orderFiles(g.files.map((f) => f.name)).length, 0);
 
 /** Whether a scan holds images the viewer can show. */
 export const viewable = (scan: Scan) => !annotationKind(scan) && !isNonImage(scan);

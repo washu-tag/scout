@@ -46,7 +46,15 @@ import {
 } from './ui';
 import type { Loaded } from './ui';
 import { Incoming, People, Reading, SessionsTable } from './views';
-import { annotations, viewable } from './dicom';
+import {
+  ANNOTATION_NAME,
+  annotationKind,
+  annotationSource,
+  annotations,
+  contents,
+  dicomFiles,
+  viewable,
+} from './dicom';
 import { bySeries, isRoutine } from './scans';
 import { ImageViewer } from './viewer';
 import { AddToWorklist } from './worklists';
@@ -1338,9 +1346,7 @@ function LatestSession({ ctx, session }: { ctx: Ctx; session: Session }) {
               {' · '}
               {s.desc}
             </span>
-            {s.frames != null && (
-              <span className="row-l2 num">{fmt.plural(s.frames, 'image')}</span>
-            )}
+            {contents(s) && <span className="row-l2 num">{contents(s)}</span>}
           </button>
         ))}
       </div>
@@ -1545,8 +1551,8 @@ export function SessionDetail({
             {(scans.data || []).map((s) => {
               const size = sizeOf(s);
               const sub = [
-                s.type && s.type !== s.desc ? s.type : s.modality,
-                s.frames != null ? fmt.plural(s.frames, 'image') : '',
+                annotationKind(s) ? '' : s.type && s.type !== s.desc ? s.type : s.modality,
+                contents(s, files.data ? dicomFiles(groups, s.id) : null),
                 size ? fmt.bytes(size) : '',
               ].filter(Boolean);
               const marks = drawn.get(s.id);
@@ -1963,9 +1969,15 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
         />
       </div>
     );
+  const kind = annotationKind(scan);
+  const source = kind && annotationSource(scan.id, kind, new Set(scans.data!.map((s) => s.id)));
+  const drawnOn = source ? scans.data!.find((s) => s.id === source) : undefined;
+  // XNAT's importer keeps a SEG, and Workstation an RTSTRUCT or SR, in a resource named secondary.
   const dicom =
     (res.data || []).find((r) => r.label === 'DICOM') ||
-    (res.data || []).find((r) => /^dicom$/i.test(r.format) && !/^secondary$/i.test(r.label));
+    (res.data || []).find(
+      (r) => /^dicom$/i.test(r.format) && (!!kind || !/^secondary$/i.test(r.label)),
+    );
   const filesPath = `/data/experiments/${session.id}/scans/${scan.id}/resources/${(dicom && dicom.label) || 'DICOM'}/files`;
   return (
     <div className="sv">
@@ -1986,7 +1998,9 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
           </h2>
           <div className="d-meta">
             <Mod m={scan.modality || session.modality} />
-            {scan.frames && <span className="num">{fmt.plural(scan.frames, 'image')}</span>}
+            {contents(scan, dicom?.count) && (
+              <span className="num">{contents(scan, dicom?.count)}</span>
+            )}
             <span>{fmt.date(session.date)}</span>
             <QualitySelect ctx={ctx} session={session} scan={scan} />
           </div>
@@ -2029,7 +2043,35 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
           ))}
         </div>
         <div className="stage-col">
-          <ImageViewer ctx={ctx} session={session} scan={scan} />
+          {kind ? (
+            <div className="panel empty">
+              <Tile tone="rose" icon="layers" />
+              <span>
+                {drawnOn
+                  ? `${ANNOTATION_NAME[kind]} of scan ${drawnOn.id} · ${drawnOn.desc}`
+                  : ANNOTATION_NAME[kind]}
+              </span>
+              <span className="actions">
+                {drawnOn && (
+                  <button
+                    className="btn"
+                    onClick={() => ctx.nav({ ...ctx.route, scan: drawnOn.id })}
+                  >
+                    {`Show scan ${drawnOn.id}`}
+                  </button>
+                )}
+                <button
+                  className="btn primary"
+                  onClick={() => openWorkstation(ctx, session, scan, () => setWs(true))}
+                >
+                  <Icon name="desktop" />
+                  Open in XNAT Workstation
+                </button>
+              </span>
+            </div>
+          ) : (
+            <ImageViewer ctx={ctx} session={session} scan={scan} />
+          )}
         </div>
         <aside className="sv-side" aria-label="Scan details">
           <div className="sv-panels">

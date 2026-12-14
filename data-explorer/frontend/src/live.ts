@@ -319,7 +319,7 @@ export function liveApi(): Api {
               desc: x.series_description || x.type || `Scan ${x.ID}`,
               type: x.type || '',
               quality: x.quality || '',
-              frames: x.frames ? +x.frames : null,
+              frames: +(x.frames || 0) || null,
               modality: x.modality || '',
               note: x.note || '',
               uid: x.UID || '',

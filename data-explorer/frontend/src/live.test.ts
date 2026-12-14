@@ -23,6 +23,20 @@ function stub(routes: Record<string, unknown>, headers: () => HeadersInit = () =
 }
 
 describe('live XNAT', () => {
+  it('reads a frame count of 0 as unknown', async () => {
+    stub({
+      '/api/xnat/data/experiments/E1/scans': {
+        ResultSet: {
+          Result: [
+            { ID: '3', type: 'T1', frames: '176' },
+            { ID: '32000', type: 'SEG', frames: '0', xsiType: 'xnat:segScanData' },
+          ],
+        },
+      },
+    });
+    expect((await liveApi().scans('E1')).map((s) => s.frames)).toEqual([176, null]);
+  });
+
   it('asks only for pages the server takes', async () => {
     const calls = stub({
       '/api/projects/P1/sessions': { total: 0, page: 1, size: 100, rows: [] },

@@ -1,6 +1,7 @@
 /* The app: routing, the breadcrumb bar, shared state and the launchpad handshake. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Ctx } from './ctx';
+import { contents } from './dicom';
 import { DownloadManager, DownloadsButton, DownloadsPage } from './downloads';
 import { ProjectPage } from './explorer';
 import { EMPTY_FILTER } from './filters';
@@ -220,7 +221,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     (scans.data || []).map((s) => ({
       key: s.id,
       title: `${s.id} · ${s.desc}`,
-      sub: s.frames ? fmt.plural(s.frames, 'image') : '',
+      sub: contents(s),
       go: { ...route, scan: s.id },
     }));
 
