@@ -4253,27 +4253,53 @@ def test_dry_run(world, caplog, mode, mappings, steps, writes, planned):
     )
 
 
-NO_PLANNED = {"action=create": 0.0, "action=disable": 0.0, "action=enable": 0.0}
+PLANNED = {"action=create": 1.0, "action=disable": 1.0, "action=enable": 0.0}
+PROFILES_DOWN = fault("GET", "/xapi/users/profiles$", 500, times=50)
 
 
 @pytest.mark.parametrize(
     ("steps", "expected"),
     [
+        pytest.param([SETTLE], PLANNED, id="complete-plan"),
+        pytest.param([SETTINGS_FAIL, SETTLE], {}, id="none-before-first-settings-read"),
         pytest.param(
-            [SETTINGS_FAIL, SETTLE], NO_PLANNED, id="empty-before-first-settings-read"
+            [fault("GET", "/xapi/users$", 500, times=50), SETTLE, TICK],
+            {},
+            id="none-during-start-up-fill",
+        ),
+        pytest.param(
+            [lambda w: w.kc.drop_group(SCOUT_USER), SETTLE, TICK],
+            {},
+            id="none-while-approval-group-unread",
+        ),
+        pytest.param([PROFILES_DOWN, SETTLE, TICK], {}, id="none-before-flags-read"),
+        pytest.param(
+            [SETTLE, PROFILES_DOWN, wait(QUARTER), TICK],
+            {},
+            id="none-once-flags-unknown",
+        ),
+        pytest.param(
+            [SETTLE, PROFILES_DOWN, wait(QUARTER), TICK, wait(QUARTER), TICK],
+            {},
+            id="none-while-flags-stay-unknown",
+        ),
+        pytest.param(
+            [SETTLE, PROFILES_FAIL, wait(QUARTER), TICK, TICK],
+            PLANNED,
+            id="back-after-flags-read-again",
         ),
         pytest.param(
             [SETTLE, fault("GET", "/primaryAdminUsername$", 500), TICK],
-            {**NO_PLANNED, "action=create": 1.0},
+            PLANNED,
             id="kept-after-a-failed-settings-read",
         ),
     ],
 )
 def test_dry_run_planned_gauge(world, steps, expected):
-    """The dry-run plan holds no change until a check's protected-settings
-    read succeeds; a later failed read keeps the last plan."""
+    """The dry-run gauge has no sample until a plan is made with every input
+    known, the account flags included, so a 0 is always a planned count."""
     world.mode = DRY
-    world.people(Person("new", account=None))
+    world.people(Person("old", groups=()), Person("new", account=None))
     world.play(*steps)
     assert world.samples("planned_account_changes") == expected
 
