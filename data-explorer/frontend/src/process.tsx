@@ -74,12 +74,6 @@ export const summary = (runs: Run[] | undefined): Run | undefined => {
   const l = latest(runs);
   return l.find((r) => RUN(r.status)[2] === 'live') || l.find((r) => unfinished(r.status)) || l[0];
 };
-/** Each status's count among the latest runs, as words: "Complete 2 · Running 1". */
-export const tallyOf = (runs: Run[]) => {
-  const m = new Map<string, number>();
-  for (const r of runs) m.set(RUN(r.status)[0], (m.get(RUN(r.status)[0]) || 0) + 1);
-  return [...m].map(([l, n]) => `${l} ${n}`).join(' · ');
-};
 
 // Container Service refuses a value holding any of these.
 const ILLEGAL = [';', '&&', '||', '`', '('];
