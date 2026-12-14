@@ -28,6 +28,10 @@ networkPolicy:
 database:
   secretName: '{{ data_explorer_database_secret_name }}'
 
+notifications:
+  enabled: {{ enable_notifications | bool | to_json }}
+  launchpadUrl: 'http://launchpad.{{ launchpad_namespace }}.svc.cluster.local:3000'
+
 trino:
   enabled: {{ data_explorer_reports | bool | to_json }}
   host: 'trino.{{ trino_namespace }}.svc'
@@ -40,6 +44,7 @@ llm:
 
 processing:
   launch: {{ data_explorer_processing_launch | bool | to_json }}
+  commands: {{ data_explorer_processing_commands | to_json }}
 
 downloads:
   show: {{ data_explorer_show_downloads | bool | to_json }}

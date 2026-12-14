@@ -1,4 +1,5 @@
 /* Live XNAT, read through the app's own proxy as the signed-in user. */
+import { orderFiles } from './dicom';
 import { vocabulary, parseAsk } from './filters';
 import { MEMBER_ROLES } from './format';
 import { INACTIVE, foldInactive, foldSession, inactiveParts, xnatProject } from './inactive';
@@ -8,6 +9,7 @@ import type {
   AccessRequest,
   Api,
   Command,
+  CommandInput,
   DicomTag,
   DownloadRecord,
   FileGroup,
@@ -22,6 +24,8 @@ import type {
   Quick,
   Resource,
   Run,
+  RunDetail,
+  RunLog,
   Scan,
   Session,
   SessionPage,
@@ -31,7 +35,7 @@ import type {
   SubjectQuery,
 } from './types';
 
-// Annotations made in XNAT's viewer.
+// ROI collections, from XNAT's own viewer.
 const ROI_COLLECTION = 'icr:roiCollectionData';
 /** How long, in ms, a page of sessions or a session looked up is used again without asking. */
 export const FRESH_MS = 30_000;
@@ -339,7 +343,22 @@ export function liveApi(): Api {
       ),
     setScanQuality: (eid, sid, quality) =>
       send('PUT', `/api/scans/${enc(eid)}/${enc(sid)}/quality`, { quality }),
-    prepareViewer: (s) => send('POST', `/api/viewer/${enc(s.id)}`, {}),
+    images: (eid, scan) =>
+      once(`images:${eid}:${scan.id}`, async () => {
+        const scanPath = `/data/experiments/${eid}/scans/${enc(scan.id)}/resources`;
+        const resources = (await xnat(scanPath)).map(resource);
+        const dicom =
+          resources.find((r) => r.label === 'DICOM') ||
+          resources.find((r) => /^dicom$/i.test(r.format) && !/^secondary$/i.test(r.label));
+        if (!dicom) return null;
+        const base = `${scanPath}/${enc(dicom.label)}/files`;
+        const files = (await xnat(base, { format: 'json' }))
+          .map((f) => String(f.URI || ''))
+          .filter((uri) => uri.includes('/files/'))
+          .map((uri) => uri.slice(uri.indexOf('/files/') + 7));
+        const ordered = orderFiles(files);
+        return ordered.length ? { urls: ordered.map((f) => `/api/download${base}/${f}`) } : null;
+      }),
     extras: (eid) =>
       once('extras:' + eid, async () => {
         const [assessors, resources] = await Promise.all([
@@ -357,7 +376,6 @@ export function liveApi(): Api {
             detail: a.xsiType || '',
             date: a.date || a.insert_date || '',
             tone: a.xsiType === ROI_COLLECTION ? 'rose' : 'emerald',
-            roi: a.xsiType === ROI_COLLECTION,
           })),
           resources: resources.map(resource),
         };
@@ -468,10 +486,45 @@ export function liveApi(): Api {
             )
           ).commands,
       ),
+    commandInputs: (project, wrapperId, root, session, scan) =>
+      fresh(`inputs:${project}:${wrapperId}:${session}:${scan ?? ''}`, async () => {
+        const q = { project, wrapperId: String(wrapperId), root, session };
+        return (
+          await getJson<{ inputs: CommandInput[] }>(
+            `/api/process/inputs?${qs(scan === undefined ? q : { ...q, scan })}`,
+          )
+        ).inputs;
+      }),
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
-    launch: (wrapperId, root, sessions) =>
-      send('POST', '/api/process/launch', { wrapperId, root, sessions }),
+    commandWrappers: (commandId) =>
+      once(
+        `wrappers:${commandId}`,
+        async () =>
+          (
+            await getJson<{ wrappers: { wrapperId: number; name: string; label: string }[] }>(
+              `/api/process/commands/${commandId}`,
+            )
+          ).wrappers,
+      ),
+    runDetail: (id) => getJson<RunDetail>(`/api/process/runs/${enc(String(id))}`),
+    runLog: (id, file, since) =>
+      getJson<RunLog>(
+        `/api/process/runs/${enc(String(id))}/log/${file}${since ? `?${qs({ since })}` : ''}`,
+      ),
+    kill: (project, id) => send('POST', `/api/process/runs/${enc(String(id))}/kill`, { project }),
+    saveCommandDefaults: async (project, wrapperId, inputs) => {
+      await send('PUT', `/api/process/settings/${enc(project)}/${wrapperId}/defaults`, { inputs });
+      forget(`inputs:${project}:`);
+    },
+    launch: (wrapperId, root, targets, inputs) =>
+      send('POST', '/api/process/launch', {
+        wrapperId,
+        root,
+        sessions: targets.filter((t) => t.scan === undefined).map((t) => t.session),
+        scans: targets.filter((t) => t.scan !== undefined),
+        inputs: inputs || {},
+      }),
     downloadUrl: (path, zip) => `/api/download${path}${zip ? '?format=zip' : ''}`,
     text: (path) => getJson<FileText>(`/api/text${path}`),
     prepareArchive: (body) => send('POST', '/api/archive/prepare', body),
@@ -505,7 +558,6 @@ export function liveApi(): Api {
       }
     },
     thumb: (eid, scan) => `/api/xnat/xapi/experiments/${eid}/scan/${enc(scan.id)}/thumbnail`,
-    montage: (eid, scan) => `/api/xnat/xapi/experiments/${eid}/scan/${enc(scan.id)}/snapshot/4X4`,
     recent: () => readRecent(),
     xnatUrl: () => me?.xnatUrl || '',
   };

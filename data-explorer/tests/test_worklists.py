@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 import psycopg
 import pytest
-from data_explorer_app import xnat
+from data_explorer_app import notices, xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.oidc import SESSION_COOKIE
@@ -621,6 +621,58 @@ def test_access_requests_wait_for_an_owner(as_user, groups):
     assert as_user("alice").get("/api/projects/P1/access").json()["requests"] == []
 
 
+def test_owners_are_told_of_a_request_until_one_answers(as_user, groups, monkeypatch):
+    sent = []
+
+    async def send(settings, oidc, method, **request):
+        sent.append((method, request))
+
+    monkeypatch.setattr(notices, "_send", send)
+    carol = as_user("carol")
+    carol.app.state.settings.notifications_url = "http://launchpad"
+    carol.cookies.set(
+        SESSION_COOKIE,
+        carol.app.state.cookies.seal({"rt": "r", "name": "Carol Chen"}),
+    )
+    asked = carol.post("/api/projects/P1/access", json={"note": "QC study"})
+    assert asked.status_code == 200, asked.text
+    key = notices.collapse_key("P1", "carol")
+    assert sent == [
+        (
+            "POST",
+            {
+                "json": {
+                    "recipients": {"users": ["alice"]},
+                    "category": "access-request",
+                    "title": "Carol Chen asked to join P1",
+                    "detail": "Asked to be a collaborator. Approve or decline under People.",
+                    "link": "/p/P1/people",
+                    "collapseKey": key,
+                }
+            },
+        )
+    ]
+    answered = as_user("alice").post(
+        "/api/projects/P1/access/carol", json={"approve": False}
+    )
+    assert answered.status_code == 200, answered.text
+    assert sent[1] == ("DELETE", {"params": {"collapseKey": key}})
+    assert sent[2][1]["json"]["title"] == "Your request to join P1 was declined"
+
+    as_user("carol").get("/api/projects")
+    assert as_user("carol").post("/api/projects/P1/access", json={}).status_code == 200
+    approved = as_user("alice").post(
+        "/api/projects/P1/access/carol", json={"approve": True, "role": "member"}
+    )
+    assert approved.status_code == 200, approved.text
+    told = sent[-1][1]["json"]
+    assert (told["recipients"], told["title"], told["detail"]) == (
+        {"users": ["carol"]},
+        "You can now open P1",
+        "You were added as a member.",
+    )
+
+
 def test_a_change_of_access_drops_that_persons_cached_projects_and_searches(
     as_user, groups
 ):
@@ -799,6 +851,94 @@ def test_a_readers_counts_cover_only_sessions_they_can_see(as_user):
     seen = as_user("bob").get(f"/api/worklists/{wid}").json()
     assert "E3" not in [i["id"] for i in seen["items"]]
     assert seen["counts"]["skipped"] == 0
+
+
+DEBUG = {"wrapperId": 4, "label": "debug-session", "root": "session"}
+
+
+def test_owners_keep_the_inputs_a_processing_worklist_launches_with(as_user):
+    alice = as_user("alice")
+    wid = make(alice, kind="process", command={**DEBUG, "inputs": {"command": "ls"}})
+    assert alice.get(f"/api/worklists/{wid}").json()["command"]["inputs"] == {
+        "command": "ls"
+    }
+    alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
+    refused = as_user("bob").patch(
+        f"/api/worklists/{wid}", json={"inputs": {"command": "pwd"}}
+    )
+    assert refused.status_code == 403
+    alice = as_user("alice")
+    unsafe = alice.patch(f"/api/worklists/{wid}", json={"inputs": {"command": "a; b"}})
+    assert unsafe.status_code == 400
+    assert (
+        alice.patch(
+            f"/api/worklists/{wid}", json={"inputs": {"command": "pwd"}}
+        ).status_code
+        == 200
+    )
+    w = alice.get(f"/api/worklists/{wid}").json()
+    assert w["command"] == {
+        **DEBUG,
+        "name": "",
+        "description": "",
+        "image": "",
+        "inputs": {"command": "pwd"},
+    }
+    assert w["activity"][0]["action"] == "inputs"
+    review = make(alice)
+    assert (
+        alice.patch(f"/api/worklists/{review}", json={"inputs": {}}).status_code == 400
+    )
+
+
+def test_a_scan_command_keeps_the_scans_it_runs_on(as_user):
+    alice = as_user("alice")
+    scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
+    wid = make(alice, kind="process", command=scan)
+    patched = alice.patch(f"/api/worklists/{wid}", json={"scans": "T1, flair"})
+    assert patched.status_code == 200
+    w = alice.get(f"/api/worklists/{wid}").json()
+    assert w["command"]["level"] == "scan" and w["command"]["scans"] == "T1, flair"
+    assert w["activity"][0]["action"] == "scans"
+    refused = alice.post(
+        "/api/worklists",
+        json={
+            "name": "x",
+            "kind": "process",
+            "command": {**scan, "level": "subject"},
+            "items": [{"session": "E1"}],
+        },
+    )
+    assert refused.status_code == 400
+
+
+def test_members_see_who_launched_each_session(as_user):
+    alice = as_user("alice")
+    alice.app.state.settings.allow_launch = True
+    wid = make(alice, kind="process", command=DEBUG)
+    alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
+    launched = alice.patch(
+        f"/api/worklists/{wid}",
+        json={"launched": True, "count": 2, "sessions": ["E1", "E2", "E9"]},
+    )
+    assert launched.status_code == 200
+    items = {
+        i["id"]: i for i in as_user("bob").get(f"/api/worklists/{wid}").json()["items"]
+    }
+    assert items["E1"]["launchedBy"] == "alice" and items["E1"]["launchedAt"]
+    assert items["E4"]["launchedBy"] is None
+    alice = as_user("alice")
+    bad = alice.patch(
+        f"/api/worklists/{wid}", json={"launched": True, "count": 1, "sessions": "E1"}
+    )
+    assert bad.status_code == 400
+    other = {**DEBUG, "wrapperId": 5, "label": "debug-scan"}
+    changed = alice.patch(
+        f"/api/worklists/{wid}", json={"kind": "process", "command": other}
+    )
+    assert changed.status_code == 409
+    items = {i["id"]: i for i in alice.get(f"/api/worklists/{wid}").json()["items"]}
+    assert items["E1"]["launchedBy"] == "alice"
 
 
 @pytest.mark.parametrize("outage", [PoolTimeout, psycopg.OperationalError])

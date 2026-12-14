@@ -1,55 +1,90 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ViewState } from './cornerstone';
 import type { Ctx } from './ctx';
-import { VIEWER_SLOW_MS, ViewerModal } from './explorer';
-import type { Session } from './types';
+import type { ImageSource, Scan, Session } from './types';
+import { ImageViewer } from './viewer';
 
-describe("XNAT's viewer", () => {
-  const session = {
-    id: 'XNAT_E10161',
-    label: 'S1_MR1',
-    project: 'P1',
-    subjectId: 'XNAT_S1',
-  } as Session;
-  const ctx = {
-    api: {
-      mode: 'live',
-      xnatUrl: () => 'https://xnat.example.org',
-      prepareViewer: async () => ({ viewable: true }),
-    },
-    me: { launchpadUrl: '', legacyXnat: true },
-    toast: () => {},
-  } as unknown as Ctx;
+const calls = vi.hoisted(() => ({
+  go: [] as number[],
+  preset: [] as number[][],
+  source: [] as unknown[],
+}));
+let report: (s: ViewState) => void = () => {};
+vi.mock('./cornerstone', () => ({
+  open: async (_el: HTMLElement, source: unknown, onState: (s: ViewState) => void) => {
+    calls.source.push(source);
+    report = onState;
+    onState({ index: 4, count: 10, loaded: 3, width: 1500, center: -600, zoom: 1 });
+    return {
+      go: (i: number) => calls.go.push(i),
+      windowBy: () => {},
+      preset: (w: number, c: number) => calls.preset.push([w, c]),
+      zoomBy: () => {},
+      panBy: () => {},
+      reset: () => {},
+      destroy: () => {},
+    };
+  },
+}));
 
-  afterEach(() => vi.useRealTimers());
+const session = { id: 'E1', label: 'S1_CT1', modality: 'CT' } as Session;
+const scan = (over: Partial<Scan> = {}): Scan =>
+  ({ id: '2', desc: 'AXIAL CHEST', type: 'CHEST', modality: 'CT', frames: 10, ...over }) as Scan;
+const ctxWith = (images: (s: string, sc: Scan) => Promise<ImageSource | null>) =>
+  ({ api: { images } }) as unknown as Ctx;
 
-  it('covers the frame until the viewer has loaded, and offers the legacy view if it is slow', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    render(<ViewerModal ctx={ctx} session={session} onClose={() => {}} />);
-    const frame = await screen.findByTitle('XNAT viewer for S1_MR1');
-    expect(screen.getByRole('status')).toHaveTextContent("Opening XNAT's viewer");
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(VIEWER_SLOW_MS);
-    });
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent('Open in legacy view'),
-    );
-    fireEvent.load(frame);
-    expect(screen.queryByRole('status')).toBeNull();
+describe('the image viewer', () => {
+  beforeEach(() => {
+    calls.go.length = 0;
+    calls.preset.length = 0;
+    calls.source.length = 0;
   });
 
-  it('offers no legacy view without the legacy-xnat role', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const plain = { ...ctx, me: { launchpadUrl: '' } } as unknown as Ctx;
-    render(<ViewerModal ctx={plain} session={session} onClose={() => {}} />);
-    await screen.findByTitle('XNAT viewer for S1_MR1');
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(VIEWER_SLOW_MS);
-    });
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent('XNAT is taking a while.'),
+  it("shows a scan's DICOM with its slice, window and zoom, and loads the rest", async () => {
+    const ctx = ctxWith(async () => ({ urls: ['/api/download/a/1.dcm'] }));
+    render(<ImageViewer ctx={ctx} session={session} scan={scan()} />);
+    expect(await screen.findByText('5 / 10')).toBeInTheDocument();
+    expect(screen.getByText('W 1500 · L -600 · 1.0×')).toBeInTheDocument();
+    expect(screen.getByText('Loading 3 / 10')).toBeInTheDocument();
+    expect(calls.source).toEqual([{ urls: ['/api/download/a/1.dcm'] }]);
+    expect(screen.getByRole('button', { name: 'Lung' })).toHaveAttribute('aria-pressed', 'true');
+    act(() => report({ index: 4, count: 10, loaded: 10, width: 400, center: 40, zoom: 2 }));
+    expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
+    expect(screen.getByText('W 400 · L 40 · 2.0×')).toBeInTheDocument();
+  });
+
+  it('moves through the slices with the keys and the wheel, and applies a window', async () => {
+    const ctx = ctxWith(async () => ({ urls: ['/a.dcm'] }));
+    render(<ImageViewer ctx={ctx} session={session} scan={scan()} />);
+    const stage = await screen.findByLabelText('Image 5 of 10, scan 2');
+    fireEvent.keyDown(stage, { key: 'ArrowDown' });
+    fireEvent.keyDown(stage, { key: 'PageUp' });
+    fireEvent.keyDown(stage, { key: 'End' });
+    fireEvent.wheel(stage.firstElementChild!, { deltaY: -40 });
+    expect(calls.go).toEqual([5, -6, 9, 3]);
+    fireEvent.click(screen.getByRole('button', { name: 'Bone' }));
+    expect(calls.preset).toEqual([[1800, 400]]);
+  });
+
+  it('says so when a scan has no images, without asking for any', async () => {
+    const images = vi.fn(async () => null);
+    render(
+      <ImageViewer
+        ctx={ctxWith(images)}
+        session={session}
+        scan={scan({ modality: 'SEG', type: 'SEG' })}
+      />,
     );
-    expect(screen.getByRole('status')).not.toHaveTextContent('legacy view');
-    expect(screen.queryByRole('link', { name: /legacy view/i })).toBeNull();
+    expect(screen.getByText('No images to show.')).toBeInTheDocument();
+    expect(images).not.toHaveBeenCalled();
+  });
+
+  it("says when a scan's images couldn't be read", async () => {
+    const ctx = ctxWith(async () => {
+      throw new Error('403');
+    });
+    render(<ImageViewer ctx={ctx} session={session} scan={scan()} />);
+    expect(await screen.findByText("Couldn't load the images.")).toBeInTheDocument();
   });
 });

@@ -2,13 +2,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Ctx } from './ctx';
 import { DownloadManager, DownloadsButton, DownloadsPage } from './downloads';
-import { ProjectPage, ViewerModal } from './explorer';
+import { ProjectPage } from './explorer';
 import { EMPTY_FILTER } from './filters';
 import { Find } from './find';
 import { fmt } from './format';
 import { errorText } from './http';
 import { INACTIVE } from './inactive';
 import { fromPath, normalize, toPath, type Go, type Route } from './route';
+import { RunsButton, RunsPage } from './runs';
 import type { Api, Me, Project, Session } from './types';
 import {
   Failed,
@@ -40,6 +41,7 @@ const TITLES: Partial<Record<Route['view'], string>> = {
   find: 'Find sessions · Data Explorer',
   download: 'Download · Data Explorer',
   downloads: 'Downloads · Data Explorer',
+  runs: 'Runs · Data Explorer',
 };
 
 function fromUrl(me: Me): Route {
@@ -63,7 +65,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   const [toast, setToastText] = useState('');
   const [palette, setPalette] = useState(false);
   const [download, setDownload] = useState<{ ids: string[]; scanType?: string } | null>(null);
-  const [viewer, setViewer] = useState<{ session: Session; after?: () => void } | null>(null);
   const [crumb, setCrumb] = useState<{ key: string; rect: DOMRect } | null>(null);
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const timer = useRef(0);
@@ -187,7 +188,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     markDone: (k) => setDone((d) => new Set(d).add(k)),
     openPalette: () => setPalette(true),
     openDownload: (ids, scanType) => setDownload({ ids, scanType }),
-    openViewer: (session, after) => setViewer({ session, after }),
   };
 
   const project = projects && route.project ? projects.find((p) => p.id === route.project) : null;
@@ -226,6 +226,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   if (route.view === 'find') crumbs.push({ key: 'find', label: 'Find sessions' });
   if (route.view === 'download') crumbs.push({ key: 'download', label: 'Download' });
   if (route.view === 'downloads') crumbs.push({ key: 'downloads', label: 'Downloads' });
+  if (route.view === 'runs') crumbs.push({ key: 'runs', label: 'Runs' });
   if (worklist)
     crumbs.push({
       key: 'worklist',
@@ -394,6 +395,12 @@ export default function App({ api, me }: { api: Api; me: Me }) {
         <DownloadsPage ctx={ctx} />
       </div>
     );
+  else if (route.view === 'runs')
+    body = (
+      <div className="page">
+        <RunsPage key={route.k} ctx={ctx} />
+      </div>
+    );
   else if (route.view === 'download') body = null;
   else if (route.view === 'worklist') body = <WorklistPage ctx={ctx} />;
   else
@@ -503,6 +510,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
             <kbd>⌘K</kbd>
           </button>
           {me.showDownloads && <DownloadsButton ctx={ctx} />}
+          <RunsButton ctx={ctx} />
           <WorklistsButton ctx={ctx} />
           <span className="bar-actions" ref={setBarSlot} />
           {projects && route.view !== 'find' && (
@@ -574,16 +582,6 @@ export default function App({ api, me }: { api: Api; me: Me }) {
           ids={download.ids}
           scanType={download.scanType}
           onClose={() => setDownload(null)}
-        />
-      )}
-      {viewer && (
-        <ViewerModal
-          ctx={ctx}
-          session={viewer.session}
-          onClose={() => {
-            setViewer(null);
-            if (viewer.after) viewer.after();
-          }}
         />
       )}
     </div>

@@ -13,6 +13,7 @@ describe('routes', () => {
     '/p/PULM_NODULE/s/XNAT_S00301/e/XNAT_E01041/scan/2',
     '/w/abc',
     '/w/abc/e/XNAT_E01041/scan/3',
+    '/runs',
   ])('reads and writes %s', (path) => {
     expect(toPath(fromPath(path))).toBe(path);
   });
@@ -57,5 +58,20 @@ describe('routes', () => {
 
   it('sends unknown paths home', () => {
     expect(fromPath('/nowhere')).toEqual({ view: 'home' });
+  });
+});
+
+it("keeps the runs page's command and time in the address", () => {
+  const path = toPath(normalize({ view: 'runs', command: 9, since: 1765467000000 }));
+  expect(path).toBe('/runs?command=9&since=1765467000000');
+  const [pathname, search] = path.split('?');
+  expect(fromPath(pathname, search)).toEqual({ view: 'runs', command: 9, since: 1765467000000 });
+});
+
+it('reads only numbers for the runs page', () => {
+  expect(fromPath('/runs', 'command=9x&since=-1')).toEqual({
+    view: 'runs',
+    command: undefined,
+    since: undefined,
   });
 });

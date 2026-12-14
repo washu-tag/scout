@@ -1,6 +1,6 @@
 /* A project: its header and tabs, and the explorer that keeps subjects, sessions and the
  selected item on one screen. */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   CSSProperties,
   Dispatch,
@@ -14,10 +14,11 @@ import { clickLink } from './downloads';
 import type { Ctx } from './ctx';
 import { fmt, parseDate, reflow, sortedBy, stripLabel } from './format';
 import { errorText } from './http';
-import { isInactive, projectRoles, shownProject, xnatProject, xnatSubject } from './inactive';
+import { isInactive, projectRoles, shownProject, xnatProject } from './inactive';
 import { remember } from './lists';
+import { ProcessingTab, RunMenu } from './process';
+import { SessionRuns, launchSummary, type Pending } from './runs';
 import type { Go, ProjectTab } from './route';
-import { defaultWindow, drawSlice, drawTile, montageTiles, windowsFor } from './slices';
 import type {
   DicomTag,
   FileEntry,
@@ -47,13 +48,15 @@ import {
   projectTile,
   projectTotal,
   useDebounced,
-  useEscape,
   useLoad,
   usePage,
   useSlow,
 } from './ui';
 import type { Loaded } from './ui';
 import { Incoming, People, Reading, SessionsTable } from './views';
+import { annotations, viewable } from './dicom';
+import { bySeries, isRoutine } from './scans';
+import { ImageViewer } from './viewer';
 import { AddToWorklist } from './worklists';
 
 const LAUNCHPAD_ACK_MS = 500;
@@ -115,136 +118,8 @@ export function OutLink({
 }
 export const xnatHref = (ctx: Ctx, path: string) => (ctx.api.xnatUrl() || '') + path;
 export const legacyXnat = (ctx: Ctx) => !!ctx.me.legacyXnat;
-export const viewerHref = (ctx: Ctx, s: Session) =>
-  xnatHref(
-    ctx,
-    `/VIEWER/?subjectId=${encodeURIComponent(xnatSubject(s))}&projectId=${encodeURIComponent(xnatProject(s))}&experimentId=${encodeURIComponent(s.id)}&experimentLabel=${encodeURIComponent(s.label)}`,
-  );
 
-// How long XNAT's viewer can take to load before the page offers the legacy view.
-export const VIEWER_SLOW_MS = 20000;
-
-// XNAT's viewer over the page, so a reader keeps their place. XNAT must allow this page in its
-// frame-ancestors; "Open in legacy view" stays as the way out.
-export function ViewerModal({
-  ctx,
-  session,
-  onClose,
-}: {
-  ctx: Ctx;
-  session: Session;
-  onClose: () => void;
-}) {
-  useEscape(onClose);
-  const href = viewerHref(ctx, session);
-  const ready = useLoad(
-    () =>
-      ctx.api.mode === 'live'
-        ? ctx.api.prepareViewer(session)
-        : Promise.resolve({ viewable: true }),
-    [session.id],
-  );
-  const [saved, setSaved] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [slow, setSlow] = useState(false);
-  const framed = ctx.api.mode === 'live' && !!ready.data?.viewable;
-  useEffect(() => {
-    if (!framed || loaded) return;
-    const t = setTimeout(() => setSlow(true), VIEWER_SLOW_MS);
-    return () => clearTimeout(t);
-  }, [framed, loaded]);
-  const save = () => {
-    ctx.api.annotated?.(session.id);
-    setSaved(true);
-    ctx.toast('Saved an ROI collection (sample data).');
-  };
-  return (
-    <div
-      className="modal-wrap viewer-wrap"
-      onMouseDown={(ev) => ev.target === ev.currentTarget && onClose()}
-    >
-      <div
-        className="modal viewer-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Viewer for ${session.label}`}
-      >
-        <div className="modal-h">
-          <h2 className="trunc">
-            {session.label}{' '}
-            <span className="muted" style={{ fontWeight: 400 }}>
-              · Viewer
-            </span>
-          </h2>
-          <span className="actions">
-            {legacyXnat(ctx) && (
-              <OutLink ctx={ctx} href={href} cls="btn sm">
-                <Icon name="external" />
-                Open in legacy view
-              </OutLink>
-            )}
-            <button
-              className="btn ghost icon"
-              onClick={onClose}
-              aria-label="Close the viewer"
-              title="Close (Esc)"
-            >
-              <Icon name="x" />
-            </button>
-          </span>
-        </div>
-        {ctx.api.mode === 'sample' ? (
-          <div className="viewer-frame sample">
-            <Icon name="eye" />
-            <p>XNAT's viewer opens here on this session's images.</p>
-            <button className="btn" disabled={saved} onClick={save}>
-              {saved ? 'ROI collection saved' : 'Save an ROI collection'}
-            </button>
-          </div>
-        ) : ready.loading ? (
-          <div className="viewer-frame sample">
-            <span className="spin" aria-hidden="true" />
-            <p>Getting this session ready for XNAT's viewer…</p>
-          </div>
-        ) : ready.error ? (
-          <div className="viewer-frame sample">
-            <Failed error={ready.error} />
-          </div>
-        ) : !ready.data?.viewable ? (
-          <div className="viewer-frame sample">
-            <Icon name="eye" />
-            <p>None of this session's scans can be shown in XNAT's viewer.</p>
-          </div>
-        ) : (
-          <div className="viewer-stage">
-            <iframe
-              className="viewer-frame"
-              src={href}
-              title={`XNAT viewer for ${session.label}`}
-              allow="fullscreen; clipboard-write"
-              onLoad={() => setLoaded(true)}
-            />
-            {!loaded && (
-              <div className="viewer-frame sample viewer-cover" role="status">
-                <span className="spin" aria-hidden="true" />
-                <p>Opening XNAT's viewer…</p>
-                {slow && (
-                  <p className="muted">
-                    {legacyXnat(ctx)
-                      ? "XNAT is taking a while. Open in legacy view if it doesn't appear."
-                      : 'XNAT is taking a while.'}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-const WORKSTATION_RELEASES = 'https://github.com/danielmarcus/xnat-workstation/releases/latest';
+const WORKSTATION_RELEASES = 'https://github.com/NrgXnat/xnat-workstation/releases/latest';
 
 // Opens XNAT Workstation at a session, in versions that handle xnat-workstation:// links.
 export const workstationHref = (ctx: Ctx, s: Session, scan?: Scan) =>
@@ -630,6 +505,7 @@ export function ProjectPage({ ctx }: { ctx: Ctx }) {
           <Incoming ctx={ctx} project={project} />
         </div>
       )}
+      {tab === 'processing' && <ProcessingTab ctx={ctx} project={project} />}
     </div>
   );
 }
@@ -656,6 +532,7 @@ function ProjectBar({
       : ([
           ['people', 'People'],
           ['incoming', 'Incoming'],
+          ...(ctx.me.canLaunch && project.role === 'owner' ? [['processing', 'Processing']] : []),
         ] as [ProjectTab, string][])),
   ];
   const legacy = xnatHref(ctx, `/data/projects/${project.id}?format=html`);
@@ -1534,7 +1411,7 @@ export function QualitySelect({ ctx, session, scan }: { ctx: Ctx; session: Sessi
   );
 }
 
-export type SessionTab = 'scans' | 'files' | 'derived';
+export type SessionTab = 'scans' | 'files' | 'derived' | 'runs';
 
 export function SessionDetail({
   ctx,
@@ -1562,6 +1439,16 @@ export function SessionDetail({
   const [ws, setWs] = useState(false);
   const [header, setHeader] = useState<Scan | null>(null);
   const [adding, setAdding] = useState(false);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const list = scans.data || [];
+  const shownScan =
+    list.find((s) => s.id === picked) ||
+    list.find((s) => viewable(s) && !isRoutine(s)) ||
+    list.find(viewable);
+  const drawn = new Map<string, string>();
+  for (const a of annotations(list))
+    if (a.source) drawn.set(a.source, [drawn.get(a.source), a.kind].filter(Boolean).join(' · '));
   const inProject = ctx.route.view === 'project';
   const groups = files.data || [];
   const total = groups.reduce((a, g) => a + g.size, 0);
@@ -1585,6 +1472,7 @@ export function SessionDetail({
     ['scans', 'Scans', scans.data?.length],
     ['files', 'Files', files.data ? nFiles : undefined],
     ['derived', 'Derived data', extras.data ? x.assessors.length : undefined],
+    ['runs', 'Runs', undefined],
   ];
   return (
     <div className="detail-in s-detail">
@@ -1638,24 +1526,28 @@ export function SessionDetail({
               Download
             </button>
           )}
-          <span className="split-btn">
-            <button
-              className="btn primary"
-              onClick={() => openWorkstation(ctx, session, undefined, () => setWs(true))}
-            >
-              <Icon name="desktop" />
-              Open in XNAT Workstation
-            </button>
-            <MenuButton
-              label="Other viewers"
-              cls="btn primary icon"
-              items={[
-                { label: 'Web viewer', icon: 'eye', onSelect: () => ctx.openViewer(session) },
-              ]}
-            >
-              <Icon name="down" />
-            </MenuButton>
-          </span>
+          {ctx.me.canLaunch && (
+            <RunMenu
+              ctx={ctx}
+              sessions={[session]}
+              onLaunched={(command, r) => {
+                setPending({
+                  wrapperId: command.wrapperId,
+                  label: command.label,
+                  at: r.at || Date.now(),
+                });
+                setTab('runs');
+                ctx.toast(launchSummary(r));
+              }}
+            />
+          )}
+          <button
+            className="btn primary"
+            onClick={() => openWorkstation(ctx, session, undefined, () => setWs(true))}
+          >
+            <Icon name="desktop" />
+            Open in XNAT Workstation
+          </button>
         </div>
       </div>
       {x.assessors.length > 0 && (
@@ -1706,16 +1598,23 @@ export function SessionDetail({
                 s.frames != null ? fmt.plural(s.frames, 'image') : '',
                 size ? fmt.bytes(size) : '',
               ].filter(Boolean);
+              const marks = drawn.get(s.id);
               return (
-                <div key={s.id} className="srow" role="listitem">
+                <div
+                  key={s.id}
+                  className={`srow${shownScan && shownScan.id === s.id ? ' on' : ''}`}
+                  role="listitem"
+                >
                   <button
                     className="srow-open"
-                    onClick={() => ctx.nav({ ...ctx.route, scan: s.id })}
-                    aria-label={`Open scan ${s.id}, ${s.desc}`}
+                    onClick={() => setPicked(s.id)}
+                    onDoubleClick={() => ctx.nav({ ...ctx.route, scan: s.id })}
+                    aria-pressed={!!shownScan && shownScan.id === s.id}
+                    aria-label={`Show scan ${s.id}, ${s.desc}`}
                   >
                     <span className="thumb">
                       <Thumb api={ctx.api} sessionId={session.id} scan={s} />
-                      {s.seg && <span className="badge tl">SEG</span>}
+                      {marks && <span className="badge tl">{marks}</span>}
                     </span>
                     <span className="row-main">
                       <span className="trunc scan-name">
@@ -1749,87 +1648,110 @@ export function SessionDetail({
               );
             })}
           </div>
-          {reportsHere && (
-            <aside className="panel s-report" id="report" aria-label="Report">
-              <h3>
-                <span className="h3-i">
-                  <Icon name="report" />
-                  Report
-                </span>
-                {shown && (
-                  <button className="btn ghost sm" onClick={() => setReportFor(null)}>
-                    Hide
-                  </button>
+          <div className="s-side">
+            {shownScan && (
+              <ImageViewer
+                ctx={ctx}
+                session={session}
+                scan={shownScan}
+                onScanPage={() => ctx.nav({ ...ctx.route, scan: shownScan.id })}
+              />
+            )}
+            {reportsHere && (
+              <aside className="panel s-report" id="report" aria-label="Report">
+                <h3>
+                  <span className="h3-i">
+                    <Icon name="report" />
+                    Report
+                  </span>
+                  {shown && (
+                    <button className="btn ghost sm" onClick={() => setReportFor(null)}>
+                      Hide
+                    </button>
+                  )}
+                </h3>
+                {!shown ? (
+                  <>
+                    <p className="muted">
+                      Report text isn't de-identified and can name the patient.
+                    </p>
+                    <button className="btn sm" onClick={() => setReportFor(session.id)}>
+                      Show report
+                    </button>
+                  </>
+                ) : report.loading ? (
+                  <span className="muted">
+                    {'Looking up accession '}
+                    {session.accession}…
+                  </span>
+                ) : report.error ? (
+                  <Failed error={report.error} />
+                ) : !report.data ? (
+                  <span className="muted">No report for this accession.</span>
+                ) : (
+                  <div className="report">
+                    {impressionOf(report.data) && (
+                      <div className="imp">
+                        <h4>Impression</h4>
+                        <p>
+                          {report.data.followUp ? (
+                            <mark>{impressionOf(report.data)}</mark>
+                          ) : (
+                            impressionOf(report.data)
+                          )}
+                        </p>
+                      </div>
+                    )}
+                    {impressionOf(report.data) && (
+                      <h4>{report.data.findings ? 'Findings' : 'Report text'}</h4>
+                    )}
+                    {reflow(report.data.findings || report.data.text).map((l, i) => {
+                      const m = l.match(/^([^:]{1,40}):\s+(.*)$/);
+                      return m ? (
+                        <p key={i}>
+                          <b>{m[1]}:</b> {m[2]}
+                        </p>
+                      ) : (
+                        <p key={i}>{l}</p>
+                      );
+                    })}
+                  </div>
                 )}
-              </h3>
-              {!shown ? (
-                <>
-                  <p className="muted">Report text isn't de-identified and can name the patient.</p>
-                  <button className="btn sm" onClick={() => setReportFor(session.id)}>
-                    Show report
-                  </button>
-                </>
-              ) : report.loading ? (
-                <span className="muted">
-                  {'Looking up accession '}
-                  {session.accession}…
-                </span>
-              ) : report.error ? (
-                <Failed error={report.error} />
-              ) : !report.data ? (
-                <span className="muted">No report for this accession.</span>
-              ) : (
-                <div className="report">
-                  {impressionOf(report.data) && (
-                    <div className="imp">
-                      <h4>Impression</h4>
-                      <p>
-                        {report.data.followUp ? (
-                          <mark>{impressionOf(report.data)}</mark>
-                        ) : (
-                          impressionOf(report.data)
-                        )}
-                      </p>
-                    </div>
-                  )}
-                  {impressionOf(report.data) && (
-                    <h4>{report.data.findings ? 'Findings' : 'Report text'}</h4>
-                  )}
-                  {reflow(report.data.findings || report.data.text).map((l, i) => {
-                    const m = l.match(/^([^:]{1,40}):\s+(.*)$/);
-                    return m ? (
-                      <p key={i}>
-                        <b>{m[1]}:</b> {m[2]}
-                      </p>
-                    ) : (
-                      <p key={i}>{l}</p>
-                    );
-                  })}
-                </div>
-              )}
-              {prior && (
-                <div className="s-report-f">
-                  <button
-                    className="btn ghost sm"
-                    onClick={() =>
-                      ctx.nav({
-                        project: session.project,
-                        subject: prior.subjectId,
-                        session: prior.id,
-                      })
-                    }
-                  >
-                    <Icon name="left" />
-                    {'Prior: '}
-                    {fmt.date(prior.date)}
-                  </button>
-                </div>
-              )}
-            </aside>
-          )}
+                {prior && (
+                  <div className="s-report-f">
+                    <button
+                      className="btn ghost sm"
+                      onClick={() =>
+                        ctx.nav({
+                          project: session.project,
+                          subject: prior.subjectId,
+                          session: prior.id,
+                        })
+                      }
+                    >
+                      <Icon name="left" />
+                      {'Prior: '}
+                      {fmt.date(prior.date)}
+                    </button>
+                  </div>
+                )}
+              </aside>
+            )}
+          </div>
         </div>
       )}
       {tab === 'files' && <Files ctx={ctx} session={session} scans={scans.data} files={files} />}
+      {tab === 'runs' && (
+        <SessionRuns
+          ctx={ctx}
+          session={session}
+          pending={pending}
+          onLaunched={(p, r) => {
+            setPending(p);
+            ctx.toast(launchSummary(r));
+          }}
+        />
+      )}
       {tab === 'derived' && (
         <div className="panel">
           {x.assessors.length ? (
@@ -2023,90 +1945,104 @@ function Files({
       {files.error && <Failed error={files.error} />}
       {groups.length > 0 && (
         <div className="tbl files">
-          {groups.map((g) => {
-            const on = open.has(g.key);
-            const shown = all.has(g.key) ? g.files : g.files.slice(0, 50);
-            return (
-              <div key={g.key} className="files-g">
-                <div className="files-h">
-                  <button
-                    className="btn ghost sm icon"
-                    style={{ width: '30px' }}
-                    aria-expanded={on}
-                    aria-label={`${on ? 'Hide' : 'Show'} the files in ${g.label}, ${owner(g)}`}
-                    onClick={() => flip(setOpen, g.key)}
-                  >
-                    <Icon name={on ? 'down' : 'right'} />
-                  </button>
-                  <Tile
-                    tone={
-                      /dicom/i.test(g.label) ? 'cyan' : g.kind === 'assessor' ? 'rose' : 'slate'
-                    }
-                    icon="folder"
-                    size={32}
-                  />
-                  <button
-                    className="row-main files-t"
-                    tabIndex={-1}
-                    onClick={() => flip(setOpen, g.key)}
-                  >
-                    <span className="trunc">
-                      <b>{g.label}</b> <span className="muted">{owner(g)}</span>
-                    </span>
-                    <span className="row-l2 num">
-                      {fmt.plural(g.files.length, 'file')}
-                      {' · '}
-                      {fmt.bytes(g.size)}
-                    </span>
-                  </button>
-                  <Get
-                    ctx={ctx}
-                    path={g.base + '/files'}
-                    zip
-                    label={`Download ${g.label} from ${owner(g)} as a zip`}
-                  >
-                    Zip
-                  </Get>
-                </div>
-                {on && (
-                  <div className="files-l">
-                    {shown.map((x) => (
-                      <div key={x.path} className="file-row">
-                        <span className="trunc mono">{x.name}</span>
-                        <span className="muted num">{fmt.bytes(x.size)}</span>
-                        {shown.some((y) => previewable(y.name)) && (
-                          <span className="file-pv">
-                            {previewable(x.name) && (
-                              <button
-                                className="btn ghost sm"
-                                aria-label={`Preview ${x.name}`}
-                                title={`Preview ${x.name}`}
-                                onClick={() => setPreview(x)}
-                              >
-                                <Icon name="eye" />
-                              </button>
-                            )}
-                          </span>
-                        )}
-                        <Get ctx={ctx} path={x.path} label={`Download ${x.name}`} />
-                      </div>
-                    ))}
-                    {g.files.length > shown.length && (
+          {bySeries(groups).map((b) => (
+            <div key={b.key} className="files-b">
+              <div className="files-bh">
+                <span className="trunc">
+                  <b>{owner(b.groups[0])}</b>
+                </span>
+                <span className="muted num">
+                  {fmt.plural(b.count, 'file')}
+                  {' · '}
+                  {fmt.bytes(b.size)}
+                </span>
+              </div>
+              {b.groups.map((g) => {
+                const on = open.has(g.key);
+                const shown = all.has(g.key) ? g.files : g.files.slice(0, 50);
+                return (
+                  <div key={g.key} className="files-g">
+                    <div className="files-h">
                       <button
-                        className="link"
-                        style={{ margin: '6px 0 4px 52px', fontSize: '13px' }}
-                        onClick={() => flip(setAll, g.key)}
+                        className="btn ghost sm icon"
+                        style={{ width: '30px' }}
+                        aria-expanded={on}
+                        aria-label={`${on ? 'Hide' : 'Show'} the files in ${g.label}, ${owner(g)}`}
+                        onClick={() => flip(setOpen, g.key)}
                       >
-                        {'Show all '}
-                        {fmt.num(g.files.length)}
-                        {' files'}
+                        <Icon name={on ? 'down' : 'right'} />
                       </button>
+                      <Tile
+                        tone={
+                          /dicom/i.test(g.label) ? 'cyan' : g.kind === 'assessor' ? 'rose' : 'slate'
+                        }
+                        icon="folder"
+                        size={32}
+                      />
+                      <button
+                        className="row-main files-t"
+                        tabIndex={-1}
+                        onClick={() => flip(setOpen, g.key)}
+                      >
+                        <span className="trunc">
+                          <b>{g.label}</b>
+                        </span>
+                        <span className="row-l2 num">
+                          {fmt.plural(g.files.length, 'file')}
+                          {' · '}
+                          {fmt.bytes(g.size)}
+                        </span>
+                      </button>
+                      <Get
+                        ctx={ctx}
+                        path={g.base + '/files'}
+                        zip
+                        label={`Download ${g.label} from ${owner(g)} as a zip`}
+                      >
+                        Zip
+                      </Get>
+                    </div>
+                    {on && (
+                      <div className="files-l">
+                        {shown.map((x) => (
+                          <div key={x.path} className="file-row">
+                            <span className="trunc mono">{x.name}</span>
+                            <span className="muted num">{fmt.bytes(x.size)}</span>
+                            {shown.some((y) => previewable(y.name)) && (
+                              <span className="file-pv">
+                                {previewable(x.name) && (
+                                  <button
+                                    className="btn ghost sm"
+                                    aria-label={`Preview ${x.name}`}
+                                    title={`Preview ${x.name}`}
+                                    onClick={() => setPreview(x)}
+                                  >
+                                    <Icon name="eye" />
+                                  </button>
+                                )}
+                              </span>
+                            )}
+                            <Get ctx={ctx} path={x.path} label={`Download ${x.name}`} />
+                          </div>
+                        ))}
+                        {g.files.length > shown.length && (
+                          <button
+                            className="link"
+                            style={{ margin: '6px 0 4px 52px', fontSize: '13px' }}
+                            onClick={() => flip(setAll, g.key)}
+                          >
+                            {'Show all '}
+                            {fmt.num(g.files.length)}
+                            {' files'}
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
-                )}
-              </div>
-            );
-          })}
+                );
+              })}
+            </div>
+          ))}
         </div>
       )}
       {files.data && !groups.length && (
@@ -2177,10 +2113,6 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
               <span className="sv-lbl">Download</span>
             </button>
           )}
-          <button className="btn" onClick={() => ctx.openViewer(session)}>
-            <Icon name="eye" />
-            Web viewer
-          </button>
           <button
             className="btn primary"
             onClick={() => openWorkstation(ctx, session, scan, () => setWs(true))}
@@ -2206,7 +2138,9 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
             </button>
           ))}
         </div>
-        <Stage ctx={ctx} session={session} scan={scan} />
+        <div className="stage-col">
+          <ImageViewer ctx={ctx} session={session} scan={scan} />
+        </div>
         <aside className="sv-side" aria-label="Scan details">
           <div className="sv-panels">
             <div className="panel">
@@ -2294,177 +2228,15 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
                 </button>
               </div>
             </div>
-            <div className="panel sv-dicom">
-              <h3>DICOM header</h3>
-              <DicomHeader ctx={ctx} session={session} scan={scan} />
-            </div>
           </div>
         </aside>
       </div>
+      <section className="panel sv-dicom">
+        <h3>DICOM header</h3>
+        <DicomHeader ctx={ctx} session={session} scan={scan} />
+      </section>
       {ws && (
         <WorkstationModal ctx={ctx} session={session} scan={scan} onClose={() => setWs(false)} />
-      )}
-    </div>
-  );
-}
-
-function Stage({ ctx, session, scan }: { ctx: Ctx; session: Session; scan: Scan }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const live = ctx.api.mode === 'live';
-  const [tiles, setTiles] = useState(16);
-  const n = live ? tiles : Math.max(1, scan.frames || 1);
-  const [i, setI] = useState(Math.floor(n / 2));
-  const [win, setWin] = useState(defaultWindow(scan));
-  const [seg, setSeg] = useState(!!scan.seg);
-  const [img, setImg] = useState<HTMLImageElement | null>(null);
-  const [state, setState] = useState(live ? 'loading' : 'ready');
-  useEffect(() => {
-    if (!live) return;
-    const im = new Image();
-    im.onload = () => {
-      const t = montageTiles(im, 4);
-      setTiles(t);
-      setI(Math.floor(t / 2));
-      setImg(im);
-      setState('ready');
-    };
-    im.onerror = () => setState('none');
-    im.src = ctx.api.montage(session.id, scan) || '';
-  }, [live, ctx.api, session.id, scan]);
-  useEffect(() => {
-    if (!canvas.current) return;
-    if (live && img) drawTile(canvas.current, img, i, 4);
-    if (!live) drawSlice(canvas.current, scan, n > 1 ? i / (n - 1) : 0.5, { size: 384, win, seg });
-  }, [live, n, i, win, seg, img, scan]);
-  const step = (d: number) => setI((v) => Math.max(0, Math.min(n - 1, v + d)));
-  const drag = useRef<{ y: number; i: number } | null>(null);
-  const wheel = (ev: WheelEvent) => {
-    ev.preventDefault();
-    step(ev.deltaY > 0 ? 1 : -1);
-  };
-  useEffect(() => {
-    const el = canvas.current && canvas.current.parentElement;
-    if (!el) return;
-    el.addEventListener('wheel', wheel, { passive: false });
-    return () => el.removeEventListener('wheel', wheel);
-  });
-  const w = windowsFor(scan).find((x) => x.id === win);
-  const ct = !/^(?:mr|loc|dose|stub)/.test(scan.kind || '') && !live;
-  return (
-    <div className={`stage-col${live ? '' : ' chips-on'}`}>
-      <div
-        className="stage"
-        tabIndex={0}
-        aria-label={`Image ${i + 1} of ${n}. Scroll, drag or use arrow keys to move through the series.`}
-        onKeyDown={(ev) => {
-          if (ev.key === 'ArrowDown' || ev.key === 'ArrowRight') {
-            ev.preventDefault();
-            step(1);
-          }
-          if (ev.key === 'ArrowUp' || ev.key === 'ArrowLeft') {
-            ev.preventDefault();
-            step(-1);
-          }
-        }}
-        onPointerDown={(ev) => {
-          drag.current = { y: ev.clientY, i };
-          ev.currentTarget.setPointerCapture(ev.pointerId);
-        }}
-        onPointerMove={(ev) => {
-          if (drag.current)
-            setI(
-              Math.max(
-                0,
-                Math.min(
-                  n - 1,
-                  drag.current.i + Math.round((ev.clientY - drag.current.y) / (live ? 24 : 4)),
-                ),
-              ),
-            );
-        }}
-        onPointerUp={() => {
-          drag.current = null;
-        }}
-      >
-        <canvas ref={canvas} />
-        {state === 'loading' && <span className="ov tl">XNAT is preparing a preview…</span>}
-        {state === 'none' && <span className="ov tl">No preview for this scan.</span>}
-        {state === 'ready' && (
-          <>
-            <span className="ov tl">
-              {session.label}
-              <br />
-              {scan.id}
-              {' · '}
-              {scan.desc}
-            </span>
-            <span className="ov tr num">
-              {live ? (n > 1 ? `Preview ${i + 1} of ${n}` : 'Preview') : `Image ${i + 1} of ${n}`}
-            </span>
-            <span className="ov bl">
-              {live
-                ? n < 16
-                  ? 'Every image in the series'
-                  : 'Sampled across the series'
-                : ct && w
-                  ? `W ${w.w}  L ${w.l}`
-                  : w
-                    ? w.label
-                    : ''}
-            </span>
-            <span className="ov br">
-              {scan.modality || session.modality}
-              {seg ? ' · SEG' : ''}
-            </span>
-          </>
-        )}
-      </div>
-      {n > 1 && (
-        <div className="scrub">
-          <label className="sr" htmlFor="slice">
-            Image
-          </label>
-          <input
-            id="slice"
-            type="range"
-            min="0"
-            max={n - 1}
-            value={i}
-            onChange={(ev) => setI(+ev.target.value)}
-          />
-          <span
-            className="num muted"
-            style={{ fontSize: '13px', minWidth: '72px', textAlign: 'right' }}
-          >
-            {i + 1}
-            {' / '}
-            {n}
-          </span>
-        </div>
-      )}
-      {!live && (
-        <div className="chips">
-          {windowsFor(scan).map((x) => (
-            <button
-              key={x.id}
-              className={`chip${win === x.id ? ' on' : ''}`}
-              aria-pressed={win === x.id}
-              onClick={() => setWin(x.id)}
-            >
-              {x.label}
-            </button>
-          ))}
-          {scan.seg && (
-            <button
-              className={`chip${seg ? ' on' : ''}`}
-              aria-pressed={seg}
-              onClick={() => setSeg(!seg)}
-            >
-              <Icon name="layers" />
-              Segmentation
-            </button>
-          )}
-        </div>
       )}
     </div>
   );

@@ -1,26 +1,55 @@
 /* Worklists: sessions to work through one at a time, alone or shared. Each has a kind that decides
- the task on every session: scan QC, annotation in the viewer, or an XNAT container run. Owners share a worklist, assign its sessions and change the task; readers take
+ the task on every session: scan QC, annotation in XNAT Workstation, or an XNAT container run. Owners share a worklist, assign its sessions and change the task; readers take
  the next session and work it. A worklist holds session references only: everyone sees just the
  sessions their own XNAT access shows. Annotations and runs live in XNAT and are read back. */
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx, Worklists } from './ctx';
 import { clickLink } from './downloads';
-import { Gone, legacyXnat, OutLink, ScanView, SessionDetail, xnatHref } from './explorer';
+import {
+  Gone,
+  OutLink,
+  ScanView,
+  SessionDetail,
+  WorkstationModal,
+  openWorkstation,
+  xnatHref,
+} from './explorer';
 import { EMPTY_FILTER } from './filters';
+import { ImageViewer } from './viewer';
 import { errorText } from './http';
 import { describeFilter } from './find';
 import { fmt, iso } from './format';
-import { isNonImage } from './scans';
+import { annotations, viewable, type Annotation } from './dicom';
 import { projectRoles, xnatProject } from './inactive';
 import { dropLegacyWorklists, legacyWorklists, type StoredWorklist } from './lists';
+import {
+  COMPLETE_AGAIN,
+  PickCommand,
+  RunPanel,
+  RunSheet,
+  RunTable,
+  STARTING_MS,
+  sameCommand,
+  RUN,
+  byScan,
+  useScanNames,
+  cancelRuns,
+  isLive,
+  latest,
+  summary,
+  unfinished,
+  when,
+} from './process';
+import type { RunPhase } from './process';
+import { launchSummary } from './runs';
 import type {
   Activity as ActivityEntry,
   Api,
-  Command,
   Filter,
   ItemResult,
   ItemState,
+  Launched,
   Member,
   Person,
   QcResult,
@@ -56,7 +85,6 @@ interface KindInfo {
   tone: Tone;
   about: string;
 }
-type RunPhase = 'none' | 'final' | 'live';
 /** An item with its QC result and annotation count read out of ``result``. */
 type Item = WorklistItem & { qc: QcResult | null; found: number };
 type LoadedWorklist = Omit<Worklist, 'items'> & { items: Item[] };
@@ -79,7 +107,7 @@ const KINDS: Record<WorklistKind, KindInfo> = {
     label: 'Annotate',
     icon: 'layers',
     tone: 'rose',
-    about: 'Draw in the viewer.',
+    about: 'Annotate in XNAT Workstation.',
   },
   process: {
     label: 'Process',
@@ -94,24 +122,6 @@ const QUALITY: [string, string, Tone][] = [
   ['questionable', 'Questionable', 'amber'],
   ['unusable', 'Unusable', 'rose'],
 ];
-// Container Service's statuses. One it doesn't list here shows as XNAT gave it and counts as over,
-// so the page never waits on it.
-const RUN = (status: string | null | undefined): [string, Tone, RunPhase] =>
-  !status
-    ? ['Not run', 'slate', 'none']
-    : /^complete/i.test(status)
-      ? ['Complete', 'emerald', 'final']
-      : /^(?:failed|killed|died|error)/i.test(status)
-        ? ['Failed', 'rose', 'final']
-        : /^(?:running|finalizing)/i.test(status)
-          ? ['Running', 'indigo', 'live']
-          : /^(?:created|pending|waiting|queued|staging)/i.test(status)
-            ? ['Queued', 'indigo', 'live']
-            : [status, 'slate', 'final'];
-const when = (at: number | string | null | undefined) =>
-  at == null
-    ? ''
-    : new Date(typeof at === 'number' ? at : String(at).replace(' ', 'T')).toISOString();
 const pname = (ctx: Ctx, id: string) => ctx.projects.find((p) => p.id === id)?.name ?? id;
 /** The worklist's sessions the user can still read, looked up once per set of items. */
 type Known = ReturnType<typeof useSessions>;
@@ -124,9 +134,20 @@ const youOr = (ctx: Ctx, w: { members: Member[] }, username: string | null | und
 /** The full filter a saved worklist was made from: older ones may have kept only some fields. */
 const fullFilter = (f: Partial<Filter> | null | undefined): Filter => ({ ...EMPTY_FILTER, ...f });
 
-function status(w: LoadedWorklist, it: Item, run?: Run | null): [string, Tone] {
+const RERUN = ['Failed', 'Cancelled', 'Did not start'];
+/** A processing item's state: from its runs XNAT shows the reader, else from its last launch from
+ this worklist, since XNAT shows a member only their own runs. */
+function runState(me: string, it: Item, runs: Run[] | undefined): [string, Tone, RunPhase] {
+  const run = summary(runs);
+  if (run || !it.launchedBy) return RUN(run?.status);
+  if (it.launchedBy !== me) return ['Launched', 'slate', 'final'];
+  return Date.now() - Date.parse(it.launchedAt || '') < STARTING_MS
+    ? ['Starting', 'indigo', 'live']
+    : ['Did not start', 'rose', 'final'];
+}
+function status(w: LoadedWorklist, it: Item, runs: Run[] | undefined, me: string): [string, Tone] {
   if (w.kind === 'process') {
-    const [l, t] = RUN(run && run.status);
+    const [l, t] = runState(me, it, runs);
     return [l, t];
   }
   if (it.state === 'skipped') return ['Skipped', 'amber'];
@@ -136,10 +157,10 @@ function status(w: LoadedWorklist, it: Item, run?: Run | null): [string, Tone] {
   if (w.kind === 'annotate') return ['Annotated', 'emerald'];
   return ['Done', 'emerald'];
 }
-function progress(w: LoadedWorklist, runs: Map<string, Run> | null) {
+function progress(w: LoadedWorklist, runs: RunMap | null, me: string) {
   const done =
     w.kind === 'process'
-      ? w.items.filter((i) => RUN(runs?.get(i.id)?.status)[2] === 'final').length
+      ? w.items.filter((i) => runState(me, i, runs?.get(i.id))[2] === 'final').length
       : w.items.filter((i) => i.state !== 'todo').length;
   return {
     done,
@@ -178,8 +199,10 @@ const normalize = (w: Worklist | LoadedWorklist): LoadedWorklist => ({
 });
 
 /* ---------- runs from XNAT, for processing worklists ---------- */
+/** A worklist's runs by session, newest first. */
+type RunMap = Map<string, Run[]>;
 function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
-  const [runs, setRuns] = useState<Map<string, Run> | null>(null);
+  const [runs, setRuns] = useState<RunMap | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
   const api = ctx.api;
@@ -203,17 +226,16 @@ function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
   useEffect(() => {
     if (!projectKey || wrapperId == null) return;
     Promise.all(projectKey.split(',').map((p) => api.runs(p))).then((lists) => {
-      const m = new Map<string, Run>();
+      const m: RunMap = new Map();
       for (const r of lists.flat())
-        if (r.wrapperId === wrapperId) {
-          const cur = m.get(r.session);
-          if (!cur || (Number(r.id) || 0) > (Number(cur.id) || 0)) m.set(r.session, r);
-        }
+        if (r.wrapperId === wrapperId) m.set(r.session, [...(m.get(r.session) || []), r]);
+      for (const l of m.values()) l.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
       setRuns(m);
       setError(null);
     }, setError);
   }, [api, projectKey, wrapperId, tick, launchedAt]);
-  const live = !!runs && [...runs.values()].some((r) => RUN(r.status)[2] === 'live');
+  const me = ctx.me.username;
+  const live = !!runs && !!w && w.items.some((i) => runState(me, i, runs.get(i.id))[2] === 'live');
   const mode = api.mode;
   useEffect(() => {
     if (!live) return;
@@ -225,18 +247,6 @@ function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
 type Runs = ReturnType<typeof useRuns>;
 
 /* ---------- the task for each session ---------- */
-type PickedCommand = Command & { where: string; on: number; off: string[] };
-const asCommand = (c: Command | undefined): WorklistCommand | null =>
-  c
-    ? {
-        wrapperId: c.wrapperId,
-        name: c.name,
-        label: c.label,
-        description: c.description,
-        image: c.image,
-        root: c.root,
-      }
-    : null;
 function TaskPicker({
   ctx,
   sessions,
@@ -252,44 +262,6 @@ function TaskPicker({
   command: WorklistCommand | null;
   setCommand: (command: WorklistCommand | null) => void;
 }) {
-  const pairs = [
-    ...new Map(
-      sessions.map((s) => [
-        `${xnatProject(s)}|${s.xsiType}`,
-        [xnatProject(s), s.xsiType] as [string, string],
-      ]),
-    ).values(),
-  ]
-    .filter(([, x]) => x)
-    .slice(0, 8);
-  const commands = useLoad<PickedCommand[] | null>(
-    () =>
-      kind !== 'process'
-        ? Promise.resolve(null)
-        : Promise.all(
-            pairs.map(([p, x]) =>
-              ctx.api.commands(p, x).then((l) => l.map((c) => ({ ...c, where: p }))),
-            ),
-          ).then((lists) => {
-            const m = new Map<number, PickedCommand>();
-            for (const c of lists.flat()) {
-              if (!c.root) continue;
-              const cur = m.get(c.wrapperId) || { ...c, on: 0, off: [] };
-              if (c.enabled) cur.on++;
-              else cur.off.push(c.where);
-              m.set(c.wrapperId, cur);
-            }
-            return [...m.values()].sort((a, b) => b.on - a.on || a.label.localeCompare(b.label));
-          }),
-    [kind, pairs.map((x) => x.join('|')).join()],
-  );
-  useEffect(() => {
-    if (
-      commands.data &&
-      !commands.data.some((c) => c.on && command && c.wrapperId === command.wrapperId)
-    )
-      setCommand(asCommand(commands.data.find((c) => c.on)));
-  }, [commands.data, command, setCommand]);
   return (
     <>
       <div>
@@ -317,47 +289,14 @@ function TaskPicker({
       </div>
       {kind === 'process' && (
         <div>
-          <span className="label">XNAT command</span>
-          {commands.loading && (
-            <span className="muted">Looking up the commands enabled for these projects…</span>
-          )}
-          {commands.error && <Failed error={commands.error} />}
-          {commands.data &&
-            (commands.data.length ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {commands.data.map((c) => (
-                  <label
-                    key={c.wrapperId}
-                    className={`radio-card${command && command.wrapperId === c.wrapperId ? ' on' : ''}`}
-                  >
-                    <input
-                      type="radio"
-                      name="wl-cmd"
-                      disabled={!c.on}
-                      checked={!!command && command.wrapperId === c.wrapperId}
-                      onChange={() => setCommand(asCommand(c))}
-                    />
-                    <span>
-                      <b>
-                        {c.label}{' '}
-                        <span className="mono muted" style={{ fontWeight: 400, fontSize: '12px' }}>
-                          {c.image}
-                        </span>
-                      </b>
-                      <span>
-                        {c.description}
-                        {c.off.length ? ` Not enabled in ${c.off.join(', ')}.` : ''}
-                      </span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            ) : (
-              <div className="note t-amber">
-                <Icon name="alert" />
-                No container command is enabled for these sessions.
-              </div>
-            ))}
+          <span className="label">Command</span>
+          <PickCommand
+            ctx={ctx}
+            sessions={sessions}
+            command={command}
+            setCommand={setCommand}
+            name="wl-cmd"
+          />
         </div>
       )}
     </>
@@ -636,9 +575,7 @@ function ChangeTask({
   const was = w.kind;
   const [kind, setKind] = useState<WorklistKind>(was);
   const [command, setCommand] = useState<WorklistCommand | null>(w.command || null);
-  const unchanged =
-    kind === was &&
-    (kind !== 'process' || (command && w.command && command.wrapperId === w.command.wrapperId));
+  const unchanged = kind === was && (kind !== 'process' || sameCommand(command, w.command || null));
   const blocked = unchanged || (kind === 'process' && !command);
   const save = async () => {
     if (
@@ -1227,26 +1164,71 @@ function Overview({
   const w = wl.w;
   const me = ctx.me.username;
   const owner = w.role === 'owner';
-  const p = progress(w, runs.runs);
+  const p = progress(w, runs.runs, ctx.me.username);
   const go = (id: string) => ctx.nav({ view: 'worklist', worklist: w.id, session: id });
   const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
-  const [launching, setLaunching] = useState(false);
+  const [launching, setLaunching] = useState<{
+    sessions: Session[];
+    rerun: boolean;
+  } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [modal, setModal] = useState<'share' | 'task' | null>(null);
   const [show, setShow] = useState<Show>('all');
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const k = KINDS[w.kind];
   const started = !!w.launchedAt || w.items.some((i) => i.state !== 'todo' || i.result);
   const runMap = runs.runs;
+  const onScans = w.command?.level === 'scan';
   const goneIds = new Set(known.missing);
+  const stateOf = (i: Item) => runState(me, i, runMap?.get(i.id));
   const notRun =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => known.map.has(i.id) && !runMap.get(i.id))
+      ? w.items.filter((i) => known.map.has(i.id) && stateOf(i)[0] === 'Not run')
       : [];
   const failed =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => RUN(runMap.get(i.id)?.status)[0] === 'Failed')
+      ? w.items.filter((i) => known.map.has(i.id) && RERUN.includes(stateOf(i)[0]))
       : [];
-  const toLaunch = notRun.length ? notRun : failed;
+  const ended = new Set(
+    failed.map((i) => (stateOf(i)[0] === 'Cancelled' ? 'cancelled' : 'failed')),
+  );
+  const complete =
+    w.kind === 'process' && runMap
+      ? w.items.filter((i) => known.map.has(i.id) && stateOf(i)[0] === 'Complete')
+      : [];
+  // A scan command reruns only the scans whose last run did not finish.
+  const failedScans = (ids: string[]) =>
+    Object.fromEntries(
+      ids
+        .map((id) => [
+          id,
+          latest(runMap?.get(id))
+            .filter((r) => unfinished(r.status) && r.scan)
+            .map((r) => r.scan!),
+        ])
+        .filter(([, scans]) => scans.length),
+    );
+  const running =
+    w.kind === 'process' && runMap
+      ? w.items.flatMap((i) => {
+          const s = known.map.get(i.id);
+          return s
+            ? latest(runMap.get(i.id))
+                .filter(isLive)
+                .map((run) => ({ project: xnatProject(s), run }))
+            : [];
+        })
+      : [];
+  const cancelAll = async () => {
+    if (!confirm(`Cancel ${fmt.plural(running.length, 'run')}?`)) return;
+    setCancelling(true);
+    const got = await cancelRuns(ctx, running);
+    setCancelling(false);
+    ctx.toast(
+      `Cancelled ${fmt.plural(got.done, 'run')}.${got.refused ? ` XNAT did not let you cancel ${got.refused}: ${got.reason}` : ''}`,
+    );
+    runs.reload();
+  };
   const counts = (list: string[]) => {
     const m: Record<string, number> = {};
     for (const x of list) m[x] = (m[x] || 0) + 1;
@@ -1254,8 +1236,8 @@ function Overview({
   };
   const tally =
     w.kind === 'process'
-      ? counts(w.items.map((i) => RUN(runMap?.get(i.id)?.status)[0]))
-      : counts(w.items.map((i) => status(w, i)[0]));
+      ? counts(w.items.map((i) => stateOf(i)[0]))
+      : counts(w.items.map((i) => status(w, i, undefined, me)[0]));
   const todo = w.items.filter((i) => i.state === 'todo');
   const n: Record<Show, number> = {
     all: w.items.length,
@@ -1296,8 +1278,8 @@ function Overview({
       await Promise.all(
         list.slice(i, i + 4).map(async (it) => {
           ctx.api.refresh(it.id);
-          const x = await ctx.api.extras(it.id).catch(() => null);
-          const c = x ? x.assessors.filter((a) => a.roi).length : 0;
+          const x = await ctx.api.scans(it.id).catch(() => null);
+          const c = x ? annotations(x).length : 0;
           if (
             c &&
             (await ctx.api
@@ -1318,26 +1300,15 @@ function Overview({
         : 'No new annotations in XNAT.',
     );
   };
-  const launch = async () => {
-    const ids = toLaunch.map((i) => i.id).slice(0, 200);
-    const cmd = w.command;
-    if (
-      !cmd ||
-      !ids.length ||
-      !confirm(`Run ${cmd.label} on ${fmt.plural(ids.length, 'session')}?`)
-    )
-      return;
-    setLaunching(true);
-    try {
-      const r = await ctx.api.launch(cmd.wrapperId, cmd.root, ids);
-      wl.update({ launched: true, count: r.launched });
-      ctx.toast(
-        `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}`,
-      );
-    } catch (e) {
-      ctx.toast(errorText(e));
-    }
-    setLaunching(false);
+  const launch = (items: Item[], rerun: boolean) =>
+    setLaunching({
+      sessions: items.map((i) => known.map.get(i.id)).filter((s): s is Session => !!s),
+      rerun,
+    });
+  const launched = (r: Launched) => {
+    setLaunching(null);
+    wl.update({ launched: true, count: r.launched, sessions: r.sessions });
+    ctx.toast(launchSummary(r));
     runs.reload();
   };
   const assign = async (assignee: string | null) => {
@@ -1485,17 +1456,7 @@ function Overview({
         <div className="panel task">
           <Tile tone="cyan" icon="orchestrator" />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <h3 style={{ margin: 0 }}>
-              {w.command ? w.command.label : 'No command chosen'}{' '}
-              {w.command && (
-                <span className="mono muted" style={{ fontWeight: 400, fontSize: '12px' }}>
-                  {w.command.image}
-                </span>
-              )}
-            </h3>
-            <p className="muted" style={{ margin: '4px 0 0', fontSize: '13.5px' }}>
-              {w.command && (w.command.description || '').replace(/([^.!?])$/, '$1.')}
-            </p>
+            <h3 style={{ margin: 0 }}>{w.command ? w.command.label : 'No command chosen'}</h3>
             <div className="stats" style={{ marginTop: '10px', alignItems: 'center' }}>
               <Bar pct={p.pct} label={`${p.done} of ${p.total} finished`} />
               {Object.entries(tally).map(([l, c]) => (
@@ -1511,23 +1472,41 @@ function Overview({
                 {runs.error.message}
               </span>
             )}
-            <button className="btn" onClick={runs.reload}>
-              Refresh
-            </button>
             {ctx.me.canLaunch ? (
-              (toLaunch.length > 0 || !runs.runs) && (
-                <button
-                  className="btn primary"
-                  disabled={!w.command || !runs.runs || launching}
-                  onClick={launch}
-                >
-                  {launching
-                    ? 'Launching…'
-                    : notRun.length || !runs.runs
-                      ? `Launch on ${fmt.plural(Math.min(notRun.length, 200), 'session')}`
-                      : `Rerun ${fmt.num(Math.min(failed.length, 200))} failed`}
-                </button>
-              )
+              <>
+                {running.length > 0 && (
+                  <button className="btn" disabled={cancelling} onClick={cancelAll}>
+                    {cancelling ? 'Cancelling…' : `Cancel ${fmt.num(running.length)} running`}
+                  </button>
+                )}
+                {failed.length > 0 && (
+                  <button
+                    className={`btn${notRun.length ? '' : ' primary'}`}
+                    disabled={!w.command || !!launching}
+                    onClick={() => launch(failed, true)}
+                  >
+                    {`Rerun ${fmt.num(failed.length)} ${ended.size > 1 ? 'failed or cancelled' : ended.has('cancelled') ? 'cancelled' : 'failed'}`}
+                  </button>
+                )}
+                {(notRun.length > 0 || !runs.runs) && (
+                  <button
+                    className="btn primary"
+                    disabled={!w.command || !runs.runs || !!launching}
+                    onClick={() => launch(notRun, false)}
+                  >
+                    {`Run on ${fmt.num(notRun.length)} to do`}
+                  </button>
+                )}
+                {runs.runs && !notRun.length && !failed.length && complete.length > 0 && (
+                  <button
+                    className="btn"
+                    disabled={!w.command || !!launching}
+                    onClick={() => launch(complete, false)}
+                  >
+                    {`Run again on ${fmt.num(complete.length)}`}
+                  </button>
+                )}
+              </>
             ) : (
               <span className="note t-slate" style={{ maxWidth: '34ch' }}>
                 <Icon name="lock" />
@@ -1677,14 +1656,14 @@ function Overview({
               <th>Session</th>
               <th>Project</th>
               <th>Exam date</th>
-              {multi && <th>Assigned to</th>}
+              {multi && <th>{w.kind === 'process' ? 'Launched by' : 'Assigned to'}</th>}
               {w.kind === 'qc' && (
                 <>
                   <th>Scans flagged</th>
                   <th>Note</th>
                 </>
               )}
-              {w.kind === 'annotate' && <th>ROI collections</th>}
+              {w.kind === 'annotate' && <th>Annotations</th>}
               {w.kind === 'process' && <th>Updated</th>}
             </tr>
           </thead>
@@ -1692,12 +1671,22 @@ function Overview({
             {rows.map(([it, i]) => {
               const s = known.map.get(it.id);
               const gone = goneIds.has(it.id);
-              const run = runMap?.get(it.id);
-              const [l, t] = status(w, it, run);
+              const run = summary(runMap?.get(it.id));
+              const tried = onScans
+                ? fmt.plural(latest(runMap?.get(it.id)).length, 'scan')
+                : (runMap?.get(it.id)?.length || 0) > 1
+                  ? fmt.plural(runMap!.get(it.id)!.length, 'run')
+                  : '';
+              const [l, t] = status(w, it, runMap?.get(it.id), me);
               const flagged = it.qc
                 ? Object.values(it.qc.scans || {}).filter((v) => v !== 'usable').length
                 : null;
-              const by = it.state !== 'todo' ? it.doneBy : it.assignee;
+              const by =
+                w.kind === 'process'
+                  ? run?.user || it.launchedBy
+                  : it.state !== 'todo'
+                    ? it.doneBy
+                    : it.assignee;
               return (
                 <tr key={it.id} className={s ? 'click' : ''} onClick={() => s && go(it.id)}>
                   {owner && (
@@ -1717,6 +1706,11 @@ function Overview({
                     <Pill tone={t} dot>
                       {l}
                     </Pill>
+                    {tried && run && (
+                      <div className="muted" style={{ fontSize: '12.5px', marginTop: '4px' }}>
+                        {tried}
+                      </div>
+                    )}
                   </td>
                   <td style={{ fontWeight: 600 }}>
                     {s ? s.label : <span className="mono">{it.id}</span>}
@@ -1789,6 +1783,32 @@ function Overview({
         <ChangeTask ctx={ctx} wl={wl} known={known} onClose={() => setModal(null)} />
       )}
       {modal === 'share' && <ShareModal ctx={ctx} wl={wl} onClose={() => setModal(null)} />}
+      {launching && w.command && (
+        <RunSheet
+          ctx={ctx}
+          command={w.command}
+          sessions={launching.sessions}
+          only={
+            onScans && launching.rerun
+              ? failedScans(launching.sessions.map((s) => s.id))
+              : undefined
+          }
+          title={
+            launching.rerun
+              ? `Rerun ${w.command.label}`
+              : `Run ${w.command.label} on ${fmt.plural(launching.sessions.length, 'session')}`
+          }
+          warn={
+            !launching.rerun && launching.sessions.every((s) => complete.some((i) => i.id === s.id))
+              ? COMPLETE_AGAIN
+              : undefined
+          }
+          canEdit={owner}
+          onSave={(patch) => wl.update(patch)}
+          onLaunched={(_c, r) => launched(r)}
+          onClose={() => setLaunching(null)}
+        />
+      )}
     </div>
   );
 }
@@ -1841,6 +1861,10 @@ function Activity({ ctx, w, known }: { ctx: Ctx; w: LoadedWorklist; known: Known
         return `renamed it “${d.name}”`;
       case 'launched':
         return `launched ${fmt.plural(d.sessions || 0, 'run')}`;
+      case 'inputs':
+        return "changed the command's inputs";
+      case 'scans':
+        return 'changed the scans the command runs on';
       default:
         return e.action;
     }
@@ -1890,7 +1914,7 @@ function Runner({
   const item: Item | undefined = w.items[i];
   const session = ctx.route.session ? known.map.get(ctx.route.session) : undefined;
   const [rev, setRev] = useState(0);
-  const p = progress(w, runs.runs);
+  const p = progress(w, runs.runs, ctx.me.username);
   const nav = ctx.nav;
   const wid = w.id;
   const go = useCallback(
@@ -1958,9 +1982,14 @@ function Runner({
         </div>
       </div>
     );
-  const run = runs.runs?.get(item.id);
-  const [label, tone] = status(w, item, run);
-  const by = item.state !== 'todo' ? item.doneBy : item.assignee;
+  const run = summary(runs.runs?.get(item.id));
+  const [label, tone] = status(w, item, runs.runs?.get(item.id), me);
+  const by =
+    w.kind === 'process'
+      ? run?.user || item.launchedBy
+      : item.state !== 'todo'
+        ? item.doneBy
+        : item.assignee;
   const actions =
     w.kind === 'process' ? null : theirs ? (
       <span className="muted" style={{ fontSize: '13px' }}>
@@ -2042,7 +2071,7 @@ function Runner({
           <span className="who sm">
             <Avatar name={nameOf(w, by)} accent={by === me} />
             <span className="muted" style={{ fontSize: '13px' }}>
-              {item.state !== 'todo' ? 'by ' : ''}
+              {item.state !== 'todo' || w.kind === 'process' ? 'by ' : ''}
               {by === me ? 'You' : nameOf(w, by)}
             </span>
           </span>
@@ -2088,7 +2117,6 @@ function Runner({
                 <AnnotatePanel
                   key={item.id + rev}
                   ctx={ctx}
-                  item={item}
                   session={session}
                   ref={panel}
                   recheck={() => {
@@ -2101,6 +2129,7 @@ function Runner({
                 <ProcessPanel
                   ctx={ctx}
                   wl={wl}
+                  item={item}
                   session={session}
                   run={run}
                   runs={runs}
@@ -2152,7 +2181,7 @@ function QcPanel({
   readOnly: boolean;
 }) {
   const scans = useLoad(() => ctx.api.scans(session.id), [session.id]);
-  const list = (scans.data || []).filter((s) => !isNonImage(s));
+  const list = (scans.data || []).filter(viewable);
   const [ratings, setRatings] = useState<Record<string, string>>(() => ({
     ...((item.qc && item.qc.scans) || {}),
   }));
@@ -2232,6 +2261,8 @@ function QcPanel({
     },
   }));
   const flagged = list.filter((s) => value(s) && value(s) !== 'usable').length;
+  const cur = list[at];
+  const labelOf = (v: string) => (QUALITY.find((q) => q[0] === v) || [])[1];
   return (
     <section className="panel task-panel" aria-label="Scan QC" ref={self} tabIndex={-1}>
       <div className="p-row">
@@ -2244,7 +2275,7 @@ function QcPanel({
             <kbd>J</kbd> <kbd>K</kbd>
             {' move · '}
             <kbd>O</kbd>
-            {' open · '}
+            {' scan page · '}
             <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>
             {' rate · '}
             <kbd>P</kbd>
@@ -2256,54 +2287,79 @@ function QcPanel({
       </div>
       {scans.loading && <Loading what="scans" />}
       {scans.error && <Failed error={scans.error} />}
-      <div className={`qc-list${open ? ' open' : ''}`} ref={rows}>
-        {list.map((s, n) => (
-          <div key={s.id} className={`qc-row${n === at ? ' on' : ''}`} onClick={() => setAt(n)}>
-            <button
-              className="qc-open"
-              aria-label={`Open scan ${s.id}, ${s.desc}`}
-              aria-current={ctx.route.scan === s.id ? 'page' : undefined}
-              onClick={() => ctx.nav({ ...ctx.route, scan: s.id })}
-            >
-              <span className="qc-thumb">
-                <Thumb api={ctx.api} sessionId={session.id} scan={s} size={56} />
-              </span>
-              <span className="row-main">
-                <span className="trunc qc-name">
-                  {s.id}
+      {cur && (
+        <div className={`qc-one${open ? ' open' : ''}`}>
+          <div className="qc-main">
+            <div className="qc-rate">
+              <span className="qc-at">
+                <span className="num muted">
+                  {'Scan '}
+                  {at + 1}
+                  {' of '}
+                  {list.length}
+                </span>
+                <b className="trunc">
+                  {cur.id}
                   {' · '}
-                  {s.desc}
-                </span>
-                <span className="row-l2">
-                  {s.frames ? fmt.plural(s.frames, 'image') : s.type}
-                  {s.quality && ratings[s.id] && ratings[s.id] !== s.quality
-                    ? ` · XNAT says ${s.quality}`
-                    : ''}
-                </span>
+                  {cur.desc}
+                </b>
               </span>
-            </button>
-            <span className="seg" role="radiogroup" aria-label={`Quality of scan ${s.id}`}>
-              {QUALITY.map(([v, l, t], qi) => (
-                <button
-                  key={v}
-                  role="radio"
-                  disabled={readOnly}
-                  aria-checked={value(s) === v}
-                  className={value(s) === v ? `on q-${t}` : ''}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    setAt(n);
-                    rate(s, v);
-                  }}
-                  title={`${l} (${qi + 1})`}
-                >
-                  {l}
-                </button>
-              ))}
-            </span>
+              <span className="seg" role="radiogroup" aria-label={`Quality of scan ${cur.id}`}>
+                {QUALITY.map(([v, l, t], qi) => (
+                  <button
+                    key={v}
+                    role="radio"
+                    disabled={readOnly}
+                    aria-checked={value(cur) === v}
+                    className={value(cur) === v ? `on q-${t}` : ''}
+                    onClick={() => rate(cur, v)}
+                    title={`${l} (${qi + 1})`}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </span>
+            </div>
+            {!open && (
+              <ImageViewer
+                ctx={ctx}
+                session={session}
+                scan={cur}
+                onScanPage={() => ctx.nav({ ...ctx.route, scan: cur.id })}
+              />
+            )}
           </div>
-        ))}
-      </div>
+          <div className="qc-list" ref={rows} role="list" aria-label="Scans">
+            {list.map((s, n) => (
+              <div key={s.id} role="listitem" className={`qc-row${n === at ? ' on' : ''}`}>
+                <button
+                  className="qc-open"
+                  aria-label={`Scan ${s.id}, ${s.desc}`}
+                  aria-current={n === at ? 'true' : undefined}
+                  onClick={() => move(n)}
+                >
+                  <span className="qc-thumb">
+                    <Thumb api={ctx.api} sessionId={session.id} scan={s} size={48} />
+                  </span>
+                  <span className="row-main">
+                    <span className="trunc qc-name">
+                      {s.id}
+                      {' · '}
+                      {s.desc}
+                    </span>
+                    <span className="row-l2">
+                      {labelOf(value(s)) || 'To rate'}
+                      {s.quality && ratings[s.id] && ratings[s.id] !== s.quality
+                        ? ` · XNAT says ${s.quality}`
+                        : ''}
+                    </span>
+                  </span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="p-row" style={{ alignItems: 'flex-end' }}>
         <div className="field" style={{ flex: 1, minWidth: '240px' }}>
           <label className="sr" htmlFor="qc-note">
@@ -2328,69 +2384,95 @@ function QcPanel({
 
 function AnnotatePanel({
   ctx,
-  item,
   session,
   recheck,
   ref,
 }: {
   ctx: Ctx;
-  item: Item;
   session: Session;
   recheck: () => void;
   ref: Ref<PanelHandle>;
 }) {
-  const extras = useLoad(() => ctx.api.extras(session.id), [session.id]);
-  const rois = ((extras.data && extras.data.assessors) || []).filter((a) => a.roi);
-  useImperativeHandle(ref, () => ({ found: rois.length }), [rois.length]);
+  const scans = useLoad(() => ctx.api.scans(session.id), [session.id]);
+  const found: Annotation[] = annotations(scans.data || []);
+  const name = new Map((scans.data || []).map((s) => [s.id, s.desc]));
+  const [ws, setWs] = useState(false);
+  const away = useRef(false);
+  useImperativeHandle(ref, () => ({ found: found.length }), [found.length]);
+  // Back from XNAT Workstation: look again for what was saved there.
+  useEffect(() => {
+    const back = () => {
+      if (!away.current) return;
+      away.current = false;
+      recheck();
+    };
+    window.addEventListener('focus', back);
+    return () => window.removeEventListener('focus', back);
+  }, [recheck]);
   return (
-    <section className="panel task-panel" aria-label="Annotation">
+    <section className="panel task-panel" aria-label="Annotations">
       <div className="p-row">
         <h3 style={{ margin: 0 }}>
           <Icon name="layers" />
-          {' Annotate in the viewer'}
+          {' Annotations'}
         </h3>
         <span className="actions">
           <button className="btn sm" onClick={recheck}>
             Check again
           </button>
-          <button className="btn sm primary" onClick={() => ctx.openViewer(session, recheck)}>
-            <Icon name="eye" />
-            Open viewer
+          <button
+            className="btn sm primary"
+            onClick={() => {
+              away.current = true;
+              openWorkstation(ctx, session, undefined, () => setWs(true));
+            }}
+          >
+            <Icon name="desktop" />
+            Open in XNAT Workstation
           </button>
         </span>
       </div>
-      {extras.loading ? (
-        <span className="muted">Looking for annotations in XNAT…</span>
-      ) : rois.length ? (
-        <>
-          <div className="list">
-            {rois.map((a) => (
-              <div key={a.id} className="li">
-                <Tile tone="rose" icon="layers" />
-                <span className="row-main">
-                  <span style={{ fontWeight: 600 }}>{a.label || a.type}</span>
-                  <span className="row-l2">
-                    {a.detail}
-                    {a.by ? ` · ${a.by}` : ''}
-                    {a.date ? ` · ${fmt.date(a.date)}` : ''}
-                  </span>
+      {scans.loading ? (
+        <Loading what="scans" />
+      ) : scans.error ? (
+        <Failed error={scans.error} />
+      ) : found.length ? (
+        <div className="list">
+          {found.map((a) => (
+            <div key={a.scan.id} className="li">
+              <Tile tone="rose" icon="layers" />
+              <span className="row-main">
+                <span style={{ fontWeight: 600 }}>
+                  {a.kind}
+                  {' · Scan '}
+                  {a.scan.id}
                 </span>
-              </div>
-            ))}
-          </div>
-          {item.state === 'todo' && (
-            <p className="muted" style={{ margin: '8px 0 0', fontSize: '13px' }}>
-              {'XNAT has '}
-              {fmt.plural(rois.length, 'annotation')}
-              {" on this session. Mark it annotated when you're done."}
-            </p>
-          )}
-        </>
+                <span className="row-l2">
+                  {a.source
+                    ? `on scan ${a.source}${name.get(a.source) ? ' · ' + name.get(a.source) : ''}`
+                    : a.scan.desc}
+                </span>
+              </span>
+            </div>
+          ))}
+        </div>
       ) : (
         <p className="muted" style={{ margin: 0, fontSize: '14px' }}>
-          No ROI collections or segmentations on this session yet. Draw in the viewer and save
-          there, then check again.
+          None yet.
         </p>
+      )}
+      {ws && (
+        <WorkstationModal
+          ctx={ctx}
+          session={session}
+          onClose={() => {
+            setWs(false);
+            if (ctx.api.annotated) {
+              ctx.api.annotated(session.id);
+              recheck();
+            }
+          }}
+        />
       )}
     </section>
   );
@@ -2399,6 +2481,7 @@ function AnnotatePanel({
 function ProcessPanel({
   ctx,
   wl,
+  item,
   session,
   run,
   runs,
@@ -2406,79 +2489,120 @@ function ProcessPanel({
 }: {
   ctx: Ctx;
   wl: OpenWorklist;
+  item: Item;
   session: Session;
   run: Run | undefined;
   runs: Runs;
   refresh: () => void;
 }) {
   const w = wl.w;
-  const [busy, setBusy] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const all = runs.runs?.get(session.id) || [];
+  const [state] = runState(ctx.me.username, item, all);
+  const onScans = w.command?.level === 'scan';
+  const scanNames = useScanNames(ctx, session, onScans);
+  const failedScans = latest(all)
+    .filter((r) => unfinished(r.status) && r.scan)
+    .map((r) => r.scan!);
+  const failedRun = latest(all).find((r) => RUN(r.status)[0] === 'Failed')?.id ?? null;
+  const [picked, setPicked] = useState<Run['id'] | null>(failedRun);
   const runStatus = run?.status;
   const prev = useRef(runStatus);
   useEffect(() => {
     if (runStatus && prev.current !== runStatus && RUN(runStatus)[2] === 'final') refresh();
     prev.current = runStatus;
   }, [runStatus, refresh]);
-  const launch = async () => {
-    const cmd = w.command;
-    if (!cmd || !confirm(`Run ${cmd.label} on ${session.label}?`)) return;
-    setBusy(true);
-    try {
-      await ctx.api.launch(cmd.wrapperId, cmd.root, [session.id]);
-      wl.update({ launched: true, count: 1 });
-      ctx.toast('Launched.');
-    } catch (e) {
-      ctx.toast(errorText(e));
-    }
-    setBusy(false);
+  const launched = (r: Launched) => {
+    setLaunching(false);
+    wl.update({ launched: true, count: r.launched, sessions: r.sessions });
+    ctx.toast(launchSummary(r));
     runs.reload();
   };
+  const since = fmt.rel(item.launchedAt);
+  const open = all.find((r) => r.id === picked) || null;
+  const what = (r: Run) =>
+    r.scan ? (
+      <>
+        {`Scan ${r.scan}`}
+        {scanNames.get(r.scan) && <span className="muted"> · {scanNames.get(r.scan)}</span>}
+      </>
+    ) : (
+      'Session'
+    );
   return (
     <section className="panel task-panel" aria-label="Processing">
       <div className="p-row">
         <h3 style={{ margin: 0 }}>
           <Icon name="orchestrator" /> {w.command ? w.command.label : 'No command'}
         </h3>
-        <span className="actions">
-          {run && run.at && (
-            <span className="muted" style={{ fontSize: '13px' }}>
-              {'Updated '}
-              {fmt.rel(when(run.at))}
-            </span>
-          )}
-          {RUN(runStatus)[2] !== 'final' && (
-            <button className="btn sm" onClick={runs.reload}>
-              Check now
+        {w.command &&
+          ctx.me.canLaunch &&
+          (state === 'Not run' || state === 'Complete' || RERUN.includes(state)) && (
+            <button className="btn sm primary" onClick={() => setLaunching(true)}>
+              {state === 'Not run'
+                ? 'Run on this session'
+                : onScans && failedScans.length
+                  ? 'Rerun unfinished scans'
+                  : RERUN.includes(state)
+                    ? 'Rerun'
+                    : 'Run again'}
             </button>
           )}
-          {w.command && ctx.me.canLaunch && (!run || RUN(run.status)[0] === 'Failed') && (
-            <button className="btn sm primary" disabled={busy} onClick={launch}>
-              {run ? 'Run again' : 'Run on this session'}
-            </button>
-          )}
-        </span>
       </div>
-      <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
-        {!run
-          ? 'Not run on this session yet.'
-          : RUN(run.status)[2] === 'live'
-            ? 'Running.'
-            : RUN(run.status)[0] === 'Complete'
-              ? 'Finished.'
-              : `The run ended with status “${run.status}”. `}
-        {run &&
-          RUN(run.status)[2] !== 'live' &&
-          RUN(run.status)[0] !== 'Complete' &&
-          legacyXnat(ctx) && (
+      {!run && (
+        <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
+          {state === 'Starting'
+            ? `Launched ${since}. Waiting to start.`
+            : state === 'Did not start'
+              ? `Launched ${since}, but it didn't start. `
+              : state === 'Launched'
+                ? `${nameOf(w, item.launchedBy)} launched it ${since}.`
+                : 'Not run yet.'}
+          {state === 'Did not start' && (
             <OutLink
               ctx={ctx}
               href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
               cls="link"
             >
-              See its log in the legacy view
+              See why in the legacy view
             </OutLink>
           )}
-      </p>
+        </p>
+      )}
+      {all.length > 0 && (
+        <RunTable
+          ctx={ctx}
+          runs={byScan(all)}
+          cols={[[onScans ? 'Scan' : 'Run', what]]}
+          picked={picked}
+          onPick={(r) => setPicked(picked === r.id ? null : r.id)}
+          name={(u) => nameOf(w, u) || u}
+        />
+      )}
+      {open && (
+        <RunPanel
+          key={open.id}
+          ctx={ctx}
+          run={open}
+          title={<b>{what(open)}</b>}
+          project={xnatProject(session)}
+          onChanged={runs.reload}
+        />
+      )}
+      {launching && w.command && (
+        <RunSheet
+          ctx={ctx}
+          command={w.command}
+          sessions={[session]}
+          only={onScans && failedScans.length ? { [session.id]: failedScans } : undefined}
+          title={`Run ${w.command.label}`}
+          warn={state === 'Complete' ? COMPLETE_AGAIN : undefined}
+          canEdit={w.role === 'owner'}
+          onSave={(patch) => wl.update(patch)}
+          onLaunched={(_c, r) => launched(r)}
+          onClose={() => setLaunching(false)}
+        />
+      )}
     </section>
   );
 }

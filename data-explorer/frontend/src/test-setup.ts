@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
-import { afterEach } from 'vitest';
+import { afterEach, vi } from 'vitest';
 
 afterEach(() => cleanup());
 
@@ -17,3 +17,10 @@ HTMLCanvasElement.prototype.getContext = (() => context) as never;
 
 // jsdom lays nothing out, so it has no scrolling to do.
 Element.prototype.scrollIntoView = () => {};
+
+// jsdom has no WebGL, so tests never load Cornerstone; viewer.test.tsx stands in for it.
+vi.mock('./cornerstone', () => ({
+  open: async () => {
+    throw new Error('No WebGL in tests.');
+  },
+}));

@@ -1778,12 +1778,24 @@ button.d-subject {
   grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr);
   align-items: start;
 }
-.s-body > .scanlist:only-child {
-  grid-column: 1 / -1;
+.s-side {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  position: sticky;
+  top: 16px;
+}
+.s-side .s-report {
+  position: static;
 }
 @container detail (max-width: 860px) {
   .s-body {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .s-side {
+    order: -1;
+    position: static;
   }
 }
 .scanlist {
@@ -1802,6 +1814,10 @@ button.d-subject {
 }
 .srow:hover {
   background: var(--hover);
+}
+.srow.on {
+  background: var(--sel);
+  box-shadow: inset 3px 0 0 var(--btn);
 }
 .srow-open {
   flex: 1;
@@ -1938,15 +1954,12 @@ button.d-subject {
   font: 500 10px var(--mono);
 }
 .stage-col {
-  --controls: 44px;
+  --controls: 108px;
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
   max-width: 640px;
-}
-.stage-col.chips-on {
-  --controls: 92px;
 }
 .stage {
   position: relative;
@@ -1955,8 +1968,37 @@ button.d-subject {
   border-radius: 14px;
   overflow: hidden;
   background: var(--viewer-bg);
-  cursor: ns-resize;
+  cursor: crosshair;
   touch-action: none;
+}
+.stage-img {
+  position: absolute;
+  inset: 0;
+}
+.viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.v-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.v-read {
+  color: var(--muted);
+  font: 12.5px var(--mono);
+}
+.v-bar .chips {
+  margin: 0;
+}
+.v-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
 }
 .ov {
   position: absolute;
@@ -1995,12 +2037,9 @@ button.d-subject {
 /* With room for it, the scan view fills the pane: the image as large as the height allows, the
    details beside it, nothing below the fold. */
 @container detail (min-width: 880px) and (min-height: 480px) {
-  .sv {
-    height: 100cqh;
-    padding-bottom: 16px;
-  }
   .sv-body {
-    flex: 1;
+    flex: none;
+    height: calc(100cqh - 96px);
     min-height: 0;
     container: sv / size;
     grid-template-columns: 88px auto minmax(280px, 1fr);
@@ -2020,28 +2059,12 @@ button.d-subject {
     overflow-y: auto;
   }
   .sv-panels {
-    height: 100%;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(240px, 1fr);
-    align-items: stretch;
-  }
-  .sv-dicom {
-    min-height: 0;
-  }
-  .sv-dicom .dhv {
-    flex: 1;
-    min-height: 0;
-  }
-  .sv-dicom .dh {
-    flex: 1;
-    min-height: 0;
-    max-height: none;
   }
 }
 @container side (min-width: 500px) {
   .sv-panels {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: auto minmax(240px, 1fr);
   }
 }
 @container detail (max-width: 1100px) {
@@ -2542,6 +2565,24 @@ tr.sel td {
 .files-g + .files-g {
   border-top: 1px solid var(--line-soft);
 }
+.files-b + .files-b {
+  border-top: 1px solid var(--line);
+}
+.files-bh {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0 4px;
+  font-size: 14px;
+}
+.files-bh .muted {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.files-b .files-g {
+  padding-left: 12px;
+}
 .files-h {
   display: flex;
   align-items: center;
@@ -2623,6 +2664,263 @@ tr.sel td {
   gap: 12px;
   border-color: var(--indigo-line);
 }
+.run-log,
+.run-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.run-detail .label {
+  margin-bottom: 4px;
+}
+.run-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin: 0;
+  font-size: 13px;
+}
+.run-facts dt {
+  color: var(--muted);
+}
+.run-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.run-inputs {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+}
+.run-inputs > div {
+  display: contents;
+}
+.run-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.run-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The Run menu and the run sheet. */
+.menu-head {
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line-soft);
+}
+.cmd-choice,
+.sheet-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cmd-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cmd-card > span:not(.cmd-meta) {
+  flex: 1;
+  min-width: 0;
+}
+.cmd-meta {
+  margin-left: auto;
+  padding-left: 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cmd-fixed {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+}
+.sheet-on {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.cmd-about {
+  max-width: 48ch;
+  white-space: normal;
+}
+/* Runs: a table, with the launch or run picked open beside or below it. */
+.runs-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.runs-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.runs-split.open {
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+}
+@media (max-width: 1100px) {
+  .runs-split.open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.launch-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 16px;
+}
+.launch-runs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.launch-runs li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.launch-run {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  font-size: 13.5px;
+  text-align: left;
+  color: var(--ink);
+  cursor: pointer;
+}
+.launch-run:hover,
+.launch-run.on {
+  background: var(--sel);
+}
+.run-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bar);
+}
+.run-panel summary {
+  font-size: 13.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.run-panel details[open] summary {
+  margin-bottom: 10px;
+}
+.row-link {
+  color: var(--ink);
+  text-align: left;
+}
+.launch-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.seg-bar {
+  display: flex;
+  gap: 2px;
+  width: 90px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+.seg-bar i {
+  min-width: 4px;
+}
+.seg-bar i.t-emerald {
+  background: var(--emerald-ink);
+}
+.seg-bar i.t-rose {
+  background: var(--rose-ink);
+}
+.seg-bar i.t-amber {
+  background: var(--amber-ink);
+}
+.seg-bar i.t-indigo {
+  background: var(--indigo-ink);
+}
+.seg-bar i.t-slate {
+  background: var(--muted);
+}
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--emerald-text);
+}
+.live i {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--emerald-ink);
+}
+/* A command's inputs, in the run sheet. */
+.inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.inp {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 13.5px;
+}
+.inp legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.inp-bool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.inp-about {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.inputs details summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.inputs details .inputs {
+  margin-top: 12px;
+}
 .task-panel h3 {
   display: inline-flex;
   gap: 8px;
@@ -2635,9 +2933,51 @@ tr.sel td {
   border-radius: 12px;
   overflow: hidden;
 }
-.qc-list.open {
-  max-height: 220px;
+.qc-one {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 520px) minmax(240px, 1fr);
+  align-items: start;
+}
+.qc-one.open {
+  grid-template-columns: minmax(0, 1fr);
+}
+.qc-one .qc-list {
+  max-height: 640px;
   overflow-y: auto;
+}
+.qc-one.open .qc-list {
+  max-height: 220px;
+}
+.qc-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.qc-rate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.qc-at {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 13.5px;
+}
+.qc-rate .seg button {
+  padding: 6px 12px;
+}
+@container detail (max-width: 860px) {
+  .qc-one {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .task-panel:focus {
   outline: none;
@@ -2681,8 +3021,8 @@ tr.sel td {
 }
 .qc-thumb {
   flex: none;
-  width: 56px;
-  height: 56px;
+  width: 48px;
+  height: 48px;
   border-radius: 8px;
   overflow: hidden;
   background: var(--viewer-bg);

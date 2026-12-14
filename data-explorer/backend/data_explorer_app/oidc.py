@@ -184,6 +184,21 @@ class OidcClient:
         self._store(key, tokens)
         return token
 
+    async def client_token(self, scope: str) -> str:
+        """A token for the app itself (client-credentials grant), with no user. Cached per scope
+        until it nears expiry."""
+        key = _key(f"client_credentials\n{scope}")
+        if (cached := self._fresh(key)) is not None:
+            return cached
+        tokens = await self._token_request(
+            {"grant_type": "client_credentials", "scope": scope}
+        )
+        token = tokens.get("access_token")
+        if not isinstance(token, str) or not token:
+            raise HTTPException(502, UNAVAILABLE)
+        self._store(key, tokens)
+        return token
+
     async def _token_request(
         self, data: dict[str, str], refused: str = UNAVAILABLE
     ) -> dict[str, Any]:

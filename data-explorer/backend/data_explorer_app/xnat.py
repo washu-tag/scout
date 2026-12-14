@@ -34,10 +34,11 @@ ALLOWED_PATHS = [
         r"^/data/experiments$",
         rf"^/data/experiments/{ID}/(scans|assessors|resources|files)$",
         rf"^/data/experiments/{ID}/scans/{_LABEL}/resources$",
+        rf"^/data/experiments/{ID}/scans/{_LABEL}/resources/{_LABEL}/files$",
         r"^/data/prearchive/projects$",
         rf"^/data/prearchive/projects/{ID}/{ID}/{ID}/logs$",
         r"^/data/services/dicomdump$",
-        rf"^/xapi/experiments/{ID}/scan/{_LABEL}/(thumbnail|snapshot)(/[1-9]X[1-9])?$",
+        rf"^/xapi/experiments/{ID}/scan/{_LABEL}/thumbnail$",
     )
 ]
 ALLOWED_PARAMS = {
@@ -210,11 +211,16 @@ async def fetch(
 
 
 async def json_get(
-    settings: Settings, token: str, path: str, query: dict[str, str]
+    settings: Settings,
+    token: str,
+    path: str,
+    query: dict[str, str],
+    limit: int | None = None,
 ) -> object:
-    """XNAT's JSON answer to a GET the backend builds from checked values."""
+    """XNAT's JSON answer to a GET the backend builds from checked values, of at most `limit`
+    bytes or else max_json_bytes."""
     body, content_type = await fetch(
-        settings, token, path, query, settings.max_json_bytes
+        settings, token, path, query, limit or settings.max_json_bytes
     )
     if content_type != "application/json":
         raise HTTPException(502, NOT_JSON)
@@ -321,6 +327,20 @@ async def put_fields(
     await _write(settings, token, "PUT", path, params=fields)
 
 
+async def post(
+    settings: Settings,
+    token: str,
+    path: str,
+    body: dict | None = None,
+    params: dict[str, str] | None = None,
+) -> None:
+    """POSTs as the user, with a JSON body or none, for an action XNAT answers with nothing to
+    read."""
+    await _write(
+        settings, token, "POST", path, ok=(200, 201, 204), json=body, params=params
+    )
+
+
 async def change_member(
     settings: Settings, token: str, method: str, project: str, group: str, login: str
 ) -> None:
@@ -375,51 +395,6 @@ async def delete_incoming(
     await _write(
         settings, token, "DELETE", "/data" + _incoming(project, timestamp, name)
     )
-
-
-async def prepare_viewer(
-    settings: Settings, token: str, project: str, session: str
-) -> dict:
-    """Readies XNAT's viewer for a session as XNAT's own session page does: the viewer reads a
-    description of the session that XNAT writes on first use, as JSON or, for sessions XNAT
-    serves over DICOMweb, as DICOMweb metadata."""
-    slow = _slow(settings)
-    ids = f"/projects/{quote(project, safe='')}/experiments/{quote(session, safe='')}"
-
-    async def read(path: str, **request) -> tuple[int, bytes]:
-        status, body, _ = await _read(
-            settings, token, "GET", path, settings.max_json_bytes, slow, **request
-        )
-        return status, body
-
-    async def ensure(path: str) -> None:
-        status, body = await read(path + "/exists")
-        if status == 404:
-            await _write(settings, token, "POST", path, timeout=slow)
-        elif status not in (200, 201):
-            raise _refused(status, body)
-
-    await ensure("/xapi/viewer" + ids)
-    status, described = await read(
-        "/xapi/viewer" + ids, headers={"accept": "application/json"}
-    )
-    if status != 200:
-        raise _refused(status, described)
-    body = _loads(described) if described else {}
-    if not isinstance(body, dict):
-        raise HTTPException(502, "XNAT did not describe the session.")
-    if body.get("isDicomWeb"):
-        await ensure("/xapi/viewerDicomweb" + ids)
-        return {"viewable": True}
-    studies = body.get("studies") or []
-    viewable = any(
-        series.get("instances")
-        for study in studies
-        if isinstance(study, dict)
-        for series in study.get("series") or []
-        if isinstance(series, dict)
-    )
-    return {"viewable": viewable}
 
 
 async def get(

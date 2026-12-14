@@ -1,7 +1,7 @@
 /* What kind of scan or session this is: from XNAT's own fields where it has them, and from the
    scan's name only where nothing else says. */
 
-import type { Scan, Session } from './types';
+import type { FileGroup, Scan, Session } from './types';
 
 // Scans that hold no images: structured reports, key-object selections, presentation states.
 const NON_IMAGE_MODALITIES = new Set(['SR', 'KO', 'PR', 'DOC']);
@@ -38,3 +38,27 @@ export const isMr = (session: Pick<Session, 'xsiType' | 'modality'>) =>
   session.xsiType
     ? /^xnat:(?:mr|petmr)SessionData$/.test(session.xsiType)
     : modalities(session.modality).includes('MR');
+
+export interface FileBlock {
+  key: string;
+  kind: string;
+  owner: string;
+  groups: FileGroup[];
+  size: number;
+  count: number;
+}
+
+/** A session's file groups by the scan, assessor or session they belong to, in listing order. */
+export function bySeries(groups: FileGroup[]): FileBlock[] {
+  const blocks = new Map<string, FileBlock>();
+  for (const g of groups) {
+    const key = `${g.kind}:${g.owner}`;
+    if (!blocks.has(key))
+      blocks.set(key, { key, kind: g.kind, owner: g.owner, groups: [], size: 0, count: 0 });
+    const b = blocks.get(key)!;
+    b.groups.push(g);
+    b.size += g.size;
+    b.count += g.files.length;
+  }
+  return [...blocks.values()];
+}

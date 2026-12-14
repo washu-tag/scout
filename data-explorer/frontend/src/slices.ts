@@ -1,6 +1,6 @@
 /* Synthetic slices for sample mode: procedurally drawn CT and MR anatomy, windowed like a
  viewer would, so the design shows images without any real data. Live mode never uses this;
- it shows XNAT's own thumbnails and montages. */
+ it shows XNAT's thumbnails and real DICOM. */
 import type { Scan } from './types';
 
 type Features = ReturnType<typeof features>;
@@ -186,11 +186,30 @@ function localizer(head: boolean, x: number, y: number) {
   return 0.55;
 }
 
+// The value at (x, y) of slice position t: Hounsfield-like units for CT, a 0..1 signal for MR
+// and localizers.
+function sampler(scan: Scan, t: number) {
+  const kind = scan.kind || 'ct-chest';
+  const f = features(scan.seed || 7);
+  const isMr = /^(?:mr|loc)/.test(kind);
+  const noise = mulberry((scan.seed || 7) + Math.round(t * 997));
+  const at = (x: number, y: number) =>
+    kind.startsWith('loc')
+      ? localizer(kind === 'loc-head', x, y) + (noise() - 0.5) * 0.04
+      : isMr
+        ? mr(kind, x, y, t, f) + (noise() - 0.5) * (kind.endsWith('dwi') ? 0.12 : 0.04)
+        : ct(kind, x, y, t, f) + (noise() - 0.5) * 30;
+  return { kind, isMr, at };
+}
+
+/** Whether a sample scan has images; a dose report or stub draws a page instead. */
+export const sampleHasImages = (scan: Scan) => !/^(?:dose|stub|seg)$/.test(scan.kind || '');
+
 export const drawSlice = function (
   canvas: HTMLCanvasElement,
   scan: Scan,
   t: number,
-  opts?: { size?: number; win?: string; seg?: boolean },
+  opts?: { size?: number; win?: string },
 ) {
   const size = (opts && opts.size) || 192;
   if (canvas.width !== size) {
@@ -199,14 +218,14 @@ export const drawSlice = function (
   }
   const ctx = canvas.getContext('2d')!;
   const kind = scan.kind || 'ct-chest';
-  if (kind === 'dose' || kind === 'stub') {
+  if (!sampleHasImages(scan)) {
     ctx.fillStyle = '#0b0f19';
     ctx.fillRect(0, 0, size, size);
     ctx.fillStyle = '#cbd5e1';
     ctx.font = `${Math.round(size / 14)}px ui-monospace, monospace`;
     ctx.textAlign = 'center';
-    if (kind === 'stub') {
-      ctx.fillText('No image data', size / 2, size / 2);
+    if (kind !== 'dose') {
+      ctx.fillText(kind === 'seg' ? 'Segmentation' : 'No image data', size / 2, size / 2);
       return;
     }
     ctx.fillText('Dose report', size / 2, size * 0.3);
@@ -220,112 +239,40 @@ export const drawSlice = function (
       );
     return;
   }
-  const f = features(scan.seed || 7);
+  const { isMr, at } = sampler(scan, t);
   const win = (opts && opts.win) || defaultWindow(scan);
-  const isMr = /^(?:mr|loc)/.test(kind);
   const w =
     (isMr ? WINDOWS.mr : WINDOWS.ct).find((x) => x.id === win) ||
     (isMr ? WINDOWS.mr[0] : WINDOWS.ct[0]);
   const img = ctx.createImageData(size, size);
-  const noise = mulberry((scan.seed || 7) + Math.round(t * 997));
-  const segOn = opts && opts.seg;
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
-      const x = (px / size) * 2 - 1,
-        y = (py / size) * 2 - 1;
-      let v,
-        lesion = false;
-      if (kind.startsWith('loc')) v = localizer(kind === 'loc-head', x, y) + (noise() - 0.5) * 0.04;
-      else if (isMr)
-        v = mr(kind, x, y, t, f) + (noise() - 0.5) * (kind.endsWith('dwi') ? 0.12 : 0.04);
-      else {
-        const hu = ct(kind, x, y, t, f) + (noise() - 0.5) * 30;
-        v = (hu - (w.l - w.w / 2)) / w.w;
-        if (segOn && kind.startsWith('ct-abd'))
-          for (const L of f.lesions)
-            if (
-              Math.abs(t - L.t) < L.r * 3 &&
-              e(x, y, L.x, L.y, L.r, L.r) < 1 &&
-              e(x, y, -0.33, -0.06, 0.42, 0.36 * (1.1 - t * 0.6)) < 1
-            )
-              lesion = true;
-      }
-      if (isMr) v = (v - (w.l - w.w / 2)) / w.w;
+      const v = (at((px / size) * 2 - 1, (py / size) * 2 - 1) - (w.l - w.w / 2)) / w.w;
       const g = Math.max(0, Math.min(255, Math.round(v * 255)));
       const i = (py * size + px) * 4;
-      if (lesion) {
-        img.data[i] = Math.min(255, 120 + g * 0.6);
-        img.data[i + 1] = g * 0.45;
-        img.data[i + 2] = g * 0.5;
-      } else {
-        img.data[i] = g;
-        img.data[i + 1] = g;
-        img.data[i + 2] = g;
-      }
+      img.data[i] = g;
+      img.data[i + 1] = g;
+      img.data[i + 2] = g;
       img.data[i + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
 };
 
-// One tile of an XNAT montage (rows x cols of evenly spaced slices) drawn to fill the canvas.
-export const drawTile = function (
-  canvas: HTMLCanvasElement,
-  image: HTMLImageElement,
-  index: number,
-  grid: number,
-) {
-  const size = 512;
-  if (canvas.width !== size) {
-    canvas.width = size;
-    canvas.height = size;
-  }
-  const ctx = canvas.getContext('2d')!;
-  const tw = image.naturalWidth / grid,
-    th = image.naturalHeight / grid;
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, size, size);
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(
-    image,
-    (index % grid) * tw,
-    Math.floor(index / grid) * th,
-    tw,
-    th,
-    0,
-    0,
-    size,
-    size,
-  );
-};
-
-/** How many of a montage's tiles hold an image. XNAT fills the tiles in order, one per slice, and
-    leaves the rest black, so a series with fewer slices than tiles ends in empty ones. */
-export function filledTiles(rgba: ArrayLike<number>, width: number, height: number, grid: number) {
-  const tw = Math.floor(width / grid),
-    th = Math.floor(height / grid);
-  for (let t = grid * grid - 1; t > 0; t--) {
-    const x0 = (t % grid) * tw,
-      y0 = Math.floor(t / grid) * th;
-    for (let y = y0; y < y0 + th; y++)
-      for (let x = x0; x < x0 + tw; x++) {
-        const k = (y * width + x) * 4;
-        if (rgba[k] || rgba[k + 1] || rgba[k + 2]) return t + 1;
-      }
-  }
-  return 1;
-}
-
-export function montageTiles(image: HTMLImageElement, grid: number) {
-  const c = document.createElement('canvas');
-  c.width = image.naturalWidth;
-  c.height = image.naturalHeight;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return grid * grid;
-  ctx.drawImage(image, 0, 0);
-  try {
-    return filledTiles(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, grid);
-  } catch {
-    return grid * grid;
-  }
+/** One slice of a sample scan as stored values: CT in Hounsfield units, MR scaled to 0..1000. */
+export function sliceValues(scan: Scan, t: number, size: number) {
+  const { isMr, at } = sampler(scan, t);
+  const out = new Int16Array(size * size);
+  for (let py = 0; py < size; py++)
+    for (let px = 0; px < size; px++) {
+      const v = at((px / size) * 2 - 1, (py / size) * 2 - 1);
+      out[py * size + px] = Math.round(isMr ? Math.max(0, v) * 1000 : Math.max(-1024, v));
+    }
+  const w = (isMr ? WINDOWS.mr : WINDOWS.ct).find((x) => x.id === defaultWindow(scan))!;
+  return {
+    values: out,
+    modality: isMr ? 'MR' : 'CT',
+    center: isMr ? Math.round(w.l * 1000) : w.l,
+    width: isMr ? Math.round(w.w * 1000) : w.w,
+  };
 }

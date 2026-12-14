@@ -57,6 +57,9 @@ spec:
             {{- if .Values.processing.launch }}
             - {name: DATA_EXPLORER_ALLOW_LAUNCH, value: "true"}
             {{- end }}
+            {{- with .Values.processing.commands }}
+            - {name: DATA_EXPLORER_PROCESSING_COMMANDS, value: {{ toJson . | quote }}}
+            {{- end }}
             {{- if not .Values.downloads.show }}
             - {name: DATA_EXPLORER_SHOW_DOWNLOADS, value: "false"}
             {{- end }}
@@ -71,6 +74,9 @@ spec:
             - name: DATA_EXPLORER_LLM_API_KEY
               valueFrom: {secretKeyRef: {name: {{ .Values.llm.apiKeySecret.name }}, key: {{ required "llm.apiKeySecret.key is required" .Values.llm.apiKeySecret.key }}}}
             {{- end }}
+            {{- end }}
+            {{- if .Values.notifications.enabled }}
+            - {name: DATA_EXPLORER_NOTIFICATIONS_URL, value: {{ .Values.notifications.launchpadUrl | quote }}}
             {{- end }}
             {{- if .Values.database.secretName }}
             - name: DATA_EXPLORER_DATABASE_URL

@@ -3,9 +3,17 @@ import logging
 import re
 import secrets
 from contextlib import asynccontextmanager
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
-from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
+from fastapi import (
+    BackgroundTasks,
+    Body,
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -16,6 +24,7 @@ from . import (
     downloads,
     llm,
     members,
+    notices,
     process,
     projects,
     report,
@@ -49,11 +58,12 @@ PUBLIC_PREFIXES = ("/auth/", "/healthz", "/readyz", "/api/")
 # cannot send, from a signed-in session, with a body of at most MAX_BODY_BYTES.
 MAX_BODY_BYTES = 1024 * 1024
 LAUNCH_PATH = "/api/process/launch"
+RUNS_PATH = "/api/process/runs"
+SETTINGS_PATH = "/api/process/settings"
 LISTS_PATH = "/api/worklists"
 PREPARE_PATH = "/api/archive/prepare"
 DOWNLOADS_PATH = "/api/downloads"
 SIZE_PATH = "/api/archive/size"
-VIEWER_PATH = "/api/viewer"
 SCANS_PATH = "/api/scans"
 PROJECTS_PATH = "/api/projects"
 INCOMING_PATH = "/api/incoming"
@@ -75,17 +85,12 @@ log = logging.getLogger(__name__)
 
 
 def content_security_policy(settings: Settings) -> str:
-    # XNAT's viewer frame signs in to XNAT through Keycloak, which sends it straight back while
-    # the user's Keycloak session lasts, so the frame may load both.
-    frames = dict.fromkeys(
-        f"{u.scheme}://{u.netloc}"
-        for u in map(urlsplit, (settings.xnat_url, settings.oidc_issuer))
-    )
+    # The image viewer decodes compressed DICOM with WebAssembly in workers it loads from here.
     return (
-        "default-src 'self'; img-src 'self' data: blob:; "
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; "
+        "img-src 'self' data: blob:; "
         "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
-        f"frame-src {' '.join(frames)}; "
-        "object-src 'none'; base-uri 'none'; form-action 'self'; "
+        "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; "
         f"frame-ancestors {settings.frame_ancestors}"
     )
 
@@ -124,8 +129,10 @@ def writable(request: Request, app_origin: str) -> bool:
         allowed = method == "POST"
     elif path.startswith(DOWNLOADS_PATH + "/"):
         allowed = method == "PATCH"
-    elif path.startswith(VIEWER_PATH + "/"):
+    elif path.startswith(RUNS_PATH + "/") and path.endswith("/kill"):
         allowed = method == "POST"
+    elif path.startswith(SETTINGS_PATH + "/"):
+        allowed = method == "PUT"
     elif path.startswith(SCANS_PATH + "/") and path.endswith("/quality"):
         allowed = method == "PUT"
     elif path == LISTS_PATH or path.startswith(LISTS_PATH + "/"):
@@ -335,11 +342,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         login_cookie(response, state, None)
         return response
 
+    def display_name(request: Request, user) -> str:
+        return (read_session(request) or {}).get("name") or user.username
+
     @app.get("/api/me")
     async def me(request: Request, user: CurrentUser):
-        session = read_session(request) or {}
         settings = app.state.settings
-        name = session.get("name") or user.username
+        name = display_name(request, user)
         if app.state.lists:
             try:
                 await app.state.lists.seen(user.username, name)
@@ -464,13 +473,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not found:
             raise HTTPException(404, "This session is not in your XNAT projects.")
         return found
-
-    @app.post(VIEWER_PATH + "/{session_id}")
-    async def prepare_viewer(session_id: str, user: CurrentUser):
-        found = await one_session(user, session_id)
-        return await xnat.prepare_viewer(
-            app.state.settings, user.token, found["project"], session_id
-        )
 
     # The one field the app writes on a scan, as the signed-in user: XNAT decides who may.
     @app.put(SCANS_PATH + "/{session_id}/{scan_id}/quality")
@@ -670,13 +672,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"requests": await app.state.lists.access_requests(project, mine)}
 
     @app.post(PROJECTS_PATH + "/{project}/access")
-    async def ask_access(project: str, user: CurrentUser, body: dict = Body()):
+    async def ask_access(
+        project: str,
+        request: Request,
+        user: CurrentUser,
+        background: BackgroundTasks,
+        body: dict = Body(),
+    ):
         members.check(project)
         if await role_in(user, project) != "none":
             raise HTTPException(409, "You can already open this project.")
         role = body.get("role") or "collaborator"
         await requests_store().ask_access(
             project, user.username, role, body.get("note") or ""
+        )
+        background.add_task(
+            notices.access_requested,
+            app.state.settings,
+            app.state.oidc,
+            user.token,
+            project,
+            user.username,
+            display_name(request, user),
+            role,
         )
         return {"asked": role}
 
@@ -689,7 +707,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post(PROJECTS_PATH + "/{project}/access/{login}")
     async def answer_access(
-        project: str, login: str, user: CurrentUser, body: dict = Body()
+        project: str,
+        login: str,
+        user: CurrentUser,
+        background: BackgroundTasks,
+        body: dict = Body(),
     ):
         members.check(project, login)
         if await role_in(user, project) != "owner":
@@ -701,6 +723,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not asked:
             raise HTTPException(404, "This request was already answered.")
         approve = body.get("approve")
+        role = None
         if approve is True:
             role = body.get("role") or asked[0]["role"]
             members.check(project, login, role)
@@ -708,6 +731,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif approve is not False:
             raise HTTPException(400, "Approve or decline the request.")
         await store.drop_request(project, login)
+        background.add_task(
+            notices.access_answered,
+            app.state.settings,
+            app.state.oidc,
+            project,
+            login,
+            role,
+        )
         return {"approved": approve}
 
     # A session waiting in XNAT's prearchive, archived or deleted as the signed-in user: XNAT
@@ -834,28 +865,85 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         found = await process.commands(app.state.settings, user.token, project, xsiType)
         return {"commands": found}
 
-    @app.get("/api/process/runs")
-    async def process_runs(user: CurrentUser, project: str):
+    @app.get("/api/process/commands/{command_id}")
+    async def process_wrappers(command_id: int, user: CurrentUser):
         return {
-            "runs": await process.runs(
-                app.state.settings, user.token, project, xnat.login(user.username)
+            "wrappers": await process.wrappers(
+                app.state.settings, user.token, command_id
             )
         }
+
+    @app.get("/api/process/inputs")
+    async def process_inputs(
+        user: CurrentUser,
+        project: str,
+        root: str,
+        session: str,
+        wrapper_id: int = Query(alias="wrapperId"),
+        scan: str | None = None,
+    ):
+        return {
+            "inputs": await process.inputs(
+                app.state.settings, user.token, project, wrapper_id, root, session, scan
+            )
+        }
+
+    @app.get(RUNS_PATH)
+    async def process_runs(user: CurrentUser, project: str):
+        return {"runs": await process.runs(app.state.settings, user.token, project)}
+
+    @app.get(RUNS_PATH + "/{container}")
+    async def process_run(container: str, user: CurrentUser):
+        return await process.detail(app.state.settings, user.token, container)
+
+    @app.get(RUNS_PATH + "/{container}/log/{file}")
+    async def process_log(
+        container: str,
+        file: str,
+        user: CurrentUser,
+        since: str | None = Query(None, max_length=40),
+    ):
+        return await process.log(app.state.settings, user.token, container, file, since)
+
+    @app.put(SETTINGS_PATH + "/{project}/{wrapper_id}/defaults")
+    async def process_defaults(
+        project: str,
+        wrapper_id: int,
+        user: CurrentUser,
+        inputs: dict[str, str] = Body(embed=True),
+    ):
+        await process.save_defaults(
+            app.state.settings, user.token, project, wrapper_id, inputs
+        )
+        return {"ok": True}
+
+    @app.post(RUNS_PATH + "/{container}/kill")
+    async def process_kill(
+        container: str, user: CurrentUser, project: str = Body(embed=True)
+    ):
+        await process.kill(app.state.settings, user.token, project, container)
+        return {"ok": True}
 
     @app.post(LAUNCH_PATH)
     async def process_launch(
         user: CurrentUser,
         wrapper_id: int = Body(alias="wrapperId"),
         root: str = Body(),
-        sessions: list[str] = Body(max_length=process.MAX_LAUNCH),
+        sessions: list[str] = Body([], max_length=process.MAX_LAUNCH),
+        scans: list[dict[str, str]] = Body([], max_length=process.MAX_LAUNCH),
+        inputs: dict[str, str] | None = Body(None),
     ):
+        targets = [(s, None) for s in sessions] + [
+            (t.get("session"), t.get("scan")) for t in scans
+        ]
         return await process.launch(
             app.state.settings,
             user.token,
             wrapper_id,
             root,
-            sessions,
-            await project_of(user, sessions),
+            targets,
+            await project_of(user, [s for s, _ in targets]),
+            inputs,
         )
 
     def lists() -> worklists.Store:

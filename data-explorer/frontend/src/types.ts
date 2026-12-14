@@ -155,14 +155,13 @@ export interface Scan {
   modality: string;
   note: string;
   uid: string;
-  // XNAT's scan type, such as xnat:mrScanData; the sample site leaves it out.
+  // XNAT's scan type, such as xnat:mrScanData.
   xsiType?: string;
   live?: boolean;
   kind?: string;
   seed?: number;
   files?: number;
   size?: number;
-  seg?: boolean;
 }
 
 /** One element of a DICOM header. */
@@ -176,6 +175,9 @@ export interface DicomTag {
   /** The named fields XNAT decodes from a Siemens CSA private header. */
   fields?: DicomTag[];
 }
+
+/** A scan's DICOM files to fetch, or sample mode's synthetic ones made on demand. */
+export type ImageSource = { urls: string[] } | { count: number; image: (i: number) => ArrayBuffer };
 
 export interface Resource {
   label: string;
@@ -192,7 +194,6 @@ export interface Assessor {
   by?: string;
   date: string;
   tone: Tone;
-  roi?: boolean;
 }
 
 export interface Extras {
@@ -267,21 +268,90 @@ export interface Command {
   description: string;
   image: string;
   root: string;
-  enabled: boolean;
+}
+
+/** An input a user may set on a command. A password's value is never read back. */
+export interface CommandInput {
+  name: string;
+  label: string;
+  description: string;
+  type: 'text' | 'password' | 'boolean' | 'select-one' | 'select-many' | 'other';
+  required: boolean;
+  advanced: boolean;
+  options: string[];
+  default: string;
+  hasDefault: boolean;
+}
+
+/** Input values by name, as Container Service takes them. */
+export type InputValues = Record<string, string>;
+
+/** What a command runs on: a session, or one of its scans. */
+export type CommandLevel = 'session' | 'scan';
+/** Where one run goes: a session, or a scan in it. */
+export interface Target {
+  session: string;
+  scan?: string;
 }
 
 export interface Run {
   id: number | string;
   session: string;
+  /** The scan a scan command ran on. */
+  scan?: string | null;
   wrapperId: number;
   at: number | string;
   status: string;
+  /** Who launched it. */
+  user?: string;
+  /** When XNAT made it, soon after the launch that queued it. */
+  launched?: number | string | null;
+  /** Container Service's ID for the launch that queued it, shared by that launch's runs. */
+  launch?: string;
+  commandId?: number | null;
+  /** The command input it ran on, as session or scan. */
+  root?: string;
+  image?: string;
+  /** Container Service's backend for the run, such as kubernetes. */
+  backend?: string;
+}
+
+/** Part of a run's log: all of it when ``whole``, else what came after the last poll. */
+export interface RunLog {
+  text: string;
+  /** Where to poll from next; null once the run is over. */
+  since: string | null;
+  done: boolean;
+  whole: boolean;
+  tooLarge: boolean;
+}
+export type LogFile = 'stdout' | 'stderr';
+
+/** What a run ran with and made, as XNAT shows it to the reader: to anyone but its launcher and
+    the project's owners, XNAT gives the status alone (``redacted``). */
+export interface RunDetail {
+  id: Run['id'];
+  status: string;
+  at: number | string | null;
+  user: string;
+  image: string;
+  exitCode: string | null;
+  redacted: boolean;
+  inputs: { name: string; value: string }[];
+  outputs: { name: string; label: string; type: string }[];
+  history: { status: string; at: number | string | null; message: string; by: string | null }[];
 }
 
 export interface Launched {
   launched: number;
   failed: number;
   messages: string[];
+  /** The sessions XNAT took a run for. */
+  sessions?: string[];
+  /** When the launch started, by this browser's clock. */
+  at?: number;
+  /** Scans the choice picked whose type XNAT doesn't take the command for, left out. */
+  skipped?: number;
 }
 
 export interface Filter {
@@ -328,6 +398,12 @@ export interface WorklistCommand {
   name?: string;
   description?: string;
   image?: string;
+  level?: CommandLevel;
+  /** Values that differ from the project's defaults. Never a password. */
+  inputs?: InputValues;
+  /** For a scan command: the words a scan's type or series description holds to be run on, comma
+      separated; every scan when empty. */
+  scans?: string;
 }
 
 export interface Counts {
@@ -369,6 +445,9 @@ export interface WorklistItem {
   doneBy: string | null;
   doneAt: string | null;
   result: ItemResult;
+  /** On a processing worklist: who last launched the command on it from here, and when. */
+  launchedBy?: string | null;
+  launchedAt?: string | null;
 }
 
 export interface Member {
@@ -415,9 +494,12 @@ export interface NewWorklist {
 export interface WorklistPatch {
   launched?: boolean;
   count?: number;
+  sessions?: string[];
   name?: string;
   kind?: WorklistKind;
   command?: WorklistCommand | null;
+  inputs?: InputValues;
+  scans?: string;
 }
 
 export interface Person {
@@ -519,7 +601,8 @@ export interface Api extends ListStore {
   scanResources(session: string, scan: string): Promise<Resource[]>;
   dicomHeader(session: Session, scan: Scan): Promise<DicomTag[]>;
   setScanQuality(session: string, scan: string, quality: string): Promise<unknown>;
-  prepareViewer(session: Session): Promise<{ viewable: boolean }>;
+  /** Where a scan's DICOM images come from; null when it has none. */
+  images(session: string, scan: Scan): Promise<ImageSource | null>;
   extras(session: string): Promise<Extras>;
   people(project: string): Promise<ProjectPerson[]>;
   requests(project: string): Promise<AccessRequest[]>;
@@ -541,8 +624,29 @@ export interface Api extends ListStore {
   files(session: string): Promise<FileGroup[]>;
   refresh(session: string): void;
   commands(project: string, xsiType: string): Promise<Command[]>;
+  /** The inputs of a command, with the project's defaults, read for one sample session. */
+  commandInputs(
+    project: string,
+    wrapperId: number,
+    root: string,
+    session: string,
+    scan?: string,
+  ): Promise<CommandInput[]>;
   runs(project: string): Promise<Run[]>;
-  launch(wrapperId: number, root: string, sessions: string[]): Promise<Launched>;
+  /** The names of a command's wrappers, to label its runs. */
+  commandWrappers(commandId: number): Promise<{ wrapperId: number; name: string; label: string }[]>;
+  runDetail(id: Run['id']): Promise<RunDetail>;
+  runLog(id: Run['id'], file: LogFile, since?: string | null): Promise<RunLog>;
+  /** Stops a run; XNAT lets its launcher, the project's owners and site data admins. */
+  kill(project: string, id: Run['id']): Promise<unknown>;
+  /** Sets a project's defaults for a command's inputs; XNAT lets the project's owners. */
+  saveCommandDefaults(project: string, wrapperId: number, inputs: InputValues): Promise<unknown>;
+  launch(
+    wrapperId: number,
+    root: string,
+    targets: Target[],
+    inputs?: InputValues,
+  ): Promise<Launched>;
   annotated?(session: string): void;
   downloadUrl(path: string, zip?: boolean): string | null;
   /** A small file from the Files listing, decoded as UTF-8 text. */
@@ -560,7 +664,6 @@ export interface Api extends ListStore {
   recordsZips(): boolean;
   interpret(q: string): Promise<Interpreted>;
   thumb(session: string, scan: Scan): string | null;
-  montage(session: string, scan: Scan): string | null;
   recent(): Recent[];
   xnatUrl(): string;
 }
