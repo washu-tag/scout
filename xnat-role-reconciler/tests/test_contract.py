@@ -4,7 +4,7 @@
 means the fakes answer as those services do. The account-sync cases also run
 against the real XNAT and Keycloak with CONTRACT_REAL=1, XNAT_URL,
 XNAT_ADMIN_PASSWORD, KC_URL, KC_ADMIN_PASSWORD, and KUBECTL and
-XNAT_NAMESPACE for the SQL setups; they change data, so only on a testbed.
+XNAT_NAMESPACE for the SQL setups; they change data, so only on a throwaway install.
 XNAT_URL must reach XNAT's Service directly, for example
 `kubectl port-forward -n xnat svc/<XNAT service> 8080:80` with
 XNAT_URL=http://localhost:8080, because Scout's ingress sends every request
@@ -301,7 +301,7 @@ class FakeTarget:
 
 
 class RealTarget:
-    """XNAT and Keycloak of the testbed, as XNAT's `admin` and Keycloak's
+    """The real XNAT and Keycloak under test, as XNAT's `admin` and Keycloak's
     master-realm `admin`; SQL runs through psql in the XNAT database pod, as
     `xnat_sql` of tests/xnat/reconciler-smoke.sh does."""
 
