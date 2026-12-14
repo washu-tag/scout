@@ -181,8 +181,6 @@ build, and pre-commit formats both.
 Ansible deploys the app when `enable_data_explorer` is true, with `make install-data-explorer` or
 as part of `make all`; see `ansible/roles/data_explorer/README.md`.
 
-A site whose launchpad has no shell sets `launchpad.shell=false` to run the app on its own host.
-
 ## Remove
 
 Set `enable_data_explorer` to false, then:

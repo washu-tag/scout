@@ -38,10 +38,8 @@ spec:
             - {name: DATA_EXPLORER_XNAT_URL, value: {{ .Values.settings.xnatUrl | default (printf "https://xnat.%s" .Values.domain) | quote }}}
             - {name: DATA_EXPLORER_XNAT_API_URL, value: {{ .Values.settings.xnatApiUrl | quote }}}
             - {name: DATA_EXPLORER_MAX_JSON_BYTES, value: {{ .Values.maxJsonBytes | int64 | quote }}}
-            {{- if .Values.launchpad.shell }}
             - {name: DATA_EXPLORER_FRAME_ANCESTORS, value: {{ printf "https://%s" .Values.domain | quote }}}
             - {name: DATA_EXPLORER_LAUNCHPAD_URL, value: {{ printf "https://%s" .Values.domain | quote }}}
-            {{- end }}
             {{- if .Values.processing.launch }}
             - {name: DATA_EXPLORER_ALLOW_LAUNCH, value: "true"}
             {{- end }}
@@ -103,9 +101,7 @@ metadata:
   name: {{ .Release.Name }}
   labels:
     {{- include "data-explorer.labels" . | nindent 4 }}
-    {{- if .Values.launchpad.shell }}
     launchpad.scout.xnat.org/deep-link: "true"
-    {{- end }}
   {{- with .Values.edge.annotations }}
   annotations: {{- toYaml . | nindent 4 }}
   {{- end }}
