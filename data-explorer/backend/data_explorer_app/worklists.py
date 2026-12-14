@@ -11,7 +11,7 @@ import psycopg
 from fastapi import HTTPException
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from psycopg_pool import AsyncConnectionPool, PoolTimeout
+from psycopg_pool import AsyncConnectionPool, PoolClosed, PoolTimeout
 
 from . import xnat
 from .members import ROLES as PROJECT_ROLES
@@ -26,8 +26,9 @@ QUALITY = ("usable", "questionable", "unusable")
 MAX_ITEMS = 1000
 MAX_JSON = 16 * 1024
 NOT_SHARED = "This worklist does not exist or is not shared with you."
-# What a call to the store raises while Postgres is out of reach.
-OUTAGES = (PoolTimeout, psycopg.OperationalError)
+# What a call to the store raises while Postgres is out of reach, or before the app has started
+# or once it has stopped.
+OUTAGES = (PoolTimeout, PoolClosed, psycopg.OperationalError)
 UNAVAILABLE = "Worklist storage is temporarily unavailable."
 # How long a claim on a processing notice holds without the notice being sent: longer than a
 # send can take.

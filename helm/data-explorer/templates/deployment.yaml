@@ -5,6 +5,8 @@ metadata:
   labels: {{- include "data-explorer.labels" . | nindent 4 }}
 spec:
   replicas: 1
+  # Find's searches and each session's token refresh live in the pod's memory, so two never run.
+  strategy: {type: Recreate}
   selector:
     matchLabels: {{- include "data-explorer.selector" . | nindent 6 }}
   template:
@@ -64,10 +66,8 @@ spec:
             {{- if .Values.notifications.enabled }}
             - {name: DATA_EXPLORER_NOTIFICATIONS_URL, value: {{ .Values.notifications.launchpadUrl | quote }}}
             {{- end }}
-            {{- if .Values.database.secretName }}
             - name: DATA_EXPLORER_DATABASE_URL
-              valueFrom: {secretKeyRef: {name: {{ .Values.database.secretName }}, key: {{ .Values.database.secretKey }}}}
-            {{- end }}
+              valueFrom: {secretKeyRef: {name: {{ required "database.secretName is required" .Values.database.secretName }}, key: {{ .Values.database.secretKey }}}}
             - name: DATA_EXPLORER_CLIENT_SECRET
               valueFrom: {secretKeyRef: {name: {{ .Values.client.secretName }}, key: client-secret}}
             - name: DATA_EXPLORER_SESSION_SECRET

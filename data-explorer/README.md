@@ -41,8 +41,7 @@ and namespace use the `data-explorer` id too.
   or not. XNAT joins a session's scans once per search, so All searches each scan type alone,
   then searches the sessions found in every one by ID, up to 5,000 of them.
 - Worklists made from Find results are kept in Postgres, in the database whose URL is in the
-  Secret `database.secretName` names; without one, worklists and downloads too large for one zip
-  are unavailable. Owners share a worklist
+  Secret `database.secretName` names, which the app needs. Owners share a worklist
   with other Data Explorer users, assign or split its sessions, and change its task; readers take the
   next session (their own first, then unassigned, claimed so two readers never get the same one)
   and work it. A worklist stores session references only, and every read is narrowed to the

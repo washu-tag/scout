@@ -1064,6 +1064,3 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if app.state.settings.static_dir.is_dir():
         app.mount("/", SpaFiles(directory=app.state.settings.static_dir, html=True))
     return app
-
-
-app = create_app()

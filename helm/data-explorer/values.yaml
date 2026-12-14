@@ -45,11 +45,10 @@ downloads:
 # the patient, as in projects that hold studies filed by patient ID.
 inactiveProjects:
   mergeSubjectsByLabel: false
-# Worklists and the download log live in Postgres: name a Secret holding the database URL
-# (postgresql://user:password@host:5432/db?sslmode=require). Without one, worklists and downloads
-# too large for one zip are unavailable.
+# Worklists, the download log, access requests and notices' records live in Postgres: the Secret
+# holding the database URL (postgresql://user:password@host:5432/db?sslmode=require).
 database:
-  secretName: ''
+  secretName: data-explorer-database
   secretKey: database-url
 # Tells a project's owners in the launchpad bell when someone asks to join the project, then
 # withdraws the notice once one of them answers and tells the person who asked. Tells a user when

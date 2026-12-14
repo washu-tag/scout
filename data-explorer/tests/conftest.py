@@ -1,6 +1,8 @@
 """Setup the test files share: the app's Origin, a signed-in client and XNAT as each user sees
 it. The XNAT token in these tests is the username, as fakexnat expects."""
 
+import os
+
 import pytest
 from data_explorer_app import projects, search
 from data_explorer_app.app import create_app
@@ -8,6 +10,13 @@ from data_explorer_app.auth import User, get_user
 from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
 from fastapi.testclient import TestClient
+
+# The app needs a database URL; tests that use the database open it themselves.
+os.environ.setdefault(
+    "DATA_EXPLORER_DATABASE_URL",
+    os.environ.get("DATA_EXPLORER_TEST_DATABASE_URL")
+    or "postgresql://127.0.0.1:1/none",
+)
 
 
 @pytest.fixture
