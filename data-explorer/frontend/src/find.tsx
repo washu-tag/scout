@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Meters, Years, modColor } from './charts';
 import type { Ctx } from './ctx';
-import { EMPTY_FILTER, findRequest, hasCriteria } from './filters';
+import { EMPTY_FILTER, findRequest, hasCriteria, toFilter } from './filters';
 import { MEMBER_ROLES, ROLE, fmt, iso } from './format';
 import { ApiError, errorText } from './http';
 import { countsOf, shownProject } from './inactive';
@@ -131,8 +131,8 @@ function applied(f: Filter, projects: Project[]) {
     out.push([`Label, subject or accession contains “${f.q.trim()}”`, { q: undefined }]);
   return out;
 }
-export const describeFilter = (f: Partial<Filter>, ctx: Ctx) =>
-  applied({ ...EMPTY_FILTER, ...f }, ctx.projects).map(([l]) => l);
+export const describeFilter = (f: unknown, ctx: Ctx) =>
+  applied(toFilter(f), ctx.projects).map(([l]) => l);
 
 /* ---------- the search, kept on the server and paged from there ---------- */
 interface Search {
@@ -313,7 +313,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
   const { route, api, projects } = ctx;
   const firstAsk = route.ask && !route.filter ? route.ask.trim() : '';
   const [f, setF] = useState<Filter>(() => {
-    const saved = { ...EMPTY_FILTER, ...(route.filter || {}) };
+    const saved = toFilter(route.filter);
     return {
       ...saved,
       projects: [...new Set(saved.projects.map((id) => shownProject(id, projects)))],
@@ -664,7 +664,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
             </div>
             <div className="recent-finds">
               {finds.map((x) => {
-                const g = { ...EMPTY_FILTER, ...x.filter };
+                const g = toFilter(x.filter);
                 return (
                   <button
                     key={x.at}

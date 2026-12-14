@@ -15,7 +15,7 @@ import {
   openWorkstation,
   xnatHref,
 } from './explorer';
-import { EMPTY_FILTER } from './filters';
+import { EMPTY_FILTER, toFilter } from './filters';
 import { ImageViewer } from './viewer';
 import { errorText } from './http';
 import { describeFilter } from './find';
@@ -132,8 +132,6 @@ const nameOf = (w: { members: Member[] } | null, username: string | null | undef
 };
 const youOr = (ctx: Ctx, w: { members: Member[] }, username: string | null | undefined) =>
   username === ctx.me.username ? 'you' : nameOf(w, username);
-/** The full filter a saved worklist was made from: older ones may have kept only some fields. */
-const fullFilter = (f: Partial<Filter> | null | undefined): Filter => ({ ...EMPTY_FILTER, ...f });
 
 const RERUN = ['Failed', 'Cancelled', 'Did not start'];
 /** A processing item's state: from its runs XNAT shows the reader, else from its last launch from
@@ -1373,7 +1371,7 @@ function Overview({
     .filter(Boolean)
     .join(' ');
   const canWork = n.mine + n.open > 0;
-  const filters = describeFilter(fullFilter(w.filter), ctx);
+  const filters = describeFilter(w.filter, ctx);
 
   return (
     <div className="wrap" style={{ gap: '24px' }}>
@@ -1428,7 +1426,7 @@ function Overview({
           {(w.ask || filters.length > 0) && (
             <button
               className="btn"
-              onClick={() => ctx.nav({ view: 'find', filter: fullFilter(w.filter), ask: w.ask })}
+              onClick={() => ctx.nav({ view: 'find', filter: toFilter(w.filter), ask: w.ask })}
             >
               <Icon name="search" />
               Find matching sessions

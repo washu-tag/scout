@@ -1,5 +1,5 @@
-import { iso } from './format';
-import type { FindRequest, Filter, Project, Vocabulary } from './types';
+import { ROLE_ORDER, iso } from './format';
+import type { FindRequest, Filter, Project, ProjectRole, Vocabulary } from './types';
 
 export const EMPTY_FILTER: Filter = {
   projects: [],
@@ -11,6 +11,28 @@ export const EMPTY_FILTER: Filter = {
   accession: null,
   scanTerms: [],
 };
+
+const strings = (v: unknown) =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+const whole = (v: unknown) => (Number.isInteger(v) ? (v as number) : null);
+
+/** A filter from outside the page, such as an address or a worklist: each field of the right type,
+    the others empty. */
+export function toFilter(v: unknown): Filter {
+  const o = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  return {
+    projects: strings(o.projects),
+    roles: strings(o.roles).filter((r) => ROLE_ORDER.includes(r as ProjectRole)),
+    modalities: strings(o.modalities),
+    yearFrom: whole(o.yearFrom),
+    yearTo: whole(o.yearTo),
+    addedWithinDays: whole(o.addedWithinDays),
+    accession: o.accession === 'with' || o.accession === 'without' ? o.accession : null,
+    scanTerms: strings(o.scanTerms),
+    ...(o.scanAll === true ? { scanAll: true } : {}),
+    ...(typeof o.q === 'string' ? { q: o.q } : {}),
+  };
+}
 
 /** The words a request can name: the projects, and the modalities when the site's are known. */
 export const vocabulary = (projects: Project[], modalities?: string[]): Vocabulary => ({
