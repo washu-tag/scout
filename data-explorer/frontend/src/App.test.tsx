@@ -1612,3 +1612,29 @@ describe('sessions held elsewhere', () => {
     }
   });
 });
+
+it("moves through a session's scans with the arrow keys and opens one with Enter", async () => {
+  const api = sampleApi();
+  render(<App api={api} me={await api.me()} />);
+  const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+  await act(async () => fireEvent.click(project));
+  const subjects = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
+  const subject = await within(subjects).findByText('PN-0026', {}, { timeout: 3000 });
+  await act(async () => fireEvent.click(subject));
+  const sessions = await screen.findByRole('listbox', { name: 'Sessions' }, { timeout: 3000 });
+  const first = (await within(sessions).findAllByRole('option', {}, { timeout: 3000 }))[0];
+  await act(async () => fireEvent.click(first));
+  const list = await screen.findByRole('list', { name: 'Scans' }, { timeout: 3000 });
+  const rows = await within(list).findAllByRole('button', { name: /^Show scan/ });
+  rows[0].focus();
+  await act(async () => fireEvent.keyDown(rows[0], { key: 'ArrowDown' }));
+  expect(rows[1]).toHaveFocus();
+  expect(rows[1]).toHaveAttribute('aria-pressed', 'true');
+  await act(async () => fireEvent.keyDown(rows[1], { key: 'Enter' }));
+  expect(
+    await screen.findByRole('list', { name: 'Scans in this session' }, { timeout: 3000 }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('heading', { level: 3, name: 'DICOM header' }).closest('aside'),
+  ).not.toBeNull();
+});

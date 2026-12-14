@@ -1370,6 +1370,9 @@ kbd {
   display: flex;
   flex-direction: column;
 }
+.sv-dicom .dh {
+  max-height: min(48vh, 440px);
+}
 @container dh (max-width: 520px) {
   .dh thead,
   .dh-vr {

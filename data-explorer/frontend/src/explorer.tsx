@@ -1590,6 +1590,25 @@ export function SessionDetail({
                     className="srow-open"
                     onClick={() => setPicked(s.id)}
                     onDoubleClick={() => ctx.nav({ ...ctx.route, scan: s.id })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        ctx.nav({ ...ctx.route, scan: s.id });
+                      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        const rows = [
+                          ...(e.currentTarget
+                            .closest('.scanlist')
+                            ?.querySelectorAll<HTMLButtonElement>('.srow-open') || []),
+                        ];
+                        const next =
+                          rows[rows.indexOf(e.currentTarget) + (e.key === 'ArrowDown' ? 1 : -1)];
+                        if (next) {
+                          e.preventDefault();
+                          next.focus();
+                          next.click();
+                        }
+                      }
+                    }}
                     aria-pressed={!!shownScan && shownScan.id === s.id}
                     aria-label={`Show scan ${s.id}, ${s.desc}`}
                   >
@@ -2124,6 +2143,10 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
         </div>
         <aside className="sv-side" aria-label="Scan details">
           <div className="sv-panels">
+            <section className="panel sv-dicom">
+              <h3>DICOM header</h3>
+              <DicomHeader ctx={ctx} session={session} scan={scan} />
+            </section>
             <div className="panel">
               <h3>Details</h3>
               <dl className="kv">
@@ -2212,10 +2235,6 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
           </div>
         </aside>
       </div>
-      <section className="panel sv-dicom">
-        <h3>DICOM header</h3>
-        <DicomHeader ctx={ctx} session={session} scan={scan} />
-      </section>
       {ws && (
         <WorkstationModal ctx={ctx} session={session} scan={scan} onClose={() => setWs(false)} />
       )}
