@@ -344,14 +344,16 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       sub: 'Sessions waiting to be archived',
       go: { view: 'incoming' },
     },
-    ...worklists.all.map((w): PaletteItem => ({
-      key: 'w' + w.id,
-      icon: 'report',
-      tone: 'violet',
-      title: w.name,
-      sub: `Worklist · ${fmt.plural(w.counts.total, 'session')}`,
-      go: { view: 'worklist', worklist: w.id },
-    })),
+    ...worklists.all.map(
+      (w): PaletteItem => ({
+        key: 'w' + w.id,
+        icon: 'report',
+        tone: 'violet',
+        title: w.name,
+        sub: `Worklist · ${fmt.plural(w.counts.total, 'session')}`,
+        go: { view: 'worklist', worklist: w.id },
+      }),
+    ),
   ];
   let body;
   if (error) body = <Broken error={error} />;
