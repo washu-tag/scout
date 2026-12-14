@@ -758,7 +758,7 @@ def test_a_projects_view_names_shared_sessions_by_their_labels_there(fake):
     ]
 
 
-def test_a_type_xnat_cannot_search_is_left_out_not_fatal(fake, caplog):
+def test_a_type_xnat_cannot_search_is_left_out_of_a_view_and_named(fake, caplog):
     fake.broken.add(CT)
     v = viewer()
     with caplog.at_level("WARNING", logger="data_explorer_app.search"):
@@ -768,8 +768,18 @@ def test_a_type_xnat_cannot_search_is_left_out_not_fatal(fake, caplog):
             )
         )
     assert out["total"] == 7 and {r["xsiType"] for r in out["rows"]} == {MR}
+    assert out["partial"] == [CT]
     assert "could not search xnat:ctSessionData" in caplog.text
-    assert [s["id"] for s in run(search.lookup(v, ["E00", "E01"]))] == ["E00"]
+    s = search.Searches()
+    found = run(views.find(v, s, {"q": "L0"}))
+    assert found["partial"] == [CT]
+    assert run(views.find_page(v, s, found["token"], 1, None, None))["partial"] == [CT]
+    fake.broken.discard(CT)
+    assert run(views.find(v, search.Searches(), {"q": "L0"}))["partial"] == []
+    fake.broken.add(CT)
+    with pytest.raises(HTTPException) as exc:
+        run(search.lookup(v, ["E00", "E01"]))
+    assert exc.value.status_code == 502
     fake.broken.add(MR)
     with pytest.raises(HTTPException) as exc:
         run(views.find(v, search.Searches(), {"q": "L0"}))

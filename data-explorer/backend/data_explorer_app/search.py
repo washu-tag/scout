@@ -83,6 +83,7 @@ LABEL_PROJECTS = 100
 # The most sessions seen only through a share whose labels a Find learns ahead of its pages.
 SHARED_MAX = 2000
 SORTS = ("date", "label", "subject", "modality", "inserted", "project")
+SEARCH_FAILED = "XNAT could not look up your sessions just now. Try again."
 
 
 def bad(message: str) -> HTTPException:
@@ -333,24 +334,28 @@ class Filters:
 
 
 async def per_type(
-    types: Iterable[str], call: Callable[[str], Awaitable[Any]]
-) -> list[Any]:
-    """`call` for each session type at once. A type XNAT can't search (it answers 5xx, as for
-    a type whose display document lacks a field asked for) is left out with a warning, so
-    one odd type doesn't hide every other; if every type fails, so does this."""
+    types: Iterable[str], call: Callable[[str], Awaitable[Any]], strict: bool = False
+) -> tuple[list[Any], tuple[str, ...]]:
+    """`call` for each session type at once, and the types left out. A type XNAT can't search
+    (it answers 5xx, as for a type whose display document lacks a field asked for) is left out
+    with a warning, so one odd type doesn't hide every other; if every type fails, so does this.
+    `strict` fails on any type, for checks that must see every session."""
     types = list(types)
     found = await asyncio.gather(*map(call, types), return_exceptions=True)
-    out = []
+    out, skipped = [], []
     for xsi, result in zip(types, found, strict=True):
         if isinstance(result, HTTPException) and result.status_code == 502:
             log.warning("XNAT could not search %s: %s", xsi, result.detail)
+            if strict:
+                raise HTTPException(502, SEARCH_FAILED)
+            skipped.append(xsi)
         elif isinstance(result, BaseException):
             raise result
         else:
             out.append(result)
     if types and not out:
         raise HTTPException(502, "XNAT could not search any of your session types.")
-    return out
+    return out, tuple(skipped)
 
 
 async def session_types(settings: Settings, token: str) -> list[str]:
@@ -402,8 +407,10 @@ class Saved:
     """One view's per-type saved searches, rebuilt from `build` when XNAT has dropped them."""
 
     username: str
-    build: Callable[[], Awaitable[list[Part]]]
+    build: Callable[[], Awaitable[tuple[list[Part], tuple[str, ...]]]]
     parts: list[Part] = field(default_factory=list)
+    # The session types XNAT couldn't search when the parts were built.
+    skipped: tuple[str, ...] = ()
     built_at: float = 0.0
     used_at: float = 0.0
     facets: dict[str, list] = field(default_factory=dict)
@@ -561,7 +568,9 @@ def too_many_for_all() -> HTTPException:
     )
 
 
-async def all_scans_parts(viewer: Viewer, filters: Filters) -> list[Part]:
+async def all_scans_parts(
+    viewer: Viewer, filters: Filters
+) -> tuple[list[Part], tuple[str, ...]]:
     """A Find's saved searches when it wants every scan type: the sessions found to have them,
     by ID, at most MAX_LOOKUP to a search, since XNAT can't join a session's scans twice in one
     search."""
@@ -569,25 +578,24 @@ async def all_scans_parts(viewer: Viewer, filters: Filters) -> list[Part]:
     async def one(xsi: str) -> tuple[str, list[str]]:
         return xsi, await _with_every_scan(viewer, xsi, filters)
 
-    found = await per_type(viewer.types, one)
+    found, skipped = await per_type(viewer.types, one)
     if sum(len(ids) for _, ids in found) > ALL_SCANS_MAX:
         raise too_many_for_all()
-    return list(
-        await asyncio.gather(
-            *(
-                build_part(viewer, xsi, session_columns(xsi), [any_id(xsi, chunk)])
-                for xsi, ids in found
-                for chunk in _chunks(ids, MAX_LOOKUP)
-            )
+    parts = await asyncio.gather(
+        *(
+            build_part(viewer, xsi, session_columns(xsi), [any_id(xsi, chunk)])
+            for xsi, ids in found
+            for chunk in _chunks(ids, MAX_LOOKUP)
         )
     )
+    return list(parts), skipped
 
 
 async def opened(
     searches: Searches,
     key: tuple,
     username: str,
-    build: Callable[[], Awaitable[list[Part]]],
+    build: Callable[[], Awaitable[tuple[list[Part], tuple[str, ...]]]],
     first: bool = False,
 ) -> Saved:
     """The saved searches for a view, built now if there are none or they are too old: older
@@ -607,7 +615,7 @@ async def opened(
 
 
 async def rebuild(saved: Saved) -> None:
-    saved.parts = await saved.build()
+    saved.parts, saved.skipped = await saved.build()
     saved.built_at = time.monotonic()
     saved.facets, saved.marks, saved.shared = {}, {}, None
     saved.generation += 1
@@ -1026,8 +1034,8 @@ async def lookup(viewer: Viewer, ids: list[str]) -> list[dict]:
         part = Part(xsi, "", 0, {h: h for h in rows[0]} if rows else {})
         return [session(r, part) for r in rows]
 
-    found = [s for rows in await per_type(viewer.types, one) for s in rows]
-    unique = {s["id"]: s for s in found if s["id"] in set(ids)}
+    found, _ = await per_type(viewer.types, one, strict=True)
+    unique = {s["id"]: s for rows in found for s in rows if s["id"] in set(ids)}
     sessions = [unique[i] for i in ids if i in unique]
     await relabel(viewer, sessions, viewer.readable)
     return sessions

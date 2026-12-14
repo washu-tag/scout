@@ -26,8 +26,9 @@ and namespace use the `data-explorer` id too.
   `views.py`). A project's sessions and Find are XNAT saved searches, one per session type the
   user can browse, merged in XNAT's order and paged; paging, sorting and facets re-use them,
   and a search XNAT has dropped (an hour after its last read) is built again. A session shared
-  into a project carries that project's labels there. Downloads, worklists and the
-  other checks look up only the sessions involved, at most 1,000 at a time. Text typed into a
+  into a project carries that project's labels there. A session type XNAT fails to search is
+  left out of a view, which names it as missing. Downloads, worklists and the other checks look
+  up only the sessions involved, at most 1,000 at a time, and fail rather than leave a type out. Text typed into a
   search is held to letters, digits, spaces and `. _ - / + : #`; an underscore matches any one
   character, as XNAT can't escape it. Project counts come from one search for the whole site,
   kept for five minutes, and each user sees only their own projects' counts.

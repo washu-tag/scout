@@ -81,7 +81,7 @@ async def _project_searches(
     )
     labelled = None if project == INACTIVE_ID else project
 
-    async def build() -> list[search.Part]:
+    async def build() -> tuple[list[search.Part], tuple[str, ...]]:
         return await search.per_type(
             viewer.types,
             lambda xsi: build_part(
@@ -133,6 +133,7 @@ async def project_sessions(
         "size": size,
         "rows": sessions,
         "facets": found,
+        "partial": list(saved.skipped),
     }
 
 
@@ -180,8 +181,8 @@ async def project_subjects(
             contains([f"{SUBJECT}/label", f"{SUBJECT}/sharing/share/label"], text)
         )
 
-    async def build() -> list[search.Part]:
-        return [await build_part(viewer, SUBJECT, subject_columns(labelled), where)]
+    async def build() -> tuple[list[search.Part], tuple[str, ...]]:
+        return [await build_part(viewer, SUBJECT, subject_columns(labelled), where)], ()
 
     saved = await search.opened(
         searches,
@@ -304,7 +305,7 @@ async def _inactive_subject_sessions(
         part = search.Part(xsi, "", 0, {h: h for h in rows[0]} if rows else {})
         return [search.session(r, part) for r in rows]
 
-    found = [s for rows in await search.per_type(viewer.types, one) for s in rows]
+    found = [s for rows in (await search.per_type(viewer.types, one))[0] for s in rows]
     found.sort(key=lambda s: (s["date"], s["id"]), reverse=True)
     await search.relabel(viewer, found, scope)
     return found
@@ -379,7 +380,7 @@ def _learn_shared(viewer: Viewer, saved: search.Saved) -> None:
 
 
 def _find_build(viewer: Viewer, filters: Filters):
-    async def build() -> list[search.Part]:
+    async def build() -> tuple[list[search.Part], tuple[str, ...]]:
         if filters.scan_all:
             return await search.all_scans_parts(viewer, filters)
         return await search.per_type(
@@ -449,6 +450,7 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
         "size": size,
         "rows": await _find_rows(viewer, saved, rows),
         "facets": found,
+        "partial": list(saved.skipped),
     }
 
 
@@ -486,6 +488,7 @@ async def find_page(
         "page": number,
         "size": size,
         "rows": await _find_rows(viewer, saved, rows),
+        "partial": list(saved.skipped),
     }
 
 
@@ -565,7 +568,7 @@ async def quick(viewer: Viewer, shown: list[dict], q: str) -> dict:
             )
             return [s for rows in found for s in rows]
 
-        found = await search.per_type(viewer.types, one)
+        found, _ = await search.per_type(viewer.types, one)
         unique = {s["id"]: s for rows in found for s in rows}
         picked = _ranked(list(unique.values()), text, ("label", "accession"))
         picked = picked[:QUICK_SESSIONS]
