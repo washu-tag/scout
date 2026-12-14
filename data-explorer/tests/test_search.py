@@ -832,10 +832,50 @@ def test_inactive_projects_fold_into_one_and_their_sessions_keep_their_projects(
             merged, search.Searches(), "~inactive", None, None, None, 1, 10
         )
     )
-    assert {(r["id"], r["label"], r["project"]) for r in subjects["rows"]} == {
-        ("S30", "PAT1", "PI"),
-        ("S31", "PAT1", "PJ"),
-    }
+    assert [(r["id"], r["label"], r["projects"]) for r in subjects["rows"]] == [
+        ("label:PAT1", "PAT1", ["PI", "PJ"])
+    ]
+
+
+def test_merged_inactive_subjects_page_by_label_with_matching_totals(fake):
+    for sid, project, label in (
+        ("S40", "PI", "PAT0"),
+        ("S41", "PI", "PAT2"),
+        ("S42", "PJ", "PAT2"),
+    ):
+        fake.sessions["E" + sid] = Session(
+            id="E" + sid,
+            xsi=MR,
+            project=project,
+            label="L" + sid,
+            subject=sid,
+            subject_label=label,
+            date="2015-01-01",
+            modality="MR",
+        )
+    merged = viewer(settings=Settings(merge_inactive_subjects=True))
+    s = search.Searches()
+
+    def page(number, **kw):
+        return run(
+            views.project_subjects(
+                merged, s, "~inactive", None, None, None, number, 2, **kw
+            )
+        )
+
+    first, second = page(1), page(2)
+    assert first["total"] == second["total"] == 3
+    assert [(r["id"], r["subjects"]) for r in first["rows"] + second["rows"]] == [
+        ("label:PAT0", 1),
+        ("label:PAT1", 2),
+        ("label:PAT2", 2),
+    ]
+    assert first["rows"][1]["projects"] == ["PI", "PJ"]
+    assert first["merged"] is True
+    unmerged = run(
+        views.project_subjects(viewer(), s, "~inactive", None, None, None, 1, 2)
+    )
+    assert unmerged["total"] == 5 and not unmerged.get("merged")
 
 
 def test_a_site_wide_user_opens_every_project(fake):

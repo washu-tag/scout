@@ -191,6 +191,8 @@ async def project_subjects(
         build,
         number == 1,
     )
+    if labelled is None and viewer.settings.merge_inactive_subjects:
+        return await _merged_subjects(viewer, saved, scope, desc, number, size)
     rows = await search.page(viewer, saved, sort, desc, number, size)
 
     def value(part: search.Part, row: dict, header: str) -> str:
@@ -209,6 +211,62 @@ async def project_subjects(
     if labelled is None:
         await search.relabel_subjects(viewer, subjects, scope)
     return {"total": saved.total, "page": number, "size": size, "rows": subjects}
+
+
+async def _merged_subjects(
+    viewer: Viewer,
+    saved: search.Saved,
+    scope: tuple[str, ...],
+    desc: bool,
+    number: int,
+    size: int,
+) -> dict:
+    """Inactive projects' subjects as one per label, for sites whose labels there name the
+    patient: the label facet gives every label and how many subjects hold it, so pages and the
+    total count labels. In label order whatever the sort."""
+    found = await search.facets(viewer, saved, ("label",))
+    labels = sorted(
+        (f for f in found["label"] if xnat.XNAT_ID.fullmatch(f["value"])),
+        key=lambda f: f["value"],
+        reverse=desc,
+    )
+    shown = labels[(number - 1) * size : number * size]
+    held: dict[str, list[dict]] = {}
+    if shown:
+        columns = [
+            search.Column(SUBJECT, f"{SUBJECT}/{c}", c) for c in ("ID", "label")
+        ] + [search.Column(SUBJECT, c, c.lower()) for c in ("PROJECT", "INSERT_DATE")]
+        where = [
+            in_projects(SUBJECT, scope),
+            search.either(
+                criterion(f"{SUBJECT}/label", "=", f["value"]) for f in shown
+            ),
+        ]
+        for r in await search.search_rows(viewer, SUBJECT, columns, where):
+            held.setdefault(str(r.get("label") or ""), []).append(r)
+    rows = []
+    for f in shown:
+        subjects = sorted(held.get(f["value"], []), key=lambda r: str(r.get("ID")))
+        projects = sorted({str(r.get("project") or "") for r in subjects} - {""})
+        rows.append(
+            {
+                "id": f"label:{f['value']}",
+                "label": f["value"],
+                "project": projects[0] if projects else "",
+                "projects": projects,
+                "subjects": f["count"],
+                "inserted": min(
+                    (str(r.get("insert_date") or "") for r in subjects), default=""
+                ),
+            }
+        )
+    return {
+        "total": len(labels),
+        "page": number,
+        "size": size,
+        "rows": rows,
+        "merged": True,
+    }
 
 
 def rest_session(r: dict) -> dict[str, str]:
