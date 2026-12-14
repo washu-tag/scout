@@ -98,7 +98,9 @@ environment the builder named; if it differs, ask for a rerun.
 
 **No report** (only `requirements.txt` or `environment.yml`, for example the kernel is
 gone): pin from that file and mark those pins "unverified" in the contract's Decisions.
-See "Requirements" in `references/jupyter-to-container.md`.
+If the file has no versions, resolve it in the base image, pin what resolves, and tell the
+builder results may differ from their original run. See "Requirements" in
+`references/jupyter-to-container.md`.
 
 ### 2. Analyze
 
@@ -171,7 +173,8 @@ they still owe.
    results. Every run starts with empty output folders: a tool that skips finished items
    won't resume from an earlier run unless it reads those outputs through an input mount.
    Should one bad item fail the container, or be skipped, logged, and listed in a
-   failures file while the container exits 0? In notebook mode, papermill saves the
+   failures file while the container exits 0? Either way, a run where every item fails
+   exits non-zero, so it isn't mistaken for success. In notebook mode, papermill saves the
    executed notebook to `/output/report/`: upload it? If yes, declare `report` as an
    output with its own resource. It may hold results for each item, which can be
    identifying.
@@ -253,10 +256,11 @@ Start from `templates/` and `references/command-json.md`. Rules:
 - **Script mode.** `run.py` from the template: settings from the environment, and the
   contract's failure policy. The template skips a failed item and lists it in
   `failures.txt`, and exits non-zero only when every item failed. Remove the `try` if the
-  builder chose to fail on any error. Drop display-only cells; save figures worth keeping
-  to the output mount. Use `run_batch.py` instead when the tool takes a folder in one
-  call, runs its own worker pool or GPU batching, or loads a model once for all files:
-  you fill `run_tool` and `failed_items`. The contract records which template was used.
+  builder chose to fail on any error. When results are combined across items (one CSV),
+  have `process` return its row and write the file after the loop. Drop display-only
+  cells; save figures worth keeping to the output mount. Use `run_batch.py` instead when
+  the tool takes a folder in one call, runs its own worker pool or GPU batching, or loads
+  a model once for all files: you fill `run_tool` and `failed_items`. The contract records which template was used.
 - **Helper modules.** Copy modules imported from the notebook's own folder into `app/` at
   the same relative path. The Dockerfile sets `PYTHONPATH=/app`, which `--cwd /tmp` needs
   for `import helpers`.
@@ -303,8 +307,10 @@ uv run <skill-dir>/scripts/check_command.py command.json --docker <repo/name:tag
 Add `--cs-version <X.Y.Z>` when the site's Container Service version is known: it errors
 on fields that version predates. `check_command.py` needs no Docker. If there is no
 Docker here (Scout notebook servers have none), run its two lines and give the builder
-the `build.sh` and `docker run` steps
-to run on a machine with Docker.
+the `build.sh` and `docker run` steps to run on a machine with Docker.
+
+After `build.sh`, check the image imports cleanly:
+`docker run --rm --entrypoint '' <repo/name:tag> python -c "import <each top-level import>"`.
 
 Run the printed `docker run` line on synthetic or public sample data. It runs as your own
 UID to catch writes an arbitrary UID can't make. It includes `--gpus all` when the

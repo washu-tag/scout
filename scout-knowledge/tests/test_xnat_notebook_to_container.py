@@ -95,6 +95,16 @@ class CheckCommandTest(unittest.TestCase):
         self.assertEqual(report.errors, [])
         self.assertTrue(any("not-a-field" in w for w in report.warnings))
 
+    def test_docker_line_uses_absolute_host_paths(self):
+        mounts = {"slides": "./sample", "output": "out"}
+        text, missing, _ = check_command.docker_line(
+            reference_example(), "lab/x:1", {}, mounts, False
+        )
+        self.assertEqual(missing, [])
+        self.assertIn(f"{os.path.abspath('sample')}:", text)
+        self.assertIn(f"{os.path.abspath('out')}:", text)
+        self.assertNotIn("./sample", text)
+
     def test_wrapper_without_contexts_errors(self):
         cmd = reference_example()
         for contexts in ("missing", [], None):

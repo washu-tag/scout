@@ -26,6 +26,7 @@ user, to catch writes to paths an arbitrary UID can't write.
 import argparse
 import json
 import math
+import os
 import re
 import shlex
 import sys
@@ -689,6 +690,8 @@ def docker_line(cmd, image, sets, host_mounts, xnat):
         if not host:
             missing.append(m["name"])
             continue
+        # Older Docker reads a relative -v source as a named volume.
+        host = os.path.abspath(host)
         args += [
             "-v",
             f"{host}:{m['path']}" + ("" if truthy(m.get("writable")) else ":ro"),

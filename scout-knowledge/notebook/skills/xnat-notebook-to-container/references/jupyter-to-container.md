@@ -121,13 +121,15 @@ environment the builder named.
    `uv pip compile --python-version <x.y> requirements.txt`. Without uv, resolve inside
    the base image:
    `docker run --rm -v "$PWD/requirements.txt:/tmp/r.txt:ro" --entrypoint '' <base> pip install --dry-run -r /tmp/r.txt`.
-   A notebook environment can hold conflicting versions that pip installed anyway (for example `numpy==1.26.4` next
-   to an `opencv-python` that needs numpy 2). Move the conflicting pin to the nearest
+   A notebook environment can hold conflicting versions that pip installed anyway (for
+   example `numpy==1.26.4` next to an `opencv-python` that needs numpy 2). Move the conflicting pin to the nearest
    version that resolves, and record the change in the contract.
 
 **No environment report** (only `requirements.txt` or `environment.yml`): pin from that
 file instead of the report's `packages`, and mark every such pin "unverified" in the
-contract's Decisions. Before the `docker run` test, check the image imports cleanly:
+contract's Decisions. If the file has no versions, install it in the base image
+(`pip install -r requirements.txt && pip freeze`), pin the direct packages to what
+resolved, and tell the builder results may differ from their original run. Before the `docker run` test, check the image imports cleanly:
 `docker run --rm --entrypoint '' <image> python -c "import <each top-level import>"`.
 
 ## Helper modules and chained notebooks
