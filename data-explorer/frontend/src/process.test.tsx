@@ -1044,6 +1044,41 @@ describe('the launchpad notice when a launch ends', () => {
     expect(notifyRuns).toHaveBeenCalledTimes(5);
   });
 
+  it('asks again, less and less often, after the server fails or is unreachable', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const notifyRuns = vi
+      .fn<Api['notifyRuns']>()
+      .mockRejectedValueOnce(new ApiError(502, 'Bad gateway'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({ pending: 1, sent: 0 })
+      .mockResolvedValue({ pending: 0, sent: 1 });
+    const api = { ...sampleApi(), notifyRuns };
+    renderHook(() => useRunNotices(api, true));
+    await waitFor(() => expect(notifyRuns).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(3);
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(4);
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS * 4));
+    expect(notifyRuns).toHaveBeenCalledTimes(4);
+  });
+
+  it('stops asking when the server refuses', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const notifyRuns = vi
+      .fn<Api['notifyRuns']>()
+      .mockRejectedValue(new ApiError(403, 'Notices are off.'));
+    const api = { ...sampleApi(), notifyRuns };
+    renderHook(() => useRunNotices(api, true));
+    await waitFor(() => expect(notifyRuns).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS * 20));
+    expect(notifyRuns).toHaveBeenCalledTimes(1);
+  });
+
   it('never asks where the launchpad takes no notices', async () => {
     const api = { ...sampleApi(), mode: 'live' as const };
     const notifyRuns = vi.fn<Api['notifyRuns']>();
