@@ -947,13 +947,13 @@ export function WorklistsButton({ ctx }: { ctx: Ctx }) {
 }
 
 const Experimental = () => (
-  <div className="note t-amber">
-    <Icon name="alert" />
-    <div>
+  <div className="callout" role="note">
+    <Tile tone="amber" icon="alert" size={36} />
+    <div className="callout-text">
       <b>Experimental feature</b>
-      <div>
+      <span>
         Worklists may be removed completely or fundamentally changed in a subsequent version.
-      </div>
+      </span>
     </div>
   </div>
 );
