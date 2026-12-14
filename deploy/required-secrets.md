@@ -54,7 +54,7 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | secret | keys | consumed by |
 | --- | --- | --- |
 | `s3-secret` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | hl7log-extractor + hl7-transformer (lake-writer; cloud = IRSA instead) |
-| `postgres-secret` | `DB_PASSWORD` (+ DB coords) | extractor datasource (= the extractor role) |
+| `postgres-secret` | `DB_PASSWORD` (+ DB coords) | extractor datasource and hl7-transformer (= the extractor role; keep `DB_PASSWORD` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
 | `temporal-db-secret` | `password` | Temporal server + schema Job (= the temporal CNPG role) |
 | `temporal-web-oidc` | `client-secret` | Temporal UI OIDC login, both modes (= the realm's `temporal` value in `keycloak-client-secrets`) |
 | `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on the Temporal UI (see scout-core) |
@@ -164,8 +164,8 @@ defaults to SSE-KMS, each role also needs `kms:Decrypt` (+ `kms:GenerateDataKey`
 | `-hive-metastore` | `${hive_namespace}` | `hive-metastore` | lake read/write |
 | `-trino` | `${scout_analytics_namespace}` | `trino` | lake read |
 | `-trino-rw` | `${scout_extractor_namespace}` | `trino-rw` | lake read/write |
-| `-hl7log-extractor` | `${scout_extractor_namespace}` | `hl7log-extractor` | HL7 source read; lake + scratch read/write |
-| `-hl7-transformer` | `${scout_extractor_namespace}` | `hl7-transformer` | lake read/write; scratch read |
+| `-hl7log-extractor` | `${scout_extractor_namespace}` | `hl7log-extractor` | HL7 source read; lake + scratch read/write; `rds-db:connect` for `${postgres_user}_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
+| `-hl7-transformer` | `${scout_extractor_namespace}` | `hl7-transformer` | lake read/write; scratch read; `rds-db:connect` for `hl7_transformer_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 | `-opa-bundle-writer` | `${keycloak_namespace}` | `keycloak-opa-bundle-writer` | OPA bundle bucket write; `rds-db:connect` for `keycloak_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 | `-opa-bundle-reader` | `${scout_analytics_namespace}` | `opa-trino` | OPA bundle bucket read |
 
@@ -219,15 +219,17 @@ flips it as below.
   the master on RDS PostgreSQL 18.6), so the recipe above leaves the master out.
   `SELECT pg_has_role('<master>', 'rds_iam', 'MEMBER')` must stay false.
 - **TLS.** RDS accepts IAM tokens over TLS only. Clients use `sslmode=verify-full` against a
-  site-provided ConfigMap `rds-global-bundle` (key `global-bundle.pem`, from
+  site-provided ConfigMap `rds-ca-bundle` (key `global-bundle.pem`, from
   `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`) in each namespace with
-  a flipped client, mounted at `/etc/rds`.
+  a client on `verify-full`, mounted at `/etc/rds` (the staging steps below already mount it).
 - **IRSA.** The client's ServiceAccount role needs `rds-db:connect` on
   `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/R_iam`.
 
 | client | login role | ServiceAccount (namespace) | flip |
 | --- | --- | --- | --- |
 | Keycloak | `keycloak_iam` | `keycloak-opa-bundle-writer` (`${keycloak_namespace}`) | `keycloak-db-secret` key `iam-username: keycloak_iam`, then the CR patch below |
+| hl7log-extractor | `${postgres_user}_iam` | `hl7log-extractor` (`${scout_extractor_namespace}`) | datasource URL and username, [below](#hl7log-extractor-and-hl7-transformer) |
+| hl7-transformer | `hl7_transformer_iam` | `hl7-transformer` (`${scout_extractor_namespace}`) | env `DB_IAM_USER`, [below](#hl7log-extractor-and-hl7-transformer) |
 
 ### Keycloak
 The scout keycloak image ships the AWS Advanced JDBC Wrapper in
@@ -256,7 +258,7 @@ patch to the `keycloak-instance` Flux Kustomization's `spec.patches`:
       value: {name: db-driver, value: software.amazon.jdbc.Driver}
     - op: add
       path: /spec/unsupported/podTemplate/spec/volumes
-      value: [{name: rds-ca, configMap: {name: rds-global-bundle}}]
+      value: [{name: rds-ca, configMap: {name: rds-ca-bundle}}]
     - op: add
       path: /spec/unsupported/podTemplate/spec/containers
       value: [{name: keycloak, volumeMounts: [{name: rds-ca, mountPath: /etc/rds, readOnly: true}]}]
@@ -284,3 +286,105 @@ patch to the `keycloak-instance` Flux Kustomization's `spec.patches`:
 - To stage the flip, first apply the patch with `wrapperPlugins=` (empty) and without the
   `usernameSecret` and `passwordSecret` ops. That proves the driver swap,
   re-augmentation and verify-full TLS on password auth before switching to IAM.
+
+### hl7log-extractor and hl7-transformer
+The hl7log-extractor image ships the AWS Advanced JDBC Wrapper and hl7-transformer a token
+mode, both unused until the site patches below. Both clients connect to
+`${ingest_postgres_table_name}`.
+
+- **Logins.** The extractor's `${postgres_user}_iam` acts as the owner `${postgres_user}`:
+  Flyway migrations and materialized-view refreshes need the owner. The transformer's
+  `hl7_transformer_iam` acts as a non-owner role. Its only write is a `COPY` into
+  `file_statuses`, whose trigger runs as the caller and upserts `current_file_statuses`. As the
+  RDS master (`CREATE ROLE` needs CREATEROLE), in `${ingest_postgres_table_name}`; `SET ROLE`
+  needs the master to be a member of `${postgres_user}` (`GRANT ${postgres_user} TO <master>` if
+  not, which doesn't reach `rds_iam`):
+
+  ```sql
+  CREATE ROLE hl7_transformer NOLOGIN;
+  SET ROLE ${postgres_user};
+  GRANT INSERT ON file_statuses TO hl7_transformer;
+  GRANT USAGE ON SEQUENCE file_statuses_id_seq TO hl7_transformer;
+  GRANT INSERT, UPDATE ON current_file_statuses TO hl7_transformer;
+  GRANT SELECT (file_path) ON current_file_statuses TO hl7_transformer;
+  RESET ROLE;
+  ```
+
+  then `hl7_transformer_iam` with `R = hl7_transformer` in the recipe above. A migration that
+  has the transformer write anything else needs this list updated.
+- **Host.** `${postgres_host}` (the extractor's) and `postgres-secret`'s `DB_HOST` (the
+  transformer's) are the instance's RDS endpoint, not a CNAME.
+
+**Stage.** Both clients keep their password login but move to `verify-full` TLS, and the
+extractor to the wrapper driver with no plugins. Append to the `extractor` Flux
+Kustomization's `spec.patches`:
+
+```yaml
+- target: {kind: HelmRelease, name: hl7log-extractor}
+  patch: |
+    - op: replace
+      path: /spec/values/config/application/spring/datasource/url
+      value: jdbc:aws-wrapper:postgresql://${postgres_host}:${db_port}/${ingest_postgres_table_name}?wrapperPlugins=&sslmode=verify-full&sslrootcert=/etc/rds/global-bundle.pem
+    - op: add
+      path: /spec/values/config/application/spring/datasource/driver-class-name
+      value: software.amazon.jdbc.Driver
+- target: {kind: HelmRelease, name: hl7-transformer}
+  patch: |
+    - op: add
+      path: /spec/values/env/-
+      value: {name: PGSSLMODE, value: verify-full}
+    - op: add
+      path: /spec/values/env/-
+      value: {name: PGSSLROOTCERT, value: /etc/rds/global-bundle.pem}
+- target: {kind: HelmRelease, name: "^(hl7log-extractor|hl7-transformer)$"}
+  patch: |
+    - op: add
+      path: /spec/postRenderers
+      value:
+        - kustomize:
+            patches:
+              - target: {kind: Deployment}
+                patch: |
+                  - op: add
+                    path: /spec/template/spec/volumes/-
+                    value: {name: rds-ca, configMap: {name: rds-ca-bundle}}
+                  - op: add
+                    path: /spec/template/spec/containers/0/volumeMounts/-
+                    value: {name: rds-ca, mountPath: /etc/rds, readOnly: true}
+```
+
+The CA mount is a post-render patch that appends to `volumes` and `volumeMounts`: the edge
+ConfigMap owns those lists, and a values patch would replace them. If the site already sets
+`postRenderers` on either release, append to it instead. `${postgres_host}` and the other
+vars resolve in that Kustomization's postBuild (write `$${postgres_host}` if the manifest
+carrying the patch is itself substituted).
+
+**Flip**, one client at a time; **rollback** is undoing that client's flip (for the
+extractor, the URL goes back to `wrapperPlugins=` too).
+- Extractor: set `wrapperPlugins=iam` in the URL above and add
+
+  ```yaml
+    - op: replace
+      path: /spec/values/config/application/spring/datasource/username
+      value: ${postgres_user}_iam
+  ```
+
+  `SPRING_DATASOURCE_PASSWORD` stays wired; the wrapper replaces it with a token on each new
+  connection.
+- Transformer: add
+
+  ```yaml
+    - op: add
+      path: /spec/values/env/-
+      value: {name: DB_IAM_USER, value: hl7_transformer_iam}
+  ```
+
+  It then logs in as `DB_IAM_USER` with a new token per connection and ignores
+  `DB_USER`/`DB_PASSWORD`. TLS is always `verify-full` (the stage's `PGSSL*` env no longer
+  applies); `DB_SSLROOTCERT` moves the CA file from `/etc/rds/global-bundle.pem`. Tokens are
+  minted in `AWS_REGION` (set by the EKS pod identity webhook), else `AWS_DEFAULT_REGION`;
+  with neither, the first status write fails.
+
+RDS checks a token only at login, so the extractor's pooled connections outlive its 15
+minutes. Keep `DB_PASSWORD` in `postgres-secret` (the extractor's `secretKeyRef` isn't
+optional) and the owner's password login until the cutover soaks.
