@@ -4,4 +4,4 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 backend/data_explorer_app/static/
-frontend/node_modules/
+node_modules/
