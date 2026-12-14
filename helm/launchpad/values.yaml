@@ -32,9 +32,9 @@ catalog:
       limits:
         memory: 128Mi
     sizeLimit: 10Mi
-  # The Imaging section (group id `imaging`), where XNAT and other imaging
-  # services put their chips. Sites may rename it; the id is fixed. Empty
-  # values fall back to "Imaging" and "Imaging platforms and data retrieval".
+  # The research section (group id `imaging`), where XNAT and other research
+  # imaging services put their chips. Sites may rename it; the id is fixed. Empty
+  # values fall back to "Research" and "Imaging studies in research projects".
   imaging:
     title: ''
     description: ''

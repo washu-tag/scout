@@ -114,6 +114,7 @@ const groupBase = {
   width: z.enum(['full', 'half']),
   audience: audienceSchema,
   railMenu: idSchema,
+  railTitle: z.string().trim().min(1).max(BADGE_MAX),
   footerLink: z
     .object({
       text: z.string().trim().min(1).max(TITLE_MAX),
@@ -256,6 +257,7 @@ const groupSchema = z.object({
   // is dropped (member chips still render via their own audience).
   audience: groupBase.audience.default(GROUP_FALLBACKS.audience),
   railMenu: caughtOptional('railMenu', groupBase.railMenu),
+  railTitle: caughtOptional('railTitle', groupBase.railTitle),
   footerLink: caughtOptional('footerLink', groupBase.footerLink),
 });
 

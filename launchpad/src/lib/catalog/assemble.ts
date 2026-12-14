@@ -143,6 +143,7 @@ export function assemble(catalog: Catalog, options: AssembleOptions): RenderMode
         width: group.width,
         audience: group.audience,
         railMenu: group.railMenu,
+        railTitle: group.railTitle,
         footerLink: group.footerLink && {
           text: group.footerLink.text,
           // Routed at /app/<group id>; a chip id can't contain ".", so the fallback for a

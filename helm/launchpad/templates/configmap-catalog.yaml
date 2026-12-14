@@ -21,21 +21,23 @@ data:
     kind: Catalog
     groups:
       - id: core
-        title: Core Services
-        description: Essential tools for data exploration and analysis
+        title: Clinical
+        description: Radiology reports
         icon: cube
         weight: 10
         layout: cards
-        maxColumns: 4
-        footerLink:
-          text: New to Scout? Check out our documentation
-          url: {{ .Values.docsUrl | default "https://washu-scout.readthedocs.io/en/latest" | quote }}
+        maxColumns: 1
+        width: half
+        railTitle: Clinical
       - id: imaging
-        title: {{ .Values.catalog.imaging.title | default "Imaging" | quote }}
-        description: {{ .Values.catalog.imaging.description | default "Imaging platforms and data retrieval" | quote }}
+        title: {{ .Values.catalog.imaging.title | default "Research" | quote }}
+        description: {{ .Values.catalog.imaging.description | default "Imaging studies in research projects" | quote }}
         icon: photograph
         weight: 15
         layout: cards
+        maxColumns: 1
+        width: half
+        railTitle: Research
       - id: admin
         title: Admin Tools
         description: Infrastructure and user management

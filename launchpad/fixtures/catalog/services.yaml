@@ -1,5 +1,6 @@
 # Local-dev fixture standing in for the per-service catalog ConfigMaps the
-# Ansible roles publish (open-webui, minio, temporal, grafana), so
+# Ansible roles and charts publish (open-webui, xnat, data-explorer, minio,
+# temporal, grafana), so
 # `npm run dev` renders a page comparable to a full deployment.
 apiVersion: launchpad.scout.xnat.org/v1alpha1
 kind: Catalog
@@ -12,6 +13,23 @@ chips:
     link: { subdomain: chat }
     group: core
     weight: 10
+  - id: data-explorer
+    title: Research Data Explorer
+    description: Find, review and work through imaging studies
+    icon: imaging
+    tone: cyan
+    stage: early-access
+    link: { subdomain: data-explorer }
+    group: imaging
+    weight: 20
+  - id: xnat
+    title: XNAT Core Services
+    description: Store, organize, and process imaging studies
+    icon: archive
+    tone: rose
+    link: { subdomain: xnat }
+    group: imaging
+    weight: 30
   - id: lake
     title: Lake
     description: Medical data lake storage

@@ -68,7 +68,7 @@ XNAT site roles (`Administrator`, plugin roles) follow Keycloak groups through t
 5. **Helm install** via the shared `deploy_helm_chart` wrapper, with a 20-minute
    `--wait` to cover Hibernate's first-boot DDL.
 6. **Launchpad chip**: the `xnat-launchpad` ConfigMap puts XNAT in the launchpad's
-   Imaging section, titled `xnat_site_name` and described by
+   Research section, titled `xnat_site_name` and described by
    `xnat_launchpad_description`. Every Scout user sees it, but only users with
    `xnat-access` can get in.
 

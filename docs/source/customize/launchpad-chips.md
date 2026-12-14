@@ -106,7 +106,7 @@ kind: Catalog
 groups:
   - id: my-drafts
     title: My drafts
-    weight: 5 # above Core Services
+    weight: 5 # above Clinical
 chips:
   - id: draft-chest-ct
     title: Chest CT review
@@ -140,9 +140,10 @@ validate; anything else (e.g. `javascript:`) rejects the whole chip. A rooted pa
 means exactly one leading slash — protocol-relative `//host` values, which the browser
 would resolve off-site, are rejected too.
 
-Every chip also appears in the launchpad's navigation rail: Core Services' chips at the
-top, then one entry per other group, a menu when it has more than one chip, with
-admin-only groups last. A group with `railMenu` is listed in that group's menu instead. A subdomain
+Every chip also appears in the launchpad's navigation rail: the `core` group's chips at
+the top, then one entry per other group, a menu when it has more than one chip, with
+admin-only groups last. A group with a `railTitle` lists its chips one by one under that
+title instead, and a group with `railMenu` is listed in that group's menu. A subdomain
 destination opens inside the launchpad, framed next to the rail, so your service must allow the
 launchpad to frame it. On-prem, the `security-headers` middleware from
 [service authentication](service-authentication.md) does that. A path destination is a
@@ -231,12 +232,12 @@ Chips are grouped on the page into sections called Groups. A chip references a g
 if it references an undefined group the launchpad creates a new one with that id.
 
 The launchpad defines these sections itself, so any chip can join one by its id. The ids
-are stable: a site may rename the Imaging section, but its id stays `imaging`.
+are stable: a site may rename the Research section, but its id stays `imaging`.
 
 | Group id  | Section       | Weight | For                                                      |
 | --------- | ------------- | ------ | -------------------------------------------------------- |
-| `core`    | Core Services | 10     | Scout's main tools                                       |
-| `imaging` | Imaging       | 15     | XNAT and other imaging services                          |
+| `core`    | Clinical      | 10     | Tools on the identified radiology reports                |
+| `imaging` | Research      | 15     | XNAT and other research imaging services                 |
 | `admin`   | Admin Tools   | 30     | Administrators' tools; the section shows only to admins |
 | `more`    | More          | 40     | Chips that don't name a group                            |
 
@@ -263,7 +264,8 @@ groups:
 | `maxColumns`  | no       | `cards` and `carousel` 3, `tiles` 2, `rows` 1 | Rendered columns = `min(visible chips, maxColumns)`; for `carousel`, the cards shown across before the row scrolls. |
 | `width`       | no       | `full`                         | Consecutive `half` groups pair side by side; an unpaired `half` renders full.                       |
 | `audience`    | no       | `user`                         | A group also hides automatically whenever it has no visible chips.                                  |
-| `railMenu`    | no       | —                              | Another group's id: the rail lists this group in that group's menu, under its own heading, rather than as its own entry. Ignored when that group isn't shown. |
+| `railMenu`    | no       | —                              | Another group's id: the rail lists this group in that group's menu, under its own heading, rather than as its own entry. Ignored when that group isn't shown or has a `railTitle`. |
+| `railTitle`   | no       | —                              | A short label, max 24 characters: the rail lists the group's chips one by one under it, rather than as one entry. |
 | `footerLink`  | no       | —                              | A link in the section heading, and beside the group's heading in a rail menu: `{text, url}`, opened in a new tab, or `{text, link}` with a chip destination (see [links](#links)), so a Scout service opens inside the launchpad under the section's rail entry. A launchpad from before `link` drops a `{text, link}` footerLink with a diagnostic. |
 
 Several documents may define the same group id (two services can both put chips in
