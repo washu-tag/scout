@@ -10,8 +10,10 @@ and namespace use the `data-explorer` id too.
 - `frontend/src/api.ts` picks one of two sources behind the same `Api`: **live** (XNAT through
   the backend, `live.ts`) when the backend answers `/api/me`, otherwise **sample** (a synthetic
   site, `sample.ts`, loaded only then), so the same build runs as the sample-data artifact.
-- `backend/data_explorer_app/` is a FastAPI app: its own Keycloak sign-in, and an allowlisted
-  GET proxy to XNAT that sends only the signed-in user's token for XNAT (`xnat-audience`, got by
+- `backend/data_explorer_app/` is a FastAPI app, one router per area under `routes/`: its own
+  Keycloak sign-in, reads that give the page what it shows of XNAT already shaped (a session's
+  scans, files and DICOM header, a project's people, the prearchive), and an allowlisted GET
+  proxy to XNAT, all sending only the signed-in user's token for XNAT (`xnat-audience`, got by
   token exchange). No service account. Its writes to XNAT, each as the signed-in user so XNAT
   decides who may: launching Container Service commands (off unless `processing.launch=true`),
   adding and removing project members, archiving or deleting a session in the prearchive, and
