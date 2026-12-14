@@ -1,8 +1,9 @@
-"""XNAT Container Service for processing worklists: the commands a user may run on a kind of
-session or scan, the inputs a command takes, the runs XNAT shows the user, their logs and
-details, and launching or cancelling runs. Every call goes out with the user's own token, so
-XNAT decides who may see or launch what."""
+"""XNAT Container Service: the commands a user may run on a kind of session or scan, the inputs
+a command takes, the runs XNAT shows the user, their logs and details, and launching or
+cancelling runs. Every call goes out with the user's own token, so XNAT decides who may see or
+launch what."""
 
+import asyncio
 import json
 import re
 from collections import Counter, defaultdict
@@ -15,6 +16,7 @@ from .settings import Settings
 _TARGET = re.compile(rf"/experiments/({xnat.ID})(?:/scans/({xnat.ID}))?$")
 _INPUT = re.compile(r"^[A-Za-z0-9_.\-]{1,100}$")
 _CONTAINER = re.compile(r"^[0-9]{1,18}$")
+_WORKFLOW = re.compile(r"^[0-9]{1,18}$")
 # Where a live log's last poll got to, as Container Service gives it: an ISO 8601 time.
 _SINCE = re.compile(r"^[0-9][0-9T:.+\-Z]{0,39}$")
 LOG_FILES = ("stdout", "stderr")
@@ -28,6 +30,10 @@ MAX_VALUE = 10000
 # Container Service refuses an input value holding any of these.
 ILLEGAL = (";", "&&", "||", "`", "(")
 INPUT_TYPES = {"text", "password", "boolean", "select-one", "select-many"}
+# Launch IDs by XNAT workflow, which never change; read for at most WORKFLOW_READS runs a call.
+_JOBS: dict[str, str] = {}
+JOBS_MAX = 20000
+WORKFLOW_READS = 300
 
 
 def require_launch(settings: Settings) -> None:
@@ -239,6 +245,8 @@ async def log(
 async def commands(
     settings: Settings, token: str, project: str, xsi_type: str
 ) -> list[dict]:
+    """The commands XNAT offers for a kind of session or scan in a project, limited to the site's
+    list where it has one."""
     project = _check(project, xnat.PROJECT_ID, "project")
     xsi_type = _check(xsi_type, xnat.XSI_TYPE, "session type")
     found = await xnat.json_get(
@@ -247,6 +255,7 @@ async def commands(
         f"/xapi/projects/{project}/commands/available",
         {"xsiType": xsi_type},
     )
+    site = {n.lower() for n in settings.processing_commands}
     return [
         {
             "wrapperId": c.get("wrapper-id"),
@@ -257,10 +266,15 @@ async def commands(
             or "",
             "image": c.get("image-name") or "",
             "root": c.get("root-element-name") or "",
-            "enabled": bool(c.get("enabled")),
         }
         for c in found
-        if isinstance(found, list) and isinstance(c, dict)
+        if isinstance(found, list)
+        and isinstance(c, dict)
+        and (
+            not site
+            or str(c.get("wrapper-name") or "").lower() in site
+            or str(c.get("command-name") or "").lower() in site
+        )
     ]
 
 
@@ -336,19 +350,52 @@ async def inputs(
     return out
 
 
+async def _job(settings: Settings, token: str, workflow: str) -> str:
+    try:
+        found = await xnat.json_get(
+            settings, token, f"/data/workflows/{workflow}", {"format": "json"}
+        )
+    except HTTPException:
+        return ""
+    items = found.get("items") if isinstance(found, dict) else None
+    first = items[0] if isinstance(items, list) and items else None
+    fields = first.get("data_fields") if isinstance(first, dict) else None
+    return _text(fields.get("jobID"), 200) if isinstance(fields, dict) else ""
+
+
+async def _jobs(settings: Settings, token: str, workflows: list[str]) -> None:
+    """Reads the launch ID of each run's XNAT workflow not read before. Container Service gives
+    every run of one bulk launch in a project the same one."""
+    todo = [w for w in dict.fromkeys(workflows) if w not in _JOBS][:WORKFLOW_READS]
+    gate = asyncio.Semaphore(8)
+
+    async def one(workflow: str) -> None:
+        async with gate:
+            job = await _job(settings, token, workflow)
+        if job:
+            if len(_JOBS) >= JOBS_MAX:
+                _JOBS.clear()
+            _JOBS[workflow] = job
+
+    await asyncio.gather(*(one(w) for w in todo))
+
+
 async def runs(settings: Settings, token: str, project: str) -> list[dict]:
-    """The project's containers XNAT shows this user, each with the command, who launched it
-    and when, and the session, and the scan for a scan's run, it ran on. XNAT shows a user the
-    runs they launched, and every run in a project they own. A run's first history entry is its
-    creation, a few seconds after the launch that queued it."""
+    """The project's containers XNAT shows this user, each with the command, the launch it was
+    part of, who launched it and when, and the session, and the scan for a scan's run, it ran on.
+    XNAT shows a user the runs they launched, and every run in a project they own. A run's first
+    history entry is its creation, a few seconds after the launch that queued it."""
     project = _check(project, xnat.PROJECT_ID, "project")
     found = await xnat.json_get(
         settings, token, f"/xapi/projects/{project}/containers", {}
     )
+    found = [c for c in found if isinstance(c, dict)] if isinstance(found, list) else []
+    workflow = {
+        id(c): w for c in found if _WORKFLOW.match(w := str(c.get("workflow-id") or ""))
+    }
+    await _jobs(settings, token, list(workflow.values()))
     out = []
-    for c in found if isinstance(found, list) else []:
-        if not isinstance(c, dict):
-            continue
+    for c in found:
         on = next(
             (
                 (i.get("name"), m)
@@ -381,6 +428,7 @@ async def runs(settings: Settings, token: str, project: str) -> list[dict]:
                 "status": _status(c),
                 "at": c.get("status-time"),
                 "launched": min(times) if times else None,
+                "launch": _JOBS.get(workflow.get(id(c), ""), ""),
                 "user": _text(c.get("user-id"), 200),
                 "backend": _text(c.get("backend"), 40),
             }
@@ -472,7 +520,7 @@ async def launch(
     }
 
 
-_OWNERS_ONLY = "XNAT lets only the project's owners change its commands."
+_OWNERS_ONLY = "XNAT lets only the project's owners change its command defaults."
 
 
 async def _as_owner(call):
@@ -490,29 +538,14 @@ def _settings_path(settings: Settings, project: str, wrapper_id) -> str:
     return f"/xapi/projects/{project}/wrappers/{_wrapper(wrapper_id)}"
 
 
-async def set_enabled(
-    settings: Settings, token: str, project: str, wrapper_id, enabled
-) -> None:
-    """Turns a command on or off for a project. Container Service allows its owners and
-    answers anyone else 401."""
-    if not isinstance(enabled, bool):
-        raise HTTPException(400, "Say whether the command is on.")
-    path = _settings_path(settings, project, wrapper_id)
-    await _as_owner(
-        xnat.put_fields(
-            settings, token, f"{path}/{'enabled' if enabled else 'disabled'}", {}
-        )
-    )
-
-
 async def save_defaults(
     settings: Settings, token: str, project: str, wrapper_id, values
 ) -> None:
     """Sets a project's default values for a command's inputs. Container Service keeps one
     configuration per project, laid over the site's, and replaces it whole, so this writes back
     the configuration it reads with only these defaults changed, as XNAT's own settings page
-    does. ``enable=false`` keeps the command on or off as it is; Container Service turns it on
-    otherwise."""
+    does. ``enable=false`` leaves Container Service's own on/off switch for the project as it
+    is."""
     path = _settings_path(settings, project, wrapper_id) + "/config"
     values = check_inputs(values, "")
     config = await _as_owner(xnat.json_get(settings, token, path, {}))

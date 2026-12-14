@@ -570,43 +570,6 @@ def test_a_launch_names_the_sessions_xnat_took(monkeypatch):
     }
 
 
-def test_owners_turn_a_command_on_or_off_for_their_project(monkeypatch):
-    put = []
-
-    async def fake_put(settings, token, path, fields):
-        put.append(path)
-
-    monkeypatch.setattr(xnat, "put_fields", fake_put)
-    on = Settings(allow_launch=True)
-    asyncio.run(process.set_enabled(on, "t", "P1", 4, True))
-    asyncio.run(process.set_enabled(on, "t", "P1", 4, False))
-    assert put == [
-        "/xapi/projects/P1/wrappers/4/enabled",
-        "/xapi/projects/P1/wrappers/4/disabled",
-    ]
-    for args, status in (
-        (("P1", 4, "yes"), 400),
-        (("..", 4, True), 400),
-        (("P1", "4/../5", True), 400),
-    ):
-        with pytest.raises(HTTPException) as exc:
-            asyncio.run(process.set_enabled(on, "t", *args))
-        assert exc.value.status_code == status
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(process.set_enabled(Settings(), "t", "P1", 4, True))
-    assert exc.value.status_code == 403
-
-    async def refused(settings, token, path, fields):
-        raise HTTPException(403, "XNAT did not allow this request.")
-
-    monkeypatch.setattr(xnat, "put_fields", refused)
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(process.set_enabled(on, "t", "P1", 4, True))
-    assert (
-        exc.value.detail == "XNAT lets only the project's owners change its commands."
-    )
-
-
 CONFIG = {
     "inputs": {
         "session": {"type": "Session", "user-settable": True},
@@ -645,22 +608,96 @@ def test_project_defaults_change_only_the_inputs_named(monkeypatch):
     assert len(posted) == 1
 
 
-def test_settings_need_a_same_origin_json_put(monkeypatch, as_jsmith):
-    put = []
+def test_defaults_need_a_same_origin_json_put(monkeypatch, as_jsmith):
+    fake_get(monkeypatch, CONFIG)
+    posted = []
 
-    async def fake_put(settings, token, path, fields):
-        put.append(path)
+    async def fake_post(settings, token, path, body=None, params=None):
+        posted.append(path)
 
-    monkeypatch.setattr(xnat, "put_fields", fake_put)
+    monkeypatch.setattr(xnat, "post", fake_post)
     client = as_jsmith()
-    url = "/api/process/settings/P1/4/enabled"
-    assert client.put(url, json={"enabled": False}).json() == {"ok": True}
-    assert (
-        client.put(url, json={"enabled": False}, headers={"origin": "x"}).status_code
-        == 405
+    url = "/api/process/settings/P1/4/defaults"
+    body = {"inputs": {"command": "pwd"}}
+    assert client.put(url, json=body).json() == {"ok": True}
+    assert client.put(url, json=body, headers={"origin": "x"}).status_code == 405
+    assert client.post(url, json=body).status_code == 405
+    assert client.put("/api/process/settings/P1/4/enabled", json={}).status_code in (
+        404,
+        405,
     )
-    assert client.post(url, json={"enabled": False}).status_code == 405
-    assert put == ["/xapi/projects/P1/wrappers/4/disabled"]
+    assert posted == ["/xapi/projects/P1/wrappers/4/config"]
+
+
+AVAILABLE = [
+    {
+        "wrapper-id": 4,
+        "wrapper-name": "debug-session",
+        "command-name": "debug",
+        "image-name": "busybox:latest",
+        "root-element-name": "session",
+        "enabled": False,
+    },
+    {
+        "wrapper-id": 9,
+        "wrapper-name": "dcm2niix-scan",
+        "command-name": "dcm2niix",
+        "image-name": "xnat/dcm2niix:1.0",
+        "root-element-name": "scan",
+        "enabled": True,
+    },
+]
+
+
+def test_commands_are_every_one_xnat_offers_or_the_sites_list(monkeypatch):
+    fake_get(monkeypatch, AVAILABLE)
+    found = asyncio.run(process.commands(Settings(), "t", "P1", "xnat:ctSessionData"))
+    assert [c["wrapperId"] for c in found] == [4, 9]
+    assert "enabled" not in found[0]
+    site = Settings(processing_commands=["DCM2NIIX"])
+    found = asyncio.run(process.commands(site, "t", "P1", "xnat:ctSessionData"))
+    assert [c["name"] for c in found] == ["dcm2niix-scan"]
+    site = Settings(processing_commands=["debug-session"])
+    found = asyncio.run(process.commands(site, "t", "P1", "xnat:ctSessionData"))
+    assert [c["wrapperId"] for c in found] == [4]
+
+
+def test_runs_carry_their_launch_from_xnats_workflow_read_once(monkeypatch):
+    process._JOBS.clear()
+    asked = []
+    runs = [
+        {"id": n, "wrapper-id": 4, "workflow-id": w, "inputs": [TARGET]}
+        for n, w in ((1, "11"), (2, "12"), (3, None), (4, "../x"))
+    ]
+
+    async def fake_fetch(settings, token, path, query, limit):
+        asked.append(path)
+        if path.startswith("/data/workflows/"):
+            job = {"11": "bulk-a1", "12": "bulk-a1"}.get(path.rsplit("/", 1)[1])
+            fields = {"jobID": job} if job else {}
+            return (
+                json.dumps({"items": [{"data_fields": fields}]}).encode(),
+                "application/json",
+            )
+        return json.dumps(runs).encode(), "application/json"
+
+    monkeypatch.setattr(xnat, "fetch", fake_fetch)
+    found = asyncio.run(process.runs(Settings(), "t", "P1"))
+    assert [r["launch"] for r in found] == ["bulk-a1", "bulk-a1", "", ""]
+    assert sorted(p for p in asked if p.startswith("/data/workflows/")) == [
+        "/data/workflows/11",
+        "/data/workflows/12",
+    ]
+    asked.clear()
+    asyncio.run(process.runs(Settings(), "t", "P1"))
+    assert asked == ["/xapi/projects/P1/containers"]
+
+
+TARGET = {
+    "type": "wrapper-external",
+    "name": "session",
+    "value": "/archive/experiments/E1",
+}
 
 
 def test_runs_say_when_and_how_each_was_launched(monkeypatch):
@@ -701,6 +738,7 @@ def test_runs_say_when_and_how_each_was_launched(monkeypatch):
         "status": "Running",
         "at": 1700000050000,
         "launched": 1700000030000,
+        "launch": "",
         "user": "jsmith",
         "backend": "",
     }

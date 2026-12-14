@@ -873,18 +873,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         return await process.log(app.state.settings, user.token, container, file, since)
 
-    @app.put(SETTINGS_PATH + "/{project}/{wrapper_id}/enabled")
-    async def process_enabled(
-        project: str,
-        wrapper_id: int,
-        user: CurrentUser,
-        enabled: bool = Body(embed=True),
-    ):
-        await process.set_enabled(
-            app.state.settings, user.token, project, wrapper_id, enabled
-        )
-        return {"ok": True}
-
     @app.put(SETTINGS_PATH + "/{project}/{wrapper_id}/defaults")
     async def process_defaults(
         project: str,

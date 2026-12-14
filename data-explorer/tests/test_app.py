@@ -665,6 +665,7 @@ def test_runs_keep_who_launched_them_the_session_and_status(monkeypatch):
             "status": "Complete",
             "at": 1700000000000,
             "launched": None,
+            "launch": "",
             "user": user,
             "backend": "",
         }
