@@ -36,7 +36,8 @@ The defaults in `defaults/main.yaml` describe each one:
 
 With `enable_notifications`, the app tells a project's owners in the launchpad bell when someone
 asks to join the project, tells that person when an owner approves or declines, and tells a user
-when every run of one of their processing launches has ended. Turning notices on or off takes
+when every run of one of their processing launches has ended. That last notice is sent only while
+the user has Data Explorer open in a browser. Turning notices on or off takes
 `make install-data-explorer` as well as `make install-launchpad`.
 
 The Runs page and the processing notices read XNAT's batch launch plugin (`/xapi/workflows`).
