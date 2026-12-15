@@ -1,6 +1,6 @@
 /* What XNAT's Container Service runs mean to the pages: their states, times and the latest on
  each target, which to rerun, and a processing worklist item's state. */
-import type { LaunchTarget, Run, Tone, WorklistItem } from './types';
+import type { FromHere, LaunchTarget, Run, Tone, WorklistItem } from './types';
 
 export type RunPhase = 'none' | 'final' | 'live';
 type Ran = Pick<Run, 'status' | 'phase' | 'outcome'>;
@@ -118,12 +118,29 @@ export function settle(e: Expected, targets: LaunchTarget[] | undefined): Settle
     missing: targets ? Math.max(0, wanted - ws.length) : 0,
   };
 }
+/** Where several launches stand together: going while any is. */
+export const merge = (a: Settlement, b: Settlement): Settlement => ({
+  live: a.live || b.live,
+  notStarted: [...a.notStarted, ...b.notStarted],
+  ended: [...a.ended, ...b.ended],
+  missing: a.missing + b.missing,
+});
+export const SETTLED: Settlement = { live: false, notStarted: [], ended: [], missing: 0 };
 /** What a launch from Data Explorer expects of one of its bulk launches, as the server keeps it:
  how many targets XNAT took in it, and whether a project of the launch is still to answer. */
 export interface Counted {
   taken: number;
   pending: boolean;
 }
+/** The bulk launches of a launch from Data Explorer, in the projects the reader can read. */
+export const launchIdsIn = (h: FromHere) =>
+  Object.values(h.projects).flatMap((a) => (a?.launch ? [a.launch] : []));
+/** The projects of a launch from Data Explorer still to answer, of those the reader can read. */
+export const unanswered = (h: FromHere) => Object.values(h.projects).filter((a) => !a).length;
+export const countedIn = (h: FromHere, launch: string): Counted => ({
+  taken: Object.values(h.projects).find((a) => a?.launch === launch)?.taken ?? 0,
+  pending: unanswered(h) > 0,
+});
 /** Where one bulk launch stands over every session it went to: from what each session expected
  where that is known, else from every target XNAT made, none of which may still be going, and, for
  a launch from Data Explorer, as many as XNAT took with no project still to answer (``counted``). */
@@ -141,15 +158,7 @@ export function settleLaunch(
           targets?.filter((t) => t.session === session),
         ),
       )
-      .reduce(
-        (a, b) => ({
-          live: a.live || b.live,
-          notStarted: [...a.notStarted, ...b.notStarted],
-          ended: [...a.ended, ...b.ended],
-          missing: a.missing + b.missing,
-        }),
-        { live: false, notStarted: [], ended: [], missing: 0 },
-      );
+      .reduce(merge, SETTLED);
   const ws = targets?.filter((t) => t.launch === launch);
   return {
     live:

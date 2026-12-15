@@ -68,6 +68,7 @@ class MadeLaunches:
             "launchIds": sorted(a["launch"] for a in answered if a["launch"]),
             "taken": {a["launch"]: a["taken"] for a in answered if a["launch"]},
             "pending": len(answered) < len(row["projects"]),
+            "projects": {p: a and dict(a) for p, a in row["projects"].items()},
         }
 
     async def recent(self, username, days):

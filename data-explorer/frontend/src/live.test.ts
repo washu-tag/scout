@@ -569,12 +569,18 @@ describe('the targets of launches', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init: RequestInit) => {
-        asked.push({ url, body: JSON.parse(String(init.body)) });
-        return new Response(JSON.stringify({ targets: [] }), { status: 200 });
+        const body = JSON.parse(String(init.body));
+        asked.push({ url, body });
+        const fromHere = { [`m${asked.length}`]: { projects: { P1: null } } };
+        return new Response(JSON.stringify({ targets: [], fromHere }), { status: 200 });
       }),
     );
     const launches = Array.from({ length: 450 }, (_, n) => `bulk-o'brien${n}`);
-    await liveApi().launchTargets(launches);
+    expect(Object.keys((await liveApi().launchTargets(launches)).fromHere)).toEqual([
+      'm1',
+      'm2',
+      'm3',
+    ]);
     expect(asked.map((a) => [a.url, a.body.launches.length])).toEqual([
       ['/api/process/launches', 200],
       ['/api/process/launches', 200],

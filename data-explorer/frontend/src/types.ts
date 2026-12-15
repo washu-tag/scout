@@ -490,12 +490,22 @@ export interface LaunchTargets {
   refused: Record<string, string>;
 }
 
-/** A launch from Data Explorer as the server keeps it: its bulk launches, the targets XNAT took in
- each, and whether a project of it is still to answer. */
+/** A project's answer to a launch from Data Explorer: its bulk launch ('' where XNAT took
+ nothing) and how many targets XNAT took in it. */
+export interface Answer {
+  launch: string;
+  taken: number;
+}
+/** What a launch from Data Explorer expects in each of its projects the reader can read: the
+ project's answer, or null while it is still to answer. */
 export interface FromHere {
-  launchIds: string[];
-  taken: Record<string, number>;
-  pending: boolean;
+  projects: Record<string, Answer | null>;
+}
+/** Every target of some bulk launches that XNAT made a workflow for, and what each launch from
+ Data Explorer they were made in expects, by its ID. */
+export interface LaunchesRead {
+  targets: LaunchTarget[];
+  fromHere: Record<string, FromHere>;
 }
 
 /** A target of a bulk launch that XNAT made a workflow for: going or ended, as a run's state
@@ -719,9 +729,10 @@ export interface Api extends ListStore {
     failed: string[];
     truncated?: boolean;
   }>;
-  /** Every target of these bulk launches XNAT made a workflow for: of the user's own launches, or
-   with ``mine`` false, of anyone's in projects the user can read. */
-  launchTargets(launches: string[], since?: string): Promise<LaunchTarget[]>;
+  /** Every target of these bulk launches XNAT made a workflow for, of anyone's in projects the
+   user can read, and what each launch from Data Explorer among them expects, found by launch ID
+   whether XNAT lists a workflow of it yet or not. */
+  launchTargets(launches: string[], since?: string): Promise<LaunchesRead>;
   /** Sends the notices of the user's launches that have ended: how many launches are still
    going, how many ended ones weren't sent this time, and how many were. */
   notifyRuns(): Promise<{ going: number; unsent: number; sent: number }>;

@@ -328,8 +328,14 @@ describe('commands made for scans', () => {
       ran(3, s.id, scan.id, 'Complete', 'L9'),
       ran(2, t.id, other.id, 'Failed', 'L1'),
     ];
-    api.launchTargets = async () =>
-      [s, t].map((x, n) => ({ ...gaveUp('L1', x.id), workflow: String(n + 1), made: true }));
+    api.launchTargets = async () => ({
+      targets: [s, t].map((x, n) => ({
+        ...gaveUp('L1', x.id),
+        workflow: String(n + 1),
+        made: true,
+      })),
+      fromHere: {},
+    });
     const launch = vi.spyOn(api, 'launchList');
     await openList(api);
     const rerun = await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 3000 });
@@ -780,7 +786,7 @@ describe('a worklist launch XNAT gave up on before a run', () => {
         }
     localStorage.setItem('scout-data-explorer-worklists', JSON.stringify(lists));
     api = sampleApi();
-    api.launchTargets = vi.fn(async () => [gaveUp('bulk-1', s.id)]);
+    api.launchTargets = vi.fn(async () => ({ targets: [gaveUp('bulk-1', s.id)], fromHere: {} }));
     await openList(api);
     const row = (await screen.findByText(s.label, {}, { timeout: 3000 })).closest('tr')!;
     expect(
@@ -1133,7 +1139,7 @@ describe("a session's runs", () => {
     const [s] = await someSessions(api, 1);
     api.runs = async () => [];
     api.launch = launchedAs(s, { [s.id]: 'bulk-new' });
-    api.launchTargets = vi.fn(async () => [gaveUp('bulk-new', s.id)]);
+    api.launchTargets = vi.fn(async () => ({ targets: [gaveUp('bulk-new', s.id)], fromHere: {} }));
     await launchFromSessionPage(api, s);
     expect(
       await screen.findByText(
@@ -1161,7 +1167,7 @@ describe("a session's runs", () => {
       refused: {},
       scans: { [s.id]: { launched: ['1', '2'], refused: {} } },
     });
-    api.launchTargets = vi.fn(async () => [gaveUp('bulk-new', s.id)]);
+    api.launchTargets = vi.fn(async () => ({ targets: [gaveUp('bulk-new', s.id)], fromHere: {} }));
     await launchFromSessionPage(api, s);
     expect(
       await screen.findByText('debug-session: waiting to start.', {}, { timeout: 4000 }),
@@ -1398,7 +1404,7 @@ describe('the runs page', () => {
         launchIds: { XNAT_E1: 'bulk-waited' },
         refused: {},
       });
-      const launchTargets = vi.fn(async () => []);
+      const launchTargets = vi.fn(async () => ({ targets: [], fromHere: {} }));
       api.launchTargets = launchTargets;
       window.history.pushState({}, '', '/runs?launch=bulk-waited');
       render(<App api={api} me={await api.me()} />);
@@ -1424,7 +1430,10 @@ describe('the runs page', () => {
       const api = { ...sampleApi(), routed: true };
       const allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({ runs: [], failed: [] });
       api.allRuns = allRuns;
-      api.launchTargets = vi.fn(async () => [gaveUp('bulk-new', 'XNAT_E1')]);
+      api.launchTargets = vi.fn(async () => ({
+        targets: [gaveUp('bulk-new', 'XNAT_E1')],
+        fromHere: {},
+      }));
       window.history.pushState({}, '', '/runs?launch=bulk-new');
       render(<App api={api} me={await api.me()} />);
       expect(
@@ -1447,9 +1456,10 @@ describe('the runs page', () => {
       const api = { ...sampleApi(), routed: true };
       api.allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({ runs: [], failed: [] });
       const going = { ...gaveUp('bulk-b', 'XNAT_E2'), status: 'Queued', phase: 'live' as const };
-      const launchTargets = vi.fn(async (launches: string[]) =>
-        [gaveUp('bulk-a', 'XNAT_E1'), going].filter((t) => launches.includes(t.launch)),
-      );
+      const launchTargets = vi.fn(async (launches: string[]) => ({
+        targets: [gaveUp('bulk-a', 'XNAT_E1'), going].filter((t) => launches.includes(t.launch)),
+        fromHere: {},
+      }));
       api.launchTargets = launchTargets;
       remember({
         launched: 2,
@@ -1482,7 +1492,10 @@ describe('the runs page', () => {
     try {
       const api = { ...sampleApi(), routed: true };
       api.allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({ runs: [], failed: [] });
-      const launchTargets = vi.fn<Api['launchTargets']>(async () => []);
+      const launchTargets = vi.fn<Api['launchTargets']>(async () => ({
+        targets: [],
+        fromHere: {},
+      }));
       api.launchTargets = launchTargets;
       window.history.pushState({}, '', '/runs?launch=bulk-gone');
       render(<App api={api} me={await api.me()} />);
@@ -1499,7 +1512,7 @@ describe('the runs page', () => {
         targets: [late],
         failed: [],
       });
-      launchTargets.mockResolvedValue([late]);
+      launchTargets.mockResolvedValue({ targets: [late], fromHere: {} });
       await act(() => vi.advanceTimersByTimeAsync(31_000));
       await waitFor(() =>
         expect(screen.queryByText('No runs found for this launch.')).not.toBeInTheDocument(),
@@ -1593,7 +1606,7 @@ describe('the runs page', () => {
           madeIn: 'm1',
         },
       ],
-      fromHere: { m1: { launchIds: [L], taken: { [L]: 2 }, pending: false } },
+      fromHere: { m1: { projects: { PULM_NODULE: { launch: L, taken: 2 } } } },
       failed: [],
     });
     const table = await openRunsTable(api);
@@ -1601,6 +1614,110 @@ describe('the runs page', () => {
     expect(row).toHaveTextContent('1 of 2');
     await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Running' })));
     expect(within(table).getAllByRole('row')).toHaveLength(2);
+  });
+
+  const ended = (launch: string, session: string, phase: 'live' | 'final', madeIn?: string) => ({
+    ...gaveUp(launch, session),
+    workflow: '11',
+    status: phase === 'live' ? 'Running' : 'Complete',
+    phase,
+    outcome: phase === 'live' ? null : ('complete' as const),
+    made: true,
+    reason: '',
+    ...(madeIn ? { madeIn } : {}),
+  });
+
+  it('waits on a launch it was opened on that XNAT took targets in, before any shows', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = { ...sampleApi(), routed: true };
+      api.allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({ runs: [], failed: [] });
+      const L = 'bulk-arivera17658000000001';
+      const launchTargets = vi.fn<Api['launchTargets']>(async () => ({
+        targets: [],
+        fromHere: { m1: { projects: { PULM_NODULE: { launch: L, taken: 2 } } } },
+      }));
+      api.launchTargets = launchTargets;
+      window.history.pushState({}, '', `/runs?launch=${L}`);
+      render(<App api={api} me={await api.me()} />);
+      await waitFor(() => expect(launchTargets).toHaveBeenCalled());
+      await act(() => vi.advanceTimersByTimeAsync(3500));
+      await waitFor(() => expect(launchTargets.mock.calls.length).toBeGreaterThan(1));
+      expect(screen.queryByText('No runs found for this launch.')).not.toBeInTheDocument();
+      expect(screen.getByText('Waiting for XNAT to start the runs…')).toBeInTheDocument();
+    } finally {
+      window.history.pushState({}, '', '/');
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles a launch by its full read, where the runs' listing still shows it going", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = { ...sampleApi(), routed: true };
+      const [a] = await someSessions(api, 1);
+      const L = 'bulk-arivera17658000000002';
+      api.allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({
+        runs: [],
+        targets: [ended(L, a.id, 'live')],
+        failed: [],
+        truncated: true,
+      });
+      const launchTargets = vi.fn<Api['launchTargets']>(async () => ({
+        targets: [ended(L, a.id, 'final')],
+        fromHere: {},
+      }));
+      api.launchTargets = launchTargets;
+      window.history.pushState({}, '', `/runs?launch=${L}`);
+      render(<App api={api} me={await api.me()} />);
+      const table = await screen.findByRole('table', {}, { timeout: 3000 });
+      await waitFor(() =>
+        expect(within(table).getAllByRole('row')[1]).toHaveTextContent('1 complete'),
+      );
+      const asked = launchTargets.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(launchTargets.mock.calls.length).toBe(asked);
+      await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Running' })));
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    } finally {
+      window.history.pushState({}, '', '/');
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a launch from here going while a project is to answer, though its targets ended', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = { ...sampleApi(), routed: true };
+      const [a] = await someSessions(api, 1);
+      const L = 'bulk-arivera17658000000003';
+      const fromHere = {
+        m1: { projects: { PULM_NODULE: { launch: L, taken: 1 }, LIRADS: null } },
+      };
+      api.allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({
+        runs: [],
+        targets: [ended(L, a.id, 'final', 'm1')],
+        fromHere,
+        failed: [],
+      });
+      const launchTargets = vi.fn<Api['launchTargets']>(async () => ({
+        targets: [ended(L, a.id, 'final', 'm1')],
+        fromHere,
+      }));
+      api.launchTargets = launchTargets;
+      window.history.pushState({}, '', `/runs?launch=${L}`);
+      render(<App api={api} me={await api.me()} />);
+      const table = await screen.findByRole('table', {}, { timeout: 3000 });
+      await waitFor(() => expect(within(table).getAllByRole('row')[1]).toHaveTextContent('1 of 2'));
+      await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Running' })));
+      expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(2);
+      const asked = launchTargets.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(3500));
+      await waitFor(() => expect(launchTargets.mock.calls.length).toBeGreaterThan(asked));
+    } finally {
+      window.history.pushState({}, '', '/');
+      vi.useRealTimers();
+    }
   });
 
   it('shows the targets without a run beside the runs of a launch', async () => {

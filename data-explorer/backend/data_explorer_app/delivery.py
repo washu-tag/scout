@@ -90,6 +90,7 @@ class Launches:
             "launchIds": sorted(a["launch"] for a in answered if a["launch"]),
             "taken": {a["launch"]: a["taken"] for a in answered if a["launch"]},
             "pending": len(answered) < len(row["projects"]),
+            "projects": row["projects"],
         }
 
     async def recent(self, username: str, days: int) -> list[dict]:
@@ -110,7 +111,7 @@ class Launches:
     async def of(self, launch_ids: list[str]) -> dict[str, dict]:
         """The launch from Data Explorer each of these bulk launches was made in, where one was:
         its ID, bulk launches, how many targets XNAT took in each, whether a project is still to
-        answer, who made it and when."""
+        answer, each project's answer (null until it answers), who made it and when."""
         async with self.db.connection() as conn:
             rows = await (
                 await conn.execute(

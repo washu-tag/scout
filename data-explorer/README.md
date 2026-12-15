@@ -158,7 +158,11 @@ and namespace use the `data-explorer` id too.
   target by its run where XNAT shows one, else by its workflow, and one that ended without a run
   did not start; a launch from Data Explorer also counts the targets XNAT took that aren't listed
   yet as starting, and is going while one of its projects is still to answer, from what the
-  server keeps of it, whichever tab made it. The launch picked shows its runs and its targets that did not start, with
+  server keeps of it, whichever tab made it, shown only for the projects the reader can read
+  (all of them to its launcher). A launch the address names is read whole by its launch ID, with
+  what it expects found by that ID too, so it waits for targets XNAT took before any workflow is
+  listed; its row, its filters and the wait on it all read one settlement of it, from that read
+  where there is one, else from the listing. The launch picked shows its runs and its targets that did not start, with
   XNAT's reason, cancels its running ones and
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
   is going on or finished. A launch from a selection clears the selection once it is sent, as a

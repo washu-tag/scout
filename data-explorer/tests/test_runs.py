@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
-from data_explorer_app import notices, process
+from data_explorer_app import notices, process, projects
 from data_explorer_app.db import Database
 from data_explorer_app.delivery import RunNotices
 from data_explorer_app.settings import Settings
@@ -157,14 +157,17 @@ def test_launches_answer_with_the_targets_of_the_launches_asked(monkeypatch, sig
     url = "/api/process/launches"
     one, two = "bulk-jane_wustl.edu1765800000000123", "bulk-mlin17658000000007"
     found = client.post(url, json={"launches": [one, two, one]})
-    assert found.json() == {"targets": []}
+    assert found.json() == {"targets": [], "fromHere": {}}
     assert asked == [("jane@wustl.edu", [one, two], process.RUN_DAYS)]
     old = (datetime.now(UTC) - timedelta(days=200, hours=3)).isoformat()
     client.post(url, json={"launches": [one], "since": old})
     soon = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
     client.post(url, json={"launches": [one], "since": soon})
     assert [a[2] for a in asked[1:]] == [202, 1]
-    assert client.post(url, json={"launches": []}).json() == {"targets": []}
+    assert client.post(url, json={"launches": []}).json() == {
+        "targets": [],
+        "fromHere": {},
+    }
     assert len(asked) == 3
     many = [f"bulk-u{17658000000000 + n}" for n in range(process.LOOKUP_LAUNCHES + 1)]
     for body in (
@@ -997,10 +1000,89 @@ def test_runs_name_the_launch_from_here_they_belong_to(monkeypatch, signed_in):
     assert [t.get("madeIn") for t in found["targets"]] == [click]
     assert found["fromHere"] == {
         click: {
-            "launchIds": ["bulk-1", "bulk-2"],
-            "taken": {"bulk-1": 1, "bulk-2": 1},
-            "pending": False,
+            "projects": {
+                "P1": {"launch": "bulk-1", "taken": 1},
+                "P2": {"launch": "bulk-2", "taken": 1},
+            }
         }
+    }
+
+
+ONE, TWO = "bulk-jane_wustl.edu17658000000001", "bulk-jane_wustl.edu17658000000002"
+
+
+def reading(monkeypatch, held):
+    """Sets the projects each user can read in XNAT, {user: [project]}."""
+
+    async def listed(settings, token):
+        return [{"id": p, "name": p, "role": "member"} for p in held.get(token, [])]
+
+    monkeypatch.setattr(projects, "projects", listed)
+
+
+def test_a_reader_sees_only_what_a_launch_expects_in_projects_they_read(
+    monkeypatch, signed_in
+):
+    async def all_runs(settings, token, login, mine):
+        return {
+            "runs": [{"id": 1, "launch": "bulk-1", "project": "P1"}],
+            "targets": [{"workflow": "9", "launch": "bulk-1", "project": "P1"}],
+            "failed": [],
+        }
+
+    monkeypatch.setattr(process, "all_runs", all_runs)
+    reading(monkeypatch, {"bob": ["P1"]})
+    client = signed_in("bob")
+    store = client.app.state.launches
+    made = asyncio.run(store.begin("jane@wustl.edu", ["P1", "P2", "P3"]))
+    asyncio.run(store.answer(made, "P1", "bulk-1", 1))
+    asyncio.run(store.answer(made, "P2", "bulk-2", 4))
+    answer = client.get("/api/process/runs")
+    assert answer.json()["fromHere"] == {
+        made: {"projects": {"P1": {"launch": "bulk-1", "taken": 1}}}
+    }
+    assert "bulk-2" not in answer.text and "P3" not in answer.text
+
+
+def test_a_named_launch_gets_what_it_expects_before_any_workflow_shows(
+    monkeypatch, signed_in
+):
+    async def launch_targets(settings, token, launches, days):
+        return [
+            {"workflow": "9", "launch": x, "project": "P1"}
+            for x in launches
+            if x == ONE
+        ]
+
+    monkeypatch.setattr(process, "launch_targets", launch_targets)
+    reading(monkeypatch, {"bob": ["P1"]})
+    jane, bob = signed_in("jane@wustl.edu"), signed_in("bob")
+    for client in (jane, bob):
+        client.app.state.launches = jane.app.state.launches
+    store = jane.app.state.launches
+    made = asyncio.run(store.begin("jane@wustl.edu", ["P1", "P2", "P3"]))
+    asyncio.run(store.answer(made, "P1", ONE, 2))
+    asyncio.run(store.answer(made, "P2", TWO, 3))
+    url = "/api/process/launches"
+    assert jane.post(url, json={"launches": [TWO]}).json() == {
+        "targets": [],
+        "fromHere": {
+            made: {
+                "projects": {
+                    "P1": {"launch": ONE, "taken": 2},
+                    "P2": {"launch": TWO, "taken": 3},
+                    "P3": None,
+                }
+            }
+        },
+    }
+    assert bob.post(url, json={"launches": [ONE, TWO]}).json() == {
+        "targets": [{"workflow": "9", "launch": ONE, "project": "P1", "madeIn": made}],
+        "fromHere": {made: {"projects": {"P1": {"launch": ONE, "taken": 2}}}},
+    }
+    assert bob.post(url, json={"launches": [TWO]}).json() == {
+        "targets": [],
+        "fromHere": {made: {"projects": {"P1": {"launch": ONE, "taken": 2}}}},
     }
 
 
@@ -1078,6 +1160,12 @@ def test_a_launch_from_here_keeps_its_bulk_launches_who_made_it_and_when():
         False,
     )
     assert found["taken"] == {"bulk-1": 2, "bulk-2": 3}
+    assert found["projects"] == {
+        "P1": {"launch": "bulk-1", "taken": 2},
+        "P2": {"launch": "bulk-2", "taken": 3},
+        "P3": {"launch": "", "taken": 0},
+    }
+    assert half["bulk-2"]["projects"]["P1"] is None
     assert found["username"] == "u"
     assert isinstance(found["at"], datetime)
     assert [closed[x]["pending"] for x in ("bulk-3", "bulk-4")] == [False, False]
