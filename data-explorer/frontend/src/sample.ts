@@ -962,6 +962,8 @@ export function sampleApi(): Api {
         failed: 0,
         messages: [],
         sessions: [...new Set(targets.map((t) => t.session))],
+        launchIds: Object.fromEntries(targets.map((t) => [t.session, job])),
+        refused: {},
       },
       500,
     );

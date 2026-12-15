@@ -730,7 +730,10 @@ async def launch(
                 f"{_check(sid, xnat.XNAT_ID, 'session')} is not in your XNAT projects.",
             )
         by_project[project_of[sid]].append(_target(sid, scan))
-    launched, failed, sessions, refused = 0, [], {}, []
+    launched, failed, refused = 0, [], []
+    # Each session XNAT took a run for, by its bulk launch, and each it took none for, with why.
+    launch_ids: dict[str, str] = {}
+    why: dict[str, str] = {}
     for project, paths in by_project.items():
         body = {**chosen, root: json.dumps(paths)}
         path = f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}/wrappers/{wrapper_id}"
@@ -740,20 +743,26 @@ async def launch(
             )
         except HTTPException as exc:
             refused.append(exc)
-            failed += [f"{project}: {exc.detail}"[:200]] * len(paths)
+            reason = f"{project}: {exc.detail}"[:200]
+            failed += [reason] * len(paths)
+            for p in paths:
+                why.setdefault(_TARGET.search(p).group(1), reason)
             continue
         report = report if isinstance(report, dict) else {}
-        successes = [s for s in report.get("successes") or [] if isinstance(s, dict)]
-        launched += len(successes)
-        for s in successes:
-            params = s.get("params") if isinstance(s.get("params"), dict) else {}
-            if m := _TARGET.search(str(params.get(root) or "")):
-                sessions[m.group(1)] = True
-        failed += [
-            str(f.get("message") or "")[:200]
-            for f in report.get("failures") or []
-            if isinstance(f, dict)
-        ]
+        launch = _text(report.get("bulk-launch-id"), 200)
+        for s in report.get("successes") or []:
+            if not isinstance(s, dict):
+                continue
+            launched += 1
+            if m := _TARGET.search(_param(s, root)):
+                launch_ids[m.group(1)] = launch
+        for f in report.get("failures") or []:
+            if not isinstance(f, dict):
+                continue
+            reason = str(f.get("message") or "")[:200]
+            failed.append(reason)
+            if m := _TARGET.search(_param(f, root)):
+                why.setdefault(m.group(1), reason)
     if len(refused) == len(by_project):
         raise refused[0]
     messages = list(dict.fromkeys(failed))[:5]
@@ -761,8 +770,16 @@ async def launch(
         "launched": launched,
         "failed": len(failed),
         "messages": messages,
-        "sessions": list(sessions),
+        "sessions": list(launch_ids),
+        "launchIds": launch_ids,
+        "refused": {s: r for s, r in why.items() if s not in launch_ids},
     }
+
+
+def _param(entry: dict, root: str) -> str:
+    """The target a bulk launch's success or failure entry was for."""
+    params = entry.get("params")
+    return str(params.get(root) or "") if isinstance(params, dict) else ""
 
 
 _OWNERS_ONLY = "XNAT lets only the project's owners change its command defaults."

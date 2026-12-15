@@ -473,15 +473,19 @@ describe('run details', () => {
 });
 
 describe('shared processing worklists', () => {
-  // Marks items as launched from the worklist by someone, as the server would keep it.
-  function launchedBy(id: string, who: Record<string, [string, number]>) {
+  // Marks items as launched from the worklist by someone, as the server would keep it: in a bulk
+  // launch XNAT has made no run of yet, or, with XNAT's reason, as one XNAT started nothing on.
+  function launchedBy(id: string, who: Record<string, [string, number, string?]>) {
     const lists = JSON.parse(localStorage.getItem('scout-data-explorer-worklists') || '[]');
     for (const w of lists)
       if (w.id === id)
         for (const i of w.items)
           if (who[i.id]) {
-            i.launchedBy = who[i.id][0];
-            i.launchedAt = new Date(Date.now() - who[i.id][1]).toISOString();
+            const [by, ago, refused] = who[i.id];
+            i.launchedBy = by;
+            i.launchedAt = new Date(Date.now() - ago).toISOString();
+            i.launchId = refused ? null : 'bulk-elsewhere';
+            i.launchError = refused ?? null;
           }
     localStorage.setItem('scout-data-explorer-worklists', JSON.stringify(lists));
   }
@@ -505,14 +509,14 @@ describe('shared processing worklists', () => {
     expect(screen.getByRole('columnheader', { name: 'Launched by' })).toBeInTheDocument();
   });
 
-  it('wait for your own launch to start, then offer to run it again', async () => {
+  it("wait as long as XNAT takes for your own launch, and offer to rerun one it didn't start", async () => {
     let api = sampleApi();
     const me = await api.me();
     const sessions = await someSessions(api, 2);
     const { id } = await processList(api, sessions);
     launchedBy(id, {
-      [sessions[0].id]: [me.username, 30_000],
-      [sessions[1].id]: [me.username, 30 * 60_000],
+      [sessions[0].id]: [me.username, 30 * 60_000],
+      [sessions[1].id]: [me.username, 30_000, 'No such input'],
     });
     api = sampleApi();
     await openList(api);
@@ -528,6 +532,19 @@ describe('shared processing worklists', () => {
     expect(screen.queryByRole('button', { name: /^Run on \d+ to do/ })).not.toBeInTheDocument();
   });
 
+  it("say why XNAT didn't start a launch", async () => {
+    let api = sampleApi();
+    const me = await api.me();
+    const [s] = await someSessions(api, 1);
+    const { id } = await processList(api, [s]);
+    launchedBy(id, { [s.id]: [me.username, 30_000, 'No such input'] });
+    api = sampleApi();
+    const panel = await openItem(api, s);
+    expect(
+      await within(panel).findByText(/but it didn't start: No such input/),
+    ).toBeInTheDocument();
+  });
+
   it.each([true, false])(
     "link a launch that didn't start to the legacy view only with the legacy-xnat role (%s)",
     async (legacyXnat) => {
@@ -535,7 +552,7 @@ describe('shared processing worklists', () => {
       const me = await api.me();
       const [s] = await someSessions(api, 1);
       const { id } = await processList(api, [s]);
-      launchedBy(id, { [s.id]: [me.username, 30 * 60_000] });
+      launchedBy(id, { [s.id]: [me.username, 30_000, 'No such input'] });
       api = sampleApi();
       api.me = async () => ({ ...me, legacyXnat });
       const panel = await openItem(api, s);

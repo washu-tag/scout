@@ -83,24 +83,18 @@ export const rerunScans = (runs: Run[]) => toRerun(runs).flatMap((r) => (r.scan 
 export const RERUN = ['Failed', 'Cancelled', 'Did not start'];
 // States of a launch from the worklist that has no run in XNAT yet.
 export const WAITING = ['Starting', 'Did not start', 'Launched'];
-// XNAT dates runs by its own clock, which may differ a little from the app's.
-const CLOCK_DRIFT_MS = 5_000;
-type ItemLaunch = Pick<WorklistItem, 'launchedBy' | 'launchedAt'>;
-/** The reader's own launch from this worklist that XNAT may not have started yet. */
-const justLaunched = (me: string, it: ItemLaunch) =>
-  it.launchedBy === me && Date.now() - Date.parse(it.launchedAt || '') < STARTING_MS;
-/** A processing item's state: from its runs XNAT shows the reader, unless XNAT has made none
- since its last launch from this worklist started, as it starts runs from a queue and shows a
- member only their own runs. */
+type ItemLaunch = Pick<WorklistItem, 'launchedBy' | 'launchId' | 'launchError'>;
+/** A processing item's state: from its runs XNAT shows the reader, once one of its last launch
+ from this worklist shows up. XNAT starts runs from a queue and shows a member only their own, so
+ until then the launch is starting to its launcher and launched to everyone else. */
 export function runState(
   me: string,
   it: ItemLaunch,
   runs: Run[] | undefined,
 ): [string, Tone, RunPhase] {
-  const at = Date.parse(it.launchedAt || '');
-  if (!it.launchedBy || !at || (runs || []).some((r) => launchedAt(r) >= at - CLOCK_DRIFT_MS))
+  if (!it.launchedBy || (runs || []).some((r) => !!it.launchId && r.launch === it.launchId))
     return RUN(summary(runs));
+  if (!it.launchId && it.launchError) return ['Did not start', 'rose', 'final'];
   if (it.launchedBy !== me) return ['Launched', 'slate', 'final'];
-  if (justLaunched(me, it)) return ['Starting', 'indigo', 'live'];
-  return ['Did not start', 'rose', 'final'];
+  return ['Starting', 'indigo', 'live'];
 }

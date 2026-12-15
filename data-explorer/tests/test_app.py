@@ -605,6 +605,8 @@ def test_launch_groups_by_the_users_own_projects(fake):
         "failed": 0,
         "messages": [],
         "sessions": ["E1", "E3", "E2"],
+        "launchIds": {"E1": "bulk-1", "E3": "bulk-1", "E2": "bulk-2"},
+        "refused": {},
     }
     assert calls == [
         (
@@ -638,6 +640,8 @@ def test_a_project_refusing_a_launch_keeps_the_other_projects_runs(fake):
     assert result["launched"] == 2
     assert result["failed"] == 1
     assert result["messages"] == ["P2: XNAT did not allow this request."]
+    assert result["launchIds"] == {"E1": "bulk-1", "E3": "bulk-1"}
+    assert result["refused"] == {"E2": "P2: XNAT did not allow this request."}
     with pytest.raises(HTTPException) as exc:
         asyncio.run(
             process.launch(

@@ -1,21 +1,29 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
-import { STARTING_MS, runState } from './runmodel';
+import { runState } from './runmodel';
 import type { Run, Worklist, WorklistItem } from './types';
 import { ranAs } from './sample';
 import { useRuns } from './worklists';
 
+const HOUR = 60 * 60_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
-const run = (id: number, status: string, createdAgo: number): Run => ({
+const run = (id: number, status: string, createdAgo: number, launch = ''): Run => ({
   id,
   session: 'E1',
   wrapperId: 4,
   ...ranAs(status),
   at: Date.now() - createdAgo,
+  launch,
 });
-const item = (by: string | null, launchedAgo: number) =>
-  ({ id: 'E1', launchedBy: by, launchedAt: by ? ago(launchedAgo) : null }) as WorklistItem;
+const item = (by: string | null, launchedAgo: number, launchId = 'L2', launchError?: string) =>
+  ({
+    id: 'E1',
+    launchedBy: by,
+    launchedAt: by ? ago(launchedAgo) : null,
+    launchId: by && !launchError ? launchId : null,
+    launchError: launchError ?? null,
+  }) as WorklistItem;
 
 describe("a processing worklist item's state", () => {
   it('is its latest run without a launch from the worklist', () => {
@@ -23,36 +31,34 @@ describe("a processing worklist item's state", () => {
     expect(runState('me', item(null, 0), undefined)[0]).toBe('Not run');
   });
 
-  it('starts over at a rerun, and polls, until the new run shows', () => {
-    const old = run(1, 'Failed', 10 * 60_000);
-    expect(runState('me', item('me', 30_000), [old])).toEqual(['Starting', 'indigo', 'live']);
-    const fresh = run(2, 'Running', 10_000);
-    expect(runState('me', item('me', 30_000), [fresh, old])[0]).toBe('Running');
+  it('starts over at a rerun, and polls, until a run of the launch shows, however long it takes', () => {
+    const old = run(1, 'Failed', 2 * HOUR, 'L1');
+    expect(runState('me', item('me', HOUR), [old])).toEqual(['Starting', 'indigo', 'live']);
+    const fresh = run(2, 'Running', 10_000, 'L2');
+    expect(runState('me', item('me', HOUR), [fresh, old])[0]).toBe('Running');
   });
 
-  it("says a rerun didn't start once it has had time to", () => {
-    const old = run(1, 'Complete', 60 * 60_000);
-    expect(runState('me', item('me', STARTING_MS + 60_000), [old])[0]).toBe('Did not start');
+  it("takes a run as the launch's by its launch ID, not by when XNAT made it", () => {
+    const earlier = run(1, 'Queued', 60_000, 'L2');
+    expect(runState('me', item('me', 30_000), [earlier])[0]).toBe('Queued');
+    const later = run(2, 'Complete', 10_000, 'L1');
+    expect(runState('me', item('me', 30_000), [later])[0]).toBe('Starting');
+  });
+
+  it("says at once that a launch XNAT started nothing on didn't start", () => {
+    const old = run(1, 'Complete', HOUR, 'L1');
+    for (const by of ['me', 'mlin'])
+      expect(runState('me', item(by, 1000, '', 'No such input'), [old])).toEqual([
+        'Did not start',
+        'rose',
+        'final',
+      ]);
   });
 
   it("shows another member's rerun as launched, not the run before it", () => {
-    expect(runState('me', item('mlin', 30_000), [run(1, 'Failed', 10 * 60_000)])[0]).toBe(
+    expect(runState('me', item('mlin', 30_000), [run(1, 'Failed', HOUR, 'L1')])[0]).toBe(
       'Launched',
     );
-  });
-
-  it('counts only runs XNAT made at or after the launch started, give or take 5 seconds', () => {
-    expect(runState('me', item('me', 30_000), [run(1, 'Failed', 34_000)])[0]).toBe('Failed');
-    const before = run(1, 'Failed', 36_000);
-    expect(runState('me', item('me', 30_000), [before])[0]).toBe('Starting');
-    expect(runState('me', item('me', 30_000), [before, run(2, 'Queued', 29_000)])[0]).toBe(
-      'Queued',
-    );
-  });
-
-  it("says a launch didn't start when no run is within 5 seconds of it, however close", () => {
-    const before = run(1, 'Complete', STARTING_MS + 66_000);
-    expect(runState('me', item('me', STARTING_MS + 60_000), [before])[0]).toBe('Did not start');
   });
 });
 

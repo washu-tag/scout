@@ -349,6 +349,8 @@ class Worklists:
                     "result": i["result"],
                     "launchedBy": i["launched_by"],
                     "launchedAt": iso(i["launched_at"]),
+                    "launchId": i["launch_id"],
+                    "launchError": i["launch_error"],
                 }
                 for i in shown
             ],
@@ -457,12 +459,13 @@ class Worklists:
         self,
         username: str,
         worklist_id: str,
-        sessions: list[str],
+        launch_ids: dict[str, str],
+        refused: dict[str, str],
         count: int,
         at: datetime,
     ) -> str | None:
-        """Records a member's launch: when it started, and who launched each session XNAT
-        took."""
+        """Records a member's launch: when it started and who launched each session, with the
+        bulk launch XNAT ran it in, or why XNAT started nothing on it."""
         wid = _id(worklist_id)
         async with self.connection() as conn, conn.transaction():
             await self._role(conn, wid, username)
@@ -473,11 +476,15 @@ class Worklists:
                     (at, wid),
                 )
             ).fetchone()
-            await conn.execute(
-                "UPDATE items SET launched_by = %s, launched_at = %s"
-                " WHERE worklist_id = %s AND session_id = ANY(%s)",
-                (username, at, wid, sessions),
-            )
+            async with conn.cursor() as cur:
+                await cur.executemany(
+                    "UPDATE items SET launched_by = %s, launched_at = %s, launch_id = %s,"
+                    " launch_error = %s WHERE worklist_id = %s AND session_id = %s",
+                    [
+                        (username, at, launch_ids.get(s), refused.get(s), wid, s)
+                        for s in {**launch_ids, **refused}
+                    ],
+                )
             await self._event(
                 conn, wid, username, "launched", detail={"sessions": count}
             )

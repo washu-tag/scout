@@ -545,7 +545,27 @@ def test_a_launch_names_the_sessions_xnat_took(cs):
         "failed": 1,
         "messages": ["no"],
         "sessions": ["E1"],
+        "launchIds": {"E1": "bulk-1"},
+        "refused": {"E2": "no"},
     }
+
+
+def test_a_session_xnat_took_any_scan_of_did_start(cs):
+    cs.refused_targets["/archive/experiments/E1/scans/4"] = "not this one"
+    cs.refused_targets["/archive/experiments/E2/scans/3"] = "no"
+    cs.refused_targets["/archive/experiments/E2/scans/4"] = "not this one either"
+    result = asyncio.run(
+        process.launch(
+            Settings(allow_launch=True),
+            "t",
+            5,
+            "scan",
+            [("E1", "3"), ("E1", "4"), ("E2", "3"), ("E2", "4")],
+            {"E1": "P1", "E2": "P1"},
+        )
+    )
+    assert result["launchIds"] == {"E1": "bulk-1"}
+    assert result["refused"] == {"E2": "no"}
 
 
 CONFIG = {

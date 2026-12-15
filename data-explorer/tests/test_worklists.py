@@ -2,11 +2,10 @@ import asyncio
 import json
 import os
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 
 import psycopg
 import pytest
-from data_explorer_app import notices, process
+from data_explorer_app import notices
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.db import MIGRATIONS, UNAVAILABLE, Database
@@ -922,9 +921,17 @@ def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
             },
         )
     ]
+    assert (body["launchIds"], body["refused"]) == ({"E1": "bulk-1"}, {"E2": "no"})
     w = as_user("alice").get(f"/api/worklists/{wid}").json()
-    items = {i["id"]: i["launchedBy"] for i in w["items"]}
-    assert items == {"E1": "bob", "E2": None, "E3": None, "E4": None}
+    items = {
+        i["id"]: (i["launchedBy"], i["launchId"], i["launchError"]) for i in w["items"]
+    }
+    assert items == {
+        "E1": ("bob", "bulk-1", None),
+        "E2": ("bob", None, "no"),
+        "E3": (None, None, None),
+        "E4": (None, None, None),
+    }
     assert w["launchedAt"] == body["launchedAt"]
     assert [a["detail"] for a in w["activity"] if a["action"] == "launched"] == [
         {"sessions": 1}
@@ -940,24 +947,32 @@ def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
 
 
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
-def test_a_worklist_launch_is_dated_before_xnat_makes_its_runs(
-    as_user, launches, monkeypatch
-):
-    asked = []
-    launch = process.launch
-
-    async def timed(*args, **kwargs):
-        asked.append(datetime.now(UTC))
-        return await launch(*args, **kwargs)
-
-    monkeypatch.setattr(process, "launch", timed)
+def test_an_items_latest_launch_replaces_the_one_before(as_user, launches):
     alice = as_user("alice")
     wid = make(alice, kind="process", command=DEBUG)
-    body = alice.post(f"/api/worklists/{wid}/launch", json={"sessions": ["E1"]}).json()
-    stamped = datetime.fromisoformat(body["launchedAt"])
-    assert stamped <= asked[0]
+    url = f"/api/worklists/{wid}/launch"
+    alice.post(url, json={"sessions": ["E1", "E2"]})
+    del launches.refused_targets["/archive/experiments/E2"]
+    again = alice.post(url, json={"sessions": ["E2"]}).json()
+    assert again["launchIds"] == {"E2": "bulk-2"}
+    items = {
+        i["id"]: (i["launchId"], i["launchError"])
+        for i in alice.get(f"/api/worklists/{wid}").json()["items"]
+    }
+    assert (items["E1"], items["E2"]) == (("bulk-1", None), ("bulk-2", None))
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_a_launch_xnat_started_nothing_of_still_records_why(as_user, launches):
+    alice = as_user("alice")
+    wid = make(alice, kind="process", command=DEBUG)
+    body = alice.post(f"/api/worklists/{wid}/launch", json={"sessions": ["E2"]}).json()
+    assert (body["launched"], body["refused"]) == (0, {"E2": "no"})
+    assert body["launchedAt"]
     items = alice.get(f"/api/worklists/{wid}").json()["items"]
-    assert [i["launchedAt"] for i in items if i["id"] == "E1"] == [body["launchedAt"]]
+    assert [(i["launchedBy"], i["launchError"]) for i in items if i["id"] == "E2"] == [
+        ("alice", "no")
+    ]
 
 
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
