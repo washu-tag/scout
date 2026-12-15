@@ -556,6 +556,46 @@ async def all_runs(
     }
 
 
+def _unmade(workflow: dict) -> bool:
+    """A workflow Container Service failed before it made its run, which it names in
+    `comments` once made."""
+    return not workflow.get("comments") and bool(
+        re.match(r"^failed", str(workflow.get("status") or ""), re.IGNORECASE)
+    )
+
+
+async def unstarted(
+    settings: Settings, token: str, login: str, wanted: set[str], launches: LaunchIds
+) -> list[dict]:
+    """The sessions of the user's launches `wanted` that Container Service gave up on before it
+    made a run, each with its launch and XNAT's reason. Container Service makes a workflow for
+    each target of a bulk launch, carrying the launch ID as its job ID, then stages the run; a
+    staging that fails leaves the workflow failed with the reason in its details, and no run. A
+    session counts once every workflow of the launch on it has so failed and each of them has
+    its launch ID read."""
+    flows = await workflows(settings, token, login, True, RUN_DAYS)
+    failed = {w.get("id") for w in flows if _unmade(w)}
+    near = [w for w in flows if isinstance(w.get("id"), str) and w["id"] in failed]
+    jobs = await _jobs(settings, token, [str(w["wfid"]) for w in near], launches)
+    unread = {w["id"] for w in near if str(w["wfid"]) not in jobs}
+    groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for w in near:
+        if (job := jobs.get(str(w["wfid"]))) in wanted and w["id"] not in unread:
+            groups[(job, w["id"])].append(w)
+    return [
+        {
+            "launch": launch,
+            "session": session,
+            "reason": next(
+                (d for w in ws if (d := _text(w.get("details")))),
+                _text(ws[0].get("status"), 100),
+            ),
+        }
+        for (launch, session), ws in groups.items()
+        if all(_unmade(w) for w in ws)
+    ]
+
+
 def _outcome(status) -> str:
     status = str(status or "")
     if re.match(r"^complete", status, re.IGNORECASE):

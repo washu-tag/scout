@@ -449,6 +449,93 @@ def test_nothing_is_sent_without_notifications(monkeypatch, signed_in):
     assert called == []
 
 
+def test_a_target_container_service_gave_up_on_before_a_run_is_told_with_xnats_reason(
+    monkeypatch,
+):
+    fake = xnat_with(
+        monkeypatch,
+        [
+            flow(11, session="E1", status="Failed (Command resolution)", details="No."),
+            flow(12, session="E2", status="Failed", comments="c-12", details="Ran."),
+            flow(13, session="E3", status="_Queued"),
+            flow(14, session="E4", status="Failed (Staging)", details="Elsewhere."),
+        ],
+        jobs={"11": "bulk-1", "12": "bulk-1", "13": "bulk-1", "14": "bulk-2"},
+    )
+    found = asyncio.run(
+        process.unstarted(Settings(), "t", "jsmith", {"bulk-1"}, LaunchIds())
+    )
+    assert found == [{"launch": "bulk-1", "session": "E1", "reason": "No."}]
+    assert listings(fake)[0]["days"] == process.RUN_DAYS
+    assert listings(fake)[0]["filters"]["createUser"]["like"] == "jsmith"
+    assert sorted(workflow_reads(fake)) == ["11", "14"]
+
+
+def test_a_session_did_not_start_once_every_workflow_of_the_launch_on_it_has(
+    monkeypatch,
+):
+    xnat_with(
+        monkeypatch,
+        [
+            flow(21, session="E1", status="Failed (Command resolution)", details="A."),
+            flow(22, session="E1", status="_Queued"),
+            flow(23, session="E2", status="Failed (Staging)", details="B."),
+            flow(24, session="E2", status="Complete", comments="c-24"),
+            flow(25, session="E3", status="Failed (JMS)", details=""),
+            flow(26, session="E3", status="Failed (Queue)", details="Queued too long."),
+            flow(27, session="E4", status="Failed (Staging)"),
+            flow(28, session="E5", status="Failed (Staging)", details="C."),
+            flow(29, session="E5", status="_Queued"),
+        ],
+        jobs={**{str(w): "bulk-1" for w in range(21, 29)}, "29": "bulk-9"},
+    )
+    found = asyncio.run(
+        process.unstarted(Settings(), "t", "jsmith", {"bulk-1"}, LaunchIds())
+    )
+    assert found == [
+        {"launch": "bulk-1", "session": "E3", "reason": "Queued too long."},
+        {"launch": "bulk-1", "session": "E4", "reason": "Failed (Staging)"},
+        {"launch": "bulk-1", "session": "E5", "reason": "C."},
+    ]
+
+
+def test_a_session_with_a_workflow_whose_launch_id_isnt_read_waits(monkeypatch):
+    xnat_with(
+        monkeypatch,
+        [
+            flow(31, session="E1", status="Failed (Staging)", details="X."),
+            flow(32, session="E1", status="_Queued"),
+        ],
+        jobs={"31": "bulk-1", "32": None},
+    )
+    found = asyncio.run(
+        process.unstarted(Settings(), "t", "jsmith", {"bulk-1"}, LaunchIds())
+    )
+    assert found == []
+
+
+def test_unstarted_answers_for_the_users_own_launches(monkeypatch, signed_in):
+    asked = []
+
+    async def unstarted(settings, token, login, wanted, launches):
+        asked.append((login, wanted))
+        return [{"launch": "bulk-1", "session": "E1", "reason": "No."}]
+
+    monkeypatch.setattr(process, "unstarted", unstarted)
+    client = signed_in("jane@wustl.edu")
+    found = client.get("/api/process/unstarted", params={"launch": ["bulk-1", "b-2"]})
+    assert found.json() == {
+        "unstarted": [{"launch": "bulk-1", "session": "E1", "reason": "No."}]
+    }
+    assert asked == [("jane_wustl.edu", {"bulk-1", "b-2"})]
+    assert client.get("/api/process/unstarted").json() == {"unstarted": []}
+    assert len(asked) == 1
+    many = [f"bulk-{n}" for n in range(process.MAX_LAUNCH + 1)]
+    assert (
+        client.get("/api/process/unstarted", params={"launch": many}).status_code == 400
+    )
+
+
 def test_all_runs_answer_for_the_users_own_launches_by_default(monkeypatch, signed_in):
     asked = []
 

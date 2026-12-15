@@ -1,7 +1,7 @@
 """XNAT Container Service as the signed-in user: commands and their inputs, runs, their logs and
 details, launching, cancelling, project defaults, and the notice that a launch has ended."""
 
-from fastapi import APIRouter, Body, Query, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from .. import notices, process, xnat
 from ..auth import CurrentUser
@@ -55,6 +55,26 @@ async def runs(
             settings, user.token, xnat.login(user.username), mine, launches
         )
     return {"runs": await process.runs(settings, user.token, project, launches)}
+
+
+@router.get("/unstarted")
+async def unstarted(
+    user: CurrentUser,
+    settings: Config,
+    launches: Launches,
+    launch: list[str] = Query([]),
+):
+    """The sessions of the user's own launches `launch` that XNAT gave up on before a run."""
+    wanted = {x for x in launch if x}
+    if len(wanted) > process.MAX_LAUNCH or any(len(x) > 200 for x in wanted):
+        raise HTTPException(400, "Those are not valid launches.")
+    if not wanted:
+        return {"unstarted": []}
+    return {
+        "unstarted": await process.unstarted(
+            settings, user.token, xnat.login(user.username), wanted, launches
+        )
+    }
 
 
 @router.post("/notify")
