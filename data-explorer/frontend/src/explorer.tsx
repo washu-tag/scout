@@ -9,7 +9,7 @@ import { fmt, parseDate, sortedBy } from './format';
 import { errorText } from './http';
 import { isInactive, shownProject } from './inactive';
 import { openOut, xnatHref } from './links';
-import { ProcessingTab } from './process';
+import { ProcessingTab } from './processingtab';
 import type { Go, ProjectTab } from './route';
 import { ScanView, SessionDetail } from './session';
 import type { Api, Project, Session, Subject } from './types';
