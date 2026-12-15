@@ -732,7 +732,7 @@ function ProcessPanel({
           (state === 'Not run' ||
             state === 'Complete' ||
             (state === 'Starting' && noWorkflowYet(item)) ||
-            RERUN.includes(state)) && (
+            (RERUN.includes(state) && (!onScans || failedScans.length > 0))) && (
             <button className="btn sm primary" onClick={() => setLaunching(true)}>
               {state === 'Not run'
                 ? 'Run on this session'

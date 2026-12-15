@@ -560,7 +560,7 @@ export function RunSheet({
     i.type === 'password' ? (secrets[i.name] ?? '') : (values[i.name] ?? i.default);
   const problems = got.data ? blockers(inputs, shown) : [];
   const runsOn = (s: Session, scan: Scan) =>
-    (!only?.[s.id] || only[s.id].includes(scan.id)) && picks(filter, scan);
+    (!only || (only[s.id] || []).includes(scan.id)) && picks(filter, scan);
   const matching =
     sample && picked.data
       ? picked.data.scans.filter((x) => runsOn(sample, x) && picked.data!.fit.has(x.id))

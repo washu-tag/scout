@@ -107,7 +107,8 @@ and namespace use the `data-explorer` id too.
   the command for, asking once per type and at most 40 types a launch, and says how many it left
   out. A scan command runs once per scan, on every scan of each session or on those whose type or
   series description holds one of the words the owner keeps on the worklist; rerunning one runs
-  only the scans whose last run failed or that did not start. A processing worklist reads
+  only the scans whose last run failed or that did not start, and a session with none left to
+  rerun (a later launch redid them) is left out rather than rerun on every scan. A processing worklist reads
   its runs project by project; a project XNAT fails to list is named, read again every 10
   seconds (8 while a run or launch is going), and its sessions aren't offered a launch until it lists them again. A worklist keeps,
   for each session, the scans its latest launch took and those XNAT refused. Scans whose

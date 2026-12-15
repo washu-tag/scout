@@ -153,9 +153,15 @@ function Overview({
     w.kind === 'process' && runMap
       ? w.items.filter((i) => current(i) && stateOf(i)[0] === 'Not run')
       : [];
+  // A scan command reruns a session only where some scan is left to rerun.
   const failed =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => current(i) && RERUN.includes(stateOf(i)[0]))
+      ? w.items.filter(
+          (i) =>
+            current(i) &&
+            RERUN.includes(stateOf(i)[0]) &&
+            (!onScans || scansToRerun(i, runMap.get(i.id) || []).length > 0),
+        )
       : [];
   const complete =
     w.kind === 'process' && runMap
