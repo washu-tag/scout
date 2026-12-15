@@ -148,11 +148,11 @@ export function settleLaunch(
 
 type ItemLaunch = Pick<
   WorklistItem,
-  'id' | 'launchedBy' | 'launchIds' | 'launchError' | 'launchTargets' | 'targets'
+  'id' | 'launchedBy' | 'launchId' | 'launchError' | 'launchTargets' | 'targets'
 >;
 /** What an item's last launch from this worklist expected. */
 export const expectedOf = (it: ItemLaunch): Expected => ({
-  launches: it.launchIds || [],
+  launches: it.launchId ? [it.launchId] : [],
   scans: it.launchTargets ? it.launchTargets.launched : null,
   refused: it.launchTargets?.refused || {},
   error: it.launchError ?? null,
@@ -164,7 +164,7 @@ const WORST = ['failed', 'cancelled', 'complete'];
 export function runState(it: ItemLaunch, runs: Run[] | undefined): [string, Tone, RunPhase] {
   if (!it.launchedBy) return RUN(summary(runs));
   const s = settle(expectedOf(it), it.targets);
-  const own = (runs || []).filter((r) => !!r.launch && (it.launchIds || []).includes(r.launch));
+  const own = (runs || []).filter((r) => !!r.launch && r.launch === it.launchId);
   if (s.live) {
     const going = own.filter(isLive);
     return going.length ? RUN(summary(going)) : ['Starting', 'indigo', 'live'];
@@ -185,7 +185,7 @@ export const scansToRerun = (it: ItemLaunch, runs: Run[]) => {
   const s = settle(expectedOf(it), it.targets);
   const ran = new Set(
     runs
-      .filter((r) => !!r.launch && (it.launchIds || []).includes(r.launch))
+      .filter((r) => !!r.launch && r.launch === it.launchId)
       .flatMap((r) => (r.scan ? [r.scan] : [])),
   );
   const missing =

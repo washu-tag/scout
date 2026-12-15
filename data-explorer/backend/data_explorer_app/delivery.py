@@ -1,5 +1,8 @@
-"""What processing notices keep in Postgres: which launches each user was told had ended, claimed
-so several tabs or a restart tell them once."""
+"""What processing keeps in Postgres: each launch made from Data Explorer with its bulk launches,
+and which launches each user was told had ended, claimed so several tabs or a restart tell them
+once."""
+
+from uuid import uuid4
 
 from .db import Database
 
@@ -9,6 +12,51 @@ CLAIM_SECONDS = 300
 
 # The run_notices row that says a user's notices were checked before; no launch has this key.
 CHECKED = "~checked"
+
+
+class Launches:
+    """Each launch made from Data Explorer (a Run, a worklist launch or a rerun): its bulk launches,
+    one per project, who made it and when."""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    async def made(self, username: str, launch_ids: list[str]) -> str | None:
+        """Records a launch by its bulk launch IDs; None, and nothing kept, without any."""
+        ids = sorted(set(launch_ids))
+        if not ids:
+            return None
+        made = str(uuid4())
+        async with self.db.connection() as conn:
+            await conn.execute(
+                "INSERT INTO launches (id, username, launch_ids) VALUES (%s, %s, %s)",
+                (made, username, ids),
+            )
+        return made
+
+    async def of(self, launch_ids: list[str]) -> dict[str, dict]:
+        """The launch from Data Explorer each of these bulk launches was made in, where one was:
+        its ID, bulk launches, who made it and when."""
+        async with self.db.connection() as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT id, username, launched_at, launch_ids FROM launches"
+                    " WHERE launch_ids && %s",
+                    (list(launch_ids),),
+                )
+            ).fetchall()
+        wanted = set(launch_ids)
+        return {
+            launch: {
+                "id": str(r["id"]),
+                "username": r["username"],
+                "at": r["launched_at"],
+                "launchIds": r["launch_ids"],
+            }
+            for r in rows
+            for launch in r["launch_ids"]
+            if launch in wanted
+        }
 
 
 class RunNotices:

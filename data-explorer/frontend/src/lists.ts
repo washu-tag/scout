@@ -48,12 +48,11 @@ export function remoteLists(): ListStore {
     unshare: (id, who) => send('DELETE', `${W}/${enc(id)}/members/${enc(who)}`),
     findPeople: async (q) =>
       (await getJson<{ people: Person[] }>(`/api/people?q=${enc(q)}`)).people,
-    launchList: (id, targets, inputs, group) =>
+    launchList: (id, targets, inputs) =>
       send('POST', `${W}/${enc(id)}/launch`, {
         sessions: targets.filter((t) => t.scan === undefined).map((t) => t.session),
         scans: targets.filter((t) => t.scan !== undefined),
         inputs,
-        ...(group ? { group } : {}),
       }),
   };
 }

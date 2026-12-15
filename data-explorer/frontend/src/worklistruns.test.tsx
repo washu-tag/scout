@@ -39,7 +39,7 @@ const item = (over: Partial<WorklistItem> = {}) =>
     id: 'E1',
     launchedBy: 'me',
     launchedAt: new Date().toISOString(),
-    launchIds: ['L2'],
+    launchId: 'L2',
     launchError: null,
     launchTargets: null,
     ...over,
@@ -66,7 +66,7 @@ describe('the one rule for when a launch is done', () => {
 
 describe("a processing worklist item's state", () => {
   it('is its latest run without a launch from the worklist', () => {
-    const idle = item({ launchedBy: null, launchIds: [] });
+    const idle = item({ launchedBy: null, launchId: null });
     expect(runState(idle, [run(1, 'Complete', 60_000)])[0]).toBe('Complete');
     expect(runState(idle, undefined)[0]).toBe('Not run');
   });
@@ -109,7 +109,7 @@ describe("a processing worklist item's state", () => {
     const done = run(1, 'Complete', 500, 'L2', '4');
     expect(runState(gone, [done])).toEqual(['Did not start', 'rose', 'final']);
     expect(scansToRerun(gone, [done, run(2, 'Failed', HOUR, 'L1', '5')])).toEqual(['5', '3']);
-    const refused = item({ launchIds: [], launchError: 'No such input' });
+    const refused = item({ launchId: null, launchError: 'No such input' });
     expect(runState(refused, [run(1, 'Complete', HOUR, 'L1')])[0]).toBe('Did not start');
     expect(whyNotStarted(refused)).toBe('No such input');
   });
@@ -213,8 +213,8 @@ describe("a processing worklist's runs", () => {
     );
     const w = process([
       { ...item(), project: 'P' },
-      { ...item({ id: 'E2', launchIds: ['L3'] }), project: 'P' },
-      { ...item({ id: 'E3', launchedBy: 'mlin', launchIds: ['L4'] }), project: 'P' },
+      { ...item({ id: 'E2', launchId: 'L3' }), project: 'P' },
+      { ...item({ id: 'E3', launchedBy: 'mlin', launchId: 'L4' }), project: 'P' },
     ]);
     const ctx = {
       api: { routed: true, runs, launchTargets },
@@ -240,7 +240,7 @@ describe("a processing worklist's runs", () => {
     const runs = vi.fn(async () => [run(2, 'Complete', HOUR, 'L9')]);
     const w = process([
       { ...item({ launchedAt: old }), project: 'P' },
-      { ...item({ id: 'E2', launchIds: ['L3'] }), project: 'P' },
+      { ...item({ id: 'E2', launchId: 'L3' }), project: 'P' },
     ]);
     const ctx = { api: { routed: true, runs, launchTargets }, me: { username: 'me' } };
     const { result } = renderHook(() => useRuns(ctx as unknown as Ctx, w as never, known));

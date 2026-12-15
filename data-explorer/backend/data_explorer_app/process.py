@@ -6,9 +6,11 @@ launch what."""
 import asyncio
 import hashlib
 import json
+import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Iterable
+from datetime import UTC, datetime
 
 from fastapi import HTTPException
 
@@ -26,7 +28,8 @@ LOG_FILES = ("stdout", "stderr")
 RUN_INPUTS = ("wrapper-external", "wrapper-derived", "command")
 # How Container Service shows a secret input's value.
 MASKED = "*****"
-MAX_LAUNCH = 200
+# Launch IDs one lookup of their targets asks about, at most.
+LOOKUP_LAUNCHES = 200
 MAX_INPUTS = 50
 MAX_VALUE = 10000
 # Container Service refuses an input value holding any of these.
@@ -447,6 +450,13 @@ async def _workflows(
     return out, True
 
 
+def days_since(at: datetime) -> int:
+    """Days enough to read back to a day before `at`."""
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return math.ceil(max((datetime.now(UTC) - at).total_seconds(), 0) / 86400) + 1
+
+
 def _row(w: dict) -> dict:
     """A listed workflow: the target of a launch, its project, the bulk launch it was part of
     (none for a workflow of its own), its status and why it failed, and its container once
@@ -650,28 +660,56 @@ async def finished_launches(
     login: str,
     days: int,
     told: Callable[[list[str]], Awaitable[set[str]]],
+    made: Callable[[list[str]], Awaitable[dict[str, dict]]],
 ) -> tuple[list[dict], int]:
     """The user's launches of the last `days` days whose every target has ended and that `told`
-    doesn't name, each with its command, sessions and outcomes, and how many launches are still
-    going. A launch is the targets Container Service queued together, read whole from the
-    plugin's listing of its launch ID; a workflow without one is a launch of its own. A
-    launch's runs, its command's name and how each run ended come from the projects' runs, as
-    the Runs page shows them; a target without a run there counts by its workflow's status. A
-    launch whose project's runs or command XNAT failed to give is told of on a later check.
-    """
+    doesn't name, each with its bulk launches, command, projects, sessions and outcomes, and how
+    many launches are still going. A launch made from Data Explorer (`made` names it by any of
+    its bulk launches) is all its bulk launches, one per project; any other is the targets
+    Container Service queued together in one bulk launch, and a workflow without one is a launch
+    of its own. Each bulk launch is read whole from the plugin's listing of its launch ID, back to
+    the day before it was made where that is known. A launch's runs, its command's name and how
+    each run ended come from the projects' runs, as the Runs page shows them; a target without a
+    run there counts by its workflow's status. A launch whose project's runs or command XNAT
+    failed to give is told of on a later check."""
     flows, _ = await workflows(settings, token, login, True, days)
+    rows = list(map(_row, flows))
+    ids = sorted({w["launch"] for w in rows if w["launch"]})
+    here = await made(ids) if ids else {}
     groups: dict[str, list[dict]] = defaultdict(list)
-    for w in map(_row, flows):
-        groups[w["launch"] or f"wf-{w['workflow']}"].append(w)
+    parts: dict[str, list[str]] = {}
+    since: dict[str, datetime] = {}
+    for w in rows:
+        if w["launch"] in here:
+            key = here[w["launch"]]["id"]
+            parts[key] = sorted(here[w["launch"]]["launchIds"])
+            since[key] = here[w["launch"]]["at"]
+        else:
+            key = w["launch"] or f"wf-{w['workflow']}"
+            parts[key] = [w["launch"]] if w["launch"] else []
+        groups[key].append(w)
     final = {
         k for k, ws in groups.items() if all(_FINAL.match(w["status"]) for w in ws)
     }
     going = len(groups) - len(final)
     final -= await told(sorted(final)) if final else set()
-    whole = sorted(k for k in final if not k.startswith("wf-"))
-    for w in await _members(settings, token, login, True, whole):
-        if w["workflow"] not in {x["workflow"] for x in groups[w["launch"]]}:
-            groups[w["launch"]].append(w)
+    whole = sorted(k for k in final if parts[k])
+    read = await asyncio.gather(
+        *(
+            _members(
+                settings,
+                token,
+                login,
+                True,
+                parts[k],
+                days_since(since[k]) if k in since else RUN_DAYS,
+            )
+            for k in whole
+        )
+    )
+    for k, more in zip(whole, read, strict=True):
+        seen = {x["workflow"] for x in groups[k]}
+        groups[k] += [w for w in more if w["workflow"] not in seen]
     ended = {
         k: ws
         for k, ws in groups.items()
@@ -712,8 +750,9 @@ async def finished_launches(
         done.append(
             {
                 "launch": key,
+                "launches": parts[key],
                 "command": label or _text(ws[0]["pipeline"], 100),
-                "project": _text(ws[0]["project"], 100),
+                "projects": sorted({_text(w["project"], 100) for w in ws}),
                 "sessions": len({w["session"] for w in ws}),
                 "outcomes": Counter(
                     r["outcome"] if r else _outcome(w["status"])
@@ -778,9 +817,9 @@ async def launch(
     wrapper_id = _wrapper(wrapper_id)
     root = _check(root, xnat.XNAT_ID, "command input")
     chosen = check_inputs(chosen, root)
-    if not targets or len(targets) > MAX_LAUNCH:
+    if not targets or len({s for s, _ in targets}) > search.MAX_SESSIONS:
         raise HTTPException(
-            400, f"Launch on one to {MAX_LAUNCH} sessions or scans at a time."
+            400, f"Launch on one to {search.MAX_SESSIONS:,} sessions at a time."
         )
     by_project: dict[str, list[str]] = defaultdict(list)
     for sid, scan in dict.fromkeys(targets):

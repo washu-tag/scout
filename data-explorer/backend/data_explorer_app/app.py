@@ -12,7 +12,7 @@ from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddle
 from . import db, projects, search
 from .auth import TokenVerifier, read_session, session_cookie
 from .db import Database
-from .delivery import RunNotices
+from .delivery import Launches, RunNotices
 from .downloadlog import DownloadLog
 from .oidc import SIGN_IN_AGAIN, SIGN_IN_STATUS, Cookies, OidcClient
 from .people import AccessRequests, People
@@ -123,6 +123,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     state.worklists = Worklists(state.db)
     state.download_log = DownloadLog(state.db)
     state.notices = RunNotices(state.db)
+    state.launches = Launches(state.db)
     for outage in db.OUTAGES:
         app.add_exception_handler(outage, storage_down)
     csp = content_security_policy(settings)

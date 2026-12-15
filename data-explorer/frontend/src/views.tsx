@@ -864,6 +864,7 @@ export function Tray({ ctx }: { ctx: Ctx }) {
               onLaunched={(_c, r) => {
                 ctx.toast(launchSummary(r));
                 remember(r);
+                ctx.toggleSel(ids, false);
                 ctx.nav({ view: 'runs', launches: launchesOf(r) });
               }}
             />

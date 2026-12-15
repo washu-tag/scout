@@ -97,9 +97,7 @@ export async function commandOf(ctx: Ctx, r: Run, fallback: string): Promise<Wor
 }
 
 /** The bulk launches XNAT ran a launch in, one per project and batch. */
-export const launchesOf = (r: Launched) => [
-  ...new Set([...Object.values(r.launchIds || {}), ...Object.values(r.launches || {}).flat()]),
-];
+export const launchesOf = (r: Launched) => [...new Set(Object.values(r.launchIds || {}))];
 
 /** What a launch did, in a sentence. */
 export const launchSummary = (r: Launched) =>
@@ -107,7 +105,7 @@ export const launchSummary = (r: Launched) =>
 
 /** What a launch expected on one session, from its answer over every batch. */
 export const expectedIn = (r: Launched, session: string): Expected => ({
-  launches: r.launches?.[session] ?? (r.launchIds?.[session] ? [r.launchIds[session]] : []),
+  launches: r.launchIds?.[session] ? [r.launchIds[session]] : [],
   scans: r.scans?.[session]?.launched ?? null,
   refused: r.scans?.[session]?.refused ?? {},
   error: r.refused?.[session] ?? null,
@@ -130,7 +128,7 @@ const madeAt = new Map<string, string>();
 /** Keeps what a launch expected, so the Runs page can tell when it is done. */
 export function remember(r: Launched) {
   const at = new Date().toISOString();
-  for (const s of Object.keys({ ...r.launchIds, ...r.launches })) {
+  for (const s of Object.keys(r.launchIds || {})) {
     const e = expectedIn(r, s);
     for (const l of e.launches) {
       made.set(l, { ...made.get(l), [s]: e });
@@ -410,10 +408,11 @@ export function useRunNotices(api: Api, on: boolean) {
 type Placed = Run & { project: string };
 export interface Launch {
   key: string;
-  /** XNAT's bulk launch ID, or '' for a run without one. */
-  launch: string;
+  /** XNAT's bulk launches: one per project for a launch from Data Explorer, else one, or none for
+   a run without one. */
+  launches: string[];
   wrapperId: number;
-  project: string;
+  projects: string[];
   user: string;
   from: number;
   runs: Placed[];
@@ -424,22 +423,29 @@ const STATUS: [string, string, (l: Launch) => boolean][] = [
   ['failed', 'Failed', (l) => latestOf(l.runs).some((r) => RUN(r)[0] === 'Failed')],
 ];
 
-/** Runs grouped by the launch that queued them, as Container Service's launch ID says; a run
- without one is a launch of its own. Newest first. */
+/** Runs grouped by the launch that queued them: a launch from Data Explorer over all its
+ projects, else Container Service's launch ID in a project; a run without one is a launch of its
+ own. Newest first. */
 export function launches(runs: Placed[]): Launch[] {
   const m = new Map<string, Launch>();
   for (const r of runs) {
-    const key = r.launch ? `${r.project}|${r.launch}` : `${r.project}|run:${r.id}`;
+    const key = r.made
+      ? `made:${r.made}`
+      : r.launch
+        ? `${r.project}|${r.launch}`
+        : `${r.project}|run:${r.id}`;
     const l = m.get(key) || {
       key,
-      launch: r.launch || '',
+      launches: [],
       wrapperId: r.wrapperId,
-      project: r.project,
+      projects: [],
       user: r.user || '',
       from: launchedAt(r),
       runs: [],
     };
     l.runs.push(r);
+    if (r.launch && !l.launches.includes(r.launch)) l.launches.push(r.launch);
+    if (!l.projects.includes(r.project)) l.projects = [...l.projects, r.project].sort();
     l.from = Math.min(l.from, launchedAt(r) || l.from);
     m.set(key, l);
   }
@@ -497,8 +503,8 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const groups = all.filter(
     (l) =>
       (STATUS.find(([k]) => k === status) || STATUS[0])[2](l) &&
-      (!where || l.project === where) &&
-      (!named || named.includes(l.launch)),
+      (!where || l.projects.includes(where)) &&
+      (!named || l.launches.some((x) => named.includes(x))),
   );
   // Where each named launch stands, from what it expected where it was made in this tab.
   const [settled, setSettled] = useState('');
@@ -517,7 +523,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   if (named && done !== settled) setSettled(done);
   const notStarted = stands.flatMap((s) => s.notStarted);
   const going = stands.some((s) => s.live);
-  const waiting = going && !!named?.some((x) => !all.some((l) => l.launch === x));
+  const waiting = going && !!named?.some((x) => !all.some((l) => l.launches.includes(x)));
   const wait = useWaitMs(going);
   usePoll(
     () => setTick((n) => n + 1),
@@ -696,7 +702,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
                         <b>{label(l.runs[0])}</b>
                       </button>
                     </td>
-                    <td>{projectName(l.project)}</td>
+                    <td>{l.projects.map(projectName).join(', ')}</td>
                     <td>
                       <Progress runs={l.runs} />
                     </td>
@@ -798,7 +804,7 @@ function LaunchPanel({
       <div>
         <h3 style={{ margin: 0 }}>{label}</h3>
         <p className="muted" style={{ margin: '4px 0 0', fontSize: '13px' }}>
-          {`${projectName(l.project)} · ${fmt.plural(sessions, 'session')} · by ${who === 'You' ? 'you' : who} at ${shortTime(l.from)}`}
+          {`${l.projects.map(projectName).join(', ')} · ${fmt.plural(sessions, 'session')} · by ${who === 'You' ? 'you' : who} at ${shortTime(l.from)}`}
         </p>
       </div>
       {ctx.me.canLaunch && (going > 0 || rerun.length > 0) && (
@@ -851,7 +857,7 @@ function LaunchPanel({
               {open.scan && <span className="muted">{` · Scan ${open.scan}`}</span>}
             </>
           }
-          project={l.project}
+          project={open.project}
           onChanged={onChanged}
           onRerun={onRerunOne}
         />

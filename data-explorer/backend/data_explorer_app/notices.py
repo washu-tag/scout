@@ -167,21 +167,26 @@ async def runs_finished(
 ) -> Literal["sent", "refused", "failed"]:
     """Tells the user that every run of one of their launches has ended: sent, refused by the
     launchpad (4xx), or failed otherwise."""
-    sessions = launch["sessions"]
+    sessions, projects = launch["sessions"], launch["projects"]
     title = (
         f"{launch['command'] or 'Processing'} finished on {sessions} "
-        f"session{'' if sessions == 1 else 's'}: {_counted(launch['outcomes'])}"
+        f"session{'' if sessions == 1 else 's'}"
+        f"{f' in {len(projects)} projects' if len(projects) > 1 else ''}: "
+        f"{_counted(launch['outcomes'])}"
     )
     key = launch["launch"]
     notice = {
         "recipients": {"users": [username]},
         "category": RUNS,
         "title": title[:TITLE_MAX],
-        "link": (
-            "/runs" if key.startswith("wf-") else f"/runs?launch={quote(key, safe='')}"
+        "link": "/runs"
+        + (
+            "?" + "&".join(f"launch={quote(x, safe='')}" for x in launch["launches"])
+            if launch["launches"]
+            else ""
         ),
         "collapseKey": collapse_key(key, username, "runs"),
     }
-    if launch["project"]:
-        notice["detail"] = f"In {launch['project']}."
+    if len(projects) == 1 and projects[0]:
+        notice["detail"] = f"In {projects[0]}."
     return await _deliver(settings, oidc, "POST", json=notice)

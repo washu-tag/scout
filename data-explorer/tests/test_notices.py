@@ -193,8 +193,9 @@ def test_every_notice_fits_the_senders_launchpad_registration(scout, people):
     asyncio.run(notices.access_answered(SETTINGS, scout["oidc"], "P1", "carol", None))
     launch = {
         "launch": "job/1",
+        "launches": ["job/1"],
         "command": "dcm2niix",
-        "project": "P1",
+        "projects": ["P1"],
         "sessions": 2,
         "outcomes": {"complete": 2},
     }

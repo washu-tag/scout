@@ -56,8 +56,7 @@ CREATE TABLE items (
     result jsonb,
     launched_by text,
     launched_at timestamptz,
-    launch_group text,
-    launch_ids jsonb,
+    launch_id text,
     launch_error text,
     launch_targets jsonb,
     PRIMARY KEY (worklist_id, session_id)
@@ -102,6 +101,13 @@ CREATE TABLE access_requests (
     asked_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project, username)
 );
+CREATE TABLE launches (
+    id uuid PRIMARY KEY,
+    username text NOT NULL,
+    launched_at timestamptz NOT NULL DEFAULT now(),
+    launch_ids text[] NOT NULL
+);
+CREATE INDEX launches_ids_idx ON launches USING gin (launch_ids);
 CREATE TABLE run_notices (
     username text NOT NULL,
     launch text NOT NULL,

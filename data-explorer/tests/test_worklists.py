@@ -925,18 +925,21 @@ def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
     assert (body["launchIds"], body["refused"]) == ({"E1": "bulk-1"}, {"E2": "no"})
     w = as_user("alice").get(f"/api/worklists/{wid}").json()
     items = {
-        i["id"]: (i["launchedBy"], i["launchIds"], i["launchError"]) for i in w["items"]
+        i["id"]: (i["launchedBy"], i["launchId"], i["launchError"]) for i in w["items"]
     }
     assert items == {
-        "E1": ("bob", ["bulk-1"], None),
-        "E2": ("bob", [], "no"),
-        "E3": (None, [], None),
-        "E4": (None, [], None),
+        "E1": ("bob", "bulk-1", None),
+        "E2": ("bob", None, "no"),
+        "E3": (None, None, None),
+        "E4": (None, None, None),
     }
     assert w["launchedAt"] == body["launchedAt"]
     assert [a["detail"] for a in w["activity"] if a["action"] == "launched"] == [
         {"sessions": 1}
     ]
+    with psycopg.connect(DATABASE_URL) as conn:
+        made = conn.execute("SELECT username, launch_ids FROM launches").fetchall()
+    assert made == [("bob", ["bulk-1"])]
     assert as_user("bob").post(url, json={"sessions": ["E3"]}).status_code == 404
     assert as_user("carol").post(url, json={"sessions": ["E1"]}).status_code == 404
     qc = make(as_user("alice"))
@@ -962,16 +965,16 @@ def test_a_scan_launch_records_each_sessions_scans_taken_and_refused(as_user, la
     body = alice.post(f"/api/worklists/{wid}/launch", json={"scans": targets}).json()
     assert (body["launchIds"], body["refused"]) == ({"E1": "bulk-1"}, {"E2": "no"})
     items = {
-        i["id"]: (i["launchIds"], i["launchError"], i["launchTargets"])
+        i["id"]: (i["launchId"], i["launchError"], i["launchTargets"])
         for i in alice.get(f"/api/worklists/{wid}").json()["items"]
     }
     assert items["E1"] == (
-        ["bulk-1"],
+        "bulk-1",
         None,
         {"launched": ["3"], "refused": {"4": "not this one"}},
     )
-    assert items["E2"] == ([], "no", {"launched": [], "refused": {"3": "no"}})
-    assert items["E3"] == ([], None, None)
+    assert items["E2"] == (None, "no", {"launched": [], "refused": {"3": "no"}})
+    assert items["E3"] == (None, None, None)
     session = alice.post(
         f"/api/worklists/{make(alice, kind='process', command=DEBUG)}/launch",
         json={"sessions": ["E1"]},
@@ -1055,40 +1058,29 @@ def test_an_items_latest_launch_replaces_the_one_before(as_user, launches):
     again = alice.post(url, json={"sessions": ["E2"]}).json()
     assert again["launchIds"] == {"E2": "bulk-2"}
     items = {
-        i["id"]: (i["launchIds"], i["launchError"])
+        i["id"]: (i["launchId"], i["launchError"])
         for i in alice.get(f"/api/worklists/{wid}").json()["items"]
     }
-    assert (items["E1"], items["E2"]) == ((["bulk-1"], None), (["bulk-2"], None))
+    assert (items["E1"], items["E2"]) == (("bulk-1", None), ("bulk-2", None))
 
 
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
-def test_a_session_split_over_batches_keeps_every_launch_and_scan(as_user, launches):
-    launches.refused_targets["/archive/experiments/E1/scans/6"] = "not this one"
+def test_a_scan_launch_sends_every_scan_at_once_and_ignores_a_batch_group(
+    as_user, launches
+):
     alice = as_user("alice")
     scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
     wid = make(alice, kind="process", command=scan)
     url = f"/api/worklists/{wid}/launch"
-
-    def launch(scans, group):
-        targets = [{"session": "E1", "scan": s} for s in scans]
-        return alice.post(url, json={"scans": targets, "group": group})
-
-    assert launch(["3", "4"], "g1").status_code == 200
-    assert launch(["5", "6"], "g1").status_code == 200
-
-    def item():
-        w = alice.get(f"/api/worklists/{wid}").json()
-        i = next(i for i in w["items"] if i["id"] == "E1")
-        return i["launchIds"], i["launchError"], i["launchTargets"]
-
-    assert item() == (
-        ["bulk-1", "bulk-2"],
-        None,
-        {"launched": ["3", "4", "5"], "refused": {"6": "not this one"}},
+    targets = [{"session": "E1", "scan": str(n)} for n in range(250)]
+    body = alice.post(url, json={"scans": targets, "group": "g1"}).json()
+    assert body["launchIds"] == {"E1": "bulk-1"}
+    assert len(json.loads(bulk(launches)[0][2]["scan"])) == 250
+    item = next(
+        i for i in alice.get(f"/api/worklists/{wid}").json()["items"] if i["id"] == "E1"
     )
-    launch(["3"], "g2")
-    assert item() == (["bulk-3"], None, {"launched": ["3"], "refused": {}})
-    assert launch(["3"], "not a group!").status_code == 422
+    assert (item["launchId"], len(item["launchTargets"]["launched"])) == ("bulk-1", 250)
+    assert "launchIds" not in item and "launchGroup" not in item
 
 
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])

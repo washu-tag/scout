@@ -6,7 +6,7 @@ import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
 import { fmt } from './format';
-import { ApiError, errorText, uuid } from './http';
+import { ApiError, errorText } from './http';
 import { projectRoles, xnatProject } from './inactive';
 import { pool } from './pool';
 import { shortTime } from './runview';
@@ -32,43 +32,6 @@ export const ILLEGAL = [';', '&&', '||', '`', '('];
 const settable = (i: CommandInput) => i.type !== 'password' && i.type !== 'other';
 // Scan IDs Data Explorer sends to Container Service; XNAT allows others, such as ones with spaces.
 export const SCAN_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
-const LAUNCH_MAX = 200;
-/** Adds one batch's answer to a launch's: every session keeps each bulk launch it went out in
- and every scan taken or refused, whichever batch it was in. */
-export function merge(total: Launched, r: Launched) {
-  total.launched += r.launched;
-  total.failed += r.failed;
-  total.messages.push(...r.messages);
-  total.sessions = [...new Set([...(total.sessions || []), ...(r.sessions || [])])];
-  total.launchIds = { ...total.launchIds, ...r.launchIds };
-  total.launches ??= {};
-  for (const [s, l] of Object.entries(r.launchIds || {}))
-    total.launches[s] = [...new Set([...(total.launches[s] || []), l])];
-  total.refused = { ...total.refused, ...r.refused };
-  for (const s of Object.keys(total.launches)) delete total.refused[s];
-  total.scans ??= {};
-  for (const [s, t] of Object.entries(r.scans || {})) {
-    const was = total.scans[s];
-    total.scans[s] = was
-      ? { launched: [...was.launched, ...t.launched], refused: { ...was.refused, ...t.refused } }
-      : t;
-  }
-  return total;
-}
-/** Targets in batches of at most ``max``, each session's in one batch unless it alone has more. */
-export function batches<T extends { session: string }>(targets: T[], max: number): T[][] {
-  const by = new Map<string, T[]>();
-  for (const t of targets) by.set(t.session, [...(by.get(t.session) || []), t]);
-  const out: T[][] = [];
-  for (const mine of by.values())
-    for (let i = 0; i < mine.length; i += max) {
-      const part = mine.slice(i, i + max);
-      const open = out[out.length - 1];
-      if (open && open.length + part.length <= max) open.push(...part);
-      else out.push(part);
-    }
-  return out;
-}
 // The scan types one launch asks XNAT about; scans of any others are skipped.
 const TYPES_PER_LAUNCH = 40;
 
@@ -506,7 +469,7 @@ export const COLLABORATOR = "Collaborators can't run commands.";
 /** Runs a command on sessions, or on the scans it picks in each: one sheet to choose the command,
  unless it is given, check its inputs and run. Values that differ from the defaults go with every
  run; with ``onSave`` they, and the choice of scans, are kept for the next launch. A password is
- sent once and never kept. More than LAUNCH_MAX runs go to XNAT in turn. */
+ sent once and never kept. */
 export function RunSheet({
   ctx,
   sessions: all,
@@ -532,8 +495,8 @@ export function RunSheet({
   warn?: string;
   /** May change the inputs and scans; otherwise only a password can be typed. */
   canEdit?: boolean;
-  /** Launches a batch of runs some other way than on its own, as a worklist does. */
-  launchWith?: (targets: Target[], inputs: InputValues, group: string) => Promise<Launched>;
+  /** Launches the runs some other way than on its own, as a worklist does. */
+  launchWith?: (targets: Target[], inputs: InputValues) => Promise<Launched>;
   onSave?: (patch: Pick<WorklistPatch, 'inputs' | 'scans'>) => Promise<unknown>;
   onLaunched: (command: WorklistCommand, r: Launched) => void;
   onClose: () => void;
@@ -643,63 +606,28 @@ export function RunSheet({
       patch.inputs = overrides;
     if (onScans && !only && filter.trim() !== (command.scans || '')) patch.scans = filter.trim();
     setBusy(true);
-    const total: Launched = {
-      launched: 0,
-      failed: 0,
-      messages: [],
-      sessions: [],
-      launchIds: {},
-      refused: {},
-      scans: {},
-      launches: {},
-    };
-    const group = uuid();
-    let list: Target[] = [];
     try {
       if (canEdit && onSave && Object.keys(patch).length && !(await onSave(patch))) {
         setBusy(false);
         return;
       }
-      const chosenTargets = await targets();
-      list = chosenTargets.list;
-      total.skipped = chosenTargets.skipped;
+      const { list, skipped } = await targets();
       if (!list.length) {
         ctx.toast('No scan in these sessions matches.');
         setBusy(false);
         setProgress('');
         return;
       }
-      let sent = 0;
-      for (const batch of batches(list, LAUNCH_MAX)) {
-        if (list.length > LAUNCH_MAX)
-          setProgress(`Launched ${fmt.num(sent)} of ${fmt.num(list.length)}…`);
-        sent += batch.length;
-        const values = { ...overrides, ...typed };
-        const r = await (launchWith
-          ? launchWith(batch, values, group)
-          : ctx.api.launch(command.wrapperId, command.root, batch, values));
-        merge(total, r);
-      }
-      if (total.launched) ctx.watchRuns();
-      onLaunched(command, total);
+      const values = { ...overrides, ...typed };
+      const r = await (launchWith
+        ? launchWith(list, values)
+        : ctx.api.launch(command.wrapperId, command.root, list, values));
+      if (r.launched) ctx.watchRuns();
+      onLaunched(command, { ...r, skipped });
     } catch (e) {
-      if (total.launched) ctx.watchRuns();
-      if (total.launched)
-        onLaunched(command, {
-          launched: total.launched,
-          failed: list.length - total.launched,
-          messages: [errorText(e), ...total.messages],
-          sessions: total.sessions,
-          launchIds: total.launchIds,
-          launches: total.launches,
-          refused: total.refused,
-          scans: total.scans,
-        });
-      else {
-        ctx.toast(errorText(e));
-        setBusy(false);
-        setProgress('');
-      }
+      ctx.toast(errorText(e));
+      setBusy(false);
+      setProgress('');
     }
   };
   const field = (i: CommandInput) => (

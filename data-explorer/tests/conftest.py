@@ -2,6 +2,7 @@
 it. The XNAT token in these tests is the username, as fakexnat expects."""
 
 import os
+from datetime import UTC, datetime
 
 import pytest
 from data_explorer_app import process, projects, search
@@ -31,6 +32,33 @@ def origin() -> dict[str, str]:
     return {"origin": Settings().app_url}
 
 
+class MadeLaunches:
+    """The launches made from Data Explorer, kept in memory as Launches keeps them in Postgres."""
+
+    def __init__(self):
+        self.rows: list[dict] = []
+
+    async def made(self, username, launch_ids):
+        if not launch_ids:
+            return None
+        row = {
+            "id": f"made-{len(self.rows) + 1}",
+            "username": username,
+            "at": datetime.now(UTC),
+            "launchIds": sorted(set(launch_ids)),
+        }
+        self.rows.append(row)
+        return row["id"]
+
+    async def of(self, launch_ids):
+        return {
+            launch: row
+            for row in self.rows
+            for launch in row["launchIds"]
+            if launch in launch_ids
+        }
+
+
 @pytest.fixture
 def signed_in(origin):
     """Makes a client signed in as a user, sending the Origin writes need."""
@@ -40,6 +68,7 @@ def signed_in(origin):
         app.dependency_overrides[get_user] = lambda: User(
             username=username, token=username
         )
+        app.state.launches = MadeLaunches()
         made = TestClient(app, follow_redirects=False, headers=origin)
         made.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
         return made
