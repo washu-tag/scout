@@ -5,9 +5,9 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Body, HTTPException, Query
 
-from .. import process, search
+from .. import db, process, search
 from ..auth import CurrentUser
-from ..delivery import recorder
+from ..delivery import UNRECORDED, Recorder, unrecorded
 from .deps import AsViewer, Config, Directory, Lists, Made, projects_of, visibility
 
 router = APIRouter(prefix="/api")
@@ -116,7 +116,7 @@ async def launch_worklist(
                 targets,
                 placed,
                 chosen,
-                recorder(made, user.username),
+                record := Recorder(made, user.username),
             )
             if targets
             else {
@@ -131,17 +131,24 @@ async def launch_worklist(
         )
         found = process.with_left_out(found, left, process.NOT_PICKED)
         at = None
+        failed = bool(targets) and record.failed
         if found["launchIds"] or found["refused"]:
-            at = await lists.launched(
-                user.username,
-                wid,
-                found["launchIds"],
-                found["refused"],
-                found["scans"],
-                found["launched"],
-                started,
-            )
-    return {**found, "launchedAt": at, "launchedBy": user.username}
+            try:
+                at = await lists.launched(
+                    user.username,
+                    wid,
+                    found["launchIds"],
+                    found["refused"],
+                    found["scans"],
+                    found["launched"],
+                    started,
+                )
+            except db.OUTAGES:
+                if not failed:
+                    unrecorded(user.username)
+                failed = True
+    answer = {**found, "launchedAt": at, "launchedBy": user.username}
+    return {**answer, "unrecorded": UNRECORDED} if failed else answer
 
 
 @router.delete("/worklists/{wid}")

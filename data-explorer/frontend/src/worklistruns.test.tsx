@@ -4,6 +4,7 @@ import type { Ctx } from './ctx';
 import { ownRuns, runState, scansToRerun, settle, whyNotStarted } from './runmodel';
 import type { LaunchTarget, Run, Worklist, WorklistItem } from './types';
 import { ranAs } from './sample';
+import { launchSummary } from './runs';
 import { useRuns, withTargets } from './worklists';
 
 const HOUR = 60 * 60_000;
@@ -46,6 +47,15 @@ const item = (over: Partial<WorklistItem> = {}) =>
   }) as WorklistItem;
 const scanItem = (launched: string[], over: Partial<WorklistItem> = {}) =>
   item({ launchTargets: { launched, refused: {} }, ...over });
+
+describe('what a launch did, in a sentence', () => {
+  it('says when Data Explorer could not record a launch whose runs started', () => {
+    const said = 'Data Explorer could not record this launch.';
+    expect(launchSummary({ launched: 2, failed: 0, messages: [], unrecorded: said })).toBe(
+      `Launched 2 runs. ${said}`,
+    );
+  });
+});
 
 describe('the one rule for when a launch is done', () => {
   const e = { launches: ['L2'], scans: ['3', '4'], refused: {}, error: null };

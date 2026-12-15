@@ -8,7 +8,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from .. import notices, process, search, xnat
 from ..auth import CurrentUser
-from ..delivery import recorder
+from ..delivery import UNRECORDED, Recorder
 from .deps import AsViewer, Config, Made, Notices, projects_of
 
 # Launches ended this many days ago still get their notice.
@@ -221,6 +221,6 @@ async def launch(
         targets,
         await projects_of(viewer, [s for s, _ in targets]),
         inputs,
-        recorder(made, user.username),
+        record := Recorder(made, user.username),
     )
-    return found
+    return {**found, "unrecorded": UNRECORDED} if record.failed else found

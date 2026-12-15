@@ -1,6 +1,7 @@
 import asyncio
 import json
 
+import psycopg
 import pytest
 from data_explorer_app import process, xnat
 from data_explorer_app.settings import Settings
@@ -323,6 +324,25 @@ def test_the_page_launches_on_scans_it_can_read(cs, as_jsmith):
     assert client.post("/api/process/launch", json=other).status_code == 404
     none = {"wrapperId": 5, "root": "scan"}
     assert client.post("/api/process/launch", json=none).status_code == 400
+
+
+def test_a_launch_xnat_took_is_answered_though_it_couldnt_be_recorded(
+    cs, as_jsmith, monkeypatch, caplog
+):
+    from data_explorer_app.delivery import UNRECORDED
+
+    client = as_jsmith({"E1": "P1"})
+
+    async def down(*args):
+        raise psycopg.OperationalError("Postgres is out of reach")
+
+    monkeypatch.setattr(client.app.state.launches, "add", down)
+    body = {"wrapperId": 5, "root": "scan", "scans": [{"session": "E1", "scan": "3"}]}
+    with caplog.at_level("WARNING"):
+        answer = client.post("/api/process/launch", json=body)
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["launched"], answer.json()["unrecorded"]) == (1, UNRECORDED)
+    assert "couldn't record" in caplog.text
 
 
 def a_run(fake, launcher="t", **more):

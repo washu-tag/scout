@@ -2,12 +2,14 @@
 and which launches each user was told had ended, claimed so several tabs or a restart tell them
 once."""
 
-from collections.abc import Awaitable, Callable
+import logging
 from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
-from .db import Database
+from .db import OUTAGES, Database
+
+logger = logging.getLogger(__name__)
 
 # How long a claim on a notice holds without the notice being sent: longer than a send can take.
 CLAIM_SECONDS = 300
@@ -71,17 +73,36 @@ class Launches:
         }
 
 
-def recorder(
-    launches: Launches, username: str
-) -> Callable[[str, int], Awaitable[None]]:
-    """What records one launch's bulk launches as XNAT answers each."""
-    made = None
+# What a launch's answer says when its runs started but Postgres couldn't keep it.
+UNRECORDED = (
+    "Data Explorer couldn't record this launch, though its runs started in XNAT."
+)
 
-    async def answered(launch_id: str, taken: int) -> None:
-        nonlocal made
-        made = await launches.add(made, username, launch_id, taken)
 
-    return answered
+def unrecorded(username: str) -> None:
+    logger.warning(
+        "Data Explorer couldn't record a launch by %s after XNAT took it.", username
+    )
+
+
+class Recorder:
+    """Records one launch's bulk launches as XNAT answers each; where Postgres fails, notes it
+    once and lets the launch go on."""
+
+    def __init__(self, launches: Launches, username: str):
+        self.launches, self.username = launches, username
+        self.made: str | None = None
+        self.failed = False
+
+    async def __call__(self, launch_id: str, taken: int) -> None:
+        try:
+            self.made = await self.launches.add(
+                self.made, self.username, launch_id, taken
+            )
+        except OUTAGES:
+            if not self.failed:
+                unrecorded(self.username)
+            self.failed = True
 
 
 class RunNotices:

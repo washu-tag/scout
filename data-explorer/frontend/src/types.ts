@@ -371,6 +371,8 @@ export interface Launched {
   scans?: Record<string, LaunchTargets>;
   /** Scans the choice picked whose type XNAT doesn't take the command for, left out. */
   skipped?: number;
+  /** Said where Data Explorer couldn't record a launch whose runs started. */
+  unrecorded?: string;
 }
 
 export interface Filter {

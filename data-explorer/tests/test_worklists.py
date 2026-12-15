@@ -9,6 +9,7 @@ from data_explorer_app import notices, process
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.db import MIGRATIONS, UNAVAILABLE, Database
+from data_explorer_app.delivery import UNRECORDED
 from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
 from data_explorer_app.worklists import Worklists
@@ -1177,6 +1178,27 @@ def test_the_command_cant_change_while_a_launch_waits_on_xnat(
     assert alice.post(f"{url}/launch", json={"sessions": ["E1"]}).status_code == 200
     back = alice.patch(url, json={"kind": "process", "command": DEBUG})
     assert back.status_code == 409
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_a_launch_xnat_took_is_answered_though_it_couldnt_be_recorded(
+    as_user, launches, monkeypatch, caplog
+):
+    alice = as_user("alice")
+    wid = make(alice, kind="process", command=DEBUG)
+
+    async def down(*args, **kwargs):
+        raise PoolTimeout("Postgres is out of reach")
+
+    monkeypatch.setattr(alice.app.state.worklists, "launched", down)
+    monkeypatch.setattr(alice.app.state.launches, "add", down)
+    with caplog.at_level("WARNING"):
+        answer = alice.post(f"/api/worklists/{wid}/launch", json={"sessions": ["E1"]})
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert (body["launched"], body["launchIds"]) == (1, {"E1": "bulk-1"})
+    assert body["unrecorded"] == UNRECORDED and body["launchedAt"] is None
+    assert caplog.text.count("couldn't record") == 1
 
 
 @pytest.mark.parametrize("outage", [PoolTimeout, psycopg.OperationalError])
