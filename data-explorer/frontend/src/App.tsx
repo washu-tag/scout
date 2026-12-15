@@ -26,7 +26,8 @@ import {
   type PaletteItem,
   type SwitchItem,
 } from './ui';
-import { DownloadModal, Home, Incoming, Tray } from './views';
+import { DownloadModal } from './downloadmodal';
+import { Home, Incoming, Tray } from './views';
 import { WorklistPage, WorklistsButton, useWorklists } from './worklists';
 
 interface Crumb {

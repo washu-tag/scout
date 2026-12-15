@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { Ctx } from './ctx';
 import type { Scan, Session } from './types';
-import { useSessionFiles } from './views';
+import { useSessionFiles } from './downloadmodal';
 
 const sessions = (n: number, from = 0) =>
   Array.from({ length: n }, (_, i) => ({ id: `E${from + i}` }) as Session);

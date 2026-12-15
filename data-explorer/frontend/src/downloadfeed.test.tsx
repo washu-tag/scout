@@ -5,7 +5,7 @@ import { DownloadsButton, DownloadsPage } from './downloads';
 import { normalize, toPath, type Go } from './route';
 import { sampleApi } from './sample';
 import type { Api, DownloadRecord } from './types';
-import { DownloadModal } from './views';
+import { DownloadModal } from './downloadmodal';
 
 const realTimeout = globalThis.setTimeout;
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
