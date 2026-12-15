@@ -899,6 +899,39 @@ async function pickFromRunMenu(name: RegExp, scope: HTMLElement = document.body)
   await act(async () => fireEvent.click(item));
 }
 
+describe('a launch from a selection', () => {
+  it('clears the selection once the launch is sent', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    const launch = vi.spyOn(api, 'launch');
+    render(<App api={api} me={await api.me()} />);
+    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(project));
+    const subjects = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
+    const subject = await within(subjects).findByText(s.subjectLabel, {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(subject));
+    const sessions = await screen.findByRole('listbox', { name: 'Sessions' }, { timeout: 3000 });
+    const pick = await within(sessions).findByRole(
+      'checkbox',
+      { name: `Select ${s.label}` },
+      { timeout: 3000 },
+    );
+    await act(async () => fireEvent.click(pick));
+    const tray = await screen.findByRole('region', { name: 'Selected sessions' });
+    await pickFromRunMenu(/^debug-session/, tray);
+    const dialog = await screen.findByRole('dialog', { name: 'Run on 1 session' });
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+    expect(screen.getByRole('region', { name: 'Selected sessions' })).toBeInTheDocument();
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 1 session' })),
+    );
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Selected sessions' })).not.toBeInTheDocument(),
+    );
+  });
+});
+
 describe("a session's runs", () => {
   it('list every command run on the session, newest first, outside any worklist', async () => {
     const api = sampleApi();

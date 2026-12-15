@@ -142,7 +142,8 @@ and namespace use the `data-explorer` id too.
   of that project's workflows of the last 90 days); a run without one is a launch of its own. The
   launch picked shows its runs, cancels its running ones and
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
-  is going on or finished. A launch from a selection, or a rerun from the Runs page, opens the
+  is going on or finished. A launch from a selection clears the selection once it is sent, as a
+  download does. A launch from a selection, or a rerun from the Runs page, opens the
   Runs page on exactly that launch, by the bulk launch IDs XNAT answered it with (one per project,
   `/runs?launch=...`, as a notice's link names one); it waits while one of them is not settled,
   judged by what each launch made in that tab expected, else by the targets XNAT made, and names
