@@ -15,8 +15,10 @@
 #   - oauth2-proxy-redis (Secret): redis-password -- copy of the Valkey password into
 #     THIS namespace; kube-system can't read valkey-auth in ${valkey_namespace}.
 # oauth2-proxy-templates ConfigMap is configMapGenerator'd from error.html/sign_in.html
-# here, byte-exact from the Ansible role's files/, docs link and Terms of Use title
-# parameterized via ${scout_docs_url} and ${scout_env:=XNAT}; the oauth2-proxy-logo Secret is secretGenerator'd from scout.jpg.
+# here, byte-exact from the Ansible role's files/, docs link, platform name and Terms of
+# Use title parameterized via ${scout_docs_url}, ${product_name:=XNAT} and
+# ${scout_env:=${product_name:=XNAT}}; the oauth2-proxy-logo Secret is secretGenerator'd
+# from scout.jpg.
 # disableNameSuffixHash keeps both names stable for the HelmRelease volume refs, so a
 # GitOps HTML or logo edit needs a manual rollout (no files-hash podAnnotation).
 apiVersion: source.toolkit.fluxcd.io/v1
