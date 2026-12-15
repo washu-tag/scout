@@ -986,6 +986,7 @@ export function RunSheet({
       sessions: [],
       launchIds: {},
       refused: {},
+      scans: {},
     };
     let list: Target[] = [];
     try {
@@ -1016,6 +1017,7 @@ export function RunSheet({
         total.sessions!.push(...(r.sessions || []));
         Object.assign(total.launchIds!, r.launchIds);
         Object.assign(total.refused!, r.refused);
+        Object.assign(total.scans!, r.scans);
       }
       if (total.launched) ctx.watchRuns();
       onLaunched(command, total);
@@ -1029,6 +1031,7 @@ export function RunSheet({
           sessions: total.sessions,
           launchIds: total.launchIds,
           refused: total.refused,
+          scans: total.scans,
         });
       else {
         ctx.toast(errorText(e));

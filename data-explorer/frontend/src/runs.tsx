@@ -71,15 +71,18 @@ export const launchesOf = (r: Launched) => [...new Set(Object.values(r.launchIds
 export const launchSummary = (r: Launched) =>
   `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}${r.skipped ? ` ${fmt.plural(r.skipped, 'scan')} left out: this command doesn't take ${r.skipped === 1 ? 'its' : 'their'} type.` : ''}`;
 
-/** A launch from here on one session: its launch ID, or why XNAT took no run for it. */
+/** A launch from here on one session: its launch ID and how many targets it took, or why XNAT
+ took no run for it. */
 export interface Pending {
   label: string;
   launchId: string | null;
+  targets: number;
   refused: string | null;
 }
 export const pendingOf = (label: string, session: string, r: Launched): Pending => ({
   label,
   launchId: r.launchIds?.[session] ?? null,
+  targets: r.scans?.[session]?.launched.length || 1,
   refused: r.refused?.[session] ?? null,
 });
 
@@ -127,11 +130,10 @@ export function SessionRuns({
     [asking, launchId],
     { refresh: tick, keep: true },
   );
+  const given = gone.data?.find((u) => u.session === session.id && u.launch === launchId);
   const reason =
     pending && !ran
-      ? (pending.refused ??
-        gone.data?.find((u) => u.session === session.id && u.launch === launchId)?.reason ??
-        null)
+      ? (pending.refused ?? (given && given.count >= pending.targets ? given.reason : null))
       : null;
   const waiting = asking && reason === null;
   const live = waiting || runs.some(isLive);

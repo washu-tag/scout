@@ -874,6 +874,31 @@ describe("a session's runs", () => {
     expect(screen.queryByText('debug-session: waiting to start.')).not.toBeInTheDocument();
   });
 
+  it('keep waiting while XNAT has given up on only some scans of the launch', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    api.runs = async () => [];
+    api.launch = async () => ({
+      launched: 2,
+      failed: 0,
+      messages: [],
+      sessions: [s.id],
+      launchIds: { [s.id]: 'bulk-new' },
+      refused: {},
+      scans: { [s.id]: { launched: ['1', '2'], refused: {} } },
+    });
+    api.unstarted = vi.fn(async () => [
+      { launch: 'bulk-new', session: s.id, count: 1, reason: 'No such input' },
+    ]);
+    await launchFromSessionPage(api, s);
+    expect(
+      await screen.findByText('debug-session: waiting to start.', {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(api.unstarted).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText(/didn't start/)).not.toBeInTheDocument();
+  }, 15000);
+
   it('say at once why XNAT refused a launch from the session page', async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);
