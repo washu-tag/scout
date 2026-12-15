@@ -654,33 +654,49 @@ export function MenuButton({
         {children || <Icon name="more" />}
       </button>
       {rect && (
-        <ActionMenu
-          items={items}
-          head={head}
-          width={width}
-          rect={rect}
-          anchor={btn}
-          onClose={close}
-        />
+        <ActionMenu width={width} rect={rect} anchor={btn} onClose={close}>
+          {head && <div className="menu-note">{head}</div>}
+          {items.map((it, i) => (
+            <button
+              key={`${i}:${it.label}`}
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              autoFocus={i === 0}
+              onClick={() => {
+                close();
+                it.onSelect();
+              }}
+            >
+              {it.icon && <Icon name={it.icon} />}
+              {it.label}
+              {it.badge && <span style={{ marginLeft: 'auto' }}>{it.badge}</span>}
+            </button>
+          ))}
+        </ActionMenu>
       )}
     </>
   );
 }
 
-function ActionMenu({
-  items,
-  head,
+/** A menu under the button at ``rect``, closed by Escape or a click outside it. With ``flip`` it
+    opens upwards from a button near the bottom of the window. */
+export function ActionMenu({
   width = 220,
   rect,
   anchor,
   onClose,
+  flip,
+  className,
+  children,
 }: {
-  items: MenuAction[];
-  head?: ReactNode;
   width?: number;
   rect: DOMRect;
   anchor: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
+  flip?: boolean;
+  className?: string;
+  children: ReactNode;
 }) {
   useEscape(onClose);
   useEffect(() => {
@@ -692,36 +708,24 @@ function ActionMenu({
     document.addEventListener('mousedown', f);
     return () => document.removeEventListener('mousedown', f);
   }, [anchor, onClose]);
+  const up = flip && window.innerHeight - rect.bottom < 280 && rect.top > window.innerHeight / 2;
   return createPortal(
     <div
-      className="menu act-menu"
+      className={['menu act-menu', className].filter(Boolean).join(' ')}
       role="menu"
       style={{
         left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px',
-        top: rect.bottom + 6 + 'px',
+        ...(up
+          ? { bottom: window.innerHeight - rect.top + 6 + 'px', maxHeight: rect.top - 16 + 'px' }
+          : {
+              top: rect.bottom + 6 + 'px',
+              maxHeight: Math.max(160, window.innerHeight - rect.bottom - 16) + 'px',
+            }),
         width: width + 'px',
-        maxHeight: Math.max(160, window.innerHeight - rect.bottom - 16) + 'px',
         overflowY: 'auto',
       }}
     >
-      {head && <div className="menu-note">{head}</div>}
-      {items.map((it, i) => (
-        <button
-          key={`${i}:${it.label}`}
-          type="button"
-          role="menuitem"
-          className="menu-item"
-          autoFocus={i === 0}
-          onClick={() => {
-            onClose();
-            it.onSelect();
-          }}
-        >
-          {it.icon && <Icon name={it.icon} />}
-          {it.label}
-          {it.badge && <span style={{ marginLeft: 'auto' }}>{it.badge}</span>}
-        </button>
-      ))}
+      {children}
     </div>,
     document.body,
   );

@@ -26,7 +26,7 @@ import type {
   WorklistCommand,
   WorklistPatch,
 } from './types';
-import { Failed, Icon, Loading, Notice, Modal, Pill, useEscape, useLoad } from './ui';
+import { ActionMenu, Failed, Icon, Loading, Notice, Modal, Pill, useLoad } from './ui';
 
 // Container Service refuses a value holding any of these.
 const ILLEGAL = [';', '&&', '||', '`', '('];
@@ -1246,16 +1246,6 @@ function RunMenuList({
   onClose: () => void;
   onPick: (c: WorklistCommand | null) => void;
 }) {
-  useEscape(onClose);
-  useEffect(() => {
-    const f = (ev: MouseEvent) => {
-      const t = ev.target as Element;
-      if (anchor.current?.contains(t) || t.closest?.('.act-menu')) return;
-      onClose();
-    };
-    document.addEventListener('mousedown', f);
-    return () => document.removeEventListener('mousedown', f);
-  }, [anchor, onClose]);
   const can = useMemo(() => runnable(ctx, sessions), [ctx, sessions]);
   const offered = useCommands(ctx, can);
   const project = can[0] ? xnatProject(can[0]) : null;
@@ -1278,24 +1268,14 @@ function RunMenuList({
       {meta && <span className="muted cmd-meta">{meta}</span>}
     </button>
   );
-  // Opens upwards from a button near the bottom, as the selection bar's.
-  const up = window.innerHeight - rect.bottom < 280 && rect.top > window.innerHeight / 2;
-  return createPortal(
-    <div
-      className="menu act-menu run-menu"
-      role="menu"
-      style={{
-        left:
-          Math.max(8, Math.min(rect.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8)) + 'px',
-        ...(up
-          ? { bottom: window.innerHeight - rect.top + 6 + 'px', maxHeight: rect.top - 16 + 'px' }
-          : {
-              top: rect.bottom + 6 + 'px',
-              maxHeight: Math.max(160, window.innerHeight - rect.bottom - 16) + 'px',
-            }),
-        width: MENU_WIDTH + 'px',
-        overflowY: 'auto',
-      }}
+  return (
+    <ActionMenu
+      width={MENU_WIDTH}
+      rect={rect}
+      anchor={anchor}
+      onClose={onClose}
+      flip
+      className="run-menu"
     >
       {!offered.data && !offered.error && <div className="menu-note">Loading commands…</div>}
       {offered.error && <div className="menu-note">{errorText(offered.error)}</div>}
@@ -1318,8 +1298,7 @@ function RunMenuList({
       <button type="button" role="menuitem" className="menu-item" onClick={() => onPick(null)}>
         All commands…
       </button>
-    </div>,
-    document.body,
+    </ActionMenu>
   );
 }
 
