@@ -80,7 +80,8 @@ async def launch_worklist(
     inputs: dict[str, str] | None = Body(None),
 ):
     """Launches a processing worklist's command on some of its sessions or their scans as a
-    member, and records who launched each session XNAT took."""
+    member, and records who launched each session and the bulk launch XNAT ran it in, or why XNAT
+    started nothing on it."""
     process.require_launch(settings)
     command, held = await lists.launching(user.username, wid)
     targets = [(s, None) for s in sessions] + [
@@ -88,7 +89,6 @@ async def launch_worklist(
     ]
     if any(s not in held for s, _ in targets):
         raise HTTPException(404, "That session is not in this worklist.")
-    # Dated before XNAT makes any run, so every run of this launch is at or after it.
     started = datetime.now(UTC)
     found = await process.launch(
         settings,
@@ -100,9 +100,14 @@ async def launch_worklist(
         inputs,
     )
     at = None
-    if found["launched"]:
+    if found["launchIds"] or found["refused"]:
         at = await lists.launched(
-            user.username, wid, found["sessions"], found["launched"], started
+            user.username,
+            wid,
+            found["launchIds"],
+            found["refused"],
+            found["launched"],
+            started,
         )
     return {**found, "launchedAt": at, "launchedBy": user.username}
 

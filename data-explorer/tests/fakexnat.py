@@ -95,8 +95,8 @@ class FakeXnat:
         self.catalogs: dict[str, tuple[str, dict]] = {}
         # Container Service: each project's runs, each run's successive logSince answers by
         # (run, file), the commands available, each command, each wrapper's bulk launcher
-        # description, each (project, wrapper)'s configuration, and the targets a bulk launch
-        # fails, with why.
+        # description, each (project, wrapper)'s configuration, the targets a bulk launch
+        # fails, with why, and how many bulk launches there have been.
         self.containers: dict[str, list[dict]] = {}
         self.logs: dict[tuple[str, str], list[dict]] = {}
         self.available: list[dict] = []
@@ -104,6 +104,7 @@ class FakeXnat:
         self.launch_ui: dict[str, dict] = {}
         self.configs: dict[tuple[str, str], dict] = {}
         self.refused_targets: dict[str, str] = {}
+        self.bulk_launches = 0
         # The batch launch plugin's workflows (None: no plugin), and each workflow's launch ID
         # (None: its read fails).
         self.workflows: list[dict] | None = []
@@ -408,15 +409,27 @@ class FakeXnat:
             return httpx.Response(404, text="not here")
         sent = json.loads(body)
         targets = json.loads(sent.pop(root))
+        self.bulk_launches += 1
+        # Container Service makes each run's workflow after it answers, so a success names none.
         return self.json(
             {
+                "bulk-launch-id": f"bulk-{self.bulk_launches}",
+                "pipeline-name": f"wrapper-{wrapper}",
                 "successes": [
-                    {"params": {**sent, root: t}}
+                    {
+                        "status": "success",
+                        "workflow-id": "To be assigned",
+                        "params": {**sent, root: t},
+                    }
                     for t in targets
                     if t not in self.refused_targets
                 ],
                 "failures": [
-                    {"message": self.refused_targets[t], "params": {root: t}}
+                    {
+                        "status": "failure",
+                        "message": self.refused_targets[t],
+                        "params": {**sent, root: t},
+                    }
                     for t in targets
                     if t in self.refused_targets
                 ],
