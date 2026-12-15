@@ -2,10 +2,9 @@
 # Open WebUI and Ollama role defaults
 # User-configurable settings are in inventory.yaml
 
-# Helm configuration
-open_webui_helm_repo_name: open-webui
-open_webui_helm_repo_url: https://helm.openwebui.com/
-open_webui_helm_chart_name: open-webui
+# Helm configuration. The upstream chart's OCI copy (the same package as
+# helm.openwebui.com, whose index.yaml has been served empty).
+open_webui_chart_oci_ref: oci://ghcr.io/open-webui/helm-charts/open-webui
 open_webui_helm_release_name: open-webui
 
 # Local Helm chart for the post-deploy bootstrap Job (admin user, filter
@@ -75,7 +74,7 @@ open_webui_trust_traefik_ca: false
 
 # Air-gapped clusters route OWUI's outbound HTTPS (external model APIs) through
 # the staging Squid proxy. Only HTTPS_PROXY is set, so http:// calls never use it.
-open_webui_https_proxy: '{{ squid_proxy_url }}'
+open_webui_https_proxy: '{{ squid_llm_proxy_url }}'
 open_webui_no_proxy: >-
   {{ (squid_no_proxy + [server_hostname, '.' ~ server_hostname]) | unique | join(',') }}
 
@@ -225,7 +224,7 @@ open_webui_bootstrap_name: 'Scout Deploy Bot'
 # External OpenAI-compatible model APIs; shape documented at `openaiConnections`
 # in helm/open-webui-bootstrap/values.yaml. Secret values go in
 # open_webui_openai_connection_secrets (vault). Air-gapped clusters also need
-# each url and tokenUrl host in squid_extra_allowed_domains.
+# each url and tokenUrl host in squid_llm_domains.
 open_webui_openai_connections: []
 open_webui_openai_connection_secrets: {}
 

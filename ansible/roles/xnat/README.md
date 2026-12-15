@@ -37,8 +37,10 @@ XNAT site roles (`Administrator`, plugin roles) follow Keycloak groups through t
 > to XNAT with their cookies removed (the `xnat-bearer` IngressRoute), so XNAT
 > authenticates them by the token alone. Desktop tools such as XNAT Workstation, and
 > scripts, sign in through the realm's public `xnat-tools` client and call XNAT this way.
-> The plugin checks each token's audience (`xnat`) and `xnat-access` role, and
-> refuses a token for a user with no XNAT account. Only the `scout-user` group
+> Their tokens name XNAT twice in `aud`, as `xnat` and as `https://xnat.<server_hostname>`,
+> so a desktop tool can check that a token is for this XNAT before it sends it. The plugin
+> checks the `xnat` audience and the `xnat-access` role, and refuses a token for a user
+> with no XNAT account. Only the `scout-user` group
 > grants `xnat-access`, and it also grants the edge's `oauth2-proxy-user`, so a
 > bearer request meets at least the edge's bar. The same route also serves the public
 > `/.well-known/oauth-protected-resource` document, from which the Workstation learns

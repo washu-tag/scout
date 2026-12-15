@@ -13,11 +13,11 @@
     helm_repo_url: https://operator.min.io
 
 - name: Create tenant namespace
-  kubernetes.core.k8s:
-    name: '{{ minio_tenant_namespace }}'
-    api_version: v1
-    kind: Namespace
-    state: present
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: namespace
+  vars:
+    ns: '{{ minio_tenant_namespace }}'
 
 - name: Set up environment secret
   no_log: true

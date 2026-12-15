@@ -111,6 +111,7 @@
           - _state.calls == ['k8s present Secret/xnat-role-reconciler-keycloak',
             'k8s present Secret/xnat-role-reconciler-xnat',
             'k8s_info Deployment/xnat-role-reconciler',
+            'k8s present Namespace/xnat',
             'helm present xnat-role-reconciler',
             'k8s patched Secret/xnat-role-reconciler-xnat']
           - _marker not in _state.objects['Secret/xnat/xnat-role-reconciler-xnat'].metadata.annotations | default({})
@@ -148,6 +149,7 @@
           - _state.calls == ['k8s present Secret/xnat-role-reconciler-keycloak',
             'k8s present Secret/xnat-role-reconciler-xnat',
             'k8s_info Deployment/xnat-role-reconciler',
+            'k8s present Namespace/xnat',
             'helm present xnat-role-reconciler']
       vars:
         _state: "{{ lookup('file', _fake_k8s.path) | from_json }}"
@@ -181,6 +183,7 @@
           - _state.calls == ['k8s present Secret/xnat-role-reconciler-keycloak',
             'k8s present Secret/xnat-role-reconciler-xnat',
             'k8s_info Deployment/xnat-role-reconciler',
+            'k8s present Namespace/xnat',
             'helm present xnat-role-reconciler',
             'k8s patched Deployment/xnat-role-reconciler',
             'k8s patched Secret/xnat-role-reconciler-xnat']
@@ -220,6 +223,7 @@
             ['k8s present Secret/xnat-role-reconciler-keycloak',
             'k8s present Secret/xnat-role-reconciler-xnat',
             'k8s_info Deployment/xnat-role-reconciler',
+            'k8s present Namespace/xnat',
             'helm present xnat-role-reconciler']
 
     - name: Remove the reconciler with enable_xnat false
