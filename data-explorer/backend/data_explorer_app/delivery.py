@@ -53,9 +53,36 @@ class LaunchIds:
             )
 
 
+# The run_notices row that says a user's notices were checked before; no launch has this key.
+CHECKED = "~checked"
+
+
 class RunNotices:
     def __init__(self, db: Database):
         self.db = db
+
+    async def first_check(self, username: str) -> bool:
+        """Whether this is the user's first check for notices, recorded once across every tab and
+        replica."""
+        async with self.db.connection() as conn:
+            row = await (
+                await conn.execute(
+                    "INSERT INTO run_notices (username, launch, sent_at) VALUES (%s, %s, now())"
+                    " ON CONFLICT (username, launch) DO NOTHING RETURNING launch",
+                    (username, CHECKED),
+                )
+            ).fetchone()
+        return row is not None
+
+    async def mark_told(self, username: str, launches: list[str]) -> None:
+        """Records these launches as told without telling the user of them."""
+        async with self.db.connection() as conn, conn.cursor() as cur:
+            await cur.executemany(
+                "INSERT INTO run_notices (username, launch, sent_at) VALUES (%s, %s, now())"
+                " ON CONFLICT (username, launch) DO UPDATE"
+                " SET sent_at = coalesce(run_notices.sent_at, now())",
+                [(username, launch) for launch in launches],
+            )
 
     async def told(self, username: str, launches: list[str]) -> set[str]:
         """Which of these launches the user was already told had ended."""

@@ -85,16 +85,26 @@ async def notify(
     launches: Launches,
     told: Notices,
 ):
-    """Tells the user of each of their launches that has ended since they were last told."""
+    """Tells the user of each of their launches that has ended since they were last told. A
+    user's first check records the launches that had already ended as told, without a notice.
+    """
     if not settings.notifications_url:
         return {"pending": 0, "sent": 0}
+    first = await told.first_check(user.username)
+
+    async def already(keys: list[str]) -> set[str]:
+        if first:
+            await told.mark_told(user.username, keys)
+            return set(keys)
+        return await told.told(user.username, keys)
+
     done, pending = await process.finished_launches(
         settings,
         user.token,
         xnat.login(user.username),
         NOTICE_DAYS,
         launches,
-        lambda keys: told.told(user.username, keys),
+        already,
     )
     sent = 0
     for launch in done:

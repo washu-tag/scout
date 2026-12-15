@@ -201,7 +201,8 @@ and namespace use the `data-explorer` id too.
   the batch launch plugin as the user, and records each launch it told them of in Postgres
   (`run_notices`), so several tabs tell them once; a notice the launchpad refused, or one a stopped
   server claimed but never sent, is sent again later. A launch that ends while the app is closed
-  is told of the next time it opens.
+  is told of the next time it opens; a user's first check ever records the launches that had
+  already ended as told, without a notice.
   Where the listing of the last 7 days holds more than 5,000 workflows, a launch with one among the
   oldest 1,000 listed may have more past the cut, so it counts as going and isn't told of yet.
 - `helm/data-explorer` installs the app with a Keycloak realm fragment, a launchpad catalog chip (Apps

@@ -393,8 +393,18 @@ class FakeNotices:
     """The run_notices table, as RunNotices keeps it: each claimed notice, and whether it was
     sent."""
 
-    def __init__(self):
+    def __init__(self, checked=("jsmith",)):
         self.rows = {}
+        self.checked = set(checked)
+
+    async def first_check(self, username):
+        if username in self.checked:
+            return False
+        self.checked.add(username)
+        return True
+
+    async def mark_told(self, username, launches):
+        self.rows.update({(username, launch): True for launch in launches})
 
     async def told(self, username, launches):
         return {
@@ -449,6 +459,18 @@ def test_each_ended_launch_is_told_once(notify):
     assert post() == {"pending": 1, "sent": 0}
     assert told == [("jsmith", "A"), ("jsmith", "B")]
     assert set(client.app.state.notices.rows.values()) == {True}
+
+
+def test_a_users_first_check_tells_nothing_of_launches_that_had_already_ended(notify):
+    post, told, _, client = notify
+    client.app.state.notices = FakeNotices(checked=())
+    assert post() == {"pending": 1, "sent": 0}
+    assert post() == {"pending": 1, "sent": 0}
+    assert told == []
+    assert client.app.state.notices.rows == {
+        ("jsmith", "A"): True,
+        ("jsmith", "B"): True,
+    }
 
 
 def test_a_notice_the_launchpad_refused_is_sent_again(notify):
@@ -617,6 +639,12 @@ def test_a_notice_is_claimed_once_until_sent_or_its_claim_runs_out():
         out["other user"] = await store.claim("v", "L")
         await store.release("v", "L")
         out["after a release"] = await store.claim("v", "L")
+        out["first checks"] = await asyncio.gather(
+            *(store.first_check("w") for _ in range(3))
+        )
+        out["checked again"] = await store.first_check("w")
+        await store.mark_told("w", ["L", "M"])
+        out["marked"] = await store.told("w", ["L", "M", "N"])
         await db.close()
         return out
 
@@ -629,6 +657,9 @@ def test_a_notice_is_claimed_once_until_sent_or_its_claim_runs_out():
     assert out["after sending"] is False
     assert out["after a release of a sent one"] == {"L"}
     assert out["other user"] and out["after a release"]
+    assert sorted(out["first checks"]) == [False, False, True]
+    assert out["checked again"] is False
+    assert out["marked"] == {"L", "M"}
 
 
 @pytest.mark.skipif(
