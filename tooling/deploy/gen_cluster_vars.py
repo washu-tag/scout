@@ -45,6 +45,7 @@ DOUBLE_QUOTED = (
     "launchpad_imaging_group_description",
     "launchpad_imaging_group_title",
     "product_name",
+    "scout_env",
 )
 _UNQUOTABLE = re.compile(r'["\\\x00-\x1f\x7f]')
 

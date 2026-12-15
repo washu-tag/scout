@@ -104,8 +104,8 @@ spec:
     name: scout-config
   postBuild:
     substitute:
-      # dq quotes productName (see base/keycloak/realm). Inline, so a site cannot
-      # redefine it.
+      # dq quotes productName and siteName (see base/keycloak/realm). Inline, so a site
+      # cannot redefine it.
       dq: '"'
     substituteFrom:
       - kind: ConfigMap

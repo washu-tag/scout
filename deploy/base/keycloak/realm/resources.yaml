@@ -69,7 +69,7 @@ spec:
     oauth2ProxySubdomain: '${oauth2_proxy_subdomain}'
     enableXnat: '${keycloak_enable_xnat}'
     productName: ${dq}${product_name:=XNAT}${dq}
-    siteName: '${scout_env}'
+    siteName: ${dq}${scout_env}${dq}
     github:
       enabled: '${keycloak_github_enabled}'
     microsoft:

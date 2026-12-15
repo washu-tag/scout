@@ -34,8 +34,8 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   fails the build; without it the var renders empty. aws sites set `s3_sse_type` to
   `S3` when an SCP or bucket policy requires an SSE header on writes, else `NONE`
   (bucket default, which keeps an SSE-KMS default intact). The free-text keys
-  `deployer_name`, `product_name` and `launchpad_imaging_group_*` are substituted
-  inside double quotes, so they may not contain `"`, `\` or a control character;
+  `deployer_name`, `product_name`, `scout_env` and `launchpad_imaging_group_*` are
+  substituted inside double quotes, so they may not contain `"`, `\` or a control character;
   `gen_cluster_vars.py` rejects such values. It also trims `product_name` and
   `scout_env` and rejects either unless it follows the rule in
   `ansible/roles/scout_common/tasks/site_names.yaml`; an omitted or empty
