@@ -398,14 +398,31 @@ They go in `prefs-override.ini`, so XNAT applies them on every restart and
 reverts a change made in XNAT's UI. They win over the preferences the role sets
 itself. Removing one later keeps the last value XNAT applied.
 
+## Environment variables
+
+`xnat_extra_env` adds environment variables to the XNAT container, as
+Kubernetes env entries. A `valueFrom` names a Secret or ConfigMap in XNAT's
+namespace. For example, the time zone XNAT and its plugins use for local
+times:
+
+```yaml
+xnat_extra_env:
+  - name: TZ
+    value: America/Chicago
+```
+
+XNAT stores times without a zone, so changing `TZ` on a running site shifts the
+times it shows for everything stored before the change.
+
 ## Key variables
 
 See `defaults/main.yaml`. Commonly set in inventory: `enable_xnat`,
 `keycloak_xnat_client_secret`, `xnat_postgres_password`, `xnat_admin_password`,
 `xnat_site_name`, `xnat_launchpad_description`, `xnat_site_id`, `xnat_admin_email`,
-`xnat_smtp_host`, `xnat_plugins`, `xnat_prefs`, `xnat_dicom_scp_receivers`,
-`xnat_site_anon_script_file`, and the `xnat_postgres_*` sizing variables. Chart and
-image versions are pinned in `group_vars/all/versions.yaml`.
+`xnat_smtp_host`, `xnat_plugins`, `xnat_prefs`, `xnat_extra_env`,
+`xnat_dicom_scp_receivers`, `xnat_site_anon_script_file`, and the `xnat_postgres_*`
+sizing variables. Chart and image versions are pinned in
+`group_vars/all/versions.yaml`.
 
 Startup and readiness use the unauthenticated `/xapi/siteConfig/buildInfo`
 endpoint; liveness checks the TCP listener.
