@@ -35,6 +35,20 @@ const settable = (i: CommandInput) => i.type !== 'password' && i.type !== 'other
 // Scan IDs Data Explorer sends to Container Service; XNAT allows others, such as ones with spaces.
 const SCAN_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
 const LAUNCH_MAX = 200;
+/** Targets in batches of at most ``max``, each session's in one batch unless it alone has more. */
+export function batches<T extends { session: string }>(targets: T[], max: number): T[][] {
+  const by = new Map<string, T[]>();
+  for (const t of targets) by.set(t.session, [...(by.get(t.session) || []), t]);
+  const out: T[][] = [];
+  for (const mine of by.values())
+    for (let i = 0; i < mine.length; i += max) {
+      const part = mine.slice(i, i + max);
+      const open = out[out.length - 1];
+      if (open && open.length + part.length <= max) open.push(...part);
+      else out.push(part);
+    }
+  return out;
+}
 // The scan types one launch asks XNAT about; scans of any others are skipped.
 const TYPES_PER_LAUNCH = 40;
 
@@ -1003,10 +1017,11 @@ export function RunSheet({
         setProgress('');
         return;
       }
-      for (let i = 0; i < list.length; i += LAUNCH_MAX) {
+      let sent = 0;
+      for (const batch of batches(list, LAUNCH_MAX)) {
         if (list.length > LAUNCH_MAX)
-          setProgress(`Launched ${fmt.num(i)} of ${fmt.num(list.length)}…`);
-        const batch = list.slice(i, i + LAUNCH_MAX);
+          setProgress(`Launched ${fmt.num(sent)} of ${fmt.num(list.length)}…`);
+        sent += batch.length;
         const values = { ...overrides, ...typed };
         const r = await (launchWith
           ? launchWith(batch, values)

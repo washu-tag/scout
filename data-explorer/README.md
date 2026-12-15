@@ -98,7 +98,8 @@ and namespace use the `data-explorer` id too.
   IDs hold spaces or commas are left out. A
   worklist runs its command on the sessions not run yet, reruns the ones that failed, were
   cancelled or did not start, and, with a caution that it adds output, runs the complete ones
-  again; more than 200 runs go to XNAT 200 at a time, one batch after the other. The Run menu on a
+  again; more than 200 runs go to XNAT at most 200 at a time, one batch after the other, each
+  session's scans in one batch unless it alone has more than 200. The Run menu on a
   session's page and on a selection lists the commands last launched in the project and those for
   the sessions, each opening one run sheet that also lists every command with a search. Sessions
   in projects where the user is a collaborator are skipped, since Container Service accepts their

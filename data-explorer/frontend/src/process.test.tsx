@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import type { Ctx } from './ctx';
-import { PickCommand } from './process';
+import { PickCommand, batches } from './process';
 import { ApiError } from './http';
 import { RUN_NOTICE_MS, useRunNotices } from './runs';
 import { ranAs, sampleApi } from './sample';
@@ -61,6 +61,22 @@ async function openItem(api: Api, s: Session) {
   await act(async () => fireEvent.click(row));
   return screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
 }
+
+describe('a launch of more than 200 runs', () => {
+  const on = (session: string, n: number) =>
+    Array.from({ length: n }, (_, k) => ({ session, scan: String(k + 1) }));
+  const sizes = (b: { session: string }[][]) =>
+    b.map((x) => [...new Set(x.map((t) => t.session))].join() + ':' + x.length);
+
+  it("goes to XNAT in batches that never split a session's scans", () => {
+    expect(sizes(batches([...on('A', 150), ...on('B', 100), ...on('C', 40)], 200))).toEqual([
+      'A:150',
+      'B,C:140',
+    ]);
+    expect(sizes(batches(on('A', 250), 200))).toEqual(['A:200', 'A:50']);
+    expect(sizes(batches([...on('A', 1), ...on('B', 1)], 200))).toEqual(['A,B:2']);
+  });
+});
 
 describe('launching a command', () => {
   it('shows the inputs with their defaults and keeps the changed ones for the next launch', async () => {
