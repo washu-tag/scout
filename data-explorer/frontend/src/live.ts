@@ -1,5 +1,5 @@
 /* Live XNAT, read through the app's backend as the signed-in user. */
-import { foldInactive, foldSession, inactiveParts, xnatProject } from './inactive';
+import { foldSession, inactiveParts, xnatProject } from './inactive';
 import { ApiError, getJson, send, uuid } from './http';
 import { readRecent, remoteLists } from './lists';
 import type {
@@ -120,7 +120,7 @@ export function liveApi(): Api {
         const read = await getJson<{ projects: Project[] }>(
           `/api/projects${renew ? '?fresh=true' : ''}`,
         );
-        return foldInactive(read.projects, []).projects;
+        return read.projects;
       });
     },
     projectCounts: () =>
