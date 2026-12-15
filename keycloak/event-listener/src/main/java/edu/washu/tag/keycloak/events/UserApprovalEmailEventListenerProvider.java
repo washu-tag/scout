@@ -4,7 +4,6 @@ import static org.keycloak.models.utils.KeycloakModelUtils.runJobInTransaction;
 
 import edu.washu.tag.keycloak.requiredactions.ScoutTermsRequiredAction;
 import java.io.IOException;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
@@ -245,8 +244,9 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
         try {
             EmailTemplateProvider emailTemplateProvider = session.getProvider(EmailTemplateProvider.class);
             emailTemplateProvider.setRealm(realm).setUser(user);
+            String subject = productName(realm) + " Approval Pending";
             String bodyTemplate = "email-user-pending.ftl";
-            emailTemplateProvider.send("{0} Approval Pending", List.of(productName(realm)), bodyTemplate, bodyAttributes);
+            emailTemplateProvider.send(subject, bodyTemplate, bodyAttributes);
             log.infof("Pending approval email sent to user: %s, email: %s", user.getUsername(), user.getEmail());
         } catch (Exception e) {
             log.errorf("Failed to send pending approval email for user: %s, email: %s", user.getUsername(), user.getEmail(), e);
@@ -286,8 +286,9 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
         try {
             EmailTemplateProvider emailTemplateProvider = session.getProvider(EmailTemplateProvider.class);
             emailTemplateProvider.setRealm(realm).setUser(user);
+            String subject = "Welcome to " + productName(realm);
             String bodyTemplate = "email-user-enabled.ftl";
-            emailTemplateProvider.send("Welcome to {0}", List.of(productName(realm)), bodyTemplate, bodyAttributes);
+            emailTemplateProvider.send(subject, bodyTemplate, bodyAttributes);
             log.infof("Approval email sent to user: %s, email: %s", user.getUsername(), user.getEmail());
         } catch (EmailException e) {
             log.errorf("Failed to send user approval email for user: %s, email: %s", user.getUsername(), user.getEmail(), e);
@@ -298,8 +299,9 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
         try {
             EmailTemplateProvider emailTemplateProvider = session.getProvider(EmailTemplateProvider.class);
             emailTemplateProvider.setRealm(realm).setUser(user);
+            String subject = productName(realm) + " Account Disabled";
             String bodyTemplate = "email-user-disabled.ftl";
-            emailTemplateProvider.send("{0} Account Disabled", List.of(productName(realm)), bodyTemplate, bodyAttributes);
+            emailTemplateProvider.send(subject, bodyTemplate, bodyAttributes);
             log.infof("Disabled email sent to user: %s, email: %s", user.getUsername(), user.getEmail());
         } catch (EmailException e) {
             log.errorf("Failed to send user disabled email for user: %s, email: %s", user.getUsername(), user.getEmail(), e);
