@@ -2,11 +2,11 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx } from './ctx';
-import { ScanView, SessionDetail } from './session';
+import { ScanView, SessionDetail, useAnnotations } from './session';
 import { OutLink, WorkstationModal, openWorkstation, xnatHref } from './links';
 import { ImageViewer } from './viewer';
 import { fmt } from './format';
-import { annotations, viewable, type Annotation } from './dicom';
+import { viewable } from './dicom';
 import { projectRoles, xnatProject } from './inactive';
 import { COMPLETE_AGAIN, RunPanel, RunSheet, RunTable, useScanNames } from './process';
 import { launchSummary } from './runs';
@@ -536,7 +536,7 @@ function AnnotatePanel({
   ref: Ref<PanelHandle>;
 }) {
   const scans = useLoad(() => ctx.api.scans(session.id), [session.id]);
-  const found: Annotation[] = annotations(scans.data || []);
+  const found = useAnnotations(ctx, session, scans.data);
   const name = new Map((scans.data || []).map((s) => [s.id, s.desc]));
   const [ws, setWs] = useState(false);
   const away = useRef(false);

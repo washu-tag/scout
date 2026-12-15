@@ -1,6 +1,6 @@
 import { fmt } from './format';
 import { isNonImage } from './scans';
-import type { FileGroup, Scan } from './types';
+import type { DicomTag, FileGroup, Scan } from './types';
 
 export type AnnotationKind = 'SEG' | 'RTSTRUCT' | 'SR';
 
@@ -38,6 +38,21 @@ export function annotationSource(id: string, kind: AnnotationKind, ids: Set<stri
   if (!m || +m[1] < FIRST_PREFIX[kind]) return null;
   const source = String(+m[2]);
   return source !== '0' && ids.has(source) ? source : null;
+}
+
+/** The series a header refers to: each Series Instance UID inside its sequences, as a SEG's
+    Referenced Series Sequence holds the series it was drawn on. */
+export function referencedSeries(tags: DicomTag[]) {
+  const out = new Set<string>();
+  const walk = (list: DicomTag[], nested: boolean) => {
+    for (const t of list) {
+      if (nested && t.tag.toUpperCase() === '(0020,000E)' && t.value.trim())
+        out.add(t.value.trim());
+      for (const item of t.items || []) walk(item, true);
+    }
+  };
+  walk(tags, false);
+  return out;
 }
 
 /** A session's SEG, RTSTRUCT and SR scans, each with the scan it was drawn on. */

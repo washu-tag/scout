@@ -6,15 +6,17 @@ import type { Ctx } from './ctx';
 import {
   ANNOTATION_NAME,
   annotationKind,
-  annotationSource,
   annotations,
   contents,
   dicomFiles,
+  referencedSeries,
   viewable,
+  type Annotation,
 } from './dicom';
 import { fmt } from './format';
 import { projectRoles, xnatProject } from './inactive';
 import { OutLink, WorkstationModal, openWorkstation, xnatHref } from './links';
+import { pool } from './pool';
 import { remember } from './lists';
 import { RunMenu } from './process';
 import { SessionRuns, launchSummary, type Pending } from './runs';
@@ -283,6 +285,30 @@ export function QualitySelect({ ctx, session, scan }: { ctx: Ctx; session: Sessi
   );
 }
 
+/** A session's annotation scans, each with the scan it was drawn on: the one whose series its
+ header refers to, else, where the header can't be read or names no series, the one Workstation's
+ scan numbering names. Reads only the annotations' headers, or ``only``'s. Sources are unknown
+ until those are in. */
+export function useAnnotations(
+  ctx: Ctx,
+  session: Session,
+  scans: Scan[] | null | undefined,
+  only?: string,
+): Annotation[] {
+  const found = annotations(scans || []).filter((a) => !only || a.scan.id === only);
+  const read = useLoad(async () => {
+    const sources = new Map<string, string | null>();
+    await pool(found, 3, async (a) => {
+      const refs = await ctx.api.dicomHeader(session, a.scan).then(referencedSeries, () => null);
+      const drawnOn =
+        refs && (scans || []).find((s) => s.id !== a.scan.id && s.uid && refs.has(s.uid));
+      sources.set(a.scan.id, refs?.size ? (drawnOn?.id ?? null) : a.source);
+    });
+    return sources;
+  }, [session.id, found.map((a) => a.scan.id).join()]);
+  return found.map((a) => ({ ...a, source: read.data?.get(a.scan.id) ?? null }));
+}
+
 export type SessionTab = 'scans' | 'files' | 'derived' | 'runs';
 
 export function SessionDetail({
@@ -310,8 +336,9 @@ export function SessionDetail({
     list.find((s) => s.id === picked) ||
     list.find((s) => viewable(s) && !isRoutine(s)) ||
     list.find(viewable);
+  const marked = useAnnotations(ctx, session, scans.data);
   const drawn = new Map<string, string>();
-  for (const a of annotations(list))
+  for (const a of marked)
     if (a.source) drawn.set(a.source, [drawn.get(a.source), a.kind].filter(Boolean).join(' · '));
   const inProject = ctx.route.view === 'project';
   const groups = files.data || [];
@@ -850,6 +877,7 @@ function Files({
 export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
   const scans = useLoad(() => ctx.api.scans(session.id), [session.id]);
   const scan = (scans.data || []).find((s) => s.id === ctx.route.scan);
+  const drawn = useAnnotations(ctx, session, scans.data, ctx.route.scan);
   const res = useLoad(
     () => (scan ? ctx.api.scanResources(session.id, scan.id) : Promise.resolve([])),
     [session.id, scan && scan.id],
@@ -865,7 +893,7 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
       </div>
     );
   const kind = annotationKind(scan);
-  const source = kind && annotationSource(scan.id, kind, new Set(scans.data!.map((s) => s.id)));
+  const source = drawn.find((a) => a.scan.id === scan.id)?.source;
   const drawnOn = source ? scans.data!.find((s) => s.id === source) : undefined;
   // XNAT's importer keeps a SEG, and Workstation an RTSTRUCT or SR, in a resource named secondary.
   const dicom =

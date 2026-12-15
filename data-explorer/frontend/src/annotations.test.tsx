@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
 import { ScanView, SessionDetail } from './session';
@@ -84,5 +84,64 @@ describe('an annotation scan', () => {
     expect(await screen.findByText('Segmentation · 1 file')).toBeInTheDocument();
     expect(screen.queryByText('No images to show.')).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /Open in XNAT Workstation/ })).toHaveLength(2);
+  });
+});
+
+describe("the scan an annotation was drawn on, from the annotation's own references", () => {
+  const scout = scan({ id: '1', desc: 'Scout', uid: '1.2.840.1' });
+  const ct = scan({ id: '3', desc: 'Chest', uid: '1.2.840.3' });
+  const imported = scan({
+    id: '32001',
+    desc: 'Lesions',
+    type: 'SEG',
+    frames: null,
+    modality: 'SEG',
+    xsiType: 'xnat:segScanData',
+  });
+  const header = (series: string) => [
+    { tag: '(0020,000E)', vr: 'UI', name: 'SeriesInstanceUID', value: '1.2.840.99' },
+    {
+      tag: '(0008,1115)',
+      vr: 'SQ',
+      name: 'ReferencedSeriesSequence',
+      value: '',
+      items: [[{ tag: '(0020,000E)', vr: 'UI', name: 'SeriesInstanceUID', value: series }]],
+    },
+  ];
+  const withHeader = (read: () => Promise<unknown>) =>
+    ({
+      ...ctx(),
+      api: { ...api, scans: async () => [scout, ct, imported], dicomHeader: vi.fn(read) },
+    }) as unknown as Ctx;
+
+  it('marks the scan whose series it refers to, not the one its ID numbers', async () => {
+    const c = withHeader(async () => header(ct.uid));
+    render(<SessionDetail ctx={c} session={session} />);
+    const chest = await screen.findByRole('button', { name: 'Show scan 3, Chest' });
+    await waitFor(() => expect(chest).toHaveTextContent('SEG'));
+    expect(screen.getByRole('button', { name: 'Show scan 1, Scout' })).not.toHaveTextContent('SEG');
+    expect(c.api.dicomHeader).toHaveBeenCalledTimes(1);
+    expect(c.api.dicomHeader).toHaveBeenCalledWith(session, imported);
+  });
+
+  it("names it on the annotation's own page", async () => {
+    render(
+      <ScanView
+        ctx={{ ...withHeader(async () => header(ct.uid)), route: { scan: '32001' } } as Ctx}
+        session={session}
+      />,
+    );
+    expect(await screen.findByText('Segmentation of scan 3 · Chest')).toBeInTheDocument();
+  });
+
+  it("falls back to the ID's numbering when the header can't be read", async () => {
+    render(
+      <SessionDetail
+        ctx={withHeader(async () => Promise.reject(new Error('403')))}
+        session={session}
+      />,
+    );
+    const scoutRow = await screen.findByRole('button', { name: 'Show scan 1, Scout' });
+    await waitFor(() => expect(scoutRow).toHaveTextContent('SEG'));
   });
 });
