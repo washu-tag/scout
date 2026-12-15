@@ -141,6 +141,8 @@ export async function open(
   };
 
   try {
+    // The stack shows a black image for one it can't load, so the first is loaded here, to fail.
+    await imageLoader.loadAndCacheImage(ids[Math.floor(ids.length / 2)]);
     await vp.setStack(ids, Math.floor(ids.length / 2));
     const frames = Number(
       (metaData.get('generalImageModule', ids[0]) as { numberOfFrames?: number } | undefined)

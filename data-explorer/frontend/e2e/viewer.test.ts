@@ -161,4 +161,13 @@ describe('the built image viewer in Chrome, under the backend CSP', () => {
     await drawn(s);
     await s.page.close();
   });
+
+  it("says so when a scan's image can't be read", async () => {
+    const page = await browser!.newPage();
+    await page.goto(`${origin}/?fixture=missing`);
+    await expect
+      .poll(() => page.locator('.stage').textContent(), { timeout: 30_000 })
+      .toContain("Couldn't load the images.");
+    await page.close();
+  });
 });
