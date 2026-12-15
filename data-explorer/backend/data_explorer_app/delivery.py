@@ -93,12 +93,15 @@ class Launches:
         }
 
     async def recent(self, username: str, days: int) -> list[dict]:
-        """The user's launches of the last `days` days, as `of` gives each."""
+        """The user's launches of the last `days` days they weren't told had ended, as `of` gives
+        each."""
         async with self.db.connection() as conn:
             rows = await (
                 await conn.execute(
-                    "SELECT id, username, launched_at, projects FROM launches"
-                    " WHERE username = %s AND launched_at > now() - make_interval(days => %s)",
+                    "SELECT id, username, launched_at, projects FROM launches l"
+                    " WHERE username = %s AND launched_at > now() - make_interval(days => %s)"
+                    " AND NOT EXISTS (SELECT 1 FROM run_notices n WHERE n.username = l.username"
+                    " AND n.launch = l.id::text AND n.sent_at IS NOT NULL)",
                     (username, days),
                 )
             ).fetchall()

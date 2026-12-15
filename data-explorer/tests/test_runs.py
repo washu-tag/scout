@@ -1055,11 +1055,20 @@ def test_a_launch_from_here_keeps_its_bulk_launches_who_made_it_and_when():
         await store.close_all()
         closed = await store.of(["bulk-3", "bulk-4"])
         mine = await store.recent("u", 7)
+        told = await store.begin("u", ["P1"])
+        claimed = await store.begin("u", ["P1"])
+        kept = RunNotices(db)
+        await kept.mark_told("u", [told])
+        await kept.claim("u", claimed)
+        await kept.mark_told("v", [first])
+        untold = await store.recent("u", 7)
         await db.close()
-        return first, half, whole, closed, mine
+        return first, half, whole, closed, mine, (untold, claimed)
 
-    first, half, whole, closed, mine = asyncio.run(run())
+    first, half, whole, closed, mine, (untold, claimed) = asyncio.run(run())
     assert [m["id"] for m in mine] == [first]
+    assert sorted(m["id"] for m in untold) == sorted([first, claimed])
+    assert next(m for m in untold if m["id"] == claimed)["pending"]
     assert (half["bulk-2"]["pending"], half["bulk-2"]["taken"]) == (True, {"bulk-2": 3})
     assert set(whole) == {"bulk-1"}
     found = whole["bulk-1"]
