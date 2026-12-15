@@ -862,6 +862,61 @@ describe('shared processing worklists', () => {
     await waitFor(() => expect(launch).toHaveBeenCalledWith(id, [{ session: sessions[0].id }], {}));
   });
 
+  it('offer no cancel, and count nothing running, where runs listed going ended in their workflows', async () => {
+    let api = sampleApi();
+    const me = await api.me();
+    const sessions = await someSessions(api, 3);
+    const { id } = await processList(api, sessions);
+    const lists = JSON.parse(localStorage.getItem('scout-data-explorer-worklists') || '[]');
+    for (const w of lists)
+      if (w.id === id)
+        for (const i of w.items) {
+          i.launchedBy = me.username;
+          i.launchedAt = new Date().toISOString();
+          i.launchId = 'L1';
+        }
+    localStorage.setItem('scout-data-explorer-worklists', JSON.stringify(lists));
+    api = sampleApi();
+    const listed = vi.fn(async () =>
+      sessions.map((s, n) => ({
+        id: n + 1,
+        session: s.id,
+        wrapperId: DEBUG.wrapperId,
+        at: 1,
+        launched: 1,
+        launch: 'L1',
+        workflow: String(n + 1),
+        ...ranAs('Running'),
+      })),
+    );
+    api.runs = listed;
+    api.launchTargets = async () => ({
+      targets: sessions.map((s, n) => ({
+        ...gaveUp('L1', s.id),
+        workflow: String(n + 1),
+        status: 'Complete',
+        outcome: 'complete' as const,
+        made: true,
+        reason: '',
+      })),
+      fromHere: {},
+    });
+    await openList(api);
+    await waitFor(() => expect(listed).toHaveBeenCalled(), { timeout: 10000 });
+    await waitFor(
+      () =>
+        expect(
+          sessions.map((s) =>
+            within(screen.getByText(s.label).closest('tr')!).queryByText('Complete'),
+          ),
+        ).not.toContain(null),
+      { timeout: 10000 },
+    );
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    expect(screen.queryByRole('button', { name: /^Cancel \d+ running/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Running')).not.toBeInTheDocument();
+  }, 20000);
+
   it("offer to run again on a session's page while it is still starting", async () => {
     let api = sampleApi();
     const me = await api.me();
