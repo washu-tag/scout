@@ -53,8 +53,9 @@ export function batches<T extends { session: string }>(targets: T[], max: number
 const TYPES_PER_LAUNCH = 40;
 
 /** Whether XNAT lists a command for a scan's type in a project, which it does for the command's
- own types and their children. Asked once per type; a type XNAT doesn't know takes no command. A
- scan whose type XNAT didn't give is kept. */
+ own types and their children. Asked once per type; a type XNAT refuses (4xx) takes no command. A
+ scan whose type XNAT didn't give is kept. Where XNAT doesn't answer, this fails, and the type is
+ asked again next time. */
 export function typeCheck(api: Api, wrapperId: number) {
   const asked = new Map<string, Promise<boolean>>();
   return (project: string, scan: Scan): Promise<boolean> => {
@@ -66,7 +67,11 @@ export function typeCheck(api: Api, wrapperId: number) {
         key,
         api.commands(project, scan.xsiType).then(
           (l) => l.some((c) => c.wrapperId === wrapperId),
-          () => false,
+          (e: unknown) => {
+            if (e instanceof ApiError && e.status >= 400 && e.status < 500) return false;
+            asked.delete(key);
+            throw e;
+          },
         ),
       );
     }

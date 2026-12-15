@@ -10,11 +10,11 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import type { Ctx } from './ctx';
-import { PickCommand, batches } from './process';
+import { PickCommand, batches, typeCheck } from './process';
 import { ApiError } from './http';
 import { RUN_NOTICE_MS, useRunNotices } from './runs';
 import { ranAs, sampleApi } from './sample';
-import type { Api, Session } from './types';
+import type { Api, Scan, Session } from './types';
 
 beforeEach(() => {
   localStorage.clear();
@@ -75,6 +75,24 @@ describe('a launch of more than 200 runs', () => {
     ]);
     expect(sizes(batches(on('A', 250), 200))).toEqual(['A:200', 'A:50']);
     expect(sizes(batches([...on('A', 1), ...on('B', 1)], 200))).toEqual(['A,B:2']);
+  });
+});
+
+describe("asking XNAT whether a command takes a scan's type", () => {
+  const scan = { id: '3', xsiType: 'xnat:mrScanData' } as Scan;
+
+  it("fails, and asks again later, when XNAT doesn't answer, but not for a type it refuses", async () => {
+    const commands = vi
+      .fn<Api['commands']>()
+      .mockRejectedValueOnce(new ApiError(502, 'XNAT answered 502.'))
+      .mockResolvedValue([{ wrapperId: 4 } as never]);
+    const fits = typeCheck({ commands } as unknown as Api, 4);
+    await expect(fits('P1', scan)).rejects.toMatchObject({ status: 502 });
+    await expect(fits('P1', scan)).resolves.toBe(true);
+    const refused = vi.fn<Api['commands']>().mockRejectedValue(new ApiError(400, 'No.'));
+    await expect(typeCheck({ commands: refused } as unknown as Api, 4)('P1', scan)).resolves.toBe(
+      false,
+    );
   });
 });
 
