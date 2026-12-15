@@ -346,6 +346,17 @@ describe('run logs', () => {
     expect(await within(panel).findByText(/This log is over 1 MiB/)).toBeInTheDocument();
     expect(within(panel).getByText('Open it in XNAT')).toBeInTheDocument();
   });
+
+  it('leave out the link to XNAT without the legacy-xnat role', async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    api.me = async () => ({ ...me, legacyXnat: false });
+    const [s] = await someSessions(api, 1);
+    api.runLog = async () => ({ text: '', since: null, done: true, whole: true, tooLarge: true });
+    const panel = await openSession(api, s, 'Failed');
+    expect(await within(panel).findByText(/This log is over 1 MiB/)).toBeInTheDocument();
+    expect(within(panel).queryByText('Open it in XNAT')).toBeNull();
+  });
 });
 
 describe('cancelling', () => {
@@ -516,6 +527,24 @@ describe('shared processing worklists', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Run on \d+ to do/ })).not.toBeInTheDocument();
   });
+
+  it.each([true, false])(
+    "link a launch that didn't start to the legacy view only with the legacy-xnat role (%s)",
+    async (legacyXnat) => {
+      let api = sampleApi();
+      const me = await api.me();
+      const [s] = await someSessions(api, 1);
+      const { id } = await processList(api, [s]);
+      launchedBy(id, { [s.id]: [me.username, 30 * 60_000] });
+      api = sampleApi();
+      api.me = async () => ({ ...me, legacyXnat });
+      const panel = await openItem(api, s);
+      expect(await within(panel).findByText(/but it didn't start/)).toBeInTheDocument();
+      expect(!!within(panel).queryByRole('link', { name: 'See why in the legacy view' })).toBe(
+        legacyXnat,
+      );
+    },
+  );
 });
 
 describe('more ways to launch', () => {

@@ -8,7 +8,7 @@ import { contents } from './dicom';
 import { fmt, parseDate, sortedBy } from './format';
 import { errorText } from './http';
 import { isInactive, shownProject } from './inactive';
-import { legacyXnat, openOut, xnatHref } from './links';
+import { legacyItems } from './links';
 import { ProcessingTab } from './process';
 import type { Go, ProjectTab } from './route';
 import { ScanView, SessionDetail } from './session';
@@ -118,8 +118,16 @@ function ProjectBar({
           ...(ctx.me.canLaunch && project.role === 'owner' ? [['processing', 'Processing']] : []),
         ] as [ProjectTab, string][])),
   ];
-  const legacy = xnatHref(ctx, `/data/projects/${project.id}?format=html`);
   const parts = project.parts || [];
+  const inactive = legacyItems(
+    ctx,
+    parts.map((p) => ({
+      label: ctx.counts?.[p.id]
+        ? `${p.id} · ${fmt.plural(ctx.counts[p.id].total, 'session')}`
+        : p.id,
+      path: `/data/projects/${p.id}?format=html`,
+    })),
+  );
   const total = projectTotal(project, ctx.counts);
   return (
     <header className="p-head">
@@ -131,24 +139,19 @@ function ProjectBar({
             <span className="mono muted">{project.id}</span>
           )}
           {!combined && <RolePill role={project.role} />}
-          {combined && !legacyXnat(ctx) && (
+          {combined && !inactive.length && (
             <span className="pill t-cyan">
               <Icon name="layers" />
               {`Combines ${fmt.plural(parts.length, 'project')}`}
             </span>
           )}
-          {combined && legacyXnat(ctx) && (
+          {combined && inactive.length > 0 && (
             <MenuButton
               label={`Combines ${fmt.plural(parts.length, 'project')}`}
               cls="pill t-cyan btn-pill"
               width={300}
               head="Open an inactive project in the legacy view:"
-              items={parts.map((p) => ({
-                label: ctx.counts?.[p.id]
-                  ? `${p.id} · ${fmt.plural(ctx.counts[p.id].total, 'session')}`
-                  : p.id,
-                onSelect: () => openOut(ctx, xnatHref(ctx, `/data/projects/${p.id}?format=html`)),
-              }))}
+              items={inactive}
             >
               <Icon name="layers" />
               {`Combines ${fmt.plural(parts.length, 'project')}`}
@@ -195,15 +198,13 @@ function ProjectBar({
         <MenuButton
           label="More for this project"
           items={[
-            ...(legacyXnat(ctx)
-              ? [
-                  {
-                    label: 'Open in legacy view',
-                    icon: 'external' as const,
-                    onSelect: () => openOut(ctx, legacy),
-                  },
-                ]
-              : []),
+            ...legacyItems(ctx, [
+              {
+                label: 'Open in legacy view',
+                icon: 'external',
+                path: `/data/projects/${project.id}?format=html`,
+              },
+            ]),
             {
               label: 'Copy API path',
               icon: 'copy',
@@ -838,22 +839,13 @@ function SubjectDetail({
             <MenuButton
               label="More for this subject"
               items={[
-                ...(legacyXnat(ctx)
-                  ? [
-                      {
-                        label: 'Open in legacy view',
-                        icon: 'external' as const,
-                        onSelect: () =>
-                          openOut(
-                            ctx,
-                            xnatHref(
-                              ctx,
-                              `/data/projects/${project.id}/subjects/${subject.id}?format=html`,
-                            ),
-                          ),
-                      },
-                    ]
-                  : []),
+                ...legacyItems(ctx, [
+                  {
+                    label: 'Open in legacy view',
+                    icon: 'external',
+                    path: `/data/projects/${project.id}/subjects/${subject.id}?format=html`,
+                  },
+                ]),
                 {
                   label: 'Copy API path',
                   icon: 'copy',

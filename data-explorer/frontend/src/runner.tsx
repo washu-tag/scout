@@ -3,7 +3,7 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'r
 import type { Ref } from 'react';
 import type { Ctx } from './ctx';
 import { ScanView, SessionDetail, useAnnotations } from './session';
-import { OutLink, WorkstationModal, openWorkstation, xnatHref } from './links';
+import { LegacyLink, WorkstationModal, openWorkstation } from './links';
 import { ImageViewer } from './viewer';
 import { fmt } from './format';
 import { viewable } from './dicom';
@@ -701,13 +701,9 @@ function ProcessPanel({
                 ? `${nameOf(w, item.launchedBy)} launched it ${since}.`
                 : 'Not run yet.'}
           {state === 'Did not start' && (
-            <OutLink
-              ctx={ctx}
-              href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
-              cls="link"
-            >
+            <LegacyLink ctx={ctx} path={`/data/experiments/${session.id}?format=html`} cls="link">
               See why in the legacy view
-            </OutLink>
+            </LegacyLink>
           )}
         </p>
       )}

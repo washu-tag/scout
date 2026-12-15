@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
-import { OutLink, xnatHref } from './links';
+import { LegacyLink } from './links';
 import { fmt, typesInWords } from './format';
 import { errorText } from './http';
 import { projectRoles, xnatProject } from './inactive';
@@ -282,16 +282,13 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
       {shown?.tooLarge && (
         <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
           {'This log is over 1 MiB, too large to show here. '}
-          <OutLink
+          <LegacyLink
             ctx={ctx}
-            href={xnatHref(
-              ctx,
-              `/xapi/containers/${encodeURIComponent(String(run.id))}/logs/${file}`,
-            )}
+            path={`/xapi/containers/${encodeURIComponent(String(run.id))}/logs/${file}`}
             cls="link"
           >
             Open it in XNAT
-          </OutLink>
+          </LegacyLink>
         </p>
       )}
       {shown?.cut && (

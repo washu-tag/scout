@@ -15,7 +15,7 @@ import {
 } from './dicom';
 import { fmt } from './format';
 import { projectRoles, xnatProject } from './inactive';
-import { OutLink, WorkstationModal, legacyXnat, openWorkstation, xnatHref } from './links';
+import { LegacyLink, WorkstationModal, openWorkstation } from './links';
 import { pool } from './pool';
 import { remember } from './lists';
 import { RunMenu } from './process';
@@ -456,16 +456,14 @@ export function SessionDetail({
             </button>
           ))}
         </div>
-        {legacyXnat(ctx) && (
-          <OutLink
-            ctx={ctx}
-            href={xnatHref(ctx, `/data/experiments/${session.id}?format=html`)}
-            cls="link tab-link"
-          >
-            <Icon name="external" />
-            Legacy view
-          </OutLink>
-        )}
+        <LegacyLink
+          ctx={ctx}
+          path={`/data/experiments/${session.id}?format=html`}
+          cls="link tab-link"
+        >
+          <Icon name="external" />
+          Legacy view
+        </LegacyLink>
       </div>
       {tab === 'scans' && (
         <div className="s-body">
