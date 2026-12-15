@@ -63,9 +63,9 @@ and namespace use the `data-explorer` id too.
 - **Processing** runs XNAT Container Service commands as the signed-in user. Run status is read
   from the containers XNAT shows the user, each with who launched it: their own, and everyone's in
   projects they own. A launch from a worklist is one request to the backend, which checks the
-  launcher is a member and can open each session, launches the worklist's command (which can't change
-  from then on, so not while XNAT answers either) and records on each session who launched it, with the ID of the bulk launch XNAT ran it in, or XNAT's reason
-  when it took no run for it. A member sees "Launched" and by whom where XNAT hides the run from
+  launcher is a member and can open each session, launches the worklist's command (which can't
+  change from then on, so not while XNAT answers either) and records on each session who launched
+  it, with the ID of the bulk launch XNAT ran it in, or XNAT's reason when it took no run for it. A member sees "Launched" and by whom where XNAT hides the run from
   them, and isn't offered to launch it again. A run is the latest launch's when it carries that
   launch ID; until one does, the session shows as starting, for as long as XNAT takes, and a
   session XNAT took no run for shows "Did not start" with XNAT's reason at once and is offered
@@ -139,7 +139,9 @@ and namespace use the `data-explorer` id too.
   Before a launch the page reads the command's inputs from Container Service's bulk launcher for
   one of the sessions and shows the ones a user may set, with that project's defaults. Values that
   differ from the defaults go with every run, and owners' changes are kept on the worklist for the
-  next launch; a password's value is never read back or kept, and a value Container Service would
+  next launch; a worklist launch takes the values kept on the worklist and only a typed password
+  from the launcher, and runs only on scans the worklist's choice of scans takes (the backend reads
+  each session's scans to check). A password's value is never read back or kept, and a value Container Service would
   refuse (`;`, `&&`, `||`, a backtick or `(`) is refused before the launch. Launching is a
   same-origin JSON POST, sent with the user's token, off unless `processing.launch=true`. Opening
   a run shows its stdout or stderr from Container Service's `logSince`, which reads a live run's

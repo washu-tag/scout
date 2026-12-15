@@ -12,7 +12,7 @@ from typing import Protocol
 
 from fastapi import HTTPException
 
-from . import xnat
+from . import details, xnat
 from .settings import Settings
 
 _TARGET = re.compile(rf"/experiments/({xnat.ID})(?:/scans/({xnat.ID}))?$")
@@ -845,6 +845,62 @@ async def launch(
         "refused": {s: r for s, r in why.items() if s not in launch_ids},
         "scans": scans,
     }
+
+
+async def kept_inputs(
+    settings: Settings,
+    token: str,
+    command: dict,
+    project: str,
+    target: tuple[str, str | None],
+    given: dict | None,
+) -> dict[str, str]:
+    """A worklist launch's input values: those its owners keep on the worklist, and of the rest
+    only what the launcher types, a password, which is never kept. Container Service's bulk
+    launcher says which inputs are passwords, read for one target."""
+    kept = dict(command.get("inputs") or {})
+    extra = {k: v for k, v in (given or {}).items() if k not in kept}
+    if extra:
+        found = await inputs(
+            settings, token, project, command["wrapperId"], command["root"], *target
+        )
+        secret = {i["name"] for i in found if i["type"] == "password"}
+        kept.update((k, v) for k, v in extra.items() if k in secret)
+    return kept
+
+
+def picks(words: str, scan: dict) -> bool:
+    """Whether a worklist's choice of scans, comma-separated words, takes this scan: every scan
+    when it has none, else those whose type or series description holds one."""
+    wanted = [w.strip().lower() for w in words.split(",") if w.strip()]
+    names = f"{scan.get('type') or ''} {scan.get('desc') or ''}".lower()
+    return not wanted or any(w in names for w in wanted)
+
+
+async def check_picks(
+    settings: Settings, token: str, words: str, targets: list[tuple[str, str | None]]
+) -> None:
+    """Refuses a scan target the worklist's choice of scans doesn't take."""
+    by_session: dict[str, set[str]] = defaultdict(set)
+    for session, scan in targets:
+        if scan is not None:
+            by_session[session].add(scan)
+    if not words or not by_session:
+        return
+    gate = asyncio.Semaphore(6)
+
+    async def one(session: str) -> set[str]:
+        async with gate:
+            found = await details.scans(settings, token, session)
+        return {s["id"] for s in found if picks(words, s)}
+
+    taken = await asyncio.gather(*map(one, by_session))
+    for (session, asked), ok in zip(by_session.items(), taken, strict=True):
+        if asked - ok:
+            raise HTTPException(
+                400,
+                f"{session} scan {min(asked - ok)} isn't one this worklist runs on.",
+            )
 
 
 def _param(entry: dict, root: str) -> str:

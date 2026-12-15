@@ -88,8 +88,17 @@ async def launch_worklist(
     ]
     command, held = await lists.launching(user.username, wid)
     try:
-        if any(s not in held for s, _ in targets):
+        if not targets or any(s not in held for s, _ in targets):
             raise HTTPException(404, "That session is not in this worklist.")
+        placed = await projects_of(viewer, [s for s, _ in targets])
+        if targets[0][0] not in placed:
+            raise HTTPException(404, "That session is not in your XNAT projects.")
+        await process.check_picks(
+            settings, user.token, command.get("scans") or "", targets
+        )
+        chosen = await process.kept_inputs(
+            settings, user.token, command, placed[targets[0][0]], targets[0], inputs
+        )
         started = datetime.now(UTC)
         found = await process.launch(
             settings,
@@ -97,8 +106,8 @@ async def launch_worklist(
             command["wrapperId"],
             command["root"],
             targets,
-            await projects_of(viewer, [s for s, _ in targets]),
-            inputs,
+            placed,
+            chosen,
         )
     except Exception:
         await lists.not_launched(wid)
