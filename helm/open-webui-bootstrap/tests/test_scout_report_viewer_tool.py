@@ -972,9 +972,13 @@ def test_chart_data_says_when_the_service_cut_it():
     assert "Showing 3 of more than 3 rows" in text
 
 
-def _report_rows(n, text_len):
+def _report_rows(n, text_len, fields=0):
     return [
-        {"primary_report_identifier": f"R{i}", "report_text": "y" * text_len}
+        {
+            "primary_report_identifier": f"R{i}",
+            "report_text": "y" * text_len,
+            **{f"field_{f}": f"value {f}" for f in range(fields)},
+        }
         for i in range(n)
     ]
 
@@ -991,7 +995,7 @@ def test_one_oversized_report_is_still_returned():
 
 @pytest.mark.asyncio
 async def test_get_reports_is_cut_at_the_character_budget(monkeypatch):
-    rows = _report_rows(60, 5000)
+    rows = _report_rows(60, 5000, fields=55)
 
     def handler(request):
         return httpx.Response(
@@ -1012,5 +1016,26 @@ async def test_get_reports_is_cut_at_the_character_budget(monkeypatch):
     kept = len(parsed["rows"])
     assert 0 < kept < 60
     assert len(parsed["highlights"]) == kept
-    assert len(out) < _mod._REPORTS_MAX_CHARS + 1000
-    assert note.startswith(f"Showing {kept} of 60 reports.")
+    assert len(body) <= _mod._REPORTS_MAX_CHARS
+    assert note.startswith(f"Showing {kept} of 60 reports; about {kept} fit")
+    rest = [r["primary_report_identifier"] for r in rows[kept:]]
+    assert (
+        f"The other {60 - kept}, by primary_report_identifier: {json.dumps(rest)}"
+        in note
+    )
+    assert f"Read them {kept} at a time" in note
+
+
+def test_a_long_remainder_lists_only_the_first_ids():
+    rows = _report_rows(400, 5000, fields=55)
+    out = _mod._fit_reports({"columns": [], "rows": rows})
+    body, note = out.rsplit("\n\n", 1)
+    kept = len(json.loads(body)["rows"])
+    listed = json.loads(note.split(": ", 1)[1].split("]", 1)[0] + "]")
+    assert f"The other {400 - kept}, first {_mod._REPORTS_MAX_LISTED} listed" in note
+    assert (
+        listed
+        == [r["primary_report_identifier"] for r in rows[kept:]][
+            : _mod._REPORTS_MAX_LISTED
+        ]
+    )

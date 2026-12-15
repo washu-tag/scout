@@ -29,6 +29,7 @@ _MAX_GET_IDS = 100
 _MD_CELL_MAX = 400
 _TABLE_MAX_CHARS = 40_000
 _REPORTS_MAX_CHARS = 100_000
+_REPORTS_MAX_LISTED = 100
 _MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 EmbedKind = Literal["cohort", "chart"]
 _EMBED_COHORT: EmbedKind = "cohort"
@@ -1262,10 +1263,10 @@ def _fit_reports(result: dict) -> str:
     """`result` as JSON, keeping the reports that fit in _REPORTS_MAX_CHARS
     (at least one), with a closing line when any are left out."""
     rows: list[dict] = result.get("rows") or []
-    size = 0
+    size = len(json.dumps(dict(result, rows=[], highlights=[]), default=str, indent=2))
     kept = 0
     for row in rows:
-        size += len(json.dumps(row, default=str, indent=2))
+        size += len(json.dumps({"rows": [row]}, default=str, indent=2))
         if kept and size > _REPORTS_MAX_CHARS:
             break
         kept += 1
@@ -1276,12 +1277,19 @@ def _fit_reports(result: dict) -> str:
         rows=rows[:kept],
         highlights=(result.get("highlights") or [])[:kept],
     )
+    rest = [r.get("primary_report_identifier") for r in rows[kept:]]
+    listed = (
+        f", first {_REPORTS_MAX_LISTED} listed"
+        if len(rest) > _REPORTS_MAX_LISTED
+        else ""
+    )
     return (
         json.dumps(cut, default=str, indent=2)
-        + f"\n\nShowing {kept} of {len(rows)} reports. For the rest, call "
-        "scout_get_reports again with fewer IDs. For a patient's history, "
-        "list their reports with scout_query_sql first, then read a few at "
-        "a time."
+        + f"\n\nShowing {kept} of {len(rows)} reports; about {kept} fit in one "
+        f"call. The other {len(rest)}{listed}, by primary_report_identifier: "
+        f"{json.dumps(rest[:_REPORTS_MAX_LISTED])}. Read them {kept} at a time "
+        'with id_column="primary_report_identifier", and don\'t ask for the '
+        "reports above again."
     )
 
 
