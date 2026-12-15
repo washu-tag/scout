@@ -6,15 +6,19 @@ import type { RenderModel } from '@/lib/catalog/types';
 
 interface HomeClientProps {
   model: RenderModel;
+  productName: string;
   environment: string;
   siteName: string;
+  showDeveloperCredit: boolean;
   deployerName?: string;
 }
 
 export default function HomeClient({
   model,
+  productName,
   environment,
   siteName,
+  showDeveloperCredit,
   deployerName,
 }: HomeClientProps) {
   const [mounted, setMounted] = useState(false);
@@ -31,7 +35,7 @@ export default function HomeClient({
         <header className="flex flex-col gap-2.5">
           <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-indigo-700 dark:text-indigo-300">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
-            XNAT · {environment}
+            {productName} · {environment}
           </span>
           <h1 className="text-3xl sm:text-4xl tall:sm:text-[2.75rem] leading-[1.05] font-semibold tracking-tight text-slate-900 dark:text-slate-100">
             Welcome to {siteName}
@@ -42,23 +46,32 @@ export default function HomeClient({
             audience-filtered and link-resolved server-side. */}
         <CatalogSections model={model} />
 
-        <footer className="pt-4 border-t border-slate-200 dark:border-slate-800 text-sm text-slate-500 dark:text-slate-400">
-          Developed at{' '}
-          <a
-            href="https://github.com/washu-tag/scout"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white underline-offset-2 hover:underline"
-          >
-            Washington University in St. Louis
-          </a>
-          {deployerName && (
-            <>
-              {' · Deployed by '}
-              <span className="font-medium text-slate-600 dark:text-slate-300">{deployerName}</span>
-            </>
-          )}
-        </footer>
+        {(showDeveloperCredit || deployerName) && (
+          <footer className="pt-4 border-t border-slate-200 dark:border-slate-800 text-sm text-slate-500 dark:text-slate-400">
+            {showDeveloperCredit && (
+              <>
+                Developed at{' '}
+                <a
+                  href="https://github.com/washu-tag/scout"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white underline-offset-2 hover:underline"
+                >
+                  Washington University in St. Louis
+                </a>
+              </>
+            )}
+            {showDeveloperCredit && deployerName && ' · '}
+            {deployerName && (
+              <>
+                {'Deployed by '}
+                <span className="font-medium text-slate-600 dark:text-slate-300">
+                  {deployerName}
+                </span>
+              </>
+            )}
+          </footer>
+        )}
       </div>
     </div>
   );

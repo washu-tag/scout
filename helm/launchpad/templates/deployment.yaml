@@ -72,13 +72,21 @@ spec:
             {{- end }}
             - name: LAUNCHPAD_CATALOG_DIRS
               value: "/app/config/catalog{{ if .Values.catalog.discovery.enabled }}:/app/config/discovered{{ end }}"
-            {{- if .Values.scoutEnv }}
+            {{- with include "launchpad.checkedName" (list .Values.productName "productName") }}
+            - name: PRODUCT_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with include "launchpad.checkedName" (list .Values.scoutEnv "scoutEnv") }}
             - name: SCOUT_ENV
-              value: {{ .Values.scoutEnv | quote }}
+              value: {{ . | quote }}
             {{- end }}
             {{- if .Values.deployerName }}
             - name: DEPLOYER_NAME
               value: {{ .Values.deployerName | quote }}
+            {{- end }}
+            {{- if eq (toString .Values.showDeveloperCredit) "false" }}
+            - name: SHOW_DEVELOPER_CREDIT
+              value: 'false'
             {{- end }}
             {{- if .Values.docsUrl }}
             - name: SCOUT_DOCS_URL

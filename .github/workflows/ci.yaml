@@ -474,7 +474,7 @@ jobs:
       - name: 'Unit tests: filter plugins'
         shell: bash
         run: cd ansible && pytest tests/unit/filter_plugins/ -v
-      - name: 'Ansible tests: staging CA, Ollama model storage, Squid config, staging guard, XNAT role reconciler, XNAT REST API calls, Helm chart download retry'
+      - name: 'Ansible tests: staging CA, Ollama model storage, Squid config, staging guard, site names, XNAT role reconciler, XNAT REST API calls, Helm chart download retry'
         shell: bash
         run: |
           cd ansible
@@ -483,6 +483,7 @@ jobs:
           ansible-playbook -i localhost, tests/unit/roles/ollama-model-storage.yaml
           ansible-playbook -i localhost, tests/unit/roles/squid-config.yaml
           ansible-playbook -i localhost, tests/unit/roles/staging-guard.yaml
+          ansible-playbook -i localhost, tests/unit/roles/site-names.yaml
           export ANSIBLE_COLLECTIONS_PATH=tests/unit/collections
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler-tasks.yaml
@@ -591,8 +592,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install pyyaml pytest
-      - name: 'Unit tests: chart render checks, realm import secret check, smoke-test-xnat path filter, NetworkPolicy test script, smoke-test settings'
-        run: python -m pytest -q .github/scripts/test_check_chart_renders.py .github/scripts/test_realm_secret_check.py .github/scripts/test_xnat_ci_scope.py .github/scripts/test_network_policy_tests.py .github/scripts/test_ci_settings.py
+      - name: 'Unit tests: chart render checks, site names in charts, realm import secret check, smoke-test-xnat path filter, NetworkPolicy test script, smoke-test settings'
+        run: python -m pytest -q .github/scripts/test_check_chart_renders.py .github/scripts/test_chart_site_names.py .github/scripts/test_realm_secret_check.py .github/scripts/test_xnat_ci_scope.py .github/scripts/test_network_policy_tests.py .github/scripts/test_ci_settings.py
       - name: Charts render with every ci/*-values.yaml
         run: .github/scripts/check-chart-renders.py
       - name: 'Keycloak realm: what enableXnat adds'

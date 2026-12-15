@@ -883,6 +883,34 @@ aren't shown features they don't have yet:
 scout_docs_url: https://washu-scout.readthedocs.io/en/v4.0.0
 ```
 
+#### Platform Name and Launchpad Credit
+
+Users see the platform called XNAT in the launchpad, on the sign-in, Terms of Use
+and sign-in error pages, in account and alert emails, and in report-viewer.
+`product_name` renames it. The Terms of Use title and the launchpad's welcome use
+the site's name, `scout_env`, when it is set. Renaming the platform doesn't ask
+users to accept the Terms of Use again.
+
+Both names may hold only ASCII letters, digits, spaces and `. , - ( )`, must start
+with a letter or digit, and may be at most 64 characters; the deploy stops on any
+other name. Leading and trailing spaces are dropped, and an empty `product_name` is
+XNAT.
+
+The launchpad's home page credits Washington University in St. Louis in its footer.
+`launchpad_show_developer_credit: false` hides the credit; `deployer_name` still
+shows as "Deployed by".
+
+```yaml
+# The platform's name (default: XNAT)
+product_name: Example Imaging
+# Show "Developed at Washington University in St. Louis" on the launchpad's home
+# page (default: true)
+launchpad_show_developer_credit: false
+```
+
+Run `make install-auth`, `make install-launchpad`, `make install-report-viewer` and
+`make install-monitor` to apply a new name, and `make install-launchpad` for the credit.
+
 #### Superset Dashboards
 
 Scout ships its Superset dashboards via a separate Helm chart

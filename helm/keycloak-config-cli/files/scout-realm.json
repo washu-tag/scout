@@ -9,7 +9,7 @@
 {
     "enabled": true,
     "realm": "{{ .Values.realmName }}",
-    "displayName": "XNAT",
+    "displayName": {{ include "keycloak-config-cli.productName" . | toJson }},
     {{- /* userProfileEnabled gates whether keycloak-config-cli imports the
         userProfile block below. Without this realm attribute, the importer
         logs "skipping profile import" and the userProfile section is
@@ -67,7 +67,7 @@
       "host": "{{ .Values.smtp.host }}",
       "replyTo": "{{ .Values.smtp.replyTo }}",
       "from": "{{ .Values.smtp.from }}",
-      "fromDisplayName": "{{ .Values.smtp.fromDisplayName }}",
+      "fromDisplayName": {{ .Values.smtp.fromDisplayName | default (include "keycloak-config-cli.productName" .) | toJson }},
       "envelopeFrom": "{{ .Values.smtp.envelopeFrom }}",
       "ssl": "{{ .Values.smtp.ssl }}"
     },
@@ -1195,7 +1195,7 @@
             "up-username-not-idn-homograph": {},
             "pattern": {
               "pattern": {{ printf "%s.*$" $usernamePattern | toJson }},
-              "error-message": "This username is reserved for Scout's services."
+              "error-message": {{ printf "This username is reserved for %s's services." (include "keycloak-config-cli.productName" .) | toJson }}
             }
           },
           "permissions": {
@@ -1248,7 +1248,7 @@
         },
         {
           "name": "scout_terms_hash_accepted",
-          "displayName": "XNAT Terms of Use — accepted hash",
+          "displayName": {{ printf "%s Terms of Use — accepted hash" (include "keycloak-config-cli.productName" .) | toJson }},
           "permissions": {
             "view": ["admin"],
             "edit": ["admin"]
@@ -1258,7 +1258,7 @@
         },
         {
           "name": "scout_terms_accepted_at",
-          "displayName": "XNAT Terms of Use — accepted at (epoch seconds)",
+          "displayName": {{ printf "%s Terms of Use — accepted at (epoch seconds)" (include "keycloak-config-cli.productName" .) | toJson }},
           "permissions": {
             "view": ["admin"],
             "edit": ["admin"]
@@ -1372,7 +1372,7 @@
         },
         {
           "name": "scout",
-          "displayHeader": "Scout"
+          "displayHeader": {{ include "keycloak-config-cli.productName" . | toJson }}
         }
       ]
     },

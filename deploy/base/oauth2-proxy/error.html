@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{{.StatusCode}} {{.Title}} | XNAT</title>
+  <title>{{.StatusCode}} {{.Title}} | ${product_name:=XNAT}</title>
   <style>
     * {
       margin: 0;
@@ -253,11 +253,11 @@
   <div class="card">
     {{ if eq .StatusCode 403 }}
       <h1>Access Not Yet Granted</h1>
-      <p>Your XNAT account isn&rsquo;t active yet. This can happen for two reasons:</p>
+      <p>Your ${product_name:=XNAT} account isn&rsquo;t active yet. This can happen for two reasons:</p>
       <ol class="reasons">
         <li>
-          <strong>You haven&rsquo;t accepted the ${scout_env:=XNAT} Terms of Use.</strong>
-          When you sign in, you&rsquo;ll see the ${scout_env:=XNAT} Terms of Use page. Click
+          <strong>You haven&rsquo;t accepted the ${scout_env:=${product_name:=XNAT}} Terms of Use.</strong>
+          When you sign in, you&rsquo;ll see the ${scout_env:=${product_name:=XNAT}} Terms of Use page. Click
           <strong>Continue</strong> to accept &mdash; declining or closing the
           page will leave your access blocked.
         </li>

@@ -10,9 +10,13 @@ launchpad_image_repository: ghcr.io/washu-tag/launchpad
 launchpad_image_tag: latest
 launchpad_image_pull_policy: IfNotPresent
 
-# Institution/organization name shown in the Launchpad footer copyright
-# line. Empty hides the line and only the "Powered by Scout" credit shows.
+# Institution/organization name shown as "Deployed by" in the Launchpad's home
+# footer. Empty hides it.
 deployer_name: ''
+
+# Show "Developed at Washington University in St. Louis" in the Launchpad's home
+# footer.
+launchpad_show_developer_credit: true
 
 # Title and description of the launchpad's research section (group id `imaging`),
 # which holds XNAT's chip. Empty keeps the chart's "Research" and "Imaging
