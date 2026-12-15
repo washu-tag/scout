@@ -346,6 +346,11 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
   );
   const shown = useRouteSession(ctx, project.id, route.subject, route.session);
   const session = shown.data;
+  // A link to a session without its subject, as from a notice, opens beside its subject.
+  const subjectOf = route.session && !route.subject ? session?.subjectId : undefined;
+  useEffect(() => {
+    if (subjectOf) nav({ ...route, subject: subjectOf }, true);
+  }, [subjectOf, route, nav]);
   const subject: Subject | null = route.subject
     ? list.find((x) => x.id === route.subject) ||
       (sessions ? { id: route.subject, label: sessions[0]?.subjectLabel || route.subject } : null)

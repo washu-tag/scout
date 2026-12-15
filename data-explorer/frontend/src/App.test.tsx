@@ -845,6 +845,15 @@ describe('the live site', () => {
     }
   });
 
+  it("opens a link to a session without its subject at the session's subject", async () => {
+    server({ 'GET /api/sessions/E1': E1 });
+    history.pushState(null, '', '/p/P1/e/E1');
+    render(<App api={liveApi()} me={me} />);
+    expect(await screen.findByRole('heading', { name: 'Alpha_E1' })).toBeInTheDocument();
+    await waitFor(() => expect(location.pathname).toBe('/p/P1/s/S1/e/E1'));
+    expect(await screen.findByRole('listbox', { name: 'Sessions' })).toBeInTheDocument();
+  });
+
   it('opens a link to a project made after the list was read, asking for a fresh list once', async () => {
     const calls = server({
       'GET /api/projects': (_: unknown, url: string) => ({
