@@ -14,7 +14,7 @@ import { PickCommand, RunSheet, TOO_LARGE, typeCheck } from './process';
 import { ApiError } from './http';
 import { RUN_NOTICE_MS, remember, useRunNotices } from './runs';
 import { STARTING_AGAIN } from './runview';
-import { ranAs, sampleApi } from './sample';
+import { ranAs, sampleApi as sampleSite } from './sample';
 import type { Api, LaunchTarget, Scan, Session } from './types';
 
 beforeEach(() => {
@@ -22,7 +22,23 @@ beforeEach(() => {
   localStorage.setItem('scout-data-explorer-sample-seeded', '1');
   window.matchMedia ??= (() => ({ matches: false })) as unknown as typeof window.matchMedia;
 });
-afterEach(() => vi.useRealTimers());
+// The sample saves a worklist launch to this browser's storage half a second after it starts, so
+// each test waits for its own launches to save before the next test writes its worklists.
+const launching: Promise<unknown>[] = [];
+const sampleApi = () => {
+  const api = sampleSite();
+  const launchList = api.launchList;
+  api.launchList = (...args: Parameters<Api['launchList']>) => {
+    const sent = launchList(...args);
+    launching.push(sent.catch(() => undefined));
+    return sent;
+  };
+  return api;
+};
+afterEach(async () => {
+  await Promise.all(launching.splice(0));
+  vi.useRealTimers();
+});
 
 const DEBUG = { wrapperId: 4, label: 'debug-session', root: 'session' };
 /** A target of a launch that XNAT gave up on before a run. */
@@ -75,6 +91,23 @@ async function openItem(api: Api, s: Session) {
   await act(async () => fireEvent.click(row));
   return screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
 }
+
+describe('a worklist launch a test made', () => {
+  it('is still saving when that test ends', async () => {
+    const api = sampleApi();
+    const sessions = await someSessions(api, 1);
+    const { id } = await processList(api, sessions);
+    void api.launchList(id, [{ session: sessions[0].id }], {});
+  });
+
+  it("doesn't overwrite the next test's worklists", async () => {
+    const api = sampleApi();
+    const { id } = await processList(api, await someSessions(api, 1));
+    await new Promise((r) => setTimeout(r, 700));
+    const kept = JSON.parse(localStorage.getItem('scout-data-explorer-worklists') || '[]');
+    expect(kept.map((w: { id: string }) => w.id)).toEqual([id]);
+  });
+});
 
 describe('the run sheet', () => {
   it("says why XNAT couldn't say which scans take a command, and asks again", async () => {
@@ -339,15 +372,15 @@ describe('commands made for scans', () => {
     });
     const launch = vi.spyOn(api, 'launchList');
     await openList(api);
-    const rerun = await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 10000 });
+    const rerun = await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 3000 });
     await act(async () => fireEvent.click(rerun));
     const dialog = await screen.findByRole('dialog', { name: 'Rerun dcm2niix' });
-    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 10000 });
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
     await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: /^Run on/ })));
     await waitFor(() =>
       expect(launch).toHaveBeenCalledWith(id, [{ session: t.id, scan: other.id }], {}),
     );
-  }, 20000);
+  });
 
   it.each([
     ['the overview', false],
