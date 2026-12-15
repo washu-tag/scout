@@ -7,6 +7,7 @@ import asyncio
 import json
 import re
 from collections import Counter, defaultdict
+from collections.abc import Awaitable, Callable
 from typing import Protocol
 
 from fastapi import HTTPException
@@ -557,14 +558,37 @@ def _place(workflow: dict) -> tuple:
     return workflow.get("externalId"), workflow.get("pipelineName")
 
 
+async def _label(settings: Settings, token: str, run: dict, named: dict) -> str:
+    """A run's command as the Runs page names it, from the command's wrappers; '' where XNAT
+    doesn't say."""
+    command = run.get("commandId")
+    if command not in named:
+        try:
+            named[command] = await wrappers(settings, token, command)
+        except HTTPException:
+            named[command] = []
+    return next(
+        (w["label"] for w in named[command] if w["wrapperId"] == run.get("wrapperId")),
+        "",
+    )
+
+
 async def finished_launches(
-    settings: Settings, token: str, login: str, days: int, launches: LaunchIds
+    settings: Settings,
+    token: str,
+    login: str,
+    days: int,
+    launches: LaunchIds,
+    told: Callable[[list[str]], Awaitable[set[str]]],
 ) -> tuple[list[dict], int]:
-    """The user's launches of the last `days` days whose every run has ended, each with its
-    command, sessions and outcomes, and how many launches still have runs going. A launch is the
-    runs Container Service queued together; a run without its launch ID is one of its own. A
-    workflow whose launch ID isn't read yet could belong to any launch of its command in its
-    project, so those launches count as going until it is."""
+    """The user's launches of the last `days` days whose every run has ended and that `told`
+    doesn't name, each with its command, sessions and outcomes, and how many launches still
+    have runs going. A launch is the runs Container Service queued together; a run without its
+    launch ID is one of its own. A workflow whose launch ID isn't read yet could belong to any
+    launch of its command in its project, so those launches count as going until it is. A
+    launch's runs, its command's name and how each run ended come from the projects' runs, as
+    the Runs page shows them; a workflow without a run there counts by its own status.
+    """
     flows = await workflows(settings, token, login, True, days)
     jobs = await _jobs(settings, token, [str(w["wfid"]) for w in flows], launches)
     unplaced = {_place(w) for w in flows if str(w["wfid"]) not in jobs}
@@ -573,7 +597,7 @@ async def finished_launches(
         wfid = str(w["wfid"])
         if wfid in jobs:
             groups[jobs[wfid] or f"wf-{wfid}"].append(w)
-    done, going, waiting = [], 0, set(unplaced)
+    ended, going, waiting = {}, 0, set(unplaced)
     for key, ws in groups.items():
         places = {_place(w) for w in ws}
         if places & unplaced or not all(
@@ -581,17 +605,52 @@ async def finished_launches(
         ):
             going += 1
             waiting -= places
+        else:
+            ended[key] = ws
+    going += len(waiting)
+    already = await told(list(ended)) if ended else set()
+    ended = {k: ws for k, ws in ended.items() if k not in already}
+    wanted = {str(w["wfid"]) for ws in ended.values() for w in ws}
+    projects = sorted(
+        {
+            p
+            for ws in ended.values()
+            for w in ws
+            if isinstance(p := w.get("externalId"), str)
+            and xnat.PROJECT_ID.fullmatch(p)
+        }
+    )
+    found = await asyncio.gather(
+        *(runs(settings, token, p, launches, wanted) for p in projects),
+        return_exceptions=True,
+    )
+    by_workflow = {}
+    for result in found:
+        if isinstance(result, BaseException) and not isinstance(result, HTTPException):
+            raise result
+        if isinstance(result, list):
+            by_workflow.update({r["workflow"]: r for r in result})
+    done, named = [], {}
+    for key, ws in ended.items():
+        ran = [by_workflow.get(str(w["wfid"])) for w in ws]
+        if any(r and r["phase"] == "live" for r in ran):
+            going += 1
             continue
+        first = next((r for r in ran if r), None)
+        label = await _label(settings, token, first, named) if first else ""
         done.append(
             {
                 "launch": key,
-                "command": _text(ws[0].get("pipelineName"), 100),
+                "command": label or _text(ws[0].get("pipelineName"), 100),
                 "project": _text(ws[0].get("externalId"), 100),
                 "sessions": len({w.get("id") for w in ws}),
-                "outcomes": Counter(_outcome(w.get("status")) for w in ws),
+                "outcomes": Counter(
+                    r["outcome"] if r else _outcome(w.get("status"))
+                    for w, r in zip(ws, ran, strict=True)
+                ),
             }
         )
-    return done, going + len(waiting)
+    return done, going
 
 
 async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:

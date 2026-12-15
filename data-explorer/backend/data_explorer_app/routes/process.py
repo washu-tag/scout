@@ -69,13 +69,17 @@ async def notify(
     if not settings.notifications_url:
         return {"pending": 0, "sent": 0}
     done, pending = await process.finished_launches(
-        settings, user.token, xnat.login(user.username), NOTICE_DAYS, launches
+        settings,
+        user.token,
+        xnat.login(user.username),
+        NOTICE_DAYS,
+        launches,
+        lambda keys: told.told(user.username, keys),
     )
-    already = await told.told(user.username, [d["launch"] for d in done])
     sent = 0
     for launch in done:
         key = launch["launch"]
-        if key in already or not await told.claim(user.username, key):
+        if not await told.claim(user.username, key):
             continue
         if await notices.runs_finished(
             settings, request.app.state.oidc, user.username, launch
