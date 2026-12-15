@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Body, HTTPException, Query
 
-from .. import db, process, search
+from .. import db, process, search, views
 from ..auth import CurrentUser
 from ..delivery import UNRECORDED, Recorder, unrecorded
 from .deps import AsViewer, Config, Directory, Lists, Made, projects_of, visibility
@@ -93,9 +93,7 @@ async def launch_worklist(
         placed = await projects_of(viewer, [s for s, _ in targets])
         if targets[0][0] not in placed:
             raise HTTPException(404, "That session is not in your XNAT projects.")
-        left = await process.left_out(
-            settings, user.token, command.get("scans") or "", targets
-        )
+        left = await views.not_picked(viewer, command.get("scans") or "", targets)
         targets = [t for t in targets if t not in left]
         chosen = (
             await process.kept_inputs(

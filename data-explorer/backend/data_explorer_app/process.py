@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 
 from fastapi import HTTPException
 
-from . import details, search, xnat
+from . import search, xnat
 from .settings import Settings
 
 _TARGET = re.compile(rf"/experiments/({xnat.ID})(?:/scans/({xnat.ID}))?$")
@@ -1008,31 +1008,6 @@ def picks(words: str, scan: dict) -> bool:
 
 
 NOT_PICKED = "Not one of the scans this worklist runs on."
-
-
-async def left_out(
-    settings: Settings, token: str, words: str, targets: list[tuple[str, str | None]]
-) -> set[tuple[str, str]]:
-    """The scan targets the worklist's choice of scans doesn't take."""
-    by_session: dict[str, set[str]] = defaultdict(set)
-    for session, scan in targets:
-        if scan is not None:
-            by_session[session].add(scan)
-    if not words or not by_session:
-        return set()
-    gate = asyncio.Semaphore(6)
-
-    async def one(session: str) -> set[str]:
-        async with gate:
-            found = await details.scans(settings, token, session)
-        return {s["id"] for s in found if picks(words, s)}
-
-    taken = await asyncio.gather(*map(one, by_session))
-    return {
-        (session, scan)
-        for (session, asked), ok in zip(by_session.items(), taken, strict=True)
-        for scan in asked - ok
-    }
 
 
 def with_left_out(found: dict, left: set[tuple[str, str]], reason: str) -> dict:

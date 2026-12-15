@@ -1032,7 +1032,7 @@ def test_a_worklist_launches_with_its_kept_inputs_and_only_a_typed_password(
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
 def test_a_worklist_launches_only_on_scans_its_choice_picks(as_user, launches):
     for sid in ("E1", "E2"):
-        launches.sessions[sid] = Session(sid, "xnat:mrSessionData", "P1", sid, "S", "S")
+        launches.sessions[sid] = Session(sid, "xnat:ctSessionData", "P1", sid, "S", "S")
         launches.scans[sid] = [
             {"ID": "3", "type": "T1", "series_description": "T1 MPRAGE"},
             {"ID": "4", "type": "FLAIR", "series_description": "AX FLAIR"},
@@ -1061,6 +1061,9 @@ def test_a_worklist_launches_only_on_scans_its_choice_picks(as_user, launches):
     assert len(bulk(launches)) == 2
     items = {i["id"]: i for i in alice.get(f"/api/worklists/{wid}").json()["items"]}
     assert items["E1"]["launchError"] == process.NOT_PICKED
+    asked = [c[1] for c in launches.calls]
+    assert not [path for path in asked if path.endswith("/scans")]
+    assert "/data/search" in asked
 
 
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])

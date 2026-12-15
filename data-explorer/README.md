@@ -173,7 +173,8 @@ and namespace use the `data-explorer` id too.
   differ from the defaults go with every run, and owners' changes are kept on the worklist for the
   next launch; a worklist launch takes the values kept on the worklist and only a typed password
   from the launcher, and runs only on scans the worklist's choice of scans takes: the backend reads
-  each session's scans and answers the others as refused, with why, rather than refusing the
+  the sessions' scans with one search per session type, as the download dialog does, and answers
+  the others as refused, with why, rather than refusing the
   launch, and a rerun offers only scans the worklist's words take. A password's value is never read back or kept, and a value Container Service would
   refuse (`;`, `&&`, `||`, a backtick or `(`) is refused before the launch. Launching is a
   same-origin JSON POST, sent with the user's token, off unless `processing.launch=true`, and it

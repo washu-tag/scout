@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from . import search, xnat
+from . import process, search, xnat
 from .search import (
     EXTRA_COLUMNS,
     INACTIVE_ID,
@@ -650,13 +650,15 @@ def counts_for(shown: list[dict], counts: dict[str, dict[str, int]]) -> dict:
     return out
 
 
-async def scan_types(viewer: Viewer, ids: list[str]) -> dict:
-    """The scan types among these sessions, each with how many of the sessions and scans hold it,
-    most sessions first: a scan's type, else its series description. One search per session
-    type, reading every scan; names the session types XNAT failed to search."""
+async def session_scans(
+    viewer: Viewer, ids: list[str]
+) -> tuple[dict[str, list[dict]], list[str]]:
+    """Each of these sessions' scans ({id, type, desc}), from one search per session type, and
+    the session types XNAT failed to search."""
     ids = search.session_ids(ids)
     if not ids or not viewer.types:
-        return {"types": [], "partial": []}
+        return {}, []
+    wanted = set(ids)
 
     async def one(xsi: str) -> list[dict]:
         columns = [
@@ -668,12 +670,51 @@ async def scan_types(viewer: Viewer, ids: list[str]) -> dict:
         return await search.search_rows(viewer, xsi, columns, [search.any_id(xsi, ids)])
 
     found, skipped = await search.per_type(viewer.types, one)
-    scans: dict[tuple[str, str], str] = {}
+    out: dict[str, dict[str, dict]] = {}
     for rows in found:
         for r in rows:
-            name = str(r.get("type") or r.get("desc") or "")
-            if r.get("id") in ids and r.get("scan") and name:
-                scans[(str(r["id"]), str(r["scan"]))] = name[:200]
+            if r.get("id") in wanted and r.get("scan"):
+                out.setdefault(str(r["id"]), {})[str(r["scan"])] = {
+                    "id": str(r["scan"]),
+                    "type": str(r.get("type") or "")[:200],
+                    "desc": str(r.get("desc") or "")[:200],
+                }
+    return {s: list(scans.values()) for s, scans in out.items()}, list(skipped)
+
+
+async def not_picked(
+    viewer: Viewer, words: str, targets: list[tuple[str, str | None]]
+) -> set[tuple[str, str]]:
+    """The scan targets a worklist's choice of scans doesn't take, read from one search per
+    session type."""
+    asked = sorted({s for s, scan in targets if scan is not None})
+    if not words or not asked:
+        return set()
+    found, skipped = await session_scans(viewer, asked)
+    if skipped and set(asked) - found.keys():
+        raise HTTPException(
+            502, "XNAT failed to list the scans of some of these sessions."
+        )
+    taken = {
+        (s, x["id"])
+        for s, scans in found.items()
+        for x in scans
+        if process.picks(words, x)
+    }
+    return {(s, scan) for s, scan in targets if scan is not None} - taken
+
+
+async def scan_types(viewer: Viewer, ids: list[str]) -> dict:
+    """The scan types among these sessions, each with how many of the sessions and scans hold it,
+    most sessions first: a scan's type, else its series description. One search per session
+    type, reading every scan; names the session types XNAT failed to search."""
+    found, skipped = await session_scans(viewer, ids)
+    scans: dict[tuple[str, str], str] = {
+        (s, x["id"]): x["type"] or x["desc"]
+        for s, held in found.items()
+        for x in held
+        if x["type"] or x["desc"]
+    }
     sessions: dict[str, set[str]] = {}
     counts: dict[str, int] = {}
     for (session, _), name in scans.items():
