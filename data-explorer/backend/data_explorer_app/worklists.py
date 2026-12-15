@@ -468,11 +468,12 @@ class Worklists:
 
     @asynccontextmanager
     async def launch_lock(self, worklist_id: str) -> AsyncIterator[None]:
-        """Holds the worklist's launch lock for one launch, on a connection of its own, so its
-        command can't change and no other launch from it starts meanwhile. Postgres lets it go
-        should the connection drop."""
+        """Holds the worklist's launch lock for one launch, on a connection of its own outside the
+        pool, so its command can't change and no other launch from it starts meanwhile, and the
+        pool stays free for other requests. Postgres lets it go should the connection drop.
+        """
         wid = _id(worklist_id)
-        async with self.connection() as conn:
+        async with await self.db.own_connection() as conn:
             got = await (
                 await conn.execute(
                     "SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS got",

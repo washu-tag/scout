@@ -277,6 +277,24 @@ def test_two_readers_never_claim_the_same_session(db):
     assert len(set(picks)) == len(picks) == 10
 
 
+def test_launch_locks_leave_the_pool_to_other_requests(db):
+    from contextlib import AsyncExitStack
+    from uuid import uuid4
+
+    async def run():
+        database = Database(db)
+        await database.open()
+        store = Worklists(database)
+        async with AsyncExitStack() as held:
+            for _ in range(database.pool.max_size):
+                await held.enter_async_context(store.launch_lock(str(uuid4())))
+            listed = await store.summaries("alice")
+        await database.close()
+        return listed
+
+    assert asyncio.run(run()) == []
+
+
 def test_next_rechecks_membership_after_the_visibility_lookup(db):
     async def run():
         database = Database(db)
