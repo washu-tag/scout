@@ -349,12 +349,24 @@ describe('the sample site', () => {
     expect(second).toHaveAttribute('aria-current', 'true');
   });
 
+  it("shows scan QC without the session's page below it", async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    const [s] = await someSessions(api, 1);
+    await api.createList({ name: 'Solo QC', kind: 'qc', items: [{ session: s.id }] });
+    await openInWorklist(api, me, 'Solo QC', s.label);
+    const panel = await screen.findByRole('region', { name: 'Scan QC' }, { timeout: 3000 });
+    await within(panel).findAllByRole('button', { name: /^Scan \S+, / }, { timeout: 3000 });
+    expect(screen.getAllByRole('list', { name: 'Scans' })).toHaveLength(1);
+    expect(screen.queryByRole('tablist', { name: 'Session sections' })).not.toBeInTheDocument();
+  });
+
   it('links a session in a worklist to its project', async () => {
     const api = sampleApi();
     const me = await api.me();
     const [s] = await someSessions(api, 1);
     const name = (await api.projects()).find((p) => p.id === s.project)!.name;
-    await api.createList({ kind: 'qc', name: 'Solo review', items: [{ session: s.id }] });
+    await api.createList({ kind: 'annotate', name: 'Solo review', items: [{ session: s.id }] });
     await openInWorklist(api, me, 'Solo review', s.label);
     const link = await screen.findByRole('button', { name }, { timeout: 3000 });
     await act(async () => fireEvent.click(link));

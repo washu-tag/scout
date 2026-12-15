@@ -1,4 +1,5 @@
-/* Working through a worklist one session at a time: its task beside the session's page. */
+/* Working through a worklist one session at a time: its task beside the session's page, except
+ scan QC, whose task shows the session's scans itself. */
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx } from './ctx';
@@ -134,6 +135,7 @@ export function Runner({
         </div>
       </div>
     );
+  const below = !!ctx.route.scan || w.kind !== 'qc';
   const [label, tone] = status(w, item, runs.runs?.get(item.id), me);
   const run = WAITING.includes(label) ? undefined : summary(runs.runs?.get(item.id));
   const by =
@@ -253,7 +255,7 @@ export function Runner({
       <div className="page detail wl-page">
         {session ? (
           <>
-            <div className="detail-in" style={{ paddingBottom: 0 }}>
+            <div className="detail-in" style={below ? { paddingBottom: 0 } : undefined}>
               {w.kind === 'qc' && (
                 <QcPanel
                   key={`${item.id}${item.qc ? item.qc.at : ''}`}
@@ -295,12 +297,14 @@ export function Runner({
             {ctx.route.scan ? (
               <ScanView key={session.id + ctx.route.scan} ctx={ctx} session={session} />
             ) : (
-              <SessionDetail
-                key={session.id + rev}
-                ctx={ctx}
-                session={session}
-                tab={w.kind === 'process' ? 'files' : undefined}
-              />
+              below && (
+                <SessionDetail
+                  key={session.id + rev}
+                  ctx={ctx}
+                  session={session}
+                  tab={w.kind === 'process' ? 'files' : undefined}
+                />
+              )
             )}
           </>
         ) : known.loading ? (
