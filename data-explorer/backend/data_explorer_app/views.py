@@ -194,7 +194,8 @@ async def project_subjects(
         number == 1,
     )
     if labelled is None and viewer.settings.merge_inactive_subjects:
-        return await _merged_subjects(viewer, saved, scope, desc, number, size)
+        by_label = desc and sort == "label"
+        return await _merged_subjects(viewer, saved, scope, by_label, number, size)
     rows = await search.page(viewer, saved, sort, desc, number, size)
 
     def value(part: search.Part, row: dict, header: str) -> str:
@@ -225,7 +226,7 @@ async def _merged_subjects(
 ) -> dict:
     """Inactive projects' subjects as one per label, for sites whose labels there name the
     patient: the label facet gives every label and how many subjects hold it, so pages and the
-    total count labels. In label order whatever the sort."""
+    total count labels. In label order, reversed with `desc`."""
     found = await search.facets(viewer, saved, ("label",))
     labels = sorted(
         (f for f in found["label"] if xnat.XNAT_ID.fullmatch(f["value"])),

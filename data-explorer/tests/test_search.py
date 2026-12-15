@@ -893,6 +893,13 @@ def test_merged_inactive_subjects_page_by_label_with_matching_totals(fake):
     ]
     assert first["rows"][1]["projects"] == ["PI", "PJ"]
     assert first["merged"] is True
+
+    def ordered(sort, order):
+        found = views.project_subjects(merged, s, "~inactive", None, sort, order, 1, 2)
+        return [r["label"] for r in run(found)["rows"]]
+
+    assert ordered("inserted", "desc") == ["PAT0", "PAT1"]
+    assert ordered("label", "desc") == ["PAT2", "PAT1"]
     unmerged = run(
         views.project_subjects(viewer(), s, "~inactive", None, None, None, 1, 2)
     )
