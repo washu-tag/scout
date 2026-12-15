@@ -1195,7 +1195,7 @@
             "up-username-not-idn-homograph": {},
             "pattern": {
               "pattern": {{ printf "%s.*$" $usernamePattern | toJson }},
-              "error-message": "This username is reserved for Scout's services."
+              "error-message": {{ printf "This username is reserved for %s's services." (include "keycloak-config-cli.productName" .) | toJson }}
             }
           },
           "permissions": {
@@ -1372,7 +1372,7 @@
         },
         {
           "name": "scout",
-          "displayHeader": "Scout"
+          "displayHeader": {{ include "keycloak-config-cli.productName" . | toJson }}
         }
       ]
     },

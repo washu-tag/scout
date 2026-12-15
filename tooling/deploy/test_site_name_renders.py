@@ -109,7 +109,16 @@ def test_site_name_reaches_the_charts_as_written(name):
 @pytest.mark.parametrize("name", YAML_TYPED)
 def test_product_name_reaches_the_charts_as_written(name):
     assert launchpad_env(product_name=name)["PRODUCT_NAME"] == name
-    assert realm(product_name=name)["displayName"] == name
+    rendered = realm(product_name=name)
+    assert rendered["displayName"] == name
+    profile = rendered["userProfile"]
+    assert (
+        next(g for g in profile["groups"] if g["name"] == "scout")["displayHeader"]
+        == name
+    )
+    username = next(a for a in profile["attributes"] if a["name"] == "username")
+    reserved = username["validations"]["pattern"]["error-message"]
+    assert reserved == f"This username is reserved for {name}'s services."
 
 
 def oauth2_proxy(**site):
