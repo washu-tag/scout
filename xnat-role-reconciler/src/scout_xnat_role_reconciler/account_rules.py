@@ -42,7 +42,6 @@ class EnableVerdict(StrEnum):
     ENABLE = "enable"
     VERIFY_ONLY = "verify_only"
     NOTHING = "nothing"
-    GUARD_BLOCKS = "guard_blocks"
     NOT_APPROVED = "not_approved"
 
 
@@ -88,14 +87,6 @@ def readable_login(login: str) -> bool:
     return login not in XNAT_USER_PATHS
 
 
-def guard_passes(created: Iterable[int | None], last_modified: int | None) -> bool:
-    """The reuse guard: a user was created before the account's last change.
-    An unknown time cannot show "created before"."""
-    return last_modified is not None and any(
-        c is not None and c < last_modified for c in created
-    )
-
-
 def _is_protected(login: str, protected: frozenset[str]) -> bool:
     return account_kind(login, None, protected) is AccountKind.PROTECTED
 
@@ -126,7 +117,6 @@ def retry_key(
         m = members.get(user)
         return (
             m.digest if m else None,
-            m.created if m else None,
             m.enabled if m else None,
             copy.links.get(login),
             login in copy.unreadable,
@@ -136,18 +126,18 @@ def retry_key(
         )
     linked = copy.links.get(login, frozenset())
     return (
-        tuple(
-            sorted(
-                (v, members[v].created, members[v].enabled)
-                for v in linked
-                if v in members
-            )
-        ),
+        tuple(sorted((v, members[v].enabled) for v in linked if v in members)),
         copy.links.get(login),
         copy.known_flags(login),
         _is_protected(login, protected),
         refreshes,
     )
+
+
+def creates_allowed(copy: CopyView) -> bool:
+    """No create call while an auth-link read has failed: the link of a user
+    who has no account yet may be on that account (ADR 0049)."""
+    return not copy.links_failed
 
 
 def plan_accounts(
@@ -220,10 +210,6 @@ def plan_accounts(
                 disables.append(
                     AccountChange(AccountAction.DISABLE, login, users=links)
                 )
-        elif not flags.enabled and not guard_passes(
-            (facts.approval_members[u].created for u in users), flags.last_modified
-        ):
-            block(users, login, AccountAction.ENABLE, BlockReason.REUSE_GUARD)
         elif not flags.enabled or not flags.verified:
             enables.append(AccountChange(AccountAction.ENABLE, login, users=users))
 
@@ -245,8 +231,14 @@ def plan_accounts(
             creates.append(AccountChange(AccountAction.CREATE, login, user=user))
         else:
             block([user], login, AccountAction.CREATE, reason)
+    allowed = creates_allowed(copy)
     return AccountPlan(
-        tuple(disables), tuple(enables), tuple(creates), blocks, evaluated=True
+        tuple(disables),
+        tuple(enables),
+        tuple(creates) if allowed else (),
+        blocks,
+        evaluated=True,
+        held_creates=() if allowed else tuple(creates),
     )
 
 
@@ -263,7 +255,6 @@ def live_disable_ok(
 def live_enable_verdict(
     kind: AccountKind, flags: AccountFlags, users: Mapping[str, LiveUser | None]
 ) -> EnableVerdict:
-    """The reuse guard applies only to enabling a disabled account."""
     if kind is not AccountKind.MANAGED:
         return EnableVerdict.NOTHING
     approved_users = [u for u in users if live_approved(u, users)]
@@ -271,9 +262,6 @@ def live_enable_verdict(
         return EnableVerdict.NOT_APPROVED
     if flags.enabled:
         return EnableVerdict.NOTHING if flags.verified else EnableVerdict.VERIFY_ONLY
-    created = [users[u].created for u in approved_users]
-    if not guard_passes(created, flags.last_modified):
-        return EnableVerdict.GUARD_BLOCKS
     return EnableVerdict.ENABLE
 
 

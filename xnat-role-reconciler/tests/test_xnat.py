@@ -533,24 +533,11 @@ ACCOUNT_BODY = {"username": "u1", "enabled": True, "verified": True, "lastModifi
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
-        pytest.param(ACCOUNT_BODY, AccountFlags(True, True, 7), id="flags"),
+        pytest.param(ACCOUNT_BODY, AccountFlags(True, True), id="flags"),
         pytest.param(
             {**ACCOUNT_BODY, "enabled": False, "verified": False},
-            AccountFlags(False, False, 7),
+            AccountFlags(False, False),
             id="disabled-unverified",
-        ),
-        *(
-            pytest.param(
-                {**ACCOUNT_BODY, "lastModified": value},
-                AccountFlags(True, True, None),
-                id=f"last-modified-{name}",
-            )
-            for name, value in (
-                ("missing", None),
-                ("text", "2026-01-01"),
-                ("bool", True),
-                ("float", 7.5),
-            )
         ),
         pytest.param(
             {**ACCOUNT_BODY, "enabled": "true"}, BadResponse, id="enabled-text"
@@ -589,8 +576,8 @@ def test_account_against_the_fake(world, client):
     world.xnat.add("u1.json")
     authed(world, client)
     assert (client.account("u1"), client.account("u1.json")) == (
-        AccountFlags(False, True, world.xnat.accounts["u1"].last_modified),
-        AccountFlags(True, True, world.xnat.accounts["u1.json"].last_modified),
+        AccountFlags(False, True),
+        AccountFlags(True, True),
     )
     expect_requests(world, "XNAT GET /xapi/users/u1/", "XNAT GET /xapi/users/u1.json/")
     assert (
@@ -609,7 +596,7 @@ def test_profiles_against_the_fake(world, client):
     world.xnat.accounts["u1"].verified = False
     authed(world, client)
     assert client.profiles() == {
-        login: AccountFlags(a.enabled, a.verified, a.last_modified)
+        login: AccountFlags(a.enabled, a.verified)
         for login, a in world.xnat.accounts.items()
         if login != "norow"
     }
@@ -623,16 +610,11 @@ def test_profiles_against_the_fake(world, client):
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
-        pytest.param([ACCOUNT_BODY], {"u1": AccountFlags(True, True, 7)}, id="row"),
-        pytest.param(
-            [{k: v for k, v in ACCOUNT_BODY.items() if k != "lastModified"}],
-            {"u1": AccountFlags(True, True, None)},
-            id="last-modified-missing",
-        ),
+        pytest.param([ACCOUNT_BODY], {"u1": AccountFlags(True, True)}, id="row"),
         pytest.param([], {}, id="no-rows"),
         pytest.param(
             [ACCOUNT_BODY, {**ACCOUNT_BODY, "username": "1u"}],
-            {"u1": AccountFlags(True, True, 7)},
+            {"u1": AccountFlags(True, True)},
             id="invalid-login-row-skipped",
         ),
         pytest.param(

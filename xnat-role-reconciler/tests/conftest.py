@@ -95,6 +95,7 @@ def copy_with(
     protected=None,
     flags=None,
     link_retry=(),
+    links_failed=(),
 ) -> InMemoryCopy:
     copy = InMemoryCopy()
     for role, logins_of_role in (holders or {}).items():
@@ -105,6 +106,8 @@ def copy_with(
     for login in unreadable:
         copy.mark_unreadable(login)
     for login in link_retry:
+        copy.read_links_again(login)
+    for login in links_failed:
         copy.link_read_failed(login)
     if flags is not None:
         copy.set_all_flags(flags)
@@ -113,29 +116,22 @@ def copy_with(
     return copy
 
 
-def member(
-    created: int | None = 1, enabled: bool = True, complete: bool = True, digest="d"
-) -> KcMember:
-    return KcMember(enabled, created, complete, digest if complete else "")
+def member(enabled: bool = True, complete: bool = True, digest="d") -> KcMember:
+    return KcMember(enabled, complete, digest if complete else "")
 
 
-def flags(
-    enabled: bool = True, verified: bool = True, last_modified: int | None = 2
-) -> AccountFlags:
-    return AccountFlags(enabled, verified, last_modified)
+def flags(enabled: bool = True, verified: bool = True) -> AccountFlags:
+    return AccountFlags(enabled, verified)
 
 
 def live_user(
     *paths: str,
     enabled: bool = True,
-    created: int | None = 1,
     names=("Ann", "Lee", "a@x.org"),
 ) -> LiveUser:
     """A live read of a Keycloak user; with no paths, a member of /scout-user."""
     first, last, email = names
-    return LiveUser(
-        enabled, frozenset(paths or (SCOUT_USER,)), created, first, last, email
-    )
+    return LiveUser(enabled, frozenset(paths or (SCOUT_USER,)), first, last, email)
 
 
 def sync_facts(
@@ -825,8 +821,7 @@ class World:
         self.settle()
 
     def later(self, seconds: float = 1) -> None:
-        """Move the clock on, so that an XNAT save after a Keycloak user's
-        creation is strictly later (the reuse guard compares with `<`)."""
+        """Move the clock on."""
         self.clock.advance(seconds)
 
     def metric(self, name: str, **labels: str) -> float | None:

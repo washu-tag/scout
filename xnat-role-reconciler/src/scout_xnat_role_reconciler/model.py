@@ -88,7 +88,6 @@ class BlockReason(StrEnum):
     LOGIN_TAKEN = "login_taken"
     # A create call answered 4xx other than 409.
     CREATE_REJECTED = "create_rejected"
-    REUSE_GUARD = "reuse_guard"
     REPEATED_FAILURE = "repeated_failure"
 
 
@@ -111,12 +110,11 @@ class RoleMapping:
 
 @dataclass(frozen=True, slots=True)
 class KcMember:
-    """One approval-group member. `created` is None unless Keycloak sent an
-    integer. `digest` is `account_rules.profile_digest` of the names and
-    email, "" when `complete` is False; the values themselves are not kept."""
+    """One approval-group member. `digest` is `account_rules.profile_digest`
+    of the names and email, "" when `complete` is False; the values themselves
+    are not kept."""
 
     enabled: bool
-    created: int | None
     complete: bool
     digest: str
 
@@ -141,13 +139,11 @@ class UserFacts:
 
 @dataclass(frozen=True)
 class LiveUser:
-    """A live read of one Keycloak user. `created` is Keycloak's
-    createdTimestamp in epoch milliseconds; names and email are read only for
-    a create call, None when not read, and kept out of `repr`."""
+    """A live read of one Keycloak user. Names and email are read only for a
+    create call, None when not read, and kept out of `repr`."""
 
     enabled: bool
     paths: frozenset[str]
-    created: int | None = None
     first_name: str | None = field(default=None, repr=False)
     last_name: str | None = field(default=None, repr=False)
     email: str | None = field(default=None, repr=False)
@@ -164,8 +160,6 @@ class AuthRows:
 class AccountFlags:
     enabled: bool
     verified: bool
-    # Epoch milliseconds; None when XNAT left it out or sent another format.
-    last_modified: int | None
 
 
 @dataclass(frozen=True)
@@ -241,10 +235,17 @@ class Blocked:
 @dataclass(frozen=True, slots=True)
 class AccountPlan:
     """Blocks are keyed by (Keycloak username, XNAT login). `evaluated` is
-    False when the inputs were not all known, so nothing was planned."""
+    False when the inputs were not all known, so nothing was planned.
+    `held_creates` are the creates planned while creates are not allowed;
+    `creates` is then empty."""
 
     disables: tuple[AccountChange, ...] = ()
     enables: tuple[AccountChange, ...] = ()
     creates: tuple[AccountChange, ...] = ()
     blocked: Mapping[tuple[str, str], Blocked] = field(default_factory=dict)
     evaluated: bool = False
+    held_creates: tuple[AccountChange, ...] = ()
+
+    @property
+    def creates_held(self) -> bool:
+        return bool(self.held_creates)
