@@ -86,7 +86,7 @@ and namespace use the `data-explorer` id too.
   member's launch as starting until it settles, then as its runs ended, read from its targets
   where XNAT hides the runs.
   While waiting on XNAT a page asks about its launches not settled yet every 3 seconds for 2
-  minutes, then every 30, and never while its last read is still out; only the latest read, after the launches asked change, is kept or ends that wait; it reads the runs
+  minutes, then every 30, and never while its last read is still out; only the latest read, after the launches asked change or are cleared, is kept or ends that wait; it reads the runs
   themselves every 8 seconds while a run or launch is going, else every minute. Each run carries the backend's reading of its status, going or over and how it
   ended, and a status it doesn't know counts as going. Container Service starts runs from a
   queue, and one that fails before it starts (staging) leaves no container, only its XNAT

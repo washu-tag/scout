@@ -192,6 +192,34 @@ describe('the targets of launches as asked', () => {
   });
 });
 
+describe('the targets of launches no longer asked', () => {
+  afterEach(() => vi.useRealTimers());
+  it.each([
+    ['answers', true],
+    ['fails', false],
+  ])('ignore a read that %s after the launches asked are cleared', async (_, ok) => {
+    let answer: () => void = () => {};
+    const launchTargets = vi.fn(
+      () =>
+        new Promise<LaunchesRead>((done, no) => {
+          answer = () =>
+            ok
+              ? done({ targets: [target('final', true, '', 'A')], fromHere: {} })
+              : no(new Error('XNAT answered 502.'));
+        }),
+    );
+    const api = { launchTargets } as unknown as Api;
+    const { result, rerender } = renderHook(
+      ({ asked }) => useLaunchTargets(api, asked, undefined),
+      { initialProps: { asked: ['A'] } },
+    );
+    rerender({ asked: [] });
+    await act(async () => answer());
+    expect(result.current.got.has('A')).toBe(false);
+    expect(result.current.error).toBeNull();
+  });
+});
+
 describe('starting a launch again', () => {
   it('starts only the scans with no workflow, where the runs say which scans have one', () => {
     const half = scanItem(['3', '4'], { targets: [target('live', true)] });
