@@ -354,7 +354,7 @@ describe('the sample site', () => {
       const api = { ...sampleApi(), routed: true };
       const me = { ...(await api.me()), legacyXnat };
       const [s] = await someSessions(api, 1);
-      history.pushState(null, '', `/p/${s.project}/e/${s.id}`);
+      history.pushState(null, '', `/p/${s.project}/s/${s.subjectId}/e/${s.id}`);
       const { unmount } = render(<App api={api} me={me} />);
       await screen.findByRole('tab', { name: /Scans/ }, { timeout: 3000 });
       expect(!!screen.queryByRole('link', { name: 'Legacy view' })).toBe(legacyXnat);
