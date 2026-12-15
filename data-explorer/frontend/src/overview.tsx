@@ -15,6 +15,7 @@ import {
   WAITING,
   isLive,
   latestOf,
+  ownRuns,
   runState,
   scansToRerun,
   summary,
@@ -644,7 +645,9 @@ function Overview({
               const s = known.map.get(it.id);
               const gone = goneIds.has(it.id);
               const [l, t] = status(w, it, runMap?.get(it.id));
-              const run = WAITING.includes(l) ? undefined : summary(runMap?.get(it.id));
+              const run = WAITING.includes(l)
+                ? undefined
+                : summary(ownRuns(it, runMap?.get(it.id)));
               const tried = onScans
                 ? fmt.plural(latestOf(runMap?.get(it.id) || []).length, 'scan')
                 : (runMap?.get(it.id)?.length || 0) > 1

@@ -77,8 +77,10 @@ and namespace use the `data-explorer` id too.
   `/api/process/launches`, asked only about launches not settled yet, at most 200 a request; a
   read that fails is said, with a way to try again. A target XNAT gave up on before a run shows as not
   started beside the ones still going; once settled, a session with one did not start, with
-  XNAT's reason, and is offered for a rerun. A member sees another member's launch as starting
-  until it settles, then as its runs ended, read from its targets where XNAT hides the runs.
+  XNAT's reason, and is offered for a rerun. Once settled, an item shows how the runs of its own
+  launch ended, picked by launch ID, never a later run of another launch. A member sees another
+  member's launch as starting until it settles, then as its runs ended, read from its targets
+  where XNAT hides the runs.
   While waiting on XNAT a page looks again every 3 seconds for 2 minutes, then every 30, and never
   while its last read is still out. Each run carries the backend's reading of its status, going or over and how it
   ended, and a status it doesn't know counts as going. Container Service starts runs from a

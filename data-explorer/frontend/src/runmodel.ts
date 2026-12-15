@@ -158,19 +158,23 @@ export const expectedOf = (it: ItemLaunch): Expected => ({
   error: it.launchError ?? null,
 });
 const WORST = ['failed', 'cancelled', 'complete'];
+/** The runs an item's state comes from: those of its last launch from this worklist, by launch ID,
+ or every run of the command on it where it has none. */
+export const ownRuns = (it: ItemLaunch, runs: Run[] | undefined): Run[] =>
+  it.launchedBy ? (runs || []).filter((r) => !!r.launch && r.launch === it.launchId) : runs || [];
 /** A processing item's state. While its last launch from this worklist is going, its going run,
- else starting; once settled, did not start where XNAT refused or gave up on any target, else its
- runs say, or, where XNAT shows the reader none of them, how its targets ended. */
+ else starting; once settled, did not start where XNAT refused or gave up on any target, else the
+ runs of that launch say, or, where XNAT shows the reader none of them, how its targets ended. */
 export function runState(it: ItemLaunch, runs: Run[] | undefined): [string, Tone, RunPhase] {
-  if (!it.launchedBy) return RUN(summary(runs));
+  const own = ownRuns(it, runs);
+  if (!it.launchedBy) return RUN(summary(own));
   const s = settle(expectedOf(it), it.targets);
-  const own = (runs || []).filter((r) => !!r.launch && r.launch === it.launchId);
   if (s.live) {
     const going = own.filter(isLive);
     return going.length ? RUN(summary(going)) : ['Starting', 'indigo', 'live'];
   }
   if (s.notStarted.length) return ['Did not start', 'rose', 'final'];
-  if (own.length || !s.ended.length) return RUN(summary(runs));
+  if (own.length || !s.ended.length) return RUN(summary(own));
   return RUN(
     [...s.ended].sort((a, b) => WORST.indexOf(a.outcome || '') - WORST.indexOf(b.outcome || ''))[0],
   );

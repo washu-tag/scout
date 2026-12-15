@@ -19,6 +19,7 @@ import {
   WAITING,
   byScan,
   latestOf,
+  ownRuns,
   runState,
   scansToRerun,
   summary,
@@ -139,7 +140,7 @@ export function Runner({
     );
   const below = !!ctx.route.scan || w.kind !== 'qc';
   const [label, tone] = status(w, item, runs.runs?.get(item.id));
-  const run = WAITING.includes(label) ? undefined : summary(runs.runs?.get(item.id));
+  const run = WAITING.includes(label) ? undefined : summary(ownRuns(item, runs.runs?.get(item.id)));
   const by =
     w.kind === 'process'
       ? run?.user || item.launchedBy

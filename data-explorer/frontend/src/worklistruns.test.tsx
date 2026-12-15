@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
-import { runState, scansToRerun, settle, whyNotStarted } from './runmodel';
+import { ownRuns, runState, scansToRerun, settle, whyNotStarted } from './runmodel';
 import type { LaunchTarget, Run, Worklist, WorklistItem } from './types';
 import { ranAs } from './sample';
 import { useRuns, withTargets } from './worklists';
@@ -112,6 +112,17 @@ describe("a processing worklist item's state", () => {
     const refused = item({ launchId: null, launchError: 'No such input' });
     expect(runState(refused, [run(1, 'Complete', HOUR, 'L1')])[0]).toBe('Did not start');
     expect(whyNotStarted(refused)).toBe('No such input');
+  });
+
+  it('is its own launch once settled, whatever later run of another launch there is', () => {
+    const settled = item({ targets: [target('final', true, '', 'L2', 'E1', 'failed')] });
+    const own = run(1, 'Failed', HOUR, 'L2');
+    const newer = run(2, 'Complete', 500, 'L9');
+    expect(runState(settled, [newer, own])[0]).toBe('Failed');
+    expect(ownRuns(settled, [newer, own])).toEqual([own]);
+    expect(runState(settled, [newer])[0]).toBe('Failed');
+    const idle = item({ launchedBy: null, launchId: null });
+    expect(ownRuns(idle, [newer, own])).toEqual([newer, own]);
   });
 
   it('settles by its launch ID however long ago it was launched', () => {
