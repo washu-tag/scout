@@ -212,14 +212,12 @@ async def launch(
 ):
     """Launches a command on sessions, or on scans grouped by session ({session: [scan]})."""
     targets = process.targets_of(sessions, scans)
-    found = await process.launch(
-        settings,
-        user.token,
-        wrapper_id,
-        root,
-        targets,
-        await projects_of(viewer, [s for s, _ in targets]),
-        inputs,
-        record := Recorder(made, user.username),
-    )
+    placed = await projects_of(viewer, [s for s, _ in targets])
+    record = Recorder(made, user.username)
+    try:
+        found = await process.launch(
+            settings, user.token, wrapper_id, root, targets, placed, inputs, record
+        )
+    finally:
+        await record.close()
     return {**found, "unrecorded": UNRECORDED} if record.failed else found

@@ -103,31 +103,35 @@ async def launch_worklist(
             else {}
         )
         started = datetime.now(UTC)
-        found = (
-            await process.launch(
-                settings,
-                user.token,
-                command["wrapperId"],
-                command["root"],
-                targets,
-                placed,
-                chosen,
-                record := Recorder(made, user.username),
+        record = Recorder(made, user.username)
+        try:
+            found = (
+                await process.launch(
+                    settings,
+                    user.token,
+                    command["wrapperId"],
+                    command["root"],
+                    targets,
+                    placed,
+                    chosen,
+                    record,
+                )
+                if targets
+                else {
+                    "launched": 0,
+                    "failed": 0,
+                    "messages": [],
+                    "sessions": [],
+                    "launchIds": {},
+                    "refused": {},
+                    "scans": {},
+                }
             )
-            if targets
-            else {
-                "launched": 0,
-                "failed": 0,
-                "messages": [],
-                "sessions": [],
-                "launchIds": {},
-                "refused": {},
-                "scans": {},
-            }
-        )
+        finally:
+            await record.close()
         found = process.with_left_out(found, left, process.NOT_PICKED)
         at = None
-        failed = bool(targets) and record.failed
+        failed = record.failed
         if found["launchIds"] or found["refused"]:
             try:
                 at = await lists.launched(

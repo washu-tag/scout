@@ -39,26 +39,42 @@ class MadeLaunches:
     def __init__(self):
         self.rows: list[dict] = []
 
-    async def add(self, made, username, launch_id, taken):
-        row = next((r for r in self.rows if r["id"] == made), None)
-        if row is None:
-            row = {
-                "id": f"made-{len(self.rows) + 1}",
-                "username": username,
-                "at": datetime.now(UTC),
-                "launchIds": [],
-                "taken": {},
-            }
-            self.rows.append(row)
-        row["launchIds"] = sorted({*row["launchIds"], launch_id})
-        row["taken"][launch_id] = taken
+    async def begin(self, username, projects):
+        row = {
+            "id": f"made-{len(self.rows) + 1}",
+            "username": username,
+            "at": datetime.now(UTC),
+            "projects": dict.fromkeys(projects),
+        }
+        self.rows.append(row)
         return row["id"]
+
+    async def answer(self, made, project, launch_id, taken):
+        row = next(r for r in self.rows if r["id"] == made)
+        row["projects"][project] = {"launch": launch_id, "taken": taken}
+
+    async def close(self, made):
+        row = next(r for r in self.rows if r["id"] == made)
+        for p, got in row["projects"].items():
+            row["projects"][p] = got or {"launch": "", "taken": 0}
+
+    @staticmethod
+    def shown(row):
+        answered = [a for a in row["projects"].values() if a]
+        return {
+            "id": row["id"],
+            "username": row["username"],
+            "at": row["at"],
+            "launchIds": sorted(a["launch"] for a in answered if a["launch"]),
+            "taken": {a["launch"]: a["taken"] for a in answered if a["launch"]},
+            "pending": len(answered) < len(row["projects"]),
+        }
 
     async def of(self, launch_ids):
         return {
-            launch: row
+            launch: self.shown(row)
             for row in self.rows
-            for launch in row["launchIds"]
+            for launch in self.shown(row)["launchIds"]
             if launch in launch_ids
         }
 

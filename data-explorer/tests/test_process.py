@@ -309,10 +309,9 @@ def test_the_page_launches_on_scans_it_can_read(cs, as_jsmith):
     response = client.post("/api/process/launch", json=body)
     assert response.json().get("launched") == 1, response.text
     [made] = client.app.state.launches.rows
-    assert (made["username"], made["launchIds"], made["taken"]) == (
+    assert (made["username"], made["projects"]) == (
         "jsmith",
-        ["bulk-1"],
-        {"bulk-1": 1},
+        {"P1": {"launch": "bulk-1", "taken": 1}},
     )
     assert posted(cs) == [
         (
@@ -338,7 +337,7 @@ def test_a_launch_xnat_took_is_answered_though_it_couldnt_be_recorded(
     async def down(*args):
         raise psycopg.OperationalError("Postgres is out of reach")
 
-    monkeypatch.setattr(client.app.state.launches, "add", down)
+    monkeypatch.setattr(client.app.state.launches, "answer", down)
     body = {"wrapperId": 5, "root": "scan", "scans": {"E1": ["3"]}}
     with caplog.at_level("WARNING"):
         answer = client.post("/api/process/launch", json=body)

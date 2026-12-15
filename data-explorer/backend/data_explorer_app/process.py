@@ -727,8 +727,9 @@ async def finished_launches(
     """The user's launches of the last `days` days whose every target has ended and that `told`
     doesn't name, each with its bulk launches, command, projects, sessions and outcomes, and how
     many launches are still going. A launch made from Data Explorer (`made` names it by any of
-    its bulk launches) is all its bulk launches, one per project, and is going until each lists
-    as many workflows as XNAT took targets in it; any other is the targets
+    its bulk launches) is all its bulk launches, one per project, and is going while a project
+    is still to answer or until each lists as many workflows as XNAT took targets in it; any
+    other is the targets
     Container Service queued together in one bulk launch, and a workflow without one is a launch
     of its own. Each bulk launch is read whole from the plugin's listing of its launch ID, back to
     the day before it was made where that is known. A launch's runs, its command's name and how
@@ -743,12 +744,15 @@ async def finished_launches(
     parts: dict[str, list[str]] = {}
     since: dict[str, datetime] = {}
     taken: dict[str, dict[str, int]] = {}
+    pending: set[str] = set()
     for w in rows:
         if w["launch"] in here:
             key = here[w["launch"]]["id"]
             parts[key] = sorted(here[w["launch"]]["launchIds"])
             since[key] = here[w["launch"]]["at"]
             taken[key] = here[w["launch"]]["taken"]
+            if here[w["launch"]]["pending"]:
+                pending.add(key)
         else:
             key = w["launch"] or f"wf-{w['workflow']}"
             parts[key] = [w["launch"]] if w["launch"] else []
@@ -778,8 +782,10 @@ async def finished_launches(
 
     def settled(key: str, ws: list[dict]) -> bool:
         listed = Counter(w["launch"] for w in ws)
-        return all(_FINAL.match(w["status"]) for w in ws) and all(
-            listed[launch] >= n for launch, n in taken.get(key, {}).items()
+        return (
+            key not in pending
+            and all(_FINAL.match(w["status"]) for w in ws)
+            and all(listed[launch] >= n for launch, n in taken.get(key, {}).items())
         )
 
     ended = {k: ws for k, ws in groups.items() if k in final and settled(k, ws)}
@@ -887,12 +893,13 @@ async def launch(
     targets: list[tuple[str, str | None]],
     project_of: dict[str, str],
     chosen: dict | None = None,
-    answered: Callable[[str, int], Awaitable[None]] | None = None,
+    record=None,
 ) -> dict:
     """Launches one wrapper on each target, a session or one of its scans, one bulk launch per
     project, with the same input values for every run. Sessions are placed in projects from a
-    lookup as the user, never from the request. `answered` is told each bulk launch and how many
-    targets XNAT took in it as soon as XNAT answers, before the next project's goes out.
+    lookup as the user, never from the request. `record` is told the projects before the first
+    bulk launch goes out (`start`), then each project's bulk launch and how many targets XNAT
+    took in it as soon as XNAT answers (`answered`; '' and 0 where it refused the project).
     """
     require_launch(settings)
     wrapper_id = _wrapper(wrapper_id)
@@ -910,6 +917,8 @@ async def launch(
                 f"{_check(sid, xnat.XNAT_ID, 'session')} is not in your XNAT projects.",
             )
         by_project[project_of[sid]].append(_target(sid, scan))
+    if record:
+        await record.start(sorted(by_project))
     launched, failed, refused = 0, [], []
     # Each session XNAT took a run for, by its bulk launch, and each it took none for, with why;
     # for scan targets, the scans of each session it took and those it refused, with why.
@@ -941,6 +950,8 @@ async def launch(
                 m = _TARGET.search(p)
                 why.setdefault(m.group(1), reason)
                 scan_of(m, False, reason)
+            if record:
+                await record.answered(project, "", 0)
             continue
         report = report if isinstance(report, dict) else {}
         launch = _text(report.get("bulk-launch-id"), 200)
@@ -953,8 +964,8 @@ async def launch(
             if m := _TARGET.search(_param(s, root)):
                 launch_ids[m.group(1)] = launch
                 scan_of(m, True)
-        if answered and launch and taken:
-            await answered(launch, taken)
+        if record:
+            await record.answered(project, launch if taken else "", taken)
         for f in report.get("failures") or []:
             if not isinstance(f, dict):
                 continue

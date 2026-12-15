@@ -466,15 +466,16 @@ async def nothing_made(launches):
     return {}
 
 
-def made_here(*clicks, days_ago=0):
+def made_here(*clicks, days_ago=0, pending=False):
     """The launches made from Data Explorer: each the targets XNAT took in each of its bulk
-    launches, {launch ID: count}."""
+    launches, {launch ID: count}, and whether a project of each is still to answer."""
     at = datetime.now(UTC) - timedelta(days=days_ago)
     found = {
         launch: {
             "id": f"click-{n}",
             "launchIds": sorted(taken),
             "taken": taken,
+            "pending": pending,
             "at": at,
         }
         for n, taken in enumerate(clicks, 1)
@@ -515,6 +516,26 @@ def test_a_launch_made_here_is_told_of_once_for_every_project(monkeypatch):
             {"complete": 2, "failed": 1},
         ),
     ]
+
+
+def test_a_launch_made_here_waits_for_its_projects_still_to_answer(monkeypatch):
+    flows = [flow(1, "P1", "E1", launch="bulk-A"), flow(2, "P1", "E2", launch="bulk-A")]
+    fake = xnat_with(monkeypatch, flows)
+    early = made_here({"bulk-A": 2}, pending=True)
+    done, going, _ = asyncio.run(
+        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told, early)
+    )
+    assert (done, going) == ([], 1)
+    fake.workflows.append(flow(3, "P2", "E3", launch="bulk-B"))
+    monkeypatch.setattr(process, "_LISTED", process.search.Memo(process.LISTING_FRESH))
+    whole = made_here({"bulk-A": 2, "bulk-B": 1})
+    done, going, _ = asyncio.run(
+        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told, whole)
+    )
+    assert [(d["launch"], d["launches"], d["projects"]) for d in done] == [
+        ("click-1", ["bulk-A", "bulk-B"], ["P1", "P2"])
+    ]
+    assert going == 0
 
 
 @pytest.mark.parametrize("listed", [1, 0])
@@ -913,8 +934,9 @@ def test_runs_name_the_launch_from_here_they_belong_to(monkeypatch, signed_in):
     monkeypatch.setattr(process, "all_runs", all_runs)
     client = signed_in("jane@wustl.edu")
     store = client.app.state.launches
-    made = asyncio.run(store.add(None, "jane@wustl.edu", "bulk-2", 1))
-    asyncio.run(store.add(made, "jane@wustl.edu", "bulk-1", 1))
+    made = asyncio.run(store.begin("jane@wustl.edu", ["P1", "P2"]))
+    asyncio.run(store.answer(made, "P2", "bulk-2", 1))
+    asyncio.run(store.answer(made, "P1", "bulk-1", 1))
     found = client.get("/api/process/runs").json()
     click = store.rows[0]["id"]
     assert [r.get("madeIn") for r in found["runs"]] == [click, click, None, None]
@@ -957,23 +979,36 @@ def test_a_launch_from_here_keeps_its_bulk_launches_who_made_it_and_when():
         db = Database(DATABASE_URL)
         await db.open()
         store = Launches(db)
-        first = await store.add(None, "u", "bulk-2", 3)
-        assert await store.add(first, "u", "bulk-1", 2) == first
-        second = await store.add(None, "v", "bulk-3", 1)
-        found = await store.of(["bulk-1", "bulk-3", "bulk-9"])
+        first = await store.begin("u", ["P1", "P2", "P3"])
+        await store.answer(first, "P2", "bulk-2", 3)
+        half = await store.of(["bulk-2"])
+        await store.answer(first, "P1", "bulk-1", 2)
+        await store.answer(first, "P3", "", 0)
+        whole = await store.of(["bulk-1", "bulk-9"])
+        second = await store.begin("v", ["P1", "P2"])
+        await store.answer(second, "P1", "bulk-3", 1)
+        await store.close(second)
+        third = await store.begin("v", ["P1", "P2"])
+        await store.answer(third, "P1", "bulk-4", 1)
+        await store.close_all()
+        closed = await store.of(["bulk-3", "bulk-4"])
         await db.close()
-        return first, second, found
+        return first, half, whole, closed
 
-    first, second, found = asyncio.run(run())
-    assert set(found) == {"bulk-1", "bulk-3"}
-    assert (found["bulk-1"]["id"], found["bulk-1"]["launchIds"]) == (
+    first, half, whole, closed = asyncio.run(run())
+    assert (half["bulk-2"]["pending"], half["bulk-2"]["taken"]) == (True, {"bulk-2": 3})
+    assert set(whole) == {"bulk-1"}
+    found = whole["bulk-1"]
+    assert (found["id"], found["launchIds"], found["pending"]) == (
         first,
         ["bulk-1", "bulk-2"],
+        False,
     )
-    assert found["bulk-1"]["taken"] == {"bulk-1": 2, "bulk-2": 3}
-    assert found["bulk-1"]["username"] == "u"
-    assert found["bulk-3"]["id"] == second
-    assert isinstance(found["bulk-1"]["at"], datetime)
+    assert found["taken"] == {"bulk-1": 2, "bulk-2": 3}
+    assert found["username"] == "u"
+    assert isinstance(found["at"], datetime)
+    assert [closed[x]["pending"] for x in ("bulk-3", "bulk-4")] == [False, False]
+    assert closed["bulk-4"]["taken"] == {"bulk-4": 1}
 
 
 @pytest.mark.skipif(

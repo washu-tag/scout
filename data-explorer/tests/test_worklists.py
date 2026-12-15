@@ -296,6 +296,28 @@ def test_launch_locks_leave_the_pool_to_other_requests(db):
     assert asyncio.run(run()) == []
 
 
+def test_starting_settles_a_launch_a_stopped_process_left_unanswered(db):
+    from data_explorer_app.delivery import Launches
+
+    async def seed():
+        database = Database(db)
+        await database.open()
+        store = Launches(database)
+        made = await store.begin("u", ["P1", "P2"])
+        await store.answer(made, "P1", "bulk-1", 1)
+        await database.close()
+
+    asyncio.run(seed())
+    with TestClient(create_app(Settings(session_secret="x" * 32))):
+        pass
+    with psycopg.connect(db) as conn:
+        [(projects,)] = conn.execute("SELECT projects FROM launches").fetchall()
+    assert projects == {
+        "P1": {"launch": "bulk-1", "taken": 1},
+        "P2": {"launch": "", "taken": 0},
+    }
+
+
 def test_next_rechecks_membership_after_the_visibility_lookup(db):
     async def run():
         database = Database(db)
@@ -958,9 +980,9 @@ def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
     ]
     with psycopg.connect(DATABASE_URL) as conn:
         made = conn.execute(
-            "SELECT username, launch_ids, taken FROM launches"
+            "SELECT username, launch_ids, projects FROM launches"
         ).fetchall()
-    assert made == [("bob", ["bulk-1"], {"bulk-1": 1})]
+    assert made == [("bob", ["bulk-1"], {"P1": {"launch": "bulk-1", "taken": 1}})]
     assert as_user("bob").post(url, json={"sessions": ["E3"]}).status_code == 404
     assert as_user("carol").post(url, json={"sessions": ["E1"]}).status_code == 404
     qc = make(as_user("alice"))
@@ -1188,7 +1210,7 @@ def test_a_launch_xnat_took_is_answered_though_it_couldnt_be_recorded(
         raise PoolTimeout("Postgres is out of reach")
 
     monkeypatch.setattr(alice.app.state.worklists, "launched", down)
-    monkeypatch.setattr(alice.app.state.launches, "add", down)
+    monkeypatch.setattr(alice.app.state.launches, "answer", down)
     with caplog.at_level("WARNING"):
         answer = alice.post(f"/api/worklists/{wid}/launch", json={"sessions": ["E1"]})
     assert answer.status_code == 200, answer.text

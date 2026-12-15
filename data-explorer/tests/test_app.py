@@ -653,10 +653,15 @@ def test_each_projects_launch_is_told_as_soon_as_xnat_answers(fake):
 
     told = []
 
-    async def answered(launch, taken):
-        told.append((launch, taken, len(launches(fake))))
+    class Record:
+        async def start(self, projects):
+            told.append(("start", projects, len(launches(fake))))
 
-    targets = [("E1", None), ("E3", None), ("E2", None)]
+        async def answered(self, project, launch, taken):
+            told.append((project, launch, taken, len(launches(fake))))
+
+    fake.users["t"].readable.discard("P3")
+    targets = [("E1", None), ("E3", None), ("E2", None), ("E4", None)]
     asyncio.run(
         process.launch(
             Settings(allow_launch=True),
@@ -664,11 +669,16 @@ def test_each_projects_launch_is_told_as_soon_as_xnat_answers(fake):
             4,
             "session",
             targets,
-            {"E1": "P1", "E2": "P2", "E3": "P1"},
-            answered=answered,
+            {"E1": "P1", "E2": "P2", "E3": "P1", "E4": "P3"},
+            record=Record(),
         )
     )
-    assert told == [("bulk-1", 2, 1), ("bulk-2", 1, 2)]
+    assert told == [
+        ("start", ["P1", "P2", "P3"], 0),
+        ("P1", "bulk-1", 2, 1),
+        ("P2", "bulk-2", 1, 2),
+        ("P3", "", 0, 3),
+    ]
 
 
 def test_a_project_refusing_a_launch_keeps_the_other_projects_runs(fake):

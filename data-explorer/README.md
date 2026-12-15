@@ -142,9 +142,11 @@ and namespace use the `data-explorer` id too.
   site-wide listings. The backend reads at most six of these workflow and run listings from XNAT
   at once, over every request, the notice check's included. Without the plugin the page says so, and session and project runs still
   show. Runs are grouped by launch. Each launch made from Data Explorer (a Run, a worklist launch
-  or a rerun) is kept in Postgres (`launches`) with its bulk launch IDs, one per project, how many
-  targets XNAT took in each (written as each project's bulk launch answers), who made it and
-  when, and shows as one row listing its projects. A launch made elsewhere, as in XNAT's
+  or a rerun) is kept in Postgres (`launches`) with the projects it goes to, written before the
+  first bulk launch goes out, then each project's bulk launch ID and how many targets XNAT took
+  in it as XNAT answers (none where XNAT refused the project), who made it and when; a project
+  the request didn't hear from is settled as taking nothing when the request ends, or as the app
+  starts. It shows as one row listing its projects. A launch made elsewhere, as in XNAT's
   own pages, shows one row per bulk launch, by the job ID Container Service gives every run of
   one bulk launch in a project (a project's or session's runs read it from the plugin's listing
   of that project's workflows of the last 90 days); a run without one is a launch of its own.

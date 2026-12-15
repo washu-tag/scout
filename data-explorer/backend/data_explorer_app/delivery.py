@@ -19,58 +19,97 @@ CLAIM_SECONDS = 300
 CHECKED = "~checked"
 
 
+# A project's answer once settled without one: no bulk launch, no target taken.
+_NONE = '{"launch": "", "taken": 0}'
+# The projects of a launch with each one still to answer settled as taking nothing.
+_SETTLED = (
+    "(SELECT coalesce(jsonb_object_agg(key, CASE WHEN value = 'null'::jsonb"
+    f" THEN '{_NONE}'::jsonb ELSE value END), '{{}}'::jsonb) FROM jsonb_each(projects))"
+)
+_UNANSWERED = "EXISTS (SELECT 1 FROM jsonb_each(projects) WHERE value = 'null'::jsonb)"
+
+
 class Launches:
-    """Each launch made from Data Explorer (a Run, a worklist launch or a rerun): its bulk launches,
-    one per project, with how many targets XNAT took in each, who made it and when."""
+    """Each launch made from Data Explorer (a Run, a worklist launch or a rerun): the projects it
+    goes to, each one's bulk launch and how many targets XNAT took in it once it answers, who made
+    it and when."""
 
     def __init__(self, db: Database):
         self.db = db
 
-    async def add(
-        self, made: str | None, username: str, launch_id: str, taken: int
-    ) -> str:
-        """Records one bulk launch of a launch and the targets XNAT took in it, starting the
-        launch where `made` is None, and returns the launch's ID."""
+    async def begin(self, username: str, projects: list[str]) -> str:
+        """Records a launch before its first bulk launch goes to XNAT, every project still to
+        answer, and returns its ID."""
+        made = str(uuid4())
         async with self.db.connection() as conn:
-            if made is None:
-                made = str(uuid4())
-                await conn.execute(
-                    "INSERT INTO launches (id, username, launch_ids, taken)"
-                    " VALUES (%s, %s, %s, %s)",
-                    (made, username, [launch_id], Jsonb({launch_id: taken})),
-                )
-            else:
-                await conn.execute(
-                    "UPDATE launches SET launch_ids = array_append(launch_ids, %s),"
-                    " taken = taken || %s WHERE id = %s",
-                    (launch_id, Jsonb({launch_id: taken}), made),
-                )
+            await conn.execute(
+                "INSERT INTO launches (id, username, projects) VALUES (%s, %s, %s)",
+                (made, username, Jsonb(dict.fromkeys(projects))),
+            )
         return made
+
+    async def answer(self, made: str, project: str, launch_id: str, taken: int) -> None:
+        """Records a project's answer: its bulk launch ('' where XNAT refused the project) and
+        how many targets XNAT took in it."""
+        async with self.db.connection() as conn:
+            await conn.execute(
+                "UPDATE launches SET projects = jsonb_set(projects, ARRAY[%s], %s),"
+                " launch_ids = CASE WHEN %s = '' THEN launch_ids"
+                " ELSE array_append(launch_ids, %s) END WHERE id = %s",
+                (
+                    project,
+                    Jsonb({"launch": launch_id, "taken": taken}),
+                    launch_id,
+                    launch_id,
+                    made,
+                ),
+            )
+
+    async def close(self, made: str) -> None:
+        """Settles a launch's projects still to answer as taking nothing."""
+        async with self.db.connection() as conn:
+            await conn.execute(
+                f"UPDATE launches SET projects = {_SETTLED} WHERE id = %s", (made,)
+            )
+
+    async def close_all(self) -> None:
+        """Settles every launch a stopped process left with projects still to answer. Only one
+        process runs the app, so none is mid-launch as it starts."""
+        async with self.db.connection() as conn:
+            await conn.execute(
+                f"UPDATE launches SET projects = {_SETTLED} WHERE {_UNANSWERED}"
+            )
+
+    @staticmethod
+    def _shown(row: dict) -> dict:
+        answered = [a for a in row["projects"].values() if a]
+        return {
+            "id": str(row["id"]),
+            "username": row["username"],
+            "at": row["launched_at"],
+            "launchIds": sorted(a["launch"] for a in answered if a["launch"]),
+            "taken": {a["launch"]: a["taken"] for a in answered if a["launch"]},
+            "pending": len(answered) < len(row["projects"]),
+        }
 
     async def of(self, launch_ids: list[str]) -> dict[str, dict]:
         """The launch from Data Explorer each of these bulk launches was made in, where one was:
-        its ID, bulk launches, who made it and when."""
+        its ID, bulk launches, how many targets XNAT took in each, whether a project is still to
+        answer, who made it and when."""
         async with self.db.connection() as conn:
             rows = await (
                 await conn.execute(
-                    "SELECT id, username, launched_at, launch_ids, taken FROM launches"
+                    "SELECT id, username, launched_at, projects FROM launches"
                     " WHERE launch_ids && %s",
                     (list(launch_ids),),
                 )
             ).fetchall()
         wanted = set(launch_ids)
-        return {
-            launch: {
-                "id": str(r["id"]),
-                "username": r["username"],
-                "at": r["launched_at"],
-                "launchIds": sorted(r["launch_ids"]),
-                "taken": r["taken"],
-            }
-            for r in rows
-            for launch in r["launch_ids"]
-            if launch in wanted
-        }
+        out = {}
+        for r in rows:
+            shown = self._shown(r)
+            out.update({x: shown for x in shown["launchIds"] if x in wanted})
+        return out
 
 
 # What a launch's answer says when its runs started but Postgres couldn't keep it.
@@ -86,19 +125,30 @@ def unrecorded(username: str) -> None:
 
 
 class Recorder:
-    """Records one launch's bulk launches as XNAT answers each; where Postgres fails, notes it
-    once and lets the launch go on."""
+    """Records one launch: started before its first bulk launch, then each project's answer as
+    XNAT gives it, and closed once the request ends, any project still to answer settled as
+    taking nothing. Where Postgres fails after the start, it notes so once and lets the launch
+    go on."""
 
     def __init__(self, launches: Launches, username: str):
         self.launches, self.username = launches, username
         self.made: str | None = None
         self.failed = False
 
-    async def __call__(self, launch_id: str, taken: int) -> None:
+    async def start(self, projects: list[str]) -> None:
+        self.made = await self.launches.begin(self.username, projects)
+
+    async def answered(self, project: str, launch_id: str, taken: int) -> None:
+        if self.made is not None:
+            await self._keep(self.launches.answer(self.made, project, launch_id, taken))
+
+    async def close(self) -> None:
+        if self.made is not None:
+            await self._keep(self.launches.close(self.made))
+
+    async def _keep(self, write) -> None:
         try:
-            self.made = await self.launches.add(
-                self.made, self.username, launch_id, taken
-            )
+            await write
         except OUTAGES:
             if not self.failed:
                 unrecorded(self.username)
