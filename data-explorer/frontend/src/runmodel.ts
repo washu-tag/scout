@@ -139,11 +139,13 @@ const placeholder = (
 });
 const ofRun = <R extends Run>(r: R, t: LaunchTarget | null = null): Resolved<R> => {
   const { status, phase, outcome } = t ? effective(t, r) : r;
+  const launch = r.launch || t?.launch || '';
+  const run = t ? runAsIs(r, t) : r;
   return {
     kind: 'target',
-    launch: r.launch || '',
+    launch,
     session: r.session,
-    run: t ? runAsIs(r, t) : r,
+    run: run.launch === launch ? run : { ...run, launch },
     workflow: t,
     scan: r.scan ?? null,
     status,

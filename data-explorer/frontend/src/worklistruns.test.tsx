@@ -18,7 +18,7 @@ import {
 } from './runmodel';
 import type { Api, LaunchTarget, LaunchesRead, Run, Worklist, WorklistItem } from './types';
 import { ranAs } from './sample';
-import { launchSummary, useLaunchTargets } from './runs';
+import { launchSummary, launches, useLaunchTargets } from './runs';
 import { useRuns, withTargets } from './worklists';
 
 const HOUR = 60 * 60_000;
@@ -156,6 +156,18 @@ describe("an item's targets, each resolved once", () => {
     expect(runState(ended, [going])).toEqual(['Failed', 'rose', 'final']);
     const still = scanItem(['3', '4'], { targets: [listed('7', 'final'), listed('8', 'live')] });
     expect(runState(still, [going])[2]).toBe('live');
+  });
+
+  it('keeps the launch of a run its workflow names, though the runs listing missed it', () => {
+    const one = scanItem(['3'], { targets: [listed('7', 'final')] });
+    const done = [{ ...run(1, 'Complete', 500, '', '3'), workflow: '7' }];
+    expect(runState(one, done)).toEqual(['Complete', 'emerald', 'final']);
+    expect(noWorkflowYet(one, done)).toBe(false);
+    expect(canStartAgain(one, done, true)).toBe(false);
+    expect(itemRuns(one, done).map((r) => r.launch)).toEqual(['L2']);
+    const placed = (r: Run) => ({ ...r, project: 'P', session: 'E1' });
+    const grouped = launches([placed(done[0])], [{ ...listed('7', 'final'), project: 'P' }]);
+    expect(grouped.map((l) => l.runs.length)).toEqual([1]);
   });
 
   it('counts a run whose workflow the read missed as a target, so no scan is started twice', () => {

@@ -166,7 +166,7 @@ and namespace use the `data-explorer` id too.
   since ended (a workflow ends a few seconds after its run, as it finalizes); one that ended
   without a run did not start. A launch's targets on a session are resolved once into records
   of that state, one per workflow or run XNAT shows (its workflow and run listings may be read
-  at different moments, so a run whose workflow a read missed is still a target), with one for
+  at different moments, so a run whose workflow a read missed is still a target, and a run takes the launch of the workflow it names where its own listing missed it), with one for
   each target it expected that has neither yet and each XNAT refused, and everything reads them or the runs as they stand: a worklist item's state (its
   going run, else the worst way its targets ended, so a target known only by its workflow
   counts), the run tables, waits and polling, and which scans a rerun, a start again or a cancel
