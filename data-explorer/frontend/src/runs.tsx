@@ -80,12 +80,17 @@ export async function commandOf(ctx: Ctx, r: Run, fallback: string): Promise<Wor
 export const launchSummary = (r: Launched) =>
   `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}${r.skipped ? ` ${fmt.plural(r.skipped, 'scan')} left out: this command doesn't take ${r.skipped === 1 ? 'its' : 'their'} type.` : ''}`;
 
-/** A launch from here whose runs XNAT has not shown yet. */
+/** A launch from here on one session: its launch ID, or why XNAT took no run for it. */
 export interface Pending {
-  wrapperId: number;
   label: string;
-  at: number;
+  launchId: string | null;
+  refused: string | null;
 }
+export const pendingOf = (label: string, session: string, r: Launched): Pending => ({
+  label,
+  launchId: r.launchIds?.[session] ?? null,
+  refused: r.refused?.[session] ?? null,
+});
 
 interface Rerun {
   command: WorklistCommand;
@@ -96,7 +101,7 @@ interface Rerun {
 
 /** Every run on a session that XNAT shows the user, of any command and launcher, newest first, as
  a table; the run picked opens below with its log. A launch from the session page shows at once,
- as starting, until its run appears. */
+ as starting, until a run with its launch ID appears or XNAT says it gave up on it. */
 export function SessionRuns({
   ctx,
   session,
@@ -123,22 +128,23 @@ export function SessionRuns({
     session,
     runs.some((r) => r.scan),
   );
-  // Runs XNAT made before the launch; a pending launch shows until a newer one of its command.
-  const [before, setBefore] = useState<{ at: number; id: number } | null>(null);
-  if (pending && got.data && before?.at !== pending.at)
-    setBefore({ at: pending.at, id: Math.max(0, ...runs.map((r) => Number(r.id) || 0)) });
-  const waiting =
-    !!pending &&
-    !!got.data &&
-    !runs.some(
-      (r) =>
-        r.wrapperId === pending.wrapperId &&
-        ((before?.at === pending.at && (Number(r.id) || 0) > before.id) ||
-          launchedAt(r) >= pending.at - 60_000),
-    );
-  const starting = waiting && !!pending && recent(pending.at);
-  const live = starting || runs.some(isLive);
-  usePoll(() => setTick((n) => n + 1), pollMs(live, starting));
+  const launchId = pending?.launchId ?? null;
+  const ran = !!launchId && runs.some((r) => r.launch === launchId);
+  const asking = !!launchId && !!got.data && !ran;
+  const gone = useLoad(
+    () => (asking && launchId ? ctx.api.unstarted([launchId]) : Promise.resolve([])),
+    [asking, launchId],
+    { refresh: tick, keep: true },
+  );
+  const reason =
+    pending && !ran
+      ? (pending.refused ??
+        gone.data?.find((u) => u.session === session.id && u.launch === launchId)?.reason ??
+        null)
+      : null;
+  const waiting = asking && reason === null;
+  const live = waiting || runs.some(isLive);
+  usePoll(() => setTick((n) => n + 1), pollMs(live, waiting));
   const open = runs.find((r) => r.id === picked) || null;
   const again = async (r: Run) => {
     try {
@@ -165,11 +171,11 @@ export function SessionRuns({
     <div className="runs-tab">
       {got.error && <Failed error={got.error} />}
       {!got.data && got.loading && <Loading what="the runs" />}
-      {waiting && (
+      {pending && (waiting || reason !== null) && (
         <Notice kind="info" icon="orchestrator">
-          {starting
-            ? `${pending!.label}: waiting to start.`
-            : `${pending!.label}: launched, but it didn't start.`}
+          {waiting
+            ? `${pending.label}: waiting to start.`
+            : `${pending.label}: launched, but it didn't start: ${reason}`}
         </Notice>
       )}
       {got.data &&
@@ -185,7 +191,8 @@ export function SessionRuns({
             onPick={(r) => setPicked(picked === r.id ? null : r.id)}
           />
         ) : (
-          !waiting && (
+          !waiting &&
+          reason === null && (
             <div className="panel empty">
               <Icon name="orchestrator" />
               <span>No runs on this session.</span>
@@ -218,7 +225,7 @@ export function SessionRuns({
           warn={rerun.again ? COMPLETE_AGAIN : undefined}
           onLaunched={(c, r) => {
             setRerun(null);
-            onLaunched({ wrapperId: c.wrapperId, label: c.label, at: r.at || Date.now() }, r);
+            onLaunched(pendingOf(c.label, session.id, r), r);
             setTick((n) => n + 1);
           }}
           onClose={() => setRerun(null)}

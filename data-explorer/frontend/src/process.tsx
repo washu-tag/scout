@@ -979,7 +979,15 @@ export function RunSheet({
       patch.inputs = overrides;
     if (onScans && !only && filter.trim() !== (command.scans || '')) patch.scans = filter.trim();
     setBusy(true);
-    const total: Launched = { launched: 0, failed: 0, messages: [], sessions: [], at: Date.now() };
+    const total: Launched = {
+      launched: 0,
+      failed: 0,
+      messages: [],
+      sessions: [],
+      launchIds: {},
+      refused: {},
+      at: Date.now(),
+    };
     let list: Target[] = [];
     try {
       if (canEdit && onSave && Object.keys(patch).length && !(await onSave(patch))) {
@@ -1007,6 +1015,8 @@ export function RunSheet({
         total.failed += r.failed;
         total.messages.push(...r.messages);
         total.sessions!.push(...(r.sessions || []));
+        Object.assign(total.launchIds!, r.launchIds);
+        Object.assign(total.refused!, r.refused);
       }
       if (total.launched) ctx.watchRuns();
       onLaunched(command, total);
@@ -1018,6 +1028,8 @@ export function RunSheet({
           failed: list.length - total.launched,
           messages: [errorText(e), ...total.messages],
           sessions: total.sessions,
+          launchIds: total.launchIds,
+          refused: total.refused,
           at: total.at,
         });
       else {

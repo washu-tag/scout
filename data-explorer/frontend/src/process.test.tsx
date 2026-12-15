@@ -802,6 +802,95 @@ describe("a session's runs", () => {
     ).toBeInTheDocument();
   });
 
+  async function launchFromSessionPage(api: Api, s: Session) {
+    await openSessionPage(api, s);
+    await pickFromRunMenu(/^debug-session/);
+    const dialog = await screen.findByRole('dialog', { name: 'Run on 1 session' });
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 1 session' })),
+    );
+  }
+  const launchedAs =
+    (s: Session, ids: Record<string, string>, refused = {}) =>
+    async () => ({
+      launched: Object.keys(ids).length,
+      failed: Object.keys(refused).length,
+      messages: Object.values(refused) as string[],
+      sessions: Object.keys(ids),
+      launchIds: ids,
+      refused,
+    });
+
+  it("wait for the launch's own run by its launch ID, not an older run of its command", async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    const now = Date.now();
+    const older = {
+      id: 1,
+      session: s.id,
+      wrapperId: 4,
+      commandId: 1,
+      root: 'session',
+      at: now,
+      launched: now,
+      ...ranAs('Complete'),
+      user: 'arivera',
+      launch: 'bulk-old',
+    };
+    let shown = [older];
+    api.runs = async () => shown;
+    api.launch = launchedAs(s, { [s.id]: 'bulk-new' });
+    await launchFromSessionPage(api, s);
+    expect(
+      await screen.findByText('debug-session: waiting to start.', {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    shown = [{ ...older, id: 2, ...ranAs('Running'), launch: 'bulk-new' }, older];
+    await waitFor(
+      () => expect(screen.queryByText('debug-session: waiting to start.')).not.toBeInTheDocument(),
+      { timeout: 5000 },
+    );
+  }, 15000);
+
+  it('say why XNAT gave up on a launch from the session page before its run', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    api.runs = async () => [];
+    api.launch = launchedAs(s, { [s.id]: 'bulk-new' });
+    api.unstarted = vi.fn(async () => [
+      { launch: 'bulk-new', session: s.id, reason: 'No such input' },
+    ]);
+    await launchFromSessionPage(api, s);
+    expect(
+      await screen.findByText(
+        "debug-session: launched, but it didn't start: No such input",
+        {},
+        {
+          timeout: 4000,
+        },
+      ),
+    ).toBeInTheDocument();
+    expect(api.unstarted).toHaveBeenCalledWith(['bulk-new']);
+    expect(screen.queryByText('debug-session: waiting to start.')).not.toBeInTheDocument();
+  });
+
+  it('say at once why XNAT refused a launch from the session page', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    api.runs = async () => [];
+    api.launch = launchedAs(s, {}, { [s.id]: 'PULM_NODULE: No such input' });
+    const unstarted = vi.spyOn(api, 'unstarted');
+    await launchFromSessionPage(api, s);
+    expect(
+      await screen.findByText(
+        "debug-session: launched, but it didn't start: PULM_NODULE: No such input",
+        {},
+        { timeout: 4000 },
+      ),
+    ).toBeInTheDocument();
+    expect(unstarted).not.toHaveBeenCalled();
+  });
+
   it('run again with the inputs a run ran with', async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);

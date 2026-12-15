@@ -19,7 +19,7 @@ import { OutLink, WorkstationModal, openWorkstation, xnatHref } from './links';
 import { pool } from './pool';
 import { remember } from './lists';
 import { RunMenu } from './process';
-import { SessionRuns, launchSummary, type Pending } from './runs';
+import { SessionRuns, launchSummary, pendingOf, type Pending } from './runs';
 import { bySeries, isRoutine } from './scans';
 import type { DicomTag, FileEntry, FileGroup, Scan, Session } from './types';
 import { Failed, Icon, Loading, Mod, Modal, Pill, QTONE, Thumb, Tile, copy, useLoad } from './ui';
@@ -412,11 +412,7 @@ export function SessionDetail({
               ctx={ctx}
               sessions={[session]}
               onLaunched={(command, r) => {
-                setPending({
-                  wrapperId: command.wrapperId,
-                  label: command.label,
-                  at: r.at || Date.now(),
-                });
+                setPending(pendingOf(command.label, session.id, r));
                 setTab('runs');
                 ctx.toast(launchSummary(r));
               }}
