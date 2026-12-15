@@ -576,8 +576,6 @@ export function RunTable({
 export type Offered = Command & {
   level: CommandLevel;
   projects: string[];
-  /** The session or scan types XNAT listed it for. */
-  types: string[];
   /** A session it runs on, to read its inputs from. */
   sample: string;
 };
@@ -604,11 +602,6 @@ const scanType = (xsiType: string) =>
 // Sessions whose scans are read for their types, and the most types asked about per project.
 export const SAMPLED = 20;
 const TYPES_PER_PROJECT = 10;
-/** A session or scan type in words: "CT" for xnat:ctScanData. */
-export const typeName = (xsiType: string) => {
-  const n = xsiType.replace(/^[a-z]+:/, '').replace(/(Scan|Session)Data$/, '');
-  return n.length <= 3 ? n.toUpperCase() : n[0].toUpperCase() + n.slice(1);
-};
 
 /** The scan types to ask XNAT about, by project: those of the scans in a few sessions of each
  project and session type, else the type that goes with the session type. */
@@ -658,19 +651,16 @@ export function useCommands(ctx: Ctx, sessions: Session[], on = true) {
         asks.map(([p, level, t]) => {
           const got = ctx.api
             .commands(p, t)
-            .then((l) =>
-              l.map((c) => ({ c, p, level, t, sample: firstIn(sessions, p, level, t) })),
-            );
+            .then((l) => l.map((c) => ({ c, p, level, sample: firstIn(sessions, p, level, t) })));
           return level === 'scan' ? got.catch(() => []) : got;
         }),
       );
       const m = new Map<string, Offered>();
-      for (const { c, p, level, t, sample } of lists.flat()) {
+      for (const { c, p, level, sample } of lists.flat()) {
         if (!c.root || !sample) continue;
         const key = offeredKey({ wrapperId: c.wrapperId, level });
-        const cur = m.get(key) || { ...c, level, projects: [], types: [], sample };
+        const cur = m.get(key) || { ...c, level, projects: [], sample };
         if (!cur.projects.includes(p)) cur.projects.push(p);
-        if (!cur.types.includes(t)) cur.types.push(t);
         m.set(key, cur);
       }
       return [...m.values()].sort((a, b) => a.label.localeCompare(b.label));
@@ -1373,11 +1363,7 @@ export function ProcessingTab({ ctx, project }: { ctx: Ctx; project: Project }) 
                       <b>{c.label}</b>
                       {c.description && <span className="row-l2 cmd-about">{c.description}</span>}
                     </td>
-                    <td>
-                      {c.level === 'scan'
-                        ? `${c.types.map(typeName).join(', ')} scans`
-                        : `${c.types.map(typeName).join(', ')} sessions`}
-                    </td>
+                    <td>{c.level === 'scan' ? 'Each scan' : 'Each session'}</td>
                     <td className="num">
                       {recent.get(c.wrapperId) ? shortTime(recent.get(c.wrapperId)!) : '—'}
                     </td>
