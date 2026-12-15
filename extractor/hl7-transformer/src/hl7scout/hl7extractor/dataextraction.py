@@ -1,13 +1,11 @@
-import contextvars
 import os
-import threading
 
 import trino
-from pyspark.sql.streaming import StreamingQuery
 from temporalio import activity
 
 from pyspark.sql import SparkSession
 
+from .activityutils import raise_if_cancelled
 from .curatedtable import curated_table
 from .diagnosistable import diagnosis_table
 from .latesttable import latest_table
@@ -54,14 +52,15 @@ def perform_table_operations(
         .table(f"default.{source_table}")
     )
 
-    perform_derivative_operation_with_heartbeat(
+    (
         full_table.writeStream.foreachBatch(streaming_function)
         .option("checkpointLocation", f"{warehouse_dir}/checkpoints/{source_table}")
         .trigger(availableNow=True)
         .start()
+        .awaitTermination()
     )
 
-    activity.heartbeat()
+    raise_if_cancelled()
     activity.logger.info(f"Derivative tables {tables.keys()} updated")
 
     for child_name, child_table in tables.items():
@@ -75,7 +74,7 @@ def process_derivative_data(
     publish_app_views: bool = False,
 ):
     derivative_tables = define_derivative_tables(report_table_name)
-    activity.heartbeat()
+    raise_if_cancelled()
 
     mapping_table_name = f"{report_table_name}_report_patient_mapping"
     if not create_mapping:
@@ -109,23 +108,6 @@ def process_derivative_data(
 
     if publish_app_views:
         add_app_views(mapping_table_name)
-
-
-def perform_derivative_operation_with_heartbeat(table_operation: StreamingQuery):
-    ctx = contextvars.copy_context()
-    stop_event = threading.Event()
-
-    def heartbeat_loop():
-        while not stop_event.wait(timeout=10):
-            ctx.run(activity.heartbeat)  # need right context for activity heartbeat
-
-    t = threading.Thread(target=heartbeat_loop, daemon=True)
-    t.start()
-    try:
-        table_operation.awaitTermination()
-    finally:
-        stop_event.set()
-        t.join()
 
 
 def add_epic_views(spark: SparkSession, source_table: str, mapping_table_name: str):
