@@ -489,6 +489,8 @@ trino_coordinator_cpu_request: 1
 trino_coordinator_cpu_limit: 3
 # Optional: Override query memory allocation (default 0.3 = 30% of heap)
 # trino_per_node_query_memory_fraction: 0.3
+# Optional: Longest query text Trino accepts, in characters (default 3,000,000)
+# trino_query_max_length: 3000000
 ```
 
 Memory is computed automatically from heap size (requests = 1x heap, limits = 2x heap).
@@ -498,6 +500,13 @@ Memory is computed automatically from heap size (requests = 1x heap, limits = 2x
 - `query.max-memory` (cluster-wide) is calculated as `worker_count × worker_heap × trino_per_node_query_memory_fraction`
 - These limits scale automatically with worker count and heap size changes
 - Only override `trino_per_node_query_memory_fraction` if you understand [Trino's memory management](https://trino.io/docs/current/admin/properties-resource-management.html)
+
+**Query Length Limit:**
+- `trino_query_max_length` sets Trino's `query.max-length`, the longest query text it accepts, in characters. Longer queries fail with `QUERY_TEXT_TOO_LARGE`.
+- The default, 3,000,000 characters, leaves room for queries listing many IDs: about 200,000 accession numbers. Trino's own default is 1,000,000.
+- The coordinator keeps each finished query for at least 15 minutes, and a long query holds roughly 28 times its length in coordinator heap: about 85 MB at 3,000,000 characters, or about 280 MB at 10,000,000. The default 1 GB coordinator heap has room for several queries at the default limit. **Raise `trino_coordinator_max_heap` before raising this limit**: with a 1 GB heap, a second 10,000,000-character query runs the coordinator out of memory, which restarts Trino and fails every running query. A 3 GB heap handled six such queries in a row.
+- Very long `IN` lists also take longer to plan, and planning runs on the coordinator.
+- GitOps sites set it as `trino_query_max_length` in `cluster-vars`; it defaults to 3,000,000 when unset.
 
 #### MinIO
 
@@ -607,6 +616,7 @@ jupyter_claude_available_models:
 # Optional Codex requirements, mounted at /etc/codex/requirements.toml, which users
 # cannot override. Pin the gateway provider here rather than in a starter config.toml,
 # so a changed URL reaches every user. Users' keys are exported into env_key's variable.
+# Scout adds its own additional_developer_instructions, so leave that key out.
 jupyter_codex_requirements: |
   model_provider = "gateway"
 
@@ -810,6 +820,36 @@ tls_key_path: '/path/to/key.pem'    # Optional TLS key
 minio_volumes_per_server: 2  # Must be >= 2 if minio_hosts has > 1 node
 ```
 
+(valkey-config)=
+#### Valkey
+
+Scout runs two Valkey instances. The shared one holds data that must not be
+lost under memory pressure (oauth2-proxy sessions, Superset's Celery queue, Open
+WebUI); it persists to disk and never evicts. The cache instance, `valkey-cache`,
+holds only evictable query results (Report Viewer's cache and Superset's query
+caches); it never writes to disk and evicts least-recently-used entries once
+full. Each needs its passwords, the cache one per ACL user:
+
+```yaml
+valkey_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+valkey_cache_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+valkey_cache_report_viewer_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+valkey_cache_superset_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+```
+
+Size the cache instance with `valkey_cache_memory_mib` (default 2048). It sets the
+pod's memory request and limit, so the node reserves what the cache can grow to,
+and Valkey's `maxmemory` is three quarters of it:
+
+```yaml
+valkey_cache_memory_mib: 4096
+```
+
+Three Grafana alerts watch them:
+- the shared instance above 75% of its memory limit (`valkey-high-memory-usage-alert.json.j2`);
+- the cache instance evicting constantly, a sign it is too small (`valkey-cache-evictions-alert.json.j2`);
+- the cache pod above 90% of its memory limit (`valkey-cache-memory-alert.json.j2`).
+
 #### Grafana Alerting
 
 Configure alert notifications via Slack or email:
@@ -867,10 +907,24 @@ Superset UI). For site-specific dashboards see the README in
 
 #### Report Viewer
 
-Report-viewer requires one secret with no default — the deploy fails without it:
+Report-viewer requires two secrets with no default — the deploy fails without either:
+its database password, and its cache Valkey password (see {ref}`Valkey <valkey-config>`):
 
 ```yaml
 report_viewer_db_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+valkey_cache_report_viewer_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+```
+
+It also caches each user's search cohorts, charts and accession lists in the cache
+Valkey, as that instance's `report-viewer` user (`valkey_cache_report_viewer_password`,
+see {ref}`Valkey <valkey-config>`), so reopening a search or clicking one of its action buttons
+skips the Trino query. A change to the user's permissions or the access policy makes
+older entries unreachable as soon as OPA has the change, and a write to any Delta table
+the query reads does within about a minute; otherwise an entry is served for up to
+`report_viewer_cache_ttl_seconds`. Set it to `0` to turn caching off:
+
+```yaml
+report_viewer_cache_ttl_seconds: 14400  # 4 hours (default); 0 disables the cache
 ```
 
 The search-detail toolbar (Explain Search, Download CSV, and any site-added buttons) is
@@ -953,6 +1007,28 @@ On a GitOps site these are cluster-vars of the same names (`enable_notifications
 `launchpad_notification_disabled_senders`, `launchpad_notification_rate_limit`), with
 `launchpad_postgres_password` in the site's secret values; an aws site creates the
 database in RDS itself (`deploy/required-secrets.md`).
+
+(pluggable-apps-trino)=
+#### Pluggable Apps' Access to Trino
+
+A Pluggable App can query Trino as its signed-in user, or as itself through
+[app views](data_authorization.md#app-views), which it reads unfiltered. Installing the app
+is the approval, so both are offered to every app by default. Narrow either offer
+site-wide:
+
+```yaml
+# Client scopes a fragment may ask for. trino-audience lets an app query as its user;
+# drop it to stop that. Default: trino-audience, plus xnat-audience with enable_xnat.
+keycloak_fragment_reconciler_offered_client_scopes: [trino-audience]
+# App views an app may read as itself, unfiltered: ALL (the default), a list, or [].
+keycloak_fragment_reconciler_offered_app_views: [patient_id_links]
+```
+
+Then run `make install-auth`. An app that names something the site
+no longer offers keeps its Keycloak client but loses that access.
+
+On a GitOps site, `keycloak_fragment_reconciler_offered_app_views` is a cluster-var:
+`ALL`, a comma-separated list, or empty for none.
 
 #### Ollama Models
 
@@ -1143,6 +1219,46 @@ xnat_admin_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vau
 
 Outbound emails will be sent from the `xnat_admin_email` value. This must be overriden with a real address; the 
 default placeholder `admin@{{ server_hostname }}` may not exist.
+
+XNAT site roles such as `Administrator`, and roles that XNAT plugins define, follow Keycloak groups through the XNAT role reconciler (ADR 0044), which
+`make install-xnat` deploys after XNAT. By default members of `/scout-admin` get
+`Administrator`, and lose it about a minute after they leave the group, are disabled or
+are offboarded. The reconciler uses its own local XNAT account and Keycloak client, which
+need two more vault-encrypted values when `enable_xnat` is `true`:
+
+```yaml
+keycloak_xnat_role_reconciler_svc_client_secret: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+xnat_role_reconciler_xnat_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+```
+
+The reconciler runs live: it removes `Administrator` from every XNAT account linked to
+Keycloak whose user is not a direct member of `/scout-admin`. When you add it to an XNAT
+that already has XNAT site roles granted by hand, set `xnat_role_reconciler_dry_run: true`
+first: the reconciler then logs the changes it would make and applies none. Review them on
+the Grafana dashboard "XNAT role sync" or in its log, then set dry-run back to false.
+Setting the mapping list replaces the whole default list:
+
+```yaml
+xnat_role_reconciler_mappings:
+  - { keycloak_group: /scout-admin, xnat_role: Administrator }
+  - { keycloak_group: /xnat-form-manager, xnat_role: CustomFormManager }
+```
+
+A mapped group other than `/scout-admin` and `/scout-user` has to exist in Keycloak. Declare it in
+`keycloak_site_groups` and `make install-auth` creates it, and administrators then add and
+remove its members from the user console on the launchpad:
+
+```yaml
+keycloak_site_groups:
+  - name: xnat-form-manager
+    display_name: Form managers                               # optional
+    description: Can build and publish custom forms in XNAT   # optional
+```
+
+A name is lowercase letters, digits and hyphens, and cannot start with `scout-`. Removing a
+group from the list leaves it in Keycloak; delete it in the Keycloak admin console.
+
+The `xnat_role_reconciler` role README has the details and the runbook for its alerts.
 
 Plugins beyond the bundled openid plugin are **additive**: entries in `xnat_plugins` are installed *in addition to* the role's `xnat_plugins_default` (which carries the required openid plugin), so you never repeat or risk dropping it. Each entry names a source (`file`, `url`, `coordinates`, `s3`, or `image`) and optional config files — see the `xnat` role README.
 

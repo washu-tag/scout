@@ -292,6 +292,7 @@ describe('assemble mechanics', () => {
             group: 'mine',
             users: ['Alice'],
             badge: { text: 'Draft' },
+            stage: 'beta',
           },
           { id: 'b', title: 'B', link: { path: '/b' }, group: 'mine', users: ['alice', 'bob'] },
           { id: 'nobody', title: 'Nobody', link: { path: '/n' }, group: 'mine', users: [] },
@@ -308,6 +309,11 @@ describe('assemble mechanics', () => {
       assemble(catalog, { origin: ORIGIN, isAdmin: false, username: 'alice' }).rows[0].groups[0]
         .chips[0].badge,
       { text: 'Draft', tone: 'slate' },
+    );
+    assert.strictEqual(
+      assemble(catalog, { origin: ORIGIN, isAdmin: false, username: 'alice' }).rows[0].groups[0]
+        .chips[0].stage,
+      'beta',
     );
     assert.deepStrictEqual(idsFor('bob'), ['b']);
     // With nothing visible, the group itself disappears.

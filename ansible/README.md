@@ -459,6 +459,46 @@ logins: "{{ {'name': app.name, 'chart': app.chart, 'registry': app.registry | de
 chart_login: "{{ logins | pluggable_app_login_for(app.chart) }}"  # None when no login covers it
 ```
 
+#### `xnat_role_reconciler_needed_repairs`, `xnat_role_reconciler_account_state`, `xnat_role_reconciler_sso_linked`
+
+Used by the xnat_role_reconciler role (ADR 0044). `xnat_role_reconciler_needed_repairs`
+keeps the repair requests for the reconciler's XNAT account that XNAT's answers show are
+needed: the "enabled and verified" `PUT` when the account is not both, the password
+`PUT` when the sign-in with the reconciler's credentials did not answer 200, and one
+role `PUT` per missing XNAT site role. A request whose need cannot be read from the
+answers is kept. `xnat_role_reconciler_account_state` reads `absent`, `disabled`,
+`enabled` or `unknown` from the account's enabled flag and XNAT's login list: the
+enabled flag decides when XNAT answers it with a boolean, and the account is `absent`
+only when a non-empty login list lacks it (XNAT answers an empty list when its query
+fails).
+`xnat_role_reconciler_sso_linked` is true when the account's auth details hold any
+method other than XNAT's own password (`localdb`), and raises on an answer that is not
+a JSON list.
+
+```yaml
+repairs: "{{ requests | xnat_role_reconciler_needed_repairs(account_stdout, roles_stdout, signin_stdout) }}"
+state: "{{ login | xnat_role_reconciler_account_state(logins_stdout, enabled_stdout) }}"
+linked: "{{ auth_details_stdout | xnat_role_reconciler_sso_linked }}"
+```
+
+#### `xnat_api_responses`
+
+Removes the secrets from the registered results of the xnat role's
+`tasks/xnat_api.yaml` calls to XNAT's REST API. `xnat_api_failures` lists the
+results whose status the request does not accept, which is all the role's status
+check prints. Each registered result holds the request, whose body can carry a
+password, and a failed call's message, which can quote the command with the admin
+password and the base64 request body. Each result the filter returns holds the
+request's method, path, label and accepted-status regex, and `stdout`: the HTTP
+status line, then the response body only for a request sent without a body or
+marked `show_response`. A failed call's message comes back with the admin password
+and the request body masked.
+
+```yaml
+_xnat_api_responses: "{{ _xnat_api_calls | xnat_api_responses(xnat_admin_password) }}"
+failures: "{{ _xnat_api_responses | xnat_api_failures }}"
+```
+
 ### Creating Custom Filters
 
 1. **Create filter plugin file** in `filter_plugins/`:
@@ -665,9 +705,18 @@ each user's `chatLanguageModels.json` whenever VS Code starts, so model and URL 
 reach existing users. Keep per-user values, such as key placeholders, in
 `jupyter_user_starter_files`.
 
-On air-gapped clusters, add the gateway domain to `squid_extra_allowed_domains` and
-make sure `jupyter_egress_allow_cidr` covers the staging node. Notebook pods reach it
-through Squid.
+Claude Code, Codex and VS Code chat also get Scout's knowledge from
+`scout_knowledge_dir` (ADR 0047): `notebook/notebook.md` and `core.md` as Claude Code's
+managed `CLAUDE.md`, as Codex's `additional_developer_instructions`, which the role puts
+ahead of `jupyter_codex_requirements` in `requirements.toml`, and as a VS Code
+instructions file. The skills in `skills/` and `notebook/skills/` go under
+`/etc/claude-code/.claude/skills`, `/etc/codex/skills` and `/opt/scout/vscode/skills`,
+and VS Code chat reads `/opt/scout/vscode` through a `~/.scout-vscode` link, since it
+only accepts folders under home.
+
+On air-gapped clusters, add the gateway domain to `squid_llm_domains` and make sure
+`jupyter_egress_allow_cidr` covers the staging node. Notebook pods reach it through
+Squid's LLM port.
 
 VS Code needs a slightly looser Content Security Policy than the rest of Scout, so
 JupyterHub uses its own `jupyter-security-headers` middleware.

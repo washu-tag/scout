@@ -28,6 +28,33 @@ spec:
       {{- toYaml . | nindent 8 }}
       {{- end }}
       restartPolicy: Never
+      {{- if eq (toString .Values.enableXnat) "true" }}
+      {{- /* Keycloak accepts an empty client secret as a valid one, so an empty
+          value would let any caller act as the reconciler's client. */}}
+      initContainers:
+        - name: require-xnat-role-reconciler-secret
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - >-
+              if [ -z "$(printf '%s' "${xnat_role_reconciler_svc:-}" | tr -d '[:space:]')" ];
+              then echo "the client secret xnat_role_reconciler_svc is empty: set
+              keycloak_xnat_role_reconciler_svc_client_secret" >&2; exit 1; fi
+          {{- with .Values.resources }}
+          resources:
+          {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.envFrom }}
+          envFrom:
+          {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.containerSecurityContext }}
+          securityContext:
+          {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- end }}
       containers:
         - name: keycloak-config-cli
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"

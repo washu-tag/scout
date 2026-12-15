@@ -1,10 +1,37 @@
 proxy:
   service:
     type: ClusterIP
+{% if staging_guard_enabled | bool %}
+  chp:
+    # The chart's default rules allow every address, the staging node included.
+    networkPolicy:
+      egressAllowRules:
+        privateIPs: false
+        nonPrivateIPs: false
+        dnsPortsPrivateIPs: false
+      egress:
+        - to:
+            - ipBlock:
+                cidr: 0.0.0.0/0
+                except: {{ staging_guard_cidrs | to_json }}
+{% endif %}
 
 hub:
   resources: {{ jupyter_hub_resources_default | combine(jupyter_hub_resources | default({}), recursive=true) | to_json }}
   shutdownOnLogout: true
+{% if staging_guard_enabled | bool %}
+  # The chart's default rules allow every address, the staging node included.
+  networkPolicy:
+    egressAllowRules:
+      privateIPs: false
+      nonPrivateIPs: false
+      dnsPortsPrivateIPs: false
+    egress:
+      - to:
+          - ipBlock:
+              cidr: 0.0.0.0/0
+              except: {{ staging_guard_cidrs | to_json }}
+{% endif %}
   services:
     prometheus:
       admin: false
@@ -191,9 +218,6 @@ prePuller:
     enabled: {{ jupyter_prepuller_continuous | default(false) }}
 
 singleuser:
-{% if aws_deployment %}
-  serviceAccountName: '{{ lake_reader_service_account_name }}'
-{% endif %}
   image:
     name: '{{ scout_notebook_image_name }}'
     tag: '{{ scout_notebook_image_tag }}'
@@ -258,6 +282,9 @@ singleuser:
               ln -sfn /opt/scout/samples /home/$NB_USER/Scout
               chown -h $NB_USER:$NB_GID /home/$NB_USER/Scout
             fi
+
+            # VS Code chat only reads skill and instruction folders under home.
+            ln -sfn /opt/scout/vscode /home/$NB_USER/.scout-vscode
 
             starter=/opt/scout/user-starter
             if [ -f $starter/manifest ]; then
@@ -395,16 +422,49 @@ singleuser:
           defaultMode: 0644
       claude-code-managed:
         name: claude-code-managed
-        configMap:
-          name: claude-code-managed
+        projected:
           defaultMode: 0644
-{% if jupyter_codex_requirements %}
+          sources:
+            - configMap:
+                name: claude-code-managed
+            - configMap:
+                name: scout-knowledge
+                items:
+                  - key: AGENTS.md
+                    path: CLAUDE.md
+{% for f in scout_knowledge_notebook_skill_files %}
+                  - key: {{ f.key }}
+                    path: .claude/skills/{{ f.path }}
+{% endfor %}
+{% if scout_knowledge_notebook_skill_files %}
+      codex-skills:
+        name: codex-skills
+        configMap:
+          name: scout-knowledge
+          defaultMode: 0644
+          items:
+{% for f in scout_knowledge_notebook_skill_files %}
+            - key: {{ f.key }}
+              path: {{ f.path }}
+{% endfor %}
+{% endif %}
       codex-requirements:
         name: codex-requirements
         configMap:
           name: scout-codex-requirements
           defaultMode: 0644
-{% endif %}
+      vscode-knowledge:
+        name: vscode-knowledge
+        configMap:
+          name: scout-knowledge
+          defaultMode: 0644
+          items:
+            - key: scout.instructions.md
+              path: instructions/scout.instructions.md
+{% for f in scout_knowledge_notebook_skill_files %}
+            - key: {{ f.key }}
+              path: skills/{{ f.path }}
+{% endfor %}
       user-starter:
         name: user-starter
         configMap:
@@ -440,13 +500,8 @@ singleuser:
           name: jupyter-frame-location
       trino-ca:
         name: trino-ca
-        secret:
-          secretName: trino-tls
-          # cert-manager issues this Secret as part of the analytics
-          # playbook; tolerate its absence so a cold deploy doesn't block
-          # spawn (the scout SDK's TLS handshake fails loudly until kubelet
-          # picks up the issued Secret on its next sync).
-          optional: true
+        configMap:
+          name: scout-internal-ca
           items:
             - key: ca.crt
               path: ca.crt
@@ -478,13 +533,21 @@ singleuser:
         name: claude-code-managed
         mountPath: /etc/claude-code
         readOnly: true
-{% if jupyter_codex_requirements %}
+{% if scout_knowledge_notebook_skill_files %}
+      codex-skills:
+        name: codex-skills
+        mountPath: /etc/codex/skills
+        readOnly: true
+{% endif %}
       codex-requirements:
         name: codex-requirements
         mountPath: /etc/codex/requirements.toml
         subPath: requirements.toml
         readOnly: true
-{% endif %}
+      vscode-knowledge:
+        name: vscode-knowledge
+        mountPath: /opt/scout/vscode
+        readOnly: true
       user-starter:
         name: user-starter
         mountPath: /opt/scout/user-starter
@@ -546,16 +609,51 @@ singleuser:
         mountPath: /etc/pki/staging
         readOnly: true
 {% endif %}
+  # The rules below limit notebooks' egress; keeps Scout's staging guard from widening them.
+  extraLabels:
+    '{{ staging_guard_opt_out_label }}': 'true'
   networkPolicy:
+{% if staging_guard_enabled | bool %}
+    # The chart's nonPrivateIPs and dnsPortsPrivateIPs rules would allow the
+    # staging node; the rules below replace them.
+    egressAllowRules:
+      nonPrivateIPs: false
+      dnsPortsPrivateIPs: false
+{% endif %}
     egress:
-{% if not aws_deployment %}
-      # Allow access to MinIO for data lake storage
+{% if staging_guard_enabled | bool %}
+      # Public addresses, except the cloud metadata server and the staging node
       - to:
-          - namespaceSelector:
-              matchLabels:
-                kubernetes.io/metadata.name: '{{ minio_tenant_namespace }}'
+          - ipBlock:
+              cidr: 0.0.0.0/0
+              except: {{ (['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.169.254/32'] + staging_guard_cidrs) | unique | to_json }}
+      # DNS on private addresses, except the staging node
+      - ports:
+          - port: 53
+            protocol: UDP
+          - port: 53
+            protocol: TCP
+        to:
+{% for range in ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'] %}
+          - ipBlock:
+              cidr: '{{ range }}'
+{% if staging_guard_cidrs | cidrs_within(range) | length > 0 %}
+              except: {{ staging_guard_cidrs | cidrs_within(range) | to_json }}
+{% endif %}
+{% endfor %}
+{% if jupyter_egress_allow_ports | length > 0 %}
+      # The staging node's ports notebooks use
+      - to:
+{% for cidr in staging_guard_cidrs %}
+          - ipBlock:
+              cidr: '{{ cidr }}'
+{% endfor %}
         ports:
-          - port: 9000
+{% for port in jupyter_egress_allow_ports %}
+          - port: {{ port }}
+            protocol: TCP
+{% endfor %}
+{% endif %}
 {% endif %}
       # Allow access to Ollama for AI model inference
       - to:
@@ -571,9 +669,21 @@ singleuser:
                 kubernetes.io/metadata.name: '{{ trino_namespace }}'
         ports:
           - port: {{ trino_https_port }}
-{% if jupyter_egress_allow_cidr | default('') | length > 0 %}
+{% if jupyter_egress_allow_cidr | default('') | length > 0
+      and not (staging_guard_enabled | bool and jupyter_egress_allow_cidr | cidr_covered(staging_guard_cidrs)) %}
       # Allow access to additional private network CIDR (e.g. staging node / package proxy)
       - to:
           - ipBlock:
               cidr: '{{ jupyter_egress_allow_cidr }}'
+{% if staging_guard_enabled | bool and staging_guard_cidrs | cidrs_within(jupyter_egress_allow_cidr) | length > 0 %}
+              except: {{ staging_guard_cidrs | cidrs_within(jupyter_egress_allow_cidr) | to_json }}
+{% endif %}
+{# With the guard, the staging node's ports come from their own rule above. #}
+{% if jupyter_egress_allow_ports | length > 0 and not staging_guard_enabled | bool %}
+        ports:
+{% for port in jupyter_egress_allow_ports %}
+          - port: {{ port }}
+            protocol: TCP
+{% endfor %}
+{% endif %}
 {% endif %}

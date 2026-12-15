@@ -117,7 +117,7 @@ advisory ID, affected jar path or package version, rationale and expiration date
 Do not repackage Hadoop/Parquet jars or maintain a Scout build of pip solely to
 clear the scan. Suppression accepts the stated risk; it does not patch the image.
 
-The October 2026 exceptions expire on December 1, 2026:
+These exceptions expire on January 31, 2027:
 
 - **Transformer Jackson:** five newer parser/deserialization DoS findings are
   limited to the shipped Spark 4.2.0, Hadoop and Parquet jar paths. Scout reads
@@ -143,6 +143,11 @@ and older copies inside Hadoop and Parquet jars. The transformer now uses this
 pair; the upgrade does not remove these exceptions. Remove them only when a
 candidate fixes the relevant copies and passes ingestion tests; keep Hadoop/S3A
 and the ingestion test dependencies aligned with future upgrades.
+
+As checked on December 1, 2026, Spark 4.2.1 and 4.3.0 still bundle Jackson
+2.21.2, Guava 33.6.0-jre, snappy-java 1.1.10.8 and Hadoop 3.5.0, and Keycloak
+26.8.2 still bundles Guava 33.6.0-jre, so the transformer and Keycloak
+exceptions were renewed unchanged.
 
 Expiration makes these findings block CI again if upstream fixes have not been
 adopted. Reassess the affected paths and upstream releases before renewing an
@@ -263,6 +268,14 @@ When scanners are first enabled, expect a large initial set of findings from pre
 4. **Don't block the initial merge** — the PR-level checks prevent regressions. The existing findings are tracked in the Security tab and can be addressed over time.
 
 ## Tuning and common modifications
+
+### Picking up a fixed OS package
+
+Several Dockerfiles upgrade named OS packages that lag a published fix in their base image (`apt-get install --only-upgrade` or `apk add --upgrade`). When Trivy flags an OS package that has a fixed version:
+
+1. If the package is not in that image's upgrade step, add it. Changing the step's text rebuilds it.
+2. If it is, the build reused the step from the layer cache. Each image keeps its own cache and reuses a step until its text or base image changes. Run **Post-Commit Tasks** on `main` with **rebuild_images** checked. It rebuilds every image without reading the cache, publishes them once the tests pass, and writes the fresh layers to each image's cache.
+3. Then use **Re-run all jobs** or push a commit on an open PR. **Re-run failed jobs** keeps the run's frozen plan and image archives, so it scans the same images again.
 
 ### Suppressing a Trivy CVE
 

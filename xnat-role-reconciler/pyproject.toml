@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scout-xnat-role-reconciler"
+version = "0.0.dev0"
+description = "Keeps XNAT site roles in step with Keycloak groups"
+requires-python = ">=3.12"
+dependencies = [
+  "pydantic>=2.13.5,<3",
+  "pydantic-settings>=2.15,<3",
+  "httpx2>=2.13,<3",
+  "prometheus-client>=0.26,<1",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=9.1,<10", "pytest-cov>=6,<8", "PyYAML>=6.0.3,<7"]
+
+[project.scripts]
+xnat-role-reconciler = "scout_xnat_role_reconciler.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["scout_xnat_role_reconciler"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "assert_never\\("]

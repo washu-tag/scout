@@ -266,7 +266,7 @@
         "name": "scout-admin",
         {{- /* Declared empty, not omitted, to retract the old
             `policy: [consoleAdmin]` attribute. Its value now lives as a MinIO
-            client role, granted below. No group in this realm carries attributes. */}}
+            client role, granted below. */}}
         "attributes": {},
         "realmRoles": ["scout-admin"],
         "clientRoles": {
@@ -303,7 +303,12 @@
               an admin likely needs) to a finer-grained set of roles. */}}
           "realm-management": [
             "realm-admin"
-          ]
+          ]{{- if eq (.Values.enableXnat | toString) "true" }},
+          {{- /* So a member of scout-admin who is not in scout-user still passes
+              XNAT's access check. */}}
+          "xnat": [
+            "xnat-access"
+          ]{{- end }}
         }
       },
       {
@@ -331,6 +336,20 @@
           ]{{- end }}
         }
       }
+      {{- /* The site's own groups. scoutManagedBy lets the launchpad user
+          console manage their members (ADR 0048). */}}
+      {{- range $group := include "keycloak-config-cli.siteGroups" . | fromJsonArray }},
+      {
+        "name": {{ $group.name | toJson }},
+        "attributes": {
+          "scoutManagedBy": ["site"],
+          "scoutDisplayName": [{{ $group.display_name | default $group.name | toJson }}]
+          {{- with $group.description }},
+          "scoutDescription": [{{ . | toJson }}]
+          {{- end }}
+        }
+      }
+      {{- end }}
     ],
     "clients": [
       {
@@ -925,16 +944,76 @@
           "organization",
           "offline_access"
         ]
+      },
+      {{- /* Desktop tools such as XNAT Workstation, and scripts, sign in through the
+          user's browser (authorization code + PKCE, RFC 8252 loopback redirect:
+          Keycloak accepts any port on the registered 127.0.0.1 URI) and call XNAT
+          with the access token. Public, so not a fragment: fragments always carry a
+          secret. fullScopeAllowed: false keeps the token's audience to xnat. */}}
+      {
+        "name": "XNAT desktop tools and scripts",
+        "description": "Desktop tools and scripts that call XNAT's API",
+        "enabled": true,
+        "clientId": "xnat-tools",
+        "publicClient": true,
+        "fullScopeAllowed": false,
+        "standardFlowEnabled": true,
+        "implicitFlowEnabled": false,
+        "directAccessGrantsEnabled": false,
+        "serviceAccountsEnabled": false,
+        "redirectUris": [
+          "http://127.0.0.1/callback"
+        ],
+        "webOrigins": [],
+        "attributes": {
+          "pkce.code.challenge.method": "S256"
+        },
+        "defaultClientScopes": [
+          "basic",
+          "profile",
+          "email",
+          "roles",
+          "xnat-audience"
+        ],
+        "optionalClientScopes": []
+      },
+      {{- /* The XNAT role reconciler's principal: reads users and
+          groups, writes nothing. Like fragment_reconciler_svc, its admin role
+          must be in the token, so it is also in clientScopeMappings below. */}}
+      {
+        "name": "xnat_role_reconciler_svc",
+        "description": "Service principal for the XNAT role reconciler (ADR 0044)",
+        "enabled": true,
+        "fullScopeAllowed": false,
+        "clientId": "xnat_role_reconciler_svc",
+        "clientAuthenticatorType": "client-secret",
+        "secret": "$(env:xnat_role_reconciler_svc)",
+        "serviceAccountsEnabled": true,
+        "standardFlowEnabled": false,
+        "directAccessGrantsEnabled": false,
+        "publicClient": false,
+        "protocol": "openid-connect",
+        "defaultClientScopes": [
+          "web-origins",
+          "acr",
+          "profile",
+          "roles",
+          "basic",
+          "email",
+          "kc-admin-api"
+        ]
       }{{- end }}
     ],
-    {{- /* The only `users` entry this realm has, and the only one it should
-        grow: Scout's people come from the approval workflow (ADR 0025), not
-        from here. A service account's roles are not expressible on a client, so
-        the grant has to go on the auto-created service-account user.
+    {{- /* The only `users` entries this realm has, and the only kind it should
+        grow: the service-account users of fragment_reconciler_svc and, with
+        XNAT on, xnat_role_reconciler_svc. Scout's people come from the approval
+        workflow (ADR 0025), not from here. A service account's roles are not
+        expressible on a client, so the grant has to go on the auto-created
+        service-account user.
 
         This does not endanger the workflow's users. keycloak-config-cli has no
         `import.managed.user` setting and no delete path for users at all, so
-        only the user named here is ever touched.
+        only the users named here are ever touched.
 
         Three details that are easy to get wrong:
 
@@ -959,7 +1038,17 @@
             "manage-realm"
           ]
         }
-      }
+      }{{- if eq (.Values.enableXnat | toString) "true" }},
+      {
+        "username": "service-account-xnat_role_reconciler_svc",
+        "enabled": true,
+        "serviceAccountClientId": "xnat_role_reconciler_svc",
+        "clientRoles": {
+          "realm-management": [
+            "view-users"
+          ]
+        }
+      }{{- end }}
     ],
     "identityProviders": [
         {{- if eq (.Values.github.enabled | toString) "true" }}
@@ -1066,6 +1155,14 @@
         them admin-visible regardless of the realm's unmanagedAttributePolicy.
         ScoutTermsRequiredAction writes to them via UserModel.setSingleAttribute,
         which bypasses user-profile permissions and goes direct to JpaUserProvider. */}}
+    {{- /* A person may not take a service account's name or a view owner's
+        (ADR 0046): Trino's identity is the username, so a collision is an
+        impersonation. Keycloak creates service-account users without this
+        validation. */}}
+    {{- $reserved := list }}
+    {{- range splitList "," (.Values.reservedUsernames | default "") }}{{- if trim . }}{{- $reserved = append $reserved (trim . | regexQuoteMeta) }}{{- end }}{{- end }}
+    {{- $usernamePattern := "(?i)^(?!service-account-)" }}
+    {{- if $reserved }}{{- $usernamePattern = printf "%s(?!(?:%s)$)" $usernamePattern (join "|" $reserved) }}{{- end }}
     "userProfile": {
       "attributes": [
         {
@@ -1074,7 +1171,11 @@
           "validations": {
             "length": {"min": 3, "max": 255},
             "username-prohibited-characters": {},
-            "up-username-not-idn-homograph": {}
+            "up-username-not-idn-homograph": {},
+            "pattern": {
+              "pattern": {{ printf "%s.*$" $usernamePattern | toJson }},
+              "error-message": "This username is reserved for Scout's services."
+            }
           },
           "permissions": {
             "view": ["admin", "user"],
@@ -1333,7 +1434,11 @@
         {
           "client": "fragment_reconciler_svc",
           "roles": ["manage-clients", "view-realm", "manage-realm"]
-        }
+        }{{- if eq (.Values.enableXnat | toString) "true" }},
+        {
+          "client": "xnat_role_reconciler_svc",
+          "roles": ["view-users"]
+        }{{- end }}
       ]{{- if eq (.Values.enableXnat | toString) "true" }},
       {{- /* The clientScope entry brings xnat-access along with aud=xnat. A
           fullScopeAllowed: false client (jupyterhub, every fragment client)

@@ -37,6 +37,10 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   `deployer_name` and `launchpad_imaging_group_*` are substituted inside double
   quotes, so they may not contain `"`, `\` or a control character;
   `gen_cluster_vars.py` rejects such values.
+  `keycloak_fragment_reconciler_offered_app_views` is the app views every Pluggable
+  App's principal may read: `ALL`, which Ansible defaults to, a
+  comma-separated list, or empty for none. It is a cluster-var because it is site
+  configuration.
 - **Chart/image refs** are stamped from the build-lane haul at config-artifact
   publish (placeholder in git, concrete only in the published artifact). Upstream
   chart versions are pinned in `versions.yaml` + Renovate-tracked.
@@ -71,7 +75,9 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
 
 ## Site prerequisites (Layer 0)
 A site provides these runtime dependencies before reconciling the artifact: cert-manager with the
-`scout-internal-ca` ClusterIssuer, External Secrets Operator + a `ClusterSecretStore`
+`scout-internal-ca` ClusterIssuer, trust-manager with the `scout-internal-ca` Bundle that
+publishes the CA's certificate to every namespace (ADR 0045; Ansible's `cert_manager` role and
+`scout_common` `cluster_issuer_setup` tasks install both), External Secrets Operator + a `ClusterSecretStore`
 (cloud), and on aws the `alb` IngressClass/IngressClassParams plus the IRSA roles in
 `required-secrets.md`. A site that seeds secrets from a Kustomization the artifact
 `dependsOn` must pre-create the scout namespaces; the artifact's copies carry

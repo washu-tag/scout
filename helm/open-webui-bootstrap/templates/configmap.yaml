@@ -78,19 +78,40 @@ data:
     {{- end }}
     {{ $tools | toJson }}
 
-  # Scout Explorer model payloads — one per scoutModels[].ui entry, plus a
-  # hide-base override per raw Ollama tag (unless hideBaseModels=false or the
-  # base name equals the explorer id). bootstrap.py inlines params.system_file
-  # as params.system before POSTing to /api/v1/models.
+  # Scout Explorer model payloads — one per scoutModels[].ui entry — plus a
+  # `plain` row for each other model the chart knows of (raw Ollama tags,
+  # scoutModels without ui, connection models without ui): file_context: false,
+  # inactive when hideBaseModels, and created with no access grants so it
+  # stays as hidden from users as a model with no row. bootstrap.py changes
+  # only file_context and is_active on a plain row that already exists, and
+  # inlines params.system_file as params.system.
   models.json: |-
     {{- $defaults := .Values.scoutDefaults -}}
     {{- $profile := printf "data:image/png;base64,%s" ($.Files.Get (printf "files/payloads/%s" $defaults.profileImageFile)) -}}
     {{- $hideBase := dig "hideBaseModels" true $defaults -}}
     {{- $publicRead := list (dict "principal_type" "user" "principal_id" "*" "permission" "read") -}}
+    {{- $noGrants := list -}}
+    {{- $plainMeta := dict "capabilities" (dict "file_context" false) -}}
     {{- $models := list -}}
     {{- range $m := .Values.scoutModels -}}
-    {{- if $m.ui -}}
+    {{- if not $m.ui -}}
+    {{- $models = append $models (dict
+        "id" $m.name
+        "base_model_id" nil
+        "name" $m.name
+        "meta" $plainMeta
+        "params" (dict)
+        "is_active" true
+        "access_grants" $noGrants
+        "plain" true
+    ) -}}
+    {{- else -}}
     {{- $modelId := default $m.name $m.ui.id -}}
+    {{- /* Set key by key: Sprig merge would let a default true beat a model's false */ -}}
+    {{- $caps := deepCopy (default (dict) $defaults.capabilities) -}}
+    {{- range $k, $v := (default (dict) $m.ui.capabilities) -}}{{- $_ := set $caps $k $v -}}{{- end -}}
+    {{- $tools := deepCopy (default (dict) $defaults.builtinTools) -}}
+    {{- range $k, $v := (default (dict) $m.ui.builtin_tools) -}}{{- $_ := set $tools $k $v -}}{{- end -}}
     {{- /* dig (not default) because preload: false would otherwise be coerced to true */ -}}
     {{- $preload := dig "preload" true $m -}}
     {{- $keepDefault := ternary $defaults.keepAliveResident $defaults.keepAliveCold $preload -}}
@@ -111,22 +132,23 @@ data:
             "description" (default "" $m.ui.description)
             "toolIds" (default $defaults.toolIds $m.ui.tool_ids)
             "suggestion_prompts" (default $defaults.suggestionPrompts $m.ui.suggestion_prompts)
-            "capabilities" (default $defaults.capabilities $m.ui.capabilities)
-            "builtinTools" (default $defaults.builtinTools $m.ui.builtin_tools)
+            "capabilities" $caps
+            "builtinTools" $tools
         )
         "params" $params
         "is_active" true
         "access_grants" $publicRead
     ) -}}
-    {{- if and $hideBase (ne $m.base $modelId) -}}
+    {{- if ne $m.base $modelId -}}
     {{- $models = append $models (dict
         "id" $m.base
         "base_model_id" nil
         "name" $m.base
-        "meta" (dict)
+        "meta" $plainMeta
         "params" (dict)
-        "is_active" false
-        "access_grants" $publicRead
+        "is_active" (not $hideBase)
+        "access_grants" $noGrants
+        "plain" true
     ) -}}
     {{- end -}}
     {{- end -}}
@@ -134,18 +156,22 @@ data:
     {{- range $c := .Values.openaiConnections -}}
     {{- range $m := $c.models -}}
     {{- $connModelId := ternary (printf "%s.%s" $c.prefixId $m.id) $m.id (not (empty $c.prefixId)) -}}
-    {{- if and (not $m.ui) $hideBase -}}
+    {{- if not $m.ui -}}
     {{- $models = append $models (dict
         "id" $connModelId
         "base_model_id" nil
         "name" $connModelId
-        "meta" (dict)
+        "meta" $plainMeta
         "params" (dict)
-        "is_active" false
-        "access_grants" $publicRead
+        "is_active" (not $hideBase)
+        "access_grants" $noGrants
+        "plain" true
     ) -}}
-    {{- end -}}
-    {{- if $m.ui -}}
+    {{- else -}}
+    {{- $caps := deepCopy (default (dict) $defaults.capabilities) -}}
+    {{- range $k, $v := (default (dict) $m.ui.capabilities) -}}{{- $_ := set $caps $k $v -}}{{- end -}}
+    {{- $tools := deepCopy (default (dict) $defaults.builtinTools) -}}
+    {{- range $k, $v := (default (dict) $m.ui.builtin_tools) -}}{{- $_ := set $tools $k $v -}}{{- end -}}
     {{- /* Objects, not JSON strings, so model control options merge in */ -}}
     {{- $params := dict
         "system_file" $defaults.systemPromptFile
@@ -167,8 +193,8 @@ data:
             "description" (default "" $m.ui.description)
             "toolIds" (default $defaults.toolIds $m.ui.tool_ids)
             "suggestion_prompts" (default $defaults.suggestionPrompts $m.ui.suggestion_prompts)
-            "capabilities" (default $defaults.capabilities $m.ui.capabilities)
-            "builtinTools" (default $defaults.builtinTools $m.ui.builtin_tools)
+            "capabilities" $caps
+            "builtinTools" $tools
         )
         "params" $params
         "is_active" true

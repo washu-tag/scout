@@ -1,0 +1,40 @@
+---
+- name: Set up the stand-ins ({{ case.name }})
+  ansible.builtin.include_tasks: fake-cluster.yaml
+  vars:
+    _cluster:
+      exec:
+        - { name: buildInfo, match: 'siteConfig/buildInfo', answers: ['200'] }
+        - { name: admin probe, match: '/xapi/users/username', answers: ['200'] }
+        - name: receivers
+          match: '-X GET http://localhost:8080/xapi/dicomscp;'
+          answers: ['{{ case.receivers }}']
+        - { name: change, match: '{{ case.change }}', answers: ['{{ case.reply }}'] }
+
+- name: Configure the DICOM receiver ({{ case.name }})
+  environment:
+    FAKE_K8S: '{{ _fake_k8s.path }}'
+  vars:
+    xnat_dicom_scp_receivers: [{ ae_title: XNAT, port: 8104 }]
+  block:
+    - name: Run configure_dicom_scp.yaml ({{ case.name }})
+      ansible.builtin.include_role:
+        name: '{{ _roles }}/xnat'
+        tasks_from: configure_dicom_scp
+
+    - name: Note that the setup passed ({{ case.name }})
+      ansible.builtin.set_fact:
+        _dicom_failure: ''
+  rescue:
+    - name: Note the failure message ({{ case.name }})
+      ansible.builtin.set_fact:
+        _dicom_failure: '{{ ansible_failed_result.msg }}'
+
+- name: Require XNAT's reply in the failure message ({{ case.name }})
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - case.message in _dicom_failure
+      - _calls == ['buildInfo', 'admin probe', 'receivers', 'change']
+  vars:
+    _calls: "{{ (lookup('file', _fake_k8s.path) | from_json).calls }}"

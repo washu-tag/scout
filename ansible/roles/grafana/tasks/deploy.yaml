@@ -235,6 +235,19 @@
     traefik_ca_secret_name: grafana-trusted-ca
     traefik_ca_secret_namespace: '{{ grafana_namespace }}'
 
+# Air-gapped, an init container pulls plugins from Harbor.
+- name: Let Grafana reach Harbor
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: staging_client
+  vars:
+    ns: '{{ grafana_namespace }}'
+    staging_client: grafana
+    staging_client_pod_labels:
+      app.kubernetes.io/name: grafana
+      app.kubernetes.io/instance: '{{ grafana_helm_chart_name }}'
+    staging_client_ports: "{{ [harbor_registry_url | urlsplit('port') | default(443, true)] if air_gapped | default(false) | bool else [] }}"
+
 - name: Deploy Grafana
   ansible.builtin.include_role:
     name: scout_common

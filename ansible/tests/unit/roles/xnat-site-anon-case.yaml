@@ -1,0 +1,45 @@
+---
+- name: Set up the stand-ins (site anon refused)
+  ansible.builtin.include_tasks: fake-cluster.yaml
+  vars:
+    _cluster:
+      exec:
+        - { name: buildInfo, match: 'siteConfig/buildInfo', answers: ['200'] }
+        - { name: admin probe, match: '/xapi/users/username', answers: ['200'] }
+        - name: settings
+          match: '-X GET http://localhost:8080/xapi/anonymize/settings;'
+          answers:
+            [
+              "200\n{\"sitewideAnonymizationScript\": \"\", \"enableSitewideAnonymizationScript\": false}",
+            ]
+        - name: change
+          match: '-X POST .*8080/xapi/anonymize/settings;'
+          answers: ["400\nscript line 1 is not valid"]
+
+- name: Configure the site-wide anonymization (site anon refused)
+  environment:
+    FAKE_K8S: '{{ _fake_k8s.path }}'
+  vars:
+    _xnat_site_anon_enabled: true
+  block:
+    - name: Run configure_site_anon.yaml (site anon refused)
+      ansible.builtin.include_role:
+        name: '{{ _roles }}/xnat'
+        tasks_from: configure_site_anon
+
+    - name: Note that the setup passed (site anon refused)
+      ansible.builtin.set_fact:
+        _site_anon_failure: ''
+  rescue:
+    - name: Note the failure message (site anon refused)
+      ansible.builtin.set_fact:
+        _site_anon_failure: '{{ ansible_failed_result.msg }}'
+
+- name: Require XNAT's reply in the failure message (site anon refused)
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - "'site anon settings: POST /xapi/anonymize/settings failed: 400\nscript line 1 is not valid' in _site_anon_failure"
+      - _calls == ['buildInfo', 'admin probe', 'settings', 'change']
+  vars:
+    _calls: "{{ (lookup('file', _fake_k8s.path) | from_json).calls }}"

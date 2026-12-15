@@ -3,6 +3,7 @@ package edu.washu.tag.keycloak.events;
 import static org.keycloak.models.utils.KeycloakModelUtils.runJobInTransaction;
 
 import edu.washu.tag.keycloak.requiredactions.ScoutTermsRequiredAction;
+import java.io.IOException;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
@@ -26,8 +27,10 @@ import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.ThemeManager;
 import org.keycloak.models.UserModel;
+import org.keycloak.representations.idm.GroupRepresentation;
 import org.keycloak.theme.Theme;
 import org.keycloak.theme.freemarker.FreeMarkerProvider;
+import org.keycloak.util.JsonSerialization;
 
 /**
  * Event listener provider that gates user-pending and admin-approval emails on
@@ -127,8 +130,18 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
         return event.getResourceType() == ResourceType.GROUP_MEMBERSHIP
                 && (event.getOperationType() == OperationType.CREATE || event.getOperationType() == OperationType.DELETE)
                 && event.getRealmId() != null
-                && event.getRepresentation() != null
-                && event.getRepresentation().contains(SCOUT_USER_GROUP);
+                && SCOUT_USER_GROUP.equals(groupName(event.getRepresentation()));
+    }
+
+    private static String groupName(String representation) {
+        if (representation == null) {
+            return null;
+        }
+        try {
+            return JsonSerialization.readValue(representation, GroupRepresentation.class).getName();
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     /**

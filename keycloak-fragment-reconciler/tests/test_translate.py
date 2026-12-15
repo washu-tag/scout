@@ -15,9 +15,9 @@ import os
 from pathlib import Path
 
 import pytest
-from conftest import HOSTNAME, fragment_text, with_fields
+from conftest import HOSTNAME, fragment_text, principal_text, with_fields
 
-from scout_keycloak_fragment_reconciler import translate
+from scout_keycloak_fragment_reconciler import principal, translate
 from scout_keycloak_fragment_reconciler.fragment import parse
 
 GOLDEN = Path(__file__).parent / "golden"
@@ -52,6 +52,17 @@ def rendered(text: str, *, source: str = "demo/hello-keycloak") -> dict:
     }
 
 
+def rendered_principal(text: str, *, source: str = "demo/broker-keycloak") -> dict:
+    spec = principal.parse(text)
+    return {
+        "client": translate.representation(spec, secret="REDACTED", source=source),
+        "roles": translate.role_representations(spec),
+        "protocolMappers": translate.protocol_mappers(spec),
+        "tierEdges": translate.tier_edges(spec),
+        "capabilityScopes": translate.capability_scopes(spec),
+    }
+
+
 def assert_golden(name: str, actual: dict) -> None:
     path = GOLDEN / f"{name}.json"
     serialized = json.dumps(actual, indent=2, sort_keys=True) + "\n"
@@ -69,6 +80,9 @@ class TestGolden:
 
     def test_minimal(self):
         assert_golden("minimal", rendered(MINIMAL))
+
+    def test_app_principal(self):
+        assert_golden("app-principal", rendered_principal(principal_text()))
 
 
 class TestScoutDecidesNotTheApp:
@@ -196,6 +210,22 @@ class TestDrift:
         drift = translate.client_drift(live, desired)
         assert f"attributes.{translate.STAMP_ATTRIBUTE}" in drift
 
+    def test_a_grant_on_a_client_is_drift_and_merging_clears_it(self):
+        """A clientId that was a principal must not keep its grant as a client."""
+        desired = rendered(fragment_text())["client"]
+        attributes = {**desired["attributes"], translate.APP_VIEWS_ATTRIBUTE: "v"}
+        live = {**desired, "attributes": attributes}
+        drift = translate.client_drift(live, desired)
+        assert drift == [f"attributes.{translate.APP_VIEWS_ATTRIBUTE}"]
+        merged = translate.merged_attributes(live, desired)
+        assert merged[translate.APP_VIEWS_ATTRIBUTE] == ""
+
+    def test_an_empty_attribute_is_an_absent_one(self):
+        desired = rendered_principal(principal_text())["client"]
+        live = {**desired, "attributes": {**desired["attributes"]}}
+        desired["attributes"]["post.logout.redirect.uris"] = ""
+        assert translate.client_drift(live, desired) == []
+
     def test_merging_attributes_keeps_what_we_do_not_manage(self):
         desired = rendered(fragment_text())["client"]
         live = {"attributes": {"some.operator.note": "keep me"}}
@@ -291,3 +321,31 @@ class TestMapperDrift:
         write, delete = translate.mapper_drift(live, desired)
         assert write == []
         assert delete == ["sneaky-audience"]
+
+
+class TestAppPrincipalRepresentation:
+    """What an AppPrincipal has no syntax for, asserted rather than assumed."""
+
+    def test_only_the_client_credentials_grant(self):
+        client = rendered_principal(principal_text())["client"]
+        assert client["serviceAccountsEnabled"] is True
+        assert client["standardFlowEnabled"] is False
+        assert client["implicitFlowEnabled"] is False
+        assert client["directAccessGrantsEnabled"] is False
+        assert client["fullScopeAllowed"] is False
+        assert client["redirectUris"] == [] and client["webOrigins"] == []
+        attributes = client["attributes"]
+        assert attributes[translate.TOKEN_EXCHANGE_ATTRIBUTE] == "false"
+        assert attributes[translate.TOKEN_LIFESPAN_ATTRIBUTE] == "60"
+
+    def test_nothing_to_grant_a_user(self):
+        rendered = rendered_principal(principal_text())
+        assert rendered["roles"] == []
+        assert rendered["protocolMappers"] == []
+        assert rendered["tierEdges"] == {}
+
+    def test_the_grant_is_sorted_so_reordering_is_not_drift(self):
+        a = rendered_principal(principal_text(views=("b_view", "a_view")))["client"]
+        b = rendered_principal(principal_text(views=("a_view", "b_view")))["client"]
+        assert a["attributes"][translate.APP_VIEWS_ATTRIBUTE] == "a_view,b_view"
+        assert translate.client_drift(a, b) == []

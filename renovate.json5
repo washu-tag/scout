@@ -29,8 +29,10 @@
   },
 
   // Dependency dashboard (GitHub issue) for overview of all detected dependencies
-  "dependencyDashboard": true,
-  "dependencyDashboardOSVVulnerabilitySummary": "all",
+  "dependencyDashboard": {
+    "enabled": true,
+    "osvVulnerabilitySummary": "all"
+  },
 
   // Limit concurrent PRs to avoid noise
   "prConcurrentLimit": 5,
@@ -56,6 +58,12 @@
       "matchDepNames": ["quay.io/keycloak/keycloak", "apache/superset"],
       "enabled": false
     },
+    // Keycloak pins the wrapper version it tests; it moves with the server bump (note below).
+    {
+      "matchManagers": ["gradle"],
+      "matchPackageNames": ["software.amazon.jdbc:aws-advanced-jdbc-wrapper"],
+      "enabled": false
+    },
     {
       "matchDepNames": ["quay.io/jupyter/scipy-notebook"],
       "versioning": "regex:^python-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
@@ -64,6 +72,12 @@
     {
       "matchFileNames": ["extractor/hl7-transformer/pyproject.toml"],
       "rangeStrategy": "bump"
+    },
+    // temporalio 1.36+ needs Python 3.11; the transformer image has 3.10 (#1135).
+    {
+      "matchFileNames": ["extractor/hl7-transformer/pyproject.toml"],
+      "matchPackageNames": ["temporalio"],
+      "allowedVersions": "<1.36"
     },
     // k3s uses non-standard versioning (v1.34.1+k3s1); regex versioning
     // keeps the +k3s suffix locked and tracks the build number
@@ -164,7 +178,8 @@
     {
       "matchDepNames": ["quay.io/keycloak/keycloak"],
       "prBodyNotes": [
-        "**Operator-manifest reminder:** The Keycloak Operator and its CRDs come from the keycloak-k8s-resources release at the new tag, which this diff doesn't show. Check the [release diff](https://github.com/keycloak/keycloak-k8s-resources/compare/{{{currentValue}}}...{{{newValue}}}) for objects it drops or renames: Flux prunes those, except CRDs."
+        "**Operator-manifest reminder:** The Keycloak Operator and its CRDs come from the keycloak-k8s-resources release at the new tag, which this diff doesn't show. Check the [release diff](https://github.com/keycloak/keycloak-k8s-resources/compare/{{{currentValue}}}...{{{newValue}}}) for objects it drops or renames: Flux prunes those, except CRDs.",
+        "**JDBC wrapper reminder:** Set `awsJdbcWrapperVersion` in `keycloak/event-listener/build.gradle` to `aws-jdbc-wrapper.version` in [keycloak-parent {{{newValue}}}](https://repo1.maven.org/maven2/org/keycloak/keycloak-parent/{{{newValue}}}/keycloak-parent-{{{newValue}}}.pom)."
       ]
     },
     {
@@ -182,8 +197,22 @@
       ],
       "groupName": "Valkey chart + images",
       "prBodyNotes": [
-        "**Version-coupling reminder:** `valkey_image_tag` must equal the Valkey chart's appVersion, and `redis_exporter_image_tag` its `metrics.exporter.image.tag` default. When the chart bumps, set both from the new chart's values."
+        "**Version-coupling reminder:** `valkey_image_tag` must stay on the same minor version as the Valkey chart's appVersion, and `redis_exporter_image_tag` on the same minor as the chart's `metrics.exporter.image.tag` default; newer patches are fine. The `allowedVersions` regexes on both images in `renovate.json5` hold them there. When the chart moves to a new minor of either, update both regexes and `versions.yaml` together."
       ]
+    },
+    // The Valkey images are pinned only so offline bundles carry them (#1054),
+    // so they stay on the minor versions the chart ships (appVersion 9.1,
+    // exporter default v1.79). Renovate looks the chart and images up
+    // independently, so these hold the images to those minors; patches are
+    // fine. On a chart bump that changes either minor, update the regex here,
+    // the tag in versions.yaml and its deploy/ mirrors together.
+    {
+      "matchDepNames": ["valkey/valkey"],
+      "allowedVersions": "/^9\\.1\\.\\d+$/"
+    },
+    {
+      "matchDepNames": ["ghcr.io/oliver006/redis_exporter"],
+      "allowedVersions": "/^v1\\.79\\.\\d+$/"
     },
     {
       "matchDepNames": ["open-webui", "ghcr.io/open-webui/open-webui"],

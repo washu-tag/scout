@@ -129,6 +129,18 @@ def test_missing_direct_var_reported(values, required):
     assert "timezone" in missing
 
 
+def test_a_list_is_comma_separated(values, required):
+    """An Ansible-shaped list, which the charts take comma-separated."""
+    views = ["patient_id_links", "other_view"]
+    data = build(
+        dict(values, keycloak_fragment_reconciler_offered_app_views=views), required
+    )
+    assert (
+        data["keycloak_fragment_reconciler_offered_app_views"]
+        == "patient_id_links,other_view"
+    )
+
+
 def test_double_quoted_matches_the_bases():
     """DOUBLE_QUOTED lists exactly the keys the deploy/ bases wrap in ${dq}."""
     wrapped = set()

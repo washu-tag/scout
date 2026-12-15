@@ -10,5 +10,37 @@
   register: _xnat_api_ready
   changed_when: false
   retries: 45
-  delay: 20
+  delay: '{{ _xnat_api_wait_delay | default(20) }}'
   until: (_xnat_api_ready.stdout | default('')) == '200'
+
+# On a first boot XNAT answers before it creates admin; refusals before then do not
+# count toward XNAT's failed-login lock. Few tries, far apart: with a wrong
+# xnat_admin_password each refusal counts, and under XNAT's default site settings
+# (maxFailedLogins 20, maxFailedLoginsLockoutDuration 1 hour) 20 in a row lock admin.
+- name: Wait until the XNAT REST API accepts admin
+  no_log: true
+  kubernetes.core.k8s_exec:
+    namespace: '{{ xnat_namespace }}'
+    pod: '{{ xnat_helm_release_name }}-0'
+    container: xnat
+    command: >-
+      sh -c "curl -s -o /dev/null -w '%{http_code}' --max-time 10
+      -H 'Authorization: Basic {{ ("admin:" ~ xnat_admin_password) | b64encode }}'
+      http://localhost:8080/xapi/users/username"
+  register: _xnat_admin_ready
+  changed_when: false
+  failed_when: false
+  retries: 5
+  delay: '{{ _xnat_api_wait_delay | default(180) }}'
+  until: (_xnat_admin_ready.stdout | default('')) == '200'
+
+- name: Require the XNAT REST API to accept admin
+  ansible.builtin.assert:
+    that: (_xnat_admin_ready.stdout | default('')) == '200'
+    fail_msg: >-
+      XNAT's REST API did not accept admin with xnat_admin_password in 6 tries over
+      15 minutes (last HTTP status: {{ _xnat_admin_ready.stdout | default('none') }}).
+      401 means admin does not exist yet, or has another password in XNAT. Check the
+      XNAT pod's log; if the password differs, set xnat_admin_password to it before
+      the next deploy, because XNAT locks an account after repeated refused sign-ins.
+    quiet: true

@@ -16,7 +16,8 @@ Job against the apache/superset chart's image. The Job:
 3. Runs `import.py`, a force-overwrite Python pass — updates `params`,
    `query_context`, and `position_json` on existing-by-UUID assets, because
    Superset's v1 importer silently skips those. Also remaps `chartId` numeric
-   references in `position_json` / `json_metadata` to the actual DB IDs.
+   references in `position_json` / `json_metadata` to the actual DB IDs, then
+   deletes the assets Scout no longer ships (see [Removing assets](#removing-assets)).
 
 The Job is a Helm hook (`post-install,post-upgrade` + `before-hook-creation`),
 so it runs on every install and upgrade. Its pod template carries a
@@ -33,23 +34,20 @@ files/analytics/
 ├── metadata.yaml
 ├── charts/
 │   ├── core/         # 10 charts on the Scout main dashboard
-│   ├── quality/      #  8 charts on the Quality & TAT dashboard
-│   └── patients/     # 12 charts on the Patients dashboard
+│   └── quality/      #  8 charts on the Quality & TAT dashboard
 ├── dashboards/
 │   ├── core/
-│   ├── quality/
-│   └── patients/
+│   └── quality/
 └── datasets/
     └── Scout_Data_Lake/
-        ├── core/         # reports_latest, reports_dx, reports (raw scale)
-        └── patients/     # patients_longitudinal, reports_dx_epic_view, patient_cohort_events
+        └── core/         # reports_latest, reports_dx, reports (raw scale)
 ```
 
 `values.yaml` enables bundles by name:
 
 ```yaml
 bundles:
-  enabled: [core, patients]   # add quality to install it too
+  enabled: [core]   # add quality to install it too
 ```
 
 The chart's templates iterate the list and `.Files.Glob` only the matching
@@ -98,9 +96,8 @@ checksum/config annotation changes, Helm replaces the Job under
 ### Why bundles instead of one big import?
 
 The Quality & TAT dashboard includes experimental features and depends on a
-data product (TAT calculations) not every Scout site runs, so it's opt-in. The Scout core and
-Patients dashboards ship by default — Patients reads the patient-resolved
-Epic-MPI views, which the transformer creates in standard deploys.
+data product (TAT calculations) not every Scout site runs, so it's opt-in. The Scout core
+dashboard ships by default.
 
 ### Why the force-overwrite Python pass on top of `import-dashboards`?
 
@@ -121,11 +118,14 @@ so this chart can take it over cleanly. The well-known name is the
 coordination handle. There's only ever one scout-dashboards install per
 cluster, so the lack of fullname-prefixing doesn't cause collisions.
 
-## One-way sync
+## Removing assets
 
-The Job only imports / updates. It never deletes. Removing a bundle from
-`bundles.enabled` or removing a file from a bundle stops new installs from
-receiving those assets but doesn't remove already-imported dashboards /
-charts / datasets from existing Superset installations. To drop a stale
-asset, delete it via the Superset UI or via a `superset fab` invocation (or
-surgically via SQLAlchemy in the Superset pod).
+The Job deletes only the assets listed in `RETIRED_DASHBOARDS`, `RETIRED_CHARTS`
+and `RETIRED_DATASETS` in `import.py`, which earlier Scout releases shipped. It
+keeps any that a user's own dashboard, chart or alert still uses, and its log
+names them. To retire an asset Scout ships, delete its file and add its UUID
+there.
+
+Removing a bundle from `bundles.enabled` or a file from a bundle stops new
+installs from receiving those assets but leaves them on existing installs. To
+drop one there, delete it in the Superset UI.

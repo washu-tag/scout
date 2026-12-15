@@ -19,6 +19,8 @@ export const CATALOG_KIND = 'Catalog';
 export const TITLE_MAX = 60;
 export const DESCRIPTION_MAX = 200;
 export const BADGE_MAX = 24;
+// How far along an app is, shown as a pill on its chip's top edge. Not a status: that's `badge`.
+export const STAGES = ['early-access', 'beta'] as const;
 export const ICON_DATA_MAX_CHARS = 16 * 1024;
 
 // Where a chip lands when it names no group. The core catalog defines the
@@ -89,6 +91,7 @@ const chipBase = {
     .max(ICON_DATA_MAX_CHARS, `iconData must be at most ${ICON_DATA_MAX_CHARS} characters`),
   tone: z.enum(TONE_NAMES),
   badge: z.object(badgeShape),
+  stage: z.enum(STAGES),
   link: linkSchema,
   newTab: z.boolean(),
   sandbox: z.boolean(),
@@ -220,6 +223,7 @@ const chipSchema = z.object({
   iconData: caughtOptional('iconData', chipBase.iconData),
   tone: caught('tone', chipBase.tone, CHIP_FALLBACKS.tone),
   badge: caughtOptional('badge', badgeSchema),
+  stage: caughtOptional('stage', chipBase.stage),
   link: chipBase.link,
   newTab: caught('newTab', chipBase.newTab, CHIP_FALLBACKS.newTab),
   // Fails closed like audience: an invalid value rejects the chip rather than

@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { HiArrowRight, HiChevronLeft, HiChevronRight, HiOutlineExclamation } from 'react-icons/hi';
 import { DEFAULT_ICON, ICONS } from '@/lib/catalog/icons';
 import { ChipBadge } from '@/components/catalog/ChipBadge';
+import { ChipStage } from '@/components/catalog/ChipStage';
 import { ChipAnchor } from '@/components/shell/ChipAnchor';
 import { TONES } from '@/lib/catalog/tones';
 import type { RenderChip, RenderGroup, RenderModel } from '@/lib/catalog/types';
@@ -64,7 +65,7 @@ const ChipCard = ({ chip, large }: { chip: RenderChip; large: boolean }) => {
   return (
     <ChipAnchor
       chip={chip}
-      className={`group flex flex-wrap content-between items-start no-underline transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${SURFACE} ${tone.hoverBorder} ${tone.hoverShadow} ${
+      className={`group relative flex flex-wrap content-between items-start no-underline transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${SURFACE} ${tone.hoverBorder} ${tone.hoverShadow} ${
         large ? 'gap-x-4 gap-y-3 p-5 rounded-2xl shadow-sm' : 'gap-x-3 gap-y-2.5 p-4 rounded-[14px]'
       }`}
     >
@@ -92,6 +93,7 @@ const ChipCard = ({ chip, large }: { chip: RenderChip; large: boolean }) => {
           <ChipBadge chip={chip} />
         </span>
       )}
+      <ChipStage stage={chip.stage} edge="right-3.5" />
     </ChipAnchor>
   );
 };
@@ -107,6 +109,7 @@ const ChipRow = ({ chip }: { chip: RenderChip }) => (
         <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
           {chip.title}
         </span>
+        <ChipStage stage={chip.stage} />
         <ChipBadge chip={chip} />
       </span>
       <span className={`text-[13px] ${MUTED}`}>{chip.description}</span>
@@ -123,7 +126,7 @@ const ChipTile = ({ chip }: { chip: RenderChip }) => {
     <ChipAnchor
       chip={chip}
       title={chip.description}
-      className={`flex flex-wrap items-center gap-x-2.5 gap-y-2 px-3 py-2.5 rounded-[14px] no-underline transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${SURFACE} ${tone.hoverBorder} ${tone.hoverShadow}`}
+      className={`relative flex flex-wrap items-center gap-x-2.5 gap-y-2 px-3 py-2.5 rounded-[14px] no-underline transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${SURFACE} ${tone.hoverBorder} ${tone.hoverShadow}`}
     >
       <ToneIcon chip={chip} size="w-[34px] h-[34px] rounded-[9px]" />
       <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 dark:text-slate-100">
@@ -134,6 +137,7 @@ const ChipTile = ({ chip }: { chip: RenderChip }) => {
           <ChipBadge chip={chip} />
         </span>
       )}
+      <ChipStage stage={chip.stage} edge="right-2.5" />
     </ChipAnchor>
   );
 };

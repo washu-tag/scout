@@ -13,6 +13,12 @@
   ],
   "contributes": {
     "configurationDefaults": {
+      "chat.agentSkillsLocations": {
+        "~/.scout-vscode/skills": true
+      },
+      "chat.instructionsFilesLocations": {
+        "~/.scout-vscode/instructions": true
+      },
       "files.exclude": {
         "Scout/..*": true,
         "**/.ipynb_checkpoints": true,
@@ -30,6 +36,7 @@
         ".local": true,
         ".profile": true,
         ".python_history": true,
+        ".scout-vscode": true,
         ".viminfo": true,
         ".vscode-oss-shared": true,
         ".wget-hsts": true

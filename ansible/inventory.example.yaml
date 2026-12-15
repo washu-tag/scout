@@ -117,6 +117,14 @@ staging:
     # harbor_dockerhub_proxy_username: <account>
     # harbor_dockerhub_proxy_password: $(echo $DOCKERHUB_TOKEN | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
 
+    # Model gateways that notebooks and Open WebUI call through Squid's LLM port:
+    # squid_llm_domains:
+    #   - aiapi.wustl.edu
+    # Squid serves only the production cluster nodes, found from each node's route to the
+    # staging node. Set this to override them, e.g. behind NAT:
+    # squid_client_cidrs:
+    #   - 10.27.107.11/32
+
     # Traefik
     tls_cert_path: ''
     tls_key_path: ''
@@ -191,6 +199,12 @@ k3s_cluster:
     # Best practice for upgrades: Test version upgrades in your staging
     # environment before applying them to production. For example:
     #   ansible-playbook -e "k3s_version=v1.35.0+k3s1" playbooks/k3s.yaml
+
+    # Air-gapped, every namespace's staging guard blocks pods from the staging node: the
+    # addresses its names resolve to on the first server node, and its own addresses.
+    # Add any other route to it, such as a NAT address:
+    # staging_guard_addresses:
+    #   - 203.0.113.10
 
     # Namespaces - Scout uses 6 consolidated namespaces by default
     # Core infrastructure (PostgreSQL, Valkey, Keycloak, OAuth2-Proxy, Launchpad)
@@ -317,6 +331,10 @@ k3s_cluster:
     # Valkey
     #---------------------------------------------------------------------------
     valkey_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+    # Cache instance (evictable query results): one password per ACL user.
+    valkey_cache_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+    valkey_cache_report_viewer_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+    valkey_cache_superset_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
 
     #---------------------------------------------------------------------------
     # OAuth2 Proxy
@@ -355,9 +373,15 @@ k3s_cluster:
     keycloak_report_viewer_svc_client_secret: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
     # The fragment reconciler's principal (ADR 0037)
     keycloak_fragment_reconciler_svc_client_secret: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+    # App views offered to every Pluggable App's principal, which it
+    # reads unfiltered through Trino. Default is ALL; [] offers none.
+    # keycloak_fragment_reconciler_offered_app_views: [patient_id_links]
     # XNAT's confidential OIDC client secret. Required only when enable_xnat is
     # true. See the XNAT section below.
     # keycloak_xnat_client_secret: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+    # The XNAT role reconciler's principal. Required only when enable_xnat is
+    # true. See the XNAT section below.
+    # keycloak_xnat_role_reconciler_svc_client_secret: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
     # SMTP configuration (optional)
     keycloak_smtp_host: ''
     keycloak_smtp_port: ''
@@ -367,6 +391,14 @@ k3s_cluster:
     keycloak_smtp_ssl: ''
     keycloak_smtp_starttls: ''
 
+    # Groups this site declares. Admins add and remove their members from the
+    # launchpad user console. A group grants nothing by itself: map it where it
+    # is read, for example in xnat_role_reconciler_mappings.
+    # keycloak_site_groups:
+    #   - name: xnat-form-manager
+    #     display_name: Form managers
+    #     description: Can build and publish custom forms in XNAT
+    #
     # Terms of Use text — override the body with your institution's HTML blob.
     # Leave unset to use the WashU defaults baked into the scout login theme.
     # termsBody is rendered inside the terms page between the title and the
@@ -408,8 +440,14 @@ k3s_cluster:
     # deploy XNAT behind oauth2-proxy with Keycloak SSO. enable_xnat is set in
     # all.vars (top of file), not here.
     #
-    # NOTE: toggling enable_xnat true -> false deletes the xnat Keycloak client
-    # on the next auth deploy, orphaning provisioned XNAT users.
+    # NOTE: toggling enable_xnat true -> false leaves the xnat Keycloak client
+    # and its xnat-access role in Keycloak (keycloak-config-cli runs in no-delete
+    # mode); delete them by hand in the Keycloak admin console. The toggle does
+    # remove the grant of xnat-access from the groups /scout-user and
+    # /scout-admin, so Keycloak sign-in to an XNAT that still runs is refused.
+    # The Keycloak client xnat_role_reconciler_svc (the XNAT role reconciler's
+    # service account, with the realm-management role view-users) also stays;
+    # delete it by hand too.
     #
     # Required when enable_xnat is true:
     # - the password for XNAT's Postgres cluster, and
@@ -417,6 +455,20 @@ k3s_cluster:
     #   (replacing the default admin:admin). The deploy fails if it is unset.
     # xnat_postgres_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
     # xnat_admin_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+    #
+    # XNAT role reconciler (roles/xnat_role_reconciler/README.md):
+    # XNAT site roles follow Keycloak groups. Also required when enable_xnat is
+    # true: the password of its own local XNAT account. Its Keycloak client
+    # secret is in the keycloak section above.
+    # xnat_role_reconciler_xnat_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+    # Set true before adding the reconciler to an XNAT with XNAT site roles
+    # granted by hand; review the planned changes, then set false again.
+    # xnat_role_reconciler_dry_run: true
+    # The default list maps /scout-admin to Administrator; setting the
+    # variable replaces the whole list.
+    # xnat_role_reconciler_mappings:
+    #   - { keycloak_group: /scout-admin, xnat_role: Administrator }
+    #   - { keycloak_group: /xnat-form-manager, xnat_role: CustomFormManager }
     #
     # XNAT's Postgres cluster. Role defaults are sized for dev; a production
     # starting point (storage can't be enlarged later on local-path):
@@ -719,11 +771,10 @@ k3s_cluster:
     # jupyter_cull_remove_named_servers: true    # Remove all server types
     # jupyter_cull_concurrency: 10               # Parallel culling operations
 
-    # Egress network policy: allow notebook pods to reach a private IP range
-    # Required when package_proxy_mode is 'nexus' and the staging node is on
-    # a private network (10.x, 172.16.x, 192.168.x). Must be in CIDR notation;
-    # use /32 for a single IP (e.g. '10.27.107.145/32') or a broader range
-    # for a subnet (e.g. '10.27.107.0/24').
+    # Egress network policy: allow notebook pods to reach a private IP range.
+    # Air-gapped, notebooks reach the staging node's ports without it, and it never
+    # opens the staging node. Must be in CIDR notation; use /32 for a single IP
+    # (e.g. '10.27.107.145/32') or a broader range for a subnet (e.g. '10.27.107.0/24').
     # jupyter_egress_allow_cidr: '10.27.107.0/24'
 
     #---------------------------------------------------------------------------
@@ -763,10 +814,10 @@ k3s_cluster:
         cpu: 2
         memory: 8Gi
     # Superset dashboard bundles to install. Built-in bundles: core (Scout
-    # main dashboard), quality (Quality & TAT dashboard), patients. Removing a
+    # main dashboard), quality (Quality & TAT dashboard). Removing a
     # bundle later won't remove already-imported assets — drop them via the
     # Superset UI if needed.
-    # scout_dashboard_bundles: [core, quality, patients]
+    # scout_dashboard_bundles: [core, quality]
 
     #---------------------------------------------------------------------------
     # Hive Metastore
@@ -794,6 +845,9 @@ k3s_cluster:
     trino_coordinator_cpu_limit: 3
     # Override query memory allocation if needed (default: 0.3 = 30% of heap per Trino docs)
     # trino_per_node_query_memory_fraction: 0.3
+    # Longest query text Trino accepts, in characters (default 3,000,000).
+    # Raising it needs a larger trino_coordinator_max_heap; see inventory.md.
+    # trino_query_max_length: 3000000
 
     #---------------------------------------------------------------------------
     # Extractor

@@ -51,7 +51,7 @@ vulnerabilities:
       - opt/spark/jars/parquet-jackson-1.17.0.jar
       - opt/spark/jars/jackson-core-2.21.2.jar
       - opt/spark/yarn/spark-4.2.0-yarn-shuffle.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: >-
       Upstream Jackson async-parser limit bypass (GHSA-r7wm-3cxj-wff9).
       Scout reads HL7 as text and uses Delta, without an async JSON request
@@ -62,7 +62,7 @@ vulnerabilities:
       - opt/spark/jars/parquet-jackson-1.17.0.jar
       - opt/spark/jars/jackson-core-2.21.2.jar
       - opt/spark/yarn/spark-4.2.0-yarn-shuffle.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: >-
       Upstream Jackson numeric-string coercion can consume excessive CPU.
       No JSON request body is ingested by the worker, but transitive parser
@@ -73,7 +73,7 @@ vulnerabilities:
       - opt/spark/jars/parquet-jackson-1.17.0.jar
       - opt/spark/jars/jackson-core-2.21.2.jar
       - opt/spark/yarn/spark-4.2.0-yarn-shuffle.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: >-
       Upstream Jackson DataInput parsing can exhaust memory on malformed tokens.
       Scout does not directly create DataInput JSON parsers; accept residual
@@ -84,7 +84,7 @@ vulnerabilities:
       - opt/spark/jars/parquet-jackson-1.17.0.jar
       - opt/spark/jars/jackson-databind-2.21.2.jar
       - opt/spark/yarn/spark-4.2.0-yarn-shuffle.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: >-
       Upstream Jackson retains unknown polymorphic type IDs with a fallback.
       Scout does not configure this JSON mapping; accept residual transitive
@@ -95,7 +95,7 @@ vulnerabilities:
       - opt/spark/jars/parquet-jackson-1.17.0.jar
       - opt/spark/jars/jackson-databind-2.21.2.jar
       - opt/spark/yarn/spark-4.2.0-yarn-shuffle.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: >-
       Upstream Jackson identity-enabled collections can cause quadratic CPU work.
       Scout does not configure identity-enabled JSON mappings; accept residual
@@ -121,7 +121,7 @@ vulnerabilities:
       - opt/spark/jars/spark-network-common_2.13-4.2.0.jar
       - opt/spark/jars/hadoop-client-runtime-3.5.0.jar
       - opt/spark/jars/connect-repl/spark-connect-client-jvm_2.13-4.2.0.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: >-
       Guava deserialization DoS in Spark's bundled and shaded copies; no Spark
       release ships a fixed Guava yet. The worker never Java-deserializes
@@ -129,7 +129,7 @@ vulnerabilities:
   - id: CVE-2026-93451
     paths:
       - opt/spark/jars/snappy-java-1.1.10.8.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: &spark-snappy >-
       snappy-java bundled by Spark; no Spark release ships a fixed version yet.
       The worker only decompresses its own shuffle blocks and the Parquet files
@@ -138,5 +138,5 @@ vulnerabilities:
   - id: CVE-2026-108106
     paths:
       - opt/spark/jars/snappy-java-1.1.10.8.jar
-    expired_at: 2026-12-01
+    expired_at: 2027-01-31
     statement: *spark-snappy

@@ -123,7 +123,8 @@ actions:
 | `endpointUrl`                            | yes      | —       | POSTed to when the button is clicked. Must be `http(s)` with a real host.                                           |
 | `invokeToken`                            | no       | —       | Forwarded as `X-Report-Viewer-Action-Token`. See [Securing a backend-call target](#securing-a-backend-call-target). |
 
-report-viewer POSTs `{search_id, sql, username, reports, cohort_truncated}` to
+report-viewer POSTs
+`{search_id, sql, username, reports, cohort_truncated, filters, dropped_report_count}` to
 `endpointUrl` — `reports` is the resolved cohort as
 `{primary_report_identifier, accession_number}` pairs, not just the raw SQL, capped at
 the same row limit the SPA itself uses (`REPORT_VIEWER_MAX_COHORT_ROWS`, 50000 by
@@ -137,11 +138,24 @@ report-viewer never inspects what your service actually does with the cohort.
 `reports` reflects whatever the SPA is currently showing, not necessarily the whole
 saved search: if the user has active client-side filters on the results grid, the SPA
 sends only the currently-visible rows' ids, and report-viewer intersects that against
-the real (Trino-resolved) cohort before forwarding — an id the SPA submits that isn't
-actually part of the search is silently dropped, never trusted on its own. Clicking a
-backend-call button always means "these studies" — whatever's currently filtered — the
-same scope Download CSV already exports, not "the entire search" regardless of what's
-on screen.
+the real (Trino-resolved) cohort before forwarding. A submitted id is never trusted on
+its own: one missing from the cohort (the data changed since the page loaded, or a
+search that isn't repeatable re-ran differently) is looked up directly as the user, so
+OPA decides, and sent only if the user can read it. Ids the user can't read, or that no
+longer exist, aren't sent; the user is warned how many, and `dropped_report_count`
+gives your service the same number (0 when none were dropped). Clicking a backend-call
+button always means "these studies" — whatever's currently filtered — the same scope
+Download CSV already exports,
+not "the entire search" regardless of what's on screen. The cohort comes from the same
+cached result the page loaded, when it's still cached, so a click acts on the rows the
+user is looking at.
+
+`sql` is the saved search before those filters. `filters` lists them as readable text,
+one entry per filter (for example `modality in (CT, MR)`), and is empty when none are
+active. If your service records the query behind a cohort, record `filters` alongside
+`sql`. The text comes from the browser; report-viewer forwards at most 16 entries, cuts any
+entry over 10,000 characters to that length ending in `…`, and does not check it against
+`reports`.
 
 There is no values field for a `client`-type action (page-specific frontend logic, like
 Download CSV) — that needs a handler already registered in report-viewer's own
@@ -277,12 +291,27 @@ NetworkPolicy together constrain *who* can reach your endpoint at all — they s
 about the specific content of a given request beyond "this came from something that
 could reach this endpoint with the right token," which in a correctly-isolated
 deployment means report-viewer itself. Report-viewer resolves the `reports` list from
-Trino server-side before sending it (`invoke_search_action`'s `visible_report_ids`
-handling only ever narrows that resolved cohort, never adds to it) — this contract
-doesn't add any further verification on top of trusting that resolution. If your target
+Trino server-side, as the user, before sending it: the search's cohort, narrowed to the
+visible ids, plus any visible ids outside it that the user can read. So every report
+sent is one the user can read, but not necessarily one the search's `sql` returns now;
+don't treat `reports` as proof of what that `sql` matched. This contract doesn't add any
+further verification on top of trusting that resolution. If your target
 needs a guarantee stronger than "report-viewer's own resolution and role check are
 correct and its invoke endpoint is genuinely network-isolated," query Trino directly
 instead of trusting this payload.
+
+**How far to trust each field.** Report-viewer sets or checks some fields itself; others
+come from the user and are only passed along.
+
+| Field                  | Where it comes from                                            | What your service can rely on it for                                                                                                              |
+|------------------------|----------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
+| `username`             | report-viewer, from the user's validated login                 | Who clicked.                                                                                                                                      |
+| `search_id`            | report-viewer, the user's own saved search                     | Identifying the search.                                                                                                                           |
+| `reports`              | report-viewer, resolved in Trino as the user                   | The reports to act on. Every one is readable by the user.                                                                                         |
+| `cohort_truncated`     | report-viewer                                                  | Whether `reports` stopped at the row cap.                                                                                                         |
+| `sql`                  | the user (or the chat on their behalf), when saving the search | Recording or showing the query. It's arbitrary SQL the user wrote: if you run it, run it in Trino as `username`, never with your own credentials. |
+| `filters`              | the user's browser, on each click                              | Recording or showing what the user filtered. Not checked against `reports`: don't act on it or build queries from it.                             |
+| `dropped_report_count` | report-viewer, counting ids the browser submitted              | Telling the user some reports weren't sent. A tampered request can inflate it, so treat it as informational.                                      |
 
 `xnat-explore-poc` (`examples/xnat-explore-poc/`, including its `helm/` subdirectory) is a
 reference implementation of all of this: a deliberately fake backend that checks the

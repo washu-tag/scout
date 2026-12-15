@@ -192,3 +192,10 @@ spec:
 
 Add `postgres-ready` to the Kustomization's `dependsOn`, so the cluster exists first. With
 `retain`, removing the app from the site repo leaves its role and database in place.
+
+## Apps that query Trino
+
+An app that queries Trino labels its own pods as Trino clients, as
+[Reach Trino](trino.md#reach-trino) shows. The label only opens the network path: Trino
+still requires a Keycloak token on every request, and authorizes each query through its
+access policy.

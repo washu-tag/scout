@@ -21,26 +21,19 @@ from __future__ import annotations
 
 import urllib.parse
 from collections.abc import Collection
-from typing import Annotated
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
     StrictBool,
-    ValidationError,
     model_validator,
 )
 
-from . import yamlio
+from . import contract
+from .contract import FragmentError, Name, SecretRef
 
-API_VERSION = "keycloak.scout.xnat.org/v1alpha1"
 KIND = "KeycloakFragment"
-
-# Conservative on purpose: these reach admin-API URL paths and token claims.
-NAME_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$"
-
-Name = Annotated[str, Field(pattern=NAME_PATTERN)]
 
 # Claim names a fragment may not write into: either the token's own structure
 # or something Scout's authorization reads. `groups` is the default.
@@ -69,24 +62,6 @@ RESERVED_CLAIMS = frozenset(
         "typ",
     }
 )
-
-
-class FragmentError(ValueError):
-    """A fragment that will not be applied, with a message an author can act on."""
-
-
-class SecretRef(BaseModel):
-    """A pointer to a Secret in the fragment's own namespace, never a secret.
-
-    Read by name under a `resourceNames`-scoped grant the app's own chart must
-    supply; without it the fragment is rejected for an unreadable secretRef.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: Name
-    # A detail of the app's own chart rather than of the contract.
-    key: str = "client-secret"
 
 
 class ClientSpec(BaseModel):
@@ -135,6 +110,16 @@ class ClientSpec(BaseModel):
                 f"roleClaim {self.role_claim!r} writes into {root!r}, a reserved "
                 "claim; a fragment may not overwrite it "
                 "(omit roleClaim for 'groups')"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_service_account_client_id(self) -> ClientSpec:
+        if self.send_notifications and self.client_id != self.client_id.lower():
+            raise ValueError(
+                f"clientId {self.client_id!r} must be lowercase with "
+                "sendNotifications, because Keycloak lowercases the username of "
+                "the client's service account"
             )
         return self
 
@@ -272,34 +257,8 @@ def check_site_rules(
 
 def parse(text: str) -> Fragment:
     """One fragment document, or a FragmentError an author can act on."""
-    try:
-        raw = yamlio.safe_load(text)
-    # Broad on purpose: one author's document must never abort the pass.
-    except Exception as exc:
-        raise FragmentError(f"not valid YAML: {exc}") from None
-    if not isinstance(raw, dict):
-        raise FragmentError("a fragment must be a YAML mapping")
-
-    # Before the body: telling an author their `roles` field is wrong is
-    # misleading when the real answer is an unrecognised apiVersion.
-    api_version = raw.get("apiVersion")
-    if api_version != API_VERSION:
-        raise FragmentError(
-            f"apiVersion {api_version!r} is not supported by this reconciler "
-            f"(expected {API_VERSION}); skipping the whole document"
-        )
-    if raw.get("kind") != KIND:
-        raise FragmentError(f"kind {raw.get('kind')!r} is not {KIND}")
-
-    try:
-        return Fragment.model_validate(raw)
-    except ValidationError as exc:
-        raise FragmentError("; ".join(_problems(exc))) from None
+    return from_mapping(contract.load(text))
 
 
-def _problems(exc: ValidationError) -> list[str]:
-    out = []
-    for error in exc.errors():
-        where = ".".join(str(part) for part in error["loc"]) or "(document)"
-        out.append(f"{where}: {error['msg']}")
-    return out
+def from_mapping(raw: dict) -> Fragment:
+    return contract.validate(Fragment, raw, KIND)

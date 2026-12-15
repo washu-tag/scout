@@ -13,23 +13,32 @@ Phases:
    Falls through to /signup on a truly empty DB (gated by ENABLE_INITIAL_ADMIN_SIGNUP).
 3. PersistentConfig re-push. Tool servers (full overwrite); DEFAULT_MODELS
    + TASK_MODEL + JWT_EXPIRES_IN (GET-merge-POST to preserve siblings). RAG
-   template is not pushed — Scout Explorer models use function_calling:
-   native, which bypasses OWUI's RAG auto-injection path entirely. Also
-   force-disables chat sharing (chat.share) platform-wide — see issue #506.
+   template is not pushed — Scout Explorer models inject no RAG context
+   (native function calling skips knowledge; capability file_context: false
+   skips attachments). Also force-disables chat sharing (chat.share)
+   platform-wide (issue #506).
 4. Filter functions, then 5. event functions. Both seed via
    /api/v1/functions: idempotent GET-create-or-update, set valves, toggle.
 6. Prune functions not in the seeded set (config-authoritative).
 7. Python tools. Idempotent GET-create-or-update against /api/v1/tools;
    `content_file` inlined as source, public-read grant so users can attach.
 8. Prune tools not in the seeded set.
-9. Custom models. Idempotent GET-create-or-update one per scout_models[].ui
-   and openai_connections[].models[].ui entry, plus hide overrides on the raw
-   models.
-10. OpenAI-compatible connections. Replaces OWUI's connection list when any
+9. Skills from the Scout knowledge ConfigMap, public-read and active, then
+   prune skills the bootstrap user owns that are no longer in it.
+10. Custom models. Idempotent GET-create-or-update one per scout_models[].ui
+   and openai_connections[].models[].ui entry, plus a plain file_context:
+   false row for each other model the chart knows of (hidden when
+   hideBaseModels, no access grants when created). An existing plain row
+   keeps its other settings.
+11. Sweep: file_context off on every other stored model.
+12. rag.bypass_embedding_and_retrieval on, so uploads skip embedding (issue
+   #1051). Only after steps 10 and 11, since with file_context on the bypass
+   pastes each attachment's full text into the prompt.
+13. OpenAI-compatible connections. Replaces OWUI's connection list when any
    are configured, minting OAuth2 client-credentials keys where set. Last, so
    a failed token request does not skip the steps above.
 
-With --refresh-connections, runs only step 10 (the token-refresh CronJob).
+With --refresh-connections, runs only step 13 (the token-refresh CronJob).
 
 Inputs (from env, set by the Job spec):
   OWUI_BASE_URL          — e.g., http://open-webui:80
@@ -53,6 +62,12 @@ Inputs (from /app/config/, mounted from a ConfigMap the chart renders):
                            contents are inlined as `params.system`.
   openai_connections.json — list of connections; secrets are named by env var
                            (headersFromEnv, apiKeyEnv, oauth2.client*Env).
+
+Inputs (from /app/knowledge/, the optional Scout knowledge ConfigMap):
+  owui-system-prompt.md  — a params.system_file not found in /app/config/
+  skills__<skill>__<path> — one key per shared skill file, / written as __;
+  owui-skills__…          Open WebUI-only skills, same shape (notebook-skills__
+                           keys are skipped)
 """
 
 import json
@@ -64,6 +79,8 @@ import urllib.parse
 import urllib.request
 
 CONFIG_DIR = "/app/config"
+KNOWLEDGE_DIR = "/app/knowledge"
+SKILL_PREFIXES = ("skills__", "owui-skills__")
 HTTP_TIMEOUT = 30
 SIGNIN_RETRIES = 20
 SIGNIN_RETRY_DELAY_SEC = 3
@@ -122,16 +139,19 @@ def load_config(filename):
 
 
 def load_text(filename):
-    """Read /app/config/<filename> as raw text.
+    """Read <filename> from /app/config/, else /app/knowledge/, as raw text.
 
     Used to resolve filter `content_file` and model `params.system_file`
     references in the JSON payloads — bootstrap.py inlines these as `content`
     / `params.system` before POSTing to OWUI. Missing file is fatal: the
     payload references it explicitly, so silent skip would mask a bug.
     """
-    path = os.path.join(CONFIG_DIR, filename)
-    with open(path, encoding="utf-8") as f:
-        return f.read()
+    for directory in (CONFIG_DIR, KNOWLEDGE_DIR):
+        path = os.path.join(directory, filename)
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+    raise FileNotFoundError(f"{filename} not in {CONFIG_DIR} or {KNOWLEDGE_DIR}")
 
 
 def migrate_password():
@@ -295,6 +315,24 @@ def push_persistent_config(token):
         print("  chat.share: disabled (chat sharing off)")
 
 
+def enable_rag_bypass(token):
+    """Run only after push_models and sweep_file_context."""
+    rag = json.loads(http_or_raise("GET", "/api/v1/retrieval/config", token=token))
+    if rag.get("BYPASS_EMBEDDING_AND_RETRIEVAL") is True:
+        print("  rag.bypass_embedding_and_retrieval: already enabled")
+    else:
+        http_or_raise(
+            "POST",
+            "/api/v1/retrieval/config/update",
+            {"BYPASS_EMBEDDING_AND_RETRIEVAL": True},
+            token,
+        )
+        rag = json.loads(http_or_raise("GET", "/api/v1/retrieval/config", token=token))
+        if rag.get("BYPASS_EMBEDDING_AND_RETRIEVAL") is not True:
+            raise RuntimeError("rag.bypass_embedding_and_retrieval did not turn on")
+        print("  rag.bypass_embedding_and_retrieval: enabled")
+
+
 def push_functions(token, config_file):
     """Upsert OWUI Functions (filter or event) from a config file. Both types
     live at /api/v1/functions and are seeded identically — create/update the
@@ -411,6 +449,76 @@ def push_tools(token):
         )
 
 
+def load_skills():
+    """Group the knowledge ConfigMap's shared and Open WebUI skill keys by skill."""
+    skills = {}
+    if not os.path.isdir(KNOWLEDGE_DIR):
+        return skills
+    for key in sorted(os.listdir(KNOWLEDGE_DIR)):
+        if not key.startswith(SKILL_PREFIXES):
+            continue
+        skill_id, _, path = key.split("__", 1)[1].partition("__")
+        with open(os.path.join(KNOWLEDGE_DIR, key), encoding="utf-8") as f:
+            skills.setdefault(skill_id, {})[path.replace("__", "/")] = f.read()
+    return skills
+
+
+def skill_frontmatter(text):
+    meta = {}
+    if text.startswith("---\n"):
+        for line in text[4:].split("\n---", 1)[0].splitlines():
+            key, sep, value = line.partition(":")
+            if sep:
+                meta[key.strip()] = value.strip()
+    return meta
+
+
+def push_skills(token):
+    """Upsert each skill, public-read and active, then prune removed skills the
+    bootstrap user owns."""
+    public_read = [
+        {"principal_type": "user", "principal_id": "*", "permission": "read"}
+    ]
+    skills = load_skills()
+    if not skills:
+        print("  no skills in the knowledge ConfigMap")
+    for skill_id, files in skills.items():
+        meta = skill_frontmatter(files.get("SKILL.md", ""))
+        payload = {
+            "id": skill_id,
+            "name": meta.get("name", skill_id),
+            "description": meta.get("description", ""),
+            "files": [{"path": p, "content": c} for p, c in sorted(files.items())],
+            "is_active": True,
+        }
+        skill_id_q = urllib.parse.quote(skill_id, safe="")
+        code, body = http("GET", f"/api/v1/skills/id/{skill_id_q}", token=token)
+        if code == 200:
+            payload["expected_version_id"] = json.loads(body).get("version_id")
+            http_or_raise(
+                "POST", f"/api/v1/skills/id/{skill_id_q}/update", payload, token
+            )
+            print(f"  {skill_id}: updated")
+        else:
+            http_or_raise("POST", "/api/v1/skills/create", payload, token)
+            print(f"  {skill_id}: created")
+        http_or_raise(
+            "POST",
+            f"/api/v1/skills/id/{skill_id_q}/access/update",
+            {"access_grants": public_read},
+            token,
+        )
+
+    owner = json.loads(http_or_raise("GET", "/api/v1/auths/", token=token))["id"]
+    for skill in json.loads(http_or_raise("GET", "/api/v1/skills/", token=token)):
+        if skill.get("user_id") == owner and skill["id"] not in skills:
+            skill_id_q = urllib.parse.quote(skill["id"], safe="")
+            http_or_raise(
+                "DELETE", f"/api/v1/skills/id/{skill_id_q}/delete", token=token
+            )
+            print(f"  pruned removed skill: {skill['id']}")
+
+
 def fetch_client_credentials_token(oauth2):
     form = {
         "grant_type": "client_credentials",
@@ -510,14 +618,54 @@ def push_openai_connections(token):
         raise RuntimeError("Token request failed:\n  " + "\n  ".join(failures))
 
 
-def push_models(token):
-    for m in load_config("models.json") or []:
+def dedupe_models(models):
+    """One payload per id. A Scout Explorer row beats a plain one, and an
+    active plain row beats an inactive one, so a tag listed without ui stays
+    visible when another entry names it as its base."""
+
+    def rank(m):
+        return (not m.get("plain"), m.get("is_active", True))
+
+    chosen = {}
+    for m in models:
         if not m.get("id"):
             raise RuntimeError(f"model payload missing id: {m}")
+        kept = chosen.get(m["id"])
+        if kept is None or rank(m) > rank(kept):
+            chosen[m["id"]] = m
+    return list(chosen.values())
+
+
+def disable_file_context(existing, token, is_active=None):
+    """Save an existing model back with only file_context (and is_active, when
+    given) changed. The update leaves its owner and access grants alone."""
+    form = {
+        k: existing.get(k) for k in ("id", "base_model_id", "name", "meta", "params")
+    }
+    form["meta"] = dict(form["meta"] or {})
+    form["meta"]["capabilities"] = {
+        **(form["meta"].get("capabilities") or {}),
+        "file_context": False,
+    }
+    if is_active is not None:
+        form["is_active"] = is_active
+    model_id_q = urllib.parse.quote(existing["id"], safe="")
+    http_or_raise("POST", f"/api/v1/models/model/update?id={model_id_q}", form, token)
+
+
+def file_context_off(model):
+    return ((model.get("meta") or {}).get("capabilities") or {}).get(
+        "file_context"
+    ) is False
+
+
+def push_models(token):
+    for m in dedupe_models(load_config("models.json") or []):
+        plain = m.pop("plain", False)
         # Inline the system prompt from its referenced file. Keeps the JSON
         # payload small and avoids duplicating ~24 KB of prompt across every
-        # Scout Explorer entry. Hide-base entries leave `params` empty, so
-        # there's nothing to inline for them.
+        # Scout Explorer entry. Plain rows leave `params` empty, so there's
+        # nothing to inline for them.
         system_file = m.get("params", {}).pop("system_file", None)
         if system_file:
             m["params"]["system"] = load_text(system_file)
@@ -531,10 +679,20 @@ def push_models(token):
                 }
 
         model_id_q = urllib.parse.quote(m["id"], safe="")
-        exists_code, _ = http(
+        exists_code, body = http(
             "GET", f"/api/v1/models/model?id={model_id_q}", token=token
         )
-        if exists_code == 200:
+        existing = json.loads(body) if exists_code == 200 else None
+        # A plain row the model already has keeps its admin edits and access.
+        if plain and existing:
+            same_state = existing.get("is_active") == m["is_active"]
+            if file_context_off(existing) and same_state:
+                print(f'  {m["id"]}: unchanged')
+            else:
+                disable_file_context(existing, token, is_active=m["is_active"])
+                print(f'  {m["id"]}: file_context off')
+            continue
+        if existing:
             http_or_raise(
                 "POST", f"/api/v1/models/model/update?id={model_id_q}", m, token
             )
@@ -552,6 +710,27 @@ def push_models(token):
                 {"id": m["id"], "access_grants": m["access_grants"]},
                 token,
             )
+
+
+def sweep_file_context(token):
+    """Turn file_context off on every stored model models.json doesn't manage,
+    such as workspace models users made. A model that fails to save is
+    reported and skipped, so one bad row doesn't fail the deploy."""
+    managed = {m.get("id") for m in load_config("models.json") or []}
+    models = json.loads(http_or_raise("GET", "/api/v1/models/all", token=token))
+    changed = 0
+    for existing in models:
+        if existing.get("id") in managed or file_context_off(existing):
+            continue
+        try:
+            disable_file_context(existing, token)
+        except RuntimeError as e:
+            print(f'  WARNING: {existing.get("id")}: file_context left on: {e}')
+            continue
+        print(f'  {existing["id"]}: file_context off')
+        changed += 1
+    if not changed:
+        print("  no changes")
 
 
 def refresh_connections():
@@ -603,8 +782,17 @@ def main():
         "tool",
     )
 
+    print("Configuring skills...")
+    push_skills(token)
+
     print("Configuring custom models...")
     push_models(token)
+
+    print("Turning off file_context on unmanaged models...")
+    sweep_file_context(token)
+
+    print("Turning on RAG bypass...")
+    enable_rag_bypass(token)
 
     print("Configuring OpenAI-compatible connections...")
     push_openai_connections(token)

@@ -136,9 +136,13 @@ The scope, its audience mapper, and any role it brings along belong to the base 
 
 Offered scopes are linked as **optional**, never default, and the reconciler turns on Keycloak's standard token exchange for exactly those clients that ask for one. An app's login tokens therefore stay addressed to the app alone. When it needs to call the other service, it exchanges the user's access token for one addressed to that service only. A default scope would make every login token a credential at both, so a leak of one is a leak of both, and each service can replay the token against the other. Keycloak does not let us forbid an app from requesting an optional scope at login instead; the exchange is the documented path, not an enforced one.
 
-Withdrawing an offer works like removing a tier role from `tierRoles`: a fragment that names it becomes invalid, and an invalid fragment's client is left as it is. Revoking an app's access to a service therefore also takes unlinking the scope from that app's client.
+Withdrawing an offer works like removing a tier role from `tierRoles`: a fragment that names it becomes invalid, and an invalid fragment's client is left as it is. Revoking an app's access to a service therefore also takes unlinking the scope from that app's client. An app principal's data grant is the exception, and comes off as soon as its document is invalid (ADR 0046).
 
 Offering a scope hands an app the user's identity at that service, with everything the user may do there. That is the purpose, and it is why the site decides rather than the app.
+
+### Other kinds of document
+
+A document's `kind` says what it describes. A `KeycloakFragment` describes clients that users log in to. An `AppPrincipal` describes an app acting as itself, with no login, and the app views it reads (ADR 0046). Both kinds share the fragment label, the ConfigMaps, and this reconciler with its ownership stamp, secret flow, arbitration and garbage collection.
 
 ## Consequences
 

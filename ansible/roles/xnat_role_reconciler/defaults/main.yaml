@@ -1,0 +1,38 @@
+---
+# XNAT role reconciler (ADR 0044). Deployed by `make install-xnat` after XNAT.
+# User-configurable settings belong in inventory.yaml.
+
+# Mappings: Keycloak group -> XNAT site role. Setting the variable replaces the
+# whole list. Each entry: keycloak_group (top-level path), xnat_role (exactly as
+# XNAT names it), optional dry_run and retire (booleans).
+xnat_role_reconciler_mappings:
+  - keycloak_group: /scout-admin
+    xnat_role: Administrator
+
+# Plan and log every change, apply none. A mapping applies changes only when
+# this and its own dry_run are both false. Set true before adding the
+# reconciler to an XNAT that has XNAT site roles granted by hand, review the
+# planned removals, then set false again.
+xnat_role_reconciler_dry_run: false
+
+# Helm
+xnat_role_reconciler_helm_chart_ref: '{{ scout_repo_dir }}/helm/xnat-role-reconciler'
+
+# Image
+xnat_role_reconciler_image_repository: ghcr.io/washu-tag/xnat-role-reconciler
+xnat_role_reconciler_image_tag: latest
+xnat_role_reconciler_image_pull_policy: IfNotPresent
+
+# The reconciler's own local XNAT account (never the account `admin`).
+xnat_role_reconciler_xnat_username: xnat-role-reconciler
+
+# Secrets this role writes into the reconciler's namespace, one key each.
+xnat_role_reconciler_keycloak_secret_name: xnat-role-reconciler-keycloak
+xnat_role_reconciler_xnat_secret_name: xnat-role-reconciler-xnat
+
+xnat_role_reconciler_resources_default:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

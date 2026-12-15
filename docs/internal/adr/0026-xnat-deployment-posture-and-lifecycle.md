@@ -15,6 +15,25 @@
 > **Amended:** §8 originally used the chart's bundled CloudNativePG cluster. XNAT
 > now has a separate cluster that the role owns (#931).
 
+> **Amended:** Section 5's edge gate no longer covers every request to XNAT. API
+> requests whose only credential is a bearer token, and the public
+> `/.well-known/oauth-protected-resource` document, reach XNAT without passing
+> oauth2-proxy, and XNAT checks the token itself. The `security-headers-sameorigin`
+> middleware moved to XNAT's namespace (#1034); see the XNAT role README.
+
+> **Amended:** Section 1's account of `enable_xnat: false` no longer holds in two
+> ways (#1103). First, Scout runs keycloak-config-cli in no-delete mode, so the
+> next auth deploy does not delete the Keycloak clients `xnat` and
+> `xnat_role_reconciler_svc`: both clients stay in Keycloak until an operator
+> deletes them by hand, and deleting the `xnat` client is the step that orphans
+> XNAT users. The realm import does remove the grant of the `xnat` client role
+> `xnat-access` from the Keycloak groups `/scout-user` and `/scout-admin`, so
+> Keycloak sign-in to an XNAT that still runs is refused. Second, the XNAT play no
+> longer only skips: it removes the XNAT role reconciler (its Helm release and two
+> Secrets) and, when XNAT answers, disables the reconciler's XNAT account
+> `xnat-role-reconciler` (ADR 0044). XNAT itself still keeps running until removed
+> by hand.
+
 ## Context
 
 XNAT (the imaging informatics platform — repo

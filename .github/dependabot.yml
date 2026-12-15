@@ -67,6 +67,17 @@ updates:
     open-pull-requests-limit: 0
 
   - package-ecosystem: 'pip'
+    directory: '/xnat-role-reconciler'
+    schedule:
+      interval: 'weekly'
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: 'pip'
     directory: '/report-viewer'
     schedule:
       interval: 'weekly'

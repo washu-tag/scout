@@ -12,10 +12,13 @@
     quiet: true
 
 # JupyterHub's singleuser network policy blocks these ranges unless jupyter_egress_allow_cidr opens one.
+# With the staging guard, notebooks get the staging node's ports from their own rule instead.
 - name: Check whether notebook pods can reach the Squid proxy
   when:
     - jupyter_singleuser_https_proxy | length > 0
     - jupyter_egress_allow_cidr | default('') | length == 0
+    - not (staging_guard_enabled | bool
+      and jupyter_singleuser_https_proxy | urlsplit('hostname') in staging_guard_hostnames)
   ansible.builtin.command:
     argv:
       - python3
@@ -66,16 +69,6 @@
   ansible.builtin.set_fact:
     jupyter_target_node_name: "{{ hostvars[groups['gpu_workers'][0]]['inventory_hostname'] }}"
   when: groups['gpu_workers'] is defined and groups['gpu_workers'] | length > 0
-
-- name: Create lake-reader ServiceAccount for Jupyter
-  when: aws_deployment
-  ansible.builtin.include_role:
-    name: scout_common
-    tasks_from: create_service_account
-  vars:
-    sa_name: '{{ lake_reader_service_account_name }}'
-    sa_namespace: '{{ jupyter_namespace }}'
-    sa_role_arn: '{{ lake_reader_role_arn }}'
 
 - name: Create ConfigMap with Scout logo for JupyterHub branding
   delegate_to: localhost
@@ -242,6 +235,13 @@
          | rejectattr('key', 'in', ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'])
          | items2dict }}
 
+- name: Publish Scout knowledge
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: scout_knowledge
+  vars:
+    scout_knowledge_namespace: '{{ jupyter_namespace }}'
+
 - name: Build starter files for user home directories
   ansible.builtin.set_fact:
     _jupyter_starter_data: >-
@@ -296,7 +296,10 @@
         extensions.json: '[]'
     - name: scout-codex-requirements
       data:
-        requirements.toml: '{{ jupyter_codex_requirements }}'
+        requirements.toml: |
+          additional_developer_instructions = {{ scout_knowledge_notebook_instructions | to_json(ensure_ascii=False) }}
+
+          {{ jupyter_codex_requirements }}
     - name: scout-vscode-chat-models
       data:
         chat-models.json: '{{ jupyter_vscode_chat_models | to_nice_json }}'

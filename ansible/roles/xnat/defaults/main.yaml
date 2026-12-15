@@ -48,6 +48,11 @@ xnat_site_name: ''
 # The description on XNAT's launchpad chip, whose title is xnat_site_name.
 xnat_launchpad_description: Store, organize, and process imaging studies
 
+# --- Framing ---------------------------------------------------------------
+# Who may frame XNAT's pages: XNAT itself and the launchpad, plus any app a site
+# adds that shows XNAT pages in a frame.
+traefik_sameorigin_frame_ancestors: "'self' https://{{ server_hostname }}"
+
 # --- First-boot site config (prefs-init.ini) ------------------------------
 # siteId prefixes XNAT-generated IDs: a letter, then letters, digits and
 # underscores, at most 24 characters.
@@ -91,6 +96,23 @@ xnat_dicom_scp_annotations: {}
 xnat_dicom_scp_receivers:
   - ae_title: XNAT
     port: 8104
+
+# --- Site-wide anonymization ----------------------------------------------
+# XNAT's site-wide DicomEdit script and whether XNAT applies it. After each
+# deploy the role makes XNAT match whichever of these is set; unset or empty
+# leaves XNAT's current value alone. The script is read from a file whose path
+# is absolute or relative to the inventory file's directory (after following
+# symlinks), e.g.
+#
+# xnat_site_anon_script_file: ../../de-script/site-anon.das
+xnat_site_anon_enabled: null
+
+# --- DICOM file names -----------------------------------------------------
+# XNAT's dicomFileNameTemplate and useSopInstanceUidToUniquelyIdentifyDicom
+# preferences. Unset, XNAT keeps its own values. A site whose anonymization
+# script replaces UIDs should keep them out of file names (see the README).
+xnat_dicom_file_name_template: null
+xnat_use_sop_instance_uid_to_identify_dicom: null
 
 # --- Postgres -------------------------------------------------------------
 # XNAT's own CNPG cluster, separate from Scout's shared one. Sized for dev;

@@ -3,8 +3,6 @@
 # service DNS. Triggered from CI's smoke-test workflow after the seed
 # Job populates test_reports.
 #
-# Lives in scout-analytics so the cert-manager-issued trino-tls cert
-# is in-namespace (mounted for TLS verification of the Trino client).
 # Keycloak (scout-core) and MinIO (scout-data) are reached over their
 # Service FQDNs.
 #
@@ -27,15 +25,6 @@ spec:
     metadata:
       labels:
         app: data-authz-tests
-        # run.sh polls OPA's /v1/data/users directly for bundle-propagation
-        # gating, and the scout-opa NetworkPolicy admits only the Trino
-        # coordinator. Carry the coordinator's labels so this pod is allowed
-        # through — the same label-impostor approach the opa-coordinator-ok
-        # case in tests/network/network-policy-tests.sh uses. The coordinator's
-        # Service/ReplicaSet selectors also require app.kubernetes.io/instance
-        # (omitted here), so there's no accidental endpoint routing or adoption.
-        app.kubernetes.io/name: trino
-        app.kubernetes.io/component: coordinator
     spec:
       restartPolicy: Never
       containers:
@@ -72,23 +61,18 @@ spec:
                 secretKeyRef:
                   name: data-authz-test-creds
                   key: REPORT_VIEWER_SVC_CLIENT_SECRET
-            - name: OPA_URL
-              value: http://opa-trino.scout-analytics:8181
             - name: TRINO_URL
               value: https://trino.scout-analytics:8443
-            # Mount the cert-manager-issued CA cert so curl validates
-            # Trino's TLS instead of falling back to -k. The trino-tls
-            # Secret carries the cert + key under standard names.
             - name: TRINO_CA_BUNDLE
-              value: /trino-tls/ca.crt
+              value: /trino-ca/ca.crt
             - name: TEST_USER
               value: authz-ci-user
           volumeMounts:
             - name: tests
               mountPath: /tests
               readOnly: true
-            - name: trino-tls
-              mountPath: /trino-tls
+            - name: trino-ca
+              mountPath: /trino-ca
               readOnly: true
           resources:
             requests:
@@ -102,7 +86,6 @@ spec:
           configMap:
             name: data-authz-test-script
             defaultMode: 0o755
-        - name: trino-tls
-          secret:
-            secretName: trino-tls
-            optional: true
+        - name: trino-ca
+          configMap:
+            name: scout-internal-ca

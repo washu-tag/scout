@@ -277,6 +277,31 @@ describe('validateDocument', () => {
     }
   });
 
+  it('accepts a stage, and drops an unknown one with a diagnostic', () => {
+    const result = validateDocument(
+      doc({
+        chips: [
+          chip({ id: 'a', stage: 'early-access' }),
+          chip({ id: 'b', stage: 'beta' }),
+          chip({ id: 'c' }),
+        ],
+      }),
+      SOURCE,
+    );
+    assert.deepStrictEqual(result.diagnostics, []);
+    assert.deepStrictEqual(
+      result.chips.map((c) => c.stage),
+      ['early-access', 'beta', undefined],
+    );
+
+    for (const stage of ['Early access', 'alpha', { text: 'Beta' }]) {
+      const invalid = validateDocument(doc({ chips: [chip({ stage })] }), SOURCE);
+      assert.strictEqual(invalid.chips.length, 1, JSON.stringify(stage));
+      assert.strictEqual(invalid.chips[0].stage, undefined, JSON.stringify(stage));
+      assert.match(invalid.diagnostics[0].message, /stage/);
+    }
+  });
+
   it('falls back to a slate badge for an unknown badge tone, with a diagnostic', () => {
     const result = validateDocument(
       doc({ chips: [chip({ badge: { text: 'Draft', tone: 'pink' } })] }),

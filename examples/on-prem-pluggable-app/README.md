@@ -30,6 +30,8 @@ All the components that make a Helm chart into a Pluggable App. For more on each
 | `templates/networkpolicy.yaml`            | — | Admits Traefik, and Prometheus for scraping |
 | `templates/grafana-dashboard.yaml`        | `grafana_dashboard: "1"` | Adds the dashboard in `files/dashboard.json` to Grafana |
 | `templates/launchpad-notifications.yaml`  | `launchpad.scout.xnat.org/notifications: "true"` | Registers the app as a sender of launchpad notices (opt-in) |
+| `templates/keycloak-principal-secret.yaml` | — | The AppPrincipal's credential, for reading the lake as the app (opt-in) |
+| `templates/deployment.yaml`               | `trino.scout.xnat.org/client: "true"` pod label | Lets the app reach Trino (opt-in) |
 
 The rest of the stuff in the chart—`deployment.yaml`, `service.yaml`, `app-configmap.yaml`, `files/app.py`—is more or less an ordinary service, with the caveat that it's a service that isn't built into a docker image and it doesn't do anything interesting.
 
@@ -66,6 +68,16 @@ On a site with launchpad notices on (`enable_notifications`), install the chart 
 ./send-notice.sh your-scout-domain.org role example-app-admin   # every Scout admin
 ./send-notice.sh your-scout-domain.org withdraw
 ```
+
+### Reading the lake as the app (opt-in)
+
+Install the chart with `trino.enabled=true` and the app shows how many rows the `patient_id_links` app view has, read from Trino as the app itself. That adds:
+
+- An `AppPrincipal` in the fragment ConfigMap, `example-app-reader`, which names the app views it reads. It has a Secret of its own, which the RBAC grant also names.
+- The `trino.scout.xnat.org/client` label on the pod, so the network lets it reach Trino.
+- The `scout-internal-ca` ConfigMap, mounted to verify Trino's certificate.
+
+`files/app.py` fetches a token with the principal's credentials and `scope=trino-audience`, then queries Trino without naming a user. `trino.url` and `trino.tokenUrl` are a default site's addresses; set them on a site that changed its namespaces. See [Query Trino from Your App](https://washu-scout.readthedocs.io/en/latest/customize/trino.html).
 
 ## Install
 

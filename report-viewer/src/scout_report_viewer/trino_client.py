@@ -56,6 +56,12 @@ def is_retryable(exc: BaseException) -> bool:
     return getattr(exc, "error_name", None) not in _NOT_RETRYABLE
 
 
+def is_user_error(exc: BaseException) -> bool:
+    """A failure in the SQL itself, which a rerun would repeat, rather than a
+    transient one (resources, an internal error, an external system)."""
+    return getattr(exc, "error_type", None) == "USER_ERROR"
+
+
 # Separate from asyncio's default pool, which the scans themselves occupy: a
 # cancel queued behind them would wait on the query it is meant to end.
 _CANCEL_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="trino-cancel")
@@ -143,7 +149,6 @@ class _SvcTokenCache:
                 "client_secret": settings.trino_auth_client_secret,
             },
             timeout=15.0,
-            verify=settings.trino_ca_cert or True,
         )
         resp.raise_for_status()
         payload = resp.json()
@@ -187,11 +192,11 @@ def _new_conn(user: str | None) -> Any:
         host=settings.trino_host,
         port=settings.trino_port,
         http_scheme=settings.trino_scheme,
-        # `user=` becomes X-Trino-User → OPA evaluates against this identity.
-        user=user or settings.trino_auth_client_id,
+        # `user=` becomes X-Trino-User → OPA evaluates against this identity;
+        # without one, Trino uses the token's own principal.
+        user=user,
         catalog=settings.trino_catalog,
         schema=settings.trino_schema,
-        verify=settings.trino_ca_cert or True,
         auth=JWTAuthentication(token),
     )
 
@@ -307,6 +312,34 @@ async def execute(
         for i in range(len(raw_rows))
     ]
     return columns, dict_rows
+
+
+async def execute_with_timeout(
+    sql: str,
+    timeout_s: float,
+    user: str | None = None,
+    params: list | tuple | None = None,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """execute(), cancelled at Trino after `timeout_s` (raising TimeoutError) or
+    when the caller is cancelled."""
+    handle = QueryHandle()
+    task = asyncio.ensure_future(execute(sql, user=user, params=params, handle=handle))
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout_s)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        task.add_done_callback(_ignore_result)
+        try:
+            await asyncio.get_running_loop().run_in_executor(
+                _CANCEL_POOL, handle.cancel
+            )
+        except Exception:
+            log.debug("trino cancel failed (ignored)", exc_info=True)
+        raise
+
+
+def _ignore_result(task: asyncio.Future) -> None:
+    if not task.cancelled():
+        task.exception()
 
 
 async def cancel_on_disconnect(

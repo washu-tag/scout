@@ -56,6 +56,15 @@ launchpad:
 notifications:
   enabled: false
 
+# Opt-in: the app reads an app view in Trino as itself and shows its
+# row count. Adds an AppPrincipal, `<clientId>-reader`, with a Secret of its own,
+# labels the pod as a Trino client and mounts Scout's internal CA. The addresses
+# are a default site's.
+trino:
+  enabled: false
+  url: https://trino.scout-analytics.svc:8443
+  tokenUrl: http://keycloak-service.scout-core:8080/realms/scout/protocol/openid-connect/token
+
 ingress:
   enabled: true
   className: traefik

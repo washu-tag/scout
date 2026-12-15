@@ -137,15 +137,22 @@ def derive(values: dict) -> dict:
 
 def build(values: dict, required: list) -> dict:
     """Full cluster-vars data: derived keys + pass-through of every other
-    required var straight from the input (stringified, ConfigMap data is strings).
+    required var straight from the input (stringified, ConfigMap data is strings;
+    a list becomes the comma-separated form the charts take).
     """
     out = derive(values)
     for key in required:
         if key in out:
             continue  # derived; don't let a stray input shadow it
         if key in values:
-            out[key] = str(values[key])
+            out[key] = _string(values[key])
     return out
+
+
+def _string(value) -> str:
+    if isinstance(value, list):
+        return ",".join(str(item) for item in value)
+    return str(value)
 
 
 def check(data: dict, required: list) -> tuple:

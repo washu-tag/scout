@@ -15,6 +15,9 @@ spec:
     metadata:
       labels:
         {{- include "example.selectorLabels" . | nindent 8 }}
+        {{- if .Values.trino.enabled }}
+        trino.scout.xnat.org/client: 'true'
+        {{- end }}
       annotations:
         # Restart when the app file changes, since a ConfigMap update alone
         # would not. A real app gets this from its image tag instead.
@@ -44,6 +47,19 @@ spec:
               value: '1'
             - name: PYTHONUNBUFFERED
               value: '1'
+            {{- if .Values.trino.enabled }}
+            - name: TRINO_URL
+              value: {{ .Values.trino.url | quote }}
+            - name: TOKEN_URL
+              value: {{ .Values.trino.tokenUrl | quote }}
+            - name: PRINCIPAL_CLIENT_ID
+              value: {{ include "example.principalId" . | quote }}
+            - name: PRINCIPAL_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "example.principalSecretName" . }}
+                  key: client-secret
+            {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}
@@ -60,7 +76,19 @@ spec:
             - name: app
               mountPath: /app
               readOnly: true
+            {{- if .Values.trino.enabled }}
+            - name: scout-ca
+              mountPath: /etc/scout-ca
+              readOnly: true
+            {{- end }}
       volumes:
         - name: app
           configMap:
             name: {{ include "example.fullname" . }}-source
+        {{- if .Values.trino.enabled }}
+        # Trino's certificate is signed by Scout's internal CA, published here
+        # in every namespace.
+        - name: scout-ca
+          configMap:
+            name: scout-internal-ca
+        {{- end }}

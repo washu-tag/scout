@@ -53,9 +53,14 @@ VERSION = re.compile(r"[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 DRAFT_INPUTS = "<!-- scout-release-inputs: "
 MAX_JSON = 16384
 MAX_MANIFEST = 1024 * 1024
+# ci.yaml splits the Flux ingest leg's test suite across these two jobs.
+INGEST_TEST_JOBS = (
+    "deploy-and-test-flux (ingest, queries)",
+    "deploy-and-test-flux (ingest, status-db)",
+)
 TEST_JOBS = (
     "prepare-flux-artifacts",
-    "deploy-and-test-flux (ingest)",
+    *INGEST_TEST_JOBS,
     "deploy-and-test-flux (auth)",
 )
 REQUIRED_JOBS = TEST_JOBS + (

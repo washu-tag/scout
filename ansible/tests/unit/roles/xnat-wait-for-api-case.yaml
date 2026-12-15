@@ -1,0 +1,33 @@
+---
+- name: Set up the stand-ins ({{ case.name }})
+  ansible.builtin.include_tasks: fake-cluster.yaml
+  vars:
+    _cluster:
+      exec:
+        - { name: anonymous, match: 'siteConfig/buildInfo', answers: '{{ case.anonymous }}' }
+        - { name: admin, match: '/xapi/users/username', answers: '{{ case.admin }}' }
+
+- name: Run the wait ({{ case.name }})
+  environment:
+    FAKE_K8S: '{{ _fake_k8s.path }}'
+  block:
+    - name: Run wait_for_api.yaml ({{ case.name }})
+      ansible.builtin.include_tasks: '{{ _roles }}/xnat/tasks/wait_for_api.yaml'
+
+    - name: Note that the wait passed ({{ case.name }})
+      ansible.builtin.set_fact:
+        _wait_failed: false
+  rescue:
+    - name: Note that the wait failed ({{ case.name }})
+      ansible.builtin.set_fact:
+        _wait_failed: true
+
+- name: Require the expected verdict and number of calls ({{ case.name }})
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - _wait_failed == (not case.ok)
+      - _calls | select('eq', 'anonymous') | list | length == case.calls.anonymous
+      - _calls | select('eq', 'admin') | list | length == case.calls.admin
+  vars:
+    _calls: "{{ (lookup('file', _fake_k8s.path) | from_json).calls }}"

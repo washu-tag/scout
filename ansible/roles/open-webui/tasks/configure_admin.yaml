@@ -43,6 +43,13 @@
           | first) }}
   failed_when: _owui_bootstrap_image | length == 0
 
+- name: Publish Scout knowledge
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: scout_knowledge
+  vars:
+    scout_knowledge_namespace: '{{ chatbot_namespace }}'
+
 - name: 'Deploy open-webui-bootstrap Helm chart (post-install/upgrade Job)'
   ansible.builtin.include_role:
     name: scout_common
@@ -69,6 +76,9 @@
         enable_tags_generation: '{{ open_webui_enable_tags_generation | bool }}'
         enable_follow_up_generation: '{{ open_webui_enable_follow_up_generation | bool }}'
         jwt_expires_in: '{{ keycloak_token_lifespan }}s'
+      knowledge:
+        configMap: scout-knowledge
+        checksum: '{{ scout_knowledge_checksum }}'
       filterFunctions: '{{ open_webui_filter_functions | default([]) }}'
       eventFunctions: '{{ open_webui_event_functions | default([]) }}'
       toolFunctions: '{{ open_webui_tool_functions | default([]) }}'

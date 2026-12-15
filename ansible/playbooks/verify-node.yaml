@@ -15,13 +15,17 @@
           connectivity: '{{ verify_node_connectivity | default({}) }}'
           resources: '{{ verify_node_resources | default({}) }}'
 
-    - name: Add Squid proxy connectivity check for air-gapped deployments
-      when: squid_proxy_url | length > 0
+    # Squid opens a port only when its allowlist has domains, and serves only cluster nodes.
+    - name: Add Squid proxy connectivity checks for air-gapped deployments
+      when:
+        - squid_proxy_url | length > 0
+        - inventory_hostname in groups['k3s_cluster'] | default([])
+        - item.used | bool
       vars:
         _squid_check:
-          description: 'Squid proxy on staging'
-          host: "{{ squid_proxy_url | urlsplit('hostname') }}"
-          port: "{{ squid_proxy_url | urlsplit('port') }}"
+          description: '{{ item.description }}'
+          host: "{{ item.url | urlsplit('hostname') }}"
+          port: "{{ item.url | urlsplit('port') }}"
           expect: reachable
       ansible.builtin.set_fact:
         _verify_config: >-
@@ -30,6 +34,21 @@
               'checks': (_verify_config.connectivity.checks | default([])) + [_squid_check]
             })
           }) }}
+      loop:
+        - description: Squid identity-provider port on staging
+          url: '{{ squid_proxy_url }}'
+          used: >-
+            {{ hostvars[groups['server'][0]].keycloak_microsoft_client_id | default('') | length > 0
+               or hostvars[groups['server'][0]].keycloak_gh_client_id | default('') | length > 0
+               or hostvars[groups['staging'][0]].squid_extra_allowed_domains | default([]) | length > 0 }}
+        - description: Squid ACME port on staging
+          url: '{{ squid_acme_proxy_url }}'
+          used: "{{ hostvars[groups['server'][0]].tls_mode | default('file') == 'cert_manager' }}"
+        - description: Squid LLM port on staging
+          url: '{{ squid_llm_proxy_url }}'
+          used: "{{ squid_proxy_url | length > 0 and hostvars[groups['staging'][0]].squid_llm_domains | default([]) | length > 0 }}"
+      loop_control:
+        label: '{{ item.description }}'
 
     - name: Run node verification
       ansible.builtin.script:

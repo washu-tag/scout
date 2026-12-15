@@ -1,0 +1,96 @@
+---
+# Requests to XNAT's REST API for the reconciler's account, sent as `admin` by
+# the xnat role's tasks/xnat_api.yaml.
+# The two secrets without surrounding whitespace: `ansible-vault encrypt_string`
+# keeps the newline that `openssl rand -hex 16` prints, and the reconciler strips
+# the values it reads from its Secrets.
+_xnat_role_reconciler_xnat_password: '{{ xnat_role_reconciler_xnat_password | default("") | string | trim }}'
+_xnat_role_reconciler_keycloak_client_secret: '{{ keycloak_xnat_role_reconciler_svc_client_secret | default("") | string | trim }}'
+
+# The Helm release and the chart's Deployment, in XNAT's namespace (the chart
+# names its objects after itself, whatever the release is called).
+_xnat_role_reconciler_name: xnat-role-reconciler
+
+_xnat_role_reconciler_login_path: '/xapi/users/{{ xnat_role_reconciler_xnat_username | urlencode }}'
+
+# The JSON body of the first response in _xnat_api_responses: its stdout after
+# the status line.
+_xnat_role_reconciler_response_body: '{{ _xnat_api_responses.results[0].stdout.splitlines()[1:] | join | from_json }}'
+
+_xnat_role_reconciler_create:
+  - method: POST
+    path: /xapi/users
+    label: create the reconciler's XNAT account
+    body:
+      username: '{{ xnat_role_reconciler_xnat_username }}'
+      password: '{{ _xnat_role_reconciler_xnat_password }}'
+      email: '{{ xnat_role_reconciler_xnat_username }}@{{ server_hostname }}'
+      firstName: XNAT role
+      lastName: reconciler
+      enabled: true
+      verified: true
+
+# The repair: enabled and verified (XNAT refuses to remove Administrator unless
+# another enabled, verified account holds it), the password from the inventory,
+# and the two XNAT site roles. `repairs` names what each request fixes; the deploy
+# sends a request only when XNAT shows that the fix is needed, or cannot show it
+# (filter xnat_role_reconciler_needed_repairs).
+_xnat_role_reconciler_repair:
+  - method: PUT
+    path: '{{ _xnat_role_reconciler_login_path }}'
+    label: set the reconciler account enabled and verified
+    ok: '(2[0-9][0-9]|304)'
+    repairs: flags
+    body:
+      enabled: true
+      verified: true
+  - method: PUT
+    path: '{{ _xnat_role_reconciler_login_path }}'
+    label: set the reconciler account's password
+    repairs: password
+    body:
+      password: '{{ _xnat_role_reconciler_xnat_password }}'
+  - method: PUT
+    path: '{{ _xnat_role_reconciler_login_path }}/roles/Administrator'
+    label: grant Administrator to the reconciler account
+    repairs: role
+    role: Administrator
+  - method: PUT
+    path: '{{ _xnat_role_reconciler_login_path }}/roles/non_expiring'
+    label: grant non_expiring to the reconciler account
+    repairs: role
+    role: non_expiring
+
+# 404 or 500 when the account does not exist, as in a check-mode run that did not
+# create it.
+_xnat_role_reconciler_account_read:
+  - method: GET
+    path: '{{ _xnat_role_reconciler_login_path }}'
+    label: read the reconciler's XNAT account
+    ok: '(2[0-9][0-9]|404|500)'
+  - method: GET
+    path: '{{ _xnat_role_reconciler_login_path }}/roles'
+    label: read the reconciler account's XNAT site roles
+    ok: '(2[0-9][0-9]|404|500)'
+
+# Every status is accepted: tasks/remove.yaml decides from the answers and warns
+# when the account may still be enabled.
+_xnat_role_reconciler_enabled_read:
+  - method: GET
+    path: /xapi/users
+    label: list logins
+    ok: '.*'
+  - method: GET
+    path: '{{ _xnat_role_reconciler_login_path }}/enabled'
+    label: read whether the reconciler's XNAT account is enabled
+    ok: '.*'
+
+_xnat_role_reconciler_disable:
+  - method: PUT
+    path: '{{ _xnat_role_reconciler_login_path }}/enabled/false'
+    label: disable the reconciler's XNAT account
+    ok: '.*'
+
+# On the reconciler's XNAT password Secret while a restart of the reconciler is
+# due, so that a deploy that fails before the restart leaves it due.
+_xnat_role_reconciler_restart_marker: xnat-role-reconciler.scout.xnat.org/restart-pending

@@ -17,7 +17,7 @@
     pod: '{{ xnat_helm_release_name }}-0'
     container: xnat
     command: >-
-      sh -c "curl -s -u 'admin:{{ xnat_admin_password }}'
+      sh -c "curl -s -H 'Authorization: Basic {{ ("admin:" ~ xnat_admin_password) | b64encode }}'
       http://localhost:8080/xapi/docker/server"
   register: _xnat_cs_current
   changed_when: false
@@ -35,7 +35,7 @@
     container: xnat
     command: >-
       sh -c "echo {{ _cs_b64 }} | base64 -d > /tmp/cs-config.json &&
-      curl -s -o /dev/null -w '%{http_code}' -u 'admin:{{ xnat_admin_password }}'
+      curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Basic {{ ("admin:" ~ xnat_admin_password) | b64encode }}'
       -X POST -H 'content-type: application/json' --data @/tmp/cs-config.json
       http://localhost:8080/xapi/docker/server"
   register: _xnat_cs_post
