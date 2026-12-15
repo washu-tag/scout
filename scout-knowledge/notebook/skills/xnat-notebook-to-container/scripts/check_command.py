@@ -199,16 +199,36 @@ PROPERTIES = {
 MOUNTABLE_TYPES = (OBJECT_TYPES - {"Subject"}) | {"File"}
 # Container Service refuses to launch when any input value contains one of these.
 UNSAFE_SEQUENCES = (";", "&&", "||", "`", "(")
-# First Container Service release with each field.
+# First Container Service release with each field, by the release's build.gradle version
+# (the "2.1.1" git tag is a 2023 commit of 3.4.0). Older fields are in every release.
 FIELD_FLOORS = {
-    "as-a-child-of": (2, 1, 1),
     "sensitive": (1, 6, 0),
-    "select-values": (2, 1, 1),
-    'type "Scan"': (2, 1, 1),
-    "xsi-type": (2, 1, 1),
+    "as-a-child-of": (1, 6, 0),
+    "format": (1, 6, 0),
+    **dict.fromkeys(
+        (
+            'type "Scan"',
+            "select-values",
+            "multiple-delimiter",
+            "content",
+            "runtime",
+            "gpus",
+            "generic-resources",
+            "shm-size",
+            "ipc-mode",
+            "ulimits",
+            "network",
+            "auto-remove",
+            "container-name",
+            "container-labels",
+        ),
+        (3, 0, 0),
+    ),
+    "xsi-type": (3, 2, 0),
+    "secrets": (3, 3, 0),
+    "visibility": (3, 7, 0),
+    "command-metadata": (3, 7, 0),
 }
-# Later releases that lack a field anyway: [first, end). xsi-type was backported to 2.1.1.
-FIELD_GAPS = {"xsi-type": ((3, 0, 0), (3, 2, 0))}
 RESERVED_ENV = {"XNAT_HOST", "XNAT_USER", "XNAT_PASS"}
 SECRET_HINT = re.compile(
     r"XNAT_PASS|XNAT_USER|\$\{?\w*(PASS|TOKEN|SECRET)\w*", re.IGNORECASE
@@ -227,12 +247,16 @@ class Report:
         self.warnings.append(msg)
 
 
-def unknown_keys(obj, allowed, where, report):
-    for key in obj:
+def check_keys(obj, allowed, where, report, version):
+    """Warn on unknown fields; floor-check version-limited fields that carry a value."""
+    for key, value in obj.items():
         if key not in allowed:
             report.warn(
                 f'{where}: unknown field "{key}" (Container Service ignores it; typo?)'
             )
+        elif key in FIELD_FLOORS and value not in (None, False, "", [], {}):
+            if key != "sensitive" or truthy(value):
+                floor_check(version, key, where, report)
 
 
 def shape(obj, key, kind, where, report):
@@ -278,16 +302,10 @@ def floor_check(version, field, where, report):
     if version is None:
         return
     floor = FIELD_FLOORS[field]
-    gap = FIELD_GAPS.get(field)
     if version < floor:
         report.error(
             f"{where}: {field} needs Container Service {dotted(floor)} or later; "
             f"the site runs {dotted(version)}"
-        )
-    elif gap and gap[0] <= version < gap[1]:
-        report.error(
-            f"{where}: {field} is missing from Container Service {dotted(gap[0])} until "
-            f"{dotted(gap[1])}; the site runs {dotted(version)}"
         )
 
 
@@ -295,14 +313,9 @@ def needs_line(fields):
     """The oldest Container Service release with every field in `fields`, as a sentence."""
     if not fields:
         return "Needs any Container Service release: no version-limited fields."
-    line = (
-        f"Needs Container Service {dotted(max(FIELD_FLOORS[f] for f in fields))} or "
-        f"later, for {', '.join(sorted(fields))}."
-    )
-    for field in sorted(fields & FIELD_GAPS.keys()):
-        first, end = FIELD_GAPS[field]
-        line += f" Releases from {dotted(first)} up to, not including, {dotted(end)} lack {field}."
-    return line
+    floor = max(FIELD_FLOORS[f] for f in fields)
+    newest = sorted(f for f in fields if FIELD_FLOORS[f] == floor)
+    return f"Needs Container Service {dotted(floor)} or later, for {', '.join(newest)}."
 
 
 def check_gpu(cmd, report):
@@ -365,7 +378,7 @@ def check(cmd, report, cs_version=None):
         report.error("command: every top-level command must be a JSON object")
         return
     cmd = sanitize(cmd, report)
-    unknown_keys(cmd, TOP, "command", report)
+    check_keys(cmd, TOP, "command", report, cs_version)
     check_gpu(cmd, report)
     for field in ("name", "version", "command-line"):
         if not cmd.get(field):
@@ -403,7 +416,7 @@ def check(cmd, report, cs_version=None):
 
     mounts = {}
     for m in cmd.get("mounts") or []:
-        unknown_keys(m, MOUNT, f"mount {m.get('name')}", report)
+        check_keys(m, MOUNT, f"mount {m.get('name')}", report, cs_version)
         if m.get("name") in mounts:
             report.error(f"mount {m.get('name')}: duplicate name")
         mounts[m.get("name")] = m
@@ -422,7 +435,7 @@ def check(cmd, report, cs_version=None):
     for i in cmd.get("inputs") or []:
         name = i.get("name")
         where = f"input {name}"
-        unknown_keys(i, INPUT, where, report)
+        check_keys(i, INPUT, where, report, cs_version)
         if name in inputs:
             report.error(f"{where}: duplicate name")
         inputs[name] = i
@@ -446,14 +459,10 @@ def check(cmd, report, cs_version=None):
                 f"{where}: default \"{i['default-value']}\" is not in select-values"
             )
         check_default(where, i, report)
-        if truthy(i.get("sensitive")):
-            floor_check(cs_version, "sensitive", where, report)
-        if i.get("select-values"):
-            floor_check(cs_version, "select-values", where, report)
 
     outputs = {}
     for o in cmd.get("outputs") or []:
-        unknown_keys(o, OUTPUT, f"output {o.get('name')}", report)
+        check_keys(o, OUTPUT, f"output {o.get('name')}", report, cs_version)
         outputs[o.get("name")] = o
         if o.get("mount") not in mounts:
             report.error(
@@ -472,7 +481,7 @@ def check(cmd, report, cs_version=None):
     for w in wrappers:
         wname = w.get("name")
         where = f"wrapper {wname}"
-        unknown_keys(w, WRAPPER, where, report)
+        check_keys(w, WRAPPER, where, report, cs_version)
         if wname in names:
             report.error(f"{where}: duplicate name")
         names.add(wname)
@@ -493,13 +502,11 @@ def check(cmd, report, cs_version=None):
         ):
             for wi in listed[kind]:
                 iwhere = f"{where} {kind[:-1]} {wi.get('name')}"
-                unknown_keys(wi, allowed, iwhere, report)
+                check_keys(wi, allowed, iwhere, report, cs_version)
                 if wi.get("name") in winputs:
                     report.error(f"{iwhere}: duplicate name in this wrapper")
                 winputs[wi.get("name")] = wi
                 check_default(iwhere, wi, report)
-                if truthy(wi.get("sensitive")):
-                    floor_check(cs_version, "sensitive", iwhere, report)
                 wtype = wi.get("type", "string")
                 if wtype not in WRAPPER_INPUT_TYPES:
                     report.error(
@@ -570,7 +577,7 @@ def check(cmd, report, cs_version=None):
         handler_types = {h.get("name"): h.get("type", "Resource") for h in handlers}
         for h in handlers:
             hwhere = f"{where} output-handler {h.get('name')}"
-            unknown_keys(h, HANDLER, hwhere, report)
+            check_keys(h, HANDLER, hwhere, report, cs_version)
             accepted = h.get("accepts-command-output")
             handled.add(accepted)
             if accepted not in outputs:
@@ -583,10 +590,6 @@ def check(cmd, report, cs_version=None):
                 )
             if h.get("type") == "Scan":
                 floor_check(cs_version, 'type "Scan"', hwhere, report)
-            if "xsi-type" in h:
-                floor_check(cs_version, "xsi-type", hwhere, report)
-            if "as-a-child-of" in h:
-                floor_check(cs_version, "as-a-child-of", hwhere, report)
             if h.get("type") == "Assessor" and not h.get("xsi-type"):
                 report.warn(
                     f"{hwhere}: no xsi-type; Container Service can't check at launch that the user "

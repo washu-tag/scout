@@ -203,7 +203,7 @@ class CheckCommandTest(unittest.TestCase):
     def test_cs_version_floors(self):
         cases = {
             "as-a-child-of": (
-                (2, 1, 0),
+                (1, 5, 9),
                 lambda c: c["xnat"][0]["output-handlers"][0].update(
                     **{"as-a-child-of": "session"}
                 ),
@@ -226,6 +226,15 @@ class CheckCommandTest(unittest.TestCase):
                     **{"xsi-type": "x:y"}
                 ),
             ),
+            "generic-resources": (
+                (2, 1, 0),
+                lambda c: c.update(**{"generic-resources": {"gpu": "1"}}),
+            ),
+            "secrets": (
+                (3, 2, 1),
+                lambda c: c.update(secrets=[{"source": {}, "destination": {}}]),
+            ),
+            "visibility": ((3, 6, 3), lambda c: c.update(visibility="private")),
         }
         for field, (version, mutate) in cases.items():
             with self.subTest(field=field):
@@ -239,7 +248,7 @@ class CheckCommandTest(unittest.TestCase):
         cmd["inputs"][0].update(**{"sensitive": False, "select-values": []})
         cmd["inputs"][0].pop("default-value", None)
         report = check_command.Report()
-        check_command.check(cmd, report, (1, 6, 0))  # below select-values' 2.1.1
+        check_command.check(cmd, report, (1, 6, 0))  # below select-values' 3.0.0
         self.assertEqual([e for e in report.errors if "select-values" in e], [])
         cmd["inputs"][0]["select-values"] = ["a"]
         report = checked(cmd, (1, 6, 0))
@@ -292,19 +301,20 @@ class CheckCommandTest(unittest.TestCase):
         self.assertEqual(len(report.errors), 1)
         self.assertIn("must be a JSON object", report.errors[0])
 
-    def test_cs_version_2_1_1_accepts_select_values_child_of_and_scan_handler(self):
+    def test_cs_version_3_2_0_accepts_select_values_child_of_and_scan_handler(self):
         cmd = reference_example()
         cmd["inputs"][0]["select-values"] = ["a", "b"]
         handler = cmd["xnat"][0]["output-handlers"][0]
         handler.update(**{"as-a-child-of": "session", "xsi-type": "x:y"}, type="Scan")
-        report = checked(cmd, (2, 1, 1))
+        report = checked(cmd, (3, 2, 0))
         self.assertEqual([e for e in report.errors if "Container Service" in e], [])
 
-    def test_xsi_type_gap_after_backport(self):
+    def test_xsi_type_floor_has_no_backport(self):
+        # The "2.1.1" git tag is 3.4.0 code; no 2.x release has xsi-type.
         cmd = reference_example()
         cmd["xnat"][0]["output-handlers"][0]["xsi-type"] = "x:y"
         for version, fails in (
-            ((2, 1, 1), False),
+            ((2, 1, 1), True),
             ((3, 1, 1), True),
             ((3, 2, 0), False),
         ):
@@ -360,13 +370,18 @@ class CheckCommandTest(unittest.TestCase):
         cmd = reference_example()
         self.assertEqual(
             check_command.needs_line(checked(cmd).fields),
-            "Needs Container Service 2.1.1 or later, for as-a-child-of, select-values.",
+            "Needs Container Service 3.0.0 or later, for generic-resources, runtime, "
+            "select-values, shm-size.",
         )
         cmd["xnat"][0]["output-handlers"][0]["xsi-type"] = "x:y"
         self.assertEqual(
             check_command.needs_line(checked(cmd).fields),
-            "Needs Container Service 2.1.1 or later, for as-a-child-of, select-values, "
-            "xsi-type. Releases from 3.0.0 up to, not including, 3.2.0 lack xsi-type.",
+            "Needs Container Service 3.2.0 or later, for xsi-type.",
+        )
+        cmd["secrets"] = [{"source": {}, "destination": {}}]
+        self.assertEqual(
+            check_command.needs_line(checked(cmd).fields),
+            "Needs Container Service 3.3.0 or later, for secrets.",
         )
 
     def gpu_warnings(self, mutate):
