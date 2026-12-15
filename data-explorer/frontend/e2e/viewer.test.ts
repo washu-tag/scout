@@ -92,9 +92,6 @@ afterAll(async () => {
   if (out) rmSync(out, { recursive: true, force: true });
 });
 
-// Cornerstone's fidelity indicator adds a <style> element, which style-src 'self' blocks.
-const FIDELITY_STYLE = expect.stringMatching(/^securitypolicyviolation: style-src-elem inline /);
-
 /** The viewer once it has shown a fixture or given up, and what has gone wrong on the page. */
 async function show(name: string) {
   const page = await browser!.newPage();
@@ -138,7 +135,7 @@ const pixels = (page: Page) =>
 const drawn = ({ page, problems }: Awaited<ReturnType<typeof show>>) =>
   expect
     .poll(async () => ({ drawn: (await pixels(page)).levels > 16, problems }), { timeout: 10_000 })
-    .toEqual({ drawn: true, problems: [FIDELITY_STYLE] });
+    .toEqual({ drawn: true, problems: [] });
 
 describe('the built image viewer in Chrome, under the backend CSP', () => {
   it.each([
