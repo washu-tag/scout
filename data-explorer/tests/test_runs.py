@@ -171,6 +171,7 @@ def test_runs_are_read_only_in_the_projects_the_workflows_name(monkeypatch):
     ]
     assert found["failed"] == []
     assert sorted(runs_read(fake)) == ["P1", "P2"]
+    assert sorted(workflow_reads(fake)) == ["11", "12"]
 
 
 def test_a_project_xnat_does_not_list_is_named(monkeypatch):
@@ -737,6 +738,17 @@ def test_postgres_keeps_launch_ids_and_gives_up_on_a_workflow_it_cant_read():
                     " WHERE workflow = '3'"
                 )
             out["later"] = await kept.launch_ids(["1", "2", "3", "4"])
+            async with db.connection() as conn:
+                await conn.execute(
+                    "UPDATE workflow_launches SET read_at = now() - interval '119 days'"
+                )
+            await kept.launch_ids(["1"])
+            async with db.connection() as conn:
+                await conn.execute(
+                    "UPDATE workflow_launches SET read_at = read_at - interval '2 days'"
+                )
+            await kept.keep_launch_ids({"9": "B"})
+            out["still asked about"] = await kept.launch_ids(["1", "2", "9"])
             return out
         finally:
             await db.close()
@@ -744,6 +756,7 @@ def test_postgres_keeps_launch_ids_and_gives_up_on_a_workflow_it_cant_read():
     out = asyncio.run(run())
     assert out["after one failure"] == {"4": ""}
     assert out["later"] == {"1": "A", "2": "", "3": "", "4": ""}
+    assert out["still asked about"] == {"1": "A", "9": "B"}
 
 
 @pytest.mark.skipif(

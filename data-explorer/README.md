@@ -120,7 +120,8 @@ and namespace use the `data-explorer` id too.
   listings. Without the plugin the page says so, and session and project runs still show. Runs
   are grouped by launch, by the job ID Container
   Service gives every run of one bulk launch in a project, read from each run's XNAT workflow
-  (`/data/workflows/{id}`) once and kept in Postgres (`workflow_launches`), at most 300 new reads
+  (`/data/workflows/{id}`) once and kept in Postgres (`workflow_launches`) while it is still
+  asked about (it goes 120 days after the last ask), at most 300 new reads
   a listing; a run without one is a launch of its own. A read XNAT fails is tried again on later
   listings, and a run whose workflow XNAT failed to answer for five times, or for a day, is a
   launch of its own.

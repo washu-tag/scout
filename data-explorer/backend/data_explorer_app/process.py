@@ -436,7 +436,9 @@ async def runs(
     }
     if only is not None:
         found = [c for c in found if workflow.get(id(c)) in only]
-    jobs = await _jobs(settings, token, list(workflow.values()), launches)
+    jobs = await _jobs(
+        settings, token, [workflow[id(c)] for c in found if id(c) in workflow], launches
+    )
     out = []
     for c in found:
         on = next(
