@@ -100,11 +100,12 @@ async def notify(
 ):
     """Tells the user of each of their launches that has ended since they were last told. A
     user's first check records the launches that had already ended as told, without a notice.
-    `pending` counts the launches still going and the notices not sent yet, whether another tab
-    holds them or the launchpad refused them, so the browser keeps checking. Without XNAT's
-    batch launch plugin nothing is pending, so it stops."""
+    `going` counts the launches still going and `unsent` the ended ones whose notice wasn't sent
+    this time, whether another tab holds it, the launchpad refused it or the send failed, so the
+    browser keeps checking. Without XNAT's batch launch plugin there are none, so it stops.
+    """
     if not settings.notifications_url:
-        return {"pending": 0, "sent": 0}
+        return {"going": 0, "unsent": 0, "sent": 0}
     first = None
 
     async def already(keys: list[str]) -> set[str]:
@@ -116,7 +117,7 @@ async def notify(
         return await told.told(user.username, keys)
 
     try:
-        done, pending = await process.finished_launches(
+        done, going = await process.finished_launches(
             settings,
             user.token,
             xnat.login(user.username),
@@ -127,14 +128,14 @@ async def notify(
     except HTTPException as exc:
         if exc.status_code != 501:
             raise
-        return {"pending": 0, "sent": 0}
+        return {"going": 0, "unsent": 0, "sent": 0}
     if first is None:
         await told.first_check(user.username)
-    sent = 0
+    sent = unsent = 0
     for launch in done:
         key = launch["launch"]
         if not await told.claim(user.username, key):
-            pending += 1
+            unsent += 1
             continue
         result = await notices.runs_finished(
             settings, request.app.state.oidc, user.username, launch
@@ -155,8 +156,8 @@ async def notify(
         else:
             if result == "failed":
                 await told.release(user.username, key)
-            pending += 1
-    return {"pending": pending, "sent": sent}
+            unsent += 1
+    return {"going": going, "unsent": unsent, "sent": sent}
 
 
 @router.get("/runs/{container}")

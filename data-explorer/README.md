@@ -230,14 +230,16 @@ and namespace use the `data-explorer` id too.
   list the project's runs or to name the command, the notice waits for a later check.
   These notices are sent only while Data Explorer is open in one of the user's browser tabs, and
   need the batch launch plugin with `jobId` in its workflow listing; without the plugin the server
-  answers that nothing is pending, so the browser stops asking. The browser asks: once when the app opens, then every 45 seconds while one
-  of the user's launches is going or one was just launched. The server finds the user's launches
+  answers that nothing is going or unsent, so the browser stops asking. The browser asks: once
+  when the app opens, then every 45 seconds while one of the user's launches is going or one was
+  just launched, so a launch is told of within one check of its end however long it ran. The server finds the user's launches
   of the last 7 days from the plugin's listing of their workflows, reads each one that looks ended
   and wasn't told of yet whole from the plugin's listing of its `jobId` (so one begun earlier, or
   cut from the listing, counts every target), and records each launch it told them of in Postgres
   (`run_notices`), so several tabs tell them once; a notice that failed, or one a stopped
-  server claimed but never sent, is sent again later, and the browser keeps asking, each time
-  after twice the wait while what is pending stays the same; one the launchpad refuses (4xx)
+  server claimed but never sent, is sent again later, and the browser keeps asking; with no
+  launch going, each time after twice the wait while the same number stay unsent. One the
+  launchpad refuses (4xx)
   three times is given up and logged once. A launch that ends while the app is closed
   is told of the next time it opens; a user's first check ever records the launches that had
   already ended as told, without a notice.

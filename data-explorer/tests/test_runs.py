@@ -688,8 +688,8 @@ def notify(monkeypatch, signed_in):
 
 def test_each_ended_launch_is_told_once(notify):
     post, told, _, client = notify
-    assert post() == {"pending": 1, "sent": 2}
-    assert post() == {"pending": 1, "sent": 0}
+    assert post() == {"going": 1, "unsent": 0, "sent": 2}
+    assert post() == {"going": 1, "unsent": 0, "sent": 0}
     assert told == [("jsmith", "A"), ("jsmith", "B")]
     assert set(client.app.state.notices.rows.values()) == {True}
 
@@ -697,8 +697,8 @@ def test_each_ended_launch_is_told_once(notify):
 def test_a_users_first_check_tells_nothing_of_launches_that_had_already_ended(notify):
     post, told, _, client = notify
     client.app.state.notices = FakeNotices(checked=())
-    assert post() == {"pending": 1, "sent": 0}
-    assert post() == {"pending": 1, "sent": 0}
+    assert post() == {"going": 1, "unsent": 0, "sent": 0}
+    assert post() == {"going": 1, "unsent": 0, "sent": 0}
     assert told == []
     assert client.app.state.notices.rows == {
         ("jsmith", "A"): True,
@@ -706,7 +706,7 @@ def test_a_users_first_check_tells_nothing_of_launches_that_had_already_ended(no
     }
 
 
-def test_without_the_plugin_nothing_is_pending_and_no_first_check_is_spent(
+def test_without_the_plugin_nothing_is_going_and_no_first_check_is_spent(
     monkeypatch, signed_in
 ):
     async def finished(*args):
@@ -716,7 +716,10 @@ def test_without_the_plugin_nothing_is_pending_and_no_first_check_is_spent(
     client = signed_in("jsmith", notifications_url="http://launchpad")
     client.app.state.notices = FakeNotices(checked=())
     answer = client.post("/api/process/notify", json={})
-    assert (answer.status_code, answer.json()) == (200, {"pending": 0, "sent": 0})
+    assert (answer.status_code, answer.json()) == (
+        200,
+        {"going": 0, "unsent": 0, "sent": 0},
+    )
     assert client.app.state.notices.checked == set()
 
 
@@ -734,9 +737,9 @@ def test_a_first_check_with_nothing_ended_is_still_the_first(monkeypatch, signed
 def test_a_notice_the_launchpad_refused_is_sent_again(notify):
     post, told, delivers, _ = notify
     delivers[0] = False
-    assert post() == {"pending": 3, "sent": 0}
+    assert post() == {"going": 1, "unsent": 2, "sent": 0}
     delivers[0] = True
-    assert post() == {"pending": 1, "sent": 2}
+    assert post() == {"going": 1, "unsent": 0, "sent": 2}
     assert len(told) == 4
 
 
@@ -747,7 +750,8 @@ def test_a_notice_the_launchpad_keeps_refusing_is_given_up_and_logged_once(
     delivers[0] = "refused"
     with caplog.at_level("WARNING", logger="data_explorer_app.routes.process"):
         answers = [post() for _ in range(notices.REFUSALS + 1)]
-    assert [a["pending"] for a in answers] == [3] * (notices.REFUSALS - 1) + [1, 1]
+    assert [a["unsent"] for a in answers] == [2] * (notices.REFUSALS - 1) + [0, 0]
+    assert {a["going"] for a in answers} == {1}
     assert client.app.state.notices.rows == {
         ("jsmith", "A"): True,
         ("jsmith", "B"): True,
@@ -756,10 +760,10 @@ def test_a_notice_the_launchpad_keeps_refusing_is_given_up_and_logged_once(
     assert caplog.text.count("gave up") == 2
 
 
-def test_a_notice_another_tab_is_sending_counts_as_pending(notify):
+def test_a_notice_another_tab_is_sending_counts_as_unsent(notify):
     post, told, _, client = notify
     client.app.state.notices.rows[("jsmith", "A")] = False
-    assert post() == {"pending": 2, "sent": 1}
+    assert post() == {"going": 1, "unsent": 1, "sent": 1}
     assert told == [("jsmith", "B")]
 
 
@@ -774,7 +778,8 @@ def test_nothing_is_sent_without_notifications(monkeypatch, signed_in):
     client = signed_in("jsmith")
     client.app.state.notices = FakeNotices()
     assert client.post("/api/process/notify", json={}).json() == {
-        "pending": 0,
+        "going": 0,
+        "unsent": 0,
         "sent": 0,
     }
     assert called == []

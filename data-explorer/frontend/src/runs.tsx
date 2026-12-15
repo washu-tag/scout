@@ -368,9 +368,10 @@ const NEW_LAUNCH_LOOKS = 3;
 const RETRY_MAX_MS = 15 * 60_000;
 
 /** Asks the server to send the launchpad notice for each of the user's launches that has ended:
- once when the app opens, then while any is going or one was just launched, each time after twice
- the wait while what is pending stays the same. A look the server fails or never answers is tried
- again, each time after twice the wait. Returns what to call after a launch. */
+ once when the app opens, then every RUN_NOTICE_MS while any is going or one was just launched, or
+ while a notice is unsent; with nothing going, each time after twice the wait while the same
+ number stay unsent. A look the server fails or never answers is tried again, each time after
+ twice the wait. Returns what to call after a launch. */
 export function useRunNotices(api: Api, on: boolean) {
   const [launched, setLaunched] = useState(0);
   useEffect(() => {
@@ -385,9 +386,9 @@ export function useRunNotices(api: Api, on: boolean) {
       api.notifyRuns().then(
         (r) => {
           failed = 0;
-          if (stopped || (!r.pending && grace-- <= 0)) return;
-          same = r.pending && r.pending === last ? same + 1 : 0;
-          last = r.pending;
+          if (stopped || (!r.going && !r.unsent && grace-- <= 0)) return;
+          same = !r.going && r.unsent && r.unsent === last ? same + 1 : 0;
+          last = r.going ? -1 : r.unsent;
           timer = window.setTimeout(look, Math.min(RUN_NOTICE_MS * 2 ** same, RETRY_MAX_MS));
         },
         (e: unknown) => {
