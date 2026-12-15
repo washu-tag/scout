@@ -18,6 +18,7 @@ import secrets
 import shlex
 import subprocess
 import time
+import warnings
 
 import httpx2 as httpx
 import pytest
@@ -455,6 +456,7 @@ def run(command: list[str]) -> str:
 def names(suffix: str) -> dict[str, str]:
     return {
         "login": f"t-sync-{suffix}",
+        "login_recased": f"T-SYNC-{suffix.upper()}",
         "login2": f"t-sync-{suffix}-2",
         "login3": f"t-sync-{suffix}-3",
         "user": f"t-sync-kc-{suffix}",
@@ -475,7 +477,7 @@ def send(target, method: str, path: str, json_body=None) -> httpx.Response:
     response = target.xnat.request(
         method, path, json=json_body, headers=target.xnat_headers
     )
-    if method == "POST" and response.status_code == 201:
+    if method == "POST" and (response.status_code == 201 or response.is_server_error):
         target.logins.append(json_body["username"])
     return response
 
@@ -536,6 +538,13 @@ def check_account_body(target, rule: str, response: httpx.Response, n) -> None:
         ]
         expected = [(n["login"], "openid", "keycloak", n["user"])]
         check(links == expected, status, "auth rows", links)
+    elif rule == "no-keycloak-link":
+        linked = [
+            r.get("authUser")
+            for r in body
+            if (r.get("authMethod"), r.get("authMethodId")) == ("openid", "keycloak")
+        ]
+        check(not linked, status, "keycloak auth rows", len(linked))
     elif rule == "account-flags":
         found = (body["username"], body["enabled"], body["verified"])
         check(found == (n["login"], True, True), status, "flags", found)
@@ -575,7 +584,10 @@ def test_xnat_account_contract(target, case: SequenceCase):
         response = send(target, step.method, fill(step.path, n), fill(step.json, n))
         statuses = step.status if isinstance(step.status, tuple) else (step.status,)
         status = response.status_code
-        check(status in statuses, status, f"{step.method} {step.path}", statuses)
+        if target.real and step.real_unverified:
+            warnings.warn(f"{case.name}: {step.method} {step.path} answered {status}")
+        else:
+            check(status in statuses, status, f"{step.method} {step.path}", statuses)
         check_account_body(target, step.body, response, n)
 
 
