@@ -112,7 +112,8 @@ xnat_enabled_providers: [keycloak, localdb]
 ```
 
 `enable_xnat: true` and the required XNAT secrets
-(`keycloak_xnat_client_secret`, `xnat_postgres_password`, `xnat_admin_password`)
+(`keycloak_xnat_client_secret`, `xnat_postgres_password`, `xnat_admin_password`,
+`xnat_lake_reader_password`)
 must already be set — see [`../../ansible/roles/xnat/README.md`](../../ansible/roles/xnat/README.md).
 
 ### 2. Deploy (overriding the base image on the command line)

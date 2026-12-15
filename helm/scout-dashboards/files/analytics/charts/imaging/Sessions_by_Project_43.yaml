@@ -1,0 +1,52 @@
+slice_name: Sessions by Project
+description: Image sessions in each XNAT project you may read.
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  datasource: 7__table
+  viz_type: echarts_timeseries_bar
+  slice_id: 43
+  x_axis: access_scope
+  x_axis_sort: count
+  x_axis_sort_asc: false
+  adhoc_filters: []
+  row_limit: 100
+  metrics:
+    - count
+  groupby: []
+  truncate_metric: true
+  show_empty_columns: true
+  orientation: vertical
+  x_axis_title: Project
+  x_axis_title_margin: 30
+  y_axis_title: Image sessions
+  y_axis_title_margin: 30
+  y_axis_title_position: Left
+  sort_series_type: sum
+  sort_series_ascending: false
+  color_scheme: presetColors
+  time_shift_color: true
+  show_value: true
+  only_total: true
+  show_legend: false
+  legendType: scroll
+  legendOrientation: top
+  x_axis_time_format: smart_date
+  y_axis_format: SMART_NUMBER
+  y_axis_bounds:
+    - 0
+    - null
+  truncateXAxis: true
+  rich_tooltip: true
+  showTooltipTotal: false
+  tooltipTimeFormat: smart_date
+  extra_form_data: {}
+  dashboards:
+    - 3
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 6fc2d466-761d-4d6b-ae25-72889ba50fbf
+version: 1.0.0
+dataset_uuid: 75e5e032-8aae-47e4-8b1b-1b343374792b

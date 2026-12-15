@@ -25,8 +25,10 @@ from ..auth import User, get_current_user
 from ..config import settings
 from ..evidence import highlight_hits_expression
 from ..store import (
+    ChatZoneStore,
     SearchStore,
     UploadChoiceStore,
+    get_chat_zone_store,
     get_store,
     get_upload_choice_store,
 )
@@ -50,6 +52,7 @@ from ..models import (
     ReadReportsRequest,
     ReadReportsResponse,
 )
+from ..zones import pin_zone, resolve_zone
 
 log = logging.getLogger(__name__)
 
@@ -64,18 +67,23 @@ router = APIRouter(prefix="/api/reports", tags=["reports"])
 async def query_reports(
     body: QueryRequest,
     user: User = Depends(get_current_user),
+    chats: ChatZoneStore = Depends(get_chat_zone_store),
 ) -> QueryResponse:
     """Run SQL once, return rows directly. No search persisted, no
     iframe rendered. Backs `scout_query_sql` in the OWUI tool."""
+    zone = await resolve_zone(chats, user, body.owui_chat_id, body.zone)
     try:
         with metrics.time_trino("query_reports"):
-            columns, rows = await trino_client.execute(body.sql, user=user.sub)
+            columns, rows = await trino_client.execute(
+                body.sql, user=user.sub, zone=zone
+            )
     except Exception as exc:
         log.exception("trino query failed")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"trino query failed: {exc}",
         )
+    await pin_zone(chats, user, body.owui_chat_id, zone)
     metrics.RESULT_ROWS.labels(op="query_reports").observe(len(rows))
     return QueryResponse(columns=columns, rows=rows)
 
@@ -94,6 +102,7 @@ async def query_from_file(
     owui_chat_id: str | None = Form(default=None),
     user: User = Depends(get_current_user),
     choices: UploadChoiceStore = Depends(get_upload_choice_store),
+    chats: ChatZoneStore = Depends(get_chat_zone_store),
 ) -> QueryFromFileResponse:
     """One-shot Trino query scoped to a CSV cohort. `sql` must include
     `{{cohort}}` exactly once; backend substitutes the appropriate
@@ -105,6 +114,7 @@ async def query_from_file(
         await file.close()
     guard_upload_size(raw)
     assert_cohort_placeholder(sql)
+    zone = await resolve_zone(chats, user, owui_chat_id, "clinical")
     parsed, save_choice = await resolve_upload(
         raw,
         id_column,
@@ -135,6 +145,7 @@ async def query_from_file(
             ),
         )
 
+    await pin_zone(chats, user, owui_chat_id, zone)
     metrics.RESULT_ROWS.labels(op="query_from_file").observe(len(rows))
     background_tasks.add_task(save_choice, cleaned)
     return QueryFromFileResponse(
@@ -156,6 +167,7 @@ async def read_reports(
     body: ReadReportsRequest,
     user: User = Depends(get_current_user),
     store: SearchStore = Depends(get_store),
+    chats: ChatZoneStore = Depends(get_chat_zone_store),
 ) -> ReadReportsResponse:
     """Fetch full content of specific reports by ID. Backs
     `scout_get_reports` (LLM context) and the SPA row-expand panel
@@ -184,6 +196,7 @@ async def read_reports(
                 "(reports_curated_epic_view or reports_latest_epic_view)"
             ),
         )
+    zone = await resolve_zone(chats, user, body.owui_chat_id, "clinical")
     column = body.id_column
     base = f"{settings.trino_catalog}.{settings.trino_schema}."
     table = base + table_name
@@ -224,6 +237,7 @@ async def read_reports(
             columns, rows = await read("*")
         except Exception as retry_exc:
             raise failed(retry_exc)
+    await pin_zone(chats, user, body.owui_chat_id, zone)
 
     highlights = _parse_hits(rows) if hits_expression else []
     columns = [c for c in columns if c != _HITS_COLUMN]

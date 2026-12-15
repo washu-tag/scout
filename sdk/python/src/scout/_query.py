@@ -84,8 +84,12 @@ def _schema() -> str:
     return os.environ.get("TRINO_SCHEMA", "default")
 
 
+def _zone() -> str | None:
+    return os.environ.get("SCOUT_ZONE") or None
+
+
 def _auth_args(provider) -> dict[str, Any]:
-    """Auth + TLS, shared by connect() and the cached engine.
+    """Auth, TLS and the session's zone, shared by connect() and the cached engine.
 
     No `user`: the trino client then emits no X-Trino-User (requests drops the
     None-valued header on its Session merge), so Trino derives the session user
@@ -93,11 +97,14 @@ def _auth_args(provider) -> dict[str, Any]:
     one: a stray X-Trino-User would turn the pass-through into an impersonation
     attempt by the JWT principal.
     """
-    return {
+    args = {
         "auth": _DynamicJWTAuthentication(provider),
         "http_scheme": _trino_scheme(),
         "verify": _trino_verify(),
     }
+    if zone := _zone():
+        args["extra_credential"] = [("zone", zone)]
+    return args
 
 
 def connect() -> trino.dbapi.Connection:

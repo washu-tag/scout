@@ -32,13 +32,13 @@ metadata:
   namespace: '${scout_extractor_namespace}'
 spec:
   interval: 30m
-  # Upstream chart pinned in versions.yaml (trino_helm_chart_version ~1.42.2,
+  # Upstream chart pinned in versions.yaml (trino_helm_chart_version ~1.45.0,
   # Renovate-tracked there). Literal mirror (not stamped); keep in lockstep.
   chart:
     spec:
       chart: trino
       # renovate: datasource=helm registryUrl=https://trinodb.github.io/charts depName=trino
-      version: '1.42.2'
+      version: '1.45.0'
       sourceRef:
         kind: HelmRepository
         name: trino
@@ -94,7 +94,8 @@ spec:
     # IRSA S3 in aws) -> supplied by the edge ConfigMap via valuesFrom.
     # Fence ingress to trino-rw. The chart auto-allows Trino-pod-to-Trino-pod when
     # networkPolicy is enabled, so we only declare the external allowances:
-    #   - hl7-transformer pods in the extractor namespace (8080, view DDL)
+    #   - hl7-transformer (view DDL) and xnat-lake-loader (table registration) pods
+    #     in the extractor namespace (8080)
     #   - Prometheus server in the monitoring namespace (5556, JMX scrape)
     # The Prometheus rule assumes the prometheus-community chart's labels
     # (server pod: app.kubernetes.io/component=server); kube-prometheus-stack
@@ -109,6 +110,12 @@ spec:
               podSelector:
                 matchLabels:
                   app.kubernetes.io/name: hl7-transformer
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: '${scout_extractor_namespace}'
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: xnat-lake-loader
           ports:
             - port: 8080
               protocol: TCP

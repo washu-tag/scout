@@ -10,6 +10,7 @@ inventory
 air-gapped
 verifying-releases
 ingest
+xnat-lake
 data_authorization
 monitoring
 ```

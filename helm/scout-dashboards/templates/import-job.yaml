@@ -45,6 +45,10 @@ spec:
                   key: VALKEY_CACHE_PASSWORD
             - name: GAMMA_SCHEMA_ACCESS_SCHEMA
               value: {{ .Values.gammaSchemaAccess | quote }}
+            {{- if .Values.researchDatabase.enabled }}
+            - name: RESEARCH_GAMMA_SCHEMA_ACCESS_SCHEMAS
+              value: {{ join "," .Values.researchDatabase.gammaSchemaAccess | quote }}
+            {{- end }}
           command:
             - /bin/sh
             - -c
