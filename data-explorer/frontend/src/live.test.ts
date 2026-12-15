@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FRESH_MS, dicomTags, groupFiles, liveApi } from './live';
+import { FRESH_MS, liveApi } from './live';
 import type { Prearchived, Scan, Session } from './types';
 
 afterEach(() => {
@@ -23,18 +23,39 @@ function stub(routes: Record<string, unknown>, headers: () => HeadersInit = () =
 }
 
 describe('live XNAT', () => {
-  it('reads a frame count of 0 as unknown', async () => {
-    stub({
-      '/api/xnat/data/experiments/E1/scans': {
-        ResultSet: {
-          Result: [
-            { ID: '3', type: 'T1', frames: '176' },
-            { ID: '32000', type: 'SEG', frames: '0', xsiType: 'xnat:segScanData' },
-          ],
-        },
+  it("reads a session's scans, files and headers from the app's own reads, not XNAT's", async () => {
+    const tags = [{ tag: '(0008,0060)', vr: 'CS', value: 'CT', name: 'Modality' }];
+    const calls = stub({
+      '/api/sessions/E1/scans': { scans: [{ id: '3', desc: 'T1', frames: 176 }] },
+      '/api/sessions/E1/scans/3%20a/resources': {
+        resources: [{ label: 'DICOM', format: 'DICOM', count: 2, size: 9 }],
+      },
+      '/api/sessions/E1/scans/3/images': { urls: ['/api/download/a/1.dcm'] },
+      '/api/sessions/E1/scans/4/images': { urls: [] },
+      '/api/sessions/E1/scans/3/dicom': { tags },
+      '/api/sessions/E1/files': { groups: [{ key: 'k', files: [] }] },
+      '/api/sessions/E1/extras': {
+        assessors: [
+          { id: 'A1', label: 'roi', type: 'Roi Collection', detail: 'icr:roiCollectionData' },
+        ],
+        resources: [],
       },
     });
-    expect((await liveApi().scans('E1')).map((s) => s.frames)).toEqual([176, null]);
+    const api = liveApi();
+    const session = { id: 'E1', project: 'P1', xnatProject: 'P1' } as Session;
+    expect(await api.scans('E1')).toEqual([{ id: '3', desc: 'T1', frames: 176, live: true }]);
+    expect(await api.scanResources('E1', '3 a')).toEqual([
+      { label: 'DICOM', format: 'DICOM', count: 2, size: 9 },
+    ]);
+    expect(await api.images('E1', { id: '3' } as Scan)).toEqual({
+      urls: ['/api/download/a/1.dcm'],
+    });
+    expect(await api.images('E1', { id: '4' } as Scan)).toBeNull();
+    expect(await api.dicomHeader(session, { id: '3' } as Scan)).toEqual(tags);
+    expect(await api.files('E1')).toEqual([{ key: 'k', files: [] }]);
+    expect((await api.extras('E1')).assessors[0].tone).toBe('rose');
+    expect(calls).toContain('/api/sessions/E1/scans/3/dicom?project=P1');
+    expect(calls.filter((c) => c.startsWith('/api/xnat'))).toEqual([]);
   });
 
   it('asks only for pages the server takes', async () => {
@@ -47,49 +68,6 @@ describe('live XNAT', () => {
     expect([q.get('page'), q.get('size')]).toEqual(['1', '100']);
   });
 
-  it("reads a scan's DICOM header, with sequence items under their sequence", async () => {
-    const calls = stub({
-      '/api/xnat/data/services/dicomdump': {
-        ResultSet: {
-          Result: [
-            { tag1: '(0008,0060)', tag2: '', vr: 'CS', value: 'CT', desc: 'Modality' },
-            {
-              tag1: '(0008,1110)',
-              tag2: '(0008,1110)',
-              vr: 'SQ',
-              value: '',
-              desc: 'ReferencedStudySequence',
-            },
-            {
-              tag1: '(0008,1110)',
-              tag2: '(0008,1155)',
-              vr: 'UI',
-              value: '1.2.3',
-              desc: 'ReferencedSOPInstanceUID',
-            },
-          ],
-        },
-      },
-    });
-    const session = { id: 'E1', project: 'P1' } as Session;
-    const tags = await liveApi().dicomHeader(session, { id: '2' } as Scan);
-    expect(decodeURIComponent(calls[0])).toBe(
-      '/api/xnat/data/services/dicomdump?src=/archive/projects/P1/experiments/E1/scans/2',
-    );
-    expect(tags).toEqual([
-      { tag: '(0008,0060)', vr: 'CS', value: 'CT', name: 'Modality' },
-      {
-        tag: '(0008,1110)',
-        vr: 'SQ',
-        value: '',
-        name: 'ReferencedStudySequence',
-        items: [
-          [{ tag: '(0008,1155)', vr: 'UI', value: '1.2.3', name: 'ReferencedSOPInstanceUID' }],
-        ],
-      },
-    ]);
-  });
-
   it('asks once for the same data, and again after a failure', async () => {
     const calls = stub({ '/api/projects': { projects: [] } });
     const api = liveApi();
@@ -97,7 +75,7 @@ describe('live XNAT', () => {
     expect(calls).toEqual(['/api/projects']);
     await expect(api.prearchive()).rejects.toMatchObject({ status: 404 });
     await expect(api.prearchive()).rejects.toMatchObject({ status: 404 });
-    expect(calls.filter((c) => c.startsWith('/api/xnat/data/prearchive'))).toHaveLength(2);
+    expect(calls.filter((c) => c === '/api/incoming')).toHaveLength(2);
   });
 
   it('keeps worklists and downloads on the server', async () => {
@@ -394,7 +372,8 @@ describe('per-view reads', () => {
 describe("a project's people", () => {
   it('changes them through the app and reads them again after', async () => {
     const calls: [string, string, unknown][] = [];
-    let users = [{ login: 'bob', displayname: 'Members', GROUP_ID: 'P1_member', firstname: 'Bob' }];
+    const bob = { login: 'bob', name: 'Bob', email: '', group: 'Members' };
+    let people = [{ ...bob, role: 'member' }];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
@@ -403,8 +382,7 @@ describe("a project's people", () => {
           url,
           init?.body ? JSON.parse(String(init.body)) : undefined,
         ]);
-        if (url.startsWith('/api/xnat/data/projects/P1/users'))
-          return new Response(JSON.stringify({ ResultSet: { Result: users } }));
+        if (url === '/api/projects/P1/people') return new Response(JSON.stringify({ people }));
         if (url === '/api/projects/P1/access')
           return new Response(
             JSON.stringify({
@@ -424,9 +402,7 @@ describe("a project's people", () => {
     );
     const api = liveApi();
     expect((await api.people('P1'))[0]).toMatchObject({ login: 'bob', role: 'member' });
-    users = [
-      { login: 'bob', displayname: 'Collaborators', GROUP_ID: 'P1_collaborator', firstname: 'Bob' },
-    ];
+    people = [{ ...bob, role: 'collaborator' }];
     await api.setMember('P1', 'bob', 'collaborator');
     expect(calls).toContainEqual(['PUT', '/api/projects/P1/members/bob', { role: 'collaborator' }]);
     expect((await api.people('P1'))[0].role).toBe('collaborator');
@@ -455,35 +431,22 @@ describe('Incoming', () => {
           url,
           init?.body ? JSON.parse(String(init.body)) : undefined,
         ]);
-        if (url.startsWith('/api/xnat/data/prearchive/projects/P1/'))
+        if (url === '/api/incoming/P1/20260101_101010123/S1_MR/log')
           return new Response(
-            JSON.stringify({
-              ResultSet: {
-                Result: [
-                  {
-                    id: '2',
-                    date: '2026-01-01 10:02',
-                    entry: 'Session already exists with matching files.\n',
-                  },
-                  { id: '1', date: '2026-01-01 10:01', entry: 'Built.' },
-                ],
-              },
-            }),
+            JSON.stringify({ reason: 'Session already exists with matching files.' }),
           );
-        if (url.startsWith('/api/xnat/data/prearchive/projects'))
+        if (url === '/api/incoming')
           return new Response(
             JSON.stringify({
-              ResultSet: {
-                Result: [
-                  {
-                    project: 'P1',
-                    timestamp: '20260101_101010123',
-                    name: 'S1 MR',
-                    status: 'CONFLICT',
-                    url: '/prearchive/projects/P1/20260101_101010123/S1_MR',
-                  },
-                ],
-              },
+              sessions: [
+                {
+                  project: 'P1',
+                  timestamp: '20260101_101010123',
+                  name: 'S1 MR',
+                  status: 'CONFLICT',
+                  folder: 'S1_MR',
+                },
+              ],
             }),
           );
         return new Response(JSON.stringify({}));
@@ -498,131 +461,5 @@ describe('Incoming', () => {
     const base = '/api/incoming/P1/20260101_101010123/S1_MR';
     expect(calls).toContainEqual(['POST', base + '/archive', { merge: true, subject: null }]);
     expect(calls).toContainEqual(['DELETE', base, undefined]);
-  });
-});
-
-describe("XNAT's file listing", () => {
-  it('groups files by resource, scans first', () => {
-    const groups = groupFiles([
-      { URI: '/data/experiments/E1/resources/SNAPSHOTS/files/a.gif', Size: '5' },
-      {
-        URI: '/data/experiments/E1/scans/2/resources/DICOM/files/b%201.dcm',
-        Size: '10',
-        collection: 'DICOM',
-      },
-      {
-        URI: '/data/experiments/E1/scans/2/resources/DICOM/files/c.dcm',
-        Size: '20',
-        collection: 'DICOM',
-      },
-      { URI: '/somewhere/else', Size: '1' },
-    ]);
-    expect(groups.map((g) => [g.kind, g.owner, g.label, g.size, g.files.length])).toEqual([
-      ['scan', '2', 'DICOM', 30, 2],
-      ['session', '', 'SNAPSHOTS', 5, 1],
-    ]);
-    expect(groups[0].files[0]).toEqual({
-      name: 'b 1.dcm',
-      size: 10,
-      path: '/data/experiments/E1/scans/2/resources/DICOM/files/b%201.dcm',
-    });
-  });
-});
-
-describe("XNAT's DICOM dump", () => {
-  const row = (tag1: string, tag2: string, vr: string, value: string, desc: string) => ({
-    tag1,
-    tag2,
-    vr,
-    value,
-    desc,
-  });
-  const ref = (uid: string) => [
-    row('(0008,1140)', '(0008,1140)', 'SQ', '', 'ReferencedImageSequence'),
-    row('(0008,1140)', '(0008,1150)', 'UI', '1.2.840.10008.5.1.4.1.1.2', 'ReferencedSOPClassUID'),
-    row('(0008,1140)', '(0008,1155)', 'UI', uid, 'ReferencedSOPInstanceUID'),
-  ];
-
-  it('starts an item at each repeat of the sequence row', () => {
-    const tags = dicomTags([
-      row('(0008,0060)', '', 'CS', 'CT', 'Modality'),
-      ...ref('1.2.3.1'),
-      ...ref('1.2.3.2'),
-      row('(0010,0010)', '', 'PN', 'P1', 'PatientName'),
-    ]);
-    expect(tags.map((t) => t.tag)).toEqual(['(0008,0060)', '(0008,1140)', '(0010,0010)']);
-    expect(tags[1]).toMatchObject({ vr: 'SQ', name: 'ReferencedImageSequence' });
-    expect(tags[1].items!.map((item) => item.map((t) => [t.tag, t.value]))).toEqual([
-      [
-        ['(0008,1150)', '1.2.840.10008.5.1.4.1.1.2'],
-        ['(0008,1155)', '1.2.3.1'],
-      ],
-      [
-        ['(0008,1150)', '1.2.840.10008.5.1.4.1.1.2'],
-        ['(0008,1155)', '1.2.3.2'],
-      ],
-    ]);
-  });
-
-  it("decodes XNAT's HTML escaping into plain text", () => {
-    const tags = dicomTags([
-      row('(0008,0080)', '', 'LO', 'Barnes-Jewish H&ocirc;pital &amp; Clinic', ''),
-      row('(0008,1010)', '', 'SH', 'O&#39;Neil&#x2019;s CT', 'StationName'),
-      row('(0008,103E)', '', 'LO', 'R&D <b>bold</b> & more', 'SeriesDescription'),
-      row('(0010,4000)', '', 'LT', '&lt;img src=x onerror=alert(1)&gt;', 'Patient&#39;s Comments'),
-    ]);
-    expect(tags.map((t) => t.value)).toEqual([
-      'Barnes-Jewish Hôpital & Clinic',
-      "O'Neil’s CT",
-      'R&D <b>bold</b> & more',
-      '<img src=x onerror=alert(1)>',
-    ]);
-    expect(tags[3].name).toBe("Patient's Comments");
-    expect(document.querySelector('img')).toBeNull();
-  });
-
-  it('reads a sequence row with no item rows as an empty sequence', () => {
-    expect(
-      dicomTags([row('(0008,1111)', '', 'SQ', '', 'ReferencedPerformedProcedureStepSequence')]),
-    ).toEqual([
-      {
-        tag: '(0008,1111)',
-        vr: 'SQ',
-        value: '',
-        name: 'ReferencedPerformedProcedureStepSequence',
-        items: [],
-      },
-    ]);
-  });
-
-  it('keeps a sequence inside an item as one row, since XNAT stops one level down', () => {
-    const [shared] = dicomTags([
-      row('(5200,9229)', '(5200,9229)', 'SQ', '', 'SharedFunctionalGroupsSequence'),
-      { tag1: '(5200,9229)', tag2: '(0028,9110)', vr: 'SQ', desc: 'PixelMeasuresSequence' },
-      row('(5200,9229)', '(0020,9116)', 'SQ', '', 'PlaneOrientationSequence'),
-    ]);
-    expect(shared.items).toEqual([
-      [
-        { tag: '(0028,9110)', vr: 'SQ', value: '', name: 'PixelMeasuresSequence' },
-        { tag: '(0020,9116)', vr: 'SQ', value: '', name: 'PlaneOrientationSequence' },
-      ],
-    ]);
-  });
-
-  it("gathers a Siemens CSA header's fields under the header's tag", () => {
-    const desc = 'Siemens CSA Image Instance Shadow Header';
-    const tags = dicomTags([
-      row('(0029,1008)', '', 'CS', 'IMAGE NUM 4', ''),
-      row('(0029,1010)', 'EchoLinePosition', 'IS', '128', desc),
-      row('(0029,1010)', 'B_value', 'IS', '1000', desc),
-      row('(0029,1020)', 'MrPhoenixProtocol', 'UN', '', 'Siemens CSA Image Series Shadow Header'),
-    ]);
-    expect(tags.map((t) => [t.tag, t.name, t.fields?.length])).toEqual([
-      ['(0029,1008)', '', undefined],
-      ['(0029,1010)', desc, 2],
-      ['(0029,1020)', 'Siemens CSA Image Series Shadow Header', 1],
-    ]);
-    expect(tags[1].items).toBeUndefined();
-    expect(tags[1].fields![1]).toEqual({ tag: '', vr: 'IS', value: '1000', name: 'B_value' });
   });
 });

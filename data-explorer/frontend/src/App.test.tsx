@@ -771,7 +771,7 @@ describe('the live site', () => {
         counts: { P1: { MR: 3, CT: 0, PET: 0, other: 0, total: 3 } },
         built: 0,
       },
-      'GET /api/xnat/data/prearchive/projects': { ResultSet: { Result: [] } },
+      'GET /api/incoming': { sessions: [] },
       'GET /api/projects/P1/sessions': {
         total: 3,
         page: 1,
@@ -997,13 +997,11 @@ describe('the live site', () => {
 
   it('knows an email-style user by their XNAT login among a project’s members', async () => {
     server({
-      'GET /api/xnat/data/projects/P1/users': {
-        ResultSet: {
-          Result: [
-            { login: 'jane_wustl.edu', firstname: 'Jane', lastname: 'Doe', GROUP_ID: 'P1_owner' },
-            { login: 'bob', firstname: 'Bob', lastname: 'Bell', GROUP_ID: 'P1_member' },
-          ],
-        },
+      'GET /api/projects/P1/people': {
+        people: [
+          { login: 'jane_wustl.edu', name: 'Jane Doe', email: '', role: 'owner' },
+          { login: 'bob', name: 'Bob Bell', email: '', role: 'member' },
+        ],
       },
       'GET /api/projects/P1/access': { requests: [] },
       'GET /api/people': {

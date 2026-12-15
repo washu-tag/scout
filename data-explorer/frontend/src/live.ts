@@ -1,13 +1,12 @@
-/* Live XNAT, read through the app's own proxy as the signed-in user. */
-import { orderFiles } from './dicom';
+/* Live XNAT, read through the app's backend as the signed-in user. */
 import { vocabulary, parseAsk } from './filters';
-import { MEMBER_ROLES } from './format';
 import { INACTIVE, foldInactive, foldSession, inactiveParts, xnatProject } from './inactive';
 import { ApiError, getJson, send, uuid } from './http';
 import { readRecent, remoteLists } from './lists';
 import type {
   AccessRequest,
   Api,
+  Assessor,
   Command,
   CommandInput,
   DicomTag,
@@ -43,106 +42,6 @@ export const FRESH_MS = 30_000;
 const MAX_PAGE = 100;
 /** The most sessions one lookup asks about. */
 export const LOOKUP_MAX = 1000;
-
-type Row = Record<string, string | undefined>;
-
-const rows = (data: unknown): Row[] => {
-  const result = (data as { ResultSet?: { Result?: unknown } } | null)?.ResultSet?.Result;
-  return Array.isArray(result) ? result : [];
-};
-const xnat = (path: string, params?: Record<string, string>) =>
-  getJson(`/api/xnat${path}${params ? '?' + new URLSearchParams(params) : ''}`).then(rows);
-
-const resource = (x: Row): Resource => ({
-  label: x.label || 'Files',
-  format: x.format || '',
-  count: x.file_count != null ? +x.file_count : null,
-  size: x.file_size != null ? +x.file_size : null,
-});
-
-const DICOM_TAG = /^\([0-9A-F]{4},[0-9A-F]{4}\)$/i;
-
-// A textarea's content is text only, so this decodes character references and never builds markup.
-const unescapeHtml = (s: string) => {
-  if (!s.includes('&')) return s;
-  const text = document.createElement('textarea');
-  text.innerHTML = s;
-  return text.value;
-};
-
-/** XNAT's dicomdump rows, which go one sequence deep: the sequence's own row, tag2 repeating tag1,
-    opens each of its items, and the item's elements follow with the sequence in tag1. A sequence
-    inside an item comes as one row without its items. A Siemens CSA header's fields carry the
-    field name in tag2. Values and descriptions arrive HTML-escaped. */
-export function dicomTags(list: Row[]): DicomTag[] {
-  const tags: DicomTag[] = [];
-  const parents = new Map<string, DicomTag>();
-  for (const x of list) {
-    const tag1 = x.tag1 || '';
-    const tag2 = x.tag2 || '';
-    const el: DicomTag = {
-      tag: tag2 || tag1,
-      vr: x.vr || '',
-      value: unescapeHtml(x.value || ''),
-      name: unescapeHtml(x.desc || ''),
-    };
-    if (!tag2) {
-      tags.push(el.vr === 'SQ' ? { ...el, items: [] } : el);
-      continue;
-    }
-    const csa = !DICOM_TAG.test(tag2);
-    let parent = parents.get(tag1);
-    if (!parent) {
-      parent = csa
-        ? { tag: tag1, vr: '', value: '', name: el.name, fields: [] }
-        : { ...el, items: [] };
-      parents.set(tag1, parent);
-      tags.push(parent);
-    }
-    if (csa) parent.fields!.push({ ...el, tag: '', name: tag2 });
-    else if (tag2 === tag1) parent.items!.push([]);
-    else parent.items!.at(-1)!.push(el);
-  }
-  return tags;
-}
-
-const KIND_RANK: Record<string, number> = { scan: 0, session: 1, reconstruction: 2, assessor: 3 };
-
-/** XNAT's all-files listing, grouped by the resource each file belongs to. */
-export function groupFiles(list: Row[]): FileGroup[] {
-  const groups = new Map<string, FileGroup>();
-  for (const f of list) {
-    const uri = String(f.URI || '');
-    const m = uri.match(
-      /\/experiments\/[^/]+\/(?:(scans|assessors|reconstructions)\/([^/]+)\/(?:(?:in|out)\/)?)?resources\/([^/]+)\/files\/(.+)$/,
-    );
-    if (!m) continue;
-    const base =
-      '/data' +
-      uri.slice(uri.indexOf('/experiments/'), uri.lastIndexOf('/files/', uri.length - m[4].length));
-    if (!groups.has(base))
-      groups.set(base, {
-        key: base,
-        kind: m[1] ? m[1].replace(/s$/, '') : 'session',
-        owner: m[2] ? decodeURIComponent(m[2]) : '',
-        label: f.collection || decodeURIComponent(m[3]),
-        base,
-        size: 0,
-        files: [],
-      });
-    const g = groups.get(base)!;
-    const size = Number(f.Size) || 0;
-    g.files.push({ name: decodeURIComponent(m[4]), size, path: `${base}/files/${m[4]}` });
-    g.size += size;
-  }
-  return [...groups.values()].sort(
-    (a, b) =>
-      KIND_RANK[a.kind] - KIND_RANK[b.kind] ||
-      (parseFloat(a.owner) || 0) - (parseFloat(b.owner) || 0) ||
-      a.owner.localeCompare(b.owner) ||
-      a.label.localeCompare(b.label),
-  );
-}
 
 export function liveApi(): Api {
   const cache = new Map<string, Promise<unknown>>();
@@ -303,95 +202,59 @@ export function liveApi(): Api {
         return { ...r, sessions: await fold(r.sessions || []) };
       }),
     scans: (eid) =>
-      once('scans:' + eid, async () => {
-        let list: Row[];
-        try {
-          list = await xnat(`/data/experiments/${eid}/scans`, {
-            columns: 'ID,type,series_description,quality,frames,modality,note,UID,xsiType',
-          });
-        } catch {
-          list = await xnat(`/data/experiments/${eid}/scans`);
-        }
-        return list
-          .map(
-            (x): Scan => ({
-              id: x.ID!,
-              desc: x.series_description || x.type || `Scan ${x.ID}`,
-              type: x.type || '',
-              quality: x.quality || '',
-              frames: +(x.frames || 0) || null,
-              modality: x.modality || '',
-              note: x.note || '',
-              uid: x.UID || '',
-              xsiType: x.xsiType || '',
-              live: true,
-            }),
-          )
-          .sort((a, b) => (parseFloat(a.id) || 0) - (parseFloat(b.id) || 0));
-      }),
+      once('scans:' + eid, async () =>
+        (await getJson<{ scans: Scan[] }>(`/api/sessions/${enc(eid)}/scans`)).scans.map((s) => ({
+          ...s,
+          live: true,
+        })),
+      ),
     scanResources: (eid, sid) =>
-      once(`res:${eid}:${sid}`, async () =>
-        (await xnat(`/data/experiments/${eid}/scans/${enc(sid)}/resources`)).map(resource),
+      once(
+        `res:${eid}:${sid}`,
+        async () =>
+          (
+            await getJson<{ resources: Resource[] }>(
+              `/api/sessions/${enc(eid)}/scans/${enc(sid)}/resources`,
+            )
+          ).resources,
       ),
     dicomHeader: (s, scan) =>
-      once(`dicom:${s.id}:${scan.id}`, async () =>
-        dicomTags(
-          await xnat('/data/services/dicomdump', {
-            src: `/archive/projects/${xnatProject(s)}/experiments/${s.id}/scans/${scan.id}`,
-          }),
-        ),
+      once(
+        `dicom:${s.id}:${scan.id}`,
+        async () =>
+          (
+            await getJson<{ tags: DicomTag[] }>(
+              `/api/sessions/${enc(s.id)}/scans/${enc(scan.id)}/dicom?${qs({ project: xnatProject(s) })}`,
+            )
+          ).tags,
       ),
     setScanQuality: (eid, sid, quality) =>
       send('PUT', `/api/scans/${enc(eid)}/${enc(sid)}/quality`, { quality }),
     images: (eid, scan) =>
       once(`images:${eid}:${scan.id}`, async () => {
-        const scanPath = `/data/experiments/${eid}/scans/${enc(scan.id)}/resources`;
-        const resources = (await xnat(scanPath)).map(resource);
-        const dicom =
-          resources.find((r) => r.label === 'DICOM') ||
-          resources.find((r) => /^dicom$/i.test(r.format) && !/^secondary$/i.test(r.label));
-        if (!dicom) return null;
-        const base = `${scanPath}/${enc(dicom.label)}/files`;
-        const files = (await xnat(base, { format: 'json' }))
-          .map((f) => String(f.URI || ''))
-          .filter((uri) => uri.includes('/files/'))
-          .map((uri) => uri.slice(uri.indexOf('/files/') + 7));
-        const ordered = orderFiles(files);
-        return ordered.length ? { urls: ordered.map((f) => `/api/download${base}/${f}`) } : null;
+        const { urls } = await getJson<{ urls: string[] }>(
+          `/api/sessions/${enc(eid)}/scans/${enc(scan.id)}/images`,
+        );
+        return urls.length ? { urls } : null;
       }),
     extras: (eid) =>
       once('extras:' + eid, async () => {
-        const [assessors, resources] = await Promise.all([
-          xnat(`/data/experiments/${eid}/assessors`).catch(() => [] as Row[]),
-          xnat(`/data/experiments/${eid}/resources`).catch(() => [] as Row[]),
-        ]);
+        const x = await getJson<{ assessors: Omit<Assessor, 'tone'>[]; resources: Resource[] }>(
+          `/api/sessions/${enc(eid)}/extras`,
+        );
         return {
-          assessors: assessors.map((a) => ({
-            id: a.ID!,
-            label: a.label || '',
-            type: (a.xsiType || '')
-              .replace(/^\w+:/, '')
-              .replace(/Data$/, '')
-              .replace(/([a-z])([A-Z])/g, '$1 $2'),
-            detail: a.xsiType || '',
-            date: a.date || a.insert_date || '',
-            tone: a.xsiType === ROI_COLLECTION ? 'rose' : 'emerald',
+          assessors: x.assessors.map((a) => ({
+            ...a,
+            tone: a.detail === ROI_COLLECTION ? 'rose' : 'emerald',
           })),
-          resources: resources.map(resource),
+          resources: x.resources,
         };
       }),
     people: (pid) =>
-      once('people:' + pid, async () =>
-        (await xnat(`/data/projects/${enc(pid)}/users`)).map(
-          (u): ProjectPerson => ({
-            login: u.login || '',
-            name: [u.firstname, u.lastname].filter(Boolean).join(' ') || u.login || '',
-            email: u.email || '',
-            // A site's custom group shows as its name, with viewing rights.
-            role: MEMBER_ROLES.find((g) => u.GROUP_ID === `${pid}_${g}`) || 'viewer',
-            group: u.displayname,
-          }),
-        ),
+      once(
+        'people:' + pid,
+        async () =>
+          (await getJson<{ people: ProjectPerson[] }>(`/api/projects/${enc(pid)}/people`)).people,
       ),
     requests: async (pid) =>
       (
@@ -427,36 +290,19 @@ export function liveApi(): Api {
       ),
     prearchive: () =>
       once('prearc', async () =>
-        (await xnat('/data/prearchive/projects')).map(
-          (x): Prearchived => ({
-            project: x.project || '',
-            name: x.name || '',
-            subject: x.subject || '',
-            status: String(x.status || '').replace(/^_/, ''),
-            uploaded: x.uploaded || x.lastmod || '',
-            scanDate: x.scan_date || '',
-            timestamp: x.timestamp || '',
-            scans: null,
-            message: '',
-            folder: (x.url || '').split('/').pop() || x.folderName || x.name || '',
-          }),
-        ),
+        (
+          await getJson<{ sessions: Omit<Prearchived, 'scans' | 'message'>[] }>('/api/incoming')
+        ).sessions.map((x): Prearchived => ({ ...x, scans: null, message: '' })),
       ),
-    incomingReason: async (x) => {
-      const logs = await xnat(
-        `/data/prearchive/projects/${enc(x.project)}/${enc(x.timestamp)}/${enc(x.folder || x.name)}/logs`,
-      );
-      const last = logs
-        .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
-        .pop();
-      return String(last?.entry || '').trim();
-    },
+    incomingReason: async (x) => (await getJson<{ reason: string }>(`${incoming(x)}/log`)).reason,
     archiveIncoming: (x, { merge, subject }) =>
       waiting(send('POST', `${incoming(x)}/archive`, { merge, subject: subject || null })),
     deleteIncoming: (x) => waiting(send('DELETE', incoming(x))),
     files: (eid) =>
-      once('files:' + eid, async () =>
-        groupFiles(await xnat(`/data/experiments/${eid}/files`, { all: 'true' })),
+      once(
+        'files:' + eid,
+        async () =>
+          (await getJson<{ groups: FileGroup[] }>(`/api/sessions/${enc(eid)}/files`)).groups,
       ),
     refresh: (eid) => ['files:', 'extras:', 'scans:'].forEach((k) => cache.delete(k + eid)),
     commands: (project, xsiType) =>
