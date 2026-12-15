@@ -2,8 +2,10 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
 import {
+  RUN,
   canStartAgain,
   effective,
+  itemRuns,
   noWorkflowYet,
   ownRuns,
   runState,
@@ -135,6 +137,30 @@ describe('a target as it stands', () => {
         { ...done, ...ranAs('Running') },
       ])[0],
     ).toBe('Complete');
+  });
+});
+
+describe("an item's targets, each resolved once", () => {
+  const listed = (n: string, phase: 'live' | 'final', outcome: LaunchTarget['outcome'] = null) => ({
+    ...target(phase, true, '', 'L2', 'E1', outcome ?? (phase === 'final' ? 'complete' : null)),
+    workflow: n,
+  });
+  const going = { ...run(1, 'Running', 500, 'L2', '3'), workflow: '7' };
+
+  it('reads failed where a target failed before its run was listed, whatever a stale run says', () => {
+    const ended = scanItem(['3', '4'], {
+      targets: [listed('7', 'final'), listed('8', 'final', 'failed')],
+    });
+    expect(runState(ended, [going])).toEqual(['Failed', 'rose', 'final']);
+    const still = scanItem(['3', '4'], { targets: [listed('7', 'final'), listed('8', 'live')] });
+    expect(runState(still, [going])[2]).toBe('live');
+  });
+
+  it('offers for rerun, and shows as failed, a scan whose workflow failed while its run reads going', () => {
+    const failed = scanItem(['3'], { targets: [listed('7', 'final', 'failed')] });
+    expect(runState(failed, [going])[0]).toBe('Failed');
+    expect(scansToRerun(failed, [going])).toEqual(['3']);
+    expect(itemRuns(failed, [going]).map((r) => RUN(r)[0])).toEqual(['Failed']);
   });
 });
 

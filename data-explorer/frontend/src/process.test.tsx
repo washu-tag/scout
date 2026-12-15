@@ -458,6 +458,62 @@ describe('commands made for scans', () => {
     expect(screen.getByRole('button', { name: 'Run on 1 session' })).toBeDisabled();
   });
 
+  it("show failed, and rerun, a scan whose workflow failed while XNAT's runs still say going", async () => {
+    let api = sampleApi();
+    const me = await api.me();
+    const [s] = await someSessions(api, 1);
+    const [scan] = await api.scans(s.id);
+    const { id } = await processList(api, [s], { command: DCM });
+    const lists = JSON.parse(localStorage.getItem('scout-data-explorer-worklists') || '[]');
+    for (const w of lists)
+      if (w.id === id)
+        for (const i of w.items) {
+          i.launchedBy = me.username;
+          i.launchedAt = new Date().toISOString();
+          i.launchId = 'L1';
+          i.launchTargets = { launched: [scan.id], refused: {} };
+        }
+    localStorage.setItem('scout-data-explorer-worklists', JSON.stringify(lists));
+    api = sampleApi();
+    api.runs = async () => [
+      {
+        id: 1,
+        session: s.id,
+        scan: scan.id,
+        wrapperId: DCM.wrapperId,
+        at: 1,
+        launched: 1,
+        launch: 'L1',
+        workflow: '1',
+        ...ranAs('Running'),
+      },
+    ];
+    api.launchTargets = async () => ({
+      targets: [{ ...gaveUp('L1', s.id), status: 'Failed', made: true, reason: '' }],
+      fromHere: {},
+    });
+    const launch = vi.spyOn(api, 'launchList');
+    await openList(api);
+    await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 10000 });
+    const row = screen.getByText(s.label).closest('tr')!;
+    expect(within(row).getByText('Failed')).toBeInTheDocument();
+    await act(async () => fireEvent.click(row));
+    const panel = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
+    const ran = await within(panel).findByRole('button', {
+      name: new RegExp(`^Scan ${scan.id}\\b`),
+    });
+    expect(within(ran.closest('tr')!).getByText('Failed')).toBeInTheDocument();
+    await act(async () =>
+      fireEvent.click(within(panel).getByRole('button', { name: 'Rerun unfinished scans' })),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Run dcm2niix' });
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: /^Run on/ })));
+    await waitFor(() =>
+      expect(launch).toHaveBeenCalledWith(id, [{ session: s.id, scan: scan.id }], {}),
+    );
+  }, 20000);
+
   it("rerun only the failed scans that the worklist's choice of scans takes", async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);

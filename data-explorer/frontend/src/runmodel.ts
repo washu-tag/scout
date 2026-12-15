@@ -3,7 +3,7 @@
 import type { FromHere, LaunchTarget, Run, Tone, WorklistItem } from './types';
 
 export type RunPhase = 'none' | 'final' | 'live';
-type Ran = Pick<Run, 'status' | 'phase' | 'outcome'>;
+export type Ran = Pick<Run, 'status' | 'phase' | 'outcome'>;
 /** A run's state as label, tone and phase, from the server's phase and outcome; the status names
  a live one. */
 export const RUN = (r: Ran | null | undefined): [string, Tone, RunPhase] =>
@@ -94,11 +94,6 @@ export const runAsIs = <T extends Run>(r: T, t: LaunchTarget | undefined): T =>
     : r;
 const byWorkflow = <T extends { workflow?: string }>(xs: T[]) =>
   new Map(xs.flatMap((x) => (x.workflow ? [[x.workflow, x] as const] : [])));
-/** Targets as they stand with the runs of them among ``runs``. */
-export const targetsWith = (targets: LaunchTarget[] | undefined, runs: Run[]) => {
-  const ran = byWorkflow(runs);
-  return targets?.map((t) => effective(t, ran.get(t.workflow)));
-};
 /** Runs as they stand with their workflows among ``targets``. */
 export const runsWith = <T extends Run>(runs: T[], targets: LaunchTarget[] | undefined) => {
   const listed = byWorkflow(targets || []);
@@ -113,36 +108,105 @@ export interface Expected {
   refused: Record<string, string>;
   error: string | null;
 }
+/** One target of a launch on a session, resolved once: a workflow XNAT listed or a run it shows,
+ or both, with the one state ``effective`` gives them; a target the launch expected that has no
+ workflow yet (``missing``); one XNAT refused; or, until the launch's workflows are read, one
+ that stands for them (``unread``). Every state, count, wait and action reads these. */
+export interface Resolved extends Ran {
+  kind: 'target' | 'missing' | 'refused' | 'unread';
+  /** Its run, as it stands, where XNAT shows one. */
+  run: Run | null;
+  workflow: LaunchTarget | null;
+  /** Its scan, for a scan command, where its run or the launch names it. */
+  scan: string | null;
+  made: boolean;
+  /** Why it didn't start. */
+  reason: string;
+}
+const placeholder = (
+  kind: Resolved['kind'],
+  scan: string | null = null,
+  reason = '',
+): Resolved => ({
+  kind,
+  run: null,
+  workflow: null,
+  scan,
+  status: kind === 'refused' ? 'Refused' : 'Starting',
+  phase: kind === 'refused' ? 'final' : 'live',
+  outcome: kind === 'refused' ? 'failed' : null,
+  made: false,
+  reason,
+});
+const ofRun = (r: Run, t: LaunchTarget | null = null): Resolved => {
+  const { status, phase, outcome } = t ? effective(t, r) : r;
+  return {
+    kind: 'target',
+    run: t ? runAsIs(r, t) : r,
+    workflow: t,
+    scan: r.scan ?? null,
+    status,
+    phase,
+    outcome,
+    made: true,
+    reason: '',
+  };
+};
+const ofWorkflow = (t: LaunchTarget): Resolved => ({
+  kind: 'target',
+  run: null,
+  workflow: t,
+  scan: null,
+  status: t.status,
+  phase: t.phase,
+  outcome: t.outcome,
+  made: t.made,
+  reason: t.phase === 'final' && !t.made ? t.reason : '',
+});
+/** The targets of a launch on a session, from what it expected, the workflows XNAT listed of it
+ (``undefined`` until read) and the runs on the session: each workflow with its run, each run of
+ the launch whose workflow isn't listed, each target expected with no workflow yet, and each
+ refused. */
+export function resolve(e: Expected, targets: LaunchTarget[] | undefined, runs: Run[]): Resolved[] {
+  const refused = [
+    ...Object.entries(e.refused).map(([scan, why]) => placeholder('refused', scan, why)),
+    ...(e.error && !e.launches.length ? [placeholder('refused', null, e.error)] : []),
+  ];
+  if (!e.launches.length) return refused;
+  const own = runs.filter((r) => !!r.launch && e.launches.includes(r.launch));
+  if (!targets) return [...own.map((r) => ofRun(r)), placeholder('unread'), ...refused];
+  const ws = targets.filter((t) => e.launches.includes(t.launch));
+  const ran = byWorkflow(own);
+  const listed = new Set(ws.map((t) => t.workflow));
+  const wanted = e.scans ? e.scans.length : 1;
+  return [
+    ...ws.map((t) => (ran.has(t.workflow) ? ofRun(ran.get(t.workflow)!, t) : ofWorkflow(t))),
+    ...own.filter((r) => !r.workflow || !listed.has(r.workflow)).map((r) => ofRun(r)),
+    ...Array.from({ length: Math.max(0, wanted - ws.length) }, () => placeholder('missing')),
+    ...refused,
+  ];
+}
 /** Where a launch stands on a session: going while any target is going or has no workflow yet,
  else settled; why targets didn't start, even while others go; the targets that ran; and how many
  expected targets have no workflow yet, once the targets are read. */
 export interface Settlement {
   live: boolean;
   notStarted: string[];
-  ended: LaunchTarget[];
+  ended: Ran[];
   missing: number;
 }
-/** The one rule for when a launch is done, from what it expected and the targets XNAT made
- (``undefined`` until read). It is settled once every expected target has ended in a run, ended
- without one, or was refused. */
-export function settle(e: Expected, targets: LaunchTarget[] | undefined): Settlement {
-  const refusals = [
-    ...Object.values(e.refused),
-    ...(e.error && !e.launches.length ? [e.error] : []),
-  ];
-  if (!e.launches.length) return { live: false, notStarted: refusals, ended: [], missing: 0 };
-  const ws = (targets || []).filter((t) => e.launches.includes(t.launch));
-  const wanted = e.scans ? e.scans.length : 1;
-  return {
-    live: !targets || ws.some((t) => t.phase === 'live') || ws.length < wanted,
-    notStarted: [
-      ...ws.filter((t) => t.phase === 'final' && !t.made).map((t) => t.reason),
-      ...refusals,
-    ],
-    ended: ws.filter((t) => t.phase === 'final' && t.made),
-    missing: targets ? Math.max(0, wanted - ws.length) : 0,
-  };
-}
+/** Where resolved targets leave their launch. */
+export const settlement = (rs: Resolved[]): Settlement => ({
+  live: rs.some((r) => r.phase === 'live'),
+  notStarted: rs.filter((r) => r.phase === 'final' && !r.made).map((r) => r.reason),
+  ended: rs.filter((r) => r.phase === 'final' && r.made),
+  missing: rs.filter((r) => r.kind === 'missing').length,
+});
+/** The one rule for when a launch is done, from what it expected, the targets XNAT made
+ (``undefined`` until read) and the runs XNAT shows. It is settled once every expected target
+ has ended in a run, ended without one, or was refused. */
+export const settle = (e: Expected, targets: LaunchTarget[] | undefined, runs: Run[] = []) =>
+  settlement(resolve(e, targets, runs));
 /** Where several launches stand together: going while any is. */
 export const merge = (a: Settlement, b: Settlement): Settlement => ({
   live: a.live || b.live,
@@ -212,57 +276,70 @@ const WORST = ['failed', 'cancelled', 'complete'];
  or every run of the command on it where it has none. */
 export const ownRuns = (it: ItemLaunch, runs: Run[] | undefined): Run[] =>
   it.launchedBy ? (runs || []).filter((r) => !!r.launch && r.launch === it.launchId) : runs || [];
-/** A processing item's state. While its last launch from this worklist is going, its going run,
- else starting; once settled, did not start where XNAT refused or gave up on any target, else the
- runs of that launch say, or, where XNAT shows the reader none of them, how its targets ended. */
-export function runState(it: ItemLaunch, runs: Run[] | undefined): [string, Tone, RunPhase] {
-  if (!it.launchedBy) return RUN(summary(ownRuns(it, runs)));
-  const own = runsWith(ownRuns(it, runs), it.targets);
-  const s = settle(expectedOf(it), targetsWith(it.targets, own));
-  if (s.live) {
-    const going = own.filter(isLive);
-    return going.length ? RUN(summary(going)) : ['Starting', 'indigo', 'live'];
+/** An item's targets, resolved: those of its last launch from this worklist, or, where it has
+ none, every run of the command on it, by the latest run of each target. */
+export const resolvedOf = (it: ItemLaunch, runs: Run[] | undefined): Resolved[] =>
+  it.launchedBy
+    ? resolve(expectedOf(it), it.targets, runs || [])
+    : latestOf(runs || []).map((r) => ofRun(r));
+/** Every run on an item, each as it stands with its workflow where its last launch listed it: what
+ its tables show, and what its reruns and cancels act on. */
+export const itemRuns = (it: ItemLaunch, runs: Run[] | undefined) =>
+  runsWith(runs || [], it.targets);
+const STARTING: [string, Tone, RunPhase] = ['Starting', 'indigo', 'live'];
+/** The state of resolved targets together: while any is going, its run's, else starting; once all
+ have ended, did not start where XNAT refused or gave up on any, else the worst way one ended. */
+export function stateOf(rs: Resolved[]): [string, Tone, RunPhase] {
+  if (!rs.length) return RUN(null);
+  const going = rs.filter(isLive);
+  if (going.length) {
+    const ran = going.flatMap((r) => (r.run && isLive(r.run) ? [r.run] : []));
+    return ran.length ? RUN(summary(ran)) : STARTING;
   }
-  if (s.notStarted.length) return ['Did not start', 'rose', 'final'];
-  if (own.length || !s.ended.length) return RUN(summary(own));
+  if (rs.some((r) => !r.made)) return ['Did not start', 'rose', 'final'];
   return RUN(
-    [...s.ended].sort((a, b) => WORST.indexOf(a.outcome || '') - WORST.indexOf(b.outcome || ''))[0],
+    [...rs].sort((a, b) => WORST.indexOf(a.outcome || '') - WORST.indexOf(b.outcome || ''))[0],
   );
 }
+/** A processing item's state, from its targets resolved: those of its last launch from this
+ worklist, whatever later run of another launch there is, or its latest runs where it has none. */
+export const runState = (it: ItemLaunch, runs: Run[] | undefined) => stateOf(resolvedOf(it, runs));
 /** Whether a target of an item's last launch has no workflow in XNAT yet, once its targets are
  read: the one case where it may be run again before it settles. */
-export const noWorkflowYet = (it: ItemLaunch) => settle(expectedOf(it), it.targets).missing > 0;
+export const noWorkflowYet = (it: ItemLaunch, runs: Run[] = []) =>
+  resolvedOf(it, runs).some((r) => r.kind === 'missing');
 /** The scans of an item's last launch that XNAT took and has no workflow of yet: none unless the
  runs of that launch name the scan of every workflow it has, since XNAT's listing of workflows
  doesn't. */
 export const scansToStart = (it: ItemLaunch, runs: Run[]) => {
-  const { missing } = settle(expectedOf(it), it.targets);
-  const ran = new Set(ownRuns(it, runs).flatMap((r) => (r.scan ? [r.scan] : [])));
+  const rs = resolvedOf(it, runs);
+  const missing = rs.filter((r) => r.kind === 'missing').length;
+  const ran = new Set(rs.flatMap((r) => (r.run?.scan ? [r.run.scan] : [])));
   const left = (it.launchTargets?.launched || []).filter((x) => !ran.has(x));
   return missing > 0 && left.length === missing ? left : [];
 };
 /** Whether an item's last launch may be started again on what XNAT has no workflow of yet: the
  session, or for a scan command, the scans ``scansToStart`` names. */
 export const canStartAgain = (it: ItemLaunch, runs: Run[], onScans: boolean) =>
-  onScans ? scansToStart(it, runs).length > 0 : noWorkflowYet(it);
+  onScans ? scansToStart(it, runs).length > 0 : noWorkflowYet(it, runs);
 /** Why XNAT started nothing, or not everything, of an item's last launch. */
-export const whyNotStarted = (it: ItemLaunch) =>
-  settle(expectedOf(it), it.targets).notStarted[0] || '';
-/** The scans of a scan command to run again on an item: those whose last run failed or was
- cancelled, and, once its last launch is settled, those of it that XNAT refused or that have no
- run of it. */
+export const whyNotStarted = (it: ItemLaunch) => settlement(resolvedOf(it, [])).notStarted[0] || '';
+/** The scans of a scan command to run again on an item: those whose last run, as it stands, failed
+ or was cancelled, and, once its last launch is settled, those of it that XNAT refused or that
+ have no run of it. */
 export const scansToRerun = (it: ItemLaunch, runs: Run[]) => {
-  const s = settle(expectedOf(it), targetsWith(it.targets, ownRuns(it, runs)));
-  const ran = new Set(
-    runs
-      .filter((r) => !!r.launch && r.launch === it.launchId)
-      .flatMap((r) => (r.scan ? [r.scan] : [])),
-  );
+  const rs = resolvedOf(it, runs);
+  const s = settlement(rs);
+  const ran = new Set(rs.flatMap((r) => (r.run?.scan ? [r.run.scan] : [])));
   const missing =
     !s.live && s.notStarted.length
       ? (it.launchTargets?.launched || []).filter((x) => !ran.has(x))
       : [];
   return [
-    ...new Set([...rerunScans(runs), ...missing, ...Object.keys(it.launchTargets?.refused || {})]),
+    ...new Set([
+      ...rerunScans(itemRuns(it, runs)),
+      ...missing,
+      ...Object.keys(it.launchTargets?.refused || {}),
+    ]),
   ];
 };
