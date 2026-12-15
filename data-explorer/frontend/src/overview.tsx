@@ -15,10 +15,11 @@ import {
   WAITING,
   isLive,
   latestOf,
-  noWorkflowYet,
+  canStartAgain,
   ownRuns,
   runState,
   scansToRerun,
+  scansToStart,
   summary,
   when,
 } from './runmodel';
@@ -135,6 +136,7 @@ function Overview({
   const [launching, setLaunching] = useState<{
     sessions: Session[];
     rerun: boolean;
+    again?: boolean;
   } | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [modal, setModal] = useState<'share' | 'task' | null>(null);
@@ -169,14 +171,15 @@ function Overview({
       : [];
   const starting =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => current(i) && stateOf(i)[0] === 'Starting' && noWorkflowYet(i))
+      ? w.items.filter((i) => current(i) && canStartAgain(i, runMap.get(i.id) || [], onScans))
       : [];
-  // A scan command reruns only the scans whose last run did not finish or that did not start.
-  const failedScans = (ids: string[]) =>
+  // A scan command reruns only the scans whose last run did not finish or that did not start, and
+  // starts again only those XNAT has no workflow of yet.
+  const scansOf = (ids: string[], pick: typeof scansToRerun) =>
     Object.fromEntries(
       w.items
         .filter((i) => ids.includes(i.id))
-        .map((i) => [i.id, scansToRerun(i, runMap?.get(i.id) || [])])
+        .map((i) => [i.id, pick(i, runMap?.get(i.id) || [])])
         .filter(([, scans]) => scans.length),
     );
   const running =
@@ -270,10 +273,11 @@ function Overview({
         : 'No new annotations in XNAT.',
     );
   };
-  const launch = (items: Item[], rerun: boolean) =>
+  const launch = (items: Item[], rerun: boolean, again = false) =>
     setLaunching({
       sessions: items.map((i) => known.map.get(i.id)).filter((s): s is Session => !!s),
       rerun,
+      again,
     });
   const launched = (r: Launched) => {
     setLaunching(null);
@@ -488,7 +492,7 @@ function Overview({
                   <button
                     className="btn"
                     disabled={!w.command || !!launching}
-                    onClick={() => launch(starting, false)}
+                    onClick={() => launch(starting, false, true)}
                   >
                     {`Run again on ${fmt.num(starting.length)} starting`}
                   </button>
@@ -784,8 +788,11 @@ function Overview({
           command={w.command}
           sessions={launching.sessions}
           only={
-            onScans && launching.rerun
-              ? failedScans(launching.sessions.map((s) => s.id))
+            onScans && (launching.rerun || launching.again)
+              ? scansOf(
+                  launching.sessions.map((s) => s.id),
+                  launching.rerun ? scansToRerun : scansToStart,
+                )
               : undefined
           }
           title={
@@ -798,7 +805,7 @@ function Overview({
               ? undefined
               : launching.sessions.every((s) => complete.some((i) => i.id === s.id))
                 ? COMPLETE_AGAIN
-                : launching.sessions.every((s) => starting.some((i) => i.id === s.id))
+                : launching.again
                   ? STARTING_AGAIN
                   : undefined
           }

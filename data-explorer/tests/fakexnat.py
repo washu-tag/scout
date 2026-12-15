@@ -127,7 +127,7 @@ class FakeXnat:
         self.bulk_launches = 0
         # Container Service's workflows as the batch launch plugin lists them, with the
         # launcher's login as `login` and the bulk launch ID as `jobID`; whether the plugin is
-        # there; and whether its listing fails.
+        # there; and whether its listing fails, and with what text if one is given.
         self.workflows: list[dict] = []
         self.plugin = True
         # Whether the plugin's listing has each workflow's launch ID (jobId), as since 2026-12.
@@ -472,7 +472,10 @@ class FakeXnat:
         if not self.plugin:
             return httpx.Response(404, text="not here")
         if self.workflows_down:
-            return httpx.Response(500, text="<html>Status page</html>")
+            down = self.workflows_down
+            return httpx.Response(
+                500, text=down if isinstance(down, str) else "<html>Status page</html>"
+            )
         known = LISTED_FIELDS if self.job_ids else LISTED_FIELDS - {"jobId"}
         for name in body.get("filters", {}):
             if name not in known:

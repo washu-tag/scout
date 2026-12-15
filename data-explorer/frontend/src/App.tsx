@@ -158,29 +158,37 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   );
 
   const watchRuns = useRunNotices(api, !!me.notices);
-  const qualityNow = useRef(quality);
-  useEffect(() => {
-    qualityNow.current = quality;
-  });
+  const [savingQuality, setSavingQuality] = useState<ReadonlySet<string>>(() => new Set());
+  const confirmed = useRef<Record<string, string>>({});
+  const saving = useRef(new Set<string>());
   const setQuality = useCallback(
     (sid: string, scanId: string, v: string, quiet?: boolean) => {
       const key = sid + '/' + scanId;
-      const before = qualityNow.current[key];
+      if (saving.current.has(key)) return Promise.resolve(false);
+      saving.current.add(key);
+      setSavingQuality(new Set(saving.current));
       setQualityMap((q) => ({ ...q, [key]: v }));
+      const end = (ok: boolean) => {
+        saving.current.delete(key);
+        setSavingQuality(new Set(saving.current));
+        return ok;
+      };
       return api.setScanQuality(sid, scanId, v).then(
         () => {
+          confirmed.current[key] = v;
           if (!quiet) showToast(`Scan ${scanId} marked ${v}.`);
-          return true;
+          return end(true);
         },
         (e: unknown) => {
+          const last = confirmed.current[key];
           setQualityMap((q) => {
             const next = { ...q };
-            if (before === undefined) delete next[key];
-            else next[key] = before;
+            if (last === undefined) delete next[key];
+            else next[key] = last;
             return next;
           });
           showToast(`Not saved: ${errorText(e)}`);
-          return false;
+          return end(false);
         },
       );
     },
@@ -199,6 +207,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       toggleSel,
       toast: showToast,
       quality,
+      savingQuality,
       done,
       worklists,
       href: (r) => toPath(normalize(r)),
@@ -220,6 +229,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       toggleSel,
       showToast,
       quality,
+      savingQuality,
       done,
       worklists,
       setQuality,

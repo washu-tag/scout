@@ -7,9 +7,9 @@ from datetime import datetime
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from .. import db, notices, process, search, xnat
-from ..auth import CurrentUser
+from ..auth import CurrentUser, User
 from ..delivery import UNRECORDED, Mine, Recorder
-from .deps import AsViewer, Config, Made, Notices, projects_of
+from .deps import AsViewer, Config, Made, Notices, projects_of, user_projects
 
 # Launches ended this many days ago still get their notice.
 NOTICE_DAYS = 7
@@ -47,8 +47,38 @@ async def inputs(
     }
 
 
+async def _from_here(
+    request: Request, user: User, made: Made, rows: list[dict], launch_ids: list[str]
+) -> dict[str, dict]:
+    """Names on each of `rows` the launch from Data Explorer its bulk launch was made in
+    (`madeIn`), and gives what each launch from Data Explorer that one of `launch_ids` was made
+    in expects in each project of it the reader can read: the project's bulk launch and how many
+    targets XNAT took in it, or null while it is still to answer. A launcher's own launch shows
+    every project."""
+    by = await made.of(launch_ids) if launch_ids else {}
+    for r in rows:
+        if r["launch"] in by:
+            r["madeIn"] = by[r["launch"]]["id"]
+    launches = {m["id"]: m for m in by.values()}
+    readable: set[str] = set()
+    if any(m["username"] != user.username for m in launches.values()):
+        found = await user_projects(request, user)
+        readable = {p["id"] for p in found if p["role"] != "none"}
+    return {
+        key: {
+            "projects": {
+                p: answer
+                for p, answer in m["projects"].items()
+                if m["username"] == user.username or p in readable
+            }
+        }
+        for key, m in launches.items()
+    }
+
+
 @router.get("/runs")
 async def runs(
+    request: Request,
     user: CurrentUser,
     settings: Config,
     made: Made,
@@ -56,47 +86,44 @@ async def runs(
     mine: bool = True,
 ):
     """A project's runs, or the user's (or everyone's) in every project with their workflows as
-    targets, each of those with the launch from Data Explorer its bulk launch was made in
-    (`madeIn`), where it was, and what each such launch expects (`fromHere`): its bulk launches,
-    the targets XNAT took in each, and whether a project is still to answer."""
+    targets, each of those with the launch from Data Explorer its bulk launch was made in, and
+    what each such launch expects in the projects the reader can read (`fromHere`)."""
     if project is not None:
         return {"runs": await process.runs(settings, user.token, project)}
     found = await process.all_runs(
         settings, user.token, xnat.login(user.username), mine
     )
-    ids = sorted(
-        {r["launch"] for r in [*found["runs"], *found["targets"]] if r["launch"]}
-    )
-    by = await made.of(ids) if ids else {}
-    for r in [*found["runs"], *found["targets"]]:
-        if r["launch"] in by:
-            r["madeIn"] = by[r["launch"]]["id"]
-    found["fromHere"] = {
-        m["id"]: {k: m[k] for k in ("launchIds", "taken", "pending")}
-        for m in by.values()
-    }
+    rows = [*found["runs"], *found["targets"]]
+    ids = sorted({r["launch"] for r in rows if r["launch"]})
+    found["fromHere"] = await _from_here(request, user, made, rows, ids)
     return found
 
 
 @router.post("/launches")
 async def launches(
+    request: Request,
     user: CurrentUser,
     settings: Config,
+    made: Made,
     launch: list[str] = Body([], alias="launches"),
     since: datetime | None = Body(None),
 ):
     """Every target of the bulk launches `launches` that XNAT made a workflow for and shows the
     user, read back to a day before `since`, when the oldest of them was launched, or else
-    RUN_DAYS."""
+    RUN_DAYS; and, found by those launch IDs, workflows or not, what each launch from Data
+    Explorer they were made in expects in the projects the reader can read (`fromHere`).
+    """
     wanted = list(dict.fromkeys(launch))
     if len(wanted) > process.LOOKUP_LAUNCHES or not all(
         len(x) <= 200 and process.LAUNCH_ID.fullmatch(x) for x in wanted
     ):
         raise HTTPException(400, "Those are not valid launches.")
     if not wanted:
-        return {"targets": []}
+        return {"targets": [], "fromHere": {}}
     days = process.RUN_DAYS if since is None else process.days_since(since)
-    return {"targets": await process.launch_targets(settings, user.token, wanted, days)}
+    targets = await process.launch_targets(settings, user.token, wanted, days)
+    expected = await _from_here(request, user, made, targets, wanted)
+    return {"targets": targets, "fromHere": expected}
 
 
 @router.post("/notify")

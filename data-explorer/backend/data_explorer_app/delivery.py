@@ -90,15 +90,19 @@ class Launches:
             "launchIds": sorted(a["launch"] for a in answered if a["launch"]),
             "taken": {a["launch"]: a["taken"] for a in answered if a["launch"]},
             "pending": len(answered) < len(row["projects"]),
+            "projects": row["projects"],
         }
 
     async def recent(self, username: str, days: int) -> list[dict]:
-        """The user's launches of the last `days` days, as `of` gives each."""
+        """The user's launches of the last `days` days they weren't told had ended, as `of` gives
+        each."""
         async with self.db.connection() as conn:
             rows = await (
                 await conn.execute(
-                    "SELECT id, username, launched_at, projects FROM launches"
-                    " WHERE username = %s AND launched_at > now() - make_interval(days => %s)",
+                    "SELECT id, username, launched_at, projects FROM launches l"
+                    " WHERE username = %s AND launched_at > now() - make_interval(days => %s)"
+                    " AND NOT EXISTS (SELECT 1 FROM run_notices n WHERE n.username = l.username"
+                    " AND n.launch = l.id::text AND n.sent_at IS NOT NULL)",
                     (username, days),
                 )
             ).fetchall()
@@ -107,7 +111,7 @@ class Launches:
     async def of(self, launch_ids: list[str]) -> dict[str, dict]:
         """The launch from Data Explorer each of these bulk launches was made in, where one was:
         its ID, bulk launches, how many targets XNAT took in each, whether a project is still to
-        answer, who made it and when."""
+        answer, each project's answer (null until it answers), who made it and when."""
         async with self.db.connection() as conn:
             rows = await (
                 await conn.execute(

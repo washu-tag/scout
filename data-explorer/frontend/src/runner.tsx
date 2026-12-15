@@ -19,10 +19,11 @@ import {
   WAITING,
   byScan,
   latestOf,
-  noWorkflowYet,
+  canStartAgain,
   ownRuns,
   runState,
   scansToRerun,
+  scansToStart,
   summary,
   whyNotStarted,
 } from './runmodel';
@@ -343,7 +344,7 @@ function QcPanel({
   const scans = useLoad(() => ctx.api.scans(session.id), [session.id]);
   useEffect(() => remember(session.id), [session.id]);
   const list = (scans.data || []).filter(viewable);
-  const [ratings, setRatings] = useState<Record<string, string>>(() => ({
+  const [ratings] = useState<Record<string, string>>(() => ({
     ...((item.qc && item.qc.scans) || {}),
   }));
   const [note, setNote] = useState((item.qc && item.qc.note) || '');
@@ -374,33 +375,15 @@ function QcPanel({
       ctx.nav({ ...ctx.route, scan: list[to].id }, true);
   };
   const value = (s: Scan) =>
-    ratings[s.id] || ctx.quality[session.id + '/' + s.id] || s.quality || '';
+    ctx.quality[session.id + '/' + s.id] || ratings[s.id] || s.quality || '';
   const may = maySetQuality(ctx, session);
-  // The scans whose rating XNAT hasn't answered yet: one write a scan at a time, and a verdict
-  // waits for them.
-  const [writing, setWriting] = useState<Set<string>>(() => new Set());
+  const saving = (s: Scan) => ctx.savingQuality.has(session.id + '/' + s.id);
   const rate = (s: Scan, v: string) => {
-    if (readOnly || !may || writing.has(s.id)) return;
-    const before = ratings[s.id];
-    setRatings((r) => ({ ...r, [s.id]: v }));
-    setWriting((w) => new Set(w).add(s.id));
-    ctx.setQuality(session.id, s.id, v, true).then((ok) => {
-      setWriting((w) => {
-        const rest = new Set(w);
-        rest.delete(s.id);
-        return rest;
-      });
-      if (!ok)
-        setRatings((r) => {
-          const rest = { ...r };
-          if (before === undefined) delete rest[s.id];
-          else rest[s.id] = before;
-          return rest;
-        });
-    });
+    if (readOnly || !may || saving(s)) return;
+    void ctx.setQuality(session.id, s.id, v, true);
   };
   const verdict = (v: 'pass' | 'fail') => {
-    if (writing.size) {
+    if (list.some(saving)) {
       ctx.toast('Saving the ratings first. Try again in a moment.');
       return;
     }
@@ -496,7 +479,7 @@ function QcPanel({
                     <button
                       key={v}
                       role="radio"
-                      disabled={readOnly || writing.has(cur.id)}
+                      disabled={readOnly || saving(cur)}
                       aria-checked={value(cur) === v}
                       className={value(cur) === v ? `on q-${t}` : ''}
                       onClick={() => rate(cur, v)}
@@ -699,6 +682,8 @@ function ProcessPanel({
   const onScans = w.command?.level === 'scan';
   const scanNames = useScanNames(ctx, session, onScans);
   const failedScans = scansToRerun(item, all);
+  const again = canStartAgain(item, all, onScans);
+  const only = again ? scansToStart(item, all) : failedScans;
   const failedRun = latestOf(all).find((r) => RUN(r)[0] === 'Failed')?.id ?? null;
   const [picked, setPicked] = useState<Run['id'] | null>(failedRun);
   const runStatus = run?.status;
@@ -737,16 +722,18 @@ function ProcessPanel({
           !unknown &&
           (state === 'Not run' ||
             state === 'Complete' ||
-            (state === 'Starting' && noWorkflowYet(item)) ||
+            again ||
             (RERUN.includes(state) && (!onScans || failedScans.length > 0))) && (
             <button className="btn sm primary" onClick={() => setLaunching(true)}>
               {state === 'Not run'
                 ? 'Run on this session'
-                : onScans && failedScans.length
-                  ? 'Rerun unfinished scans'
-                  : RERUN.includes(state)
-                    ? 'Rerun'
-                    : 'Run again'}
+                : again
+                  ? 'Run again'
+                  : onScans && failedScans.length
+                    ? 'Rerun unfinished scans'
+                    : RERUN.includes(state)
+                      ? 'Rerun'
+                      : 'Run again'}
             </button>
           )}
       </div>
@@ -790,15 +777,9 @@ function ProcessPanel({
           ctx={ctx}
           command={w.command}
           sessions={[session]}
-          only={onScans && failedScans.length ? { [session.id]: failedScans } : undefined}
+          only={onScans && only.length ? { [session.id]: only } : undefined}
           title={`Run ${w.command.label}`}
-          warn={
-            state === 'Complete'
-              ? COMPLETE_AGAIN
-              : state === 'Starting'
-                ? STARTING_AGAIN
-                : undefined
-          }
+          warn={state === 'Complete' ? COMPLETE_AGAIN : again ? STARTING_AGAIN : undefined}
           canEdit={w.role === 'owner'}
           onSave={(patch) => wl.update(patch)}
           launchWith={(targets, inputs) => ctx.api.launchList(w.id, targets, inputs)}

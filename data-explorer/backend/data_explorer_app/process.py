@@ -51,6 +51,11 @@ LAUNCH_ID = re.compile(r"^bulk-[A-Za-z0-9_.-]*[0-9]{14,}$")
 _LIKE = re.compile(r"[A-Za-z0-9_.\-/ ]+")
 _FINAL = re.compile(r"^(complete|failed|killed|died|error)", re.IGNORECASE)
 NEEDS_PLUGIN = "The Runs page needs XNAT's batch launch plugin."
+# What XNAT answers to a filter on a column the plugin's listing doesn't have.
+_NO_JOB_ID = re.compile(
+    rb"No column corresponding to jobid\b|Filtering on column jobid is not allowed",
+    re.IGNORECASE,
+)
 # How long the same listing for the same user is answered from memory, in seconds, so several
 # tabs or views asking at once make one call to XNAT.
 LISTING_FRESH = 5
@@ -434,13 +439,9 @@ async def _lists_launches(settings: Settings, token: str) -> bool:
     }
     async with _reading():
         status, answer = await xnat.post_answer(settings, token, WORKFLOWS_PATH, body)
-    said = answer.lower()
     if status == 200:
         return True
-    # No plugin, or one whose listing has no jobId to filter by.
-    if status in (404, 405) or (
-        status == 500 and b"jobid" in said and b"column" in said
-    ):
+    if status in (404, 405) or (status == 500 and _NO_JOB_ID.search(answer)):
         return False
     raise HTTPException(502, f"XNAT answered {status}.")
 

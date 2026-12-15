@@ -1359,21 +1359,24 @@ export function sampleApi(): Api {
     },
     launchTargets: (launches) =>
       wait(
-        [...new Set(runs.map((r) => projectOf(r.session)))]
-          .filter((p): p is string => !!p)
-          .flatMap((p) => runsIn(p).map((r) => ({ ...r, project: p })))
-          .filter((r) => !!r.launch && launches.includes(r.launch))
-          .map((r) => ({
-            launch: r.launch!,
-            workflow: String(r.id),
-            session: r.session,
-            project: r.project,
-            status: r.status,
-            phase: r.phase,
-            outcome: r.outcome,
-            made: true,
-            reason: '',
-          })),
+        {
+          targets: [...new Set(runs.map((r) => projectOf(r.session)))]
+            .filter((p): p is string => !!p)
+            .flatMap((p) => runsIn(p).map((r) => ({ ...r, project: p })))
+            .filter((r) => !!r.launch && launches.includes(r.launch))
+            .map((r) => ({
+              launch: r.launch!,
+              workflow: String(r.id),
+              session: r.session,
+              project: r.project,
+              status: r.status,
+              phase: r.phase,
+              outcome: r.outcome,
+              made: true,
+              reason: '',
+            })),
+          fromHere: {},
+        },
         150,
       ),
     notifyRuns: () => wait({ going: 0, unsent: 0, sent: 0 }),

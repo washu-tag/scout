@@ -2,10 +2,12 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
 import {
+  canStartAgain,
   noWorkflowYet,
   ownRuns,
   runState,
   scansToRerun,
+  scansToStart,
   settle,
   settleLaunch,
   whyNotStarted,
@@ -106,6 +108,23 @@ describe('a worklist item still starting', () => {
   });
 });
 
+describe('starting a launch again', () => {
+  it('starts only the scans with no workflow, where the runs say which scans have one', () => {
+    const half = scanItem(['3', '4'], { targets: [target('live', true)] });
+    const queued = [run(1, 'Queued', 500, 'L2', '3')];
+    expect(scansToStart(half, queued)).toEqual(['4']);
+    expect(canStartAgain(half, queued, true)).toBe(true);
+    const unknown = scanItem(['3', '4'], { targets: [target('live', false)] });
+    expect(scansToStart(unknown, [])).toEqual([]);
+    expect(canStartAgain(unknown, [], true)).toBe(false);
+    expect(canStartAgain(scanItem(['3'], { targets: [target('live', true)] }), [], true)).toBe(
+      false,
+    );
+    expect(canStartAgain(item({ targets: [] }), [], false)).toBe(true);
+    expect(canStartAgain(item({ targets: [target('live', false)] }), [], false)).toBe(false);
+  });
+});
+
 describe("a processing worklist item's state", () => {
   it('is its latest run without a launch from the worklist', () => {
     const idle = item({ launchedBy: null, launchId: null });
@@ -203,7 +222,7 @@ describe("a processing worklist's runs", () => {
         going--;
         return [{ ...run(1, 'Complete', 60_000), id: p, session: `E-${p}` }];
       },
-      launchTargets: async () => [],
+      launchTargets: async () => ({ targets: [], fromHere: {} }),
     };
     const items = Array.from({ length: 30 }, (_, i) => ({
       id: `E-P${i}`,
@@ -226,7 +245,7 @@ describe("a processing worklist's runs", () => {
     });
     const items = ['P1', 'P2'].map((p) => ({ id: `E-${p}`, project: p, state: 'todo' as const }));
     const ctx = {
-      api: { routed: true, runs, launchTargets: async () => [] },
+      api: { routed: true, runs, launchTargets: async () => ({ targets: [], fromHere: {} }) },
       me: { username: 'me' },
     } as unknown as Ctx;
     const { result } = renderHook(() => useRuns(ctx, process(items) as never, known));
@@ -242,7 +261,7 @@ describe("a processing worklist's runs", () => {
   it('ask often about a launch not settled, and read the runs less often meanwhile', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const runs = vi.fn(async () => [run(1, 'Failed', 45_000)]);
-    const launchTargets = vi.fn(async () => []);
+    const launchTargets = vi.fn(async () => ({ targets: [], fromHere: {} }));
     const ctx = {
       api: { routed: true, runs, launchTargets },
       me: { username: 'me' },
@@ -257,15 +276,16 @@ describe("a processing worklist's runs", () => {
   it("ask about the launches not settled, the reader's own and others', and stop once settled", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const runs = vi.fn(async () => []);
-    const launchTargets = vi.fn(async (launches: string[]) =>
-      launches.flatMap((l) =>
+    const launchTargets = vi.fn(async (launches: string[]) => ({
+      targets: launches.flatMap((l) =>
         l === 'L2'
           ? [target('final', false, 'No.', 'L2', 'E1')]
           : l === 'L3'
             ? [target('final', true, '', 'L3', 'E2')]
             : [target('final', true, '', 'L4', 'E3')],
       ),
-    );
+      fromHere: {},
+    }));
     const w = process([
       { ...item(), project: 'P' },
       { ...item({ id: 'E2', launchId: 'L3' }), project: 'P' },
@@ -291,7 +311,10 @@ describe("a processing worklist's runs", () => {
 
   it('read a launch made long ago back as far as it was launched', async () => {
     const old = new Date(Date.now() - 120 * 24 * HOUR).toISOString();
-    const launchTargets = vi.fn(async () => [target('final', false, 'No.')]);
+    const launchTargets = vi.fn(async () => ({
+      targets: [target('final', false, 'No.')],
+      fromHere: {},
+    }));
     const runs = vi.fn(async () => [run(2, 'Complete', HOUR, 'L9')]);
     const w = process([
       { ...item({ launchedAt: old }), project: 'P' },
@@ -310,7 +333,7 @@ describe("a processing worklist's runs", () => {
     const launchTargets = vi
       .fn()
       .mockRejectedValueOnce(new Error('XNAT answered 502.'))
-      .mockResolvedValue([]);
+      .mockResolvedValue({ targets: [], fromHere: {} });
     const ctx = {
       api: { routed: true, runs: async () => [], launchTargets },
       me: { username: 'me' },

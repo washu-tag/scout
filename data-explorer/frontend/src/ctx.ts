@@ -21,9 +21,14 @@ export interface Ctx {
   sel: Set<string>;
   toggleSel: (ids: string[], on?: boolean) => void;
   toast: (text: string) => void;
+  /** Each scan's quality as rated here, by ``session/scan``: what was last asked of XNAT while
+   it answers, else what it last took. */
   quality: Record<string, string>;
-  /** Writes a scan's quality to XNAT; `quiet` skips the toast when it saves. */
-  /** Sets a scan's quality in XNAT; whether XNAT took it. */
+  /** The scans, by ``session/scan``, whose rating XNAT hasn't answered yet. */
+  savingQuality: ReadonlySet<string>;
+  /** Sets a scan's quality in XNAT, one write per scan at a time; whether XNAT took it. A
+   refusal, or a write while one is out, restores what XNAT last took. `quiet` skips the toast
+   when it saves. */
   setQuality: (session: string, scan: string, value: string, quiet?: boolean) => Promise<boolean>;
   done: Set<string>;
   markDone: (key: string) => void;
