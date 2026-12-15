@@ -891,6 +891,11 @@ and sign-in error pages, in account and alert emails, and in report-viewer.
 the site's name, `scout_env`, when it is set. Renaming the platform doesn't ask
 users to accept the Terms of Use again.
 
+Both names may hold only ASCII letters, digits, spaces and `. , - ( )`, must start
+with a letter or digit, and may be at most 64 characters; the deploy stops on any
+other name. Leading and trailing spaces are dropped, and an empty `product_name` is
+XNAT.
+
 The launchpad's home page credits Washington University in St. Louis in its footer.
 `launchpad_show_developer_credit: false` hides the credit; `deployer_name` still
 shows as "Deployed by".
