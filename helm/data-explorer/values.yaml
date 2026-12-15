@@ -45,12 +45,17 @@ downloads:
 # the patient, as in projects that hold studies filed by patient ID.
 inactiveProjects:
   mergeSubjectsByLabel: false
-# Worklists and the download log live in Postgres: name a Secret holding the database URL
-# (postgresql://user:password@host:5432/db?sslmode=require). Without one, worklists and downloads
-# too large for one zip are unavailable.
+# Worklists, the download log, access requests and notices' records live in Postgres: the Secret
+# holding the database URL (postgresql://user:password@host:5432/db?sslmode=require).
 database:
-  secretName: ''
+  secretName: data-explorer-database
   secretKey: database-url
+# A Secret holding the CA certificate the app trusts for HTTPS to Keycloak and XNAT, in place of
+# the image's CA bundle, for a site whose Scout hosts serve a certificate from a private CA. Empty
+# keeps the image's bundle.
+trustedCa:
+  secretName: ''
+  key: ca.crt
 # Tells a project's owners in the launchpad bell when someone asks to join the project, then
 # withdraws the notice once one of them answers and tells the person who asked. Tells a user when
 # every run of one of their processing launches has ended. Only for a site
@@ -64,9 +69,6 @@ reconciler:
   serviceAccount: scout-keycloak-fragment-reconciler
   namespace: scout-core
 launchpad:
-  # true where the launchpad frames apps (/app/<id>); false runs the app on its own host, with
-  # the chip linking there.
-  shell: true
   # A section the launchpad defines: core, imaging, admin or more.
   group: imaging
   weight: 20

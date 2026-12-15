@@ -8,9 +8,9 @@ from urllib.parse import quote
 from fastapi import HTTPException
 
 from . import xnat
+from .search import MAX_SESSIONS
 from .settings import Settings
 
-MAX_SESSIONS = 1000
 _TEXT = re.compile(r"^[^\x00-\x1f]{1,128}$")
 _FORMAT = re.compile(r"^[A-Za-z0-9_ .-]{1,64}$")
 CATALOG = re.compile(r"^[A-Za-z0-9_@-][A-Za-z0-9_.@-]{0,199}$")

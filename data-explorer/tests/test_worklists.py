@@ -1,15 +1,19 @@
 import asyncio
+import json
 import os
 from contextlib import asynccontextmanager
 
 import psycopg
 import pytest
-from data_explorer_app import notices, xnat
+from data_explorer_app import notices
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
+from data_explorer_app.db import MIGRATIONS, UNAVAILABLE, Database
 from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
-from data_explorer_app.worklists import SCHEMA, UNAVAILABLE, Store
+from data_explorer_app.worklists import Worklists
+from fakexnat import FakeXnat, install
+from fakexnat import User as XnatUser
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from psycopg_pool import PoolTimeout
@@ -246,8 +250,9 @@ def test_next_wraps_after_the_current_session(as_user):
 
 def test_two_readers_never_claim_the_same_session(db):
     async def run():
-        store = Store(db)
-        await store.open()
+        database = Database(db)
+        await database.open()
+        store = Worklists(database)
         wid = await store.create(
             "alice",
             {
@@ -265,7 +270,7 @@ def test_two_readers_never_claim_the_same_session(db):
             *(store.take_next(n, wid, sees(everyone), None) for n in readers)
         )
         assert await store.take_next("reader0", wid, sees(everyone), None) == picks[0]
-        await store.close()
+        await database.close()
         return picks
 
     picks = asyncio.run(run())
@@ -274,8 +279,9 @@ def test_two_readers_never_claim_the_same_session(db):
 
 def test_next_rechecks_membership_after_the_visibility_lookup(db):
     async def run():
-        store = Store(db)
-        await store.open()
+        database = Database(db)
+        await database.open()
+        store = Worklists(database)
         try:
             wid = await store.create(
                 "alice",
@@ -294,15 +300,16 @@ def test_next_rechecks_membership_after_the_visibility_lookup(db):
             detail = await store.detail("alice", wid, sees(["E1"]))
             assert detail["items"][0]["assignee"] is None
         finally:
-            await store.close()
+            await database.close()
 
     asyncio.run(run())
 
 
 def test_next_takes_own_items_then_unassigned_ones_after_the_current_session(db):
     async def run():
-        store = Store(db)
-        await store.open()
+        database = Database(db)
+        await database.open()
+        store = Worklists(database)
         ids = [f"E{n}" for n in range(8)]
         everyone = set(ids)
         wid = await store.create(
@@ -323,7 +330,7 @@ def test_next_takes_own_items_then_unassigned_ones_after_the_current_session(db)
         while after := await store.take_next("bob", wid, sees(bob_sees), after):
             picks.append(after)
             await store.set_item("bob", wid, after, {"state": "done"}, sees(bob_sees))
-        await store.close()
+        await database.close()
         return picks
 
     assert asyncio.run(run()) == ["E5", "E1", "E3", "E4", "E7", "E0"]
@@ -353,20 +360,21 @@ def test_the_task_changes_until_work_starts(as_user):
         ("put", "items/E1", {"state": "done", "result": {"verdict": "pass"}}),
         ("put", "items/E1", {"state": "todo", "result": {"scans": {"1": "usable"}}}),
         ("put", "items/E1", {"state": "skipped"}),
-        ("patch", "", {"launched": True, "count": 1}),
+        ("post", "launch", {"sessions": ["E1"]}),
     ],
 )
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
-def test_the_task_is_fixed_once_work_starts(as_user, work):
+def test_the_task_is_fixed_once_work_starts(as_user, launches, work):
     alice = as_user("alice")
-    wid = make(alice)
+    wid = make(alice, kind="process", command=DEBUG)
     method, path, body = work
     url = f"/api/worklists/{wid}/{path}".rstrip("/")
     assert getattr(alice, method)(url, json=body).status_code == 200
     refused = alice.patch(f"/api/worklists/{wid}", json={"kind": "annotate"})
     assert refused.status_code == 409
-    assert alice.patch(f"/api/worklists/{wid}", json={"kind": "qc"}).status_code == 200
-    assert alice.get(f"/api/worklists/{wid}").json()["kind"] == "qc"
+    same = {"kind": "process", "command": DEBUG}
+    assert alice.patch(f"/api/worklists/{wid}", json=same).status_code == 200
+    assert alice.get(f"/api/worklists/{wid}").json()["kind"] == "process"
 
 
 def test_a_worklist_keeps_an_owner(as_user):
@@ -511,39 +519,35 @@ def test_download_records_show_progress_to_their_owner(as_user):
 
 @pytest.fixture
 def groups(monkeypatch):
-    held = {"alice": {"owner"}, "bob": {"member"}}
-    calls = []
+    """XNAT's accounts behind the lookups `xnat_access` answers: alice owns P1, bob is a member,
+    and carol, dave, erin and jane_wustl.edu have no role there."""
+    users = {
+        login: XnatUser(readable=set(ACCESS.get(login, {}).values()))
+        for login in ("alice", "bob", "carol", "dave", "erin", "jane_wustl.edu")
+    }
+    users["alice"].roles["P1"] = "Owners"
+    users["bob"].roles["P1"] = "Members"
+    return install(monkeypatch, FakeXnat([], users))
 
-    async def rows(settings, token, path, params):
-        assert path == "/data/projects/P1/users"
-        return [
-            {"login": who, "GROUP_ID": f"P1_{r}"}
-            for who, roles in held.items()
-            for r in roles
-        ]
 
-    async def change(settings, token, method, project, group, login):
-        calls.append((method, group, login))
-        role = group.removeprefix(project + "_")
-        if method == "PUT":
-            held.setdefault(login, set()).add(role)
-        else:
-            held[login].discard(role)
-            if not held[login]:
-                del held[login]
-
-    monkeypatch.setattr(xnat, "rows", rows)
-    monkeypatch.setattr(xnat, "change_member", change)
-    return held, calls
+def changes(fake) -> list[tuple[str, str, str]]:
+    """Each change to a project's groups: the method, the group and the login."""
+    return [
+        (method, *path.rsplit("/", 2)[1:])
+        for method, path, *_ in fake.calls
+        if method in ("PUT", "DELETE") and "/users/" in path
+    ]
 
 
 def test_owners_change_roles_and_a_project_keeps_an_owner(as_user, groups):
-    held, calls = groups
     alice = as_user("alice")
     response = alice.put("/api/projects/P1/members/bob", json={"role": "collaborator"})
     assert response.status_code == 200, response.text
-    assert held["bob"] == {"collaborator"}
-    assert calls == [("PUT", "P1_collaborator", "bob"), ("DELETE", "P1_member", "bob")]
+    assert groups.held("P1")["bob"] == {"collaborator"}
+    assert changes(groups) == [
+        ("PUT", "P1_collaborator", "bob"),
+        ("DELETE", "P1_member", "bob"),
+    ]
     assert (
         alice.put("/api/projects/P1/members/alice", json={"role": "member"}).status_code
         == 409
@@ -554,29 +558,27 @@ def test_owners_change_roles_and_a_project_keeps_an_owner(as_user, groups):
         == 400
     )
     assert alice.delete("/api/projects/P1/members/bob").status_code == 200
-    assert "bob" not in held
+    assert "bob" not in groups.held("P1")
     assert alice.delete("/api/projects/P1/members/bob").status_code == 404
 
 
 def test_only_people_with_an_xnat_account_are_added(as_user, groups):
-    held, calls = groups
     assert (
         as_user("alice")
         .put("/api/projects/P1/members/dave", json={"role": "member"})
         .status_code
         == 409
     )
-    assert calls == []
+    assert changes(groups) == []
     as_user("dave").get("/api/projects")
     response = as_user("alice").put(
         "/api/projects/P1/members/dave", json={"role": "member"}
     )
     assert response.status_code == 200, response.text
-    assert held["dave"] == {"member"}
+    assert groups.held("P1")["dave"] == {"member"}
 
 
 def test_access_requests_wait_for_an_owner(as_user, groups):
-    held, _ = groups
     carol = as_user("carol")
     carol.get("/api/projects")
     asked = carol.post(
@@ -602,7 +604,7 @@ def test_access_requests_wait_for_an_owner(as_user, groups):
         "/api/projects/P1/access/carol", json={"approve": True, "role": "collaborator"}
     )
     assert approved.status_code == 200, approved.text
-    assert held["carol"] == {"collaborator"}
+    assert groups.held("P1")["carol"] == {"collaborator"}
     assert as_user("alice").get("/api/projects/P1/access").json()["requests"] == []
     assert (
         as_user("alice")
@@ -617,7 +619,7 @@ def test_access_requests_wait_for_an_owner(as_user, groups):
         .status_code
         == 200
     )
-    assert held["carol"] == {"collaborator"}
+    assert groups.held("P1")["carol"] == {"collaborator"}
     assert as_user("alice").get("/api/projects/P1/access").json()["requests"] == []
 
 
@@ -628,6 +630,10 @@ def test_owners_are_told_of_a_request_until_one_answers(as_user, groups, monkeyp
         sent.append((method, request))
 
     monkeypatch.setattr(notices, "_send", send)
+    groups.give("jane_wustl.edu", "P1", "owner")
+    groups.give("erin", "P1", "owner")
+    for owner in ("alice", JANE):
+        as_user(owner).get("/api/me")
     carol = as_user("carol")
     carol.app.state.settings.notifications_url = "http://launchpad"
     carol.cookies.set(
@@ -642,7 +648,7 @@ def test_owners_are_told_of_a_request_until_one_answers(as_user, groups, monkeyp
             "POST",
             {
                 "json": {
-                    "recipients": {"users": ["alice"]},
+                    "recipients": {"users": ["alice", JANE]},
                     "category": "access-request",
                     "title": "Carol Chen asked to join P1",
                     "detail": "Asked to be a collaborator. Approve or decline under People.",
@@ -698,7 +704,6 @@ def test_a_change_of_access_drops_that_persons_cached_projects_and_searches(
 def test_an_email_username_is_added_approved_and_changed_as_its_xnat_login(
     as_user, groups
 ):
-    held, calls = groups
     me = as_user(JANE).get("/api/me").json()
     assert (me["username"], me["xnatLogin"]) == (JANE, "jane_wustl.edu")
     as_user(JANE).get("/api/projects")
@@ -709,6 +714,7 @@ def test_an_email_username_is_added_approved_and_changed_as_its_xnat_login(
     assert [r["username"] for r in waiting] == [JANE]
     approved = alice.post(f"/api/projects/P1/access/{JANE}", json={"approve": True})
     assert approved.status_code == 200, approved.text
+    held = groups.held("P1")
     assert held["jane_wustl.edu"] == {"member"} and JANE not in held
     assert alice.get("/api/projects/P1/access").json()["requests"] == []
 
@@ -718,21 +724,20 @@ def test_an_email_username_is_added_approved_and_changed_as_its_xnat_login(
         "/api/projects/P1/members/jane_wustl.edu", json={"role": "collaborator"}
     )
     assert listed.status_code == 200, listed.text
-    assert held["jane_wustl.edu"] == {"collaborator"}
+    assert groups.held("P1")["jane_wustl.edu"] == {"collaborator"}
     assert alice.delete("/api/projects/P1/members/jane_wustl.edu").status_code == 200
-    assert "jane_wustl.edu" not in held
+    assert "jane_wustl.edu" not in groups.held("P1")
 
-    calls.clear()
+    groups.calls.clear()
     added = as_user("alice").put(
         f"/api/projects/P1/members/{JANE}", json={"role": "member"}
     )
     assert added.status_code == 200, added.text
-    assert calls == [("PUT", "P1_member", "jane_wustl.edu")]
+    assert changes(groups) == [("PUT", "P1_member", "jane_wustl.edu")]
 
 
 def test_a_change_to_an_xnat_login_drops_the_scout_users_caches(as_user, groups):
-    held, _ = groups
-    held["jane_wustl.edu"] = {"member"}
+    groups.give("jane_wustl.edu", "P1", "member")
     as_user(JANE).get("/api/projects")
     state = as_user("alice").app.state
     dropped = []
@@ -765,63 +770,26 @@ def test_a_split_hands_out_only_sessions_the_owner_can_see(as_user):
     assert refused.status_code == 400
 
 
-def test_a_worklist_cant_be_review(as_user):
+def test_a_worklists_task_is_one_of_its_kinds(as_user):
     alice = as_user("alice")
     body = {"name": "Old", "items": [{"session": "E1"}]}
     assert alice.post("/api/worklists", json=body).status_code == 400
-    for extra in ({"kind": "review"}, {"kind": "review", "moved": True}):
-        assert alice.post("/api/worklists", json={**body, **extra}).status_code == 400
+    assert alice.post("/api/worklists", json={**body, "kind": "x"}).status_code == 400
     wid = alice.post("/api/worklists", json={**body, "kind": "qc"}).json()["id"]
-    assert (
-        alice.patch(f"/api/worklists/{wid}", json={"kind": "review"}).status_code == 400
-    )
+    assert alice.patch(f"/api/worklists/{wid}", json={"kind": "x"}).status_code == 400
 
 
-def test_starting_up_removes_review_worklists(db):
-    old = SCHEMA[: SCHEMA.index("DO $$")].replace(
-        "CHECK (kind IN ('qc', 'annotate', 'process'))",
-        "CHECK (kind IN ('review', 'qc', 'annotate', 'process'))",
-    )
-    with psycopg.connect(db, autocommit=True) as conn:
-        conn.execute(old)
-        for wid, kind in (
-            ("00000000-0000-0000-0000-000000000001", "review"),
-            ("00000000-0000-0000-0000-000000000002", "qc"),
-        ):
-            conn.execute(
-                "INSERT INTO worklists (id, name, kind, created_by) VALUES (%s, 'x', %s, 'alice')",
-                (wid, kind),
-            )
-            conn.execute(
-                "INSERT INTO members (worklist_id, username, role, added_by)"
-                " VALUES (%s, 'alice', 'owner', 'alice')",
-                (wid,),
-            )
-            conn.execute(
-                "INSERT INTO items (worklist_id, session_id, project, position)"
-                " VALUES (%s, 'E1', 'P1', 0)",
-                (wid,),
-            )
-            conn.execute(
-                "INSERT INTO events (worklist_id, actor, action) VALUES (%s, 'alice', 'created')",
-                (wid,),
-            )
-
+def test_the_schema_is_created_once_and_its_version_recorded(db):
     async def start():
-        store = Store(db)
-        await store.open()
-        await store.close()
+        database = Database(db)
+        await database.open()
+        await database.close()
 
     asyncio.run(start())
     asyncio.run(start())
     with psycopg.connect(db, autocommit=True) as conn:
-        for table in ("worklists", "members", "items", "events"):
-            ids = conn.execute(
-                f"SELECT DISTINCT {'id' if table == 'worklists' else 'worklist_id'}::text FROM {table}"
-            ).fetchall()
-            assert ids == [("00000000-0000-0000-0000-000000000002",)], table
-        with pytest.raises(psycopg.errors.CheckViolation):
-            conn.execute("UPDATE worklists SET kind = 'review' WHERE kind = 'qc'")
+        versions = conn.execute("SELECT version FROM schema_version").fetchall()
+    assert versions == [(n,) for n in range(1, len(MIGRATIONS) + 1)]
 
 
 def test_a_worklist_asks_xnat_about_its_own_sessions_only(as_user, xnat_access):
@@ -832,13 +800,14 @@ def test_a_worklist_asks_xnat_about_its_own_sessions_only(as_user, xnat_access):
     assert [sorted(ids) for ids in xnat_access] == [["E1", "E2", "E3", "E4"]] * 2
 
 
-def test_a_launch_is_recorded_only_where_launching_is_on(as_user):
-    wid = make(as_user("alice"))
+def test_a_worklist_launches_only_where_launching_is_on(as_user, launches):
+    wid = make(as_user("alice"), kind="process", command=DEBUG)
     as_user("alice").put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
-    response = as_user("bob").patch(
-        f"/api/worklists/{wid}", json={"launched": True, "count": 3}
+    response = as_user("bob").post(
+        f"/api/worklists/{wid}/launch", json={"sessions": ["E1"]}
     )
     assert response.status_code == 403
+    assert bulk(launches) == []
     activity = as_user("alice").get(f"/api/worklists/{wid}").json()["activity"]
     assert not [a for a in activity if a["action"] == "launched"]
 
@@ -912,33 +881,78 @@ def test_a_scan_command_keeps_the_scans_it_runs_on(as_user):
     assert refused.status_code == 400
 
 
-def test_members_see_who_launched_each_session(as_user):
+@pytest.fixture
+def launches(groups):
+    """XNAT, whose bulk launches take every target but E2."""
+    groups.refused_targets["/archive/experiments/E2"] = "no"
+    return groups
+
+
+def bulk(fake) -> list[tuple[str, str, dict]]:
+    """Each bulk launch XNAT was asked for: as whom, where and with what."""
+    return [
+        (user, path, json.loads(body))
+        for method, path, _, body, user in fake.calls
+        if path.endswith("/bulklaunch")
+    ]
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
+    as_user, launches
+):
     alice = as_user("alice")
-    alice.app.state.settings.allow_launch = True
-    wid = make(alice, kind="process", command=DEBUG)
+    wid = make(alice, kind="process", command={**DEBUG, "inputs": {"x": "1"}})
     alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
-    launched = alice.patch(
-        f"/api/worklists/{wid}",
-        json={"launched": True, "count": 2, "sessions": ["E1", "E2", "E9"]},
+    bob = as_user("bob")
+    url = f"/api/worklists/{wid}/launch"
+    launched = bob.post(url, json={"sessions": ["E1", "E2"], "inputs": {"x": "2"}})
+    assert launched.status_code == 200, launched.text
+    body = launched.json()
+    assert (body["launched"], body["failed"], body["sessions"]) == (1, 1, ["E1"])
+    assert body["launchedBy"] == "bob" and body["launchedAt"]
+    assert bulk(launches) == [
+        (
+            "bob",
+            "/xapi/projects/P1/wrappers/4/root/session/bulklaunch",
+            {
+                "x": "2",
+                "session": '["/archive/experiments/E1", "/archive/experiments/E2"]',
+            },
+        )
+    ]
+    w = as_user("alice").get(f"/api/worklists/{wid}").json()
+    items = {i["id"]: i["launchedBy"] for i in w["items"]}
+    assert items == {"E1": "bob", "E2": None, "E3": None, "E4": None}
+    assert w["launchedAt"] == body["launchedAt"]
+    assert [a["detail"] for a in w["activity"] if a["action"] == "launched"] == [
+        {"sessions": 1}
+    ]
+    assert as_user("bob").post(url, json={"sessions": ["E3"]}).status_code == 404
+    assert as_user("carol").post(url, json={"sessions": ["E1"]}).status_code == 404
+    qc = make(as_user("alice"))
+    refused = as_user("alice").post(
+        f"/api/worklists/{qc}/launch", json={"sessions": ["E1"]}
     )
-    assert launched.status_code == 200
-    items = {
-        i["id"]: i for i in as_user("bob").get(f"/api/worklists/{wid}").json()["items"]
-    }
-    assert items["E1"]["launchedBy"] == "alice" and items["E1"]["launchedAt"]
-    assert items["E4"]["launchedBy"] is None
+    assert refused.status_code == 400
+    assert len(bulk(launches)) == 1
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_the_launch_marker_is_not_written_directly(as_user, launches):
     alice = as_user("alice")
-    bad = alice.patch(
-        f"/api/worklists/{wid}", json={"launched": True, "count": 1, "sessions": "E1"}
-    )
-    assert bad.status_code == 400
+    wid = make(alice, kind="process", command=DEBUG)
+    marker = {"launched": True, "count": 2, "sessions": ["E1"]}
+    alice.patch(f"/api/worklists/{wid}", json=marker)
+    w = alice.get(f"/api/worklists/{wid}").json()
+    assert w["launchedAt"] is None
+    assert {i["launchedBy"] for i in w["items"]} == {None}
     other = {**DEBUG, "wrapperId": 5, "label": "debug-scan"}
+    alice.post(f"/api/worklists/{wid}/launch", json={"sessions": ["E1"]})
     changed = alice.patch(
         f"/api/worklists/{wid}", json={"kind": "process", "command": other}
     )
     assert changed.status_code == 409
-    items = {i["id"]: i for i in alice.get(f"/api/worklists/{wid}").json()["items"]}
-    assert items["E1"]["launchedBy"] == "alice"
 
 
 @pytest.mark.parametrize("outage", [PoolTimeout, psycopg.OperationalError])
@@ -953,7 +967,7 @@ def test_a_database_outage_answers_503_but_spares_what_is_only_recorded(
         raise outage("Postgres is out of reach")
         yield
 
-    monkeypatch.setattr(alice.app.state.lists, "connection", down)
+    monkeypatch.setattr(alice.app.state.db, "connection", down)
     for method, path, body in (
         ("get", "/api/worklists", None),
         ("get", f"/api/worklists/{wid}", None),

@@ -1,4 +1,4 @@
-import { GenIcon, type IconType } from 'react-icons';
+import type { IconType } from 'react-icons';
 import {
   HiChartBar,
   HiClipboardCheck,
@@ -52,23 +52,6 @@ import {
   SiTemporal,
 } from 'react-icons/si';
 
-// Data Explorer's own mark, drawn like the Heroicons outlines around it.
-const ImagingIcon = GenIcon({
-  tag: 'svg',
-  attr: { fill: 'none', viewBox: '0 0 24 24', strokeWidth: '2', stroke: 'currentColor' },
-  child: [
-    {
-      tag: 'path',
-      attr: {
-        strokeLinecap: 'round',
-        strokeLinejoin: 'round',
-        d: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 8a4 6 0 0 0 8 0M7 13c1 4 9 4 10 0M12 7v10',
-      },
-      child: [],
-    },
-  ],
-});
-
 // The curated icon registry (ADR 0034). Deliberately a hand-written map: a
 // dynamic lookup over whole react-icons sets would defeat tree-shaking and put
 // megabytes of icon modules in the bundle. Chip authors needing a logo this
@@ -100,7 +83,6 @@ export const ICONS: Record<string, IconType> = {
   folder: HiOutlineFolder,
   globe: HiOutlineGlobe,
   heart: HiOutlineHeart,
-  imaging: ImagingIcon,
   key: HiOutlineKey,
   'lightning-bolt': HiOutlineLightningBolt,
   link: HiOutlineLink,

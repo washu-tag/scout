@@ -10,8 +10,10 @@ and namespace use the `data-explorer` id too.
 - `frontend/src/api.ts` picks one of two sources behind the same `Api`: **live** (XNAT through
   the backend, `live.ts`) when the backend answers `/api/me`, otherwise **sample** (a synthetic
   site, `sample.ts`, loaded only then), so the same build runs as the sample-data artifact.
-- `backend/data_explorer_app/` is a FastAPI app: its own Keycloak sign-in, and an allowlisted
-  GET proxy to XNAT that sends only the signed-in user's token for XNAT (`xnat-audience`, got by
+- `backend/data_explorer_app/` is a FastAPI app, one router per area under `routes/`: its own
+  Keycloak sign-in, reads that give the page what it shows of XNAT already shaped (a session's
+  scans, files and DICOM header, a project's people, the prearchive), and an allowlisted GET
+  proxy to XNAT, all sending only the signed-in user's token for XNAT (`xnat-audience`, got by
   token exchange). No service account. Its writes to XNAT, each as the signed-in user so XNAT
   decides who may: launching Container Service commands (off unless `processing.launch=true`),
   adding and removing project members, archiving or deleting a session in the prearchive, and
@@ -26,22 +28,24 @@ and namespace use the `data-explorer` id too.
   `views.py`). A project's sessions and Find are XNAT saved searches, one per session type the
   user can browse, merged in XNAT's order and paged; paging, sorting and facets re-use them,
   and a search XNAT has dropped (an hour after its last read) is built again. A session shared
-  into a project carries that project's labels there. Downloads, worklists and the
-  other checks look up only the sessions involved, at most 1,000 at a time. Text typed into a
+  into a project carries that project's labels there. A session type XNAT fails to search is
+  left out of a view, which names it as missing. Downloads, worklists and the other checks look
+  up only the sessions involved, at most 1,000 at a time, and fail when a session isn't found and
+  a type XNAT failed to search might hold it. Text typed into a
   search is held to letters, digits, spaces and `. _ - / + : #`; an underscore matches any one
   character, as XNAT can't escape it. Project counts come from one search for the whole site,
   kept for five minutes, and each user sees only their own projects' counts.
 - **Find** searches every session the user can open, once at least one filter is set. A
   request in plain words goes to the site's language model (an Ollama or OpenAI-style API),
   which only picks among the user's own projects and modalities, and returns ordinary facet
-  filters; without a model, the page reads requests by keyword matching. Each scan type typed
+  filters; without a model, the backend reads requests by keyword matching, from the same
+  projects and modalities. Each scan type typed
   in matches a scan's type (usually its series description), every word in the same scan, and
   a session matches any of them or, when the user picks All, all of them, in different scans
   or not. XNAT joins a session's scans once per search, so All searches each scan type alone,
   then searches the sessions found in every one by ID, up to 5,000 of them.
 - Worklists made from Find results are kept in Postgres, in the database whose URL is in the
-  Secret `database.secretName` names; without one, worklists and downloads too large for one zip
-  are unavailable. Owners share a worklist
+  Secret `database.secretName` names, which the app needs. Owners share a worklist
   with other Data Explorer users, assign or split its sessions, and change its task; readers take the
   next session (their own first, then unassigned, claimed so two readers never get the same one)
   and work it. A worklist stores session references only, and every read is narrowed to the
@@ -51,9 +55,10 @@ and namespace use the `data-explorer` id too.
   RTSTRUCT and SR scans saved there), or **Process** (an XNAT Container Service command run on every session, below).
 - **Processing** runs XNAT Container Service commands as the signed-in user. Run status is read
   from the containers XNAT shows the user, each with who launched it: their own, and everyone's in
-  projects they own. A worklist also keeps who last launched its command on each session from it,
-  so a member sees "Launched" and by whom where XNAT hides the run from them, and isn't offered to
-  launch it again. A launch from the worklist that has no run in XNAT after five minutes shows as
+  projects they own. A launch from a worklist is one request to the backend, which checks the
+  launcher is a member and can open each session, launches the worklist's command and records
+  who launched it on each session XNAT took, so a member sees "Launched" and by whom where XNAT
+  hides the run from them, and isn't offered to launch it again. A launch from the worklist that has no run in XNAT after five minutes shows as
   "Did not start" and is offered for a rerun: Container Service starts runs from a queue, and one
   that fails before it starts leaves no container, only an entry in the session's history in the
   legacy view. Commands come from asking XNAT what runs on each session type and on each scan
@@ -88,8 +93,12 @@ and namespace use the `data-explorer` id too.
   listings. Without the plugin the page says so, and session and project runs still show. Runs
   are grouped by launch, by the job ID Container
   Service gives every run of one bulk launch in a project, read from each run's XNAT workflow
-  (`/data/workflows/{id}`) once and kept in memory, at most 300 new reads a listing; a run without
-  one is a launch of its own. The launch picked shows its runs, cancels its running ones and
+  (`/data/workflows/{id}`) once and kept in Postgres (`workflow_launches`), at most 300 new reads
+  a listing; a run without one is a launch of its own. A read XNAT fails is tried again on later
+  listings, and a run whose workflow XNAT failed to answer for five times, or for a day, is a
+  launch of its own.
+  A launch counts as going while a run of the same command in its project has no launch ID read
+  yet, so a large launch is told of once. The launch picked shows its runs, cancels its running ones and
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
   is going on or finished. A launch from a selection opens the Runs page on the user's launches
   since. A project's owners have a Processing tab listing the commands for its latest 20 sessions,
@@ -150,12 +159,16 @@ and namespace use the `data-explorer` id too.
   the requester, which XNAT allows unless the site restricts user lists to administrators; there
   no notice is sent.
 - With notices on, the app tells a user in the bell when every run of one of their launches has
-  ended, how many completed, failed or were cancelled, linking to the launch on the Runs page. The
+  ended, how many completed, failed or were cancelled, linking to the launch on the Runs page.
+  The notice names the command and counts each run's ending as the Runs page does, from the
+  project's runs; a workflow without a run there counts by its own status.
+  These notices are sent only while Data Explorer is open in one of the user's browser tabs. The
   browser asks: once when the app opens, then every 45 seconds while one of the user's launches is
   going or one was just launched. The server reads the user's workflows of the last 7 days from
   the batch launch plugin as the user, and records each launch it told them of in Postgres
-  (`run_notices`), so several tabs tell them once; a notice the launchpad refused is sent again
-  later. A launch that ends while the app is closed is told of the next time it opens.
+  (`run_notices`), so several tabs tell them once; a notice the launchpad refused, or one a stopped
+  server claimed but never sent, is sent again later. A launch that ends while the app is closed
+  is told of the next time it opens.
 - `helm/data-explorer` installs the app with a Keycloak realm fragment, a launchpad catalog chip (Apps
   menu) and a deep-link ingress.
 
@@ -180,8 +193,6 @@ build, and pre-commit formats both.
 
 Ansible deploys the app when `enable_data_explorer` is true, with `make install-data-explorer` or
 as part of `make all`; see `ansible/roles/data_explorer/README.md`.
-
-A site whose launchpad has no shell sets `launchpad.shell=false` to run the app on its own host.
 
 ## Remove
 

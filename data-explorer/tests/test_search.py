@@ -402,6 +402,15 @@ def test_a_finds_modality_facet_counts_the_modalities_it_could_add(fake):
     assert counts["CT"] + counts["MR"] == both["total"]
 
 
+def test_a_find_reuses_a_search_whose_facets_only_another_find_read(fake):
+    s = search.Searches()
+    narrowed = {"from": "2020-01-01", "modalities": ["MR"]}
+    assert run(views.find(viewer(), s, narrowed))["total"]
+    found = run(views.find(viewer(), s, {"from": "2020-01-01"}))
+    assert {f["value"] for f in found["facets"]["project"]} == {"P1"}
+    assert {f["value"] for f in found["facets"]["year"]} >= {"2020", "2024"}
+
+
 def test_a_finds_pages_rebuild_as_the_latest_request(fake):
     async def scenario():
         s = search.Searches()
@@ -519,7 +528,7 @@ def dwi(fake):
 
 def test_all_scan_types_narrow_by_id_and_page_sort_and_count(dwi, monkeypatch):
     monkeypatch.setattr(search, "ALL_SCANS_MAX", 3)
-    monkeypatch.setattr(search, "MAX_LOOKUP", 1)
+    monkeypatch.setattr(search, "MAX_SESSIONS", 1)
     v, s = viewer(), search.Searches()
     body = {"scan": ["dwi", "t1"], "scanAll": True, "size": 1}
     out = run(views.find(v, s, body))
@@ -532,7 +541,7 @@ def test_all_scan_types_narrow_by_id_and_page_sort_and_count(dwi, monkeypatch):
     assert [p["rows"][0]["id"] for p in pages] == ["E01", "E02"]
     asc = run(views.find_page(v, s, out["token"], 1, "date", "asc"))
     assert [r["id"] for r in asc["rows"]] == ["E02"]
-    assert len(s.by_token("alice", out["token"]).parts) == 3
+    assert len(s.find_token("alice", out["token"])[0].parts) == 3
     scan_sets = [b.count('<xdat:child_set method="AND">') for b in dwi.posts]
     assert max(scan_sets) == 1
     by_id = [
@@ -610,8 +619,8 @@ def test_visible_asks_in_chunks_of_a_thousand(fake, monkeypatch):
         return [{"id": i} for i in ids if i == "E01"]
 
     monkeypatch.setattr(search, "lookup", lookup)
-    found = run(search.visible(viewer(), [f"X{n}" for n in range(2500)] + ["E01"]))
-    assert asked == [1000, 1000, 501] and found == {"E01"}
+    found = run(search.placed(viewer(), [f"X{n}" for n in range(2500)] + ["E01"]))
+    assert asked == [1000, 1000, 501] and set(found) == {"E01"}
 
 
 def test_a_session_seen_only_through_a_share_is_under_that_project_with_its_labels(
@@ -648,7 +657,7 @@ def test_find_learns_its_shared_sessions_once_so_pages_need_no_lookups(fake):
     async def scenario():
         v, s = viewer(), search.Searches()
         first = await views.find(v, s, {"from": "2019-01-01", "size": 1})
-        saved = s.by_token("alice", first["token"])
+        saved = s.find_token("alice", first["token"])[0]
         await saved.learning
         assert saved.shared == {"E90": ("P1", "P1_E90", "P1_S90")}
         posts = len(fake.posts)
@@ -685,7 +694,7 @@ def test_find_in_chosen_projects_shows_a_shared_session_under_the_one_it_is_shar
     async def scenario():
         v, s = viewer(), search.Searches()
         here = await views.find(v, s, {**year, "projects": ["P1"]})
-        await s.by_token("alice", here["token"]).learning
+        await s.find_token("alice", here["token"])[0].learning
         again = await views.find_page(v, s, here["token"], 1, None, None)
         both = await views.find(v, s, {**year, "projects": ["P1", "P2"]})
         return here, again, both
@@ -706,7 +715,7 @@ def test_find_learns_nothing_when_every_session_is_in_the_users_projects(fake):
     async def scenario():
         v, s = viewer(), search.Searches()
         first = await views.find(v, s, {"modalities": ["CT"]})
-        return s.by_token("alice", first["token"])
+        return s.find_token("alice", first["token"])[0]
 
     saved = run(scenario())
     assert saved.shared == {} and saved.learning is None
@@ -749,7 +758,7 @@ def test_a_projects_view_names_shared_sessions_by_their_labels_there(fake):
     ]
 
 
-def test_a_type_xnat_cannot_search_is_left_out_not_fatal(fake, caplog):
+def test_a_type_xnat_cannot_search_is_left_out_of_a_view_and_named(fake, caplog):
     fake.broken.add(CT)
     v = viewer()
     with caplog.at_level("WARNING", logger="data_explorer_app.search"):
@@ -759,12 +768,36 @@ def test_a_type_xnat_cannot_search_is_left_out_not_fatal(fake, caplog):
             )
         )
     assert out["total"] == 7 and {r["xsiType"] for r in out["rows"]} == {MR}
+    assert out["partial"] == [CT]
     assert "could not search xnat:ctSessionData" in caplog.text
-    assert [s["id"] for s in run(search.lookup(v, ["E00", "E01"]))] == ["E00"]
-    fake.broken.add(MR)
+    s = search.Searches()
+    found = run(views.find(v, s, {"q": "L0"}))
+    assert found["partial"] == [CT]
+    assert run(views.find_page(v, s, found["token"], 1, None, None))["partial"] == [CT]
+    fake.broken.discard(CT)
+    assert run(views.find(v, search.Searches(), {"q": "L0"}))["partial"] == []
+    fake.broken |= {CT, MR}
     with pytest.raises(HTTPException) as exc:
         run(views.find(v, search.Searches(), {"q": "L0"}))
     assert exc.value.status_code == 502
+
+
+def test_a_check_fails_only_when_a_type_xnat_skipped_could_hold_what_is_missing(
+    fake, signed_in
+):
+    client = signed_in("alice")
+    assert client.get("/api/sessions/E99").status_code == 404
+    fake.broken.add(CT)
+    assert client.get("/api/sessions/E00").json()["xsiType"] == MR
+    found = client.post("/api/sessions/lookup", json={"ids": ["E00", "E02"]})
+    assert [s["id"] for s in found.json()["sessions"]] == ["E00", "E02"]
+    for asked in (
+        client.get("/api/sessions/E01"),
+        client.get("/api/sessions/E99"),
+        client.post("/api/sessions/lookup", json={"ids": ["E00", "E01"]}),
+    ):
+        assert asked.status_code == 502
+        assert asked.json()["detail"] == search.SEARCH_FAILED
 
 
 # Inactive projects.
@@ -813,10 +846,50 @@ def test_inactive_projects_fold_into_one_and_their_sessions_keep_their_projects(
             merged, search.Searches(), "~inactive", None, None, None, 1, 10
         )
     )
-    assert {(r["id"], r["label"], r["project"]) for r in subjects["rows"]} == {
-        ("S30", "PAT1", "PI"),
-        ("S31", "PAT1", "PJ"),
-    }
+    assert [(r["id"], r["label"], r["projects"]) for r in subjects["rows"]] == [
+        ("label:PAT1", "PAT1", ["PI", "PJ"])
+    ]
+
+
+def test_merged_inactive_subjects_page_by_label_with_matching_totals(fake):
+    for sid, project, label in (
+        ("S40", "PI", "PAT0"),
+        ("S41", "PI", "PAT2"),
+        ("S42", "PJ", "PAT2"),
+    ):
+        fake.sessions["E" + sid] = Session(
+            id="E" + sid,
+            xsi=MR,
+            project=project,
+            label="L" + sid,
+            subject=sid,
+            subject_label=label,
+            date="2015-01-01",
+            modality="MR",
+        )
+    merged = viewer(settings=Settings(merge_inactive_subjects=True))
+    s = search.Searches()
+
+    def page(number, **kw):
+        return run(
+            views.project_subjects(
+                merged, s, "~inactive", None, None, None, number, 2, **kw
+            )
+        )
+
+    first, second = page(1), page(2)
+    assert first["total"] == second["total"] == 3
+    assert [(r["id"], r["subjects"]) for r in first["rows"] + second["rows"]] == [
+        ("label:PAT0", 1),
+        ("label:PAT1", 2),
+        ("label:PAT2", 2),
+    ]
+    assert first["rows"][1]["projects"] == ["PI", "PJ"]
+    assert first["merged"] is True
+    unmerged = run(
+        views.project_subjects(viewer(), s, "~inactive", None, None, None, 1, 2)
+    )
+    assert unmerged["total"] == 5 and not unmerged.get("merged")
 
 
 def test_a_site_wide_user_opens_every_project(fake):

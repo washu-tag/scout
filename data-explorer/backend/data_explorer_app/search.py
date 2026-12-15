@@ -74,7 +74,8 @@ MAX_SCAN_TERMS = 5
 ALL_SCANS_MAX = 5000
 MODALITY = re.compile(r"^[A-Z0-9]{1,16}(\\[A-Z0-9]{1,16})?$")
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-MAX_LOOKUP = 1000
+# The most sessions one request names: a lookup, a worklist, a download.
+MAX_SESSIONS = 1000
 MAX_SIZE = 100
 # Paging a merged view reads each type's rows ahead in blocks of this many.
 BLOCK = 2000
@@ -83,6 +84,7 @@ LABEL_PROJECTS = 100
 # The most sessions seen only through a share whose labels a Find learns ahead of its pages.
 SHARED_MAX = 2000
 SORTS = ("date", "label", "subject", "modality", "inserted", "project")
+SEARCH_FAILED = "XNAT could not look up your sessions just now. Try again."
 
 
 def bad(message: str) -> HTTPException:
@@ -147,8 +149,8 @@ def modalities(values: Any) -> tuple[str, ...]:
 
 
 def session_ids(values: Any) -> list[str]:
-    if not isinstance(values, list) or len(values) > MAX_LOOKUP:
-        raise bad(f"Look up at most {MAX_LOOKUP} sessions at a time.")
+    if not isinstance(values, list) or len(values) > MAX_SESSIONS:
+        raise bad(f"Look up at most {MAX_SESSIONS} sessions at a time.")
     if not all(isinstance(v, str) and xnat.XNAT_ID.fullmatch(v) for v in values):
         raise bad("That is not a session ID.")
     return list(dict.fromkeys(values))
@@ -334,23 +336,25 @@ class Filters:
 
 async def per_type(
     types: Iterable[str], call: Callable[[str], Awaitable[Any]]
-) -> list[Any]:
-    """`call` for each session type at once. A type XNAT can't search (it answers 5xx, as for
-    a type whose display document lacks a field asked for) is left out with a warning, so
-    one odd type doesn't hide every other; if every type fails, so does this."""
+) -> tuple[list[Any], tuple[str, ...]]:
+    """`call` for each session type at once, and the types left out. A type XNAT can't search
+    (it answers 5xx, as for a type whose display document lacks a field asked for) is left out
+    with a warning, so one odd type doesn't hide every other; if every type fails, so does this.
+    """
     types = list(types)
     found = await asyncio.gather(*map(call, types), return_exceptions=True)
-    out = []
+    out, skipped = [], []
     for xsi, result in zip(types, found, strict=True):
         if isinstance(result, HTTPException) and result.status_code == 502:
             log.warning("XNAT could not search %s: %s", xsi, result.detail)
+            skipped.append(xsi)
         elif isinstance(result, BaseException):
             raise result
         else:
             out.append(result)
     if types and not out:
         raise HTTPException(502, "XNAT could not search any of your session types.")
-    return out
+    return out, tuple(skipped)
 
 
 async def session_types(settings: Settings, token: str) -> list[str]:
@@ -402,11 +406,13 @@ class Saved:
     """One view's per-type saved searches, rebuilt from `build` when XNAT has dropped them."""
 
     username: str
-    build: Callable[[], Awaitable[list[Part]]]
+    build: Callable[[], Awaitable[tuple[list[Part], tuple[str, ...]]]]
     parts: list[Part] = field(default_factory=list)
+    # The session types XNAT couldn't search when the parts were built.
+    skipped: tuple[str, ...] = ()
     built_at: float = 0.0
     used_at: float = 0.0
-    facets: dict | None = None
+    facets: dict[str, list] = field(default_factory=dict)
     # Each type's offset at the start of a page, per (sort, order, size): {page: offsets}.
     marks: dict[tuple[str, bool, int], dict[int, tuple[int, ...]]] = field(
         default_factory=dict
@@ -482,10 +488,6 @@ class Searches:
         self._tokens.move_to_end((username, token))
         return saved, view
 
-    def by_token(self, username: str, token: str) -> Saved | None:
-        found = self.find_token(username, token)
-        return found[0] if found else None
-
     def drop_user(self, username: str) -> None:
         for key in [k for k, s in self._saved.items() if s.username == username]:
             self._drop(key)
@@ -538,7 +540,7 @@ async def _with_every_scan(viewer: Viewer, xsi: str, filters: Filters) -> list[s
                 search_rows(
                     viewer, xsi, columns, [scan_type(xsi, entry), any_id(xsi, c)]
                 )
-                for c in _chunks(sorted(ids), MAX_LOOKUP)
+                for c in _chunks(sorted(ids), MAX_SESSIONS)
             )
         )
         return {str(r.get("id") or "") for rows in found for r in rows} & ids
@@ -561,33 +563,34 @@ def too_many_for_all() -> HTTPException:
     )
 
 
-async def all_scans_parts(viewer: Viewer, filters: Filters) -> list[Part]:
+async def all_scans_parts(
+    viewer: Viewer, filters: Filters
+) -> tuple[list[Part], tuple[str, ...]]:
     """A Find's saved searches when it wants every scan type: the sessions found to have them,
-    by ID, at most MAX_LOOKUP to a search, since XNAT can't join a session's scans twice in one
+    by ID, at most MAX_SESSIONS to a search, since XNAT can't join a session's scans twice in one
     search."""
 
     async def one(xsi: str) -> tuple[str, list[str]]:
         return xsi, await _with_every_scan(viewer, xsi, filters)
 
-    found = await per_type(viewer.types, one)
+    found, skipped = await per_type(viewer.types, one)
     if sum(len(ids) for _, ids in found) > ALL_SCANS_MAX:
         raise too_many_for_all()
-    return list(
-        await asyncio.gather(
-            *(
-                build_part(viewer, xsi, session_columns(xsi), [any_id(xsi, chunk)])
-                for xsi, ids in found
-                for chunk in _chunks(ids, MAX_LOOKUP)
-            )
+    parts = await asyncio.gather(
+        *(
+            build_part(viewer, xsi, session_columns(xsi), [any_id(xsi, chunk)])
+            for xsi, ids in found
+            for chunk in _chunks(ids, MAX_SESSIONS)
         )
     )
+    return list(parts), skipped
 
 
 async def opened(
     searches: Searches,
     key: tuple,
     username: str,
-    build: Callable[[], Awaitable[list[Part]]],
+    build: Callable[[], Awaitable[tuple[list[Part], tuple[str, ...]]]],
     first: bool = False,
 ) -> Saved:
     """The saved searches for a view, built now if there are none or they are too old: older
@@ -607,9 +610,9 @@ async def opened(
 
 
 async def rebuild(saved: Saved) -> None:
-    saved.parts = await saved.build()
+    saved.parts, saved.skipped = await saved.build()
     saved.built_at = time.monotonic()
-    saved.facets, saved.marks, saved.shared = None, {}, None
+    saved.facets, saved.marks, saved.shared = {}, {}, None
     saved.generation += 1
 
 
@@ -772,11 +775,13 @@ class _Reader:
 
 
 async def facets(viewer: Viewer, saved: Saved, headers: Iterable[str]) -> dict:
-    """Values and counts of each column, summed over the types; `year` from the date."""
+    """Values and counts of each column, summed over the types; `year` from the date. Each
+    column is read once per build and kept."""
+    names = {_facet_name(h): h for h in headers}
 
-    async def read() -> dict:
+    async def read(missing: list[str]) -> dict:
         wanted = [
-            (p, h) for p in saved.parts if p.total for h in headers if h in p.keys
+            (p, h) for p in saved.parts if p.total for h in missing if h in p.keys
         ]
         found = await asyncio.gather(
             *(
@@ -786,8 +791,7 @@ async def facets(viewer: Viewer, saved: Saved, headers: Iterable[str]) -> dict:
         )
         sums: dict[str, dict[str, int]] = {}
         for (part, header), result in zip(wanted, found, strict=True):
-            name = "year" if header == "date" else header
-            counts = sums.setdefault(name, {})
+            counts = sums.setdefault(_facet_name(header), {})
             for r in xnat.results(result):
                 value = str(r.get("values") or "")
                 if header == "date":
@@ -797,7 +801,7 @@ async def facets(viewer: Viewer, saved: Saved, headers: Iterable[str]) -> dict:
                 if value:
                     counts[value] = counts.get(value, 0) + xnat.count(r.get("count"))
         out = {}
-        for name in ["year" if h == "date" else h for h in headers]:
+        for name in map(_facet_name, missing):
             counts = sums.get(name, {})
             ordered = (
                 sorted(counts.items())
@@ -807,9 +811,13 @@ async def facets(viewer: Viewer, saved: Saved, headers: Iterable[str]) -> dict:
             out[name] = [{"value": v, "count": n} for v, n in ordered]
         return out
 
-    if saved.facets is None:
-        saved.facets = await reading(saved, read)
-    return saved.facets
+    while missing := [h for n, h in names.items() if n not in saved.facets]:
+        saved.facets.update(await reading(saved, lambda: read(missing)))
+    return {name: saved.facets[name] for name in names}
+
+
+def _facet_name(header: str) -> str:
+    return "year" if header == "date" else header
 
 
 # Sessions as the page shows them.
@@ -873,7 +881,7 @@ async def labels_in(
     found = await asyncio.gather(
         *(
             labels(chunk, some)
-            for chunk in _chunks(ids, MAX_LOOKUP)
+            for chunk in _chunks(ids, MAX_SESSIONS)
             for some in _chunks(projects, LABEL_PROJECTS)
         )
     )
@@ -972,7 +980,7 @@ async def learn_shared(
     sessions = [s for rows in found for s in rows if s["id"]]
     if len(sessions) > SHARED_MAX:
         return
-    for chunk in _chunks(sessions, MAX_LOOKUP):
+    for chunk in _chunks(sessions, MAX_SESSIONS):
         await relabel(viewer, chunk, readable)
     if saved.generation == generation:
         saved.shared = {
@@ -1011,7 +1019,8 @@ async def relabel_subjects(
 async def lookup(viewer: Viewer, ids: list[str]) -> list[dict]:
     """The sessions among `ids` the user can read, in the order asked, each under its own
     project if the user can open it, else under a project it is shared into. One search per
-    session type, by an OR of IDs."""
+    session type, by an OR of IDs. When a session isn't found and XNAT couldn't search one of
+    the types, whether the user can read it is unknown, so this fails."""
     ids = session_ids(ids)
     if not ids or not viewer.types:
         return []
@@ -1021,24 +1030,20 @@ async def lookup(viewer: Viewer, ids: list[str]) -> list[dict]:
         part = Part(xsi, "", 0, {h: h for h in rows[0]} if rows else {})
         return [session(r, part) for r in rows]
 
-    found = [s for rows in await per_type(viewer.types, one) for s in rows]
-    unique = {s["id"]: s for s in found if s["id"] in set(ids)}
+    found, skipped = await per_type(viewer.types, one)
+    unique = {s["id"]: s for rows in found for s in rows if s["id"] in set(ids)}
     sessions = [unique[i] for i in ids if i in unique]
+    if skipped and len(sessions) < len(ids):
+        raise HTTPException(502, SEARCH_FAILED)
     await relabel(viewer, sessions, viewer.readable)
     return sessions
 
 
-async def visible(viewer: Viewer, ids: list[str]) -> set[str]:
-    out: set[str] = set()
-    for chunk in _chunks(list(dict.fromkeys(ids)), MAX_LOOKUP):
-        out |= {s["id"] for s in await lookup(viewer, chunk)}
-    return out
-
-
 async def placed(viewer: Viewer, ids: list[str]) -> dict[str, dict]:
-    """Each readable session's XNAT project and labels, for calls to XNAT about it."""
+    """Each of these sessions the user can read, by ID, with its XNAT project and labels, for
+    checks and for calls to XNAT about it; asked MAX_SESSIONS at a time."""
     out = {}
-    for chunk in _chunks(list(dict.fromkeys(ids)), MAX_LOOKUP):
+    for chunk in _chunks(list(dict.fromkeys(ids)), MAX_SESSIONS):
         for s in await lookup(viewer, chunk):
             out[s["id"]] = s
     return out

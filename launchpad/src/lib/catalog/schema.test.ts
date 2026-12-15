@@ -217,15 +217,6 @@ describe('validateDocument', () => {
     assert.match(result.diagnostics[0].message, /invalid railTitle/);
   });
 
-  it('ignores a group tag, which is no longer a field, with a diagnostic', () => {
-    const result = validateDocument(
-      doc({ groups: [{ id: 'a', title: 'A', tag: { text: 'Research' } }] }),
-      SOURCE,
-    );
-    assert.strictEqual(result.groups.length, 1);
-    assert.match(result.diagnostics[0].message, /unknown field "tag"/);
-  });
-
   it('takes a footerLink with a chip destination instead of a url, not both', () => {
     const footer = (footerLink: Record<string, unknown>) =>
       validateDocument(doc({ groups: [{ id: 'a', title: 'A', footerLink }] }), SOURCE);

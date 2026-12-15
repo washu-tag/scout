@@ -16,7 +16,7 @@ chips:
   - id: data-explorer
     title: Research Data Explorer
     description: Find, review and work through imaging studies
-    icon: imaging
+    iconData: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMDBiOGRiIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTMgNWEyIDIgMCAwIDEgMi0yaDE0YTIgMiAwIDAgMSAyIDJ2MTRhMiAyIDAgMCAxLTIgMkg1YTIgMiAwIDAgMS0yLTJ6TTggOGE0IDYgMCAwIDAgOCAwTTcgMTNjMSA0IDkgNCAxMCAwTTEyIDd2MTAiLz48L3N2Zz4=
     tone: cyan
     stage: early-access
     link: { subdomain: data-explorer }

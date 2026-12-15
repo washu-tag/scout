@@ -7,6 +7,8 @@ import asyncio
 import json
 import re
 from collections import Counter, defaultdict
+from collections.abc import Awaitable, Callable
+from typing import Protocol
 
 from fastapi import HTTPException
 
@@ -30,10 +32,12 @@ MAX_VALUE = 10000
 # Container Service refuses an input value holding any of these.
 ILLEGAL = (";", "&&", "||", "`", "(")
 INPUT_TYPES = {"text", "password", "boolean", "select-one", "select-many"}
-# Launch IDs by XNAT workflow, which never change; read for at most WORKFLOW_READS runs a call.
-_JOBS: dict[str, str] = {}
-JOBS_MAX = 20000
+# Workflows whose launch IDs are read from XNAT in one call, at most.
 WORKFLOW_READS = 300
+# A workflow whose launch ID XNAT failed to give this many times, or this many days since it first
+# failed, is a launch of its own.
+FAILED_READS = 5
+FAILED_READS_DAYS = 1
 # The batch launch plugin's listing of the workflows a user may see, in every project at once.
 WORKFLOWS_PATH = "/xapi/workflows"
 WORKFLOW_PAGE = 1000
@@ -44,6 +48,16 @@ LAUNCHED = "Container launch"
 _LIKE = re.compile(r"^[A-Za-z0-9_.\-/ ]+$")
 _FINAL = re.compile(r"^(complete|failed|killed|died|error)", re.IGNORECASE)
 NEEDS_PLUGIN = "The Runs page needs XNAT's batch launch plugin."
+
+
+class LaunchIds(Protocol):
+    """Each XNAT workflow's launch ID once read, which never changes; '' for a workflow with
+    none, or whose read failed FAILED_READS times or for FAILED_READS_DAYS."""
+
+    async def launch_ids(self, workflows: list[str]) -> dict[str, str]: ...
+
+    async def keep_launch_ids(self, found: dict[str, str | None]) -> None:
+        """Keeps what reads found: a launch ID, '', or None for a read that failed."""
 
 
 def require_launch(settings: Settings) -> None:
@@ -100,6 +114,14 @@ def _container(container_id) -> str:
     return _check(str(container_id), _CONTAINER, "run")
 
 
+def phase(status: str) -> dict:
+    """Whether a run is over (`final`) or not (`live`), and if over, how it ended. A status
+    Container Service may add later counts as live, so nothing stops waiting on it."""
+    if not _FINAL.match(status):
+        return {"phase": "live", "outcome": None}
+    return {"phase": "final", "outcome": _outcome(status)}
+
+
 def _status(c: dict) -> str:
     """A run's status, kept "Failed (Killed)" once someone cancelled it: Container Service names it
     so at the kill, then the Kubernetes backend reports the stopped run as plainly Failed.
@@ -144,6 +166,7 @@ async def detail(settings: Settings, token: str, container_id) -> dict:
     return {
         "id": found.get("id"),
         "status": _status(found),
+        **phase(_status(found)),
         "at": found.get("status-time"),
         "user": _text(found.get("user-id"), 200),
         "image": _text(found.get("docker-image")),
@@ -183,16 +206,11 @@ async def kill(settings: Settings, token: str, project: str, container_id) -> No
         f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}"
         f"/containers/{_container(container_id)}/kill"
     )
-    try:
-        await xnat.post(settings, token, path)
-    except HTTPException as exc:
-        if exc.status_code == 403:
-            raise HTTPException(
-                403,
-                "XNAT did not let you cancel this run. The person who launched it, the"
-                " project's owners and site data admins can.",
-            ) from None
-        raise
+    await xnat.refused_as(
+        xnat.post(settings, token, path),
+        "XNAT did not let you cancel this run. The person who launched it, the"
+        " project's owners and site data admins can.",
+    )
 
 
 async def log(
@@ -207,12 +225,16 @@ async def log(
         raise HTTPException(400, "That is not a valid log.")
     query = {"since": _check(since, _SINCE, "log position")} if since else {}
     try:
-        found = await xnat.json_get(
-            settings,
-            token,
-            f"/xapi/containers/{container}/logSince/{file}",
-            query,
-            2 * xnat.TEXT_BYTES,
+        found = await xnat.refused_as(
+            xnat.json_get(
+                settings,
+                token,
+                f"/xapi/containers/{container}/logSince/{file}",
+                query,
+                2 * xnat.TEXT_BYTES,
+            ),
+            "XNAT does not let you read this run's log. The person who launched it"
+            " and the project's owners can.",
         )
     except xnat.TooLarge:
         return {
@@ -222,14 +244,6 @@ async def log(
             "whole": True,
             "tooLarge": True,
         }
-    except HTTPException as exc:
-        if exc.status_code == 403:
-            raise HTTPException(
-                403,
-                "XNAT does not let you read this run's log. The person who launched it"
-                " and the project's owners can.",
-            ) from None
-        raise
     text = found.get("content") if isinstance(found, dict) else None
     if not isinstance(text, str):
         raise HTTPException(502, "XNAT did not return the log.")
@@ -360,38 +374,47 @@ async def inputs(
     return out
 
 
-async def _job(settings: Settings, token: str, workflow: str) -> str:
+async def _job(settings: Settings, token: str, workflow: str) -> str | None:
+    """A workflow's launch ID, '' when it has none, None when XNAT didn't answer."""
     try:
         found = await xnat.json_get(
             settings, token, f"/data/workflows/{workflow}", {"format": "json"}
         )
     except HTTPException:
-        return ""
+        return None
     items = found.get("items") if isinstance(found, dict) else None
     first = items[0] if isinstance(items, list) and items else None
     fields = first.get("data_fields") if isinstance(first, dict) else None
     return _text(fields.get("jobID"), 200) if isinstance(fields, dict) else ""
 
 
-async def _jobs(settings: Settings, token: str, workflows: list[str]) -> None:
-    """Reads the launch ID of each run's XNAT workflow not read before. Container Service gives
-    every run of one bulk launch in a project the same one."""
-    todo = [w for w in dict.fromkeys(workflows) if w not in _JOBS][:WORKFLOW_READS]
+async def _jobs(
+    settings: Settings, token: str, workflows: list[str], launches: LaunchIds
+) -> dict[str, str]:
+    """The launch ID of each workflow read so far, reading at most WORKFLOW_READS more from
+    XNAT, failed reads again among them, and keeping them; a workflow left out is not read yet.
+    Container Service gives every run of one bulk launch in a project the same one."""
+    wanted = list(dict.fromkeys(workflows))
+    known = await launches.launch_ids(wanted)
+    todo = [w for w in wanted if w not in known][:WORKFLOW_READS]
     gate = asyncio.Semaphore(8)
 
-    async def one(workflow: str) -> None:
+    async def one(workflow: str) -> tuple[str, str | None]:
         async with gate:
-            job = await _job(settings, token, workflow)
-        if job:
-            if len(_JOBS) >= JOBS_MAX:
-                _JOBS.clear()
-            _JOBS[workflow] = job
+            return workflow, await _job(settings, token, workflow)
 
-    await asyncio.gather(*(one(w) for w in todo))
+    found = dict(await asyncio.gather(*map(one, todo)))
+    if found:
+        await launches.keep_launch_ids(found)
+    return {**known, **{w: job for w, job in found.items() if job is not None}}
 
 
 async def runs(
-    settings: Settings, token: str, project: str, only: set[str] | None = None
+    settings: Settings,
+    token: str,
+    project: str,
+    launches: LaunchIds,
+    only: set[str] | None = None,
 ) -> list[dict]:
     """The project's containers XNAT shows this user, each with the command, the launch it was
     part of, who launched it and when, and the session, and the scan for a scan's run, it ran on.
@@ -408,7 +431,7 @@ async def runs(
     }
     if only is not None:
         found = [c for c in found if workflow.get(id(c)) in only]
-    await _jobs(settings, token, list(workflow.values()))
+    jobs = await _jobs(settings, token, list(workflow.values()), launches)
     out = []
     for c in found:
         on = next(
@@ -441,9 +464,10 @@ async def runs(
                 "root": _text(on[0], 100),
                 "image": _text(c.get("docker-image")),
                 "status": _status(c),
+                **phase(_status(c)),
                 "at": c.get("status-time"),
                 "launched": min(times) if times else None,
-                "launch": _JOBS.get(workflow.get(id(c), ""), ""),
+                "launch": jobs.get(workflow.get(id(c), ""), ""),
                 "workflow": workflow.get(id(c), ""),
                 "user": _text(c.get("user-id"), 200),
                 "backend": _text(c.get("backend"), 40),
@@ -494,7 +518,9 @@ async def workflows(
     return out
 
 
-async def all_runs(settings: Settings, token: str, login: str, mine: bool) -> dict:
+async def all_runs(
+    settings: Settings, token: str, login: str, mine: bool, launches: LaunchIds
+) -> dict:
     """The runs of the user's Container Service workflows, or of every one they may see, in every
     project: the plugin's listing names the workflows, then each project that holds one is read.
     Lists the projects whose runs XNAT didn't list."""
@@ -513,7 +539,7 @@ async def all_runs(settings: Settings, token: str, login: str, mine: bool) -> di
     async def one(project: str) -> list[dict] | None:
         async with gate:
             try:
-                found = await runs(settings, token, project, wanted)
+                found = await runs(settings, token, project, launches, wanted)
             except HTTPException:
                 return None
         return [dict(r, project=project) for r in found]
@@ -534,31 +560,100 @@ def _outcome(status) -> str:
     return "failed"
 
 
+def _place(workflow: dict) -> tuple:
+    return workflow.get("externalId"), workflow.get("pipelineName")
+
+
+async def _label(settings: Settings, token: str, run: dict, named: dict) -> str:
+    """A run's command as the Runs page names it, from the command's wrappers; '' where XNAT
+    doesn't say."""
+    command = run.get("commandId")
+    if command not in named:
+        try:
+            named[command] = await wrappers(settings, token, command)
+        except HTTPException:
+            named[command] = []
+    return next(
+        (w["label"] for w in named[command] if w["wrapperId"] == run.get("wrapperId")),
+        "",
+    )
+
+
 async def finished_launches(
-    settings: Settings, token: str, login: str, days: int
+    settings: Settings,
+    token: str,
+    login: str,
+    days: int,
+    launches: LaunchIds,
+    told: Callable[[list[str]], Awaitable[set[str]]],
 ) -> tuple[list[dict], int]:
-    """The user's launches of the last `days` days whose every run has ended, each with its
-    command, sessions and outcomes, and how many launches still have runs going. A launch is the
-    runs Container Service queued together; a run without its launch ID is one of its own.
+    """The user's launches of the last `days` days whose every run has ended and that `told`
+    doesn't name, each with its command, sessions and outcomes, and how many launches still
+    have runs going. A launch is the runs Container Service queued together; a run without its
+    launch ID is one of its own. A workflow whose launch ID isn't read yet could belong to any
+    launch of its command in its project, so those launches count as going until it is. A
+    launch's runs, its command's name and how each run ended come from the projects' runs, as
+    the Runs page shows them; a workflow without a run there counts by its own status.
     """
     flows = await workflows(settings, token, login, True, days)
-    await _jobs(settings, token, [str(w["wfid"]) for w in flows])
+    jobs = await _jobs(settings, token, [str(w["wfid"]) for w in flows], launches)
+    unplaced = {_place(w) for w in flows if str(w["wfid"]) not in jobs}
     groups: dict[str, list[dict]] = defaultdict(list)
     for w in flows:
         wfid = str(w["wfid"])
-        groups[_JOBS.get(wfid) or f"wf-{wfid}"].append(w)
-    done, going = [], 0
+        if wfid in jobs:
+            groups[jobs[wfid] or f"wf-{wfid}"].append(w)
+    ended, going, waiting = {}, 0, set(unplaced)
     for key, ws in groups.items():
-        if not all(_FINAL.match(str(w.get("status") or "")) for w in ws):
+        places = {_place(w) for w in ws}
+        if places & unplaced or not all(
+            _FINAL.match(str(w.get("status") or "")) for w in ws
+        ):
+            going += 1
+            waiting -= places
+        else:
+            ended[key] = ws
+    going += len(waiting)
+    already = await told(list(ended)) if ended else set()
+    ended = {k: ws for k, ws in ended.items() if k not in already}
+    wanted = {str(w["wfid"]) for ws in ended.values() for w in ws}
+    projects = sorted(
+        {
+            p
+            for ws in ended.values()
+            for w in ws
+            if isinstance(p := w.get("externalId"), str)
+            and xnat.PROJECT_ID.fullmatch(p)
+        }
+    )
+    found = await asyncio.gather(
+        *(runs(settings, token, p, launches, wanted) for p in projects),
+        return_exceptions=True,
+    )
+    by_workflow = {}
+    for result in found:
+        if isinstance(result, BaseException) and not isinstance(result, HTTPException):
+            raise result
+        if isinstance(result, list):
+            by_workflow.update({r["workflow"]: r for r in result})
+    done, named = [], {}
+    for key, ws in ended.items():
+        ran = [by_workflow.get(str(w["wfid"])) for w in ws]
+        if any(r and r["phase"] == "live" for r in ran):
             going += 1
             continue
+        first = next((r for r in ran if r), None)
+        label = await _label(settings, token, first, named) if first else ""
         done.append(
             {
                 "launch": key,
-                "command": _text(ws[0].get("pipelineName"), 100),
+                "command": label or _text(ws[0].get("pipelineName"), 100),
                 "project": _text(ws[0].get("externalId"), 100),
                 "sessions": len({w.get("id") for w in ws}),
-                "outcomes": Counter(_outcome(w.get("status")) for w in ws),
+                "outcomes": Counter(
+                    r["outcome"] if r else _outcome(w.get("status"))
+                    for w, r in zip(ws, ran, strict=True)
+                ),
             }
         )
     return done, going
@@ -620,13 +715,18 @@ async def launch(
                 f"{_check(sid, xnat.XNAT_ID, 'session')} is not in your XNAT projects.",
             )
         by_project[project_of[sid]].append(_target(sid, scan))
-    launched, failed, sessions = 0, [], {}
+    launched, failed, sessions, refused = 0, [], {}, []
     for project, paths in by_project.items():
         body = {**chosen, root: json.dumps(paths)}
         path = f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}/wrappers/{wrapper_id}"
-        report = await xnat.post_json(
-            settings, token, f"{path}/root/{root}/bulklaunch", body
-        )
+        try:
+            report = await xnat.post_json(
+                settings, token, f"{path}/root/{root}/bulklaunch", body
+            )
+        except HTTPException as exc:
+            refused.append(exc)
+            failed += [f"{project}: {exc.detail}"[:200]] * len(paths)
+            continue
         report = report if isinstance(report, dict) else {}
         successes = [s for s in report.get("successes") or [] if isinstance(s, dict)]
         launched += len(successes)
@@ -639,6 +739,8 @@ async def launch(
             for f in report.get("failures") or []
             if isinstance(f, dict)
         ]
+    if len(refused) == len(by_project):
+        raise refused[0]
     messages = list(dict.fromkeys(failed))[:5]
     return {
         "launched": launched,
@@ -649,15 +751,6 @@ async def launch(
 
 
 _OWNERS_ONLY = "XNAT lets only the project's owners change its command defaults."
-
-
-async def _as_owner(call):
-    try:
-        return await call
-    except HTTPException as exc:
-        if exc.status_code == 403:
-            raise HTTPException(403, _OWNERS_ONLY) from None
-        raise
 
 
 def _settings_path(settings: Settings, project: str, wrapper_id) -> str:
@@ -676,7 +769,9 @@ async def save_defaults(
     is."""
     path = _settings_path(settings, project, wrapper_id) + "/config"
     values = check_inputs(values, "")
-    config = await _as_owner(xnat.json_get(settings, token, path, {}))
+    config = await xnat.refused_as(
+        xnat.json_get(settings, token, path, {}), _OWNERS_ONLY
+    )
     inputs = config.get("inputs") if isinstance(config, dict) else None
     if not isinstance(inputs, dict):
         raise HTTPException(502, "XNAT did not describe the command's settings.")
@@ -684,4 +779,6 @@ async def save_defaults(
         if not isinstance(inputs.get(name), dict):
             raise HTTPException(400, f"{name} is not an input of this command.")
         inputs[name]["default-value"] = value
-    await _as_owner(xnat.post(settings, token, path, config, {"enable": "false"}))
+    await xnat.refused_as(
+        xnat.post(settings, token, path, config, {"enable": "false"}), _OWNERS_ONLY
+    )

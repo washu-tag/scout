@@ -24,6 +24,10 @@ data_explorer_database: data_explorer
 data_explorer_db_user: data_explorer
 data_explorer_database_secret_name: data-explorer-database
 
+# Where Traefik serves a self-signed certificate (CI), the app trusts it for its
+# calls to Keycloak. Off where the certificate chains to a public CA.
+data_explorer_trust_traefik_ca: false
+
 # The language model that reads Find requests: an Ollama API (api: ollama, url
 # without a path) or an OpenAI-style one (api: openai, url ending in /v1). An
 # empty url reads requests by keyword matching. With enable_chat, Scout's Ollama
