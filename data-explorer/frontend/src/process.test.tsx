@@ -1791,6 +1791,89 @@ describe('the runs page', () => {
     }
   });
 
+  it.each([
+    ['no runs listed yet', false],
+    ['its runs listed going', true],
+  ])(
+    'shows a launch it waits on as its whole read has it, with %s, and lists runs again once it settles',
+    async (_, withRuns) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const api = { ...sampleApi(), routed: true };
+        const [a, b] = await someSessions(api, 2);
+        const L = 'bulk-arivera17658000000004';
+        const queued = (s: Session, n: number): LaunchTarget => ({
+          ...gaveUp(L, s.id),
+          workflow: String(n),
+          status: 'Queued',
+          phase: 'live',
+          outcome: null,
+          made: false,
+          reason: '',
+        });
+        const done = (s: Session, n: number): LaunchTarget => ({
+          ...queued(s, n),
+          status: 'Complete',
+          phase: 'final',
+          outcome: 'complete',
+          made: true,
+        });
+        const going = [a, b].map((s, n) => ({
+          ...run(n + 1, s, T, 'Running', L),
+          workflow: String(n + 1),
+          project: 'PULM_NODULE',
+        }));
+        const allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({
+          runs: withRuns ? going : [],
+          targets: [queued(a, 1), queued(b, 2)],
+          failed: [],
+        });
+        api.allRuns = allRuns;
+        let ended = false;
+        api.launchTargets = vi.fn<Api['launchTargets']>(async () => ({
+          targets: ended ? [done(a, 1), done(b, 2)] : [queued(a, 1), queued(b, 2)],
+          fromHere: {},
+        }));
+        window.history.pushState({}, '', `/runs?launch=${L}`);
+        render(<App api={api} me={await api.me()} />);
+        const table = await screen.findByRole('table', {}, { timeout: 3000 });
+        await waitFor(() =>
+          expect(within(table).getAllByRole('row')[1]).toHaveTextContent('0 of 2'),
+        );
+        const listed = allRuns.mock.calls.length;
+        ended = true;
+        await act(() => vi.advanceTimersByTimeAsync(3100));
+        await waitFor(() =>
+          expect(within(table).getAllByRole('row')[1]).toHaveTextContent('2 complete'),
+        );
+        await waitFor(() => expect(allRuns.mock.calls.length).toBe(listed + 1));
+      } finally {
+        window.history.pushState({}, '', '/');
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('reads the runs often while a listed target is going, though no run is', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = sampleApi();
+      const [a] = await someSessions(api, 1);
+      const allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({
+        runs: [],
+        targets: [{ ...gaveUp('j9', a.id), status: 'Queued', phase: 'live', outcome: null }],
+        failed: [],
+      });
+      api.allRuns = allRuns;
+      await openRunsTable(api);
+      const asked = allRuns.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(8500));
+      expect(allRuns.mock.calls.length).toBeGreaterThan(asked);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows the targets without a run beside the runs of a launch', async () => {
     const api = sampleApi();
     const [a, b] = await someSessions(api, 2);

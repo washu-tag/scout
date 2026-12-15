@@ -165,7 +165,10 @@ and namespace use the `data-explorer` id too.
   (all of them to its launcher). A launch the address names is read whole by its launch ID, with
   what it expects found by that ID too, so it waits for targets XNAT took before any workflow is
   listed; its row, its filters and the wait on it all read one settlement of it, from that read
-  where there is one, else from the listing. The launch picked shows its runs and its targets that did not start, with
+  where there is one, else from the listing (a run listed going whose workflow that read shows
+  ended counts as ended). Once a named launch settles, the runs are listed again at once, after
+  any listing still out, and the Runs page lists them every 8 seconds while any listed target or
+  run, or any target a launch from Data Explorer expects, is going. The launch picked shows its runs and its targets that did not start, with
   XNAT's reason, cancels its running ones and
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
   is going on or finished. A launch from a selection clears the selection once it is sent, as a

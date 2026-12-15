@@ -427,20 +427,22 @@ export interface Launch {
 type State = [string, Tone, RunPhase];
 const STARTING: State = ['Starting', 'indigo', 'live'];
 const DID_NOT_START: State = ['Did not start', 'rose', 'final'];
-/** Each target of a launch as its state reads: by its run where XNAT shows one, else by its
- workflow, so one that ended without a run did not start; then any run with no target listed. */
+/** Each target of a launch as its state reads: by its run where XNAT shows one, unless the run
+ was read going and the workflow since ended, else by its workflow, so one that ended without a
+ run did not start; then any run with no target listed. */
 export function standing(l: Launch): State[] {
   const last = latestOf(l.runs);
   const ran = new Map(last.flatMap((r) => (r.workflow ? [[r.workflow, r] as const] : [])));
   const listed = new Set(l.targets.map((t) => t.workflow));
   return [
-    ...l.targets.map((t) =>
-      ran.has(t.workflow)
-        ? RUN(ran.get(t.workflow))
+    ...l.targets.map((t) => {
+      const r = ran.get(t.workflow);
+      return r && !(isLive(r) && t.phase === 'final')
+        ? RUN(r)
         : t.phase === 'final' && !t.made
           ? DID_NOT_START
-          : RUN(t),
-    ),
+          : RUN(t);
+    }),
     ...last.filter((r) => !r.workflow || !listed.has(r.workflow)).map((r) => RUN(r)),
   ];
 }
@@ -620,17 +622,30 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
     if (empty.includes(x)) return SETTLED;
     return settleLaunch(x, made.get(x) || null, [], h && countedIn(h, x));
   });
-  const done = (named || []).filter((_, n) => !namedStands[n].live).join('\n');
-  if (named && done !== settled) setSettled(done);
+  const done = (named || []).filter((_, n) => !namedStands[n].live);
+  // A named launch that settles has the runs listed again at once, after any listing still out.
+  const [relist, setRelist] = useState(false);
+  if (named && done.join('\n') !== settled) {
+    if (done.some((x) => !settled.split('\n').includes(x))) setRelist(true);
+    setSettled(done.join('\n'));
+  }
+  if (relist && !got.busy) {
+    setRelist(false);
+    setTick((n) => n + 1);
+  }
   const notStarted = [...new Set(namedStands)].flatMap((s) => s.notStarted);
   const going = namedStands.some((s) => s.live);
   const waiting = going && !!named?.some((x) => !groupOf(x));
+  const live =
+    going ||
+    runs.some(isLive) ||
+    listed.some((t) => t.phase === 'live') ||
+    [...stands.values()].some((s) => s.live);
   usePoll(
     () => setTick((n) => n + 1),
-    pollMs(runs.some(isLive) || going),
+    pollMs(live),
     () => got.busy,
   );
-  const live = going || runs.some(isLive);
   const open =
     groups.find((l) => l.key === picked) || (named || groups.length === 1 ? groups[0] : null);
   const nameOf = (r: { session: string }) => known.map.get(r.session)?.label || r.session;
