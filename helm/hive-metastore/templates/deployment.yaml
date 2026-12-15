@@ -89,9 +89,16 @@ spec:
           {{- $set := dict }}
           {{- if .Values.readonly }}
           {{- /* Skip the schema upgrade, and name a housekeeping leader host no pod has, so
-                 this one never takes Hive's housekeeping lease. */}}
+                 this one never takes Hive's housekeeping lease. A caller's SERVICE_OPTS
+                 keeps its flags ahead of these. */}}
+          {{- $opts := "-Dmetastore.housekeeping.leader.election=host -Dmetastore.housekeeping.leader.hostname=write-metastore" }}
+          {{- range .Values.env }}
+          {{- if eq .name "SERVICE_OPTS" }}
+          {{- $opts = printf "%s %s" (required "readonly needs env SERVICE_OPTS as a value, not valueFrom" .value) $opts }}
+          {{- end }}
+          {{- end }}
           {{- $_ := set $set "IS_RESUME" "true" }}
-          {{- $_ := set $set "SERVICE_OPTS" "-Dmetastore.housekeeping.leader.election=host -Dmetastore.housekeeping.leader.hostname=write-metastore" }}
+          {{- $_ := set $set "SERVICE_OPTS" $opts }}
           {{- end }}
           {{- if $iam }}
           {{- $url := "" }}

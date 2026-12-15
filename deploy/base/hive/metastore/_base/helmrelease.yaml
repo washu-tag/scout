@@ -10,6 +10,10 @@ metadata:
   namespace: '${hive_namespace}'
 spec:
   interval: 30m
+  # Server-side apply keeps the API server's defaulted strategy.rollingUpdate, which
+  # the chart's Recreate rejects; the client-side three-way merge drops it.
+  upgrade:
+    serverSideApply: disabled
   # chart version stamped into the config artifact at publish (build-lane haul);
   # placeholder here until the stamping job lands (matches postgres base).
   chart:
