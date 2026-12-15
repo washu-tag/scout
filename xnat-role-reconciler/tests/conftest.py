@@ -850,11 +850,21 @@ class World:
 
     def settle(self, max_steps: int = 500) -> None:
         """Run steps until nothing is due before the next Keycloak check."""
+        self.step_until(lambda wait: wait > 0, max_steps=max_steps)
+
+    def step_until(
+        self,
+        predicate: Callable[[float], bool],
+        worker: Worker | None = None,
+        max_steps: int = 500,
+    ) -> None:
+        """Step `worker` (default the World's) until `predicate` is true of a
+        step's return value."""
+        worker = worker or self.worker
         for _ in range(max_steps):
-            wait = self.worker.step()
-            if wait > 0:
+            if predicate(worker.step()):
                 return
-        raise AssertionError("worker did not settle")
+        raise AssertionError("condition not reached")
 
     def tick(self, seconds: float | None = None) -> None:
         """Advance to the next Keycloak check and settle."""

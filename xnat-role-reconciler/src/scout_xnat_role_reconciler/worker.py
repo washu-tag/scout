@@ -30,7 +30,7 @@ from .errors import (
     SigninRejected,
     Unavailable,
 )
-from .account_rules import plan_accounts, readable_login, retry_key
+from .account_rules import creates_allowed, plan_accounts, readable_login, retry_key
 from .executor import AccountResult, ChangeResult, Executor, XnatApi
 from .httpio import Clock
 from .keycloak_check import KeycloakReader, run_check
@@ -633,7 +633,7 @@ class Worker:
     def _run_item(self, item: Item) -> bool:
         """Run one queued item; return whether it sent a request."""
         if item.account is not None:
-            self._account_change(item.account)
+            return self._account_change(item.account)
         elif item.change is not None:
             self._change(item.change)
         elif item.login:
@@ -683,7 +683,9 @@ class Worker:
 
         A failed auth-link read is read again one Keycloak check interval after
         the attempt when the login holds a mapped role (until then its removal
-        waits), otherwise after `pending_read_interval`; a local
+        waits) or, in mode `live`, while the last plan holds a create call
+        (until then no create call is sent); otherwise after
+        `pending_read_interval`. A local
         holder is read again `pending_read_interval` after its last read."""
         holders = frozenset().union(*self.copy.holders.values())
         protected = self._protected()
@@ -707,7 +709,12 @@ class Worker:
         return min(due, default=None)
 
     def _retry_after(self, login: str, holders: frozenset[str]) -> float:
-        if login in holders:
+        if login in holders or (
+            login in self.copy.links_failed
+            and self.account_mode is AccountSyncMode.LIVE
+            and self.account_plan is not None
+            and self.account_plan.creates_held
+        ):
             return self.tuning.check_interval
         return self.tuning.pending_read_interval
 
@@ -889,7 +896,7 @@ class Worker:
         enable's only once its account's flags are known."""
         planned = {
             (c.action, c.subject)
-            for c in (*plan.disables, *plan.enables, *plan.creates)
+            for c in (*plan.disables, *plan.enables, *plan.creates, *plan.held_creates)
         }
         for action, subject in list(self.account_failures):
             if (action, subject) in planned or (
@@ -899,9 +906,19 @@ class Worker:
                 continue
             del self.account_failures[(action, subject)]
 
-    def _account_change(self, change: AccountChange) -> None:
+    def _account_change(self, change: AccountChange) -> bool:
+        """Apply one account item; return whether it went to XNAT. While an
+        auth-link read has failed, every queued create item is dropped
+        unreported; the next Keycloak check plans them again as held."""
+        if change.action is AccountAction.CREATE and not creates_allowed(self.copy):
+            self.queue = [
+                i
+                for i in self.queue
+                if i.account is None or i.account.action is not AccountAction.CREATE
+            ]
+            return False
         if not self._settings_read() and not self._read_protected(account=change):
-            return
+            return True
         try:
             result = self.executor.apply_account(change, self._protected())
         except Unavailable as exc:
@@ -910,7 +927,6 @@ class Worker:
                     Outcome.FAILED,
                     failure=OUTCOME_UNKNOWN,
                     status=exc.status,
-                    counted=exc.call == "create",
                 )
                 self._account_result(change, unknown)
             raise
@@ -921,12 +937,13 @@ class Worker:
             result.error, (RequestFailed, BadResponse)
         ):
             raise result.error
+        return True
 
     def _account_result(self, change: AccountChange, result: AccountResult) -> None:
         """Record what one account item found, then report it."""
         now = self.clock.now()
         if result.retry_links:
-            self.copy.link_read_failed(result.retry_links)
+            self.copy.read_links_again(result.retry_links)
             self.last_attempt[("links", result.retry_links)] = now
         report_account_change(self.metrics, self.states, change, result)
         subject = (change.action, change.subject)
