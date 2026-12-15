@@ -105,8 +105,8 @@
           existingSecret: launchpad-db-secret
         disabledSenders: '{{ launchpad_notification_disabled_senders }}'
         rateLimit: '{{ launchpad_notification_rate_limit }}'
-      productName: '{{ product_name }}'
-      scoutEnv: '{{ scout_env }}'
+      productName: '{{ scout_product_name }}'
+      scoutEnv: '{{ scout_site_name }}'
       deployerName: '{{ deployer_name }}'
       showDeveloperCredit: '{{ launchpad_show_developer_credit | bool | lower }}'
       docsUrl: '{{ scout_docs_url }}'

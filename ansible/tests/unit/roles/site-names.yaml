@@ -1,87 +1,57 @@
 ---
-# scout_common trims product_name and scout_env, makes an empty product_name XNAT, and
-# stops the deploy on a name outside the rule. One host per case, since the trimmed names
-# are host facts.
-- name: Stand in for hosts with different names
+# scout_common's scout_product_name and scout_site_name are product_name and scout_env
+# trimmed, with XNAT for an empty product_name, and the deploy stops on a name outside
+# the rule. Each case runs site-names-case.yaml with the names as extra-vars, which
+# outrank every other source of them.
+- name: Check names passed as extra-vars
   hosts: localhost
   connection: local
   gather_facts: false
+  vars:
+    rule: may hold only ASCII letters
   tasks:
-    - name: Add a host per case
-      ansible.builtin.add_host:
-        name: '{{ item.host }}'
-        ansible_connection: local
-        ansible_python_interpreter: '{{ ansible_playbook_python }}'
-        product_name: '{{ item.product_name }}'
-        scout_env: '{{ item.scout_env }}'
-        expected_product_name: '{{ item.expected_product_name | default(omit) }}'
-        expected_scout_env: '{{ item.expected_scout_env | default(omit) }}'
+    - name: Run each case
+      ansible.builtin.command:
+        argv:
+          - ansible-playbook
+          - -i
+          - localhost,
+          - '{{ playbook_dir }}/site-names-case.yaml'
+          - -e
+          - '{{ case.names | combine(case.expected | default({})) | to_json }}'
+      args:
+        chdir: '{{ playbook_dir }}/../../..'
+      register: runs
+      changed_when: false
+      failed_when: false
       loop:
-        - {
-            host: names-default,
-            product_name: XNAT,
-            scout_env: '',
-            expected_product_name: XNAT,
-            expected_scout_env: '',
-          }
-        - {
-            host: names-plain,
-            product_name: Example Imaging,
-            scout_env: 'Site (Synthetic)',
-            expected_product_name: Example Imaging,
-            expected_scout_env: 'Site (Synthetic)',
-          }
-        - {
-            host: names-padded,
-            product_name: ' Example Imaging ',
-            scout_env: ' Site (Synthetic) ',
-            expected_product_name: Example Imaging,
-            expected_scout_env: 'Site (Synthetic)',
-          }
-        - {
-            host: names-blank,
-            product_name: '  ',
-            scout_env: '  ',
-            expected_product_name: XNAT,
-            expected_scout_env: '',
-          }
-        - { host: names-bad-product, product_name: "Dr. Smith's Lab", scout_env: '' }
-        - { host: names-bad-site, product_name: XNAT, scout_env: "Dr. Smith's Lab" }
-        - { host: names-bad-reference, product_name: '$(KEYCLOAK_CLIENT_SECRET)', scout_env: '' }
-        - { host: names-bad-long, product_name: '{{ "A" * 65 }}', scout_env: '' }
+        - names: {}
+          expected: { expected_product_name: XNAT, expected_site_name: '' }
+        - names: { product_name: Example Imaging, scout_env: Site (Synthetic) }
+          expected: { expected_product_name: Example Imaging, expected_site_name: Site (Synthetic) }
+        - names: { product_name: ' Example Imaging ', scout_env: ' Site (Synthetic) ' }
+          expected: { expected_product_name: Example Imaging, expected_site_name: Site (Synthetic) }
+        - names: { product_name: '  ', scout_env: '  ' }
+          expected: { expected_product_name: XNAT, expected_site_name: '' }
+        - names: { product_name: "\vExample Imaging\t", scout_env: "\vSite (Synthetic)\v" }
+          expected: { expected_product_name: Example Imaging, expected_site_name: Site (Synthetic) }
+        - names: { product_name: "Dr. Smith's Lab" }
+        - names: { scout_env: "Dr. Smith's Lab" }
+        - names: { product_name: '$(KEYCLOAK_CLIENT_SECRET)' }
+        - names: { product_name: "Example\vImaging" }
+        - names: { product_name: '{{ "A" * 65 }}' }
+      loop_control:
+        loop_var: case
+        label: '{{ case.names }}'
 
-- name: Trim the names a site may use
-  hosts: names-default:names-plain:names-padded:names-blank
-  gather_facts: false
-  tasks:
-    - name: Check and trim the names
-      ansible.builtin.include_role:
-        name: ../../../roles/scout_common
-        tasks_from: site_names
-
-    - name: Require the trimmed names, XNAT for an empty product_name
+    - name: Require each case to pass or to stop on the rule
       ansible.builtin.assert:
         quiet: true
-        that:
-          - product_name == expected_product_name
-          - scout_env == expected_scout_env
-
-- name: Stop on a name outside the rule
-  hosts: names-bad-*
-  gather_facts: false
-  tasks:
-    - name: Check the names
-      block:
-        - name: Check and trim the names
-          ansible.builtin.include_role:
-            name: ../../../roles/scout_common
-            tasks_from: site_names
-
-        - name: Fail when the check passed
-          ansible.builtin.fail:
-            msg: 'The check accepted {{ product_name }} / {{ scout_env }}'
-      rescue:
-        - name: Require the rule in the failure
-          ansible.builtin.assert:
-            quiet: true
-            that: "'may hold only ASCII letters' in ansible_failed_result.msg"
+        that: >-
+          (run.rc == 0) if run.case.expected is defined
+          else (run.rc != 0 and rule in run.stdout)
+        fail_msg: '{{ run.case.names }}: {{ run.stdout_lines | select("search", "FAILED|ERROR") | list }}'
+      loop: '{{ runs.results }}'
+      loop_control:
+        loop_var: run
+        label: '{{ run.case.names }}'
