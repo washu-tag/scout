@@ -672,8 +672,11 @@ export interface Api extends ListStore {
     scan?: string,
   ): Promise<CommandInput[]>;
   runs(project: string): Promise<Run[]>;
-  /** The user's runs, or every run they may see, in every project, and the projects XNAT didn't list. */
-  allRuns(mine: boolean): Promise<{ runs: (Run & { project: string })[]; failed: string[] }>;
+  /** The user's runs, or every run they may see, in every project, the projects XNAT didn't list,
+   and whether XNAT's listing left older runs out. */
+  allRuns(
+    mine: boolean,
+  ): Promise<{ runs: (Run & { project: string })[]; failed: string[]; truncated?: boolean }>;
   /** The sessions of the user's own launches, by launch ID, that XNAT gave up on before a run. */
   unstarted(launches: string[]): Promise<Unstarted[]>;
   /** Tells the launchpad of the user's launches that have ended; says how many are still going. */

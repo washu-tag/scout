@@ -109,8 +109,8 @@ and namespace use the `data-explorer` id too.
   Service writes when it makes the run. The Runs page (`/runs`, always in the top bar) lists the
   user's runs of the last 90 days, or every run XNAT shows them, in every project. It needs XNAT's
   batch launch plugin: one `POST /xapi/workflows` lists the user's Container Service workflows in
-  every project they may read, then `/xapi/projects/{p}/containers` is read only in the projects
-  those name, keeping the runs of those workflows; it never uses Container Service's site-wide
+  every project they may read (the newest 5,000; the page says when older ones are left out),
+  then `/xapi/projects/{p}/containers` is read only in the projects those name, keeping the runs of those workflows; it never uses Container Service's site-wide
   listings. Without the plugin the page says so, and session and project runs still show. Runs
   are grouped by launch, by the job ID Container
   Service gives every run of one bulk launch in a project, read from each run's XNAT workflow
@@ -198,6 +198,8 @@ and namespace use the `data-explorer` id too.
   (`run_notices`), so several tabs tell them once; a notice the launchpad refused, or one a stopped
   server claimed but never sent, is sent again later. A launch that ends while the app is closed
   is told of the next time it opens.
+  Where the listing of the last 7 days holds more than 5,000 workflows, a launch with one among the
+  oldest 1,000 listed may have more past the cut, so it counts as going and isn't told of yet.
 - `helm/data-explorer` installs the app with a Keycloak realm fragment, a launchpad catalog chip (Apps
   menu) and a deep-link ingress.
 

@@ -104,16 +104,44 @@ def test_only_the_users_own_container_workflows_are_kept(monkeypatch):
             200, json=rows if json.loads(request.content)["page"] == 1 else []
         ),
     )
-    found = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
-    assert [w["wfid"] for w in found] == [1]
+    found, cut = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
+    assert ([w["wfid"] for w in found], cut) == ([1], False)
 
 
 def test_the_listing_is_read_page_by_page_until_a_short_page(monkeypatch):
     monkeypatch.setattr(process, "WORKFLOW_PAGE", 2)
     fake = xnat_with(monkeypatch, [flow(1), flow(2), flow(3)])
-    found = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
-    assert [w["wfid"] for w in found] == [1, 2, 3]
+    found, cut = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
+    assert ([w["wfid"] for w in found], cut) == ([1, 2, 3], False)
     assert [b["page"] for b in listings(fake)] == [1, 2]
+
+
+def test_a_listing_cut_at_its_last_page_says_so(monkeypatch):
+    monkeypatch.setattr(process, "WORKFLOW_PAGE", 2)
+    monkeypatch.setattr(process, "WORKFLOW_PAGES", 2)
+    xnat_with(monkeypatch, [flow(n) for n in (5, 4, 3, 2, 1)])
+    found, cut = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
+    assert ([w["wfid"] for w in found], cut) == ([5, 4, 3, 2], True)
+
+
+def test_a_launch_the_listings_cut_may_split_is_still_going(monkeypatch):
+    monkeypatch.setattr(process, "WORKFLOW_PAGE", 2)
+    monkeypatch.setattr(process, "WORKFLOW_PAGES", 2)
+    flows = [flow(5, session="E5")] + [flow(n, session=f"E{n}") for n in (4, 3, 2, 1)]
+    xnat_with(
+        monkeypatch,
+        flows,
+        {"P1": [container(c, c, session=f"E{c}") for c in (5, 4, 3, 2, 1)]},
+        {"5": "B", "4": "B", "3": "A", "2": "A", "1": "A"},
+    )
+    done, going = asyncio.run(
+        process.finished_launches(
+            Settings(), "t", "jsmith", 7, LaunchIds(), nothing_told
+        )
+    )
+    assert ([(d["launch"], d["sessions"]) for d in done], going) == ([("B", 2)], 1)
+    found = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True, LaunchIds()))
+    assert found["truncated"] is True
 
 
 @pytest.mark.parametrize("status", [404, 405])

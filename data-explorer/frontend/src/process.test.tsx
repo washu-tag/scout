@@ -1195,6 +1195,14 @@ describe('the runs page', () => {
     expect(runs).not.toHaveBeenCalled();
   });
 
+  it("says when XNAT's listing left older runs out", async () => {
+    const api = sampleApi();
+    api.allRuns = async () => ({ runs: [], failed: [], truncated: true });
+    render(<App api={api} me={await api.me()} />);
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
+    expect(await screen.findByText("Older runs aren't shown.")).toBeInTheDocument();
+  });
+
   it('says when XNAT lacks the batch launch plugin', async () => {
     const api = sampleApi();
     api.allRuns = async () => {

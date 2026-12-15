@@ -483,9 +483,10 @@ async def runs(
 
 async def workflows(
     settings: Settings, token: str, login: str, mine: bool, days: int
-) -> list[dict]:
+) -> tuple[list[dict], bool]:
     """The Container Service workflows of the last `days` days the user may see in any project,
-    or only those they launched, newest first, from the batch launch plugin's listing.
+    or only those they launched, newest first, from the batch launch plugin's listing, and
+    whether the listing was cut at WORKFLOW_PAGES pages, so older ones may be left out.
     """
     filters = {"justification": {"backend": "sql_string", "like": LAUNCHED}}
     if mine and _LIKE.match(login):
@@ -519,8 +520,8 @@ async def workflows(
             and (not mine or w.get("createUser") == login)
         ]
         if len(rows) < WORKFLOW_PAGE:
-            break
-    return out
+            return out, False
+    return out, True
 
 
 async def all_runs(
@@ -529,7 +530,7 @@ async def all_runs(
     """The runs of the user's Container Service workflows, or of every one they may see, in every
     project: the plugin's listing names the workflows, then each project that holds one is read.
     Lists the projects whose runs XNAT didn't list."""
-    flows = await workflows(settings, token, login, mine, RUN_DAYS)
+    flows, cut = await workflows(settings, token, login, mine, RUN_DAYS)
     wanted = {str(w["wfid"]) for w in flows}
     projects = sorted(
         {
@@ -553,6 +554,7 @@ async def all_runs(
     return {
         "runs": [r for found in lists if found for r in found],
         "failed": [p for p, found in zip(projects, lists) if found is None],
+        "truncated": cut,
     }
 
 
@@ -572,7 +574,7 @@ async def unstarted(
     target of a bulk launch, carrying the launch ID as its job ID, then stages the run; a staging
     that fails leaves the workflow failed with the reason in its details, and no run. A workflow
     whose launch ID isn't read yet counts once it is."""
-    flows = await workflows(settings, token, login, True, RUN_DAYS)
+    flows, _ = await workflows(settings, token, login, True, RUN_DAYS)
     failed = [w for w in flows if _unmade(w) and isinstance(w.get("id"), str)]
     jobs = await _jobs(settings, token, [str(w["wfid"]) for w in failed], launches)
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
@@ -635,11 +637,14 @@ async def finished_launches(
     launch ID is one of its own. A workflow whose launch ID isn't read yet could belong to any
     launch of its command in its project, so those launches count as going until it is. A
     launch's runs, its command's name and how each run ended come from the projects' runs, as
-    the Runs page shows them; a workflow without a run there counts by its own status.
+    the Runs page shows them; a workflow without a run there counts by its own status. Where the
+    listing was cut, a launch with a workflow in its oldest page may have more past the cut, so
+    it counts as going.
     """
-    flows = await workflows(settings, token, login, True, days)
+    flows, cut = await workflows(settings, token, login, True, days)
     jobs = await _jobs(settings, token, [str(w["wfid"]) for w in flows], launches)
     unplaced = {_place(w) for w in flows if str(w["wfid"]) not in jobs}
+    edge = {str(w["wfid"]) for w in flows[-WORKFLOW_PAGE:]} if cut else set()
     groups: dict[str, list[dict]] = defaultdict(list)
     for w in flows:
         wfid = str(w["wfid"])
@@ -648,8 +653,10 @@ async def finished_launches(
     ended, going, waiting = {}, 0, set(unplaced)
     for key, ws in groups.items():
         places = {_place(w) for w in ws}
-        if places & unplaced or not all(
-            _FINAL.match(str(w.get("status") or "")) for w in ws
+        if (
+            places & unplaced
+            or any(str(w["wfid"]) in edge for w in ws)
+            or not all(_FINAL.match(str(w.get("status") or "")) for w in ws)
         ):
             going += 1
             waiting -= places
