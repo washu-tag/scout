@@ -332,14 +332,6 @@ is already open is outside this ADR.
   because XNAT sends an email at each create call, each enable and each change of the
   verified flag (`UsersApi.java:335-341, 574-577, 612-619`), and an email cannot be set
   back (#1148).
-- Scout stops XNAT's inactivity lockout only at a site that switches account sync on, because
-  the lockout would disable accounts that account sync keeps enabled. XNAT 1.10.2.1 has
-  no switch for the lockout, so the deploy that switches account sync on sets XNAT's site
-  setting `inactivityBeforeLockout` to 50 years, which the lockout never reaches (#1175).
-  Scout never sets `inactivityBeforeLockout` while the switch is off, so a site that has
-  never switched account sync on keeps XNAT's default or its own value. No deploy-time check enforces the setting, because an
-  XNAT site administrator can change it in XNAT's admin UI; section Scenarios accepts a
-  lockout turned back on, and a lockout that stays stopped after account sync stops.
 
 ## Scenarios
 
@@ -396,6 +388,5 @@ change can add handling if the scenario becomes a problem.
 | **Settings** | | |
 | Account sync's switch on but account sync not live | Changes logged, not made | Handled |
 | Account sync switched off | Accounts stay as they are; an account that account sync disabled stays disabled, also after its user is approved again, until an XNAT site administrator enables it | Handled |
-| Account sync stops: switched off, `enable_xnat: false`, or a reconciler release from before this ADR | `inactivityBeforeLockout` stays at 50 years, so nothing disables an offboarded user's account until an XNAT site administrator sets the setting back, as the runbook says | Accepted |
 | A site turns XNAT email on | Each create call, enable and change of the verified flag sends an email that cannot be set back | Accepted |
-| A site turns XNAT's inactivity lockout back on | The lockout disables accounts, and account sync enables them again | Accepted |
+| XNAT's inactivity lockout disables an account whose user has not signed in for longer than `inactivityBeforeLockout` (default 1 year) | Account sync enables the account and sets its verified flag at the next 15-minute read; the lockout skips an account modified within that interval, so the account stays enabled for another interval | Accepted |
