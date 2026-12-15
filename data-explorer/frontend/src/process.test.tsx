@@ -697,11 +697,12 @@ describe('a worklist launch XNAT gave up on before a run', () => {
     const [s, t] = await someSessions(api, 2);
     const { id } = await processList(api, [s, t]);
     const lists = JSON.parse(localStorage.getItem('scout-data-explorer-worklists') || '[]');
+    const at = new Date().toISOString();
     for (const w of lists)
       if (w.id === id)
         for (const i of w.items) {
           i.launchedBy = me.username;
-          i.launchedAt = new Date().toISOString();
+          i.launchedAt = at;
           i.launchIds = ['bulk-1'];
         }
     localStorage.setItem('scout-data-explorer-worklists', JSON.stringify(lists));
@@ -715,7 +716,7 @@ describe('a worklist launch XNAT gave up on before a run', () => {
     expect(
       within(screen.getByText(t.label).closest('tr')!).getByText('Starting'),
     ).toBeInTheDocument();
-    expect(api.launchTargets).toHaveBeenCalledWith(['bulk-1']);
+    expect(api.launchTargets).toHaveBeenCalledWith(['bulk-1'], at);
     expect(
       await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 3000 }),
     ).toBeInTheDocument();
@@ -1021,7 +1022,7 @@ describe("a session's runs", () => {
         },
       ),
     ).toBeInTheDocument();
-    expect(api.launchTargets).toHaveBeenCalledWith(['bulk-new']);
+    expect(api.launchTargets).toHaveBeenCalledWith(['bulk-new'], expect.any(String));
     expect(screen.queryByText('debug-session: waiting to start.')).not.toBeInTheDocument();
   });
 
@@ -1286,7 +1287,7 @@ describe('the runs page', () => {
       expect(
         await screen.findByText('1 run did not start: No such input', {}, { timeout: 3000 }),
       ).toBeInTheDocument();
-      expect(api.launchTargets).toHaveBeenCalledWith(['bulk-new']);
+      expect(api.launchTargets).toHaveBeenCalledWith(['bulk-new'], undefined);
       expect(screen.queryByText('Waiting for XNAT to start the runs…')).not.toBeInTheDocument();
       const asked = allRuns.mock.calls.length;
       await act(() => vi.advanceTimersByTimeAsync(3500));
@@ -1320,11 +1321,11 @@ describe('the runs page', () => {
       expect(
         await screen.findByText('1 run did not start: No such input', {}, { timeout: 3000 }),
       ).toBeInTheDocument();
-      expect(launchTargets).toHaveBeenNthCalledWith(1, ['bulk-a', 'bulk-b']);
+      expect(launchTargets).toHaveBeenNthCalledWith(1, ['bulk-a', 'bulk-b'], expect.any(String));
       await act(() => vi.advanceTimersByTimeAsync(3500));
       await waitFor(() => expect(launchTargets.mock.calls.length).toBeGreaterThan(1));
       expect(launchTargets.mock.calls.slice(1)).toEqual(
-        launchTargets.mock.calls.slice(1).map(() => [['bulk-b']]),
+        launchTargets.mock.calls.slice(1).map(() => [['bulk-b'], expect.any(String)]),
       );
       expect(screen.getByText('1 run did not start: No such input')).toBeInTheDocument();
     } finally {

@@ -568,17 +568,20 @@ async def all_runs(settings: Settings, token: str, login: str, mine: bool) -> di
 
 
 async def _members(
-    settings: Settings, token: str, login: str, mine: bool, launches: Iterable[str]
+    settings: Settings,
+    token: str,
+    login: str,
+    mine: bool,
+    launches: Iterable[str],
+    days: int = RUN_DAYS,
 ) -> list[dict]:
-    """Every workflow of each of these bulk launches, from the plugin's listing of that launch,
-    one call each."""
+    """Every workflow of each of these bulk launches of the last `days` days, from the plugin's
+    listing of that launch, one call each."""
     gate = asyncio.Semaphore(LAUNCHES_AT_ONCE)
 
     async def one(launch: str) -> list[dict]:
         async with gate:
-            found, _ = await workflows(
-                settings, token, login, mine, RUN_DAYS, job=launch
-            )
+            found, _ = await workflows(settings, token, login, mine, days, job=launch)
         return [_row(w) for w in found]
 
     found = await asyncio.gather(*map(one, dict.fromkeys(launches)))
@@ -586,13 +589,14 @@ async def _members(
 
 
 async def launch_targets(
-    settings: Settings, token: str, launches: list[str]
+    settings: Settings, token: str, launches: list[str], days: int
 ) -> list[dict]:
-    """Every target of these bulk launches that Container Service made a workflow for: its
-    session and project, its status and whether it is going or how it ended, whether its
-    container was made, and, for one that ended without a container, XNAT's reason."""
+    """Every target of these bulk launches of the last `days` days that Container Service made a
+    workflow for: its session and project, its status and whether it is going or how it ended,
+    whether its container was made, and, for one that ended without a container, XNAT's
+    reason."""
     out = []
-    for w in await _members(settings, token, "", False, launches):
+    for w in await _members(settings, token, "", False, launches, days):
         state = phase(w["status"])
         made = bool(w["container"])
         out.append(

@@ -148,16 +148,11 @@ export function settleLaunch(
 
 type ItemLaunch = Pick<
   WorklistItem,
-  'id' | 'launchedBy' | 'launchedAt' | 'launchIds' | 'launchError' | 'launchTargets' | 'targets'
+  'id' | 'launchedBy' | 'launchIds' | 'launchError' | 'launchTargets' | 'targets'
 >;
-/** How many days back XNAT's workflows are read for a launch, as the backend reads them. */
-export const RUN_DAYS = 90;
-const followed = (it: ItemLaunch) =>
-  !it.launchedAt || Date.now() - Date.parse(it.launchedAt) < RUN_DAYS * 86_400_000;
-/** What an item's last launch from this worklist expected; nothing of a launch older than
- RUN_DAYS. */
+/** What an item's last launch from this worklist expected. */
 export const expectedOf = (it: ItemLaunch): Expected => ({
-  launches: followed(it) ? it.launchIds || [] : [],
+  launches: it.launchIds || [],
   scans: it.launchTargets ? it.launchTargets.launched : null,
   refused: it.launchTargets?.refused || {},
   error: it.launchError ?? null,

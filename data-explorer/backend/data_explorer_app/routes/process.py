@@ -2,6 +2,8 @@
 details, launching, cancelling, project defaults, and the notice that a launch has ended."""
 
 import logging
+import math
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
@@ -63,10 +65,12 @@ async def runs(
 async def launches(
     user: CurrentUser,
     settings: Config,
-    launch: list[str] = Body([], alias="launches", embed=True),
+    launch: list[str] = Body([], alias="launches"),
+    since: datetime | None = Body(None),
 ):
     """Every target of the bulk launches `launches` that XNAT made a workflow for and shows the
-    user."""
+    user, read back to a day before `since`, when the oldest of them was launched, or else
+    RUN_DAYS."""
     wanted = list(dict.fromkeys(launch))
     if len(wanted) > process.MAX_LAUNCH or not all(
         0 < len(x) <= 200 and x.isprintable() for x in wanted
@@ -74,7 +78,13 @@ async def launches(
         raise HTTPException(400, "Those are not valid launches.")
     if not wanted:
         return {"targets": []}
-    return {"targets": await process.launch_targets(settings, user.token, wanted)}
+    days = process.RUN_DAYS
+    if since is not None:
+        if since.tzinfo is None:
+            since = since.replace(tzinfo=UTC)
+        age = (datetime.now(UTC) - since).total_seconds() / 86400
+        days = math.ceil(max(age, 0)) + 1
+    return {"targets": await process.launch_targets(settings, user.token, wanted, days)}
 
 
 @router.post("/notify")

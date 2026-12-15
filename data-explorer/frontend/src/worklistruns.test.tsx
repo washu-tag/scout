@@ -114,11 +114,12 @@ describe("a processing worklist item's state", () => {
     expect(whyNotStarted(refused)).toBe('No such input');
   });
 
-  it('is its latest run once its launch is older than the runs XNAT lists', () => {
-    const old = new Date(Date.now() - 91 * 24 * HOUR).toISOString();
-    const it2 = item({ launchedAt: old });
-    expect(runState(it2, [run(1, 'Complete', HOUR)])[0]).toBe('Complete');
-    expect(runState(it2, [])[0]).toBe('Not run');
+  it('settles by its launch ID however long ago it was launched', () => {
+    const old = new Date(Date.now() - 120 * 24 * HOUR).toISOString();
+    const later = run(2, 'Complete', HOUR, 'L9');
+    expect(runState(item({ launchedAt: old }), [later])[0]).toBe('Starting');
+    const gone = item({ launchedAt: old, targets: [target('final', false, 'No.')] });
+    expect(runState(gone, [later])[0]).toBe('Did not start');
   });
 
   it('ends as its targets did where XNAT shows the reader none of the runs', () => {
@@ -221,7 +222,7 @@ describe("a processing worklist's runs", () => {
     } as unknown as Ctx;
     const { result } = renderHook(() => useRuns(ctx, w as never, known));
     await waitFor(() => expect(result.current.read.size).toBe(3));
-    expect(launchTargets.mock.calls).toEqual([[['L2', 'L3', 'L4']]]);
+    expect(launchTargets.mock.calls).toEqual([[['L2', 'L3', 'L4'], expect.any(String)]]);
     const shown = withTargets(w, result.current.read);
     expect(shown.items.map((i) => runState(i, [])[0])).toEqual([
       'Did not start',
@@ -231,6 +232,22 @@ describe("a processing worklist's runs", () => {
     const calls = runs.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(runs.mock.calls.length).toBe(calls);
+  });
+
+  it('read a launch made long ago back as far as it was launched', async () => {
+    const old = new Date(Date.now() - 120 * 24 * HOUR).toISOString();
+    const launchTargets = vi.fn(async () => [target('final', false, 'No.')]);
+    const runs = vi.fn(async () => [run(2, 'Complete', HOUR, 'L9')]);
+    const w = process([
+      { ...item({ launchedAt: old }), project: 'P' },
+      { ...item({ id: 'E2', launchIds: ['L3'] }), project: 'P' },
+    ]);
+    const ctx = { api: { routed: true, runs, launchTargets }, me: { username: 'me' } };
+    const { result } = renderHook(() => useRuns(ctx as unknown as Ctx, w as never, known));
+    await waitFor(() => expect(result.current.read.size).toBe(2));
+    expect(launchTargets).toHaveBeenCalledWith(['L2', 'L3'], old);
+    const [first] = withTargets(w, result.current.read).items;
+    expect(runState(first, result.current.runs?.get('E1'))[0]).toBe('Did not start');
   });
 
   it('say when the launches could not be read, and read them again', async () => {

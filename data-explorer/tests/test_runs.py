@@ -5,7 +5,7 @@ ended."""
 import asyncio
 import json
 import os
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -98,7 +98,7 @@ def test_a_launch_is_read_from_the_listing_of_its_launch_id_once_for_a_while(
     )
 
     def read(launches):
-        return asyncio.run(process.launch_targets(Settings(), "t", launches))
+        return asyncio.run(process.launch_targets(Settings(), "t", launches, 90))
 
     found = read(["bulk-1", "bulk-o'brien-7"])
     assert [(t["launch"], t["workflow"]) for t in found] == [
@@ -132,7 +132,7 @@ def test_each_target_of_a_launch_says_where_it_stands(monkeypatch):
             flow(16, launch="L2", session="E6"),
         ],
     )
-    found = asyncio.run(process.launch_targets(Settings(), "t", ["L1"]))
+    found = asyncio.run(process.launch_targets(Settings(), "t", ["L1"], 90))
     assert [
         (t["session"], t["phase"], t["outcome"], t["made"], t["reason"]) for t in found
     ] == [
@@ -148,8 +148,8 @@ def test_each_target_of_a_launch_says_where_it_stands(monkeypatch):
 def test_launches_answer_with_the_targets_of_the_launches_asked(monkeypatch, signed_in):
     asked = []
 
-    async def launch_targets(settings, token, launches):
-        asked.append((token, launches))
+    async def launch_targets(settings, token, launches, days):
+        asked.append((token, launches, days))
         return []
 
     monkeypatch.setattr(process, "launch_targets", launch_targets)
@@ -157,12 +157,31 @@ def test_launches_answer_with_the_targets_of_the_launches_asked(monkeypatch, sig
     url = "/api/process/launches"
     found = client.post(url, json={"launches": ["bulk-1", "b'2", "bulk-1"]})
     assert found.json() == {"targets": []}
-    assert asked == [("jane@wustl.edu", ["bulk-1", "b'2"])]
+    assert asked == [("jane@wustl.edu", ["bulk-1", "b'2"], process.RUN_DAYS)]
+    old = (datetime.now(UTC) - timedelta(days=200, hours=3)).isoformat()
+    client.post(url, json={"launches": ["bulk-1"], "since": old})
+    soon = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    client.post(url, json={"launches": ["bulk-1"], "since": soon})
+    assert [a[2] for a in asked[1:]] == [202, 1]
     assert client.post(url, json={"launches": []}).json() == {"targets": []}
-    assert len(asked) == 1
+    assert len(asked) == 3
     many = [f"bulk-{n}" for n in range(process.MAX_LAUNCH + 1)]
-    for body in ({"launches": many}, {"launches": ["a\x00b"]}, {"launches": [""]}):
+    for body in (
+        {"launches": many},
+        {"launches": ["a\x00b"]},
+        {"launches": [""]},
+        {"launches": ["bulk-1"], "since": "yesterday"},
+    ):
         assert client.post(url, json=body).status_code in (400, 422)
+
+
+def test_a_launch_is_read_back_as_far_as_it_is_old(monkeypatch):
+    old = (date.today() - timedelta(days=200)).isoformat() + " 10:00:00.0"
+    fake = xnat_with(monkeypatch, [flow(1, launch="bulk-1", launchTime=old)])
+    assert asyncio.run(process.launch_targets(Settings(), "t", ["bulk-1"], 90)) == []
+    found = asyncio.run(process.launch_targets(Settings(), "t", ["bulk-1"], 202))
+    assert [t["workflow"] for t in found] == ["1"]
+    assert [b["days"] for b in listings(fake)] == [90, 202]
 
 
 def test_the_runs_page_asks_the_plugin_for_the_users_container_workflows(monkeypatch):

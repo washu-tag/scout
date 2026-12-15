@@ -565,5 +565,8 @@ describe('the targets of launches', () => {
       ['/api/process/launches', 50],
     ]);
     expect(asked[0].body).toEqual({ launches: launches.slice(0, 200) });
+    asked.length = 0;
+    await liveApi().launchTargets(['bulk-1'], '2026-01-02T03:04:05.000Z');
+    expect(asked[0].body).toEqual({ launches: ['bulk-1'], since: '2026-01-02T03:04:05.000Z' });
   });
 });
