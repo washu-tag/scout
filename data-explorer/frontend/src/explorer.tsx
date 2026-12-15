@@ -37,7 +37,8 @@ import {
   usePage,
   useSlow,
 } from './ui';
-import { Incoming, People, Reading, SessionsTable } from './views';
+import { People } from './people';
+import { Incoming, Reading, SessionsTable } from './views';
 import { AddToWorklist } from './worklists';
 
 export function ProjectPage({ ctx }: { ctx: Ctx }) {
