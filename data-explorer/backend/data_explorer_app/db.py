@@ -56,7 +56,8 @@ CREATE TABLE items (
     result jsonb,
     launched_by text,
     launched_at timestamptz,
-    launch_id text,
+    launch_group text,
+    launch_ids jsonb,
     launch_error text,
     launch_targets jsonb,
     PRIMARY KEY (worklist_id, session_id)
@@ -101,19 +102,12 @@ CREATE TABLE access_requests (
     asked_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project, username)
 );
-CREATE TABLE workflow_launches (
-    workflow text PRIMARY KEY,
-    launch text,
-    failures integer NOT NULL DEFAULT 0,
-    first_failed_at timestamptz,
-    read_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX workflow_launches_read_idx ON workflow_launches (read_at);
 CREATE TABLE run_notices (
     username text NOT NULL,
     launch text NOT NULL,
     claimed_at timestamptz NOT NULL DEFAULT now(),
     sent_at timestamptz,
+    failures integer NOT NULL DEFAULT 0,
     PRIMARY KEY (username, launch)
 );
 """,

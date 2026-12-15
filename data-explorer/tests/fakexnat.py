@@ -9,6 +9,7 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from urllib.parse import parse_qs
 
 import httpx
@@ -18,6 +19,23 @@ GROUP_ROLES = {"Owners": "owner", "Members": "member", "Collaborators": "collabo
 ROLE_GROUPS = {role: group for group, role in GROUP_ROLES.items()}
 SUBJECT = "xnat:subjectData"
 PROJECT = "xnat:projectData"
+# A session's scan fields in a search, by the key of a scan in FakeXnat.scans: XNAT gives one row
+# per scan when a search names them.
+SCAN_FIELDS = {"ID": "ID", "type": "type", "series_description": "series_description"}
+# The properties of a workflow in the batch launch plugin's listing, which its filters name.
+LISTED_FIELDS = {
+    "wfid",
+    "id",
+    "externalId",
+    "status",
+    "details",
+    "comments",
+    "pipelineName",
+    "justification",
+    "launchTime",
+    "createUser",
+    "jobId",
+}
 IDENT = {
     "xnat:mrSessionData": "MR_PROJECT_IDENTIFIER",
     "xnat:ctSessionData": "XNAT_CTSESSIONDATA_PROJECT_IDENTIFIER",
@@ -107,10 +125,12 @@ class FakeXnat:
         self.configs: dict[tuple[str, str], dict] = {}
         self.refused_targets: dict[str, str] = {}
         self.bulk_launches = 0
-        # The batch launch plugin's workflows (None: no plugin), and each workflow's launch ID
-        # (None: its read fails).
-        self.workflows: list[dict] | None = []
-        self.jobs: dict[str, str | None] = {}
+        # Container Service's workflows as the batch launch plugin lists them, with the
+        # launcher's login as `login` and the bulk launch ID as `jobID`; whether the plugin is
+        # there; and whether its listing fails.
+        self.workflows: list[dict] = []
+        self.plugin = True
+        self.workflows_down = False
         # Projects whose Container Service answers fail, and whether commands' do.
         self.down_projects: set[str] = set()
         self.commands_down = False
@@ -172,16 +192,13 @@ class FakeXnat:
         m = re.fullmatch(r"/data/experiments/([^/]+)/.*/files(/.+)?", path)
         if m:
             return self.file(user, m[1], path, m[2], params)
-        m = re.fullmatch(r"/data/workflows/([^/]+)", path)
-        if m:
-            return self.workflow(m[1])
         if path == "/xapi/archive/downloadwithsize":
             return self.catalog(user, json.loads(body))
         m = re.fullmatch(r"/xapi/archive/download/([^/]+)/zip", path)
         if m:
             return self.zipped(user, m[1])
         if path == "/xapi/workflows" and method == "POST":
-            return self.launched(user, json.loads(body))
+            return self.listed(user, json.loads(body))
         if path.startswith("/xapi/") and "/access/" not in path:
             return self.container_service(user, method, path, params, body)
         return None
@@ -447,29 +464,37 @@ class FakeXnat:
             }
         )
 
-    def launched(self, user, body) -> httpx.Response:
-        """The batch launch plugin's page of the workflows the user may see that match its
-        filters."""
-        if self.workflows is None:
+    def listed(self, user, body) -> httpx.Response:
+        """The batch launch plugin's page of the workflows of the last `days` days the user may
+        see whose fields hold its filters' text, newest first."""
+        if not self.plugin:
             return httpx.Response(404, text="not here")
+        if self.workflows_down:
+            return httpx.Response(500, text="<html>Status page</html>")
+        for name in body.get("filters", {}):
+            if name not in LISTED_FIELDS:
+                return httpx.Response(500, text=f"No column corresponding to {name}")
+        since = (date.today() - timedelta(days=body["days"])).isoformat()
+        rows = [
+            {
+                **{k: v for k, v in w.items() if k not in ("login", "jobID")},
+                "createUser": w.get("login", ""),
+                **({"jobId": w["jobID"]} if w.get("jobID") else {}),
+            }
+            for w in sorted(self.workflows, key=lambda w: -int(w["wfid"]))
+            if self.reads(user, str(w.get("externalId")))
+            and str(w.get("launchTime") or since) >= since
+        ]
         rows = [
             w
-            for w in self.workflows
-            if self.reads(user, str(w.get("externalId")))
-            and all(
-                like(f["like"], str(w.get(name) or ""))
+            for w in rows
+            if all(
+                like(f"%{f['like']}%", str(w.get(name) or ""))
                 for name, f in body.get("filters", {}).items()
             )
         ]
         size = body["size"]
         return self.json(rows[(body["page"] - 1) * size : body["page"] * size])
-
-    def workflow(self, wfid: str) -> httpx.Response:
-        job = self.jobs.get(wfid, "")
-        if job is None:
-            return httpx.Response(500, text="<html>Status page</html>")
-        fields = {"jobID": job} if job else {}
-        return self.json({"items": [{"data_fields": fields}]})
 
     def result(self, rows, **extra) -> httpx.Response:
         return self.json({"ResultSet": {"Result": rows, **extra}})
@@ -531,12 +556,21 @@ class FakeXnat:
                     for scan in getattr(i, "scans", None) or [None]
                 )
             ]
+            per_scan = any("/scans/scan/" in f for f, _ in fields)
             rows = [
                 {
                     "key": self.item_id(i),
-                    **{self.key(root, f): self.value(root, f, i) for f, _ in fields},
+                    **{
+                        self.key(root, f): (
+                            str(scan.get(SCAN_FIELDS[f.rsplit("/", 1)[1]], "") or "")
+                            if "/scans/scan/" in f
+                            else self.value(root, f, i)
+                        )
+                        for f, _ in fields
+                    },
                 }
                 for i in items
+                for scan in (self.scans.get(i.id, []) if per_scan else [{}])
             ]
         except KeyError:
             return httpx.Response(500, text="unknown field")
@@ -781,33 +815,6 @@ class FakeXnat:
             {"ID": s["id"], "label": s["label"], "project": s["project"]} for s in found
         ]
         return self.result(rows[: int(params.get("limit") or 10**6)])
-
-
-class LaunchIds:
-    """The launch ID of each XNAT workflow read so far, as the app keeps them in Postgres: a
-    read that failed counts, and a workflow whose reads failed FAILED_READS times has none.
-    """
-
-    def __init__(self):
-        self.ids: dict[str, str] = {}
-        self.failures: dict[str, int] = {}
-
-    async def launch_ids(self, workflows):
-        from data_explorer_app.process import FAILED_READS
-
-        given_up = {w: "" for w, n in self.failures.items() if n >= FAILED_READS}
-        return {
-            w: {**given_up, **self.ids}[w]
-            for w in workflows
-            if w in {**given_up, **self.ids}
-        }
-
-    async def keep_launch_ids(self, found):
-        for workflow, launch in found.items():
-            if launch is None:
-                self.failures[workflow] = self.failures.get(workflow, 0) + 1
-            else:
-                self.ids[workflow] = launch
 
 
 def mock_xnat(monkeypatch, handler) -> None:

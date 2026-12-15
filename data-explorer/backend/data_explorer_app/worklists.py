@@ -3,7 +3,8 @@ and every read is narrowed to the sessions the reader's own XNAT access shows, s
 worklist never shares images. Owners share, assign and change the task; readers work items."""
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -20,6 +21,7 @@ KINDS = ("qc", "annotate", "process")
 LEVELS = ("session", "scan")
 ROLES = ("owner", "reader")
 STATES = ("todo", "done", "skipped")
+LAUNCHING = "A launch from this worklist is still starting. Try again in a moment."
 QUALITY = ("usable", "questionable", "unusable")
 MAX_JSON = 16 * 1024
 NOT_SHARED = "This worklist does not exist or is not shared with you."
@@ -349,7 +351,7 @@ class Worklists:
                     "result": i["result"],
                     "launchedBy": i["launched_by"],
                     "launchedAt": iso(i["launched_at"]),
-                    "launchId": i["launch_id"],
+                    "launchIds": i["launch_ids"] or [],
                     "launchError": i["launch_error"],
                     "launchTargets": i["launch_targets"],
                 }
@@ -392,6 +394,14 @@ class Worklists:
                 if kind not in KINDS:
                     raise _bad("That is not a valid task.")
                 command = _command(kind, changes.get("command"))
+                free = await (
+                    await conn.execute(
+                        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS got",
+                        (str(wid),),
+                    )
+                ).fetchone()
+                if not free["got"]:
+                    raise HTTPException(409, LAUNCHING)
                 old = await (
                     await conn.execute(
                         """SELECT kind, command, launched_at IS NOT NULL OR EXISTS (
@@ -438,42 +448,45 @@ class Worklists:
                     await self._event(conn, wid, username, key)
 
     async def launching(self, username: str, worklist_id: str) -> tuple[dict, set[str]]:
-        """What a member launches from a processing worklist: its command, and its sessions. The
-        worklist counts as launched from here on, so its task can't change while XNAT answers;
-        `not_launched` undoes that for a launch that recorded nothing."""
+        """What a member launches from a processing worklist: its command, and its sessions."""
         wid = _id(worklist_id)
-        async with self.connection() as conn, conn.transaction():
+        async with self.connection() as conn:
             await self._role(conn, wid, username)
             w = await (
                 await conn.execute(
-                    "SELECT kind, command FROM worklists WHERE id = %s FOR UPDATE",
-                    (wid,),
+                    "SELECT kind, command FROM worklists WHERE id = %s", (wid,)
                 )
             ).fetchone()
-            if w["kind"] != "process" or not w["command"]:
-                raise _bad("Only a processing worklist launches a command.")
-            await conn.execute(
-                "UPDATE worklists SET launched_at = coalesce(launched_at, now())"
-                " WHERE id = %s",
-                (wid,),
-            )
             items = await (
                 await conn.execute(
                     "SELECT session_id FROM items WHERE worklist_id = %s", (wid,)
                 )
             ).fetchall()
+        if w["kind"] != "process" or not w["command"]:
+            raise _bad("Only a processing worklist launches a command.")
         return w["command"], {i["session_id"] for i in items}
 
-    async def not_launched(self, worklist_id: str) -> None:
-        """Undoes `launching` for a launch that recorded nothing, where nothing was launched
-        from the worklist before."""
+    @asynccontextmanager
+    async def launch_lock(self, worklist_id: str) -> AsyncIterator[None]:
+        """Holds the worklist's launch lock for one launch, on a connection of its own, so its
+        command can't change and no other launch from it starts meanwhile. Postgres lets it go
+        should the connection drop."""
         wid = _id(worklist_id)
         async with self.connection() as conn:
-            await conn.execute(
-                "UPDATE worklists SET launched_at = NULL WHERE id = %s AND NOT EXISTS"
-                " (SELECT 1 FROM items WHERE worklist_id = %s AND launched_by IS NOT NULL)",
-                (wid, wid),
-            )
+            got = await (
+                await conn.execute(
+                    "SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS got",
+                    (str(wid),),
+                )
+            ).fetchone()
+            if not got["got"]:
+                raise HTTPException(409, LAUNCHING)
+            try:
+                yield
+            finally:
+                await conn.execute(
+                    "SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (str(wid),)
+                )
 
     async def launched(
         self,
@@ -484,10 +497,13 @@ class Worklists:
         scans: dict[str, dict],
         count: int,
         at: datetime,
+        group: str | None = None,
     ) -> str | None:
         """Records a member's launch: when it started and who launched each session, with the
         bulk launch XNAT ran it in, or why XNAT started nothing on it, and for a scan command the
-        scans XNAT took and refused."""
+        scans XNAT took and refused. A batch of the same `group` as a session's last one adds to
+        it, so a session whose scans went to XNAT in several batches keeps every launch.
+        """
         wid = _id(worklist_id)
         async with self.connection() as conn, conn.transaction():
             await self._role(conn, wid, username)
@@ -498,23 +514,54 @@ class Worklists:
                     (at, wid),
                 )
             ).fetchone()
+            sessions = list({**launch_ids, **refused})
+            before = {
+                r["session_id"]: r
+                for r in await (
+                    await conn.execute(
+                        "SELECT session_id, launch_group, launch_ids, launch_error,"
+                        " launch_targets FROM items WHERE worklist_id = %s"
+                        " AND session_id = ANY(%s) FOR UPDATE",
+                        (wid, sessions),
+                    )
+                ).fetchall()
+            }
+            rows = []
+            for s in sessions:
+                ids = [launch_ids[s]] if s in launch_ids else []
+                targets = scans.get(s)
+                old = before.get(s)
+                if group and old and old["launch_group"] == group:
+                    ids = list(dict.fromkeys([*(old["launch_ids"] or []), *ids]))
+                    if old["launch_targets"] and targets:
+                        targets = {
+                            "launched": old["launch_targets"]["launched"]
+                            + targets["launched"],
+                            "refused": {
+                                **old["launch_targets"]["refused"],
+                                **targets["refused"],
+                            },
+                        }
+                    targets = targets or old["launch_targets"]
+                error = None if ids else refused.get(s)
+                rows.append(
+                    (
+                        username,
+                        at,
+                        group,
+                        Jsonb(ids),
+                        error,
+                        Jsonb(targets) if targets else None,
+                        wid,
+                        s,
+                    )
+                )
             async with conn.cursor() as cur:
                 await cur.executemany(
-                    "UPDATE items SET launched_by = %s, launched_at = %s, launch_id = %s,"
-                    " launch_error = %s, launch_targets = %s"
+                    "UPDATE items SET launched_by = %s, launched_at = %s, launch_group = %s,"
+                    " launch_ids = %s, launch_error = %s, launch_targets = %s"
                     " WHERE worklist_id = %s AND session_id = %s",
-                    [
-                        (
-                            username,
-                            at,
-                            launch_ids.get(s),
-                            refused.get(s),
-                            Jsonb(scans[s]) if s in scans else None,
-                            wid,
-                            s,
-                        )
-                        for s in {**launch_ids, **refused}
-                    ],
+                    rows,
                 )
             await self._event(
                 conn, wid, username, "launched", detail={"sessions": count}

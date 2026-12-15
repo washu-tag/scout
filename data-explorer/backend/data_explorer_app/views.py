@@ -648,3 +648,41 @@ def counts_for(shown: list[dict], counts: dict[str, dict[str, int]]) -> dict:
         elif p["id"] in counts:
             out[p["id"]] = counts[p["id"]]
     return out
+
+
+async def scan_types(viewer: Viewer, ids: list[str]) -> dict:
+    """The scan types among these sessions, each with how many of the sessions and scans hold it,
+    most sessions first: a scan's type, else its series description. One search per session
+    type, reading every scan; names the session types XNAT failed to search."""
+    ids = search.session_ids(ids)
+    if not ids or not viewer.types:
+        return {"types": [], "partial": []}
+
+    async def one(xsi: str) -> list[dict]:
+        columns = [
+            search.Column(xsi, f"{xsi}/ID", "id"),
+            search.Column(xsi, f"{xsi}/scans/scan/ID", "scan"),
+            search.Column(xsi, f"{xsi}/scans/scan/type", "type"),
+            search.Column(xsi, f"{xsi}/scans/scan/series_description", "desc"),
+        ]
+        return await search.search_rows(viewer, xsi, columns, [search.any_id(xsi, ids)])
+
+    found, skipped = await search.per_type(viewer.types, one)
+    scans: dict[tuple[str, str], str] = {}
+    for rows in found:
+        for r in rows:
+            name = str(r.get("type") or r.get("desc") or "")
+            if r.get("id") in ids and r.get("scan") and name:
+                scans[(str(r["id"]), str(r["scan"]))] = name[:200]
+    sessions: dict[str, set[str]] = {}
+    counts: dict[str, int] = {}
+    for (session, _), name in scans.items():
+        sessions.setdefault(name, set()).add(session)
+        counts[name] = counts.get(name, 0) + 1
+    return {
+        "types": [
+            {"type": name, "sessions": len(held), "scans": counts[name]}
+            for name, held in sorted(sessions.items(), key=lambda t: (-len(t[1]), t[0]))
+        ],
+        "partial": list(skipped),
+    }

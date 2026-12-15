@@ -4,7 +4,7 @@ import pytest
 from data_explorer_app import xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.settings import MIB, Settings
-from fakexnat import FakeXnat, LaunchIds, Session, install, mock_xnat
+from fakexnat import FakeXnat, Session, install, mock_xnat
 from fakexnat import User as XnatUser
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -702,7 +702,7 @@ def test_runs_keep_who_launched_them_the_session_and_status(fake):
         }
         for n, user in ((7, "jsmith"), (8, "alice"))
     ]
-    assert asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds())) == [
+    assert asyncio.run(process.runs(Settings(), "t", "P1")) == [
         {
             "id": n,
             "session": "E1",
@@ -723,8 +723,11 @@ def test_runs_keep_who_launched_them_the_session_and_status(fake):
         }
         for n, user in ((7, "jsmith"), (8, "alice"))
     ]
-    assert [c[1] for c in fake.calls] == ["/xapi/projects/P1/containers"]
-    mine = asyncio.run(process.runs(Settings(), "cara", "P1", LaunchIds()))
+    assert [c[1] for c in fake.calls] == [
+        "/xapi/projects/P1/containers",
+        "/xapi/workflows",
+    ]
+    mine = asyncio.run(process.runs(Settings(), "cara", "P1"))
     assert mine == []
 
 

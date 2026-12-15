@@ -11,7 +11,7 @@ from data_explorer_app.app import create_app
 from data_explorer_app.auth import XNAT_SCOPE, User
 from data_explorer_app.oidc import LOGIN_COOKIE, SESSION_COOKIE, OidcClient
 from data_explorer_app.settings import Settings
-from fakexnat import LaunchIds, mock_xnat
+from fakexnat import mock_xnat
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -99,7 +99,7 @@ def test_an_encoded_dot_segment_never_reaches_xnat(xnat_calls, signed_in):
 
 def test_processing_takes_a_project_id_not_a_dot_segment():
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(process.runs(Settings(), "t", "..", LaunchIds()))
+        asyncio.run(process.runs(Settings(), "t", ".."))
     assert exc.value.status_code == 400
 
 
@@ -113,7 +113,7 @@ def test_a_project_id_xnat_could_not_have_is_refused_everywhere(project):
         viewer.project_scope(project)
     assert exc.value.status_code == 404
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(process.runs(Settings(), "t", project, LaunchIds()))
+        asyncio.run(process.runs(Settings(), "t", project))
     assert exc.value.status_code == 400
 
 

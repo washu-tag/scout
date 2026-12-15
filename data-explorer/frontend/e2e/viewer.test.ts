@@ -51,16 +51,12 @@ function serve(root: string) {
 
 async function launch() {
   try {
-    return await chromium.launch({ channel: 'chrome' });
-  } catch (chrome) {
-    try {
-      return await chromium.launch();
-    } catch {
-      throw new Error(
-        'The image viewer test needs Google Chrome, or Chromium from ' +
-          `"npx playwright-core install chromium". Chrome didn't start: ${(chrome as Error).message}`,
-      );
-    }
+    return await chromium.launch();
+  } catch (e) {
+    throw new Error(
+      'The image viewer test needs Chromium from "npx playwright-core install chromium": ' +
+        (e as Error).message,
+    );
   }
 }
 

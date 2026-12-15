@@ -4,7 +4,7 @@ import json
 import pytest
 from data_explorer_app import process, xnat
 from data_explorer_app.settings import Settings
-from fakexnat import FakeXnat, LaunchIds, install
+from fakexnat import FakeXnat, install
 from fakexnat import User as XnatUser
 from fastapi import HTTPException
 
@@ -295,7 +295,7 @@ def test_runs_name_the_scan_a_scan_command_ran_on(cs):
         container(3, "/archive/experiments/E1/scans/AX CHEST"),
         container(4, "/archive/experiments/E1/resources/NIFTI"),
     ]
-    found = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
+    found = asyncio.run(process.runs(Settings(), "t", "P1"))
     assert [(r["id"], r["session"], r["scan"]) for r in found] == [
         (1, "E1", "3"),
         (2, "E1", None),
@@ -663,24 +663,38 @@ def test_commands_are_every_one_xnat_offers_or_the_sites_list(cs):
     assert [c["wrapperId"] for c in found] == [4]
 
 
-def test_runs_carry_their_launch_from_xnats_workflow_read_once(cs):
-    launches = LaunchIds()
+def test_runs_carry_their_launch_from_the_listing_of_the_projects_workflows(cs):
     cs.containers["P1"] = [
         {"id": n, "wrapper-id": 4, "workflow-id": w, "inputs": [TARGET]}
-        for n, w in ((1, "11"), (2, "12"), (3, None), (4, "../x"))
+        for n, w in ((1, "11"), (2, "12"), (3, None), (4, "../x"), (5, "13"))
     ]
-    cs.jobs = {"11": "bulk-a1", "12": "bulk-a1"}
-    found = asyncio.run(process.runs(Settings(), "t", "P1", launches))
-    assert [r["launch"] for r in found] == ["bulk-a1", "bulk-a1", "", ""]
-    assert sorted(p for p, _ in asked(cs) if p.startswith("/data/workflows/")) == [
-        "/data/workflows/11",
-        "/data/workflows/12",
+    cs.workflows = [
+        {"wfid": 11, "externalId": "P1", "jobID": "bulk-a1", "justification": LAUNCHED},
+        {"wfid": 12, "externalId": "P1", "jobID": "bulk-a1", "justification": LAUNCHED},
+        {"wfid": 13, "externalId": "P11", "jobID": "bulk-z", "justification": LAUNCHED},
     ]
-    cs.calls.clear()
-    asyncio.run(process.runs(Settings(), "t", "P1", launches))
-    assert [p for p, _ in asked(cs)] == ["/xapi/projects/P1/containers"]
+    found = asyncio.run(process.runs(Settings(), "t", "P1"))
+    assert [r["launch"] for r in found] == ["bulk-a1", "bulk-a1", "", "", ""]
+    assert [p for p, _ in posted(cs)] == ["/xapi/workflows"]
+    assert posted(cs)[0][1]["filters"]["externalId"] == {
+        "backend": "sql_string",
+        "like": "P1",
+    }
 
 
+def test_runs_show_without_the_batch_launch_plugin_as_launches_of_their_own(cs):
+    cs.containers["P1"] = [
+        {"id": 1, "wrapper-id": 4, "workflow-id": "11", "inputs": [TARGET]}
+    ]
+    cs.workflows = [
+        {"wfid": 11, "externalId": "P1", "jobID": "bulk-a1", "justification": LAUNCHED}
+    ]
+    cs.plugin = False
+    [found] = asyncio.run(process.runs(Settings(), "t", "P1"))
+    assert (found["id"], found["launch"]) == (1, "")
+
+
+LAUNCHED = "Container launch"
 TARGET = {
     "type": "wrapper-external",
     "name": "session",
@@ -714,7 +728,7 @@ def test_runs_say_when_and_how_each_was_launched(cs):
         ],
     }
     cs.containers["P1"] = [run, {**run, "id": 4, "history": []}]
-    found = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
+    found = asyncio.run(process.runs(Settings(), "t", "P1"))
     assert found[0] == {
         "id": 3,
         "session": "E1",
@@ -754,7 +768,7 @@ def test_runs_say_when_and_how_each_was_launched(cs):
 )
 def test_each_run_says_whether_it_is_over_and_how_it_ended(cs, status, phase, outcome):
     cs.containers["P1"] = [{"id": 1, "status": status, "inputs": [TARGET]}]
-    [run] = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
+    [run] = asyncio.run(process.runs(Settings(), "t", "P1"))
     assert (run["phase"], run["outcome"]) == (phase, outcome)
 
 
@@ -823,7 +837,7 @@ def test_a_runs_launch_time_may_come_as_a_date_string(cs):
         ],
     }
     cs.containers["P1"] = [run]
-    [found] = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
+    [found] = asyncio.run(process.runs(Settings(), "t", "P1"))
     assert found["launched"] == "2026-12-11T09:00:00.000+0000"
 
 
@@ -848,7 +862,7 @@ def test_a_cancelled_run_stays_cancelled_when_kubernetes_reports_it_failed(cs):
     }
     failed = {**run, "id": 22, "history": run["history"][:1] + run["history"][2:]}
     cs.containers["P1"] = [run, failed]
-    found = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
+    found = asyncio.run(process.runs(Settings(), "t", "P1"))
     assert [(r["status"], r["backend"]) for r in found] == [
         ("Failed (Killed)", "kubernetes"),
         ("Failed", "kubernetes"),

@@ -1,7 +1,15 @@
 import { act, renderHook } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { INACTIVE } from './inactive';
-import { projectTile, useLoad } from './ui';
+import {
+  WAIT_FAST_FOR_MS,
+  WAIT_FAST_MS,
+  WAIT_SLOW_MS,
+  projectTile,
+  useLoad,
+  usePoll,
+  useWaitMs,
+} from './ui';
 
 describe('projectTile', () => {
   it('gives every project the user can open one colour, whatever its modality', () => {
@@ -26,14 +34,36 @@ describe('useLoad', () => {
       initialProps: { id: 'a', refresh: 0 },
     });
     await act(async () => answer('A'));
-    expect(result.current).toEqual({ data: 'A', error: null, loading: false });
+    expect(result.current).toEqual({ data: 'A', error: null, loading: false, busy: false });
 
     rerender({ id: 'a', refresh: 1 });
-    expect(result.current).toEqual({ data: 'A', error: null, loading: false });
+    expect(result.current).toEqual({ data: 'A', error: null, loading: false, busy: true });
     await act(async () => answer('A2'));
-    expect(result.current.data).toBe('A2');
+    expect(result.current).toMatchObject({ data: 'A2', busy: false });
 
     rerender({ id: 'b', refresh: 1 });
-    expect(result.current).toEqual({ data: null, error: null, loading: true });
+    expect(result.current).toEqual({ data: null, error: null, loading: true, busy: true });
+  });
+});
+
+describe('polling', () => {
+  it('skips a turn while the last read is still out, and waits less at first', async () => {
+    vi.useFakeTimers();
+    try {
+      const fn = vi.fn();
+      let busy = true;
+      renderHook(() => usePoll(fn, 1000, () => busy));
+      await act(() => vi.advanceTimersByTimeAsync(2500));
+      expect(fn).not.toHaveBeenCalled();
+      busy = false;
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(fn).toHaveBeenCalledTimes(1);
+      const { result } = renderHook(() => useWaitMs(true));
+      expect(result.current).toBe(WAIT_FAST_MS);
+      await act(() => vi.advanceTimersByTimeAsync(WAIT_FAST_FOR_MS));
+      expect(result.current).toBe(WAIT_SLOW_MS);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -25,7 +25,8 @@ function slowApi() {
 describe("the download dialog's check of each session", () => {
   it('stops asking XNAT once the dialog closes', async () => {
     const { ctx, asked, answer } = slowApi();
-    const { unmount } = renderHook(() => useSessionFiles(ctx, sessions(20)));
+    const list = sessions(20);
+    const { unmount } = renderHook(() => useSessionFiles(ctx, list));
     await waitFor(() => expect(asked).toHaveLength(6));
     unmount();
     await answer();
@@ -47,5 +48,33 @@ describe("the download dialog's check of each session", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.checked).toBe(2);
     expect(asked).toHaveLength(14);
+  });
+});
+
+describe('the scan types of more sessions than are checked', () => {
+  it('come from XNAT for every session, with the sample kept for sizes', async () => {
+    const asked: string[][] = [];
+    const api = {
+      scans: async () => [{ id: '1', type: 'T1', desc: 'T1', frames: 10 } as Scan],
+      files: async () => [],
+      scanTypes: async (ids: string[]) => {
+        asked.push(ids);
+        return {
+          types: [
+            { type: 'T1', sessions: 400, scans: 410 },
+            { type: 'RARE', sessions: 1, scans: 2 },
+          ],
+          partial: ['xnat:ctSessionData'],
+        };
+      },
+    };
+    const list = sessions(400);
+    const { result } = renderHook(() => useSessionFiles({ api } as unknown as Ctx, list));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(result.current.data?.types.map(([k]) => k)).toContain('RARE'));
+    expect(asked[0]).toHaveLength(400);
+    const [, rare] = result.current.data!.types.find(([k]) => k === 'RARE')!;
+    expect(rare).toMatchObject({ sessions: 1, scans: 2, exact: true, routine: false });
+    expect(result.current.data?.partial).toEqual(['xnat:ctSessionData']);
   });
 });

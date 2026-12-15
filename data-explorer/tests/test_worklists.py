@@ -924,13 +924,13 @@ def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
     assert (body["launchIds"], body["refused"]) == ({"E1": "bulk-1"}, {"E2": "no"})
     w = as_user("alice").get(f"/api/worklists/{wid}").json()
     items = {
-        i["id"]: (i["launchedBy"], i["launchId"], i["launchError"]) for i in w["items"]
+        i["id"]: (i["launchedBy"], i["launchIds"], i["launchError"]) for i in w["items"]
     }
     assert items == {
-        "E1": ("bob", "bulk-1", None),
-        "E2": ("bob", None, "no"),
-        "E3": (None, None, None),
-        "E4": (None, None, None),
+        "E1": ("bob", ["bulk-1"], None),
+        "E2": ("bob", [], "no"),
+        "E3": (None, [], None),
+        "E4": (None, [], None),
     }
     assert w["launchedAt"] == body["launchedAt"]
     assert [a["detail"] for a in w["activity"] if a["action"] == "launched"] == [
@@ -961,16 +961,16 @@ def test_a_scan_launch_records_each_sessions_scans_taken_and_refused(as_user, la
     body = alice.post(f"/api/worklists/{wid}/launch", json={"scans": targets}).json()
     assert (body["launchIds"], body["refused"]) == ({"E1": "bulk-1"}, {"E2": "no"})
     items = {
-        i["id"]: (i["launchId"], i["launchError"], i["launchTargets"])
+        i["id"]: (i["launchIds"], i["launchError"], i["launchTargets"])
         for i in alice.get(f"/api/worklists/{wid}").json()["items"]
     }
     assert items["E1"] == (
-        "bulk-1",
+        ["bulk-1"],
         None,
         {"launched": ["3"], "refused": {"4": "not this one"}},
     )
-    assert items["E2"] == (None, "no", {"launched": [], "refused": {"3": "no"}})
-    assert items["E3"] == (None, None, None)
+    assert items["E2"] == ([], "no", {"launched": [], "refused": {"3": "no"}})
+    assert items["E3"] == ([], None, None)
     session = alice.post(
         f"/api/worklists/{make(alice, kind='process', command=DEBUG)}/launch",
         json={"sessions": ["E1"]},
@@ -1022,9 +1022,26 @@ def test_a_worklist_launches_only_on_scans_its_choice_picks(as_user, launches):
     url = f"/api/worklists/{wid}/launch"
     picked = [{"session": "E1", "scan": "3"}, {"session": "E2", "scan": "3"}]
     assert alice.post(url, json={"scans": picked}).status_code == 200
-    other = alice.post(url, json={"scans": [{"session": "E1", "scan": "4"}]})
-    assert other.status_code == 400
-    assert len(bulk(launches)) == 1
+    rerun = alice.post(
+        url,
+        json={
+            "scans": [{"session": "E1", "scan": "3"}, {"session": "E2", "scan": "4"}]
+        },
+    ).json()
+    assert (rerun["launched"], rerun["failed"]) == (1, 1)
+    assert rerun["launchIds"] == {"E1": "bulk-2"}
+    assert rerun["refused"] == {"E2": process.NOT_PICKED}
+    assert rerun["scans"]["E2"] == {
+        "launched": [],
+        "refused": {"4": process.NOT_PICKED},
+    }
+    sent = bulk(launches)[-1][2]["scan"]
+    assert json.loads(sent) == ["/archive/experiments/E1/scans/3"]
+    other = alice.post(url, json={"scans": [{"session": "E1", "scan": "4"}]}).json()
+    assert (other["launched"], other["refused"]) == (0, {"E1": process.NOT_PICKED})
+    assert len(bulk(launches)) == 2
+    items = {i["id"]: i for i in alice.get(f"/api/worklists/{wid}").json()["items"]}
+    assert items["E1"]["launchError"] == process.NOT_PICKED
 
 
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
@@ -1037,10 +1054,40 @@ def test_an_items_latest_launch_replaces_the_one_before(as_user, launches):
     again = alice.post(url, json={"sessions": ["E2"]}).json()
     assert again["launchIds"] == {"E2": "bulk-2"}
     items = {
-        i["id"]: (i["launchId"], i["launchError"])
+        i["id"]: (i["launchIds"], i["launchError"])
         for i in alice.get(f"/api/worklists/{wid}").json()["items"]
     }
-    assert (items["E1"], items["E2"]) == (("bulk-1", None), ("bulk-2", None))
+    assert (items["E1"], items["E2"]) == ((["bulk-1"], None), (["bulk-2"], None))
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_a_session_split_over_batches_keeps_every_launch_and_scan(as_user, launches):
+    launches.refused_targets["/archive/experiments/E1/scans/6"] = "not this one"
+    alice = as_user("alice")
+    scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
+    wid = make(alice, kind="process", command=scan)
+    url = f"/api/worklists/{wid}/launch"
+
+    def launch(scans, group):
+        targets = [{"session": "E1", "scan": s} for s in scans]
+        return alice.post(url, json={"scans": targets, "group": group})
+
+    assert launch(["3", "4"], "g1").status_code == 200
+    assert launch(["5", "6"], "g1").status_code == 200
+
+    def item():
+        w = alice.get(f"/api/worklists/{wid}").json()
+        i = next(i for i in w["items"] if i["id"] == "E1")
+        return i["launchIds"], i["launchError"], i["launchTargets"]
+
+    assert item() == (
+        ["bulk-1", "bulk-2"],
+        None,
+        {"launched": ["3", "4", "5"], "refused": {"6": "not this one"}},
+    )
+    launch(["3"], "g2")
+    assert item() == (["bulk-3"], None, {"launched": ["3"], "refused": {}})
+    assert launch(["3"], "not a group!").status_code == 422
 
 
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
@@ -1081,14 +1128,20 @@ def test_the_command_cant_change_while_a_launch_waits_on_xnat(
     wid = make(alice, kind="process", command=DEBUG)
     other = {**DEBUG, "wrapperId": 5, "label": "debug-scan"}
     url = f"/api/worklists/{wid}"
+    store = alice.app.state.worklists
     during = []
     launch = process.launch
 
     async def slow(*args, **kwargs):
         change = {"kind": "process", "command": other}
         try:
-            await alice.app.state.worklists.update("alice", wid, change)
+            await store.update("alice", wid, change)
             during.append(200)
+        except HTTPException as exc:
+            during.append(exc.status_code)
+        try:
+            async with store.launch_lock(wid):
+                during.append(200)
         except HTTPException as exc:
             during.append(exc.status_code)
         return await launch(*args, **kwargs)
@@ -1097,15 +1150,16 @@ def test_the_command_cant_change_while_a_launch_waits_on_xnat(
     launches.down_projects.add("P1")
     failed = alice.post(f"{url}/launch", json={"sessions": ["E1"]})
     assert failed.status_code == 502
-    assert during[0] == 409
+    assert during == [409, 409]
     w = alice.get(url).json()
     assert (w["launchedAt"], w["command"]["wrapperId"]) == (None, 4)
+    monkeypatch.setattr(process, "launch", launch)
+    changed = alice.patch(url, json={"kind": "process", "command": other})
+    assert changed.status_code == 200
     launches.down_projects.clear()
     assert alice.post(f"{url}/launch", json={"sessions": ["E1"]}).status_code == 200
-    assert during[1] == 409
-    assert (
-        alice.patch(url, json={"kind": "process", "command": other}).status_code == 409
-    )
+    back = alice.patch(url, json={"kind": "process", "command": DEBUG})
+    assert back.status_code == 409
 
 
 @pytest.mark.parametrize("outage", [PoolTimeout, psycopg.OperationalError])

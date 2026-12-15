@@ -1,4 +1,5 @@
-/* Working through a worklist one session at a time: its task beside the session's page. */
+/* Working through a worklist one session at a time: its task beside the session's page, except
+ scan QC, whose task shows the session's scans itself. */
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx } from './ctx';
@@ -8,7 +9,9 @@ import { ImageViewer } from './viewer';
 import { fmt } from './format';
 import { viewable } from './dicom';
 import { projectRoles, xnatProject } from './inactive';
-import { COMPLETE_AGAIN, RunPanel, RunSheet, RunTable, useScanNames } from './process';
+import { remember } from './lists';
+import { RunSheet } from './process';
+import { COMPLETE_AGAIN, RunPanel, RunTable, useScanNames } from './runview';
 import { launchSummary } from './runs';
 import {
   RERUN,
@@ -66,7 +69,7 @@ export function Runner({
   const item: Item | undefined = w.items[i];
   const session = ctx.route.session ? known.map.get(ctx.route.session) : undefined;
   const [rev, setRev] = useState(0);
-  const p = progress(w, runs.runs, ctx.me.username);
+  const p = progress(w, runs.runs);
   const nav = ctx.nav;
   const wid = w.id;
   const go = useCallback(
@@ -134,7 +137,8 @@ export function Runner({
         </div>
       </div>
     );
-  const [label, tone] = status(w, item, runs.runs?.get(item.id), me);
+  const below = !!ctx.route.scan || w.kind !== 'qc';
+  const [label, tone] = status(w, item, runs.runs?.get(item.id));
   const run = WAITING.includes(label) ? undefined : summary(runs.runs?.get(item.id));
   const by =
     w.kind === 'process'
@@ -253,7 +257,7 @@ export function Runner({
       <div className="page detail wl-page">
         {session ? (
           <>
-            <div className="detail-in" style={{ paddingBottom: 0 }}>
+            <div className="detail-in" style={below ? { paddingBottom: 0 } : undefined}>
               {w.kind === 'qc' && (
                 <QcPanel
                   key={`${item.id}${item.qc ? item.qc.at : ''}`}
@@ -295,12 +299,14 @@ export function Runner({
             {ctx.route.scan ? (
               <ScanView key={session.id + ctx.route.scan} ctx={ctx} session={session} />
             ) : (
-              <SessionDetail
-                key={session.id + rev}
-                ctx={ctx}
-                session={session}
-                tab={w.kind === 'process' ? 'files' : undefined}
-              />
+              below && (
+                <SessionDetail
+                  key={session.id + rev}
+                  ctx={ctx}
+                  session={session}
+                  tab={w.kind === 'process' ? 'files' : undefined}
+                />
+              )
             )}
           </>
         ) : known.loading ? (
@@ -333,6 +339,7 @@ function QcPanel({
   readOnly: boolean;
 }) {
   const scans = useLoad(() => ctx.api.scans(session.id), [session.id]);
+  useEffect(() => remember(session.id), [session.id]);
   const list = (scans.data || []).filter(viewable);
   const [ratings, setRatings] = useState<Record<string, string>>(() => ({
     ...((item.qc && item.qc.scans) || {}),
@@ -650,14 +657,14 @@ function ProcessPanel({
   const w = wl.w;
   const [launching, setLaunching] = useState(false);
   const all = runs.runs?.get(session.id) || [];
-  const [state] = runState(ctx.me.username, item, all);
+  const [state] = runState(item, all);
   // Why this session's runs aren't known yet: still being read, or XNAT failed to list them.
   const project = xnatProject(session);
   const unknown = !runs.runs
     ? runs.error
       ? runs.error.message
       : 'Reading the runs…'
-    : runs.failed.includes(project) && !runs.runs.has(session.id)
+    : runs.failed.includes(project)
       ? `XNAT did not list the runs in ${project}.`
       : '';
   const onScans = w.command?.level === 'scan';
@@ -758,7 +765,7 @@ function ProcessPanel({
           warn={state === 'Complete' ? COMPLETE_AGAIN : undefined}
           canEdit={w.role === 'owner'}
           onSave={(patch) => wl.update(patch)}
-          launchWith={(targets, inputs) => ctx.api.launchList(w.id, targets, inputs)}
+          launchWith={(targets, inputs, group) => ctx.api.launchList(w.id, targets, inputs, group)}
           onLaunched={(_c, r) => launched(r)}
           onClose={() => setLaunching(false)}
         />

@@ -173,6 +173,8 @@ export function localLists(
     save();
     return later(v);
   };
+  // Each item's last launch group, by worklist and session.
+  const groups = new Map<string, string>();
   return {
     lists: async () =>
       later(
@@ -354,7 +356,7 @@ export function localLists(
       log(w, 'unshared', null, { with: who });
       return done({ ok: true });
     },
-    launchList: async (id, targets, inputs) => {
+    launchList: async (id, targets, inputs, group) => {
       const w = get(id);
       if (w.kind !== 'process' || !w.command)
         fail(400, 'Only a processing worklist launches a command.');
@@ -367,11 +369,20 @@ export function localLists(
         w.launchedAt = at;
         for (const i of w.items)
           if (i.id in ids || i.id in refused) {
+            const more = group && groups.get(`${id} ${i.id}`) === group;
+            const taken = r.scans?.[i.id] ?? null;
             i.launchedBy = me.username;
             i.launchedAt = at;
-            i.launchId = ids[i.id] ?? null;
-            i.launchError = refused[i.id] ?? null;
-            i.launchTargets = r.scans?.[i.id] ?? null;
+            i.launchIds = [...(more ? i.launchIds || [] : []), ...(ids[i.id] ? [ids[i.id]] : [])];
+            i.launchError = i.launchIds.length ? null : (refused[i.id] ?? null);
+            i.launchTargets =
+              more && i.launchTargets && taken
+                ? {
+                    launched: [...i.launchTargets.launched, ...taken.launched],
+                    refused: { ...i.launchTargets.refused, ...taken.refused },
+                  }
+                : taken;
+            if (group) groups.set(`${id} ${i.id}`, group);
           }
         log(w, 'launched', null, { sessions: r.launched });
         save();

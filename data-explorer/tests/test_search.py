@@ -1303,3 +1303,29 @@ def test_find_and_lookup_take_only_same_origin_json(fake, signed_in, origin):
         ).status_code
         == 405
     )
+
+
+# Scan types of many sessions.
+
+
+def test_the_scan_types_of_sessions_come_from_one_search_per_type(fake, signed_in):
+    fake.scans["E00"] = [
+        {"ID": "1", "type": "T1", "series_description": "T1 MPRAGE"},
+        {"ID": "2", "type": "", "series_description": "Localizer"},
+    ]
+    fake.scans["E02"] = [{"ID": "1", "type": "T1", "series_description": "T1"}]
+    fake.scans["E01"] = [{"ID": "4", "type": "CHEST", "series_description": "Chest"}]
+    found = run(views.scan_types(viewer(), ["E00", "E01", "E02"]))
+    assert found == {
+        "types": [
+            {"type": "T1", "sessions": 2, "scans": 2},
+            {"type": "CHEST", "sessions": 1, "scans": 1},
+            {"type": "Localizer", "sessions": 1, "scans": 1},
+        ],
+        "partial": [],
+    }
+    fake.broken.add(CT)
+    assert run(views.scan_types(viewer(), ["E00", "E01"]))["partial"] == [CT]
+    client = signed_in("alice")
+    answer = client.post("/api/sessions/scan-types", json={"ids": ["E00"]})
+    assert {t["type"] for t in answer.json()["types"]} == {"T1", "Localizer"}

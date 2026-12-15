@@ -83,8 +83,32 @@ export const jobName = (job: DownloadRecord, sessions: Session[]) =>
 interface Entry {
   sid: string;
   url: string | null;
+  // The file's path in XNAT, which orders the entries the same way every time.
+  from: string;
   path: string[];
   size: number;
+}
+
+/** ``name`` with ``-n`` before its extension. */
+const numbered = (name: string, n: number) => {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? `${name.slice(0, dot)}-${n}${name.slice(dot)}` : `${name}-${n}`;
+};
+/** Gives every entry a path no other has on disk, where case doesn't count: in their sessions'
+ order, then by their paths in XNAT, a later entry whose path is taken gets a number. The same
+ listing gives the same paths, so a resume finds its files. */
+function ownPaths(entries: Entry[], sessions: Session[]) {
+  const order = new Map(sessions.map((s, n) => [s.id, n]));
+  entries.sort((a, b) => order.get(a.sid)! - order.get(b.sid)! || a.from.localeCompare(b.from));
+  const taken = new Set<string>();
+  for (const e of entries) {
+    const key = (p: string[]) => p.join('/').toLowerCase();
+    let path = e.path;
+    for (let n = 2; taken.has(key(path)); n++)
+      path = [...e.path.slice(0, -1), numbered(e.path[e.path.length - 1], n)];
+    taken.add(key(path));
+    e.path = path;
+  }
 }
 
 interface Plan {
@@ -153,6 +177,7 @@ export async function listFiles(
           entries.push({
             sid: s.id,
             url: ctx.api.downloadUrl(f.path),
+            from: f.path,
             path: [...head, ...folder, ...f.name.split('/').map(safe)],
             size: f.size,
           });
@@ -163,6 +188,7 @@ export async function listFiles(
     },
     { onEach: () => onProgress(++listed) },
   );
+  ownPaths(entries, sessions);
   return { entries, perSession };
 }
 
