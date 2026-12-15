@@ -750,9 +750,7 @@ function ProcessPanel({
               ? `Launched ${since}. Waiting to start.`
               : state === 'Did not start'
                 ? `Launched ${since}, but it didn't start: ${whyNotStarted(item)} `
-                : state === 'Launched'
-                  ? `${nameOf(w, item.launchedBy)} launched it ${since}.`
-                  : 'Not run yet.')}
+                : 'Not run yet.')}
           {!unknown && state === 'Did not start' && (
             <OutLink
               ctx={ctx}

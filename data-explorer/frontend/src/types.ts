@@ -712,7 +712,6 @@ export interface Api extends ListStore {
   /** Every target of these bulk launches XNAT made a workflow for: of the user's own launches, or
    with ``mine`` false, of anyone's in projects the user can read. */
   launchTargets(launches: string[], since?: string): Promise<LaunchTarget[]>;
-  /** Tells the launchpad of the user's launches that have ended; says how many are still going. */
   /** Sends the notices of the user's launches that have ended: how many launches are still
    going, how many ended ones weren't sent this time, and how many were. */
   notifyRuns(): Promise<{ going: number; unsent: number; sent: number }>;

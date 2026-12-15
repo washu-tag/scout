@@ -79,7 +79,7 @@ export const rerunScans = (runs: Run[]) => toRerun(runs).flatMap((r) => (r.scan 
 
 export const RERUN = ['Failed', 'Cancelled', 'Did not start'];
 // States of a launch from the worklist that has no run in XNAT yet.
-export const WAITING = ['Starting', 'Did not start', 'Launched'];
+export const WAITING = ['Starting', 'Did not start'];
 /** What a launch went out to run on one session: its bulk launches, the scans XNAT took (null for a
  session command), those it refused, and why it took nothing. */
 export interface Expected {

@@ -98,14 +98,14 @@ export async function commandOf(ctx: Ctx, r: Run, fallback: string): Promise<Wor
   };
 }
 
-/** The bulk launches XNAT ran a launch in, one per project and batch. */
+/** The bulk launches XNAT ran a launch in, one per project. */
 export const launchesOf = (r: Launched) => [...new Set(Object.values(r.launchIds || {}))];
 
 /** What a launch did, in a sentence. */
 export const launchSummary = (r: Launched) =>
   `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}${r.skipped ? ` ${fmt.plural(r.skipped, 'scan')} left out: this command doesn't take ${r.skipped === 1 ? 'its' : 'their'} type.` : ''}${r.unrecorded ? ` ${r.unrecorded}` : ''}`;
 
-/** What a launch expected on one session, from its answer over every batch. */
+/** What a launch expected on one session, from its answer. */
 export const expectedIn = (r: Launched, session: string): Expected => ({
   launches: r.launchIds?.[session] ? [r.launchIds[session]] : [],
   scans: r.scans?.[session]?.launched ?? null,

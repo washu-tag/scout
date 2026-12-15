@@ -109,7 +109,7 @@ and namespace use the `data-explorer` id too.
   series description holds one of the words the owner keeps on the worklist; rerunning one runs
   only the scans whose last run failed or that did not start. A processing worklist reads
   its runs project by project; a project XNAT fails to list is named, read again every 10
-  seconds, and its sessions aren't offered a launch until it lists them again. A worklist keeps,
+  seconds (8 while a run or launch is going), and its sessions aren't offered a launch until it lists them again. A worklist keeps,
   for each session, the scans its latest launch took and those XNAT refused. Scans whose
   IDs hold spaces or commas are left out. A
   worklist runs its command on the sessions not run yet, reruns the ones that failed, were
