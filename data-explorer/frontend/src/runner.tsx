@@ -19,6 +19,7 @@ import {
   WAITING,
   byScan,
   latestOf,
+  noWorkflowYet,
   ownRuns,
   runState,
   scansToRerun,
@@ -730,7 +731,7 @@ function ProcessPanel({
           !unknown &&
           (state === 'Not run' ||
             state === 'Complete' ||
-            state === 'Starting' ||
+            (state === 'Starting' && noWorkflowYet(item)) ||
             RERUN.includes(state)) && (
             <button className="btn sm primary" onClick={() => setLaunching(true)}>
               {state === 'Not run'

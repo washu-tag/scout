@@ -1,7 +1,15 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
-import { ownRuns, runState, scansToRerun, settle, settleLaunch, whyNotStarted } from './runmodel';
+import {
+  noWorkflowYet,
+  ownRuns,
+  runState,
+  scansToRerun,
+  settle,
+  settleLaunch,
+  whyNotStarted,
+} from './runmodel';
 import type { LaunchTarget, Run, Worklist, WorklistItem } from './types';
 import { ranAs } from './sample';
 import { launchSummary } from './runs';
@@ -70,7 +78,7 @@ describe('the one rule for when a launch is done', () => {
     });
     expect(
       settle({ launches: [], scans: null, refused: {}, error: 'Refused.' }, undefined),
-    ).toEqual({ live: false, notStarted: ['Refused.'], ended: [] });
+    ).toEqual({ live: false, notStarted: ['Refused.'], ended: [], missing: 0 });
   });
 });
 
@@ -81,6 +89,20 @@ describe('a launch from Data Explorer made elsewhere', () => {
     const two = [one, target('final', true, '', 'L2')];
     expect(settleLaunch('L2', null, two, { taken: 2, pending: false }).live).toBe(false);
     expect(settleLaunch('L2', null, two, { taken: 2, pending: true }).live).toBe(true);
+  });
+});
+
+describe('a worklist item still starting', () => {
+  it('may be run again only where an expected target has no workflow', () => {
+    expect(noWorkflowYet(item({ targets: [target('live', false)] }))).toBe(false);
+    expect(noWorkflowYet(item({ targets: [target('live', true)] }))).toBe(false);
+    expect(noWorkflowYet(item({ targets: [] }))).toBe(true);
+    expect(noWorkflowYet(item())).toBe(false);
+    expect(
+      settle({ launches: ['L2'], scans: ['3', '4'], refused: {}, error: null }, [
+        target('live', false),
+      ]).missing,
+    ).toBe(1);
   });
 });
 

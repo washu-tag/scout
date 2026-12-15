@@ -583,7 +583,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   };
   const stands = (named || []).map((l) =>
     empty.includes(l)
-      ? { live: false, notStarted: [], ended: [] }
+      ? { live: false, notStarted: [], ended: [], missing: 0 }
       : settleLaunch(l, made.get(l) || null, targets, counted(l)),
   );
   const done = (named || []).filter((_, n) => !stands[n].live).join('\n');

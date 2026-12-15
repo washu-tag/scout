@@ -15,6 +15,7 @@ import {
   WAITING,
   isLive,
   latestOf,
+  noWorkflowYet,
   ownRuns,
   runState,
   scansToRerun,
@@ -162,7 +163,7 @@ function Overview({
       : [];
   const starting =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => current(i) && stateOf(i)[0] === 'Starting')
+      ? w.items.filter((i) => current(i) && stateOf(i)[0] === 'Starting' && noWorkflowYet(i))
       : [];
   // A scan command reruns only the scans whose last run did not finish or that did not start.
   const failedScans = (ids: string[]) =>
