@@ -82,4 +82,13 @@ describe('the Cornerstone viewer', async () => {
     v.reset();
     expect(cs.vp.props.voiRange).toEqual({ lower: 0, upper: 86 });
   });
+
+  it('steps from the image it last went to, before Cornerstone shows it', async () => {
+    const v = await open(document.createElement('div'), { urls }, () => {});
+    v.step(1);
+    v.step(1);
+    v.step(1);
+    await new Promise((ok) => setTimeout(ok));
+    expect(cs.vp.index).toBe(8);
+  });
 });

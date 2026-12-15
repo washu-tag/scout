@@ -6,7 +6,7 @@ import type { ImageSource, Scan, Session } from './types';
 import { ImageViewer } from './viewer';
 
 const calls = vi.hoisted(() => ({
-  go: [] as number[],
+  at: [] as number[],
   preset: [] as number[][],
   source: [] as unknown[],
 }));
@@ -16,8 +16,12 @@ vi.mock('./cornerstone', () => ({
     calls.source.push(source);
     report = onState;
     onState({ index: 4, count: 10, loaded: 3, width: 1500, center: -600, zoom: 1 });
+    // Moves as Cornerstone would, without reporting the new image, as when keys repeat fast.
+    let at = 4;
+    const go = (i: number) => calls.at.push((at = Math.max(0, Math.min(9, i))));
     return {
-      go: (i: number) => calls.go.push(i),
+      go,
+      step: (d: number) => go(at + d),
       windowBy: () => {},
       preset: (w: number, c: number) => calls.preset.push([w, c]),
       zoomBy: () => {},
@@ -36,7 +40,7 @@ const ctxWith = (images: (s: string, sc: Scan) => Promise<ImageSource | null>) =
 
 describe('the image viewer', () => {
   beforeEach(() => {
-    calls.go.length = 0;
+    calls.at.length = 0;
     calls.preset.length = 0;
     calls.source.length = 0;
   });
@@ -62,9 +66,23 @@ describe('the image viewer', () => {
     fireEvent.keyDown(stage, { key: 'PageUp' });
     fireEvent.keyDown(stage, { key: 'End' });
     fireEvent.wheel(stage.firstElementChild!, { deltaY: -40 });
-    expect(calls.go).toEqual([5, -6, 9, 3]);
+    expect(calls.at).toEqual([5, 0, 9, 8]);
     fireEvent.click(screen.getByRole('button', { name: 'Bone' }));
     expect(calls.preset).toEqual([[1800, 400]]);
+  });
+
+  it('keeps every step of a fast key repeat', async () => {
+    render(
+      <ImageViewer
+        ctx={ctxWith(async () => ({ urls: ['/a.dcm'] }))}
+        session={session}
+        scan={scan()}
+      />,
+    );
+    const stage = await screen.findByLabelText('Image 5 of 10, scan 2');
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(stage, { key: 'ArrowDown' });
+    fireEvent.wheel(stage.firstElementChild!, { deltaY: 40 });
+    expect(calls.at.at(-1)).toBe(8);
   });
 
   it('says so when a scan has no images, without asking for any', async () => {

@@ -24,6 +24,8 @@ export interface ViewState {
 
 export interface Viewer {
   go(index: number): void;
+  /** Moves by ``delta`` images from the one it last went to, shown yet or not. */
+  step(delta: number): void;
   windowBy(dx: number, dy: number): void;
   preset(width: number, center: number): void;
   zoomBy(factor: number): void;
@@ -156,6 +158,12 @@ export async function open(
   loaded = 1;
   report();
   const opening = vp.getProperties().voiRange;
+  let target = vp.getCurrentImageIdIndex();
+  const go = (index: number) => {
+    if (closed) return;
+    target = Math.max(0, Math.min(ids.length - 1, index));
+    void vp.setImageIdIndex(target);
+  };
 
   // The rest of the series outward from the middle, then into slice order.
   void (async () => {
@@ -177,11 +185,11 @@ export async function open(
     if (closed) return;
     const order = sorted(ids);
     if (order && order.some((id, i) => id !== ids[i])) {
-      const at = order.indexOf(ids[vp.getCurrentImageIdIndex()]);
+      target = order.indexOf(ids[target]);
       const { voiRange } = vp.getProperties();
       const camera = vp.getCamera();
       ids = order;
-      await vp.setStack(ids, at);
+      await vp.setStack(ids, target);
       if (voiRange) vp.setProperties({ voiRange });
       vp.setCamera(camera);
       vp.render();
@@ -190,10 +198,8 @@ export async function open(
   })();
 
   return {
-    go: (index) => {
-      if (closed) return;
-      void vp.setImageIdIndex(Math.max(0, Math.min(ids.length - 1, index)));
-    },
+    go,
+    step: (delta) => go(target + delta),
     windowBy: (dx, dy) => {
       const range = vp.getProperties().voiRange;
       if (!range) return;

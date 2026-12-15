@@ -70,7 +70,7 @@ function Stage({
     const wheel = (ev: WheelEvent) => {
       if (!viewer.current) return;
       ev.preventDefault();
-      go(index + (ev.deltaY > 0 ? 1 : -1));
+      viewer.current.step(ev.deltaY > 0 ? 1 : -1);
     };
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
@@ -122,12 +122,12 @@ function Stage({
           const v = viewer.current;
           if (!v) return;
           const keys: Record<string, () => void> = {
-            ArrowDown: () => go(index + 1),
-            ArrowRight: () => go(index + 1),
-            ArrowUp: () => go(index - 1),
-            ArrowLeft: () => go(index - 1),
-            PageDown: () => go(index + 10),
-            PageUp: () => go(index - 10),
+            ArrowDown: () => v.step(1),
+            ArrowRight: () => v.step(1),
+            ArrowUp: () => v.step(-1),
+            ArrowLeft: () => v.step(-1),
+            PageDown: () => v.step(10),
+            PageUp: () => v.step(-10),
             Home: () => go(0),
             End: () => go(count - 1),
             '+': () => v.zoomBy(1.25),
