@@ -218,10 +218,12 @@ metric `read_failures_total` names the `call`:
 - `settings`: `event=protected_settings_unreadable` or
   `event=full_read_list_failed step=protected`. No change is made while either site
   setting cannot be read.
-- `profiles`: `event=profiles_read_failed`. Account sync's read of every account's
-  enabled and verified flags (`GET /xapi/users/profiles`, every 15 minutes) failed. Until
-  the read succeeds, account sync plans no disable and no enable, and every blocked user
-  stays blocked; the reconciler tries the read again every minute.
+- `profiles`: `event=profiles_read_failed` (WARNING once per `status`, then DEBUG while
+  the same `status` repeats). Account sync's read of every account's enabled and verified
+  flags (`GET /xapi/users/profiles`, every 15 minutes) failed. Until the read succeeds,
+  account sync plans no disable and no enable for an account, except an account that a
+  live read, the read after a change or a create call has read since the failure, and
+  every blocked user stays blocked; the reconciler tries the read again every minute.
 
 Check XNAT's log for the failing request (the `status` field gives XNAT's answer).
 
