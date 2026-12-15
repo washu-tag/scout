@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from scout_report_viewer.app import create_app
 from scout_report_viewer.models import MAX_READ_REPORTS_IDS
+from scout_report_viewer.routes.reports import MAX_QUERY_ROWS
 
 
 def _read(client, auth_headers, body):
@@ -176,3 +177,53 @@ def test_hits_parse_from_either_json_encoding() -> None:
     assert obj is not None and (obj.start, obj.end) == (3, 9)
     assert _one_hit({"field": "x", "pos": 0, "len": 6}) is None
     assert _one_hit("junk") is None
+
+
+def _rows(n: int) -> list[dict]:
+    return [{"epic_mrn": f"M{i}", "n": 3} for i in range(n)]
+
+
+def test_query_returns_at_most_the_cap_and_says_it_cut(auth_headers, fake_trino):
+    fake_trino(["epic_mrn", "n"], _rows(MAX_QUERY_ROWS + 50))
+    with TestClient(create_app()) as client:
+        r = client.post(
+            "/api/reports/query",
+            json={
+                "sql": "SELECT epic_mrn, count(*) AS n FROM reports_latest GROUP BY 1"
+            },
+            headers=auth_headers,
+        )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["rows"]) == MAX_QUERY_ROWS
+    assert body["truncated"] is True
+
+
+def test_query_at_the_cap_is_not_truncated(auth_headers, fake_trino):
+    fake_trino(["epic_mrn", "n"], _rows(MAX_QUERY_ROWS))
+    with TestClient(create_app()) as client:
+        r = client.post(
+            "/api/reports/query", json={"sql": "SELECT 1"}, headers=auth_headers
+        )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["rows"]) == MAX_QUERY_ROWS
+    assert body["truncated"] is False
+
+
+def test_query_from_file_returns_at_most_the_cap(auth_headers, fake_trino):
+    fake_trino(["epic_mrn", "n"], _rows(MAX_QUERY_ROWS + 1))
+    with TestClient(create_app()) as client:
+        r = client.post(
+            "/api/reports/query/from-file",
+            files={"file": ("cohort.csv", b"accession_number\nACC1\n", "text/csv")},
+            data={
+                "id_column": "accession_number",
+                "sql": "SELECT epic_mrn, 1 AS n FROM reports_latest WHERE {{cohort}}",
+            },
+            headers=auth_headers,
+        )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["rows"]) == MAX_QUERY_ROWS
+    assert body["truncated"] is True
