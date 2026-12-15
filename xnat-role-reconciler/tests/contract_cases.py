@@ -209,7 +209,8 @@ SESSION_CASES = [
 #
 # A sequence case runs its setup, then its steps in order, one second apart.
 # Paths and JSON bodies name the case's accounts through placeholders:
-# {login}, {login2}, {login3} (XNAT logins), {user}, {user2} (Keycloak
+# {login}, {login2}, {login3} (XNAT logins), {login_recased} ({login} in
+# upper case), {user}, {user2} (Keycloak
 # usernames of their auth links) and {missing} (a login no account has). Each
 # placeholder has a random suffix against the real services.
 #
@@ -225,7 +226,12 @@ SESSION_CASES = [
 # enabled, verified), "profiles-three" (the rows of "three" with their flags),
 # "profiles-login-disabled" ({login}'s row: enabled false, verified true),
 # "profiles-omit-login" (no row for {login}), "caller-profile" (on 200, the
-# profile of the signed-in account).
+# profile of the signed-in account), "no-keycloak-link" (no openid/keycloak
+# auth row).
+#
+# A step with `real_unverified` has a status taken from source reading only:
+# the fake must answer it, and the real run records the real answer as a
+# warning instead of failing.
 
 
 @dataclass(frozen=True)
@@ -235,6 +241,7 @@ class Step:
     status: int | tuple[int, ...]
     body: str = "any"
     json: dict | None = None
+    real_unverified: bool = False
 
 
 @dataclass(frozen=True)
@@ -335,6 +342,36 @@ XNAT_SEQUENCE_CASES = [
         (
             post(201, create("{login}", "{user}")),
             read(body="keycloak-link-only", path="/xapi/users/authDetails/{login}/"),
+        ),
+    ),
+    # XNAT 1.10.2.x compares logins case-sensitively (ADR 0049): a login in
+    # another letter case makes a second account and leaves the first one's
+    # auth link alone.
+    SequenceCase(
+        "create-login-case-differs",
+        "linked",
+        (
+            post(201, create("{login_recased}")),
+            read(body="keycloak-link-only", path="/xapi/users/authDetails/{login}/"),
+        ),
+    ),
+    # XNAT 1.10.2.x saves the account before the openid plugin 2.0.0 auth
+    # link (ADR 0049); a Keycloak username already linked on another account
+    # is expected to fail the link save, leaving the account without an auth
+    # row. The fake answers 500; the real status is unverified.
+    SequenceCase(
+        "create-link-on-another-account",
+        "linked",
+        (
+            Step(
+                "POST",
+                "/xapi/users",
+                500,
+                json=create("{login2}", "{user}"),
+                real_unverified=True,
+            ),
+            read(body="no-keycloak-link", path="/xapi/users/authDetails/{login2}/"),
+            read(path="/xapi/users/{login2}/"),
         ),
     ),
     SequenceCase(
