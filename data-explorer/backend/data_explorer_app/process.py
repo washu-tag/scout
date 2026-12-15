@@ -5,6 +5,7 @@ launch what."""
 
 import asyncio
 import hashlib
+import itertools
 import json
 import math
 import re
@@ -384,7 +385,8 @@ async def workflows(
     """The Container Service workflows of the last `days` days the user may see in any project,
     or only those they launched, or only those of the bulk launch `job` or in `project`, newest
     first, from the batch launch plugin's listing, and whether the listing was cut at
-    WORKFLOW_PAGES pages, so older ones may be left out. The same listing for the same user is
+    WORKFLOW_PAGES pages, so older ones may be left out; one launch's is never cut. The same
+    listing for the same user is
     answered from memory for LISTING_FRESH seconds."""
     key = (_user_key(token), login if mine else None, days, job, project)
     return await _LISTED.get(
@@ -416,7 +418,8 @@ async def _workflows(
         if part:
             filters[name] = {"backend": "sql_string", "like": part}
     out = []
-    for page in range(1, WORKFLOW_PAGES + 1):
+    # One launch's listing is read to its end; it holds no more than that launch.
+    for page in itertools.count(1) if job else range(1, WORKFLOW_PAGES + 1):
         body = {
             "data_type": "xdat:user",
             "sortable": True,

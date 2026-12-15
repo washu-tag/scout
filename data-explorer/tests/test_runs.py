@@ -259,6 +259,18 @@ def test_a_launch_the_listings_cut_splits_is_read_whole(monkeypatch):
     assert ([(d["launch"], d["sessions"]) for d in done], going) == ([("B", 2)], 1)
 
 
+def test_a_launchs_listing_is_read_to_its_end_past_the_cut(monkeypatch):
+    monkeypatch.setattr(process, "WORKFLOW_PAGE", 2)
+    monkeypatch.setattr(process, "WORKFLOW_PAGES", 2)
+    fake = xnat_with(
+        monkeypatch,
+        [flow(n, session=f"E{n}", launch="bulk-1") for n in range(1, 8)],
+    )
+    found = asyncio.run(process.launch_targets(Settings(), "t", ["bulk-1"], 90))
+    assert sorted(int(t["workflow"]) for t in found) == list(range(1, 8))
+    assert [b["page"] for b in listings(fake)] == [1, 2, 3, 4]
+
+
 @pytest.mark.parametrize("status", [404, 405])
 def test_without_the_batch_launch_plugin_the_runs_page_says_so(monkeypatch, status):
     mock_xnat(monkeypatch, lambda request: httpx.Response(status))
