@@ -3,7 +3,8 @@ and every read is narrowed to the sessions the reader's own XNAT access shows, s
 worklist never shares images. Owners share, assign and change the task; readers work items."""
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -20,6 +21,7 @@ KINDS = ("qc", "annotate", "process")
 LEVELS = ("session", "scan")
 ROLES = ("owner", "reader")
 STATES = ("todo", "done", "skipped")
+LAUNCHING = "A launch from this worklist is still starting. Try again in a moment."
 QUALITY = ("usable", "questionable", "unusable")
 MAX_JSON = 16 * 1024
 NOT_SHARED = "This worklist does not exist or is not shared with you."
@@ -392,6 +394,14 @@ class Worklists:
                 if kind not in KINDS:
                     raise _bad("That is not a valid task.")
                 command = _command(kind, changes.get("command"))
+                free = await (
+                    await conn.execute(
+                        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS got",
+                        (str(wid),),
+                    )
+                ).fetchone()
+                if not free["got"]:
+                    raise HTTPException(409, LAUNCHING)
                 old = await (
                     await conn.execute(
                         """SELECT kind, command, launched_at IS NOT NULL OR EXISTS (
@@ -438,42 +448,45 @@ class Worklists:
                     await self._event(conn, wid, username, key)
 
     async def launching(self, username: str, worklist_id: str) -> tuple[dict, set[str]]:
-        """What a member launches from a processing worklist: its command, and its sessions. The
-        worklist counts as launched from here on, so its task can't change while XNAT answers;
-        `not_launched` undoes that for a launch that recorded nothing."""
+        """What a member launches from a processing worklist: its command, and its sessions."""
         wid = _id(worklist_id)
-        async with self.connection() as conn, conn.transaction():
+        async with self.connection() as conn:
             await self._role(conn, wid, username)
             w = await (
                 await conn.execute(
-                    "SELECT kind, command FROM worklists WHERE id = %s FOR UPDATE",
-                    (wid,),
+                    "SELECT kind, command FROM worklists WHERE id = %s", (wid,)
                 )
             ).fetchone()
-            if w["kind"] != "process" or not w["command"]:
-                raise _bad("Only a processing worklist launches a command.")
-            await conn.execute(
-                "UPDATE worklists SET launched_at = coalesce(launched_at, now())"
-                " WHERE id = %s",
-                (wid,),
-            )
             items = await (
                 await conn.execute(
                     "SELECT session_id FROM items WHERE worklist_id = %s", (wid,)
                 )
             ).fetchall()
+        if w["kind"] != "process" or not w["command"]:
+            raise _bad("Only a processing worklist launches a command.")
         return w["command"], {i["session_id"] for i in items}
 
-    async def not_launched(self, worklist_id: str) -> None:
-        """Undoes `launching` for a launch that recorded nothing, where nothing was launched
-        from the worklist before."""
+    @asynccontextmanager
+    async def launch_lock(self, worklist_id: str) -> AsyncIterator[None]:
+        """Holds the worklist's launch lock for one launch, on a connection of its own, so its
+        command can't change and no other launch from it starts meanwhile. Postgres lets it go
+        should the connection drop."""
         wid = _id(worklist_id)
         async with self.connection() as conn:
-            await conn.execute(
-                "UPDATE worklists SET launched_at = NULL WHERE id = %s AND NOT EXISTS"
-                " (SELECT 1 FROM items WHERE worklist_id = %s AND launched_by IS NOT NULL)",
-                (wid, wid),
-            )
+            got = await (
+                await conn.execute(
+                    "SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS got",
+                    (str(wid),),
+                )
+            ).fetchone()
+            if not got["got"]:
+                raise HTTPException(409, LAUNCHING)
+            try:
+                yield
+            finally:
+                await conn.execute(
+                    "SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (str(wid),)
+                )
 
     async def launched(
         self,

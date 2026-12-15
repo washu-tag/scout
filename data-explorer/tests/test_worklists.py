@@ -1128,14 +1128,20 @@ def test_the_command_cant_change_while_a_launch_waits_on_xnat(
     wid = make(alice, kind="process", command=DEBUG)
     other = {**DEBUG, "wrapperId": 5, "label": "debug-scan"}
     url = f"/api/worklists/{wid}"
+    store = alice.app.state.worklists
     during = []
     launch = process.launch
 
     async def slow(*args, **kwargs):
         change = {"kind": "process", "command": other}
         try:
-            await alice.app.state.worklists.update("alice", wid, change)
+            await store.update("alice", wid, change)
             during.append(200)
+        except HTTPException as exc:
+            during.append(exc.status_code)
+        try:
+            async with store.launch_lock(wid):
+                during.append(200)
         except HTTPException as exc:
             during.append(exc.status_code)
         return await launch(*args, **kwargs)
@@ -1144,15 +1150,16 @@ def test_the_command_cant_change_while_a_launch_waits_on_xnat(
     launches.down_projects.add("P1")
     failed = alice.post(f"{url}/launch", json={"sessions": ["E1"]})
     assert failed.status_code == 502
-    assert during[0] == 409
+    assert during == [409, 409]
     w = alice.get(url).json()
     assert (w["launchedAt"], w["command"]["wrapperId"]) == (None, 4)
+    monkeypatch.setattr(process, "launch", launch)
+    changed = alice.patch(url, json={"kind": "process", "command": other})
+    assert changed.status_code == 200
     launches.down_projects.clear()
     assert alice.post(f"{url}/launch", json={"sessions": ["E1"]}).status_code == 200
-    assert during[1] == 409
-    assert (
-        alice.patch(url, json={"kind": "process", "command": other}).status_code == 409
-    )
+    back = alice.patch(url, json={"kind": "process", "command": DEBUG})
+    assert back.status_code == 409
 
 
 @pytest.mark.parametrize("outage", [PoolTimeout, psycopg.OperationalError])
