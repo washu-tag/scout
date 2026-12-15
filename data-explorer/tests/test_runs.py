@@ -165,7 +165,7 @@ def test_launches_answer_with_the_targets_of_the_launches_asked(monkeypatch, sig
     assert [a[2] for a in asked[1:]] == [202, 1]
     assert client.post(url, json={"launches": []}).json() == {"targets": []}
     assert len(asked) == 3
-    many = [f"bulk-{n}" for n in range(process.MAX_LAUNCH + 1)]
+    many = [f"bulk-{n}" for n in range(process.LOOKUP_LAUNCHES + 1)]
     for body in (
         {"launches": many},
         {"launches": ["a\x00b"]},

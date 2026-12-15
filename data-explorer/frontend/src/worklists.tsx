@@ -143,14 +143,11 @@ const normalize = (w: Worklist | LoadedWorklist): LoadedWorklist => ({
 /* ---------- runs from XNAT, for processing worklists ---------- */
 /** A worklist's runs by session, newest first. */
 type RunMap = Map<string, Run[]>;
-const readKey = (launch: string, session: string) => `${launch}\n${session}`;
-/** An item with what XNAT made of its last launch's targets on it, once every launch is read. */
-const itemTargets = <I extends WorklistItem>(i: I, read: Map<string, LaunchTarget[]>): I => {
-  const keys = (i.launchIds || []).map((l) => readKey(l, i.id));
-  return keys.length && keys.every((k) => read.has(k))
-    ? { ...i, targets: keys.flatMap((k) => read.get(k)!) }
+/** An item with what XNAT made of its last launch's targets on it, once that launch is read. */
+const itemTargets = <I extends WorklistItem>(i: I, read: Map<string, LaunchTarget[]>): I =>
+  i.launchId && read.has(i.launchId)
+    ? { ...i, targets: read.get(i.launchId)!.filter((t) => t.session === i.id) }
     : i;
-};
 /** The XNAT project whose runs an item's are among. */
 export const projectOf = (i: WorklistItem, known: Known) => {
   const s = known.map.get(i.id);
@@ -179,9 +176,9 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
       : '';
   const wrapperId = w?.command?.wrapperId;
   const lastLaunch = w?.launchedAt;
-  // Every item's launches, which are read again when one changes.
+  // Every item's launch, which is read again when one changes.
   const launchKey =
-    w && w.kind === 'process' ? w.items.map((i) => (i.launchIds || []).join(' ')).join('\n') : '';
+    w && w.kind === 'process' ? w.items.map((i) => i.launchId || '').join('\n') : '';
   const items = useRef(w?.items || []);
   const last = useRef<RunMap | null>(null);
   const kept = useRef(read);
@@ -217,18 +214,16 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
         if (missed.length)
           for (const [sid, l] of last.current || []) if (!m.has(sid)) m.set(sid, l);
         const open = items.current.filter(
-          (i) =>
-            (i.launchIds || []).length &&
-            runState(itemTargets(i, kept.current), m.get(i.id))[2] === 'live',
+          (i) => !!i.launchId && runState(itemTargets(i, kept.current), m.get(i.id))[2] === 'live',
         );
-        const launches = [...new Set(open.flatMap((i) => i.launchIds!))];
+        const launches = [...new Set(open.map((i) => i.launchId!))];
         const since = open
           .map((i) => i.launchedAt)
           .filter((at): at is string => !!at)
           .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
         try {
           const found = launches.length ? await api.launchTargets(launches, since) : [];
-          return { asked: open, found, lookup: null };
+          return { asked: launches, found, lookup: null };
         } catch (e) {
           return { asked: [], found: [], lookup: e instanceof Error ? e : new Error(String(e)) };
         }
@@ -241,12 +236,11 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
           if (got.asked.length)
             setRead((before) => {
               const next = new Map(before);
-              for (const i of got.asked)
-                for (const l of i.launchIds!)
-                  next.set(
-                    readKey(l, i.id),
-                    got.found.filter((t) => t.launch === l && t.session === i.id),
-                  );
+              for (const l of got.asked)
+                next.set(
+                  l,
+                  got.found.filter((t) => t.launch === l),
+                );
               return next;
             });
           setLookup(got.lookup);

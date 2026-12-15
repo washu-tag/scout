@@ -367,8 +367,6 @@ export interface Launched {
   refused?: Record<string, string>;
   /** For scan targets, each session's scans XNAT took and refused. */
   scans?: Record<string, LaunchTargets>;
-  /** Over every batch of the launch: each session's bulk launches. */
-  launches?: Record<string, string[]>;
   /** Scans the choice picked whose type XNAT doesn't take the command for, left out. */
   skipped?: number;
 }
@@ -467,9 +465,9 @@ export interface WorklistItem {
   /** On a processing worklist: who last launched the command on it from here, and when. */
   launchedBy?: string | null;
   launchedAt?: string | null;
-  /** The bulk launches it went to XNAT in, whose runs carry one as `launch`, or why XNAT
-   started nothing. */
-  launchIds?: string[] | null;
+  /** The bulk launch it went to XNAT in, whose runs carry it as `launch`, or why XNAT started
+   nothing. */
+  launchId?: string | null;
   launchError?: string | null;
   /** For a scan command, the scans of that launch XNAT took and those it refused, with why. */
   launchTargets?: LaunchTargets | null;
@@ -583,13 +581,7 @@ export interface ListStore {
   /** Launches a processing worklist's command on some of its sessions or scans, as the reader,
       and records on each session who launched it and when, with its launch ID in XNAT or why
       XNAT started nothing on it. */
-  /** Launches a processing worklist's command; batches of one launch share its ``group``. */
-  launchList(
-    id: string,
-    targets: Target[],
-    inputs: InputValues,
-    group?: string,
-  ): Promise<ListLaunched>;
+  launchList(id: string, targets: Target[], inputs: InputValues): Promise<ListLaunched>;
 }
 
 export type ListLaunched = Launched & { launchedAt: string | null; launchedBy: string };

@@ -351,7 +351,7 @@ class Worklists:
                     "result": i["result"],
                     "launchedBy": i["launched_by"],
                     "launchedAt": iso(i["launched_at"]),
-                    "launchIds": i["launch_ids"] or [],
+                    "launchId": i["launch_id"],
                     "launchError": i["launch_error"],
                     "launchTargets": i["launch_targets"],
                 }
@@ -497,13 +497,10 @@ class Worklists:
         scans: dict[str, dict],
         count: int,
         at: datetime,
-        group: str | None = None,
     ) -> str | None:
         """Records a member's launch: when it started and who launched each session, with the
         bulk launch XNAT ran it in, or why XNAT started nothing on it, and for a scan command the
-        scans XNAT took and refused. A batch of the same `group` as a session's last one adds to
-        it, so a session whose scans went to XNAT in several batches keeps every launch.
-        """
+        scans XNAT took and refused."""
         wid = _id(worklist_id)
         async with self.connection() as conn, conn.transaction():
             await self._role(conn, wid, username)
@@ -514,52 +511,22 @@ class Worklists:
                     (at, wid),
                 )
             ).fetchone()
-            sessions = list({**launch_ids, **refused})
-            before = {
-                r["session_id"]: r
-                for r in await (
-                    await conn.execute(
-                        "SELECT session_id, launch_group, launch_ids, launch_error,"
-                        " launch_targets FROM items WHERE worklist_id = %s"
-                        " AND session_id = ANY(%s) FOR UPDATE",
-                        (wid, sessions),
-                    )
-                ).fetchall()
-            }
-            rows = []
-            for s in sessions:
-                ids = [launch_ids[s]] if s in launch_ids else []
-                targets = scans.get(s)
-                old = before.get(s)
-                if group and old and old["launch_group"] == group:
-                    ids = list(dict.fromkeys([*(old["launch_ids"] or []), *ids]))
-                    if old["launch_targets"] and targets:
-                        targets = {
-                            "launched": old["launch_targets"]["launched"]
-                            + targets["launched"],
-                            "refused": {
-                                **old["launch_targets"]["refused"],
-                                **targets["refused"],
-                            },
-                        }
-                    targets = targets or old["launch_targets"]
-                error = None if ids else refused.get(s)
-                rows.append(
-                    (
-                        username,
-                        at,
-                        group,
-                        Jsonb(ids),
-                        error,
-                        Jsonb(targets) if targets else None,
-                        wid,
-                        s,
-                    )
+            rows = [
+                (
+                    username,
+                    at,
+                    launch_ids.get(s),
+                    None if s in launch_ids else refused.get(s),
+                    Jsonb(scans[s]) if s in scans else None,
+                    wid,
+                    s,
                 )
+                for s in {**launch_ids, **refused}
+            ]
             async with conn.cursor() as cur:
                 await cur.executemany(
-                    "UPDATE items SET launched_by = %s, launched_at = %s, launch_group = %s,"
-                    " launch_ids = %s, launch_error = %s, launch_targets = %s"
+                    "UPDATE items SET launched_by = %s, launched_at = %s, launch_id = %s,"
+                    " launch_error = %s, launch_targets = %s"
                     " WHERE worklist_id = %s AND session_id = %s",
                     rows,
                 )

@@ -632,6 +632,20 @@ def test_launch_groups_by_the_users_own_projects(fake):
     assert exc.value.status_code == 404
 
 
+def test_a_launch_sends_each_projects_targets_in_one_request(fake):
+    sessions = [f"E{n}" for n in range(350)] + ["F1"]
+    project_of = {s: "P1" for s in sessions} | {"F1": "P2"}
+    result, calls = run_launch(fake, Settings(allow_launch=True), sessions, project_of)
+    assert result["launched"] == 351
+    assert [len(json.loads(body["session"])) for _, body in calls] == [350, 1]
+    assert set(result["launchIds"].values()) == {"bulk-1", "bulk-2"}
+    many = [f"E{n}" for n in range(1001)]
+    with pytest.raises(HTTPException) as exc:
+        run_launch(fake, Settings(allow_launch=True), many, {s: "P1" for s in many})
+    assert exc.value.status_code == 400
+    assert len(calls) == 2
+
+
 def test_a_project_refusing_a_launch_keeps_the_other_projects_runs(fake):
     import asyncio
 

@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import type { Ctx } from './ctx';
-import { PickCommand, batches, typeCheck } from './process';
+import { PickCommand, typeCheck } from './process';
 import { ApiError } from './http';
 import { RUN_NOTICE_MS, remember, useRunNotices } from './runs';
 import { ranAs, sampleApi } from './sample';
@@ -97,22 +97,6 @@ describe('the run sheet', () => {
   });
 });
 
-describe('a launch of more than 200 runs', () => {
-  const on = (session: string, n: number) =>
-    Array.from({ length: n }, (_, k) => ({ session, scan: String(k + 1) }));
-  const sizes = (b: { session: string }[][]) =>
-    b.map((x) => [...new Set(x.map((t) => t.session))].join() + ':' + x.length);
-
-  it("goes to XNAT in batches that never split a session's scans", () => {
-    expect(sizes(batches([...on('A', 150), ...on('B', 100), ...on('C', 40)], 200))).toEqual([
-      'A:150',
-      'B,C:140',
-    ]);
-    expect(sizes(batches(on('A', 250), 200))).toEqual(['A:200', 'A:50']);
-    expect(sizes(batches([...on('A', 1), ...on('B', 1)], 200))).toEqual(['A,B:2']);
-  });
-});
-
 describe("asking XNAT whether a command takes a scan's type", () => {
   const scan = { id: '3', xsiType: 'xnat:mrScanData' } as Scan;
 
@@ -153,7 +137,6 @@ describe('launching a command', () => {
         id,
         sessions.map((s) => ({ session: s.id })),
         { command: 'ls /input' },
-        expect.any(String),
       ),
     );
     expect((await api.list(id)).command?.inputs).toEqual({ command: 'ls /input' });
@@ -274,7 +257,6 @@ describe('commands made for scans', () => {
         id,
         sessions.map((s) => ({ session: s.id })),
         {},
-        expect.any(String),
       ),
     );
     expect(launch).not.toHaveBeenCalledWith(4, 'session', expect.anything(), expect.anything());
@@ -307,7 +289,7 @@ describe('commands made for scans', () => {
         .filter((x) => /lung|mip/i.test(`${x.type} ${x.desc}`))
         .map((x) => ({ session: s.id, scan: x.id })),
     );
-    await waitFor(() => expect(launch).toHaveBeenCalledWith(id, targets, {}, expect.any(String)));
+    await waitFor(() => expect(launch).toHaveBeenCalledWith(id, targets, {}));
     expect((await api.list(id)).command?.scans).toBe('lung, MIP');
   });
 
@@ -587,7 +569,7 @@ describe('shared processing worklists', () => {
             const [by, ago, refused] = who[i.id];
             i.launchedBy = by;
             i.launchedAt = new Date(Date.now() - ago).toISOString();
-            i.launchIds = refused ? [] : ['bulk-elsewhere'];
+            i.launchId = refused ? null : 'bulk-elsewhere';
             i.launchError = refused ?? null;
           }
     localStorage.setItem('scout-data-explorer-worklists', JSON.stringify(lists));
@@ -703,7 +685,7 @@ describe('a worklist launch XNAT gave up on before a run', () => {
         for (const i of w.items) {
           i.launchedBy = me.username;
           i.launchedAt = at;
-          i.launchIds = ['bulk-1'];
+          i.launchId = 'bulk-1';
         }
     localStorage.setItem('scout-data-explorer-worklists', JSON.stringify(lists));
     api = sampleApi();
@@ -764,7 +746,7 @@ describe('more ways to launch', () => {
     expect(within(dialog).getByText(/already has a complete run/)).toBeInTheDocument();
   });
 
-  it('sends more than 200 runs to XNAT 200 at a time', async () => {
+  it('sends every run to XNAT in one request', async () => {
     const api = sampleApi();
     const ids: string[] = [];
     for (const p of ['PULM_NODULE', 'LIRADS', 'LIVER_METS'])
@@ -790,8 +772,8 @@ describe('more ways to launch', () => {
     await act(async () =>
       fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 250 sessions' })),
     );
-    await waitFor(() => expect(launch).toHaveBeenCalledTimes(2), { timeout: 5000 });
-    expect(launch.mock.calls.map((c) => c[1].length)).toEqual([200, 50]);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(launch.mock.calls[0][1]).toHaveLength(250);
     await waitFor(async () =>
       expect((await api.list(id)).items.filter((i) => i.launchedBy).length).toBe(250),
     );

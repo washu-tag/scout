@@ -69,8 +69,7 @@ and namespace use the `data-explorer` id too.
   launcher is a member and can open each session, launches the worklist's command (holding the
   worklist's launch lock meanwhile, so its command can't change and no second launch from it
   starts until XNAT answers) and records on each session who launched
-  it, with every bulk launch XNAT ran it in (a session whose scans went out in several batches of
-  one launch keeps them all), or XNAT's reason when it took no run for it. One rule says when a
+  it, with the bulk launch XNAT ran it in, or XNAT's reason when it took no run for it. One rule says when a
   launch is done, used by the worklist, the session's Runs tab and the Runs page (`settle` in
   `runmodel.ts`): it is going while any of its targets is going or an expected target (the scans
   or session the launch took) has no workflow in XNAT yet, and settled once every expected target
@@ -111,8 +110,9 @@ and namespace use the `data-explorer` id too.
   IDs hold spaces or commas are left out. A
   worklist runs its command on the sessions not run yet, reruns the ones that failed, were
   cancelled or did not start, and, with a caution that it adds output, runs the complete ones
-  again; more than 200 runs go to XNAT at most 200 at a time, one batch after the other, each
-  session's scans in one batch unless it alone has more than 200. The Run menu on a
+  again. A launch sends every target to the backend in one request, up to 1,000 sessions, and
+  the backend asks XNAT for one bulk launch per project with all of that project's sessions or
+  scans. The Run menu on a
   session's page and on a selection lists the commands last launched in the project and those for
   the sessions, each opening one run sheet that also lists every command with a search. Sessions
   in projects where the user is a collaborator are skipped, since Container Service accepts their
@@ -156,7 +156,7 @@ and namespace use the `data-explorer` id too.
   next launch; a worklist launch takes the values kept on the worklist and only a typed password
   from the launcher, and runs only on scans the worklist's choice of scans takes: the backend reads
   each session's scans and answers the others as refused, with why, rather than refusing the
-  batch, and a rerun offers only scans the worklist's words take. A password's value is never read back or kept, and a value Container Service would
+  launch, and a rerun offers only scans the worklist's words take. A password's value is never read back or kept, and a value Container Service would
   refuse (`;`, `&&`, `||`, a backtick or `(`) is refused before the launch. Launching is a
   same-origin JSON POST, sent with the user's token, off unless `processing.launch=true`. Opening
   a run shows its stdout or stderr from Container Service's `logSince`, which reads a live run's

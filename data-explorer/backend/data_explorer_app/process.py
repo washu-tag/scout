@@ -26,7 +26,8 @@ LOG_FILES = ("stdout", "stderr")
 RUN_INPUTS = ("wrapper-external", "wrapper-derived", "command")
 # How Container Service shows a secret input's value.
 MASKED = "*****"
-MAX_LAUNCH = 200
+# Launch IDs one lookup of their targets asks about, at most.
+LOOKUP_LAUNCHES = 200
 MAX_INPUTS = 50
 MAX_VALUE = 10000
 # Container Service refuses an input value holding any of these.
@@ -778,9 +779,9 @@ async def launch(
     wrapper_id = _wrapper(wrapper_id)
     root = _check(root, xnat.XNAT_ID, "command input")
     chosen = check_inputs(chosen, root)
-    if not targets or len(targets) > MAX_LAUNCH:
+    if not targets or len({s for s, _ in targets}) > search.MAX_SESSIONS:
         raise HTTPException(
-            400, f"Launch on one to {MAX_LAUNCH} sessions or scans at a time."
+            400, f"Launch on one to {search.MAX_SESSIONS:,} sessions at a time."
         )
     by_project: dict[str, list[str]] = defaultdict(list)
     for sid, scan in dict.fromkeys(targets):

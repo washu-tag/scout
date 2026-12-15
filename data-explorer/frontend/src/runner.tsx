@@ -774,7 +774,7 @@ function ProcessPanel({
           warn={state === 'Complete' ? COMPLETE_AGAIN : undefined}
           canEdit={w.role === 'owner'}
           onSave={(patch) => wl.update(patch)}
-          launchWith={(targets, inputs, group) => ctx.api.launchList(w.id, targets, inputs, group)}
+          launchWith={(targets, inputs) => ctx.api.launchList(w.id, targets, inputs)}
           onLaunched={(_c, r) => launched(r)}
           onClose={() => setLaunching(false)}
         />

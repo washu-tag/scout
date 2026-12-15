@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
-from .. import notices, process, xnat
+from .. import notices, process, search, xnat
 from ..auth import CurrentUser
 from .deps import AsViewer, Config, Notices, projects_of
 
@@ -72,7 +72,7 @@ async def launches(
     user, read back to a day before `since`, when the oldest of them was launched, or else
     RUN_DAYS."""
     wanted = list(dict.fromkeys(launch))
-    if len(wanted) > process.MAX_LAUNCH or not all(
+    if len(wanted) > process.LOOKUP_LAUNCHES or not all(
         0 < len(x) <= 200 and x.isprintable() for x in wanted
     ):
         raise HTTPException(400, "Those are not valid launches.")
@@ -196,8 +196,8 @@ async def launch(
     settings: Config,
     wrapper_id: int = Body(alias="wrapperId"),
     root: str = Body(),
-    sessions: list[str] = Body([], max_length=process.MAX_LAUNCH),
-    scans: list[dict[str, str]] = Body([], max_length=process.MAX_LAUNCH),
+    sessions: list[str] = Body([], max_length=search.MAX_SESSIONS),
+    scans: list[dict[str, str]] = Body([]),
     inputs: dict[str, str] | None = Body(None),
 ):
     targets = [(s, None) for s in sessions] + [

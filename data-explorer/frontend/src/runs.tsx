@@ -97,9 +97,7 @@ export async function commandOf(ctx: Ctx, r: Run, fallback: string): Promise<Wor
 }
 
 /** The bulk launches XNAT ran a launch in, one per project and batch. */
-export const launchesOf = (r: Launched) => [
-  ...new Set([...Object.values(r.launchIds || {}), ...Object.values(r.launches || {}).flat()]),
-];
+export const launchesOf = (r: Launched) => [...new Set(Object.values(r.launchIds || {}))];
 
 /** What a launch did, in a sentence. */
 export const launchSummary = (r: Launched) =>
@@ -107,7 +105,7 @@ export const launchSummary = (r: Launched) =>
 
 /** What a launch expected on one session, from its answer over every batch. */
 export const expectedIn = (r: Launched, session: string): Expected => ({
-  launches: r.launches?.[session] ?? (r.launchIds?.[session] ? [r.launchIds[session]] : []),
+  launches: r.launchIds?.[session] ? [r.launchIds[session]] : [],
   scans: r.scans?.[session]?.launched ?? null,
   refused: r.scans?.[session]?.refused ?? {},
   error: r.refused?.[session] ?? null,
@@ -130,7 +128,7 @@ const madeAt = new Map<string, string>();
 /** Keeps what a launch expected, so the Runs page can tell when it is done. */
 export function remember(r: Launched) {
   const at = new Date().toISOString();
-  for (const s of Object.keys({ ...r.launchIds, ...r.launches })) {
+  for (const s of Object.keys(r.launchIds || {})) {
     const e = expectedIn(r, s);
     for (const l of e.launches) {
       made.set(l, { ...made.get(l), [s]: e });

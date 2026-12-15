@@ -56,8 +56,7 @@ CREATE TABLE items (
     result jsonb,
     launched_by text,
     launched_at timestamptz,
-    launch_group text,
-    launch_ids jsonb,
+    launch_id text,
     launch_error text,
     launch_targets jsonb,
     PRIMARY KEY (worklist_id, session_id)
