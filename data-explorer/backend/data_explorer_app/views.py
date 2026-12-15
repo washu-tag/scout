@@ -691,10 +691,13 @@ async def not_picked(
     if not words or not asked:
         return set()
     found, skipped = await session_scans(viewer, asked)
-    if skipped and set(asked) - found.keys():
-        raise HTTPException(
-            502, "XNAT failed to list the scans of some of these sessions."
-        )
+    unread = sorted(set(asked) - found.keys())
+    if skipped and unread:
+        kinds = await search.placed(viewer, unread)
+        if any(k.get("xsiType") in skipped for k in kinds.values()):
+            raise HTTPException(
+                502, "XNAT failed to list the scans of some of these sessions."
+            )
     taken = {
         (s, x["id"])
         for s, scans in found.items()
