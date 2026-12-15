@@ -3,25 +3,29 @@
 import type { Run, Tone, WorklistItem } from './types';
 
 export type RunPhase = 'none' | 'final' | 'live';
-// Container Service's statuses. One it doesn't list here shows as XNAT gave it and counts as over,
-// so the page never waits on it.
-export const RUN = (status: string | null | undefined): [string, Tone, RunPhase] =>
-  !status
+type Ran = Pick<Run, 'status' | 'phase' | 'outcome'>;
+/** A run's state as label, tone and phase, from the server's phase and outcome; the status names
+ a live one. */
+export const RUN = (r: Ran | null | undefined): [string, Tone, RunPhase] =>
+  !r
     ? ['Not run', 'slate', 'none']
-    : /^complete/i.test(status)
-      ? ['Complete', 'emerald', 'final']
-      : /^(?:killed|failed \(killed\))/i.test(status)
-        ? ['Cancelled', 'amber', 'final']
-        : /^(?:failed|died|error)/i.test(status)
-          ? ['Failed', 'rose', 'final']
-          : /^(?:running|finalizing)/i.test(status)
-            ? ['Running', 'indigo', 'live']
-            : /^(?:created|pending|waiting|queued|staging)/i.test(status)
-              ? ['Queued', 'indigo', 'live']
-              : [status, 'slate', 'final'];
+    : r.phase === 'live'
+      ? [
+          /^(?:running|finalizing)/i.test(r.status)
+            ? 'Running'
+            : /^(?:created|pending|waiting|queued|staging)/i.test(r.status)
+              ? 'Queued'
+              : r.status,
+          'indigo',
+          'live',
+        ]
+      : r.outcome === 'complete'
+        ? ['Complete', 'emerald', 'final']
+        : r.outcome === 'cancelled'
+          ? ['Cancelled', 'amber', 'final']
+          : ['Failed', 'rose', 'final'];
 /** A run that ended without finishing, so it may be run again: failed or cancelled. */
-export const unfinished = (status: string | null | undefined) =>
-  ['Failed', 'Cancelled'].includes(RUN(status)[0]);
+export const unfinished = (r: Ran) => r.phase === 'final' && r.outcome !== 'complete';
 /** A time from XNAT as ISO text, or '' when it is missing or unreadable. */
 export const when = (at: number | string | null | undefined) => {
   const t =
@@ -35,7 +39,7 @@ export const when = (at: number | string | null | undefined) => {
  else the newest. */
 export const summary = (runs: Run[] | undefined): Run | undefined => {
   const l = latestOf(runs || []);
-  return l.find((r) => RUN(r.status)[2] === 'live') || l.find((r) => unfinished(r.status)) || l[0];
+  return l.find(isLive) || l.find(unfinished) || l[0];
 };
 
 export const ms = (at: number | string | null | undefined) => Date.parse(when(at)) || 0;
@@ -45,7 +49,7 @@ export const launchedAt = (r: Run) => ms(r.launched ?? r.at);
 // How long a launch waits for its run to show in XNAT, which starts runs from a queue. A run that
 // fails before it starts leaves none behind.
 export const STARTING_MS = 5 * 60 * 1000;
-export const isLive = (r: Run) => RUN(r.status)[2] === 'live';
+export const isLive = (r: Ran) => r.phase === 'live';
 /** Runs by scan, then newest first. */
 export const byScan = (runs: Run[]) =>
   [...runs].sort(
@@ -71,7 +75,7 @@ export const latestOf = <T extends Run>(runs: T[]) => {
  on the same session or scan, among ``all``, is going or finished. */
 export const toRerun = <T extends Run>(runs: T[], all: Run[] = runs) => {
   const newest = new Map(latestOf(all).map((r) => [target(r), r]));
-  return latestOf(runs).filter((r) => unfinished(r.status) && newest.get(target(r))?.id === r.id);
+  return latestOf(runs).filter((r) => unfinished(r) && newest.get(target(r))?.id === r.id);
 };
 /** The scans whose last run to rerun, for a scan command. */
 export const rerunScans = (runs: Run[]) => toRerun(runs).flatMap((r) => (r.scan ? [r.scan] : []));
@@ -93,7 +97,7 @@ export function runState(
 ): [string, Tone, RunPhase] {
   const at = Date.parse(it.launchedAt || '');
   if (!it.launchedBy || !at || (runs || []).some((r) => launchedAt(r) >= at))
-    return RUN(summary(runs)?.status);
+    return RUN(summary(runs));
   if (it.launchedBy !== me) return ['Launched', 'slate', 'final'];
   if (justLaunched(me, it)) return ['Starting', 'indigo', 'live'];
   return ['Did not start', 'rose', 'final'];

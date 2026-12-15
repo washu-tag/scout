@@ -4,7 +4,7 @@ import App from './App';
 import { fmt } from './format';
 import { ApiError } from './http';
 import { FRESH_MS, liveApi } from './live';
-import { sampleApi } from './sample';
+import { ranAs, sampleApi } from './sample';
 import type { Api, Me, Session } from './types';
 
 beforeEach(() => {
@@ -309,7 +309,9 @@ describe('the sample site', () => {
       command: { wrapperId: 7, label: 'Debug', root: 'session' },
       items: [{ session: s.id }],
     });
-    api.runs = async () => [{ id: 1, session: s.id, wrapperId: 7, at: Date.now(), status }];
+    api.runs = async () => [
+      { id: 1, session: s.id, wrapperId: 7, at: Date.now(), ...ranAs(status) },
+    ];
     await openInWorklist(api, me, 'Debug runs', s.label);
     const card = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
     const row = await within(card).findByRole('button', { name: 'Session' }, { timeout: 3000 });

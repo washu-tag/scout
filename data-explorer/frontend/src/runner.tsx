@@ -644,14 +644,15 @@ function ProcessPanel({
   const onScans = w.command?.level === 'scan';
   const scanNames = useScanNames(ctx, session, onScans);
   const failedScans = rerunScans(all);
-  const failedRun = latestOf(all).find((r) => RUN(r.status)[0] === 'Failed')?.id ?? null;
+  const failedRun = latestOf(all).find((r) => RUN(r)[0] === 'Failed')?.id ?? null;
   const [picked, setPicked] = useState<Run['id'] | null>(failedRun);
   const runStatus = run?.status;
+  const ended = run?.phase === 'final';
   const prev = useRef(runStatus);
   useEffect(() => {
-    if (runStatus && prev.current !== runStatus && RUN(runStatus)[2] === 'final') refresh();
+    if (runStatus && prev.current !== runStatus && ended) refresh();
     prev.current = runStatus;
-  }, [runStatus, refresh]);
+  }, [runStatus, ended, refresh]);
   const launched = (r: Launched) => {
     setLaunching(false);
     wl.reload();

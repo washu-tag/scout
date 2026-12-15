@@ -288,6 +288,10 @@ export interface Target {
 export interface Run {
   id: number | string;
   session: string;
+  /** Over or not, as the server reads the status; a status it doesn't know is not over. */
+  phase: 'live' | 'final';
+  /** How a run that is over ended. */
+  outcome: 'complete' | 'cancelled' | 'failed' | null;
   /** The scan a scan command ran on. */
   scan?: string | null;
   wrapperId: number;

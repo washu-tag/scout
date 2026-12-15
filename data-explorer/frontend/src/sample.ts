@@ -732,6 +732,20 @@ const SAMPLE_INPUTS: Record<number, CommandInput[]> = {
     }),
   ],
 };
+/** A status as the server reads it: over or not, and if over, how it ended. */
+export const ranAs = (status: string): Pick<Run, 'status' | 'phase' | 'outcome'> =>
+  !/^(?:complete|failed|killed|died|error)/i.test(status)
+    ? { status, phase: 'live', outcome: null }
+    : {
+        status,
+        phase: 'final',
+        outcome: /^complete/i.test(status)
+          ? 'complete'
+          : /^(?:killed|failed \(killed\))/i.test(status)
+            ? 'cancelled'
+            : 'failed',
+      };
+
 interface SampleRun {
   id: number;
   session: string;
@@ -778,7 +792,7 @@ export function sampleApi(): Api {
         scan: r.scan ?? null,
         wrapperId: r.wrapperId,
         at: r.killed ?? r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
-        status: runStatus(r),
+        ...ranAs(runStatus(r)),
         user: db.me.username,
         launched: r.at,
         launch: r.job,

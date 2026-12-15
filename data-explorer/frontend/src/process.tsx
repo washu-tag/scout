@@ -461,7 +461,7 @@ export function RunPanel({
   onRerun?: (r: Run) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [label, tone] = RUN(run.status);
+  const [label, tone] = RUN(run);
   const cancel = async () => {
     if (!confirm('Cancel this run?')) return;
     setBusy(true);
@@ -530,7 +530,7 @@ export function RunTable({
         </thead>
         <tbody>
           {runs.map((r) => {
-            const [label, tone] = RUN(r.status);
+            const [label, tone] = RUN(r);
             return (
               <tr
                 key={r.id}

@@ -147,7 +147,7 @@ export function SessionRuns({
         command: await commandOf(ctx, r, label(r)),
         sessions: [session],
         only: r.scan ? { [session.id]: [r.scan] } : undefined,
-        again: RUN(r.status)[0] === 'Complete',
+        again: RUN(r)[0] === 'Complete',
       });
     } catch (e) {
       ctx.toast(errorText(e));
@@ -284,7 +284,7 @@ export interface Launch {
 const STATUS: [string, string, (l: Launch) => boolean][] = [
   ['all', 'All', () => true],
   ['running', 'Running', (l) => l.runs.some(isLive)],
-  ['failed', 'Failed', (l) => latestOf(l.runs).some((r) => RUN(r.status)[0] === 'Failed')],
+  ['failed', 'Failed', (l) => latestOf(l.runs).some((r) => RUN(r)[0] === 'Failed')],
 ];
 
 /** Runs grouped by the launch that queued them, as Container Service's launch ID says; a run
@@ -314,7 +314,7 @@ function Progress({ runs }: { runs: Run[] }) {
   const last = latestOf(runs);
   const counts = new Map<string, [number, Tone]>();
   for (const r of last) {
-    const [k, tone] = RUN(r.status);
+    const [k, tone] = RUN(r);
     counts.set(k, [(counts.get(k)?.[0] || 0) + 1, isLive(r) ? 'slate' : tone]);
   }
   const parts = [...counts].sort((a, b) => TONES.indexOf(a[1][1]) - TONES.indexOf(b[1][1]));
@@ -402,7 +402,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       command: await commandOf(ctx, r, label(r)),
       sessions: [s],
       only: r.scan ? { [s.id]: [r.scan] } : undefined,
-      again: RUN(r.status)[0] === 'Complete',
+      again: RUN(r)[0] === 'Complete',
     });
   };
   const cancelLaunch = async (l: Launch) => {
@@ -616,11 +616,11 @@ function LaunchPanel({
 }) {
   const going = l.runs.filter(isLive).length;
   const sessions = new Set(l.runs.map((r) => r.session)).size;
-  const ended = new Set(rerun.map((r) => RUN(r.status)[0]));
+  const ended = new Set(rerun.map((r) => RUN(r)[0]));
   const list = [...l.runs].sort(
     (a, b) =>
       Number(isLive(b)) - Number(isLive(a)) ||
-      Number(unfinished(b.status)) - Number(unfinished(a.status)) ||
+      Number(unfinished(b)) - Number(unfinished(a)) ||
       nameOf(a).localeCompare(nameOf(b)) ||
       (a.scan ?? '').localeCompare(b.scan ?? '', undefined, { numeric: true }),
   );
@@ -650,7 +650,7 @@ function LaunchPanel({
       )}
       <ul className="launch-runs">
         {list.map((r) => {
-          const [k, tone] = RUN(r.status);
+          const [k, tone] = RUN(r);
           return (
             <li key={r.id}>
               <button

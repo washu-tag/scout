@@ -13,7 +13,7 @@ import type { Ctx } from './ctx';
 import { PickCommand } from './process';
 import { ApiError } from './http';
 import { RUN_NOTICE_MS, useRunNotices } from './runs';
-import { sampleApi } from './sample';
+import { ranAs, sampleApi } from './sample';
 import type { Api, Session } from './types';
 
 beforeEach(() => {
@@ -261,7 +261,9 @@ describe('commands made for scans', () => {
 describe('run logs', () => {
   async function openSession(api: Api, s: Session, status: string) {
     await processList(api, [s]);
-    api.runs = async () => [{ id: 7, session: s.id, wrapperId: 4, at: Date.now(), status }];
+    api.runs = async () => [
+      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), ...ranAs(status) },
+    ];
     return openItem(api, s);
   }
 
@@ -317,7 +319,7 @@ describe('run logs', () => {
         session: s.id,
         wrapperId: 4,
         at: Date.now(),
-        status: 'Failed',
+        ...ranAs('Failed'),
         backend: 'kubernetes',
       },
     ];
@@ -371,7 +373,7 @@ describe('cancelling', () => {
     const [s] = await someSessions(api, 1);
     await processList(api, [s]);
     api.runs = async () => [
-      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), status: 'Failed (Killed)' },
+      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), ...ranAs('Failed (Killed)') },
     ];
     const panel = await openItem(api, s);
     expect(await within(panel).findByText('Cancelled', {}, { timeout: 3000 })).toBeInTheDocument();
@@ -435,7 +437,7 @@ describe('run details', () => {
     const [s] = await someSessions(api, 1);
     await processList(api, [s]);
     api.runs = async () => [
-      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), status: 'Complete', user: 'mlin' },
+      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), ...ranAs('Complete'), user: 'mlin' },
     ];
     api.runDetail = async () => ({
       id: 7,
@@ -545,7 +547,7 @@ describe('more ways to launch', () => {
         session: s.id,
         wrapperId: 4,
         at: 1,
-        status: 'Complete',
+        ...ranAs('Complete'),
       }));
     await openList(api);
     const dialog = await runSheet('Run again on 2', 'Run debug-session on 2 sessions', false);
@@ -667,14 +669,14 @@ it("names who launched a session's runs", async () => {
   await processList(api, [s]);
   const at = new Date(2026, 11, 11, 8, 25).getTime();
   api.runs = async () => [
-    { id: 2, session: s.id, wrapperId: 4, at, launched: at, status: 'Complete', user: 'mlin' },
+    { id: 2, session: s.id, wrapperId: 4, at, launched: at, ...ranAs('Complete'), user: 'mlin' },
     {
       id: 1,
       session: s.id,
       wrapperId: 4,
       at,
       launched: at - 3600e3,
-      status: 'Complete',
+      ...ranAs('Complete'),
       user: 'arivera',
     },
   ];
@@ -759,7 +761,7 @@ describe("a session's runs", () => {
         root: 'session',
         at: 1,
         launched: 1,
-        status: 'Failed',
+        ...ranAs('Failed'),
         user: 'arivera',
       },
     ];
@@ -795,7 +797,7 @@ describe('the runs page', () => {
     root: 'session',
     at: launched,
     launched,
-    status,
+    ...ranAs(status),
     user,
     launch,
   });
@@ -955,8 +957,8 @@ describe('the runs page', () => {
     const at = Date.now() - 60_000;
     const r = { wrapperId: 4, at, launched: at, user: 'alex', commandId: 1, launch: 'j' };
     const cancelled = [
-      { ...r, id: 1, session: a.id, status: 'Failed (Killed)' },
-      { ...r, id: 2, session: b.id, status: 'Failed (Killed)' },
+      { ...r, id: 1, session: a.id, ...ranAs('Failed (Killed)') },
+      { ...r, id: 2, session: b.id, ...ranAs('Failed (Killed)') },
     ];
     api.runs = async (p) => (p === a.project ? cancelled : []);
     api.allRuns = async () => ({

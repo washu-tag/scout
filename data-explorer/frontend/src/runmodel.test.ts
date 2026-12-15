@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ms, newestFirst, rerunScans, toRerun, when } from './runmodel';
+import { RUN, isLive, ms, newestFirst, rerunScans, toRerun, unfinished, when } from './runmodel';
+import { ranAs } from './sample';
 import type { Run } from './types';
 
 describe('run times', () => {
@@ -22,7 +23,7 @@ describe('run times', () => {
 
 describe('runs to rerun', () => {
   const run = (id: number, scan: string, status: string, at: number) =>
-    ({ id, session: 'E1', scan, wrapperId: 4, status, at }) as Run;
+    ({ id, session: 'E1', scan, wrapperId: 4, ...ranAs(status), at }) as Run;
 
   it('are the latest on each scan that failed or was cancelled', () => {
     const runs = [
@@ -39,5 +40,22 @@ describe('runs to rerun', () => {
     const first = [run(1, '2', 'Failed', 1000), run(2, '3', 'Failed', 1000)];
     const all = [...first, run(3, '2', 'Running', 2000)];
     expect(toRerun(first, all).map((r) => r.id)).toEqual([2]);
+  });
+});
+
+describe("a run's state", () => {
+  it("follows the server's phase and outcome, whatever the status says", () => {
+    const run = (status: string, phase: 'live' | 'final', outcome: Run['outcome'] = null) =>
+      ({ status, phase, outcome }) as Run;
+    expect(RUN(run('Rendering', 'live'))).toEqual(['Rendering', 'indigo', 'live']);
+    expect(RUN(run('Running', 'live'))).toEqual(['Running', 'indigo', 'live']);
+    expect(RUN(run('Created', 'live'))).toEqual(['Queued', 'indigo', 'live']);
+    expect(RUN(run('Done', 'final', 'complete'))).toEqual(['Complete', 'emerald', 'final']);
+    expect(RUN(run('Failed (Killed)', 'final', 'cancelled'))[0]).toBe('Cancelled');
+    expect(RUN(run('Died', 'final', 'failed'))[0]).toBe('Failed');
+    expect(RUN(undefined)[0]).toBe('Not run');
+    expect(isLive(run('Rendering', 'live'))).toBe(true);
+    expect(unfinished(run('Done', 'final', 'complete'))).toBe(false);
+    expect(unfinished(run('Died', 'final', 'failed'))).toBe(true);
   });
 });

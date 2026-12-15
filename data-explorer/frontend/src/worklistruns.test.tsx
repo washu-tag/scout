@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
 import { STARTING_MS, runState } from './runmodel';
 import type { Run, Worklist, WorklistItem } from './types';
+import { ranAs } from './sample';
 import { useRuns } from './worklists';
 
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -10,7 +11,7 @@ const run = (id: number, status: string, createdAgo: number): Run => ({
   id,
   session: 'E1',
   wrapperId: 4,
-  status,
+  ...ranAs(status),
   at: Date.now() - createdAgo,
 });
 const item = (by: string | null, launchedAgo: number) =>
