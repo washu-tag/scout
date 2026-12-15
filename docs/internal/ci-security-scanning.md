@@ -107,7 +107,7 @@ The `publish` and `publish-demo` jobs require `scan-images` in their `needs:` ar
 
 All actions referenced with `uses:` — first-party (`actions/*`, `github/codeql-action`) and third-party alike — are pinned to full commit SHAs (not tags) across every workflow and composite action, to prevent supply-chain attacks. (The sole exception is the internal `washu-tag/.github` reusable workflow, referenced by `@main` by design.) Dependabot's `github-actions` ecosystem in `dependabot.yml` keeps these pins current.
 
-**Images scanned** (the `&image-matrix` anchor in `ci.yaml`, shared by `build-and-upload` and `scan-images`): `hl7log-extractor`, `hl7-transformer`, `hl7-listener`, `scout-notebook`, `launchpad`, `superset`, `keycloak`, `report-viewer`.
+**Images scanned** (the `&image-matrix` anchor in `ci.yaml`, shared by `build-and-upload` and `scan-images`): `hl7log-extractor`, `hl7-transformer`, `hl7-listener`, `hive-metastore`, `scout-notebook`, `launchpad`, `superset`, `keycloak`, `report-viewer`.
 
 #### Temporary upstream dependency exceptions
 
@@ -133,9 +133,9 @@ These exceptions expire on January 31, 2027:
   Scout's in-cluster metastore. Remove the exceptions when every site runs a
   Hive 4 metastore and the transformer moves to a Hive 4 client. Three more
   libthrift findings share Spark's libthrift entries, which don't expire.
-- **Hive metastore base:** `hive-metastore` is Apache's
-  `apache/hive:standalone-metastore-4.2.1` with Scout's jars (`opt/hive/auxlib/`)
-  and config added. The exceptions name only jar paths under `opt/hive/lib/` and
+- **Hive metastore base:** `hive-metastore` is Apache's `apache/hive`
+  standalone-metastore image with Scout's jars (`opt/hive/auxlib/`) and config
+  added. The exceptions name only jar paths under `opt/hive/lib/` and
   `opt/hadoop/`, which Apache's build bundles and only a new `apache/hive` tag
   fixes; Scout's jars and the OS packages have none. The metastore serves Thrift
   inside the cluster only. Drop each exception when a later tag fixes it.

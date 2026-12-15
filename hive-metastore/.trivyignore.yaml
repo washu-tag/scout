@@ -1,6 +1,8 @@
 # Apache's apache/hive:standalone-metastore-4.2.1 build bundles these jars under opt/hive/lib/
 # and opt/hadoop/. Scout's jars (opt/hive/auxlib/) and the OS packages carry no exceptions.
-# See docs/internal/ci-security-scanning.md.
+# See docs/internal/ci-security-scanning.md. To rebuild after a base bump, scan the image with
+# `trivy image --severity CRITICAL,HIGH --ignorefile /dev/null --format json` and list each
+# finding that has a FixedVersion by VulnerabilityID and PkgPath.
 vulnerabilities:
   - id: CVE-2023-39410 # avro 1.9.2
     paths:

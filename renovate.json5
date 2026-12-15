@@ -65,6 +65,25 @@
       "matchPackageNames": ["software.amazon.jdbc:aws-advanced-jdbc-wrapper"],
       "enabled": false
     },
+    // The ingest tests' Hive 3.1.3 client mirrors the jars in extractor/hl7-transformer/Dockerfile.
+    {
+      "matchManagers": ["gradle"],
+      "matchFileNames": ["tests/ingest/build.gradle"],
+      "matchPackageNames": [
+        "org.apache.hive:*",
+        "org.apache.hive.shims:*",
+        "org.apache.thrift:*",
+        "com.google.guava:*",
+        "joda-time:joda-time",
+        "org.apache.calcite:calcite-core",
+        "commons-io:commons-io",
+        "commons-lang:commons-lang",
+        "org.apache.commons:commons-lang3",
+        "commons-logging:commons-logging",
+        "javax.servlet:javax.servlet-api"
+      ],
+      "enabled": false
+    },
     {
       "matchDepNames": ["apache/hive"],
       "versioning": "regex:^standalone-metastore-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",

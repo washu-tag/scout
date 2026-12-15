@@ -94,7 +94,8 @@ spec:
           {{- $opts := "-Dmetastore.housekeeping.leader.election=host -Dmetastore.housekeeping.leader.hostname=write-metastore" }}
           {{- range .Values.env }}
           {{- if eq .name "SERVICE_OPTS" }}
-          {{- $opts = printf "%s %s" (required "readonly needs env SERVICE_OPTS as a value, not valueFrom" .value) $opts }}
+          {{- if hasKey . "valueFrom" }}{{ fail "readonly needs env SERVICE_OPTS as a value, not valueFrom" }}{{ end }}
+          {{- with .value }}{{ $opts = printf "%s %s" . $opts }}{{ end }}
           {{- end }}
           {{- end }}
           {{- $_ := set $set "IS_RESUME" "true" }}

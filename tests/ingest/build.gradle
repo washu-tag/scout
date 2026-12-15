@@ -31,6 +31,7 @@ final String vHadoop = '3.4.2'
 final String vPostgres = '42.7.5'
 final String vTemporal = '1.41.1'
 final String vAwaitility = '4.3.0'
+final String vHiveClient = '3.1.3'
 
 configurations {
     all*.exclude group: 'ch.qos.logback', module: 'logback-classic'
@@ -50,8 +51,8 @@ tasks.register('hiveMetastoreClientJars', Sync) {
 
 test {
     systemProperties System.getProperties()
-    dependsOn 'hiveMetastoreClientJars'
-    systemProperty 'spark.sql.hive.metastore.version', '3.1.3'
+    inputs.files(tasks.named('hiveMetastoreClientJars'))
+    systemProperty 'spark.sql.hive.metastore.version', vHiveClient
     systemProperty 'spark.sql.hive.metastore.jars', 'path'
     systemProperty 'spark.sql.hive.metastore.jars.path', "file://${hiveMetastoreClientDir.get().asFile}/*.jar"
 
@@ -116,13 +117,13 @@ dependencies {
     testImplementation("io.temporal:temporal-sdk:${vTemporal}")
     testImplementation("org.awaitility:awaitility:${vAwaitility}")
 
-    hiveMetastoreClient('org.apache.hive:hive-common:3.1.3')
-    hiveMetastoreClient('org.apache.hive:hive-exec:3.1.3:core')
-    hiveMetastoreClient('org.apache.hive:hive-metastore:3.1.3')
-    hiveMetastoreClient('org.apache.hive:hive-serde:3.1.3')
-    hiveMetastoreClient('org.apache.hive:hive-standalone-metastore:3.1.3')
+    hiveMetastoreClient("org.apache.hive:hive-common:${vHiveClient}")
+    hiveMetastoreClient("org.apache.hive:hive-exec:${vHiveClient}:core")
+    hiveMetastoreClient("org.apache.hive:hive-metastore:${vHiveClient}")
+    hiveMetastoreClient("org.apache.hive:hive-serde:${vHiveClient}")
+    hiveMetastoreClient("org.apache.hive:hive-standalone-metastore:${vHiveClient}")
     hiveMetastoreClient('org.apache.hive:hive-storage-api:2.7.0')
-    hiveMetastoreClient('org.apache.hive.shims:hive-shims-common:3.1.3')
+    hiveMetastoreClient("org.apache.hive.shims:hive-shims-common:${vHiveClient}")
     hiveMetastoreClient('org.apache.thrift:libthrift:0.9.3-1')
     hiveMetastoreClient('org.apache.thrift:libfb303:0.9.3')
     hiveMetastoreClient('com.google.guava:guava:33.8.0-jre')
