@@ -148,8 +148,7 @@ describe('the built image viewer in Chrome, under the backend CSP', () => {
     await s.page.close();
   });
 
-  // cornerstone.ts reads NumberOfFrames from multiframeModule, which Cornerstone 5.22 doesn't serve.
-  it.fails('shows each frame of a multiframe DICOM as its own image', async () => {
+  it('shows each frame of a multiframe DICOM as its own image', async () => {
     const s = await show('multiframe');
     expect(await s.stage.getAttribute('aria-label')).toBe('Image 2 of 3, scan multiframe');
     await drawn(s);

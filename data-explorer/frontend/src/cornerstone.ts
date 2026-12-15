@@ -143,8 +143,8 @@ export async function open(
   try {
     await vp.setStack(ids, Math.floor(ids.length / 2));
     const frames = Number(
-      (metaData.get('multiframeModule', ids[0]) as { NumberOfFrames?: number } | undefined)
-        ?.NumberOfFrames,
+      (metaData.get('generalImageModule', ids[0]) as { numberOfFrames?: number } | undefined)
+        ?.numberOfFrames,
     );
     if (ids.length === 1 && frames > 1) {
       ids = Array.from({ length: frames }, (_, i) => `${ids[0]}?frame=${i + 1}`);
