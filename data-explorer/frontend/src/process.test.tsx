@@ -843,6 +843,37 @@ describe('the runs page', () => {
     await waitFor(() => expect(launch).toHaveBeenCalledWith(4, 'session', [{ session: b.id }], {}));
   });
 
+  it('opens the new launch after Run again', async () => {
+    const api = sampleApi();
+    const [, b] = await withRuns(api);
+    const runs = (await api.allRuns(true)).runs;
+    const launch = api.launch;
+    api.launch = async (...args) => {
+      const r = await launch(...args);
+      runs.push({ ...run(9, b, Date.now(), 'Queued', 'j9'), project: 'PULM_NODULE' });
+      return r;
+    };
+    api.allRuns = async () => ({ runs, failed: [] });
+    const table = await openRuns(api);
+    const panel = await openLaunch(table, 2);
+    const rerun = within(panel).getByRole('button', { name: 'Rerun 1 failed' });
+    await waitFor(() => expect(rerun).toBeEnabled());
+    await act(async () => fireEvent.click(rerun));
+    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session again' });
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 1 session' })),
+    );
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('complementary', { name: 'debug-session launch' })).getByRole(
+          'button',
+          { name: 'Cancel 1 running' },
+        ),
+      ).toBeInTheDocument(),
+    );
+  });
+
   it('skips sessions a later launch finished', async () => {
     const api = sampleApi();
     await withRuns(api, (_a, b) => [run(5, b, T + 40 * MIN, 'Complete', 'j4')]);

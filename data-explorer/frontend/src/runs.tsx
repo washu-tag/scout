@@ -575,10 +575,10 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
           only={rerun.only}
           title={`Run ${rerun.command.label} again`}
           warn={rerun.again ? COMPLETE_AGAIN : undefined}
-          onLaunched={(_c, r) => {
+          onLaunched={(c, r) => {
             setRerun(null);
             ctx.toast(launchSummary(r));
-            setTick((n) => n + 1);
+            ctx.nav({ view: 'runs', command: c.wrapperId, since: r.at || Date.now() });
           }}
           onClose={() => setRerun(null)}
         />
