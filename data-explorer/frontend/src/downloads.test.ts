@@ -107,9 +107,9 @@ describe('the folder a download writes', () => {
   const id = '3f2a9c1b-7d4e-4c1a-9b2e-5a6f7c8d9e0f';
   it('keeps its name on a later day, so a resume finds the files already saved', () => {
     const sessions = [{ label: 'A' }, { label: 'B' }] as Session[];
-    expect(jobName(record({ id }), sessions)).toBe('data-explorer-2-sessions-2026-12-08-3f2a9c1b');
+    expect(jobName(record({ id }), sessions)).toBe('data-explorer-2-sessions-2026-12-08-7c8d9e0f');
     expect(jobName(record({ id, sessions: ['s1'] }), [{ label: 'CT/1' } as Session])).toBe(
-      'CT_1-3f2a9c1b',
+      'CT_1-7c8d9e0f',
     );
   });
 

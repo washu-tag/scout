@@ -74,13 +74,13 @@ const safe = (s: string | null | undefined) => {
     .replace(/[. ]+$/, '');
   return !v || v === '.' || v === '..' ? '_' : v;
 };
-// Every download writes a folder of its own, named with the start of its ID.
+// Every download writes a folder of its own, named with the end of its ID.
 export const jobName = (job: DownloadRecord, sessions: Session[]) =>
   `${
     job.sessions.length === 1 && sessions.length === 1
       ? safe(sessions[0].label)
       : `data-explorer-${job.sessions.length}-sessions-${String(job.created).slice(0, 10)}`
-  }-${safe(job.id).slice(0, 8)}`;
+  }-${safe(job.id).slice(-8)}`;
 
 interface Entry {
   sid: string;

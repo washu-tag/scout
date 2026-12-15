@@ -724,10 +724,13 @@ describe('download options', () => {
       const first = await make();
       const again = await make();
       const base = `data-explorer-2-sessions-${new Date().toISOString().slice(0, 10)}`;
-      expect(await folder(first)).toBe(base);
-      expect(await folder(again)).toBe(`${base}-2`);
+      const one = await folder(first);
+      const two = await folder(again);
+      expect(one?.startsWith(`${base}-`)).toBe(true);
+      expect(two?.startsWith(`${base}-`)).toBe(true);
+      expect(two).not.toBe(one);
       await make();
-      expect(await folder(again)).toBe(`${base}-2`);
+      expect(await folder(again)).toBe(two);
     });
   });
 });
