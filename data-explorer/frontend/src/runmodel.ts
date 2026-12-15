@@ -83,6 +83,8 @@ export const rerunScans = (runs: Run[]) => toRerun(runs).flatMap((r) => (r.scan 
 export const RERUN = ['Failed', 'Cancelled', 'Did not start'];
 // States of a launch from the worklist that has no run in XNAT yet.
 export const WAITING = ['Starting', 'Did not start', 'Launched'];
+// XNAT dates runs by its own clock, which may differ a little from the app's.
+const CLOCK_DRIFT_MS = 5_000;
 type ItemLaunch = Pick<WorklistItem, 'launchedBy' | 'launchedAt'>;
 /** The reader's own launch from this worklist that XNAT may not have started yet. */
 const justLaunched = (me: string, it: ItemLaunch) =>
@@ -96,7 +98,7 @@ export function runState(
   runs: Run[] | undefined,
 ): [string, Tone, RunPhase] {
   const at = Date.parse(it.launchedAt || '');
-  if (!it.launchedBy || !at || (runs || []).some((r) => launchedAt(r) >= at))
+  if (!it.launchedBy || !at || (runs || []).some((r) => launchedAt(r) >= at - CLOCK_DRIFT_MS))
     return RUN(summary(runs));
   if (it.launchedBy !== me) return ['Launched', 'slate', 'final'];
   if (justLaunched(me, it)) return ['Starting', 'indigo', 'live'];
