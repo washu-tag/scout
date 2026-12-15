@@ -80,6 +80,31 @@ export const rerunScans = (runs: Run[]) => toRerun(runs).flatMap((r) => (r.scan 
 export const RERUN = ['Failed', 'Cancelled', 'Did not start'];
 // States of a launch from the worklist that has no run in XNAT yet.
 export const WAITING = ['Starting', 'Did not start'];
+/** A target as it stands: by its run where XNAT shows one, else by its workflow, and by its
+ workflow too where the run was read going but the workflow has since ended. A workflow ends a
+ little after its run, and runs may be read before workflows. */
+export const effective = (t: LaunchTarget, r: Run | undefined): LaunchTarget =>
+  !r || (isLive(r) && t.phase === 'final')
+    ? t
+    : { ...t, status: r.status, phase: r.phase, outcome: r.outcome, made: true };
+/** A run as it stands, by the same rule: ended where its workflow has, though read going. */
+export const runAsIs = <T extends Run>(r: T, t: LaunchTarget | undefined): T =>
+  t && isLive(r) && t.phase === 'final'
+    ? { ...r, status: t.status, phase: t.phase, outcome: t.outcome }
+    : r;
+const byWorkflow = <T extends { workflow?: string }>(xs: T[]) =>
+  new Map(xs.flatMap((x) => (x.workflow ? [[x.workflow, x] as const] : [])));
+/** Targets as they stand with the runs of them among ``runs``. */
+export const targetsWith = (targets: LaunchTarget[] | undefined, runs: Run[]) => {
+  const ran = byWorkflow(runs);
+  return targets?.map((t) => effective(t, ran.get(t.workflow)));
+};
+/** Runs as they stand with their workflows among ``targets``. */
+export const runsWith = <T extends Run>(runs: T[], targets: LaunchTarget[] | undefined) => {
+  const listed = byWorkflow(targets || []);
+  return runs.map((r) => runAsIs(r, r.workflow ? listed.get(r.workflow) : undefined));
+};
+
 /** What a launch went out to run on one session: its bulk launches, the scans XNAT took (null for a
  session command), those it refused, and why it took nothing. */
 export interface Expected {
@@ -191,9 +216,9 @@ export const ownRuns = (it: ItemLaunch, runs: Run[] | undefined): Run[] =>
  else starting; once settled, did not start where XNAT refused or gave up on any target, else the
  runs of that launch say, or, where XNAT shows the reader none of them, how its targets ended. */
 export function runState(it: ItemLaunch, runs: Run[] | undefined): [string, Tone, RunPhase] {
-  const own = ownRuns(it, runs);
-  if (!it.launchedBy) return RUN(summary(own));
-  const s = settle(expectedOf(it), it.targets);
+  if (!it.launchedBy) return RUN(summary(ownRuns(it, runs)));
+  const own = runsWith(ownRuns(it, runs), it.targets);
+  const s = settle(expectedOf(it), targetsWith(it.targets, own));
   if (s.live) {
     const going = own.filter(isLive);
     return going.length ? RUN(summary(going)) : ['Starting', 'indigo', 'live'];
@@ -227,7 +252,7 @@ export const whyNotStarted = (it: ItemLaunch) =>
  cancelled, and, once its last launch is settled, those of it that XNAT refused or that have no
  run of it. */
 export const scansToRerun = (it: ItemLaunch, runs: Run[]) => {
-  const s = settle(expectedOf(it), it.targets);
+  const s = settle(expectedOf(it), targetsWith(it.targets, ownRuns(it, runs)));
   const ran = new Set(
     runs
       .filter((r) => !!r.launch && r.launch === it.launchId)

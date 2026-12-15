@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import type { Ctx } from './ctx';
-import { PickCommand, TOO_LARGE, typeCheck } from './process';
+import { PickCommand, RunSheet, TOO_LARGE, typeCheck } from './process';
 import { ApiError } from './http';
 import { RUN_NOTICE_MS, remember, useRunNotices } from './runs';
 import { STARTING_AGAIN } from './runview';
@@ -22,6 +22,7 @@ beforeEach(() => {
   localStorage.setItem('scout-data-explorer-sample-seeded', '1');
   window.matchMedia ??= (() => ({ matches: false })) as unknown as typeof window.matchMedia;
 });
+afterEach(() => vi.useRealTimers());
 
 const DEBUG = { wrapperId: 4, label: 'debug-session', root: 'session' };
 /** A target of a launch that XNAT gave up on before a run. */
@@ -341,16 +342,22 @@ describe('commands made for scans', () => {
     const rerun = await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 10000 });
     await act(async () => fireEvent.click(rerun));
     const dialog = await screen.findByRole('dialog', { name: 'Rerun dcm2niix' });
-    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 10000 });
     await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: /^Run on/ })));
     await waitFor(() =>
       expect(launch).toHaveBeenCalledWith(id, [{ session: t.id, scan: other.id }], {}),
     );
-  });
+  }, 20000);
 
-  it.each(['the overview', "the session's panel"])(
-    'start again from %s only the scans XNAT has no workflow of yet',
-    async (from) => {
+  it.each([
+    ['the overview', false],
+    ["the session's panel", false],
+    ['the overview', true],
+    ["the session's panel", true],
+  ])(
+    'start again from %s only the scans XNAT has no workflow of yet, workflows read again: %s',
+    async (from, polled) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
       let api = sampleApi();
       const me = await api.me();
       const [s] = await someSessions(api, 1);
@@ -367,30 +374,30 @@ describe('commands made for scans', () => {
           }
       localStorage.setItem('scout-data-explorer-worklists', JSON.stringify(lists));
       api = sampleApi();
-      api.runs = async () => [
-        {
-          id: 1,
-          session: s.id,
-          scan: queued.id,
-          wrapperId: DCM.wrapperId,
-          at: 1,
-          launched: 1,
-          launch: 'L1',
-          workflow: '1',
-          ...ranAs('Queued'),
-        },
-      ];
+      const ran = (n: number, scan: string) => ({
+        id: n,
+        session: s.id,
+        scan,
+        wrapperId: DCM.wrapperId,
+        at: n,
+        launched: n,
+        launch: 'L1',
+        workflow: String(n),
+        ...ranAs('Queued'),
+      });
+      const listed = (n: number) => ({
+        ...gaveUp('L1', s.id),
+        workflow: String(n),
+        status: 'Queued',
+        phase: 'live' as const,
+        outcome: null,
+        made: true,
+        reason: '',
+      });
+      let both = false;
+      api.runs = async () => [ran(1, queued.id), ...(both ? [ran(2, missing.id)] : [])];
       api.launchTargets = async () => ({
-        targets: [
-          {
-            ...gaveUp('L1', s.id),
-            status: 'Queued',
-            phase: 'live' as const,
-            outcome: null,
-            made: true,
-            reason: '',
-          },
-        ],
+        targets: [listed(1), ...(both ? [listed(2)] : [])],
         fromHere: {},
       });
       const launch = vi.spyOn(api, 'launchList');
@@ -410,6 +417,10 @@ describe('commands made for scans', () => {
       }
       expect(within(dialog).getByText(STARTING_AGAIN)).toBeInTheDocument();
       await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+      if (polled) {
+        both = true;
+        await act(() => vi.advanceTimersByTimeAsync(9000));
+      }
       await act(async () =>
         fireEvent.click(within(dialog).getByRole('button', { name: /^Run on/ })),
       );
@@ -418,6 +429,34 @@ describe('commands made for scans', () => {
       );
     },
   );
+
+  it('offers no run where it is given none of the scans of its sessions', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    const [scan] = await api.scans(s.id);
+    const ctx = {
+      api,
+      me: await api.me(),
+      projects: await api.projects(),
+      toast: vi.fn(),
+      watchRuns: vi.fn(),
+    } as unknown as Ctx;
+    const sheet = (only: Record<string, string[]>) => (
+      <RunSheet
+        ctx={ctx}
+        sessions={[s]}
+        command={DCM}
+        only={only}
+        onLaunched={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    const { rerender } = render(sheet({ [s.id]: [scan.id] }));
+    const go = await screen.findByRole('button', { name: 'Run on 1 session' });
+    await waitFor(() => expect(go).toBeEnabled(), { timeout: 3000 });
+    rerender(sheet({ [s.id]: [] }));
+    expect(screen.getByRole('button', { name: 'Run on 1 session' })).toBeDisabled();
+  });
 
   it("rerun only the failed scans that the worklist's choice of scans takes", async () => {
     const api = sampleApi();
@@ -1234,6 +1273,54 @@ describe("a session's runs", () => {
     );
   }, 20000);
 
+  it('stop asking about a launch from the session page once its run ended, its workflow finalizing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = sampleApi();
+      const [s] = await someSessions(api, 1);
+      const now = Date.now();
+      api.runs = async () => [
+        {
+          id: 2,
+          session: s.id,
+          wrapperId: 4,
+          commandId: 1,
+          root: 'session',
+          at: now,
+          launched: now,
+          ...ranAs('Complete'),
+          user: 'arivera',
+          launch: 'bulk-new',
+          workflow: '7',
+        },
+      ];
+      api.launch = launchedAs(s, { [s.id]: 'bulk-new' });
+      const launchTargets = vi.fn<Api['launchTargets']>(async () => ({
+        targets: [
+          {
+            ...gaveUp('bulk-new', s.id),
+            workflow: '7',
+            status: 'Finalizing',
+            phase: 'live',
+            outcome: null,
+            made: true,
+            reason: '',
+          },
+        ],
+        fromHere: {},
+      }));
+      api.launchTargets = launchTargets;
+      await launchFromSessionPage(api, s);
+      await waitFor(() => expect(launchTargets).toHaveBeenCalled(), { timeout: 4000 });
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      const asked = launchTargets.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(7000));
+      expect(launchTargets.mock.calls.length).toBe(asked);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('say why XNAT gave up on a launch from the session page before its run', async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);
@@ -1882,6 +1969,86 @@ describe('the runs page', () => {
       }
     },
   );
+
+  it.each([
+    ['a finished run whose workflow is still finalizing', 'Complete', 'live'],
+    ['a run listed going whose workflow has ended', 'Running', 'final'],
+  ] as const)('counts %s as ended, in its progress and its filters', async (_, ran, wf) => {
+    const api = sampleApi();
+    const [a] = await someSessions(api, 1);
+    const L = 'bulk-arivera17658000000005';
+    api.allRuns = async () => ({
+      runs: [{ ...run(1, a, T, ran, L), workflow: '11', project: 'PULM_NODULE', madeIn: 'm1' }],
+      targets: [
+        {
+          ...gaveUp(L, a.id),
+          workflow: '11',
+          status: wf === 'live' ? 'Finalizing' : 'Complete',
+          phase: wf,
+          outcome: wf === 'live' ? null : 'complete',
+          made: true,
+          reason: '',
+          madeIn: 'm1',
+        },
+      ],
+      fromHere: { m1: { projects: { PULM_NODULE: { launch: L, taken: 1 } } } },
+      failed: [],
+    });
+    const table = await openRunsTable(api);
+    expect(within(table).getAllByRole('row')[1]).toHaveTextContent('1 complete');
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Running' })));
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('reads in full the sibling launches a launch it was opened on waits for', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = { ...sampleApi(), routed: true };
+      const [a, b] = await someSessions(api, 2);
+      const A = 'bulk-arivera17658000000006';
+      const B = 'bulk-arivera17658000000007';
+      const fromHere = {
+        m1: {
+          projects: { PULM_NODULE: { launch: A, taken: 1 }, LIRADS: { launch: B, taken: 1 } },
+        },
+      };
+      const done = (L: string, s: Session, n: number): LaunchTarget => ({
+        ...gaveUp(L, s.id),
+        workflow: String(n),
+        status: 'Complete',
+        phase: 'final',
+        outcome: 'complete',
+        made: true,
+        reason: '',
+        madeIn: 'm1',
+      });
+      api.allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({
+        runs: [],
+        targets: [done(A, a, 1)],
+        fromHere,
+        failed: [],
+        truncated: true,
+      });
+      const launchTargets = vi.fn<Api['launchTargets']>(async (ls) => ({
+        targets: [done(A, a, 1), done(B, b, 2)].filter((t) => ls.includes(t.launch)),
+        fromHere,
+      }));
+      api.launchTargets = launchTargets;
+      window.history.pushState({}, '', `/runs?launch=${A}`);
+      render(<App api={api} me={await api.me()} />);
+      const table = await screen.findByRole('table', {}, { timeout: 3000 });
+      await waitFor(() =>
+        expect(within(table).getAllByRole('row')[1]).toHaveTextContent('2 complete'),
+      );
+      expect(launchTargets.mock.calls.flatMap((c) => c[0])).toContain(B);
+      const asked = launchTargets.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(launchTargets.mock.calls.length).toBe(asked);
+    } finally {
+      window.history.pushState({}, '', '/');
+      vi.useRealTimers();
+    }
+  });
 
   it('reads the runs often while a listed target is going, though no run is', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

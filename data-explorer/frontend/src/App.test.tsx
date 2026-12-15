@@ -512,7 +512,7 @@ describe('the sample site', () => {
         });
       const pick = (label: string) => act(async () => fireEvent.click(radio(label)));
       const answer = (n: number, ok: boolean) => act(async () => answers[n](ok));
-      return { s, xnat, quality, kept, panel, scans, id, radio, pick, answer };
+      return { api, s, xnat, quality, kept, panel, scans, id, radio, pick, answer };
     }
 
     it("locks the scan page's select while scan QC writes, and the other way round", async () => {
@@ -552,6 +552,32 @@ describe('the sample site', () => {
       const result = kept.mock.calls[0][2].result as { scans: Record<string, string> };
       expect(result.scans[id(scans[0])]).toBe('usable');
       expect(result.scans[id(scans[1])] || '').toBe(xnat.get(id(scans[1])));
+    });
+
+    it('saves no verdict on coming back while a rating write and the scan read are both out', async () => {
+      const { api, s, kept, pick, answer } = await rating();
+      await pick('Unusable');
+      const scans = api.scans;
+      const reads: (() => void)[] = [];
+      api.scans = (id) => new Promise((ok) => reads.push(() => ok(scans(id))));
+      const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+      await act(async () =>
+        fireEvent.click(within(crumbs).getByRole('button', { name: 'Data Explorer' })),
+      );
+      const card = await screen.findByText('Solo QC', {}, { timeout: 3000 });
+      await act(async () => fireEvent.click(card));
+      const row = await screen.findByText(s.label, {}, { timeout: 3000 });
+      await act(async () => fireEvent.click(row));
+      const panel = await screen.findByRole('region', { name: 'Scan QC' }, { timeout: 3000 });
+      await act(async () => fireEvent.keyDown(window, { key: 'p' }));
+      await answer(0, true);
+      await act(async () => fireEvent.keyDown(window, { key: 'p' }));
+      expect(kept).not.toHaveBeenCalled();
+      api.scans = scans;
+      await act(async () => reads.forEach((read) => read()));
+      await within(panel).findAllByRole('button', { name: /^Scan \S+, / }, { timeout: 3000 });
+      await act(async () => fireEvent.keyDown(window, { key: 'p' }));
+      await waitFor(() => expect(kept).toHaveBeenCalled());
     });
 
     it('keeps a rating being written when the reader leaves scan QC and comes back', async () => {

@@ -68,7 +68,7 @@ and namespace use the `data-explorer` id too.
   the worklist; a scan takes one rating at a time from any control, Scan QC's or the scan
   page's, while every control for it waits, also when the reader leaves and comes back, one XNAT
   refuses gives way to the scan's last rating XNAT took, and a verdict waits until every rating
-  is written), **Annotate** (opens the session in XNAT Workstation and counts the SEG,
+  of the session is written and its scans are read), **Annotate** (opens the session in XNAT Workstation and counts the SEG,
   RTSTRUCT and SR scans saved there), or **Process** (an XNAT Container Service command run on every session, below).
 - **Processing** runs XNAT Container Service commands as the signed-in user. Run status is read
   from the containers XNAT shows the user, each with who launched it: their own, and everyone's in
@@ -127,7 +127,9 @@ and namespace use the `data-explorer` id too.
   the reader can't see; the reader decides, nothing waits on a clock). For a scan command that
   starts only the scans the launch took with no workflow yet, and only once the runs of that
   launch name the scan of each workflow it has, since XNAT's workflow listing doesn't name a
-  scan; until a queued workflow has its run, nothing is offered. A launch sends every target to the backend in one
+  scan; until a queued workflow has its run, nothing is offered. The scans a rerun or a start
+  again runs on are fixed when its run sheet opens, and a sheet left with none of a session's
+  scans offers no run, never every scan. A launch sends every target to the backend in one
   request, up to 1,000 sessions, its scans grouped by session (one too large for the 1 MiB
   request body is refused, and the run sheet says so), and the backend asks XNAT for one bulk
   launch per project with all of that project's sessions or scans. The Run menu on a
@@ -163,16 +165,19 @@ and namespace use the `data-explorer` id too.
   one bulk launch in a project (a project's or session's runs read it from the plugin's listing
   of that project's workflows of the last 90 days); a run without one is a launch of its own.
   Rows come from the launches' workflows as well as their runs, so a launch whose targets all
-  ended before a run still shows; a row's progress and its Running and Failed filters count each
-  target by its run where XNAT shows one, else by its workflow, and one that ended without a run
-  did not start; a launch from Data Explorer also counts the targets XNAT took that aren't listed
+  ended before a run still shows. Each target has one state: its run's where XNAT shows one,
+  else its workflow's, and its workflow's too where the run was read going but the workflow has
+  since ended (a workflow ends a few seconds after its run, as it finalizes); one that ended
+  without a run did not start. That one state settles a launch and gives a row's progress and
+  its Running and Failed filters, and settles a worklist item and a launch from a session's Runs
+  tab the same way; a launch from Data Explorer also counts the targets XNAT took that aren't listed
   yet as starting, and is going while one of its projects is still to answer, from what the
   server keeps of it, whichever tab made it, shown only for the projects the reader can read
   (all of them to its launcher). A launch the address names is read whole by its launch ID, with
   what it expects found by that ID too, so it waits for targets XNAT took before any workflow is
-  listed; its row, its filters and the wait on it all read one settlement of it, from that read
-  where there is one, else from the listing (a run listed going whose workflow that read shows
-  ended counts as ended). Once a named launch settles, the runs are listed again at once, after
+  listed, and so are the other bulk launches the reader can read of the launch from Data
+  Explorer it was made in, which its row waits on too, whether the listing has them or not; its row, its filters and the wait on it all read one settlement of it, from that read
+  where there is one, else from the listing. Once a named launch settles, the runs are listed again at once, after
   any listing still out, and the Runs page lists them every 8 seconds while any listed target or
   run, or any target a launch from Data Explorer expects, is going. The launch picked shows its runs and its targets that did not start, with
   XNAT's reason, cancels its running ones and
