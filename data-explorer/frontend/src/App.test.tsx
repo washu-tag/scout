@@ -377,6 +377,7 @@ describe('the sample site', () => {
       expect(screen.getByRole('button', { name: 'Fail' })).toBeInTheDocument();
       expect(within(panel).getByLabelText('Note')).toBeEnabled();
       await act(async () => fireEvent.keyDown(window, { key: '3' }));
+      if (may) await act(async () => void (await quality.mock.results[0].value));
       await act(async () => fireEvent.keyDown(window, { key: 'p' }));
       await waitFor(() => expect(kept).toHaveBeenCalled());
       const result = kept.mock.calls[0][2].result as { verdict: string; scans: object };
@@ -390,6 +391,38 @@ describe('the sample site', () => {
       }
     },
   );
+
+  it('drops a rating XNAT refused, and saves no verdict while a rating is being written', async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    const [s] = await someSessions(api, 1);
+    let answer: (ok: boolean) => void = () => {};
+    vi.spyOn(api, 'setScanQuality').mockImplementation(
+      () =>
+        new Promise((ok, no) => {
+          answer = (good) => (good ? ok(null) : no(new Error('XNAT said no.')));
+        }),
+    );
+    const kept = vi.spyOn(api, 'setItem');
+    await api.createList({ name: 'Solo QC', kind: 'qc', items: [{ session: s.id }] });
+    await openInWorklist(api, me, 'Solo QC', s.label);
+    const panel = await screen.findByRole('region', { name: 'Scan QC' }, { timeout: 3000 });
+    const [first] = await within(panel).findAllByRole(
+      'button',
+      { name: /^Scan \S+, / },
+      { timeout: 3000 },
+    );
+    const scan = first.getAttribute('aria-label')!.replace(/^Scan (\S+), .*$/, '$1');
+    await act(async () => fireEvent.keyDown(window, { key: '3' }));
+    await act(async () => fireEvent.keyDown(window, { key: 'p' }));
+    expect(kept).not.toHaveBeenCalled();
+    await act(async () => answer(false));
+    expect(within(first).queryByText('Unusable')).not.toBeInTheDocument();
+    await act(async () => fireEvent.keyDown(window, { key: 'p' }));
+    await waitFor(() => expect(kept).toHaveBeenCalled());
+    const result = kept.mock.calls[0][2].result as { scans: Record<string, string> };
+    expect(result.scans[scan]).not.toBe('unusable');
+  });
 
   it("shows scan QC without the session's page below it", async () => {
     const api = sampleApi();

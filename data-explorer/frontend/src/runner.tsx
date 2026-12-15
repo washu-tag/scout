@@ -375,12 +375,28 @@ function QcPanel({
   const value = (s: Scan) =>
     ratings[s.id] || ctx.quality[session.id + '/' + s.id] || s.quality || '';
   const may = maySetQuality(ctx, session);
+  // Ratings XNAT hasn't answered yet; a verdict waits for them.
+  const [writing, setWriting] = useState(0);
   const rate = (s: Scan, v: string) => {
     if (readOnly || !may) return;
     setRatings((r) => ({ ...r, [s.id]: v }));
-    ctx.setQuality(session.id, s.id, v, true);
+    setWriting((n) => n + 1);
+    ctx.setQuality(session.id, s.id, v, true).then((ok) => {
+      setWriting((n) => n - 1);
+      if (!ok)
+        setRatings((r) => {
+          if (r[s.id] !== v) return r;
+          const rest = { ...r };
+          delete rest[s.id];
+          return rest;
+        });
+    });
   };
   const verdict = (v: 'pass' | 'fail') => {
+    if (writing) {
+      ctx.toast('Saving the ratings first. Try again in a moment.');
+      return;
+    }
     const all = Object.fromEntries(list.map((s) => [s.id, value(s)]).filter(([, q]) => q));
     finish({
       state: 'done',

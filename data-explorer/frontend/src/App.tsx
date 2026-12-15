@@ -167,8 +167,11 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       const key = sid + '/' + scanId;
       const before = qualityNow.current[key];
       setQualityMap((q) => ({ ...q, [key]: v }));
-      api.setScanQuality(sid, scanId, v).then(
-        () => quiet || showToast(`Scan ${scanId} marked ${v}.`),
+      return api.setScanQuality(sid, scanId, v).then(
+        () => {
+          if (!quiet) showToast(`Scan ${scanId} marked ${v}.`);
+          return true;
+        },
         (e: unknown) => {
           setQualityMap((q) => {
             const next = { ...q };
@@ -177,6 +180,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
             return next;
           });
           showToast(`Not saved: ${errorText(e)}`);
+          return false;
         },
       );
     },
