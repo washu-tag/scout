@@ -1,16 +1,20 @@
 import contextvars
 import logging
+import shutil
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
 from collections import defaultdict
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
 from delta.tables import DeltaTable
 from py4j.protocol import Py4JError, Py4JJavaError
 from pyspark import SparkContext
+from pyspark.errors import PySparkException
 from pyspark.sql import SparkSession, Column, DataFrame, Window
 from pyspark.sql import functions as F
 from s3fs import S3FileSystem
@@ -63,6 +67,7 @@ def download_and_extract_zips(zip_map, local_dir):
     fs = S3FileSystem()
     extracted_files = []
     for s3_zip_path, hl7_files in zip_map.items():
+        raise_if_cancelled()
         local_zip = os.path.join(local_dir, os.path.basename(s3_zip_path))
         fs.download(s3_zip_path, local_zip)
         with zipfile.ZipFile(local_zip, "r") as z:
@@ -98,73 +103,156 @@ def extract_people_from_obr_field(column: str) -> Column:
 
 
 _worker_spark: Optional[SparkSession] = None
+_worker_local_dir: Optional[str] = None
 _worker_spark_activities = 0
 _replace_worker_jvm = False
 RECYCLE_AFTER_ACTIVITIES = 100
 CANCEL_GRACE_SECONDS = 300
+JVM_STOP_SECONDS = 60
+
+
+def _start_thread(target: Callable[..., None], *args) -> threading.Thread:
+    """Start a daemon thread that runs in the caller's activity context."""
+    thread = threading.Thread(
+        target=contextvars.copy_context().run, args=(target, *args), daemon=True
+    )
+    thread.start()
+    return thread
+
+
+def _stop_spark(session: SparkSession, gateway) -> None:
+    for stop in (session.stop, gateway.shutdown):
+        try:
+            stop()
+        except Exception as e:
+            activity.logger.error("Error stopping spark", exc_info=e)
 
 
 def _end_worker_jvm() -> None:
     """Stop the worker's Spark session and end the JVM under it, so the next activity
     starts both anew. The JVM keeps the Hive metastore client of every Spark context
     it ran until it exits, so a context is never replaced on its own."""
-    global _worker_spark, _worker_spark_activities, _replace_worker_jvm
+    global _worker_spark, _worker_local_dir, _worker_spark_activities
+    global _replace_worker_jvm
     session, _worker_spark = _worker_spark, None
+    local_dir, _worker_local_dir = _worker_local_dir, None
     _worker_spark_activities = 0
     _replace_worker_jvm = False
     gateway = SparkContext._gateway
     activity.logger.info("Ending the Spark JVM")
-    for stop in (session.stop, gateway.shutdown):
-        try:
-            stop()
-        except Exception as e:
-            activity.logger.error("Error stopping spark", exc_info=e)
-    gateway.proc.stdin.close()
+    stopping = _start_thread(_stop_spark, session, gateway)
+    stopping.join(JVM_STOP_SECONDS)
+    if stopping.is_alive():
+        activity.logger.error("Spark did not stop; killing its JVM")
+        gateway.proc.kill()
+        stopping.join(JVM_STOP_SECONDS)
+    else:
+        gateway.proc.stdin.close()
     try:
-        gateway.proc.wait(timeout=60)
+        gateway.proc.wait(timeout=JVM_STOP_SECONDS)
     except subprocess.TimeoutExpired:
         gateway.proc.kill()
         gateway.proc.wait()
     SparkContext._gateway = None
     SparkContext._jvm = None
     SparkContext._active_spark_context = None
+    if local_dir is not None:
+        shutil.rmtree(local_dir, ignore_errors=True)
+
+
+def _worker_jvm_usable() -> bool:
+    jsc = _worker_spark.sparkContext._jsc
+    try:
+        return jsc is not None and not jsc.sc().isStopped()
+    except Py4JError:
+        return False
 
 
 def _worker_spark_session(app_name: str) -> SparkSession:
     """The worker's long-lived Spark session, replaced with its JVM if the last
-    activity asked for that or its context stopped."""
-    global _worker_spark, _worker_spark_activities
-    if _worker_spark is not None and (
-        _replace_worker_jvm
-        or _worker_spark.sparkContext._jsc is None
-        or _worker_spark.sparkContext._jsc.sc().isStopped()
-    ):
+    activity asked for that, its context stopped or its JVM is gone. Each JVM keeps
+    its local files in a directory of its own, removed with the JVM."""
+    global _worker_spark, _worker_local_dir, _worker_spark_activities
+    if _worker_spark is not None and (_replace_worker_jvm or not _worker_jvm_usable()):
         _end_worker_jvm()
     if _worker_spark is None:
         activity.logger.info("Creating Spark session")
-        _worker_spark = (
-            SparkSession.builder.appName(app_name).enableHiveSupport().getOrCreate()
-        )
+        local_dir = tempfile.mkdtemp(prefix="spark-worker-")
+        try:
+            _worker_spark = (
+                SparkSession.builder.appName(app_name)
+                .config("spark.local.dir", local_dir)
+                .config("spark.hadoop.hive.exec.scratchdir", f"{local_dir}/hive")
+                .config(
+                    "spark.hadoop.hive.exec.local.scratchdir", f"{local_dir}/hive-local"
+                )
+                .config(
+                    "spark.hadoop.hive.downloaded.resources.dir",
+                    f"{local_dir}/hive-resources",
+                )
+                .enableHiveSupport()
+                .getOrCreate()
+            )
+        except BaseException:
+            shutil.rmtree(local_dir, ignore_errors=True)
+            raise
+        _worker_local_dir = local_dir
     _worker_spark_activities += 1
     return _worker_spark
 
 
-def _watch_activity(done: threading.Event) -> None:
-    """Heartbeat until ``done``. Once the activity is cancelled, keep cancelling its
-    Spark jobs until it stops, and end the JVM if it hasn't within
-    CANCEL_GRACE_SECONDS."""
-    cancelled_at = None
-    while not done.wait(1):
-        activity.heartbeat()
+@dataclass
+class _ActivityWatch:
+    """What an activity and its watcher thread share."""
+
+    activity_thread: int
+    done: threading.Event = field(default_factory=threading.Event)
+    ending: bool = False
+    killed_jvm: bool = False
+
+
+def _in_jvm_call(thread_id: int) -> bool:
+    """Whether the thread is waiting on a py4j call into the JVM."""
+    frame = sys._current_frames().get(thread_id)
+    while frame is not None:
+        if frame.f_globals.get("__name__", "").startswith("py4j."):
+            return True
+        frame = frame.f_back
+    return False
+
+
+def _watch_activity(watch: _ActivityWatch) -> None:
+    """Heartbeat until the activity is done. Once it's cancelled, keep cancelling its
+    Spark jobs until it ends its Spark work, and end the JVM if the activity has
+    waited on one call into it for CANCEL_GRACE_SECONDS."""
+    cancelled = False
+    in_jvm_since = None
+    while not watch.done.wait(1):
+        try:
+            activity.heartbeat()
+        except Exception as e:
+            activity.logger.warning("Error heartbeating", exc_info=e)
         if not activity.is_cancelled():
             continue
-        if cancelled_at is None:
+        if not cancelled:
             activity.logger.info("Activity cancelled; cancelling its Spark jobs")
-            cancelled_at = time.monotonic()
-        if time.monotonic() - cancelled_at > CANCEL_GRACE_SECONDS:
+            cancelled = True
+        if not _in_jvm_call(watch.activity_thread):
+            in_jvm_since = None
+        elif in_jvm_since is None:
+            in_jvm_since = time.monotonic()
+        elif time.monotonic() - in_jvm_since > CANCEL_GRACE_SECONDS:
             activity.logger.error("Spark work kept running after the cancel")
-            SparkContext._gateway.proc.kill()
+            try:
+                SparkContext._gateway.proc.kill()
+            except Exception as e:
+                activity.logger.error("Error ending the Spark JVM", exc_info=e)
+                in_jvm_since = None
+                continue
+            watch.killed_jvm = True
             return
+        if watch.ending:
+            continue
         try:
             SparkContext._active_spark_context.cancelAllJobs()
         except Exception as e:
@@ -172,12 +260,14 @@ def _watch_activity(done: threading.Event) -> None:
 
 
 def _end_activity_spark_work(spark: SparkSession) -> bool:
-    """Stop the streaming queries and drop the cached data an activity left in the
-    shared session. False if that failed."""
+    """Stop the streaming queries and drop the cached and checkpointed data an
+    activity left in the shared session. False if that failed."""
     try:
         for query in spark.streams.active:
             query.stop()
         spark.catalog.clearCache()
+        for rdd in spark.sparkContext._jsc.getPersistentRDDs().values():
+            rdd.unpersist(False)
         return True
     except Exception as e:
         activity.logger.error("Error ending the activity's Spark work", exc_info=e)
@@ -210,22 +300,20 @@ def spark_activity_session(
         - else (any other error, including a genuine ``TimeoutError``): re-raise so
           Temporal's retry policy fires;
 
-    * on the way out, stop the activity's streaming queries and clear the cache, but
-      keep the session. After a failed activity, a failed cleanup, a stopped context
-      or every RECYCLE_AFTER_ACTIVITIES activities, the next activity ends the
-      session's JVM and starts a new one.
+    * on the way out, stop the activity's streaming queries and drop its cached and
+      checkpointed data, but keep the session. After an activity that failed in
+      Spark, a failed cleanup, a JVM ended after a cancel, a stopped or unreachable
+      context, or every RECYCLE_AFTER_ACTIVITIES activities, the next activity ends
+      the session's JVM and starts a new one.
 
     ``on_spark_failure`` gets called when the spark JVM is unreachable. The
     callback runs on the activity's worker thread; it must not block.
     """
     global _replace_worker_jvm
     spark = None
-    failed = False
-    done = threading.Event()
-    watcher = threading.Thread(
-        target=contextvars.copy_context().run, args=(_watch_activity, done), daemon=True
-    )
-    watcher.start()
+    spark_failed = False
+    watch = _ActivityWatch(threading.get_ident())
+    watcher = _start_thread(_watch_activity, watch)
     try:
         spark = _worker_spark_session(app_name)
         yield spark
@@ -239,7 +327,7 @@ def spark_activity_session(
             # Re-raise as a Temporal cancellation so the activity is recorded Cancelled
             # (not a phantom success, not a retryable failure). Do NOT touch health_file.
             raise CancelledError("Activity cancelled during Spark work") from e
-        failed = True
+        spark_failed = isinstance(e, (Py4JError, PySparkException))
         # Not cancelled: a genuine Spark connectivity failure marks the pod unhealthy so
         # k8s restarts it. Py4JJavaError subclasses Py4JError but, once a session exists,
         # is a JVM-side failure (e.g. S3 AccessDenied) for Temporal's retries.
@@ -267,15 +355,18 @@ def spark_activity_session(
         activity.logger.exception("Error in %s", app_name, exc_info=e)
         raise
     finally:
+        watch.ending = True
+        ended = spark is not None and _end_activity_spark_work(spark)
+        watch.done.set()
+        watcher.join()
         # The JVM is ended when the next activity starts: Temporal formats this
         # activity's Spark error after it returns, and that needs the JVM.
         _replace_worker_jvm = spark is not None and (
-            failed
-            or not _end_activity_spark_work(spark)
+            spark_failed
+            or not ended
+            or watch.killed_jvm
             or _worker_spark_activities >= RECYCLE_AFTER_ACTIVITIES
         )
-        done.set()
-        watcher.join()
 
 
 def merge_report_df_into_table(
