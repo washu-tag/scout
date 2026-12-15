@@ -1,5 +1,5 @@
 /* The app: routing, the breadcrumb bar, shared state and the launchpad handshake. */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Ctx } from './ctx';
 import { contents } from './dicom';
 import { DownloadManager, DownloadsButton, DownloadsPage } from './downloads';
@@ -47,6 +47,8 @@ const TITLES: Partial<Record<Route['view'], string>> = {
   downloads: 'Downloads · Data Explorer',
   runs: 'Runs · Data Explorer',
 };
+
+const NO_PROJECTS: Project[] = [];
 
 function fromUrl(me: Me): Route {
   const r = fromPath(location.pathname, location.search);
@@ -155,24 +157,14 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   );
 
   const watchRuns = useRunNotices(api, live && !!me.notices);
-  const ctx: Ctx = {
-    api,
-    me,
-    watchRuns,
-    projects: projects || [],
-    counts: counts.data ?? (counts.error ? {} : null),
-    route,
-    nav,
-    sel,
-    toggleSel,
-    toast: showToast,
-    quality,
-    done,
-    worklists,
-    href: (r) => toPath(normalize(r)),
-    setQuality: (sid, scanId, v, quiet) => {
+  const qualityNow = useRef(quality);
+  useEffect(() => {
+    qualityNow.current = quality;
+  });
+  const setQuality = useCallback(
+    (sid: string, scanId: string, v: string, quiet?: boolean) => {
       const key = sid + '/' + scanId;
-      const before = quality[key];
+      const before = qualityNow.current[key];
       setQualityMap((q) => ({ ...q, [key]: v }));
       if (!live) {
         if (!quiet) showToast(`Marked scan ${scanId} ${v}.`);
@@ -191,10 +183,47 @@ export default function App({ api, me }: { api: Api; me: Me }) {
         },
       );
     },
-    markDone: (k) => setDone((d) => new Set(d).add(k)),
-    openPalette: () => setPalette(true),
-    openDownload: (ids, scanType) => setDownload({ ids, scanType }),
-  };
+    [api, live, showToast],
+  );
+  const ctx: Ctx = useMemo(
+    () => ({
+      api,
+      me,
+      watchRuns,
+      projects: projects || NO_PROJECTS,
+      counts: counts.data ?? (counts.error ? {} : null),
+      route,
+      nav,
+      sel,
+      toggleSel,
+      toast: showToast,
+      quality,
+      done,
+      worklists,
+      href: (r) => toPath(normalize(r)),
+      setQuality,
+      markDone: (k) => setDone((d) => new Set(d).add(k)),
+      openPalette: () => setPalette(true),
+      openDownload: (ids, scanType) => setDownload({ ids, scanType }),
+    }),
+    [
+      api,
+      me,
+      watchRuns,
+      projects,
+      counts.data,
+      counts.error,
+      route,
+      nav,
+      sel,
+      toggleSel,
+      showToast,
+      quality,
+      done,
+      worklists,
+      setQuality,
+    ],
+  );
 
   const project = projects && route.project ? projects.find((p) => p.id === route.project) : null;
   const worklist = route.view === 'worklist' ? worklists.get(route.worklist) : null;

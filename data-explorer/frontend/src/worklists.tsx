@@ -965,14 +965,17 @@ export function useWorklists(api: Api): Worklists {
   useEffect(() => {
     reload();
   }, [reload]);
-  return {
-    all,
-    reload,
-    get: (id) => all.find((w) => w.id === id),
-    create: async (body) => {
-      const r = await api.createList(body);
-      await reload();
-      return r.id;
-    },
-  };
+  return useMemo(
+    () => ({
+      all,
+      reload,
+      get: (id) => all.find((w) => w.id === id),
+      create: async (body) => {
+        const r = await api.createList(body);
+        await reload();
+        return r.id;
+      },
+    }),
+    [all, reload, api],
+  );
 }
