@@ -39,7 +39,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install test dependencies
-        run: python3 -m pip install pytest pyyaml
+        # sqlalchemy: Superset 5.0's pin, for the superset_rds_iam.py engine test.
+        run: python3 -m pip install pytest pyyaml 'sqlalchemy==1.4.54'
       - name: Install kustomize
         run: |
           set -euo pipefail

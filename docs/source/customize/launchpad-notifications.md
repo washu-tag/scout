@@ -194,6 +194,7 @@ delivery cap keeps its default unless a site sets it through the chart's `env`.
 | Environment variable                     | Default | Meaning                                                                                                   |
 | ---------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------- |
 | `LAUNCHPAD_DATABASE_URL`                 | unset   | The launchpad's Postgres database, as a connection URL. Setting it turns notices on; tables are created at startup. |
+| `LAUNCHPAD_DATABASE_RDS_IAM_AUTH`        | unset   | `true` logs in with RDS IAM auth tokens (aws, opt-in; `deploy/required-secrets.md`). |
 | `LAUNCHPAD_NOTIFICATION_SENDER_DIRS`     | unset   | Colon-separated directories of registrations.                                                             |
 | `LAUNCHPAD_NOTIFICATION_DISABLED_SENDERS` | unset | Comma-separated client ids whose sends are refused and whose notices are hidden.                          |
 | `LAUNCHPAD_NOTIFICATION_RATE_LIMIT`      | `60`    | Calls per app per minute, across all launchpad replicas.                                                  |
