@@ -874,6 +874,26 @@ describe('the runs page', () => {
     );
   });
 
+  it('looks for a new launch often while it waits for its runs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = { ...sampleApi(), mode: 'live' as const };
+      const allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({ runs: [], failed: [] });
+      api.allRuns = allRuns;
+      window.history.pushState({}, '', `/runs?since=${Date.now()}`);
+      render(<App api={api} me={await api.me()} />);
+      expect(
+        await screen.findByText('Waiting for XNAT to start the runs…', {}, { timeout: 3000 }),
+      ).toBeInTheDocument();
+      const asked = allRuns.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(3500));
+      expect(allRuns.mock.calls.length).toBeGreaterThan(asked);
+    } finally {
+      window.history.pushState({}, '', '/');
+      vi.useRealTimers();
+    }
+  });
+
   it('skips sessions a later launch finished', async () => {
     const api = sampleApi();
     await withRuns(api, (_a, b) => [run(5, b, T + 40 * MIN, 'Complete', 'j4')]);

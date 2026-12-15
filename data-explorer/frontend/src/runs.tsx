@@ -364,13 +364,13 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       (!command || l.wrapperId === command) &&
       (!since || (l.from >= since - SKEW_MS && l.user === xnatMe(ctx))),
   );
-  const waiting = !!since && got.data && !groups.length && recent(since);
-  const live = !!waiting || runs.some(isLive);
+  const waiting = !!since && !!got.data && !groups.length && recent(since);
+  const live = waiting || runs.some(isLive);
   const mode = ctx.api.mode;
   useEffect(() => {
-    const t = setTimeout(() => setTick((n) => n + 1), pollMs(mode, live));
+    const t = setTimeout(() => setTick((n) => n + 1), pollMs(mode, live, waiting));
     return () => clearTimeout(t);
-  }, [live, got.data, mode]);
+  }, [live, waiting, got.data, mode]);
   const named = ctx.route.launch
     ? groups.find((l) => l.key.endsWith(`|${ctx.route.launch}`))
     : null;
