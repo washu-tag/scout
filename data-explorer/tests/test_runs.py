@@ -155,25 +155,46 @@ def test_launches_answer_with_the_targets_of_the_launches_asked(monkeypatch, sig
     monkeypatch.setattr(process, "launch_targets", launch_targets)
     client = signed_in("jane@wustl.edu")
     url = "/api/process/launches"
-    found = client.post(url, json={"launches": ["bulk-1", "b'2", "bulk-1"]})
+    one, two = "bulk-jane_wustl.edu1765800000000123", "bulk-mlin17658000000007"
+    found = client.post(url, json={"launches": [one, two, one]})
     assert found.json() == {"targets": []}
-    assert asked == [("jane@wustl.edu", ["bulk-1", "b'2"], process.RUN_DAYS)]
+    assert asked == [("jane@wustl.edu", [one, two], process.RUN_DAYS)]
     old = (datetime.now(UTC) - timedelta(days=200, hours=3)).isoformat()
-    client.post(url, json={"launches": ["bulk-1"], "since": old})
+    client.post(url, json={"launches": [one], "since": old})
     soon = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
-    client.post(url, json={"launches": ["bulk-1"], "since": soon})
+    client.post(url, json={"launches": [one], "since": soon})
     assert [a[2] for a in asked[1:]] == [202, 1]
     assert client.post(url, json={"launches": []}).json() == {"targets": []}
     assert len(asked) == 3
-    many = [f"bulk-{n}" for n in range(process.LOOKUP_LAUNCHES + 1)]
+    many = [f"bulk-u{17658000000000 + n}" for n in range(process.LOOKUP_LAUNCHES + 1)]
     for body in (
         {"launches": many},
-        {"launches": ["a\x00b"]},
-        {"launches": [""]},
-        {"launches": ["bulk-1"], "since": "yesterday"},
+        {"launches": [one], "since": "yesterday"},
     ):
         assert client.post(url, json=body).status_code in (400, 422)
-    assert client.post(url, json={"launches": ["'+'"]}).status_code == 400
+    for bad in (
+        "-",
+        "_",
+        "bulk-",
+        "bulk-x123",
+        "a\x00b",
+        "",
+        "'+'",
+        "bulk-o'b17658000000001",
+    ):
+        assert client.post(url, json={"launches": [bad]}).status_code == 400, bad
+    assert len(asked) == 3
+
+
+def test_a_launch_id_reads_only_its_own_workflows(monkeypatch):
+    mine, longer = "bulk-jsmith17658000000001", "bulk-jsmith176580000000012"
+    fake = xnat_with(
+        monkeypatch,
+        [flow(1, launch=mine), flow(2, session="E2", launch=longer)],
+    )
+    found = asyncio.run(process.launch_targets(Settings(), "t", [mine], 90))
+    assert [t["workflow"] for t in found] == ["1"]
+    assert [b["filters"]["jobId"]["like"] for b in listings(fake)] == [mine]
 
 
 def test_a_launch_is_read_back_as_far_as_it_is_old(monkeypatch):

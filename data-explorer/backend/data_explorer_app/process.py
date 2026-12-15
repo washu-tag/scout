@@ -43,6 +43,10 @@ WORKFLOW_PAGE = 1000
 WORKFLOW_PAGES = 5
 RUN_DAYS = 90
 LAUNCHED = "Container launch"
+# How Container Service makes every bulk launch ID: "bulk-", the login, the time in milliseconds and
+# a random number below 1,000. The plugin's jobId filter matches a part of a value, so only an ID
+# of this shape bounds a launch's listing to that launch.
+LAUNCH_ID = re.compile(r"^bulk-[A-Za-z0-9_.-]*[0-9]{14,}$")
 # The plugin's text filters take only these characters.
 _LIKE = re.compile(r"[A-Za-z0-9_.\-/ ]+")
 _FINAL = re.compile(r"^(complete|failed|killed|died|error)", re.IGNORECASE)
@@ -436,12 +440,6 @@ async def _lists_launches(settings: Settings, token: str) -> bool:
             return False
         raise
     return True
-
-
-def filterable(value: str) -> bool:
-    """Whether the plugin's listing can be filtered by this value: it has a character its text
-    filters take."""
-    return bool(_LIKE.search(value))
 
 
 def _user_key(token: str) -> str:
