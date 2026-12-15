@@ -66,11 +66,19 @@ and namespace use the `data-explorer` id too.
   projects they own. A launch from a worklist is one request to the backend, which checks the
   launcher is a member and can open each session, launches the worklist's command (which can't
   change from then on, so not while XNAT answers either) and records on each session who launched
-  it, with the ID of the bulk launch XNAT ran it in, or XNAT's reason when it took no run for it. A member sees "Launched" and by whom where XNAT hides the run from
-  them, and isn't offered to launch it again. A run is the latest launch's when it carries that
-  launch ID; until one does, the session shows as starting, for as long as XNAT takes, and a
-  session XNAT took no run for shows "Did not start" with XNAT's reason at once and is offered
-  for a rerun. Each run carries the backend's reading of its status, going or over and how it
+  it, with every bulk launch XNAT ran it in (a session whose scans went out in several batches of
+  one launch keeps them all), or XNAT's reason when it took no run for it. One rule says when a
+  launch is done, used by the worklist, the session's Runs tab and the Runs page (`settle` in
+  `runmodel.ts`): it is going while any of its targets is going or an expected target (the scans
+  or session the launch took) has no workflow in XNAT yet, and settled once every expected target
+  has a final run, ended without one, or was refused. Its targets come from
+  `/api/process/launches`, asked only about launches not settled yet, at most 200 a request; a read
+  that fails is said, with a way to try again. A target XNAT gave up on before a run shows as not
+  started beside the ones still going; once settled, a session with one did not start, with
+  XNAT's reason, and is offered for a rerun. A member sees another member's launch as starting
+  until it settles, then as its runs ended, read from its targets where XNAT hides the runs.
+  While waiting on XNAT a page looks again every 3 seconds for 2 minutes, then every 30, and never
+  while its last read is still out. Each run carries the backend's reading of its status, going or over and how it
   ended, and a status it doesn't know counts as going. Container Service starts runs from a
   queue, and one that fails before it starts (staging) leaves no container, only its XNAT
   workflow, failed, with the reason in its details and the launch ID as its job ID. The backend
@@ -92,10 +100,8 @@ and namespace use the `data-explorer` id too.
   series description holds one of the words the owner keeps on the worklist; rerunning one runs
   only the scans whose last run failed or that did not start. A processing worklist reads
   its runs project by project; a project XNAT fails to list is named, read again every 10
-  seconds, and its sessions aren't offered as not run. A worklist keeps, for each session,
-  the scans its latest launch took and those XNAT refused, and the session counts as starting
-  until every scan taken has a run carrying the launch ID or XNAT gave up on it before a run; then
-  it did not start where any scan was refused or given up on, and else its runs say. Scans whose
+  seconds, and its sessions aren't offered a launch until it lists them again. A worklist keeps,
+  for each session, the scans its latest launch took and those XNAT refused. Scans whose
   IDs hold spaces or commas are left out. A
   worklist runs its command on the sessions not run yet, reruns the ones that failed, were
   cancelled or did not start, and, with a caution that it adds output, runs the complete ones
@@ -107,8 +113,8 @@ and namespace use the `data-explorer` id too.
   launch but never starts it. A session's Runs tab lists every run on the session that XNAT shows
   the user, of any command and launcher, newest first; the run picked shows its log, its inputs
   and history, cancel and Run again, which starts from the inputs the run ran with where XNAT
-  shows them. A launch from the page shows there at once, as starting, until a run carrying its
-  launch ID shows; one XNAT refused, or gave up on before a run, says why instead. When one of
+  shows them. A launch from the page shows there at once, as starting, until it settles; targets
+  XNAT refused, or gave up on before a run, say why. When one of
   the session's runs ends, the page reads its scans, files and derived data again; the browser
   keeps those, a project's people and the prearchive for 30 seconds.
   Runs are named from `/xapi/commands/{id}`, with the wrapper's name added where two of a
@@ -125,8 +131,9 @@ and namespace use the `data-explorer` id too.
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
   is going on or finished. A launch from a selection, or a rerun from the Runs page, opens the
   Runs page on exactly that launch, by the bulk launch IDs XNAT answered it with (one per project,
-  `/runs?launch=...`, as a notice's link names one); it waits while one of them shows no run,
-  unless XNAT gave up on its sessions before a run, which it names with XNAT's reason. A
+  `/runs?launch=...`, as a notice's link names one); it waits while one of them is not settled,
+  judged by what each launch made in that tab expected, else by the targets XNAT made, and names
+  the targets that did not start with XNAT's reason. A
   project's owners have a Processing tab listing the commands for its latest 20 sessions, what
   each runs on (its wrapper's contexts, from `/xapi/commands/{id}`) and when it last ran
   there, where they set the project's defaults for a

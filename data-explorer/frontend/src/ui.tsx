@@ -735,6 +735,8 @@ export interface Loaded<T> {
   data: T | null;
   error: Error | null;
   loading: boolean;
+  /** Whether a load, first or again, is still out. */
+  busy: boolean;
 }
 
 /** What ``fn`` resolves to, loaded again whenever ``deps`` (plain values) change. A new ``refresh``
@@ -751,26 +753,33 @@ export function useLoad<T>(
   useEffect(() => {
     fnRef.current = fn;
   });
-  const [state, setState] = useState<{ key: string; data: T | null; error: Error | null } | null>(
-    null,
-  );
+  const [state, setState] = useState<{
+    key: string;
+    refresh: number | string;
+    data: T | null;
+    error: Error | null;
+  } | null>(null);
   useEffect(() => {
     let live = true;
     fnRef.current().then(
-      (data) => live && setState({ key, data, error: null }),
+      (data) => live && setState({ key, refresh, data, error: null }),
       (error: Error) =>
         live &&
         setState((s) =>
-          refresh && s && s.key === key && s.data !== null ? s : { key, data: null, error },
+          refresh && s && s.key === key && s.data !== null
+            ? { ...s, refresh }
+            : { key, refresh, data: null, error },
         ),
     );
     return () => {
       live = false;
     };
   }, [key, refresh]);
-  if (state?.key === key) return { data: state.data, error: state.error, loading: false };
-  if (keep && state && state.data !== null) return { data: state.data, error: null, loading: true };
-  return { data: null, error: null, loading: true };
+  const busy = !state || state.key !== key || state.refresh !== refresh;
+  if (state?.key === key) return { data: state.data, error: state.error, loading: false, busy };
+  if (keep && state && state.data !== null)
+    return { data: state.data, error: null, loading: true, busy };
+  return { data: null, error: null, loading: true, busy };
 }
 
 /** The people Data Explorer knows by a name or username starting with ``q``, once typing pauses. */
@@ -827,17 +836,44 @@ export function PeopleFound({
   );
 }
 
-/** Calls ``fn`` every ``ms`` while ``ms`` is set. */
-export function usePoll(fn: () => void, ms: number | null) {
-  const latest = useRef(fn);
+/** Calls ``fn`` every ``ms`` while ``ms`` is set, skipping a turn while ``busy`` says the last
+ call's read is still out, so a slow read lands before the next starts. */
+export function usePoll(
+  fn: () => void,
+  ms: number | null,
+  busy: boolean | { current: boolean } | (() => boolean) = false,
+) {
+  const latest = useRef({ fn, busy });
   useEffect(() => {
-    latest.current = fn;
+    latest.current = { fn, busy };
   });
   useEffect(() => {
     if (ms == null) return undefined;
-    const t = setInterval(() => latest.current(), ms);
+    const t = setInterval(() => {
+      const { fn, busy } = latest.current;
+      if (!(typeof busy === 'function' ? busy() : typeof busy === 'boolean' ? busy : busy.current))
+        fn();
+    }, ms);
     return () => clearInterval(t);
   }, [ms]);
+}
+
+// How often to look again while waiting on XNAT: often at first, then now and then.
+export const WAIT_FAST_MS = 3000;
+export const WAIT_SLOW_MS = 30_000;
+export const WAIT_FAST_FOR_MS = 120_000;
+/** How often to poll while ``waiting``: every 3 seconds for its first 2 minutes, then every 30;
+ null while not waiting. */
+export function useWaitMs(waiting: boolean) {
+  const [state, setState] = useState({ waiting, slow: false });
+  if (state.waiting !== waiting) setState({ waiting, slow: false });
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const t = setTimeout(() => setState({ waiting: true, slow: true }), WAIT_FAST_FOR_MS);
+    return () => clearTimeout(t);
+  }, [waiting]);
+  if (!waiting) return null;
+  return state.waiting && state.slow ? WAIT_SLOW_MS : WAIT_FAST_MS;
 }
 
 /** ``value``, once it has stopped changing for ``ms``. */

@@ -31,7 +31,7 @@ import type {
   SessionQuery,
   SubjectPage,
   SubjectQuery,
-  Unstarted,
+  LaunchTarget,
 } from './types';
 
 // ROI collections, from XNAT's own viewer.
@@ -42,6 +42,8 @@ export const FRESH_MS = 30_000;
 const MAX_PAGE = 100;
 /** The most sessions one lookup asks about. */
 export const LOOKUP_MAX = 1000;
+/** The most launches one ask about their targets names. */
+export const LAUNCHES_MAX = 200;
 
 export function liveApi(): Api {
   const cache = new Map<string, Promise<unknown>>();
@@ -321,12 +323,19 @@ export function liveApi(): Api {
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
     allRuns: (mine) => getJson(`/api/process/runs?${qs({ mine: String(mine) })}`),
-    unstarted: async (launches) =>
-      (
-        await getJson<{ unstarted: Unstarted[] }>(
-          `/api/process/unstarted?${new URLSearchParams(launches.map((l) => ['launch', l]))}`,
-        )
-      ).unstarted,
+    launchTargets: async (launches, mine = true) => {
+      const out: LaunchTarget[] = [];
+      for (let i = 0; i < launches.length; i += LAUNCHES_MAX) {
+        const q = new URLSearchParams(
+          launches.slice(i, i + LAUNCHES_MAX).map((l) => ['launch', l]),
+        );
+        if (!mine) q.set('mine', 'false');
+        out.push(
+          ...(await getJson<{ targets: LaunchTarget[] }>(`/api/process/launches?${q}`)).targets,
+        );
+      }
+      return out;
+    },
     notifyRuns: () => send('POST', '/api/process/notify', {}),
     commandWrappers: (commandId) =>
       once(

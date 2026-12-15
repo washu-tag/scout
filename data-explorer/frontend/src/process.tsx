@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
 import { OutLink, xnatHref } from './links';
 import { fmt } from './format';
-import { ApiError, errorText } from './http';
+import { ApiError, errorText, uuid } from './http';
 import { projectRoles, xnatProject } from './inactive';
 import { pool } from './pool';
 import { RUN, isLive, launchedAt, when } from './runmodel';
@@ -34,6 +34,28 @@ const settable = (i: CommandInput) => i.type !== 'password' && i.type !== 'other
 // Scan IDs Data Explorer sends to Container Service; XNAT allows others, such as ones with spaces.
 export const SCAN_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
 const LAUNCH_MAX = 200;
+/** Adds one batch's answer to a launch's: every session keeps each bulk launch it went out in
+ and every scan taken or refused, whichever batch it was in. */
+export function merge(total: Launched, r: Launched) {
+  total.launched += r.launched;
+  total.failed += r.failed;
+  total.messages.push(...r.messages);
+  total.sessions = [...new Set([...(total.sessions || []), ...(r.sessions || [])])];
+  total.launchIds = { ...total.launchIds, ...r.launchIds };
+  total.launches ??= {};
+  for (const [s, l] of Object.entries(r.launchIds || {}))
+    total.launches[s] = [...new Set([...(total.launches[s] || []), l])];
+  total.refused = { ...total.refused, ...r.refused };
+  for (const s of Object.keys(total.launches)) delete total.refused[s];
+  total.scans ??= {};
+  for (const [s, t] of Object.entries(r.scans || {})) {
+    const was = total.scans[s];
+    total.scans[s] = was
+      ? { launched: [...was.launched, ...t.launched], refused: { ...was.refused, ...t.refused } }
+      : t;
+  }
+  return total;
+}
 /** Targets in batches of at most ``max``, each session's in one batch unless it alone has more. */
 export function batches<T extends { session: string }>(targets: T[], max: number): T[][] {
   const by = new Map<string, T[]>();
@@ -906,7 +928,7 @@ export function RunSheet({
   /** May change the inputs and scans; otherwise only a password can be typed. */
   canEdit?: boolean;
   /** Launches a batch of runs some other way than on its own, as a worklist does. */
-  launchWith?: (targets: Target[], inputs: InputValues) => Promise<Launched>;
+  launchWith?: (targets: Target[], inputs: InputValues, group: string) => Promise<Launched>;
   onSave?: (patch: Pick<WorklistPatch, 'inputs' | 'scans'>) => Promise<unknown>;
   onLaunched: (command: WorklistCommand, r: Launched) => void;
   onClose: () => void;
@@ -1023,7 +1045,9 @@ export function RunSheet({
       launchIds: {},
       refused: {},
       scans: {},
+      launches: {},
     };
+    const group = uuid();
     let list: Target[] = [];
     try {
       if (canEdit && onSave && Object.keys(patch).length && !(await onSave(patch))) {
@@ -1046,15 +1070,9 @@ export function RunSheet({
         sent += batch.length;
         const values = { ...overrides, ...typed };
         const r = await (launchWith
-          ? launchWith(batch, values)
+          ? launchWith(batch, values, group)
           : ctx.api.launch(command.wrapperId, command.root, batch, values));
-        total.launched += r.launched;
-        total.failed += r.failed;
-        total.messages.push(...r.messages);
-        total.sessions!.push(...(r.sessions || []));
-        Object.assign(total.launchIds!, r.launchIds);
-        Object.assign(total.refused!, r.refused);
-        Object.assign(total.scans!, r.scans);
+        merge(total, r);
       }
       if (total.launched) ctx.watchRuns();
       onLaunched(command, total);
@@ -1067,6 +1085,7 @@ export function RunSheet({
           messages: [errorText(e), ...total.messages],
           sessions: total.sessions,
           launchIds: total.launchIds,
+          launches: total.launches,
           refused: total.refused,
           scans: total.scans,
         });

@@ -1355,7 +1355,25 @@ export function sampleApi(): Api {
         150,
       );
     },
-    unstarted: () => wait([]),
+    launchTargets: (launches) =>
+      wait(
+        [...new Set(runs.map((r) => projectOf(r.session)))]
+          .filter((p): p is string => !!p)
+          .flatMap((p) => runsIn(p).map((r) => ({ ...r, project: p })))
+          .filter((r) => !!r.launch && launches.includes(r.launch))
+          .map((r) => ({
+            launch: r.launch!,
+            workflow: String(r.id),
+            session: r.session,
+            project: r.project,
+            status: r.status,
+            phase: r.phase,
+            outcome: r.outcome,
+            made: true,
+            reason: '',
+          })),
+        150,
+      ),
     notifyRuns: () => wait({ pending: 0, sent: 0 }),
     commandWrappers: (commandId) =>
       wait(

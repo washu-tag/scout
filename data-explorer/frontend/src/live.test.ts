@@ -546,3 +546,23 @@ describe("a session's reads", () => {
     expect(calls.filter((c) => c === '/api/incoming')).toHaveLength(2);
   });
 });
+
+describe('the targets of launches', () => {
+  it('are asked about 200 launches at a time', async () => {
+    const asked: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        asked.push(url);
+        return new Response(JSON.stringify({ targets: [] }), { status: 200 });
+      }),
+    );
+    const launches = Array.from({ length: 450 }, (_, n) => `bulk-o'brien${n}`);
+    await liveApi().launchTargets(launches, false);
+    expect(asked).toHaveLength(3);
+    const first = new URL(asked[0], 'http://x').searchParams;
+    expect(first.getAll('launch')).toHaveLength(200);
+    expect(first.get('mine')).toBe('false');
+    expect(first.getAll('launch')[0]).toBe("bulk-o'brien0");
+  });
+});

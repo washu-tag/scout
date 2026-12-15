@@ -28,7 +28,6 @@ import {
   KindPill,
   KINDS,
   ShareModal,
-  gaveUp,
   isOpen,
   nameOf,
   pname,
@@ -37,6 +36,7 @@ import {
   status,
   takeNext,
   useRuns,
+  withTargets,
   useWorklist,
   youOr,
   type Item,
@@ -52,7 +52,7 @@ export function WorklistPage({ ctx }: { ctx: Ctx }) {
   const ids = useMemo(() => (wl.w ? wl.w.items.map((i) => i.id) : []), [wl.w]);
   const known = useSessions(ctx.api, ids);
   const runs = useRuns(ctx, wl.w, known);
-  const w = useMemo(() => wl.w && gaveUp(wl.w, runs.unstarted), [wl.w, runs.unstarted]);
+  const w = useMemo(() => wl.w && withTargets(wl.w, runs.read), [wl.w, runs.read]);
   if (wl.error)
     return (
       <div className="page">
@@ -126,7 +126,7 @@ function Overview({
   const w = wl.w;
   const me = ctx.me.username;
   const owner = w.role === 'owner';
-  const p = progress(w, runs.runs, ctx.me.username);
+  const p = progress(w, runs.runs);
   const go = (id: string) => ctx.nav({ view: 'worklist', worklist: w.id, session: id });
   const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
   const [launching, setLaunching] = useState<{
@@ -142,20 +142,21 @@ function Overview({
   const runMap = runs.runs;
   const onScans = w.command?.level === 'scan';
   const goneIds = new Set(known.missing);
-  const stateOf = (i: Item) => runState(me, i, runMap?.get(i.id));
-  // Sessions in a project whose runs XNAT failed to list.
-  const unread = (i: Item) => runs.failed.includes(projectOf(i, known) || '');
+  const stateOf = (i: Item) => runState(i, runMap?.get(i.id));
+  // Sessions in a project whose runs aren't current: XNAT failed to list them this time.
+  const current = (i: Item) =>
+    known.map.has(i.id) && !runs.failed.includes(projectOf(i, known) || '');
   const notRun =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => known.map.has(i.id) && !unread(i) && stateOf(i)[0] === 'Not run')
+      ? w.items.filter((i) => current(i) && stateOf(i)[0] === 'Not run')
       : [];
   const failed =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => known.map.has(i.id) && RERUN.includes(stateOf(i)[0]))
+      ? w.items.filter((i) => current(i) && RERUN.includes(stateOf(i)[0]))
       : [];
   const complete =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => known.map.has(i.id) && stateOf(i)[0] === 'Complete')
+      ? w.items.filter((i) => current(i) && stateOf(i)[0] === 'Complete')
       : [];
   // A scan command reruns only the scans whose last run did not finish or that did not start.
   const failedScans = (ids: string[]) =>
@@ -192,7 +193,7 @@ function Overview({
   const tally =
     w.kind === 'process'
       ? counts(w.items.map((i) => stateOf(i)[0]))
-      : counts(w.items.map((i) => status(w, i, undefined, me)[0]));
+      : counts(w.items.map((i) => status(w, i, undefined)[0]));
   const todo = w.items.filter((i) => i.state === 'todo');
   const n: Record<Show, number> = {
     all: w.items.length,
@@ -434,6 +435,14 @@ function Overview({
                 {`XNAT did not list the runs in ${runs.failed.join(', ')}.`}
               </span>
             )}
+            {runs.lookup && (
+              <span className="muted" style={{ fontSize: '13px' }}>
+                {`Couldn't read how the launches stand: ${runs.lookup.message} `}
+                <button className="link" onClick={runs.reload}>
+                  Try again
+                </button>
+              </span>
+            )}
             {ctx.me.canLaunch ? (
               <>
                 {running.length > 0 && (
@@ -633,7 +642,7 @@ function Overview({
             {rows.map(([it, i]) => {
               const s = known.map.get(it.id);
               const gone = goneIds.has(it.id);
-              const [l, t] = status(w, it, runMap?.get(it.id), me);
+              const [l, t] = status(w, it, runMap?.get(it.id));
               const run = WAITING.includes(l) ? undefined : summary(runMap?.get(it.id));
               const tried = onScans
                 ? fmt.plural(latestOf(runMap?.get(it.id) || []).length, 'scan')
@@ -767,7 +776,7 @@ function Overview({
           }
           canEdit={owner}
           onSave={(patch) => wl.update(patch)}
-          launchWith={(targets, inputs) => ctx.api.launchList(w.id, targets, inputs)}
+          launchWith={(targets, inputs, group) => ctx.api.launchList(w.id, targets, inputs, group)}
           onLaunched={(_c, r) => launched(r)}
           onClose={() => setLaunching(null)}
         />

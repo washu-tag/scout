@@ -66,7 +66,7 @@ export function Runner({
   const item: Item | undefined = w.items[i];
   const session = ctx.route.session ? known.map.get(ctx.route.session) : undefined;
   const [rev, setRev] = useState(0);
-  const p = progress(w, runs.runs, ctx.me.username);
+  const p = progress(w, runs.runs);
   const nav = ctx.nav;
   const wid = w.id;
   const go = useCallback(
@@ -134,7 +134,7 @@ export function Runner({
         </div>
       </div>
     );
-  const [label, tone] = status(w, item, runs.runs?.get(item.id), me);
+  const [label, tone] = status(w, item, runs.runs?.get(item.id));
   const run = WAITING.includes(label) ? undefined : summary(runs.runs?.get(item.id));
   const by =
     w.kind === 'process'
@@ -650,14 +650,14 @@ function ProcessPanel({
   const w = wl.w;
   const [launching, setLaunching] = useState(false);
   const all = runs.runs?.get(session.id) || [];
-  const [state] = runState(ctx.me.username, item, all);
+  const [state] = runState(item, all);
   // Why this session's runs aren't known yet: still being read, or XNAT failed to list them.
   const project = xnatProject(session);
   const unknown = !runs.runs
     ? runs.error
       ? runs.error.message
       : 'Reading the runs…'
-    : runs.failed.includes(project) && !runs.runs.has(session.id)
+    : runs.failed.includes(project)
       ? `XNAT did not list the runs in ${project}.`
       : '';
   const onScans = w.command?.level === 'scan';
@@ -762,7 +762,7 @@ function ProcessPanel({
           warn={state === 'Complete' ? COMPLETE_AGAIN : undefined}
           canEdit={w.role === 'owner'}
           onSave={(patch) => wl.update(patch)}
-          launchWith={(targets, inputs) => ctx.api.launchList(w.id, targets, inputs)}
+          launchWith={(targets, inputs, group) => ctx.api.launchList(w.id, targets, inputs, group)}
           onLaunched={(_c, r) => launched(r)}
           onClose={() => setLaunching(false)}
         />

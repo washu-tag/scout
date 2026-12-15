@@ -18,12 +18,42 @@ import {
   shortTime,
   useScanNames,
 } from './process';
-import { RUN, isLive, latestOf, launchedAt, newestFirst, toRerun, unfinished } from './runmodel';
-import type { Api, InputValues, Launched, Run, Session, Tone, WorklistCommand } from './types';
-import { Failed, Icon, Loading, Notice, Pill, useLoad, usePoll, useSessions } from './ui';
+import {
+  RUN,
+  isLive,
+  latestOf,
+  launchedAt,
+  newestFirst,
+  settle,
+  settleLaunch,
+  toRerun,
+  unfinished,
+  type Expected,
+} from './runmodel';
+import type {
+  Api,
+  InputValues,
+  LaunchTarget,
+  Launched,
+  Run,
+  Session,
+  Tone,
+  WorklistCommand,
+} from './types';
+import {
+  Failed,
+  Icon,
+  Loading,
+  Notice,
+  Pill,
+  useLoad,
+  usePoll,
+  useSessions,
+  useWaitMs,
+} from './ui';
 
-// How often a page reads runs again: soon while some run, else now and then.
-const pollMs = (live: boolean, starting = false) => (starting ? 3000 : live ? 8000 : 60000);
+// How often a page reads runs again: soon while some run is going, else now and then.
+const pollMs = (live: boolean) => (live ? 8000 : 60000);
 
 /** How runs' commands are named: by their wrappers' labels, else, once those are in, their
  image. */
@@ -67,26 +97,69 @@ export async function commandOf(ctx: Ctx, r: Run, fallback: string): Promise<Wor
 }
 
 /** The bulk launches XNAT ran a launch in, one per project and batch. */
-export const launchesOf = (r: Launched) => [...new Set(Object.values(r.launchIds || {}))];
+export const launchesOf = (r: Launched) => [
+  ...new Set([...Object.values(r.launchIds || {}), ...Object.values(r.launches || {}).flat()]),
+];
 
 /** What a launch did, in a sentence. */
 export const launchSummary = (r: Launched) =>
   `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}${r.skipped ? ` ${fmt.plural(r.skipped, 'scan')} left out: this command doesn't take ${r.skipped === 1 ? 'its' : 'their'} type.` : ''}`;
 
-/** A launch from here on one session: its launch ID and how many targets it took, or why XNAT
- took no run for it. */
+/** What a launch expected on one session, from its answer over every batch. */
+export const expectedIn = (r: Launched, session: string): Expected => ({
+  launches: r.launches?.[session] ?? (r.launchIds?.[session] ? [r.launchIds[session]] : []),
+  scans: r.scans?.[session]?.launched ?? null,
+  refused: r.scans?.[session]?.refused ?? {},
+  error: r.refused?.[session] ?? null,
+});
+/** A launch from here on one session, and what it expected there. */
 export interface Pending {
   label: string;
-  launchId: string | null;
-  targets: number;
-  refused: string | null;
+  expected: Expected;
 }
 export const pendingOf = (label: string, session: string, r: Launched): Pending => ({
   label,
-  launchId: r.launchIds?.[session] ?? null,
-  targets: r.scans?.[session]?.launched.length || 1,
-  refused: r.refused?.[session] ?? null,
+  expected: expectedIn(r, session),
 });
+// What each launch made in this tab expected on each of its sessions, for the Runs page.
+const made = new Map<string, Record<string, Expected>>();
+/** Keeps what a launch expected, so the Runs page can tell when it is done. */
+export function remember(r: Launched) {
+  for (const s of Object.keys({ ...r.launchIds, ...r.launches })) {
+    const e = expectedIn(r, s);
+    for (const l of e.launches) made.set(l, { ...made.get(l), [s]: e });
+  }
+}
+
+/** The targets of these launches, read again on every ``tick`` while ``asking``; what was read
+ last stays meanwhile, and a read that fails says so. */
+function useLaunchTargets(api: Api, launches: string[], asking: boolean, tick: number) {
+  const key = launches.join('\n');
+  const [read, setRead] = useState<{ key: string; targets?: LaunchTarget[]; error?: Error }>({
+    key: '',
+  });
+  const busy = useRef(false);
+  useEffect(() => {
+    if (!asking || !key) return undefined;
+    let on = true;
+    busy.current = true;
+    api
+      .launchTargets(key.split('\n'))
+      .then(
+        (targets) => on && setRead({ key, targets }),
+        (error: Error) => on && setRead((r) => ({ ...r, key: r.key || key, error })),
+      )
+      .finally(() => {
+        busy.current = false;
+      });
+    return () => {
+      on = false;
+    };
+  }, [api, key, asking, tick]);
+  return read.key === key
+    ? { targets: read.targets, error: read.error || null, busy }
+    : { targets: undefined, error: null, busy };
+}
 
 interface Rerun {
   command: WorklistCommand;
@@ -127,22 +200,24 @@ export function SessionRuns({
     session,
     runs.some((r) => r.scan),
   );
-  const launchId = pending?.launchId ?? null;
-  const ran = !!launchId && runs.some((r) => r.launch === launchId);
-  const asking = !!launchId && !!got.data && !ran;
-  const gone = useLoad(
-    () => (asking && launchId ? ctx.api.unstarted([launchId]) : Promise.resolve([])),
-    [asking, launchId],
-    { refresh: tick, keep: true },
+  const launched = pending?.expected.launches || [];
+  const own = runs.filter((r) => !!r.launch && launched.includes(r.launch));
+  const [settled, setSettled] = useState(false);
+  const read = useLaunchTargets(ctx.api, launched, !!pending && !settled, tick);
+  const where = pending
+    ? settle(
+        pending.expected,
+        read.targets?.filter((t) => t.session === session.id),
+      )
+    : null;
+  if (where && !where.live !== settled) setSettled(!where.live);
+  const waiting = !!where?.live && !own.length;
+  const wait = useWaitMs(!!where?.live);
+  usePoll(
+    () => setTick((n) => n + 1),
+    wait ?? pollMs(runs.some(isLive)),
+    () => got.busy || read.busy.current,
   );
-  const given = gone.data?.find((u) => u.session === session.id && u.launch === launchId);
-  const reason =
-    pending && !ran
-      ? (pending.refused ?? (given && given.count >= pending.targets ? given.reason : null))
-      : null;
-  const waiting = asking && reason === null;
-  const live = waiting || runs.some(isLive);
-  usePoll(() => setTick((n) => n + 1), pollMs(live, waiting));
   const going = runs.filter(isLive).map((r) => String(r.id));
   const was = useRef<string[]>([]);
   useEffect(() => {
@@ -175,11 +250,22 @@ export function SessionRuns({
     <div className="runs-tab">
       {got.error && <Failed error={got.error} />}
       {!got.data && got.loading && <Loading what="the runs" />}
-      {pending && (waiting || reason !== null) && (
+      {pending && waiting && (
+        <Notice kind="info" icon="orchestrator">{`${pending.label}: waiting to start.`}</Notice>
+      )}
+      {pending && where && where.notStarted.length > 0 && (
         <Notice kind="info" icon="orchestrator">
-          {waiting
-            ? `${pending.label}: waiting to start.`
-            : `${pending.label}: launched, but it didn't start: ${reason}`}
+          {!where.live && !where.ended.length && !own.length
+            ? `${pending.label}: launched, but it didn't start: ${where.notStarted[0]}`
+            : `${pending.label}: ${fmt.plural(where.notStarted.length, 'run')} didn't start: ${where.notStarted[0]}`}
+        </Notice>
+      )}
+      {pending && read.error && (
+        <Notice kind="warning">
+          {`Couldn't read how the launch stands: ${read.error.message} `}
+          <button className="link" onClick={() => setTick((n) => n + 1)}>
+            Try again
+          </button>
         </Notice>
       )}
       {got.data &&
@@ -196,7 +282,7 @@ export function SessionRuns({
           />
         ) : (
           !waiting &&
-          reason === null && (
+          !where?.notStarted.length && (
             <div className="panel empty">
               <Icon name="orchestrator" />
               <span>No runs on this session.</span>
@@ -373,17 +459,23 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       (!where || l.project === where) &&
       (!named || named.includes(l.launch)),
   );
-  // The named launches with no run yet, and those of their sessions XNAT gave up on.
-  const missing = got.data ? (named || []).filter((x) => !all.some((l) => l.launch === x)) : [];
-  const asked = useLoad(
-    () => (missing.length ? ctx.api.unstarted(missing) : Promise.resolve([])),
-    [missing.join()],
-    { refresh: tick, keep: true },
+  // Where each named launch stands, from what it expected where it was made in this tab.
+  const [settled, setSettled] = useState('');
+  const unsettled = (named || []).filter((l) => !settled.split('\n').includes(l));
+  const read = useLaunchTargets(ctx.api, named || [], unsettled.length > 0, tick);
+  const stands = (named || []).map((l) => settleLaunch(l, made.get(l) || null, read.targets));
+  const done = (named || []).filter((_, n) => !stands[n].live).join('\n');
+  if (named && done !== settled) setSettled(done);
+  const notStarted = stands.flatMap((s) => s.notStarted);
+  const going = stands.some((s) => s.live);
+  const waiting = going && !!named?.some((x) => !all.some((l) => l.launch === x));
+  const wait = useWaitMs(going);
+  usePoll(
+    () => setTick((n) => n + 1),
+    wait ?? pollMs(runs.some(isLive)),
+    () => got.busy || read.busy.current,
   );
-  const gone = (asked.data || []).filter((u) => missing.includes(u.launch));
-  const waiting = missing.some((x) => !gone.some((u) => u.launch === x));
-  const live = waiting || runs.some(isLive);
-  usePoll(() => setTick((n) => n + 1), pollMs(live, waiting));
+  const live = going || runs.some(isLive);
   const open =
     groups.find((l) => l.key === picked) || (named || groups.length === 1 ? groups[0] : null);
   const nameOf = (r: Run) => known.map.get(r.session)?.label || r.session;
@@ -497,10 +589,17 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
           {`XNAT did not list the runs in ${got.data.failed.join(', ')}.`}
         </Notice>
       ) : null}
-      {got.data?.truncated && <Notice kind="info">Older runs aren't shown.</Notice>}
-      {gone.length > 0 && (
+      {notStarted.length > 0 && (
         <Notice kind="warning">
-          {`${fmt.plural(new Set(gone.map((u) => u.session)).size, 'session')} did not start: ${gone[0].reason}`}
+          {`${fmt.plural(notStarted.length, 'run')} did not start: ${notStarted[0]}`}
+        </Notice>
+      )}
+      {read.error && (
+        <Notice kind="warning">
+          {`Couldn't read how the launches stand: ${read.error.message} `}
+          <button className="link" onClick={() => setTick((n) => n + 1)}>
+            Try again
+          </button>
         </Notice>
       )}
       {got.error && <Failed error={got.error} />}
@@ -590,6 +689,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
           onLaunched={(_c, r) => {
             setRerun(null);
             ctx.toast(launchSummary(r));
+            remember(r);
             ctx.nav({ view: 'runs', launches: launchesOf(r) });
           }}
           onClose={() => setRerun(null)}

@@ -367,6 +367,8 @@ export interface Launched {
   refused?: Record<string, string>;
   /** For scan targets, each session's scans XNAT took and refused. */
   scans?: Record<string, LaunchTargets>;
+  /** Over every batch of the launch: each session's bulk launches. */
+  launches?: Record<string, string[]>;
   /** Scans the choice picked whose type XNAT doesn't take the command for, left out. */
   skipped?: number;
 }
@@ -465,13 +467,14 @@ export interface WorklistItem {
   /** On a processing worklist: who last launched the command on it from here, and when. */
   launchedBy?: string | null;
   launchedAt?: string | null;
-  /** That launch's ID in XNAT, which its runs carry as `launch`, or why XNAT started nothing. */
-  launchId?: string | null;
+  /** The bulk launches it went to XNAT in, whose runs carry one as `launch`, or why XNAT
+   started nothing. */
+  launchIds?: string[] | null;
   launchError?: string | null;
   /** For a scan command, the scans of that launch XNAT took and those it refused, with why. */
   launchTargets?: LaunchTargets | null;
-  /** On the page: the targets of that launch XNAT gave up on before a run. */
-  unstarted?: Unstarted | null;
+  /** On the page: what XNAT made of that launch's targets on this session, once read. */
+  targets?: LaunchTarget[];
 }
 
 export interface LaunchTargets {
@@ -479,12 +482,17 @@ export interface LaunchTargets {
   refused: Record<string, string>;
 }
 
-/** How many targets of one of the user's launches on a session XNAT gave up on before it made a
- run, and why. */
-export interface Unstarted {
+/** A target of a bulk launch that XNAT made a workflow for: going or ended, as a run's state
+ reads, whether its container was made, and, for one that ended without, XNAT's reason. */
+export interface LaunchTarget {
   launch: string;
+  workflow: string;
   session: string;
-  count: number;
+  project: string;
+  status: string;
+  phase: 'live' | 'final';
+  outcome: 'complete' | 'cancelled' | 'failed' | null;
+  made: boolean;
   reason: string;
 }
 
@@ -569,7 +577,13 @@ export interface ListStore {
   /** Launches a processing worklist's command on some of its sessions or scans, as the reader,
       and records on each session who launched it and when, with its launch ID in XNAT or why
       XNAT started nothing on it. */
-  launchList(id: string, targets: Target[], inputs: InputValues): Promise<ListLaunched>;
+  /** Launches a processing worklist's command; batches of one launch share its ``group``. */
+  launchList(
+    id: string,
+    targets: Target[],
+    inputs: InputValues,
+    group?: string,
+  ): Promise<ListLaunched>;
 }
 
 export type ListLaunched = Launched & { launchedAt: string | null; launchedBy: string };
@@ -683,8 +697,9 @@ export interface Api extends ListStore {
   allRuns(
     mine: boolean,
   ): Promise<{ runs: (Run & { project: string })[]; failed: string[]; truncated?: boolean }>;
-  /** The sessions of the user's own launches, by launch ID, that XNAT gave up on before a run. */
-  unstarted(launches: string[]): Promise<Unstarted[]>;
+  /** Every target of these bulk launches XNAT made a workflow for: of the user's own launches, or
+   with ``mine`` false, of anyone's in projects the user can read. */
+  launchTargets(launches: string[], mine?: boolean): Promise<LaunchTarget[]>;
   /** Tells the launchpad of the user's launches that have ended; says how many are still going. */
   notifyRuns(): Promise<{ pending: number; sent: number }>;
   /** The names of a command's wrappers, to label its runs. */

@@ -1,113 +1,133 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
-import { runState, scansToRerun } from './runmodel';
-import type { Run, Worklist, WorklistItem } from './types';
+import { runState, scansToRerun, settle, whyNotStarted } from './runmodel';
+import type { LaunchTarget, Run, Worklist, WorklistItem } from './types';
 import { ranAs } from './sample';
-import { gaveUp, useRuns } from './worklists';
+import { useRuns, withTargets } from './worklists';
 
 const HOUR = 60 * 60_000;
-const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
-const run = (id: number, status: string, createdAgo: number, launch = ''): Run => ({
+const run = (id: number, status: string, createdAgo: number, launch = '', scan?: string): Run => ({
   id,
   session: 'E1',
   wrapperId: 4,
   ...ranAs(status),
   at: Date.now() - createdAgo,
   launch,
+  ...(scan ? { scan } : {}),
 });
-const item = (by: string | null, launchedAgo: number, launchId = 'L2', launchError?: string) =>
+const target = (
+  phase: 'live' | 'final',
+  made: boolean,
+  reason = '',
+  launch = 'L2',
+  session = 'E1',
+  outcome: LaunchTarget['outcome'] = phase === 'final' ? (made ? 'complete' : 'failed') : null,
+): LaunchTarget => ({
+  launch,
+  workflow: String(Math.random()),
+  session,
+  project: 'P',
+  status: phase === 'live' ? 'Running' : made ? 'Complete' : 'Failed (Staging)',
+  phase,
+  outcome,
+  made,
+  reason,
+});
+const item = (over: Partial<WorklistItem> = {}) =>
   ({
     id: 'E1',
-    launchedBy: by,
-    launchedAt: by ? ago(launchedAgo) : null,
-    launchId: by && !launchError ? launchId : null,
-    launchError: launchError ?? null,
+    launchedBy: 'me',
+    launchedAt: new Date().toISOString(),
+    launchIds: ['L2'],
+    launchError: null,
+    launchTargets: null,
+    ...over,
   }) as WorklistItem;
+const scanItem = (launched: string[], over: Partial<WorklistItem> = {}) =>
+  item({ launchTargets: { launched, refused: {} }, ...over });
+
+describe('the one rule for when a launch is done', () => {
+  const e = { launches: ['L2'], scans: ['3', '4'], refused: {}, error: null };
+  it('waits while a target is going or has no workflow yet, and reads failures alongside', () => {
+    expect(settle(e, undefined).live).toBe(true);
+    expect(settle(e, [target('final', true)]).live).toBe(true);
+    const mixed = settle(e, [target('final', false, 'No.'), target('live', true)]);
+    expect(mixed).toMatchObject({ live: true, notStarted: ['No.'] });
+    expect(settle(e, [target('final', false, 'No.'), target('final', true)])).toMatchObject({
+      live: false,
+      notStarted: ['No.'],
+    });
+    expect(
+      settle({ launches: [], scans: null, refused: {}, error: 'Refused.' }, undefined),
+    ).toEqual({ live: false, notStarted: ['Refused.'], ended: [] });
+  });
+});
 
 describe("a processing worklist item's state", () => {
   it('is its latest run without a launch from the worklist', () => {
-    expect(runState('me', item(null, 0), [run(1, 'Complete', 60_000)])[0]).toBe('Complete');
-    expect(runState('me', item(null, 0), undefined)[0]).toBe('Not run');
+    const idle = item({ launchedBy: null, launchIds: [] });
+    expect(runState(idle, [run(1, 'Complete', 60_000)])[0]).toBe('Complete');
+    expect(runState(idle, undefined)[0]).toBe('Not run');
   });
 
-  it('starts over at a rerun, and polls, until a run of the launch shows, however long it takes', () => {
-    const old = run(1, 'Failed', 2 * HOUR, 'L1');
-    expect(runState('me', item('me', HOUR), [old])).toEqual(['Starting', 'indigo', 'live']);
-    const fresh = run(2, 'Running', 10_000, 'L2');
-    expect(runState('me', item('me', HOUR), [fresh, old])[0]).toBe('Running');
-  });
-
-  it("takes a run as the launch's by its launch ID, not by when XNAT made it", () => {
-    const earlier = run(1, 'Queued', 60_000, 'L2');
-    expect(runState('me', item('me', 30_000), [earlier])[0]).toBe('Queued');
-    const later = run(2, 'Complete', 10_000, 'L1');
-    expect(runState('me', item('me', 30_000), [later])[0]).toBe('Starting');
-  });
-
-  it("says at once that a launch XNAT started nothing on didn't start", () => {
-    const old = run(1, 'Complete', HOUR, 'L1');
-    for (const by of ['me', 'mlin'])
-      expect(runState('me', item(by, 1000, '', 'No such input'), [old])).toEqual([
-        'Did not start',
-        'rose',
-        'final',
-      ]);
-  });
-
-  it("says a launch XNAT gave up on before a run didn't start, until a run of it shows", () => {
-    const unstarted = { launch: 'L2', session: 'E1', count: 1, reason: 'No.' };
-    const gone = { ...item('me', 1000), unstarted };
-    expect(runState('me', gone, [])).toEqual(['Did not start', 'rose', 'final']);
-    expect(runState('me', gone, [run(1, 'Running', 500, 'L2')])[0]).toBe('Running');
-  });
-
-  const onScan = (id: number, scan: string, status: string, launch = 'L2') => ({
-    ...run(id, status, 500, launch),
-    scan,
-  });
-
-  it('keeps a scan launch starting until every scan it took has a run of it', () => {
-    const it2 = { ...item('me', 1000), launchTargets: { launched: ['3', '4'], refused: {} } };
-    const first = onScan(1, '3', 'Complete');
-    expect(runState('me', it2, [first])).toEqual(['Starting', 'indigo', 'live']);
-    expect(runState('me', it2, [onScan(2, '4', 'Queued'), first])[2]).toBe('live');
-    expect(runState('me', it2, [onScan(2, '4', 'Complete'), first])).toEqual([
-      'Complete',
-      'emerald',
-      'final',
+  it('is starting until its launch is read, however long XNAT takes, not an older run', () => {
+    expect(runState(item(), [run(1, 'Failed', 2 * HOUR, 'L1')])).toEqual([
+      'Starting',
+      'indigo',
+      'live',
     ]);
-    const older = onScan(3, '4', 'Failed', 'L1');
-    expect(runState('me', it2, [first, older])[0]).toBe('Starting');
+    const fresh = run(2, 'Running', 10_000, 'L2');
+    expect(runState(item({ targets: [target('live', true)] }), [fresh])[0]).toBe('Running');
   });
 
-  it("says a scan launch didn't start where XNAT refused or gave up on one of its scans", () => {
-    const done = onScan(1, '3', 'Complete');
-    const refused = {
-      ...item('me', 1000),
-      launchTargets: { launched: ['3'], refused: { '4': 'no' } },
-    };
-    expect(runState('me', refused, [done])).toEqual(['Did not start', 'rose', 'final']);
-    expect(scansToRerun(refused, [done])).toEqual(['4']);
-    const unstarted = { launch: 'L2', session: 'E1', count: 1, reason: 'No.' };
-    const gone = {
-      ...item('me', 1000),
-      launchTargets: { launched: ['3', '4'], refused: {} },
-      unstarted,
-    };
-    expect(runState('me', gone, [done])).toEqual(['Did not start', 'rose', 'final']);
-    expect(scansToRerun(gone, [done, onScan(2, '5', 'Failed', 'L1')])).toEqual(['5', '4']);
+  it('stays going while a target has no workflow yet, though a run of the launch ended', () => {
+    const it2 = scanItem(['3', '4'], { targets: [target('final', true)] });
+    expect(runState(it2, [run(1, 'Complete', 500, 'L2', '3')])).toEqual([
+      'Starting',
+      'indigo',
+      'live',
+    ]);
   });
 
-  it("shows another member's rerun as launched, not the run before it", () => {
-    expect(runState('me', item('mlin', 30_000), [run(1, 'Failed', HOUR, 'L1')])[0]).toBe(
-      'Launched',
-    );
+  it('stays going while another target runs, though one did not start', () => {
+    const it2 = scanItem(['3', '4'], {
+      targets: [target('final', false, 'No.'), target('live', true)],
+    });
+    expect(runState(it2, [run(1, 'Running', 500, 'L2', '4')])).toEqual([
+      'Running',
+      'indigo',
+      'live',
+    ]);
+    expect(whyNotStarted(it2)).toBe('No.');
+  });
+
+  it('did not start, once settled, where XNAT refused or gave up on a target', () => {
+    const gone = scanItem(['3', '4'], {
+      targets: [target('final', false, 'No.'), target('final', true)],
+    });
+    const done = run(1, 'Complete', 500, 'L2', '4');
+    expect(runState(gone, [done])).toEqual(['Did not start', 'rose', 'final']);
+    expect(scansToRerun(gone, [done, run(2, 'Failed', HOUR, 'L1', '5')])).toEqual(['5', '3']);
+    const refused = item({ launchIds: [], launchError: 'No such input' });
+    expect(runState(refused, [run(1, 'Complete', HOUR, 'L1')])[0]).toBe('Did not start');
+    expect(whyNotStarted(refused)).toBe('No such input');
+  });
+
+  it('ends as its targets did where XNAT shows the reader none of the runs', () => {
+    const theirs = item({
+      launchedBy: 'mlin',
+      targets: [target('final', true, '', 'L2', 'E1', 'failed')],
+    });
+    expect(runState(theirs, [])).toEqual(['Failed', 'rose', 'final']);
   });
 });
 
 describe("a processing worklist's runs", () => {
   afterEach(() => vi.useRealTimers());
+  const known = { map: new Map(), missing: [], loading: false, error: null };
+  const process = (items: Partial<WorklistItem>[]) =>
+    ({ kind: 'process', command: { wrapperId: 4 }, items }) as unknown as Worklist;
 
   it('are read from every project, a few at a time', async () => {
     let going = 0;
@@ -122,38 +142,18 @@ describe("a processing worklist's runs", () => {
         going--;
         return [{ ...run(1, 'Complete', 60_000), id: p, session: `E-${p}` }];
       },
+      launchTargets: async () => [],
     };
-    const items = Array.from(
-      { length: 30 },
-      (_, i) => ({ id: `E-P${i}`, project: `P${i}`, state: 'todo' }) as WorklistItem,
-    );
-    const w = { kind: 'process', command: { wrapperId: 4 }, items } as unknown as Worklist;
-    const known = { map: new Map(), missing: [], loading: false, error: null };
+    const items = Array.from({ length: 30 }, (_, i) => ({
+      id: `E-P${i}`,
+      project: `P${i}`,
+      state: 'todo',
+    })) as WorklistItem[];
     const ctx = { api, me: { username: 'me' } } as unknown as Ctx;
-    const { result } = renderHook(() => useRuns(ctx, w as never, known));
+    const { result } = renderHook(() => useRuns(ctx, process(items) as never, known));
     await waitFor(() => expect(result.current.runs?.size).toBe(30));
     expect(asked).toHaveLength(30);
     expect(most).toBeLessThanOrEqual(6);
-  });
-
-  it("keep being read after the reader's launch while an older run is all XNAT shows", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const runs = vi.fn(async () => [run(1, 'Failed', 45_000)]);
-    const w = {
-      kind: 'process',
-      command: { wrapperId: 4 },
-      items: [{ ...item('me', 20_000), project: 'P', state: 'todo' }],
-    } as unknown as Worklist;
-    const known = { map: new Map(), missing: [], loading: false, error: null };
-    const unstarted = async () => [];
-    const ctx = {
-      api: { routed: true, runs, unstarted },
-      me: { username: 'me' },
-    } as unknown as Ctx;
-    renderHook(() => useRuns(ctx, w as never, known));
-    await waitFor(() => expect(runs).toHaveBeenCalledTimes(1));
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(runs).toHaveBeenCalledTimes(2);
   });
 
   it('keep the projects XNAT listed when another fails, name it, and read it again', async () => {
@@ -163,15 +163,12 @@ describe("a processing worklist's runs", () => {
       if (p === 'P1' && down) throw new Error('XNAT answered 502.');
       return [{ ...run(1, 'Complete', 5000), session: `E-${p}` }];
     });
-    const items = ['P1', 'P2'].map((p) => ({ id: `E-${p}`, project: p, state: 'todo' }));
-    const w = { kind: 'process', command: { wrapperId: 4 }, items } as unknown as Worklist;
-    const known = { map: new Map(), missing: [], loading: false, error: null };
-    const unstarted = async () => [];
+    const items = ['P1', 'P2'].map((p) => ({ id: `E-${p}`, project: p, state: 'todo' as const }));
     const ctx = {
-      api: { routed: true, runs, unstarted },
+      api: { routed: true, runs, launchTargets: async () => [] },
       me: { username: 'me' },
     } as unknown as Ctx;
-    const { result } = renderHook(() => useRuns(ctx, w as never, known));
+    const { result } = renderHook(() => useRuns(ctx, process(items) as never, known));
     await waitFor(() => expect(result.current.runs?.get('E-P2')).toHaveLength(1));
     expect(result.current.failed).toEqual(['P1']);
     expect(result.current.error).toBeNull();
@@ -181,30 +178,70 @@ describe("a processing worklist's runs", () => {
     expect(result.current.failed).toEqual([]);
   });
 
-  it("ask XNAT only of the reader's launches without a run, and stop once it gave up on them", async () => {
+  it('look often after a launch while its runs are not settled', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const runs = vi.fn(async () => [{ ...run(1, 'Complete', 5000, 'L3'), session: 'E2' }]);
-    const unstarted = vi.fn(async () => [
-      { launch: 'L2', session: 'E1', count: 1, reason: 'No.' },
-      { launch: 'L9', session: 'E2', count: 1, reason: 'An older launch.' },
-    ]);
-    const items = [
-      { ...item('me', 20_000, 'L2'), project: 'P', state: 'todo' },
-      { ...item('me', 20_000, 'L3'), id: 'E2', project: 'P', state: 'todo' },
-      { ...item('mlin', 20_000, 'L4'), id: 'E3', project: 'P', state: 'todo' },
-    ];
-    const w = { kind: 'process', command: { wrapperId: 4 }, items } as unknown as Worklist;
-    const known = { map: new Map(), missing: [], loading: false, error: null };
+    const runs = vi.fn(async () => [run(1, 'Failed', 45_000)]);
     const ctx = {
-      api: { routed: true, runs, unstarted },
+      api: { routed: true, runs, launchTargets: async () => [] },
+      me: { username: 'me' },
+    } as unknown as Ctx;
+    renderHook(() => useRuns(ctx, process([{ ...item(), project: 'P' }]) as never, known));
+    await waitFor(() => expect(runs).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(3500));
+    expect(runs.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("ask about the launches not settled, the reader's own and others', and stop once settled", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const runs = vi.fn(async () => []);
+    const launchTargets = vi.fn(async (launches: string[]) =>
+      launches.flatMap((l) =>
+        l === 'L2'
+          ? [target('final', false, 'No.', 'L2', 'E1')]
+          : l === 'L3'
+            ? [target('final', true, '', 'L3', 'E2')]
+            : [target('final', true, '', 'L4', 'E3')],
+      ),
+    );
+    const w = process([
+      { ...item(), project: 'P' },
+      { ...item({ id: 'E2', launchIds: ['L3'] }), project: 'P' },
+      { ...item({ id: 'E3', launchedBy: 'mlin', launchIds: ['L4'] }), project: 'P' },
+    ]);
+    const ctx = {
+      api: { routed: true, runs, launchTargets },
       me: { username: 'me' },
     } as unknown as Ctx;
     const { result } = renderHook(() => useRuns(ctx, w as never, known));
-    await waitFor(() => expect(result.current.unstarted).toHaveLength(2));
-    expect(unstarted).toHaveBeenCalledWith(['L2']);
-    const shown = gaveUp(w, result.current.unstarted);
-    expect(shown.items.map((i) => i.unstarted?.reason)).toEqual(['No.', undefined, undefined]);
+    await waitFor(() => expect(result.current.read.size).toBe(3));
+    expect(launchTargets).toHaveBeenCalledWith(['L2', 'L3'], true);
+    expect(launchTargets).toHaveBeenCalledWith(['L4'], false);
+    const shown = withTargets(w, result.current.read);
+    expect(shown.items.map((i) => runState(i, [])[0])).toEqual([
+      'Did not start',
+      'Complete',
+      'Complete',
+    ]);
+    const calls = runs.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(runs).toHaveBeenCalledTimes(1);
+    expect(runs.mock.calls.length).toBe(calls);
+  });
+
+  it('say when the launches could not be read, and read them again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const launchTargets = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('XNAT answered 502.'))
+      .mockResolvedValue([]);
+    const ctx = {
+      api: { routed: true, runs: async () => [], launchTargets },
+      me: { username: 'me' },
+    } as unknown as Ctx;
+    const { result } = renderHook(() =>
+      useRuns(ctx, process([{ ...item(), project: 'P' }]) as never, known),
+    );
+    await waitFor(() => expect(result.current.lookup?.message).toBe('XNAT answered 502.'));
+    await act(() => vi.advanceTimersByTimeAsync(3500));
+    await waitFor(() => expect(result.current.lookup).toBeNull());
   });
 });
