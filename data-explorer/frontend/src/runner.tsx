@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx } from './ctx';
-import { ScanView, SessionDetail, useAnnotations } from './session';
+import { ScanView, SessionDetail, maySetQuality, useAnnotations } from './session';
 import { LegacyLink, WorkstationModal, openWorkstation } from './links';
 import { ImageViewer } from './viewer';
 import { fmt } from './format';
 import { viewable } from './dicom';
-import { projectRoles, xnatProject } from './inactive';
+import { xnatProject } from './inactive';
 import { remember } from './lists';
 import { RunSheet } from './process';
 import { COMPLETE_AGAIN, RunPanel, RunTable, useScanNames } from './runview';
@@ -373,12 +373,11 @@ function QcPanel({
   };
   const value = (s: Scan) =>
     ratings[s.id] || ctx.quality[session.id + '/' + s.id] || s.quality || '';
-  const role = projectRoles(ctx.projects).get(xnatProject(session));
-  const toXnat = role === 'owner' || role === 'member';
+  const may = maySetQuality(ctx, session);
   const rate = (s: Scan, v: string) => {
-    if (readOnly) return;
+    if (readOnly || !may) return;
     setRatings((r) => ({ ...r, [s.id]: v }));
-    if (toXnat) ctx.setQuality(session.id, s.id, v, true);
+    ctx.setQuality(session.id, s.id, v, true);
   };
   const verdict = (v: 'pass' | 'fail') => {
     const all = Object.fromEntries(list.map((s) => [s.id, value(s)]).filter(([, q]) => q));
@@ -435,8 +434,12 @@ function QcPanel({
             {' move · '}
             <kbd>O</kbd>
             {' scan page · '}
-            <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>
-            {' rate · '}
+            {may && (
+              <>
+                <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>
+                {' rate · '}
+              </>
+            )}
             <kbd>P</kbd>
             {' pass · '}
             <kbd>F</kbd>
@@ -463,21 +466,23 @@ function QcPanel({
                   {cur.desc}
                 </b>
               </span>
-              <span className="seg" role="radiogroup" aria-label={`Quality of scan ${cur.id}`}>
-                {QUALITY.map(([v, l, t], qi) => (
-                  <button
-                    key={v}
-                    role="radio"
-                    disabled={readOnly}
-                    aria-checked={value(cur) === v}
-                    className={value(cur) === v ? `on q-${t}` : ''}
-                    onClick={() => rate(cur, v)}
-                    title={`${l} (${qi + 1})`}
-                  >
-                    {l}
-                  </button>
-                ))}
-              </span>
+              {may && (
+                <span className="seg" role="radiogroup" aria-label={`Quality of scan ${cur.id}`}>
+                  {QUALITY.map(([v, l, t], qi) => (
+                    <button
+                      key={v}
+                      role="radio"
+                      disabled={readOnly}
+                      aria-checked={value(cur) === v}
+                      className={value(cur) === v ? `on q-${t}` : ''}
+                      onClick={() => rate(cur, v)}
+                      title={`${l} (${qi + 1})`}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </span>
+              )}
             </div>
             {!open && (
               <ImageViewer
@@ -507,7 +512,7 @@ function QcPanel({
                       {s.desc}
                     </span>
                     <span className="row-l2">
-                      {labelOf(value(s)) || 'To rate'}
+                      {labelOf(value(s)) || (may ? 'To rate' : '')}
                       {s.quality && ratings[s.id] && ratings[s.id] !== s.quality
                         ? ` · XNAT says ${s.quality}`
                         : ''}

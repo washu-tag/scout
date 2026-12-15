@@ -222,8 +222,12 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
             runState(itemTargets(i, kept.current), m.get(i.id))[2] === 'live',
         );
         const launches = [...new Set(open.flatMap((i) => i.launchIds!))];
+        const since = open
+          .map((i) => i.launchedAt)
+          .filter((at): at is string => !!at)
+          .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
         try {
-          const found = launches.length ? await api.launchTargets(launches) : [];
+          const found = launches.length ? await api.launchTargets(launches, since) : [];
           return { asked: open, found, lookup: null };
         } catch (e) {
           return { asked: [], found: [], lookup: e instanceof Error ? e : new Error(String(e)) };

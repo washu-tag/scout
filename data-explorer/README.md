@@ -62,9 +62,10 @@ and namespace use the `data-explorer` id too.
   next session (their own first, then unassigned, claimed so two readers never get the same one)
   and work it. A worklist stores session references only, and every read is narrowed to the
   sessions the reader's own XNAT access shows, so sharing a worklist never shares images. Each
-  has a kind: **Scan QC** (ratings and pass/fail kept in the worklist, exported as
-  CSV; where the reader is an owner or member of the session's project, each rating is also set
-  as the scan's quality in XNAT), **Annotate** (opens the session in XNAT Workstation and counts the SEG,
+  has a kind: **Scan QC** (pass or fail and a note per session, kept in the worklist and
+  exported as CSV; a reader who may set a scan's quality in the session's project, an owner or
+  member, also rates each scan, and every rating is set as the scan's quality in XNAT and kept in
+  the worklist), **Annotate** (opens the session in XNAT Workstation and counts the SEG,
   RTSTRUCT and SR scans saved there), or **Process** (an XNAT Container Service command run on every session, below).
 - **Processing** runs XNAT Container Service commands as the signed-in user. Run status is read
   from the containers XNAT shows the user, each with who launched it: their own, and everyone's in
@@ -79,8 +80,7 @@ and namespace use the `data-explorer` id too.
   or session the launch took) has no workflow in XNAT yet, and settled once every expected target
   has a final run, ended without one, or was refused. Its targets come from
   `/api/process/launches`, asked only about launches not settled yet, at most 200 a request; a
-  read that fails is said, with a way to try again. A worklist launch older than 90 days is no
-  longer followed, and its sessions show their latest runs. A target XNAT gave up on before a run shows as not
+  read that fails is said, with a way to try again. A target XNAT gave up on before a run shows as not
   started beside the ones still going; once settled, a session with one did not start, with
   XNAT's reason, and is offered for a rerun. A member sees another member's launch as starting
   until it settles, then as its runs ended, read from its targets where XNAT hides the runs.
@@ -90,8 +90,10 @@ and namespace use the `data-explorer` id too.
   queue, and one that fails before it starts (staging) leaves no container, only its XNAT
   workflow, failed, with the reason in its details and the launch ID as its job ID. The backend
   reads a launch's targets from those workflows (`/api/process/launches`): one call per launch to
-  the batch launch plugin's listing, filtered by that launch's `jobId` over the last 90 days, as
-  the user, each target with its session, status and whether its container was made; a target
+  the batch launch plugin's listing, filtered by that launch's `jobId`, as the user, read back to
+  a day before the launch where the page knows when it was made (a worklist item's launch, or one
+  made in that tab), else over the last 90 days; each target with its session, status and
+  whether its container was made; a target
   that ended without a container did not start, with that reason. The same listing for the same
   user is answered from memory for a few seconds, so several tabs asking at once make one call.
   Commands come from asking XNAT what runs on each session type and

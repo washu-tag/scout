@@ -112,28 +112,43 @@ export const expectedIn = (r: Launched, session: string): Expected => ({
   refused: r.scans?.[session]?.refused ?? {},
   error: r.refused?.[session] ?? null,
 });
-/** A launch from here on one session, and what it expected there. */
+/** A launch from here on one session, when it was made, and what it expected there. */
 export interface Pending {
   label: string;
+  at: string;
   expected: Expected;
 }
 export const pendingOf = (label: string, session: string, r: Launched): Pending => ({
   label,
+  at: new Date().toISOString(),
   expected: expectedIn(r, session),
 });
-// What each launch made in this tab expected on each of its sessions, for the Runs page.
+// What each launch made in this tab expected on each of its sessions, and when it was made, for
+// the Runs page.
 const made = new Map<string, Record<string, Expected>>();
+const madeAt = new Map<string, string>();
 /** Keeps what a launch expected, so the Runs page can tell when it is done. */
 export function remember(r: Launched) {
+  const at = new Date().toISOString();
   for (const s of Object.keys({ ...r.launchIds, ...r.launches })) {
     const e = expectedIn(r, s);
-    for (const l of e.launches) made.set(l, { ...made.get(l), [s]: e });
+    for (const l of e.launches) {
+      made.set(l, { ...made.get(l), [s]: e });
+      if (!madeAt.has(l)) madeAt.set(l, at);
+    }
   }
 }
 
-/** The targets of these launches, those in ``asked`` read again on every ``tick``; a launch keeps
- what was read of it last, and a read that fails says so. */
-function useLaunchTargets(api: Api, launches: string[], asked: string[], tick: number) {
+/** The targets of these launches, those in ``asked`` read again on every ``tick``, back to when
+ the oldest of them was made where that is known (``since``); a launch keeps what was read of it
+ last, and a read that fails says so. */
+function useLaunchTargets(
+  api: Api,
+  launches: string[],
+  asked: string[],
+  since: string | undefined,
+  tick: number,
+) {
   const key = asked.join('\n');
   const [read, setRead] = useState<{ got: Map<string, LaunchTarget[]>; error: Error | null }>({
     got: new Map(),
@@ -146,7 +161,7 @@ function useLaunchTargets(api: Api, launches: string[], asked: string[], tick: n
     busy.current = true;
     const ls = key.split('\n');
     api
-      .launchTargets(ls)
+      .launchTargets(ls, since)
       .then(
         (targets) =>
           on &&
@@ -167,7 +182,7 @@ function useLaunchTargets(api: Api, launches: string[], asked: string[], tick: n
     return () => {
       on = false;
     };
-  }, [api, key, tick]);
+  }, [api, key, since, tick]);
   return {
     targets: launches.every((l) => read.got.has(l))
       ? launches.flatMap((l) => read.got.get(l)!)
@@ -219,7 +234,13 @@ export function SessionRuns({
   const launched = pending?.expected.launches || [];
   const own = runs.filter((r) => !!r.launch && launched.includes(r.launch));
   const [settled, setSettled] = useState(false);
-  const read = useLaunchTargets(ctx.api, launched, pending && !settled ? launched : [], tick);
+  const read = useLaunchTargets(
+    ctx.api,
+    launched,
+    pending && !settled ? launched : [],
+    pending?.at,
+    tick,
+  );
   const where = pending
     ? settle(
         pending.expected,
@@ -482,7 +503,15 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   // Where each named launch stands, from what it expected where it was made in this tab.
   const [settled, setSettled] = useState('');
   const unsettled = (named || []).filter((l) => !settled.split('\n').includes(l));
-  const read = useLaunchTargets(ctx.api, named || [], unsettled, tick);
+  const read = useLaunchTargets(
+    ctx.api,
+    named || [],
+    unsettled,
+    unsettled.every((l) => madeAt.has(l))
+      ? unsettled.map((l) => madeAt.get(l)!).sort()[0]
+      : undefined,
+    tick,
+  );
   const stands = (named || []).map((l) => settleLaunch(l, made.get(l) || null, read.targets));
   const done = (named || []).filter((_, n) => !stands[n].live).join('\n');
   if (named && done !== settled) setSettled(done);

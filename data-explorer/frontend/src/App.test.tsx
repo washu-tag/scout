@@ -368,6 +368,48 @@ describe('the sample site', () => {
     }
   });
 
+  it.each([
+    ['owner', true],
+    ['member', true],
+    ['collaborator', false],
+  ] as const)(
+    'rates scans in scan QC, to XNAT and the worklist, only where a %s may set quality',
+    async (role, may) => {
+      const api = sampleApi();
+      const me = await api.me();
+      const [s] = await someSessions(api, 1);
+      const projects = await api.projects();
+      api.projects = async () => projects.map((p) => (p.id === s.project ? { ...p, role } : p));
+      const quality = vi.spyOn(api, 'setScanQuality');
+      const kept = vi.spyOn(api, 'setItem');
+      await api.createList({ name: 'Solo QC', kind: 'qc', items: [{ session: s.id }] });
+      await openInWorklist(api, me, 'Solo QC', s.label);
+      const panel = await screen.findByRole('region', { name: 'Scan QC' }, { timeout: 3000 });
+      const [first] = await within(panel).findAllByRole(
+        'button',
+        { name: /^Scan \S+, / },
+        { timeout: 3000 },
+      );
+      const scan = first.getAttribute('aria-label')!.replace(/^Scan (\S+), .*$/, '$1');
+      expect(within(panel).queryByRole('radiogroup') !== null).toBe(may);
+      expect(screen.getByRole('button', { name: 'Pass, next' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Fail' })).toBeInTheDocument();
+      expect(within(panel).getByLabelText('Note')).toBeEnabled();
+      await act(async () => fireEvent.keyDown(window, { key: '3' }));
+      await act(async () => fireEvent.keyDown(window, { key: 'p' }));
+      await waitFor(() => expect(kept).toHaveBeenCalled());
+      const result = kept.mock.calls[0][2].result as { verdict: string; scans: object };
+      expect(result.verdict).toBe('pass');
+      if (may) {
+        expect(quality).toHaveBeenCalledWith(s.id, scan, 'unusable');
+        expect(result.scans).toMatchObject({ [scan]: 'unusable' });
+      } else {
+        expect(quality).not.toHaveBeenCalled();
+        expect(result.scans).not.toMatchObject({ [scan]: 'unusable' });
+      }
+    },
+  );
+
   it("shows scan QC without the session's page below it", async () => {
     const api = sampleApi();
     const me = await api.me();
