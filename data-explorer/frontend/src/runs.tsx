@@ -6,10 +6,10 @@ import type { Ctx } from './ctx';
 import { fmt } from './format';
 import { ApiError, errorText } from './http';
 import { xnatProject } from './inactive';
+import { RunSheet } from './process';
 import {
   COMPLETE_AGAIN,
   RunPanel,
-  RunSheet,
   RunTable,
   byWho,
   cancelRuns,
@@ -17,7 +17,7 @@ import {
   rerunText,
   shortTime,
   useScanNames,
-} from './process';
+} from './runview';
 import {
   RUN,
   isLive,

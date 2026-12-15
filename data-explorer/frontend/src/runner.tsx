@@ -8,7 +8,8 @@ import { ImageViewer } from './viewer';
 import { fmt } from './format';
 import { viewable } from './dicom';
 import { projectRoles, xnatProject } from './inactive';
-import { COMPLETE_AGAIN, RunPanel, RunSheet, RunTable, useScanNames } from './process';
+import { RunSheet } from './process';
+import { COMPLETE_AGAIN, RunPanel, RunTable, useScanNames } from './runview';
 import { launchSummary } from './runs';
 import {
   RERUN,

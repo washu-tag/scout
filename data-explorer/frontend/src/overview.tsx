@@ -6,7 +6,8 @@ import { describeFilter, toFilter } from './filters';
 import { fmt } from './format';
 import { annotations } from './dicom';
 import { xnatProject } from './inactive';
-import { COMPLETE_AGAIN, RunSheet, cancelRuns, cancelledText, rerunText } from './process';
+import { RunSheet } from './process';
+import { COMPLETE_AGAIN, cancelRuns, cancelledText, rerunText } from './runview';
 import { pool } from './pool';
 import { launchSummary } from './runs';
 import {
