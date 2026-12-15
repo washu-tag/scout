@@ -27,7 +27,7 @@ class User:
     username: str
     # For XNAT (audience xnat), exchanged from the app's own access token.
     token: str = field(repr=False)
-    # Keycloak realm roles in the XNAT token's scope.
+    # Realm roles in the app's own access token, which the client scopes it signs in with bring.
     roles: frozenset[str] = frozenset()
 
 
@@ -71,19 +71,11 @@ class TokenVerifier:
             or not username
         ):
             raise HTTPException(SIGN_IN_STATUS, SIGN_IN_AGAIN)
-        return User(username=username, token=token)
+        return User(username=username, token=token, roles=_realm_roles(claims))
 
 
-def realm_roles(token: str) -> frozenset[str]:
-    """The realm roles in a token straight from Keycloak's token endpoint, so not verified
-    again. The legacy-xnat role reaches only the XNAT token: the realm maps it into
-    xnat-audience, a scope limited to its holders and xnat-access holders."""
-    try:
-        realm = jwt.decode(token, options={"verify_signature": False}).get(
-            "realm_access"
-        )
-    except jwt.PyJWTError:
-        return frozenset()
+def _realm_roles(claims: dict) -> frozenset[str]:
+    realm = claims.get("realm_access")
     roles = realm.get("roles") if isinstance(realm, dict) else None
     if not isinstance(roles, list):
         return frozenset()
@@ -147,7 +139,7 @@ async def get_user(request: Request) -> User:
     # Verification can fetch keys over the network; keep that off the event loop.
     user = await run_in_threadpool(state.verifier.verify, access_token)
     xnat_token = await state.oidc.exchange_for(access_token, XNAT_SCOPE, XNAT_REFUSED)
-    return User(username=user.username, token=xnat_token, roles=realm_roles(xnat_token))
+    return User(username=user.username, token=xnat_token, roles=user.roles)
 
 
 CurrentUser = Annotated[User, Depends(get_user)]

@@ -143,6 +143,47 @@ def test_an_access_token_for_this_client_names_its_user():
 
 
 @pytest.mark.parametrize(
+    "realm_access, roles",
+    [
+        ({"roles": ["legacy-xnat", 7]}, {"legacy-xnat"}),
+        ({"roles": "legacy-xnat"}, set()),
+        ("legacy-xnat", set()),
+        (None, set()),
+    ],
+)
+def test_an_access_token_names_the_realm_roles_its_scopes_brought(realm_access, roles):
+    assert verifier().verify(access(realm_access=realm_access)).roles == roles
+
+
+def test_sign_in_asks_for_the_legacy_xnat_scope():
+    _, client = app_with(sign_in_keycloak())
+    scopes = query_of(client.get("/auth/login")).get("scope", "").split()
+    assert {"openid", "legacy-xnat"} <= set(scopes)
+
+
+@pytest.mark.parametrize(
+    "app_roles, xnat_roles, shown",
+    [(["legacy-xnat"], [], True), ([], ["legacy-xnat"], False)],
+)
+def test_xnat_s_own_pages_follow_the_role_in_the_apps_own_token(
+    app_roles, xnat_roles, shown
+):
+    keycloak = Keycloak(
+        **{
+            REFRESH: {
+                "access_token": access(realm_access={"roles": app_roles}),
+                "expires_in": 300,
+            },
+            EXCHANGE: {
+                "access_token": access(aud="xnat", realm_access={"roles": xnat_roles}),
+                "expires_in": 300,
+            },
+        }
+    )
+    assert signed_in_with(keycloak).get("/api/me").json()["legacyXnat"] is shown
+
+
+@pytest.mark.parametrize(
     "changes",
     [
         {"azp": "another-client"},

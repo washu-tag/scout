@@ -276,7 +276,7 @@ Some Scout services accept a user's access token directly, so your app can call 
         clientScopes: [xnat-audience]
 ```
 
-A site offers a scope only for a service it runs. Scout offers `trino-audience` by default ([Query Trino from Your App](trino.md)), and `xnat-audience` when XNAT is enabled. A Fragment that names a scope the site does not offer is rejected as a whole, with an event listing the scopes the site does offer.
+A site offers a scope only for a service it runs. Scout offers `trino-audience` by default ([Query Trino from Your App](trino.md)), and `xnat-audience` and `legacy-xnat` when XNAT is enabled. A Fragment that names a scope the site does not offer is rejected as a whole, with an event listing the scopes the site does offer.
 
 The scope is added to your client as an _optional_ scope, so it changes nothing about your login tokens: they are still addressed to your app alone. What it does is let your app exchange a user's token for one addressed to the other service.
 
@@ -297,6 +297,8 @@ Send both `scope` and `audience`. The `scope` is what brings in the service's au
 The user still needs to be allowed into the other service. For XNAT that means holding Scout's XNAT access; XNAT creates the user's account on their first request, whether it comes from a token or the browser.
 
 Instead of token exchange, your app can instead request an offered scope at login by adding it to the scopes your OIDC library asks for. That makes every login token a credential for the other service as well as yours, which is a mild security concern, so we recommend an explicit token exchange.
+
+`legacy-xnat` is the exception: it carries no audience, only the realm role `legacy-xnat` for users who hold it, which marks who may see links to XNAT's own pages. List it under `clientScopes`, ask for it at login, and read the role from your own access token's `realm_access.roles`.
 
 ### Sending launchpad notices
 

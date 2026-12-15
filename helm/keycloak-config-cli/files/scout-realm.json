@@ -1377,19 +1377,15 @@
       ]
     },
     {{- if eq (.Values.enableXnat | toString) "true" }}
-    {{- /* Puts legacy-xnat in the role scope of tokens that carry these client scopes, so
-        `roles` adds it to realm_access.roles. Keycloak applies a client scope that has
-        role scope mappings only for users holding one of those roles, so never map a
-        role into a scope that everyone needs, such as `roles` itself. The launchpad
-        links legacy-xnat by default; Data Explorer reads it from its xnat-audience
-        token, a scope already limited to xnat-access holders. */}}
+    {{- /* Puts legacy-xnat in the role scope of tokens that carry the legacy-xnat client
+        scope, so `roles` adds it to realm_access.roles. Keycloak applies a client scope that
+        has role scope mappings only for users holding one of those roles, so never map a
+        role into a scope that everyone needs, such as `roles` itself. The launchpad links
+        legacy-xnat by default; a Pluggable App such as Data Explorer gets it as an offered
+        scope and asks for it at sign-in. */}}
     "scopeMappings": [
       {
         "clientScope": "legacy-xnat",
-        "roles": ["legacy-xnat"]
-      },
-      {
-        "clientScope": "xnat-audience",
         "roles": ["legacy-xnat"]
       }
     ],

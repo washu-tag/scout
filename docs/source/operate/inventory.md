@@ -1018,7 +1018,8 @@ site-wide:
 
 ```yaml
 # Client scopes a fragment may ask for. trino-audience lets an app query as its user;
-# drop it to stop that. Default: trino-audience, plus xnat-audience with enable_xnat.
+# drop it to stop that. Default: trino-audience, plus xnat-audience and legacy-xnat
+# with enable_xnat.
 keycloak_fragment_reconciler_offered_client_scopes: [trino-audience]
 # App views an app may read as itself, unfiltered: ALL (the default), a list, or [].
 keycloak_fragment_reconciler_offered_app_views: [patient_id_links]
