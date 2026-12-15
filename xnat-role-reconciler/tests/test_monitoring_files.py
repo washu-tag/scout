@@ -11,6 +11,7 @@ from scout_xnat_role_reconciler.metrics import (
     Metrics,
     Snapshot,
 )
+from scout_xnat_role_reconciler.model import BlockReason
 
 ROOT = Path(__file__).parents[2]
 ALERTS = sorted(
@@ -177,6 +178,14 @@ def test_every_alert_names_one_existing_runbook_section():
         assert named[0] in headings, (path.name, named[0])
         sections.append(named[0])
     assert len(set(sections)) == len(ALERTS)
+
+
+def test_blocked_user_runbook_lists_each_block_reason_once():
+    section = re.search(
+        r"^### A13 Blocked user$(.*?)^### ", RUNBOOK.read_text(), re.M | re.S
+    )
+    listed = re.findall(r"^- `(\w+)`:", section.group(1), re.M)
+    assert sorted(listed) == sorted(reason.value for reason in BlockReason)
 
 
 def test_alerts_and_dashboard_filter_by_the_charts_container_name():

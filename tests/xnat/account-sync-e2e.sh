@@ -439,15 +439,12 @@ scenario_live_reuse() {
   wait_for "event=account_disabled for $U1" logged account_disabled "login=$login" "keycloak_user=$U1"
   wait_for "$login lost Administrator" lacks_admin_role "$login"
   make_user "$U1" scout-admin
-  wait_for "event=account_blocked reason=reuse_guard for $U1" \
-    logged account_blocked "keycloak_user=$U1" "login=$login" reason=reuse_guard
-  wait_for "blocked_users{reason=reuse_guard} at least 1" \
-    metric_at_least blocked_users 'reason="reuse_guard"' 1
-  wait_checks 1
-  wait_profiles_read
-  account_is "$login" false/true || fail "$login was enabled for a new Keycloak user with an old username"
-  lacks_admin_role "$login" || fail "$login holds Administrator while the reuse guard keeps it disabled"
-  log "ok: $login stays disabled without Administrator"
+  wait_for "event=account_enabled for the re-created $U1" \
+    logged account_enabled "login=$login" "keycloak_user=$U1"
+  wait_for "$login enabled, verified and linked for the re-created $U1" linked_account "$U1"
+  wait_for "$login granted Administrator again" has_admin_role "$login"
+  ! logged account_blocked "keycloak_user=$U1" || fail "account sync blocked the re-created $U1"
+  log "ok: $login enabled again for the re-created $U1"
 }
 
 scenario_live_no_profile() {

@@ -57,9 +57,10 @@ Terms of account sync:
   `xnat_role_reconciler_dry_run` is true (account sync logs its changes and sends none);
   and *live* otherwise (account sync sends its changes to XNAT).
 
-Account sync expects XNAT's inactivity lockout off: with the lockout on, the lockout
-disables accounts and account sync enables them again. With XNAT email on, XNAT mails
-inside each create call and enable request, so a slow mail server makes these requests
+While account sync is live and XNAT's inactivity lockout disables the account of an
+enabled approved Scout user, account sync enables the account again after its next
+15-minute read of every account's flags. With XNAT email on, XNAT mails inside each
+create call and enable request, so a slow mail server makes these requests
 pass the reconciler's 5-second timeout; the next Keycloak check finds the finished change.
 A site switches account sync off by setting `xnat_role_reconciler_account_sync: false`;
 accounts then stay as they are (see "Account sync stopped" under Other situations).
@@ -204,10 +205,13 @@ metric `read_failures_total` names the `call`:
   mapping is skipped with `role_undefined`. XNAT did not list its defined XNAT site roles;
   grants wait until the read succeeds after a start-up, and a skipped mapping stays
   skipped until a read succeeds.
-- `links`: `event=link_read_failed` with the login. The reconciler reads that account's
+- `links`: `event=link_read_failed` with the login and the `status` of XNAT's answer
+  (logged at WARNING once per status, then at DEBUG). The reconciler reads that account's
   auth links again 1 minute after the failure when the account holds a mapped XNAT site
-  role, otherwise 15 minutes after it. Until a read succeeds, a removal from that account
-  waits; changes to other accounts go ahead.
+  role, or while account sync is live and an enabled approved Scout user who is not a
+  blocked user has no account; otherwise 15 minutes after it. Until a read succeeds, a
+  removal from that account waits and every create call waits (A18); other changes go
+  ahead.
 - `logins`: `event=login_list_failed` or `event=full_read_list_failed step=logins`. New
   XNAT accounts are not found until the read succeeds.
 - `settings`: `event=protected_settings_unreadable` or
@@ -340,35 +344,8 @@ below, as that account or as `admin` (section "Tools for the account sync runboo
   a proxy). For a 400, correct the name or email in Keycloak (XNAT refuses `&`, `<`, `>`,
   `"` and `/` in names); the next Keycloak check tries again. For another 4xx, see A2,
   then restart the reconciler.
-- `reuse_guard`: the account is disabled, and every enabled approved Scout user that its
-  Keycloak auth links name was created in Keycloak after the account's last change in
-  XNAT (its `lastModified`). A new Keycloak user may have taken an old username. For each
-  Keycloak user that `event=account_blocked` names for the login: when the administrator
-  has confirmed that this Keycloak user is the person who held the account, the
-  administrator sends `PUT /xapi/users/<login>/enabled/true`. When this Keycloak user is
-  someone else, the administrator moves the old account's Keycloak auth link off the
-  username in XNAT's database, restarts XNAT (XNAT caches the rows of
-  `xhbm_xdat_user_auth`, so the change may stay unseen until a restart) and the
-  reconciler, and creates the person's account under a free valid XNAT login with
-  `POST /xapi/users` as in `login_taken` (the derived login is the old account's); the old
-  account stays disabled:
-
-  ```sql
-  UPDATE xhbm_xdat_user_auth SET auth_user = '<keycloak username>-OLD-<login>'
-  WHERE xdat_username = '<login>' AND auth_method = 'openid'
-    AND auth_method_id = 'keycloak' AND auth_user = '<keycloak username>';
-  ```
-
-  Keycloak stores every username in lowercase, so the uppercase `OLD` keeps the moved
-  link from ever naming a Keycloak user; `<login>` keeps the value unique when the same
-  username is moved off twice.
-
-  Until the administrator has either enabled the old account for its confirmed holder or
-  run the `UPDATE` above, nobody edits the old account, adds the old account to or removes
-  it from a project, or removes its XNAT site roles by hand: each of these moves the old
-  account's `lastModified`, and account sync would then enable the old account for the new
-  Keycloak user.
-- `repeated_failure`: a create call or an enable failed 3 times within 30 minutes. Find
+- `repeated_failure`: a create call that XNAT answered with a server error other than
+  502-504, or an enable, failed 3 times within 30 minutes. Find
   `event=account_change_failed` with the same `keycloak_user` or `login`, read the `reason`
   and `status` of that line, and see A2, A10 and A15.
 
@@ -387,9 +364,9 @@ An account create, disable or enable failed at least 3 times in 30 minutes. See
 `event=account_change_failed` with `action`, `reason` and `status`, and the `reason`
 label of the metric `account_change_failures_total`.
 
-- `reason=outcome_unknown`: XNAT did not answer the write. An enable is tried again at
-  every Keycloak check; on a create call the failure counts toward `repeated_failure`
-  (A13).
+- `reason=outcome_unknown`: XNAT did not answer the write (no answer, a timeout, or
+  502-504). A create call or an enable is tried again at a following Keycloak check, and
+  the failure never counts toward `repeated_failure` (A13).
 - `reason=protected_unreadable` has no `account_change_failed` line: XNAT did not answer
   the read of its site settings; see `event=protected_settings_unreadable` and A10.
 - `reason=confirm_read_failed` is logged as the write's own event
@@ -422,6 +399,17 @@ sample, `event=account_planned` may list part of the plan or none of it. Review
 `xnat_role_reconciler_account_sync_dry_run` or `xnat_role_reconciler_dry_run`, and run
 `make install-xnat`.
 
+### A18 Auth-link read keeps failing
+
+A10 fires with `call=links`, and `event=link_read_failed` names the login and `status`
+(repeated at DEBUG while the read keeps failing with the same `status`). Until a read of that account's auth links succeeds, account sync
+sends no create call for any user, so approved users without an account wait; disables,
+enables and XNAT site role changes go ahead. An XNAT site administrator reads the account
+with `GET /xapi/users/authDetails/<login>/` as `admin` (section "Tools for the account
+sync runbook"), finds the failing request in XNAT's log by the `status`, and repairs the
+account as XNAT's log says. After the repair, `read_failures_total{call="links"}` stops
+rising and `event=account_created` follows for each waiting user within a minute.
+
 ### Other situations
 
 | Situation | Action |
@@ -432,5 +420,6 @@ sample, `event=account_planned` may list part of the plan or none of it. Review
 | The dashboard lists a local account holding a mapped XNAT site role | `event=local_holder`. Decide whether the account is legitimate; otherwise remove the XNAT site role by hand. The reconciler never changes local accounts. |
 | Stop all changes now | Set `xnat_role_reconciler_dry_run: true` and run `make install-xnat`. |
 | Account sync stopped | After account sync is switched off, rolled back, or stopped by "Stop all changes now", an account that account sync disabled stays disabled, also after its user is approved again. List the logins of `event=account_disabled` whose users are approved again. An XNAT site administrator enables each with `PUT /xapi/users/<login>/enabled/true`, only after confirming that the user is the person who held the account. |
+| Remove a person for good | Offboard the user or disable the Keycloak user; never delete the Keycloak user. A new Keycloak user with the same username gets the old XNAT account and its projects once the new user is an enabled approved Scout user. |
 | Keep one person out of XNAT | Offboard the user or disable the Keycloak user: while account sync is live, a disable made only in XNAT is undone within 15 minutes. For an immediate stop, disable the Keycloak user first, then send `PUT /xapi/users/<login>/enabled/false` as an XNAT site administrator. |
 | Rotate a credential | Change the vault value, then `make install-xnat` (XNAT password) or `make install-auth` and `make install-xnat` (Keycloak client secret). |
