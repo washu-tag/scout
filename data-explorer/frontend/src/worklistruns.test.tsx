@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
 import {
   canStartAgain,
+  effective,
   noWorkflowYet,
   ownRuns,
   runState,
@@ -105,6 +106,35 @@ describe('a worklist item still starting', () => {
         target('live', false),
       ]).missing,
     ).toBe(1);
+  });
+});
+
+describe('a target as it stands', () => {
+  const finishing = { ...target('live', true), workflow: '7', status: 'Finalizing' };
+  const done = { ...run(1, 'Complete', 500, 'L2'), workflow: '7' };
+  it('reads its run where XNAT shows one, unless only its workflow has ended', () => {
+    expect(effective(finishing, done)).toMatchObject({ phase: 'final', outcome: 'complete' });
+    const ended = { ...target('final', true), workflow: '7' };
+    expect(effective(ended, { ...done, ...ranAs('Running') })).toMatchObject({
+      phase: 'final',
+      outcome: 'complete',
+    });
+    expect(
+      effective({ ...finishing, status: 'Queued' }, { ...done, ...ranAs('Running') }),
+    ).toMatchObject({
+      phase: 'live',
+      status: 'Running',
+    });
+    expect(effective(finishing, undefined)).toBe(finishing);
+  });
+
+  it('settles a worklist item by its finished run while its workflow finalizes', () => {
+    expect(runState(item({ targets: [finishing] }), [done])[0]).toBe('Complete');
+    expect(
+      runState(item({ targets: [{ ...target('final', true), workflow: '7' }] }), [
+        { ...done, ...ranAs('Running') },
+      ])[0],
+    ).toBe('Complete');
   });
 });
 

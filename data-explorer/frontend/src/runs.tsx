@@ -22,6 +22,7 @@ import {
   RUN,
   SETTLED,
   countedIn,
+  effective,
   isLive,
   latestOf,
   launchIdsIn,
@@ -29,8 +30,10 @@ import {
   merge,
   ms,
   newestFirst,
+  runsWith,
   settle,
   settleLaunch,
+  targetsWith,
   toRerun,
   unanswered,
   unfinished,
@@ -246,7 +249,10 @@ export function SessionRuns({
   const where = pending
     ? settle(
         pending.expected,
-        targetsOf(read.got, launched)?.filter((t) => t.session === session.id),
+        targetsWith(
+          targetsOf(read.got, launched)?.filter((t) => t.session === session.id),
+          runs,
+        ),
       )
     : null;
   if (where && !where.live !== settled) setSettled(!where.live);
@@ -427,46 +433,29 @@ export interface Launch {
 type State = [string, Tone, RunPhase];
 const STARTING: State = ['Starting', 'indigo', 'live'];
 const DID_NOT_START: State = ['Did not start', 'rose', 'final'];
-/** Each target of a launch as its state reads: by its run where XNAT shows one, unless the run
- was read going and the workflow since ended, else by its workflow, so one that ended without a
- run did not start; then any run with no target listed. */
-export function standing(l: Launch): State[] {
-  const last = latestOf(l.runs);
-  const ran = new Map(last.flatMap((r) => (r.workflow ? [[r.workflow, r] as const] : [])));
-  const listed = new Set(l.targets.map((t) => t.workflow));
-  return [
-    ...l.targets.map((t) => {
-      const r = ran.get(t.workflow);
-      return r && !(isLive(r) && t.phase === 'final')
-        ? RUN(r)
-        : t.phase === 'final' && !t.made
-          ? DID_NOT_START
-          : RUN(t);
-    }),
-    ...last.filter((r) => !r.workflow || !listed.has(r.workflow)).map((r) => RUN(r)),
-  ];
-}
-/** Where a launch stands, the one result its progress, its filters and a wait on it read: by the
- one settlement rule for each of its bulk launches whose expectations this tab or the server
- knows, and going while any target or run is; its targets' states, with one starting for each
- target XNAT took that has no workflow yet and for each project still to answer. */
+/** Where a launch stands, the one result its progress, its filters and a wait on it read. Each
+ target stands as ``effective`` reads it with its run, so one that ended without a run did not
+ start; the launch is settled by the one settlement rule for each of its bulk launches whose
+ expectations this tab or the server knows, and going while any target or run with no target
+ listed is; its states add one starting for each target XNAT took that has no workflow yet and
+ for each project still to answer. */
 export interface Stand extends Settlement {
   states: State[];
 }
 export function stand(l: Launch): Stand {
+  const last = latestOf(l.runs);
+  const ran = new Map(last.flatMap((r) => (r.workflow ? [[r.workflow, r] as const] : [])));
+  const targets = l.targets.map((t) => effective(t, ran.get(t.workflow)));
+  const listed = new Set(l.targets.map((t) => t.workflow));
   const s = l.launches
     .map((x) => {
-      const one = settleLaunch(
-        x,
-        made.get(x) || null,
-        l.targets,
-        l.expect && countedIn(l.expect, x),
-      );
+      const one = settleLaunch(x, made.get(x) || null, targets, l.expect && countedIn(l.expect, x));
       return made.has(x) || l.expect ? one : { ...one, live: false };
     })
     .reduce(merge, SETTLED);
   const states = [
-    ...standing(l),
+    ...targets.map((t) => (t.phase === 'final' && !t.made ? DID_NOT_START : RUN(t))),
+    ...last.filter((r) => !r.workflow || !listed.has(r.workflow)).map((r) => RUN(r)),
     ...Array<State>(s.missing + (l.expect ? unanswered(l.expect) : 0)).fill(STARTING),
   ];
   return { ...s, live: s.live || states.some(([, , p]) => p === 'live'), states };
@@ -682,7 +671,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
     });
   };
   const cancelLaunch = async (l: Launch) => {
-    const going = l.runs.filter(isLive);
+    const going = runsWith(l.runs, l.targets).filter(isLive);
     if (!confirm(`Cancel ${fmt.plural(going.length, 'run')}?`)) return;
     setCancelling(l.key);
     const done = await cancelRuns(
@@ -910,11 +899,12 @@ function LaunchPanel({
   onChanged: () => void;
   busy: boolean;
 }) {
-  const going = l.runs.filter(isLive).length;
+  const runs = runsWith(l.runs, l.targets);
+  const going = runs.filter(isLive).length;
   const sessions = new Set([...l.runs, ...l.targets].map((r) => r.session)).size;
   const ran = new Set(l.runs.map((r) => r.workflow));
   const unrun = l.targets.filter((t) => !ran.has(t.workflow));
-  const list = [...l.runs].sort(
+  const list = [...runs].sort(
     (a, b) =>
       Number(isLive(b)) - Number(isLive(a)) ||
       Number(unfinished(b)) - Number(unfinished(a)) ||

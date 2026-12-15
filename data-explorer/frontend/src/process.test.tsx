@@ -1244,6 +1244,54 @@ describe("a session's runs", () => {
     );
   }, 20000);
 
+  it('stop asking about a launch from the session page once its run ended, its workflow finalizing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = sampleApi();
+      const [s] = await someSessions(api, 1);
+      const now = Date.now();
+      api.runs = async () => [
+        {
+          id: 2,
+          session: s.id,
+          wrapperId: 4,
+          commandId: 1,
+          root: 'session',
+          at: now,
+          launched: now,
+          ...ranAs('Complete'),
+          user: 'arivera',
+          launch: 'bulk-new',
+          workflow: '7',
+        },
+      ];
+      api.launch = launchedAs(s, { [s.id]: 'bulk-new' });
+      const launchTargets = vi.fn<Api['launchTargets']>(async () => ({
+        targets: [
+          {
+            ...gaveUp('bulk-new', s.id),
+            workflow: '7',
+            status: 'Finalizing',
+            phase: 'live',
+            outcome: null,
+            made: true,
+            reason: '',
+          },
+        ],
+        fromHere: {},
+      }));
+      api.launchTargets = launchTargets;
+      await launchFromSessionPage(api, s);
+      await waitFor(() => expect(launchTargets).toHaveBeenCalled(), { timeout: 4000 });
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      const asked = launchTargets.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(7000));
+      expect(launchTargets.mock.calls.length).toBe(asked);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('say why XNAT gave up on a launch from the session page before its run', async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);
@@ -1892,6 +1940,36 @@ describe('the runs page', () => {
       }
     },
   );
+
+  it.each([
+    ['a finished run whose workflow is still finalizing', 'Complete', 'live'],
+    ['a run listed going whose workflow has ended', 'Running', 'final'],
+  ] as const)('counts %s as ended, in its progress and its filters', async (_, ran, wf) => {
+    const api = sampleApi();
+    const [a] = await someSessions(api, 1);
+    const L = 'bulk-arivera17658000000005';
+    api.allRuns = async () => ({
+      runs: [{ ...run(1, a, T, ran, L), workflow: '11', project: 'PULM_NODULE', madeIn: 'm1' }],
+      targets: [
+        {
+          ...gaveUp(L, a.id),
+          workflow: '11',
+          status: wf === 'live' ? 'Finalizing' : 'Complete',
+          phase: wf,
+          outcome: wf === 'live' ? null : 'complete',
+          made: true,
+          reason: '',
+          madeIn: 'm1',
+        },
+      ],
+      fromHere: { m1: { projects: { PULM_NODULE: { launch: L, taken: 1 } } } },
+      failed: [],
+    });
+    const table = await openRunsTable(api);
+    expect(within(table).getAllByRole('row')[1]).toHaveTextContent('1 complete');
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Running' })));
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
 
   it('reads the runs often while a listed target is going, though no run is', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
