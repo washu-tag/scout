@@ -358,7 +358,8 @@ export function liveApi(): Api {
     createDownload: (plan) => send('POST', '/api/downloads', plan),
     listDownloads: async () =>
       (await getJson<{ downloads: DownloadRecord[] }>('/api/downloads')).downloads,
-    updateDownload: (id, patch) => send('PATCH', `/api/downloads/${enc(id)}`, patch),
+    updateDownload: (id, patch) =>
+      send('PATCH', `/api/downloads/${enc(id)}`, patch, { quiet: true }),
     archiveSize: (plan) => send('POST', '/api/archive/size', plan),
     recordsZips: () => false,
     // The tab can ask before the page that opened it has finished saving the plan.

@@ -475,3 +475,19 @@ describe('Incoming', () => {
     expect(calls).toContainEqual(['DELETE', base, undefined]);
   });
 });
+
+describe("a download's progress", () => {
+  it('reports an ended session without sending the tab to sign in', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ detail: 'Sign in.' }), { status: 440 })),
+    );
+    sessionStorage.removeItem('data-explorer-signin');
+    const before = window.location.href;
+    await expect(
+      liveApi().updateDownload('d1', { status: 'running' } as never),
+    ).rejects.toMatchObject({ status: 440 });
+    expect(window.location.href).toBe(before);
+    expect(sessionStorage.getItem('data-explorer-signin')).toBeNull();
+  });
+});
