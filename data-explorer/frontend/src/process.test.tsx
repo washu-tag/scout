@@ -659,6 +659,28 @@ describe('run logs', () => {
     ).toBeInTheDocument();
   });
 
+  it("open a failed run's log once the runs are read, though the session opened first", async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    await processList(api, [s]);
+    let read: () => void = () => {};
+    api.runs = () =>
+      new Promise((ok) => {
+        read = () =>
+          ok([{ id: 7, session: s.id, wrapperId: 4, at: Date.now(), ...ranAs('Failed') }]);
+      });
+    api.runLog = async () => ({
+      text: 'boom\n',
+      since: null,
+      done: true,
+      whole: true,
+      tooLarge: false,
+    });
+    const panel = await openItem(api, s);
+    await act(async () => read());
+    expect(await within(panel).findByText('boom')).toBeInTheDocument();
+  });
+
   it('show one log for a run on Kubernetes, which keeps stdout and stderr together', async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);
