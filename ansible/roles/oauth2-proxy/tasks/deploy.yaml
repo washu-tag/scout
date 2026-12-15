@@ -24,10 +24,8 @@
             namespace: {{ oauth2_proxy_namespace }}
           data:
             '{{ item.path | basename }}': |-
-              {{ lookup("file", item.path) | replace(scout_docs_latest_url, scout_docs_url) | replace("XNAT", oauth2_proxy_product_name) | replace(oauth2_proxy_product_name ~ " Terms of Use", (scout_env | trim or oauth2_proxy_product_name) ~ " Terms of Use") | indent(4) }}
+              {{ lookup("file", item.path) | replace(scout_docs_latest_url, scout_docs_url) | replace("XNAT", product_name) | replace(product_name ~ " Terms of Use", (scout_env or product_name) ~ " Terms of Use") | indent(4) }}
         kubeconfig: '{{ local_kubeconfig_yaml }}'
-      vars:
-        oauth2_proxy_product_name: '{{ product_name | trim or "XNAT" }}'
       loop: '{{ oauth2_proxy_templates.files }}'
       loop_control:
         label: '{{ item.path | basename }}'

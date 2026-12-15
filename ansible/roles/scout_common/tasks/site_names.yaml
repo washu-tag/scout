@@ -1,0 +1,19 @@
+---
+# product_name and scout_env reach HTML, Go and Keycloak templates, YAML, and Kubernetes
+# env values, so they are held to characters that mean the same in each.
+- name: Check product_name and scout_env
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - product_name | trim == '' or product_name | trim is match(site_name_rule)
+      - scout_env | trim == '' or scout_env | trim is match(site_name_rule)
+    fail_msg: >-
+      product_name and scout_env may hold only ASCII letters, digits, spaces and
+      . , - ( ), must start with a letter or digit, and may be at most 64 characters.
+  vars:
+    site_name_rule: '[A-Za-z0-9][A-Za-z0-9 .,()-]{0,63}$'
+
+- name: Trim product_name and scout_env, with XNAT for an empty product_name
+  ansible.builtin.set_fact:
+    product_name: "{{ product_name | trim or 'XNAT' }}"
+    scout_env: '{{ scout_env | trim }}'

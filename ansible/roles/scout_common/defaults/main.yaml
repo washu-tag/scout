@@ -34,7 +34,8 @@ open_webui_database: openwebui
 scout_docs_latest_url: https://washu-scout.readthedocs.io/en/latest
 
 # The platform's name in the launchpad, sign-in, Terms of Use, emails, the sign-in
-# error page and report-viewer. Empty is XNAT.
+# error page and report-viewer. Empty is XNAT. tasks/site_names.yaml checks this and
+# scout_env: ASCII letters, digits, spaces and . , - ( ) only.
 product_name: XNAT
 
 # The site's name (e.g. "synthetic"): the label beside product_name on the
