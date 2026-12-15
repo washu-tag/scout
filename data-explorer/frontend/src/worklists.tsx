@@ -7,10 +7,9 @@ import type { Ref } from 'react';
 import type { Ctx, Worklists } from './ctx';
 import { ScanView, SessionDetail } from './session';
 import { OutLink, WorkstationModal, clickLink, openWorkstation, xnatHref } from './links';
-import { EMPTY_FILTER, toFilter } from './filters';
+import { EMPTY_FILTER, describeFilter, toFilter } from './filters';
 import { ImageViewer } from './viewer';
 import { errorText } from './http';
-import { describeFilter } from './find';
 import { fmt, iso } from './format';
 import { annotations, viewable, type Annotation } from './dicom';
 import { projectRoles, xnatProject } from './inactive';
@@ -327,7 +326,7 @@ export function SaveWorklist({
     () => ids.map((id) => known.map.get(id)).filter((s): s is Session => !!s),
     [ids, known.map],
   );
-  const summary = describeFilter(filter, ctx).join(' · ');
+  const summary = describeFilter(filter, ctx.projects).join(' · ');
   const dated = `${ctx.me.username}_${iso(new Date()).slice(2).replace(/-/g, '')}`;
   const [name, setName] = useState(ask || dated);
   const [kind, setKind] = useState<WorklistKind>('qc');
@@ -1301,7 +1300,7 @@ function Overview({
     .filter(Boolean)
     .join(' ');
   const canWork = n.mine + n.open > 0;
-  const filters = describeFilter(w.filter, ctx);
+  const filters = describeFilter(w.filter, ctx.projects);
 
   return (
     <div className="wrap" style={{ gap: '24px' }}>

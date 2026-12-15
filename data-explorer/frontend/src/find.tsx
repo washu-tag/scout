@@ -2,21 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Meters, Years, modColor } from './charts';
 import type { Ctx } from './ctx';
-import { EMPTY_FILTER, findRequest, hasCriteria, toFilter } from './filters';
+import { EMPTY_FILTER, applied, findRequest, hasCriteria, toFilter, withoutScan } from './filters';
 import { MEMBER_ROLES, ROLE, fmt, iso } from './format';
 import { ApiError, errorText } from './http';
 import { countsOf, shownProject } from './inactive';
-import type {
-  Api,
-  Dir,
-  Filter,
-  FindRequest,
-  Found,
-  Project,
-  ProjectRole,
-  SessionPage,
-  SessionSort,
-} from './types';
+import type { Api, Dir, Filter, FindRequest, Found, SessionPage, SessionSort } from './types';
 import { COLUMNS, PAGE, SELECT_MAX, SelectAllNote, SessionTable } from './sessiontable';
 import { Failed, Icon, Pager, Skeleton, Tile, projectTotal, usePage, useSlow } from './ui';
 import { AddToWorklist } from './worklists';
@@ -25,7 +15,6 @@ import { AddToWorklist } from './worklists';
  filter is set, so every search is a narrow one XNAT can answer quickly. A request in plain words
  becomes ordinary filters, which stay the source of truth: each can be seen, changed or removed. */
 
-type Chip = [label: string, patch: Partial<Filter>];
 type ListKey = 'projects' | 'modalities' | 'roles';
 
 interface Reading {
@@ -84,55 +73,6 @@ function rememberFind(f: Filter, ask?: string) {
     // Storage blocked.
   }
 }
-
-const withoutScan = (f: Filter, v: string): Partial<Filter> => {
-  const scanTerms = f.scanTerms.filter((x) => x !== v);
-  return scanTerms.length > 1 ? { scanTerms } : { scanTerms, scanAll: undefined };
-};
-
-// One line per applied filter, so the request's reading can be checked and undone piece by piece.
-function applied(f: Filter, projects: Project[]) {
-  const name = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
-  const out: Chip[] = [];
-  f.projects.forEach((v) =>
-    out.push([`Project: ${name(v)}`, { projects: f.projects.filter((x) => x !== v) }]),
-  );
-  f.roles.forEach((v) =>
-    out.push([
-      `Your role: ${ROLE[v as ProjectRole].label}`,
-      { roles: f.roles.filter((x) => x !== v) },
-    ]),
-  );
-  f.modalities.forEach((v) => out.push([v, { modalities: f.modalities.filter((x) => x !== v) }]));
-  if (f.yearFrom || f.yearTo)
-    out.push([
-      f.yearFrom === f.yearTo
-        ? `Exam year ${f.yearFrom}`
-        : f.yearFrom && f.yearTo
-          ? `Exam ${f.yearFrom}–${f.yearTo}`
-          : f.yearFrom
-            ? `Exam ${f.yearFrom} or later`
-            : `Exam ${f.yearTo} or earlier`,
-      { yearFrom: null, yearTo: null },
-    ]);
-  if (f.addedWithinDays)
-    out.push([
-      `Added in the last ${fmt.plural(f.addedWithinDays, 'day')}`,
-      { addedWithinDays: null },
-    ]);
-  if (f.accession)
-    out.push([
-      f.accession === 'with' ? 'Has an accession number' : 'No accession number',
-      { accession: null },
-    ]);
-  f.scanTerms.forEach((v) => out.push([`Scan type contains “${v}”`, withoutScan(f, v)]));
-  if (f.scanAll && f.scanTerms.length > 1) out.push(['All scan types', { scanAll: undefined }]);
-  if (f.q?.trim())
-    out.push([`Label, subject or accession contains “${f.q.trim()}”`, { q: undefined }]);
-  return out;
-}
-export const describeFilter = (f: unknown, ctx: Ctx) =>
-  applied(toFilter(f), ctx.projects).map(([l]) => l);
 
 /* ---------- the search, kept on the server and paged from there ---------- */
 interface Search {

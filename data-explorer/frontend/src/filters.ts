@@ -1,4 +1,4 @@
-import { ROLE_ORDER, iso } from './format';
+import { ROLE, ROLE_ORDER, fmt, iso } from './format';
 import type { FindRequest, Filter, Project, ProjectRole, Vocabulary } from './types';
 
 export const EMPTY_FILTER: Filter = {
@@ -33,6 +33,58 @@ export function toFilter(v: unknown): Filter {
     ...(typeof o.q === 'string' ? { q: o.q } : {}),
   };
 }
+
+type Chip = [label: string, patch: Partial<Filter>];
+
+export const withoutScan = (f: Filter, v: string): Partial<Filter> => {
+  const scanTerms = f.scanTerms.filter((x) => x !== v);
+  return scanTerms.length > 1 ? { scanTerms } : { scanTerms, scanAll: undefined };
+};
+
+// One line per applied filter, so the request's reading can be checked and undone piece by piece.
+export function applied(f: Filter, projects: Project[]) {
+  const name = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
+  const out: Chip[] = [];
+  f.projects.forEach((v) =>
+    out.push([`Project: ${name(v)}`, { projects: f.projects.filter((x) => x !== v) }]),
+  );
+  f.roles.forEach((v) =>
+    out.push([
+      `Your role: ${ROLE[v as ProjectRole].label}`,
+      { roles: f.roles.filter((x) => x !== v) },
+    ]),
+  );
+  f.modalities.forEach((v) => out.push([v, { modalities: f.modalities.filter((x) => x !== v) }]));
+  if (f.yearFrom || f.yearTo)
+    out.push([
+      f.yearFrom === f.yearTo
+        ? `Exam year ${f.yearFrom}`
+        : f.yearFrom && f.yearTo
+          ? `Exam ${f.yearFrom}–${f.yearTo}`
+          : f.yearFrom
+            ? `Exam ${f.yearFrom} or later`
+            : `Exam ${f.yearTo} or earlier`,
+      { yearFrom: null, yearTo: null },
+    ]);
+  if (f.addedWithinDays)
+    out.push([
+      `Added in the last ${fmt.plural(f.addedWithinDays, 'day')}`,
+      { addedWithinDays: null },
+    ]);
+  if (f.accession)
+    out.push([
+      f.accession === 'with' ? 'Has an accession number' : 'No accession number',
+      { accession: null },
+    ]);
+  f.scanTerms.forEach((v) => out.push([`Scan type contains “${v}”`, withoutScan(f, v)]));
+  if (f.scanAll && f.scanTerms.length > 1) out.push(['All scan types', { scanAll: undefined }]);
+  if (f.q?.trim())
+    out.push([`Label, subject or accession contains “${f.q.trim()}”`, { q: undefined }]);
+  return out;
+}
+/** A filter from outside the page as words, one per part. */
+export const describeFilter = (f: unknown, projects: Project[]) =>
+  applied(toFilter(f), projects).map(([l]) => l);
 
 /** The words a request can name: the projects, and the modalities when the site's are known. */
 export const vocabulary = (projects: Project[], modalities?: string[]): Vocabulary => ({
