@@ -26,6 +26,7 @@
             '{{ item.path | basename }}': |-
               {{ lookup("file", item.path) | replace(scout_docs_latest_url, scout_docs_url) | replace("XNAT", product_name) | replace(product_name ~ " Terms of Use", (scout_env or product_name) ~ " Terms of Use") | indent(4) }}
         kubeconfig: '{{ local_kubeconfig_yaml }}'
+      register: oauth2_proxy_templates_configmap
       loop: '{{ oauth2_proxy_templates.files }}'
       loop_control:
         label: '{{ item.path | basename }}'
