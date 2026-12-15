@@ -18,6 +18,21 @@ GROUP_ROLES = {"Owners": "owner", "Members": "member", "Collaborators": "collabo
 ROLE_GROUPS = {role: group for group, role in GROUP_ROLES.items()}
 SUBJECT = "xnat:subjectData"
 PROJECT = "xnat:projectData"
+WORKFLOW = "wrk:workflowData"
+# Each searchable workflow field, by the key of a workflow in FakeXnat.workflows.
+WORKFLOW_FIELDS = {
+    "WRK_WORKFLOWDATA_ID": "wfid",
+    "ID": "id",
+    "ExternalID": "externalId",
+    "jobID": "jobID",
+    "status": "status",
+    "details": "details",
+    "comments": "comments",
+    "pipeline_name": "pipelineName",
+    "justification": "justification",
+    "launch_time": "launchTime",
+    "meta/insert_user/login": "login",
+}
 IDENT = {
     "xnat:mrSessionData": "MR_PROJECT_IDENTIFIER",
     "xnat:ctSessionData": "XNAT_CTSESSIONDATA_PROJECT_IDENTIFIER",
@@ -107,10 +122,10 @@ class FakeXnat:
         self.configs: dict[tuple[str, str], dict] = {}
         self.refused_targets: dict[str, str] = {}
         self.bulk_launches = 0
-        # The batch launch plugin's workflows (None: no plugin), and each workflow's launch ID
-        # (None: its read fails).
-        self.workflows: list[dict] | None = []
-        self.jobs: dict[str, str | None] = {}
+        # Container Service's workflows, keyed as WORKFLOW_FIELDS names, which a search lists
+        # whoever asks; and whether those searches fail.
+        self.workflows: list[dict] = []
+        self.workflows_down = False
         # Projects whose Container Service answers fail, and whether commands' do.
         self.down_projects: set[str] = set()
         self.commands_down = False
@@ -172,16 +187,11 @@ class FakeXnat:
         m = re.fullmatch(r"/data/experiments/([^/]+)/.*/files(/.+)?", path)
         if m:
             return self.file(user, m[1], path, m[2], params)
-        m = re.fullmatch(r"/data/workflows/([^/]+)", path)
-        if m:
-            return self.workflow(m[1])
         if path == "/xapi/archive/downloadwithsize":
             return self.catalog(user, json.loads(body))
         m = re.fullmatch(r"/xapi/archive/download/([^/]+)/zip", path)
         if m:
             return self.zipped(user, m[1])
-        if path == "/xapi/workflows" and method == "POST":
-            return self.launched(user, json.loads(body))
         if path.startswith("/xapi/") and "/access/" not in path:
             return self.container_service(user, method, path, params, body)
         return None
@@ -447,30 +457,6 @@ class FakeXnat:
             }
         )
 
-    def launched(self, user, body) -> httpx.Response:
-        """The batch launch plugin's page of the workflows the user may see that match its
-        filters."""
-        if self.workflows is None:
-            return httpx.Response(404, text="not here")
-        rows = [
-            w
-            for w in self.workflows
-            if self.reads(user, str(w.get("externalId")))
-            and all(
-                like(f["like"], str(w.get(name) or ""))
-                for name, f in body.get("filters", {}).items()
-            )
-        ]
-        size = body["size"]
-        return self.json(rows[(body["page"] - 1) * size : body["page"] * size])
-
-    def workflow(self, wfid: str) -> httpx.Response:
-        job = self.jobs.get(wfid, "")
-        if job is None:
-            return httpx.Response(500, text="<html>Status page</html>")
-        fields = {"jobID": job} if job else {}
-        return self.json({"items": [{"data_fields": fields}]})
-
     def result(self, rows, **extra) -> httpx.Response:
         return self.json({"ResultSet": {"Result": rows, **extra}})
 
@@ -515,6 +501,10 @@ class FakeXnat:
             items = [{"id": p, **c} for p, c in self.counts.items() if p in listed]
         elif root == SUBJECT:
             items = list(self.visible_subjects(user).values())
+        elif root == WORKFLOW:
+            if self.workflows_down:
+                return httpx.Response(500, text="<html>Status page</html>")
+            items = list(self.workflows)
         elif root in self.users[user].types:
             items = [s for s in self.sessions.values() if s.xsi == root]
             items = [s for s in items if self.visible(user, s)]
@@ -593,9 +583,11 @@ class FakeXnat:
 
     @staticmethod
     def item_id(i) -> str:
-        return i.id if isinstance(i, Session) else i["id"]
+        return i.id if isinstance(i, Session) else str(i.get("wfid") or i["id"])
 
     def value(self, root: str, f: str, i) -> str:
+        if root == WORKFLOW:
+            return str(i.get(WORKFLOW_FIELDS[f.removeprefix(f"{WORKFLOW}/")], "") or "")
         if root == PROJECT:
             return str({"ID": i["id"]}.get(f, i.get(f, "")))
         if root == SUBJECT:
@@ -654,7 +646,10 @@ class FakeXnat:
         return all(results) if method == "AND" else any(results)
 
     def test(self, root, path, op, value, item) -> bool:
-        if root == SUBJECT:
+        if root == WORKFLOW:
+            name = WORKFLOW_FIELDS[path.removeprefix(f"{WORKFLOW}/")]
+            got = [str(item.get(name, "") or "")]
+        elif root == SUBJECT:
             got = {
                 f"{SUBJECT}/project": [item["project"]],
                 f"{SUBJECT}/sharing/share/project": list(item["shares"]),
@@ -781,33 +776,6 @@ class FakeXnat:
             {"ID": s["id"], "label": s["label"], "project": s["project"]} for s in found
         ]
         return self.result(rows[: int(params.get("limit") or 10**6)])
-
-
-class LaunchIds:
-    """The launch ID of each XNAT workflow read so far, as the app keeps them in Postgres: a
-    read that failed counts, and a workflow whose reads failed FAILED_READS times has none.
-    """
-
-    def __init__(self):
-        self.ids: dict[str, str] = {}
-        self.failures: dict[str, int] = {}
-
-    async def launch_ids(self, workflows):
-        from data_explorer_app.process import FAILED_READS
-
-        given_up = {w: "" for w, n in self.failures.items() if n >= FAILED_READS}
-        return {
-            w: {**given_up, **self.ids}[w]
-            for w in workflows
-            if w in {**given_up, **self.ids}
-        }
-
-    async def keep_launch_ids(self, found):
-        for workflow, launch in found.items():
-            if launch is None:
-                self.failures[workflow] = self.failures.get(workflow, 0) + 1
-            else:
-                self.ids[workflow] = launch
 
 
 def mock_xnat(monkeypatch, handler) -> None:

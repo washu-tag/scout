@@ -101,14 +101,6 @@ CREATE TABLE access_requests (
     asked_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project, username)
 );
-CREATE TABLE workflow_launches (
-    workflow text PRIMARY KEY,
-    launch text,
-    failures integer NOT NULL DEFAULT 0,
-    first_failed_at timestamptz,
-    read_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX workflow_launches_read_idx ON workflow_launches (read_at);
 CREATE TABLE run_notices (
     username text NOT NULL,
     launch text NOT NULL,

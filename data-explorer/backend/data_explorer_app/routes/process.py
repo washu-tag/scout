@@ -5,7 +5,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from .. import notices, process, xnat
 from ..auth import CurrentUser
-from .deps import AsViewer, Config, Launches, Notices, projects_of
+from .deps import AsViewer, Config, Notices, projects_of, viewer_of
 
 # Launches ended this many days ago still get their notice.
 NOTICE_DAYS = 7
@@ -44,36 +44,45 @@ async def inputs(
 
 @router.get("/runs")
 async def runs(
+    request: Request,
     user: CurrentUser,
     settings: Config,
-    launches: Launches,
     project: str | None = None,
     mine: bool = True,
 ):
     if project is None:
+        readable = () if mine else (await viewer_of(request, user)).readable
         return await process.all_runs(
-            settings, user.token, xnat.login(user.username), mine, launches
+            settings, user.token, xnat.login(user.username), mine, readable
         )
-    return {"runs": await process.runs(settings, user.token, project, launches)}
+    return {"runs": await process.runs(settings, user.token, project)}
 
 
-@router.get("/unstarted")
-async def unstarted(
+@router.get("/launches")
+async def launches(
+    request: Request,
     user: CurrentUser,
     settings: Config,
-    launches: Launches,
     launch: list[str] = Query([]),
+    mine: bool = True,
 ):
-    """The sessions of the user's own launches `launch` that XNAT gave up on before a run."""
-    wanted = {x for x in launch if x}
-    if len(wanted) > process.MAX_LAUNCH or any(len(x) > 200 for x in wanted):
+    """Every target of the bulk launches `launch` that XNAT made a workflow for: of the
+    caller's own launches, or with `mine=false` of anyone's in projects the caller can read.
+    """
+    wanted = list(dict.fromkeys(launch))
+    if len(wanted) > process.MAX_LAUNCH or not all(
+        0 < len(x) <= 200 and x.isprintable() for x in wanted
+    ):
         raise HTTPException(400, "Those are not valid launches.")
     if not wanted:
-        return {"unstarted": []}
+        return {"targets": []}
+    scope = (
+        {"login": xnat.login(user.username)}
+        if mine
+        else {"projects": (await viewer_of(request, user)).readable}
+    )
     return {
-        "unstarted": await process.unstarted(
-            settings, user.token, xnat.login(user.username), wanted, launches
-        )
+        "targets": await process.launch_targets(settings, user.token, wanted, **scope)
     }
 
 
@@ -82,14 +91,12 @@ async def notify(
     request: Request,
     user: CurrentUser,
     settings: Config,
-    launches: Launches,
     told: Notices,
 ):
     """Tells the user of each of their launches that has ended since they were last told. A
     user's first check records the launches that had already ended as told, without a notice.
     `pending` counts the launches still going and the notices not sent yet, whether another tab
-    holds them or the launchpad refused them, so the browser keeps checking. Without XNAT's
-    batch launch plugin nothing is pending, so it stops."""
+    holds them or the launchpad refused them, so the browser keeps checking."""
     if not settings.notifications_url:
         return {"pending": 0, "sent": 0}
     first = None
@@ -102,19 +109,9 @@ async def notify(
             return set(keys)
         return await told.told(user.username, keys)
 
-    try:
-        done, pending = await process.finished_launches(
-            settings,
-            user.token,
-            xnat.login(user.username),
-            NOTICE_DAYS,
-            launches,
-            already,
-        )
-    except HTTPException as exc:
-        if exc.status_code != 501:
-            raise
-        return {"pending": 0, "sent": 0}
+    done, pending = await process.finished_launches(
+        settings, user.token, xnat.login(user.username), NOTICE_DAYS, already
+    )
     if first is None:
         await told.first_check(user.username)
     sent = 0
