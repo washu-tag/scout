@@ -4172,6 +4172,31 @@ def test_profiles_read_failure_logged(live, caplog):
     ]
 
 
+def test_repeated_profiles_read_failure_warns_once_per_status(live, caplog):
+    caplog.set_level(logging.DEBUG, logger="xnat-role-reconciler")
+    live.people(ANN)
+    live.play(
+        SETTLE,
+        fault("GET", "/xapi/users/profiles$", 500, times=3),
+        wait(QUARTER),
+        TICK,
+        TICK,
+        fault("GET", "/xapi/users/profiles$", 503),
+        TICK,
+        TICK,
+        fault("GET", "/xapi/users/profiles$", 503),
+        wait(QUARTER),
+    )
+    assert levels(caplog, "profiles_read_failed") == [
+        logging.WARNING,
+        logging.DEBUG,
+        logging.DEBUG,
+        logging.WARNING,
+        logging.WARNING,
+    ]
+    assert profiles_failures(live) == 5
+
+
 PLANNED_ONCE = [
     "event=account_planned action=disable login=old keycloak_user=old dry_run=true",
     "event=account_planned action=create login=new keycloak_user=new dry_run=true",

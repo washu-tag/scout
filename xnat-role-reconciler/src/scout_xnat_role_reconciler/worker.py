@@ -803,6 +803,7 @@ class Worker:
         except (SigninRejected, SigninFailed):
             self._profiles_unknown()
             raise
+        self.states.current.pop(("profiles_read_failed",), None)
         self.copy.set_all_flags(flags)
         self.copy.logins |= frozenset(flags)
         for login in sorted(
@@ -822,7 +823,14 @@ class Worker:
     def _profiles_read_failed(self, status: int) -> None:
         self._profiles_unknown()
         self.metrics.read_failures.labels("profiles").inc()
-        event(logging.WARNING, "profiles_read_failed", status=status)
+        self.states.report(
+            ("profiles_read_failed",),
+            status,
+            logging.WARNING,
+            "profiles_read_failed",
+            repeat_level=logging.DEBUG,
+            status=status,
+        )
 
     def _plan_accounts(self) -> None:
         """Plan the accounts from the last completed Keycloak check; mode
