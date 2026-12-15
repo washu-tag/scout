@@ -137,6 +137,15 @@ affinity: {}
 # leaves Hive's housekeeping to the write metastore. Sets IS_RESUME and SERVICE_OPTS.
 readonly: false
 
+# Database login. password: HIVE_METASTORE_USER and HIVE_METASTORE_PASSWORD.
+# iam (RDS): dbIamUser with an RDS IAM auth token from the image's AWS JDBC wrapper, over
+# verify-full TLS against the RDS CA bundle in ConfigMap rdsCaConfigMap (key global-bundle.pem).
+# HIVE_METASTORE_JDBC_URL stays jdbc:postgresql://<instance endpoint>:<port>/<database>; the
+# chart rewrites it for the wrapper.
+dbAuth: password
+dbIamUser: ''
+rdsCaConfigMap: rds-global-bundle
+
 env:
   - name: HIVE_METASTORE_DRIVER
     value: 'org.postgresql.Driver'

@@ -70,30 +70,56 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- $iam := eq .Values.dbAuth "iam" }}
+          {{- if not (or $iam (eq .Values.dbAuth "password")) }}
+          {{- fail (printf "dbAuth must be password or iam, not %q" .Values.dbAuth) }}
+          {{- end }}
           {{- $volumeMounts := .Values.volumeMounts | default list }}
           {{- if $aws }}
           {{- $volumeMounts = append $volumeMounts (dict "name" "core-site" "mountPath" .Values.coreSitePath "subPath" "core-site.xml" "readOnly" true) }}
+          {{- end }}
+          {{- if $iam }}
+          {{- $volumeMounts = append $volumeMounts (dict "name" "rds-ca" "mountPath" "/etc/rds" "readOnly" true) }}
           {{- end }}
           {{- with $volumeMounts }}
           volumeMounts:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- $env := .Values.env | default list }}
+          {{- /* Variables the chart sets; they replace any of the same name in .Values.env. */}}
+          {{- $set := dict }}
           {{- if .Values.readonly }}
           {{- /* Skip the schema upgrade, and name a housekeeping leader host no pod has, so
                  this one never takes Hive's housekeeping lease. A caller's SERVICE_OPTS
                  keeps its flags ahead of these. */}}
           {{- $opts := "-Dmetastore.housekeeping.leader.election=host -Dmetastore.housekeeping.leader.hostname=write-metastore" }}
-          {{- $kept := list }}
-          {{- range $env }}
+          {{- range .Values.env }}
           {{- if eq .name "SERVICE_OPTS" }}
           {{- if hasKey . "valueFrom" }}{{ fail "readonly needs env SERVICE_OPTS as a value, not valueFrom" }}{{ end }}
           {{- with .value }}{{ $opts = printf "%s %s" . $opts }}{{ end }}
-          {{- else if ne .name "IS_RESUME" }}
-          {{- $kept = append $kept . }}
           {{- end }}
           {{- end }}
-          {{- $env = concat $kept (list (dict "name" "IS_RESUME" "value" "true") (dict "name" "SERVICE_OPTS" "value" $opts)) }}
+          {{- $_ := set $set "IS_RESUME" "true" }}
+          {{- $_ := set $set "SERVICE_OPTS" $opts }}
+          {{- end }}
+          {{- if $iam }}
+          {{- $url := "" }}
+          {{- range .Values.env }}
+          {{- if eq .name "HIVE_METASTORE_JDBC_URL" }}{{ $url = .value }}{{ end }}
+          {{- end }}
+          {{- if not (regexMatch "^jdbc:postgresql://[^/?]+/[^/?]+$" $url) }}
+          {{- fail (printf "dbAuth iam needs HIVE_METASTORE_JDBC_URL as jdbc:postgresql://host:port/database, got %q" $url) }}
+          {{- end }}
+          {{- /* iam alone: the wrapper's default plugins add Aurora failover and monitoring. */}}
+          {{- $_ := set $set "HIVE_METASTORE_JDBC_URL" (printf "%s?wrapperPlugins=iam&sslmode=verify-full&sslrootcert=/etc/rds/global-bundle.pem" (replace "jdbc:postgresql:" "jdbc:aws-wrapper:postgresql:" $url)) }}
+          {{- $_ := set $set "HIVE_METASTORE_DRIVER" "software.amazon.jdbc.Driver" }}
+          {{- $_ := set $set "HIVE_METASTORE_USER" (required "dbAuth iam needs dbIamUser" .Values.dbIamUser) }}
+          {{- end }}
+          {{- $env := list }}
+          {{- range .Values.env }}
+          {{- if not (hasKey $set .name) }}{{ $env = append $env . }}{{ end }}
+          {{- end }}
+          {{- range keys $set | sortAlpha }}
+          {{- $env = append $env (dict "name" . "value" (get $set .)) }}
           {{- end }}
           {{- with $env }}
           env:
@@ -119,6 +145,9 @@ spec:
       {{- $volumes := .Values.volumes | default list }}
       {{- if $aws }}
       {{- $volumes = append $volumes (dict "name" "core-site" "configMap" (dict "name" (include "hive-metastore.coreSiteName" .))) }}
+      {{- end }}
+      {{- if $iam }}
+      {{- $volumes = append $volumes (dict "name" "rds-ca" "configMap" (dict "name" .Values.rdsCaConfigMap)) }}
       {{- end }}
       {{- with $volumes }}
       volumes:

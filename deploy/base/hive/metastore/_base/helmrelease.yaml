@@ -30,6 +30,8 @@ spec:
     replicaCount: 1
     mode: '${service_mode}'
     sseType: '${s3_sse_type:=NONE}'
+    # The login once a site sets dbAuth: iam (RDS IAM auth, deploy/required-secrets.md).
+    dbIamUser: hive_iam
     image:
       repository: ghcr.io/washu-tag/hive-metastore
       pullPolicy: IfNotPresent
