@@ -133,10 +133,13 @@ function Overview({
   const p = progress(w, runs.runs);
   const go = (id: string) => ctx.nav({ view: 'worklist', worklist: w.id, session: id });
   const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
+  // What the run sheet runs on, fixed when it opens: for a scan command's rerun or start again,
+  // exactly these scans.
   const [launching, setLaunching] = useState<{
     sessions: Session[];
     rerun: boolean;
     again?: boolean;
+    only?: Record<string, string[]>;
   } | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [modal, setModal] = useState<'share' | 'task' | null>(null);
@@ -278,6 +281,13 @@ function Overview({
       sessions: items.map((i) => known.map.get(i.id)).filter((s): s is Session => !!s),
       rerun,
       again,
+      only:
+        onScans && (rerun || again)
+          ? scansOf(
+              items.map((i) => i.id),
+              rerun ? scansToRerun : scansToStart,
+            )
+          : undefined,
     });
   const launched = (r: Launched) => {
     setLaunching(null);
@@ -787,14 +797,7 @@ function Overview({
           ctx={ctx}
           command={w.command}
           sessions={launching.sessions}
-          only={
-            onScans && (launching.rerun || launching.again)
-              ? scansOf(
-                  launching.sessions.map((s) => s.id),
-                  launching.rerun ? scansToRerun : scansToStart,
-                )
-              : undefined
-          }
+          only={launching.only}
           title={
             launching.rerun
               ? `Rerun ${w.command.label}`

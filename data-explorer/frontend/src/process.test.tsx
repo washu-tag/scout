@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import type { Ctx } from './ctx';
-import { PickCommand, TOO_LARGE, typeCheck } from './process';
+import { PickCommand, RunSheet, TOO_LARGE, typeCheck } from './process';
 import { ApiError } from './http';
 import { RUN_NOTICE_MS, remember, useRunNotices } from './runs';
 import { STARTING_AGAIN } from './runview';
@@ -22,6 +22,7 @@ beforeEach(() => {
   localStorage.setItem('scout-data-explorer-sample-seeded', '1');
   window.matchMedia ??= (() => ({ matches: false })) as unknown as typeof window.matchMedia;
 });
+afterEach(() => vi.useRealTimers());
 
 const DEBUG = { wrapperId: 4, label: 'debug-session', root: 'session' };
 /** A target of a launch that XNAT gave up on before a run. */
@@ -348,9 +349,15 @@ describe('commands made for scans', () => {
     );
   });
 
-  it.each(['the overview', "the session's panel"])(
-    'start again from %s only the scans XNAT has no workflow of yet',
-    async (from) => {
+  it.each([
+    ['the overview', false],
+    ["the session's panel", false],
+    ['the overview', true],
+    ["the session's panel", true],
+  ])(
+    'start again from %s only the scans XNAT has no workflow of yet, workflows read again: %s',
+    async (from, polled) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
       let api = sampleApi();
       const me = await api.me();
       const [s] = await someSessions(api, 1);
@@ -367,30 +374,30 @@ describe('commands made for scans', () => {
           }
       localStorage.setItem('scout-data-explorer-worklists', JSON.stringify(lists));
       api = sampleApi();
-      api.runs = async () => [
-        {
-          id: 1,
-          session: s.id,
-          scan: queued.id,
-          wrapperId: DCM.wrapperId,
-          at: 1,
-          launched: 1,
-          launch: 'L1',
-          workflow: '1',
-          ...ranAs('Queued'),
-        },
-      ];
+      const ran = (n: number, scan: string) => ({
+        id: n,
+        session: s.id,
+        scan,
+        wrapperId: DCM.wrapperId,
+        at: n,
+        launched: n,
+        launch: 'L1',
+        workflow: String(n),
+        ...ranAs('Queued'),
+      });
+      const listed = (n: number) => ({
+        ...gaveUp('L1', s.id),
+        workflow: String(n),
+        status: 'Queued',
+        phase: 'live' as const,
+        outcome: null,
+        made: true,
+        reason: '',
+      });
+      let both = false;
+      api.runs = async () => [ran(1, queued.id), ...(both ? [ran(2, missing.id)] : [])];
       api.launchTargets = async () => ({
-        targets: [
-          {
-            ...gaveUp('L1', s.id),
-            status: 'Queued',
-            phase: 'live' as const,
-            outcome: null,
-            made: true,
-            reason: '',
-          },
-        ],
+        targets: [listed(1), ...(both ? [listed(2)] : [])],
         fromHere: {},
       });
       const launch = vi.spyOn(api, 'launchList');
@@ -410,6 +417,10 @@ describe('commands made for scans', () => {
       }
       expect(within(dialog).getByText(STARTING_AGAIN)).toBeInTheDocument();
       await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+      if (polled) {
+        both = true;
+        await act(() => vi.advanceTimersByTimeAsync(9000));
+      }
       await act(async () =>
         fireEvent.click(within(dialog).getByRole('button', { name: /^Run on/ })),
       );
@@ -418,6 +429,34 @@ describe('commands made for scans', () => {
       );
     },
   );
+
+  it('offers no run where it is given none of the scans of its sessions', async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    const [scan] = await api.scans(s.id);
+    const ctx = {
+      api,
+      me: await api.me(),
+      projects: await api.projects(),
+      toast: vi.fn(),
+      watchRuns: vi.fn(),
+    } as unknown as Ctx;
+    const sheet = (only: Record<string, string[]>) => (
+      <RunSheet
+        ctx={ctx}
+        sessions={[s]}
+        command={DCM}
+        only={only}
+        onLaunched={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    const { rerender } = render(sheet({ [s.id]: [scan.id] }));
+    const go = await screen.findByRole('button', { name: 'Run on 1 session' });
+    await waitFor(() => expect(go).toBeEnabled(), { timeout: 3000 });
+    rerender(sheet({ [s.id]: [] }));
+    expect(screen.getByRole('button', { name: 'Run on 1 session' })).toBeDisabled();
+  });
 
   it("rerun only the failed scans that the worklist's choice of scans takes", async () => {
     const api = sampleApi();

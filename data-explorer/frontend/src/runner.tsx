@@ -675,7 +675,11 @@ function ProcessPanel({
   refresh: () => void;
 }) {
   const w = wl.w;
-  const [launching, setLaunching] = useState(false);
+  // What the run sheet runs on, fixed when it opens: for a scan command, exactly these scans.
+  const [launching, setLaunching] = useState<{
+    only?: Record<string, string[]>;
+    warn?: string;
+  } | null>(null);
   const all = runs.runs?.get(session.id) || [];
   const [state] = runState(item, all);
   // Why this session's runs aren't known yet: still being read, or XNAT failed to list them.
@@ -691,7 +695,14 @@ function ProcessPanel({
   const scanNames = useScanNames(ctx, session, onScans);
   const failedScans = scansToRerun(item, all);
   const again = canStartAgain(item, all, onScans);
-  const only = again ? scansToStart(item, all) : failedScans;
+  const openSheet = () =>
+    setLaunching({
+      only:
+        onScans && (again || failedScans.length > 0)
+          ? { [session.id]: again ? scansToStart(item, all) : failedScans }
+          : undefined,
+      warn: state === 'Complete' ? COMPLETE_AGAIN : again ? STARTING_AGAIN : undefined,
+    });
   const failedRun = latestOf(all).find((r) => RUN(r)[0] === 'Failed')?.id ?? null;
   const [picked, setPicked] = useState<Run['id'] | null>(failedRun);
   const runStatus = run?.status;
@@ -702,7 +713,7 @@ function ProcessPanel({
     prev.current = runStatus;
   }, [runStatus, ended, refresh]);
   const launched = (r: Launched) => {
-    setLaunching(false);
+    setLaunching(null);
     wl.reload();
     ctx.worklists.reload();
     ctx.toast(launchSummary(r));
@@ -732,7 +743,7 @@ function ProcessPanel({
             state === 'Complete' ||
             again ||
             (RERUN.includes(state) && (!onScans || failedScans.length > 0))) && (
-            <button className="btn sm primary" onClick={() => setLaunching(true)}>
+            <button className="btn sm primary" onClick={openSheet}>
               {state === 'Not run'
                 ? 'Run on this session'
                 : again
@@ -789,14 +800,14 @@ function ProcessPanel({
           ctx={ctx}
           command={w.command}
           sessions={[session]}
-          only={onScans && only.length ? { [session.id]: only } : undefined}
+          only={launching.only}
           title={`Run ${w.command.label}`}
-          warn={state === 'Complete' ? COMPLETE_AGAIN : again ? STARTING_AGAIN : undefined}
+          warn={launching.warn}
           canEdit={w.role === 'owner'}
           onSave={(patch) => wl.update(patch)}
           launchWith={(targets, inputs) => ctx.api.launchList(w.id, targets, inputs)}
           onLaunched={(_c, r) => launched(r)}
-          onClose={() => setLaunching(false)}
+          onClose={() => setLaunching(null)}
         />
       )}
     </section>

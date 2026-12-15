@@ -491,7 +491,8 @@ export function RunSheet({
   /** The command to run, as a worklist's; otherwise the reader chooses. */
   command?: WorklistCommand | null;
   initial?: WorklistCommand | null;
-  /** For a scan command: exactly these scans of a session, whatever the choice of scans. */
+  /** For a scan command: exactly these scans of a session, whatever the choice of scans; a
+   session with none of them runs on nothing. */
   only?: Record<string, string[]>;
   title?: string;
   warn?: string;
@@ -559,6 +560,7 @@ export function RunSheet({
   const shown = (i: CommandInput) =>
     i.type === 'password' ? (secrets[i.name] ?? '') : (values[i.name] ?? i.default);
   const problems = got.data ? blockers(inputs, shown) : [];
+  const noScans = onScans && !!only && !sessions.some((s) => only[s.id]?.length);
   const runsOn = (s: Session, scan: Scan) =>
     (!only || (only[s.id] || []).includes(scan.id)) && picks(filter, scan);
   const matching =
@@ -668,7 +670,7 @@ export function RunSheet({
             </button>
             <button
               className="btn primary"
-              disabled={busy || !n || !command || !got.data || problems.length > 0}
+              disabled={busy || !n || !command || !got.data || problems.length > 0 || noScans}
               onClick={launch}
             >
               {busy ? 'Launching…' : `Run on ${fmt.plural(n, 'session')}`}
