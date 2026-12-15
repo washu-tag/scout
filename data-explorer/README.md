@@ -242,7 +242,8 @@ and namespace use the `data-explorer` id too.
 
 `npm test` also runs `e2e/viewer.test.ts`: it builds a small page around the image viewer and opens
 synthetic DICOM files (`e2e/public`: single-frame, multiframe and JPEG Baseline, made by
-`uv run e2e/make-fixtures.py`) in Chrome, or Playwright's Chromium, under the app's CSP.
+`uv run e2e/make-fixtures.py`) in Playwright's Chromium (`npx playwright-core install chromium`),
+under the app's CSP.
 
 Scout's CI (`.github/workflows/ci.yaml`) runs the backend tests and the frontend lint, tests and
 build, and pre-commit formats both.
