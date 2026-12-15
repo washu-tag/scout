@@ -346,7 +346,7 @@ describe('per-view reads', () => {
 
   it('never asks for a listing of every session', async () => {
     const hits = serve({
-      'GET /api/me': { username: 'u', name: 'U', sharedWorklists: true },
+      'GET /api/me': { username: 'u', name: 'U' },
       'GET /api/projects': projects,
       'GET /api/projects/counts': { counts: {}, built: 0 },
       'GET /api/projects/P1/sessions': { total: 0, page: 1, size: 50, rows: [] },

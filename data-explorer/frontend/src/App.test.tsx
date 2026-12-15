@@ -1116,7 +1116,7 @@ describe('the live site', () => {
     });
     const counts = { total: 2, todo: 2, done: 0, skipped: 0, mine: 0 };
     const calls = server({
-      'GET /api/me': { ...me, sharedWorklists: true },
+      'GET /api/me': { ...me },
       'GET /api/worklists': {
         worklists: [
           {
