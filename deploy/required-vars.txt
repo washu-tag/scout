@@ -87,6 +87,7 @@ postgres_storage_size
 postgres_user
 postgres_wal_buffers
 postgres_work_mem
+product_name
 prometheus_namespace
 report_delta_table_name
 s3_endpoint

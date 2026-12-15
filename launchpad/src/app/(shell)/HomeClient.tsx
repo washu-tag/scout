@@ -6,6 +6,7 @@ import type { RenderModel } from '@/lib/catalog/types';
 
 interface HomeClientProps {
   model: RenderModel;
+  productName: string;
   environment: string;
   siteName: string;
   deployerName?: string;
@@ -13,6 +14,7 @@ interface HomeClientProps {
 
 export default function HomeClient({
   model,
+  productName,
   environment,
   siteName,
   deployerName,
@@ -31,7 +33,7 @@ export default function HomeClient({
         <header className="flex flex-col gap-2.5">
           <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-indigo-700 dark:text-indigo-300">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
-            XNAT · {environment}
+            {productName} · {environment}
           </span>
           <h1 className="text-3xl sm:text-4xl tall:sm:text-[2.75rem] leading-[1.05] font-semibold tracking-tight text-slate-900 dark:text-slate-100">
             Welcome to {siteName}

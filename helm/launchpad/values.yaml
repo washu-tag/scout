@@ -62,8 +62,11 @@ notifications:
   # keeps the launchpad's default, 60.
   rateLimit: ''
 
-# The site's name (e.g. "synthetic", "MIRRIR 2.0"), shown beside XNAT and in the
-# home page's welcome. Empty shows "local" beside XNAT and "Welcome to XNAT".
+# The platform's name in the brand label, tab titles, rail and dialogs. Empty is XNAT.
+productName: XNAT
+
+# The site's name (e.g. "synthetic"), shown beside productName and in the home
+# page's welcome. Empty shows "local" beside productName and "Welcome to <productName>".
 scoutEnv: ''
 
 # Name of the institution/organization running this deployment, shown in the

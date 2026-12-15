@@ -34,8 +34,8 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   fails the build; without it the var renders empty. aws sites set `s3_sse_type` to
   `S3` when an SCP or bucket policy requires an SSE header on writes, else `NONE`
   (bucket default, which keeps an SSE-KMS default intact). The free-text keys
-  `deployer_name` and `launchpad_imaging_group_*` are substituted inside double
-  quotes, so they may not contain `"`, `\` or a control character;
+  `deployer_name`, `product_name` and `launchpad_imaging_group_*` are substituted
+  inside double quotes, so they may not contain `"`, `\` or a control character;
   `gen_cluster_vars.py` rejects such values.
   `keycloak_fragment_reconciler_offered_app_views` is the app views every Pluggable
   App's principal may read: `ALL`, which Ansible defaults to, a

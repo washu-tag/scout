@@ -55,6 +55,7 @@
   "postgres_host": "postgresql-cluster-rw.scout-core",
   "postgres_storage_size": "1Gi",
   "postgres_user": "scout",
+  "product_name": "XNAT",
   "prometheus_namespace": "scout-monitoring",
   "report_delta_table_name": "reports",
   "s3_endpoint": "http://minio.scout-data",
