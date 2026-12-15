@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+import pytest
+
 from prometheus_client.metrics import MetricWrapperBase
 
 from scout_xnat_role_reconciler.metrics import (
@@ -12,13 +14,11 @@ from scout_xnat_role_reconciler.metrics import (
     Snapshot,
 )
 from scout_xnat_role_reconciler.model import BlockReason
+from scout_xnat_role_reconciler.tuning import Tuning
 
 ROOT = Path(__file__).parents[2]
-ALERTS = sorted(
-    (ROOT / "ansible/roles/grafana/templates/alerts").glob(
-        "xnat-role-reconciler-*-alert.json.j2"
-    )
-)
+ALERT_DIR = ROOT / "ansible/roles/grafana/templates/alerts"
+ALERTS = sorted(ALERT_DIR.glob("xnat-role-reconciler-*-alert.json.j2"))
 DASHBOARD = ROOT / "helm/xnat-role-reconciler/files/dashboard.json"
 RUNBOOK = ROOT / "ansible/roles/xnat_role_reconciler/README.md"
 SOURCE = Path(__file__).parents[1] / "src/scout_xnat_role_reconciler"
@@ -28,6 +28,10 @@ MATCHER = re.compile(r'(\w+)\s*(?:=~|!~|!=|=)\s*\\"([^"\\]*)\\"')
 GROUPING = re.compile(r"\b(?:by|without)\s*\(([^)]*)\)")
 UID = re.compile(r'"uid":\s*"([^"]+)"')
 EXPR = re.compile(r'"expr":\s*"((?:[^"\\]|\\.)*)"')
+THRESHOLD = re.compile(
+    r'"evaluator":\s*\{\s*"params":\s*\[([^\]]*)\],\s*"type":\s*"gt"'
+)
+FOR = re.compile(r'"for":\s*"([^"]+)"')
 # Added by Prometheus's scrape configuration, not by the reconciler.
 TARGET_LABELS = {"namespace"}
 SUFFIXES = {
@@ -186,6 +190,59 @@ def test_blocked_user_runbook_lists_each_block_reason_once():
     )
     listed = re.findall(r"^- `(\w+)`:", section.group(1), re.M)
     assert sorted(listed) == sorted(reason.value for reason in BlockReason)
+
+
+FAILURE_WINDOW = f"[{int(Tuning.account_failure_window // 60)}m]"
+
+
+@pytest.mark.parametrize(
+    "name, threshold, wait, expr_parts",
+    [
+        pytest.param(
+            "blocked-user",
+            3600.0,
+            "0s",
+            ("oldest_blocked_user_age_seconds",),
+            id="S54-blocked-user-one-hour",
+        ),
+        pytest.param(
+            "approval-group",
+            0.0,
+            "5m",
+            ("approval_group_unavailable",),
+            id="S77-approval-group-five-minutes",
+        ),
+        pytest.param(
+            "account-dry-run-planned",
+            258.5,
+            "0s",
+            ("planned_account_changes", "[24h:5m]"),
+            id="S91-dry-run-planned-90-percent-of-24h",
+        ),
+        pytest.param(
+            "account-change-failing",
+            Tuning.account_failures_before_block - 0.5,
+            "0s",
+            ("sum by (action)", "account_change_failures_total", FAILURE_WINDOW),
+            id="S127-change-failing-3-in-30-minutes",
+        ),
+    ],
+)
+def test_account_sync_alert_rule(name, threshold, wait, expr_parts):
+    text = (ALERT_DIR / f"xnat-role-reconciler-{name}-alert.json.j2").read_text()
+    assert [float(v) for v in THRESHOLD.findall(text)] == [threshold]
+    assert FOR.findall(text) == [wait]
+    (expr,) = EXPR.findall(text)
+    for part in expr_parts:
+        assert part in expr, part
+
+
+def test_runbook_tells_admins_to_offboard_not_delete():
+    (row,) = re.findall(
+        r"^\| Remove a person for good \|.*$", RUNBOOK.read_text(), re.M
+    )
+    assert "Offboard the user" in row
+    assert "never delete the Keycloak user" in row
 
 
 def test_alerts_and_dashboard_filter_by_the_charts_container_name():
