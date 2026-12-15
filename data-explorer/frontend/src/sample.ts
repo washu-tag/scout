@@ -1341,6 +1341,7 @@ export function sampleApi(): Api {
         150,
       );
     },
+    unstarted: () => wait([]),
     notifyRuns: () => wait({ pending: 0, sent: 0 }),
     commandWrappers: (commandId) =>
       wait(

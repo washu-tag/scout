@@ -463,9 +463,17 @@ export interface WorklistItem {
   /** On a processing worklist: who last launched the command on it from here, and when. */
   launchedBy?: string | null;
   launchedAt?: string | null;
-  /** That launch's ID in XNAT, which its runs carry as `launch`, or why XNAT started nothing. */
+  /** That launch's ID in XNAT, which its runs carry as `launch`, or why XNAT started nothing:
+   refused at launch, or, filled in on the page, given up on before a run. */
   launchId?: string | null;
   launchError?: string | null;
+}
+
+/** A session of one of the user's launches that XNAT gave up on before it made a run. */
+export interface Unstarted {
+  launch: string;
+  session: string;
+  reason: string;
 }
 
 export interface Member {
@@ -656,6 +664,8 @@ export interface Api extends ListStore {
   runs(project: string): Promise<Run[]>;
   /** The user's runs, or every run they may see, in every project, and the projects XNAT didn't list. */
   allRuns(mine: boolean): Promise<{ runs: (Run & { project: string })[]; failed: string[] }>;
+  /** The sessions of the user's own launches, by launch ID, that XNAT gave up on before a run. */
+  unstarted(launches: string[]): Promise<Unstarted[]>;
   /** Tells the launchpad of the user's launches that have ended; says how many are still going. */
   notifyRuns(): Promise<{ pending: number; sent: number }>;
   /** The names of a command's wrappers, to label its runs. */

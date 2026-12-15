@@ -85,8 +85,9 @@ export const RERUN = ['Failed', 'Cancelled', 'Did not start'];
 export const WAITING = ['Starting', 'Did not start', 'Launched'];
 type ItemLaunch = Pick<WorklistItem, 'launchedBy' | 'launchId' | 'launchError'>;
 /** A processing item's state: from its runs XNAT shows the reader, once one of its last launch
- from this worklist shows up. XNAT starts runs from a queue and shows a member only their own, so
- until then the launch is starting to its launcher and launched to everyone else. */
+ from this worklist shows up. Until then it did not start where XNAT refused the launch or gave up
+ on it before a run; else XNAT starts runs from a queue and shows a member only their own, so the
+ launch is starting to its launcher and launched to everyone else. */
 export function runState(
   me: string,
   it: ItemLaunch,
@@ -94,7 +95,7 @@ export function runState(
 ): [string, Tone, RunPhase] {
   if (!it.launchedBy || (runs || []).some((r) => !!it.launchId && r.launch === it.launchId))
     return RUN(summary(runs));
-  if (!it.launchId && it.launchError) return ['Did not start', 'rose', 'final'];
+  if (it.launchError) return ['Did not start', 'rose', 'final'];
   if (it.launchedBy !== me) return ['Launched', 'slate', 'final'];
   return ['Starting', 'indigo', 'live'];
 }

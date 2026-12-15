@@ -31,6 +31,7 @@ import type {
   SessionQuery,
   SubjectPage,
   SubjectQuery,
+  Unstarted,
 } from './types';
 
 // ROI collections, from XNAT's own viewer.
@@ -317,6 +318,12 @@ export function liveApi(): Api {
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
     allRuns: (mine) => getJson(`/api/process/runs?${qs({ mine: String(mine) })}`),
+    unstarted: async (launches) =>
+      (
+        await getJson<{ unstarted: Unstarted[] }>(
+          `/api/process/unstarted?${new URLSearchParams(launches.map((l) => ['launch', l]))}`,
+        )
+      ).unstarted,
     notifyRuns: () => send('POST', '/api/process/notify', {}),
     commandWrappers: (commandId) =>
       once(

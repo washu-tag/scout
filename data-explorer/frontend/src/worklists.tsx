@@ -27,6 +27,7 @@ import type {
   WorklistKind,
   WorklistPatch,
   WorklistSummary,
+  Unstarted,
 } from './types';
 import {
   Avatar,
@@ -146,11 +147,25 @@ const normalize = (w: Worklist | LoadedWorklist): LoadedWorklist => ({
 /* ---------- runs from XNAT, for processing worklists ---------- */
 /** A worklist's runs by session, newest first. */
 type RunMap = Map<string, Run[]>;
+/** The worklist with XNAT's reason on each item whose latest launch it gave up on before a run. */
+export const gaveUp = <W extends { items: WorklistItem[] }>(w: W, gone: Unstarted[]): W => {
+  if (!gone.length) return w;
+  const why = new Map(gone.map((g) => [`${g.session} ${g.launch}`, g.reason]));
+  return {
+    ...w,
+    items: w.items.map((i) => {
+      const reason = why.get(`${i.id} ${i.launchId}`);
+      return reason === undefined ? i : { ...i, launchError: reason };
+    }),
+  };
+};
 export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
   const [runs, setRuns] = useState<RunMap | null>(null);
+  const [unstarted, setUnstarted] = useState<Unstarted[]>([]);
   const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
   const api = ctx.api;
+  const me = ctx.me.username;
   const projectKey =
     w && w.kind === 'process'
       ? [
@@ -166,6 +181,14 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
       : '';
   const wrapperId = w?.command?.wrapperId;
   const lastLaunch = w?.launchedAt;
+  // The reader's own launches from here, as "session launch" lines.
+  const mine =
+    w && w.kind === 'process'
+      ? w.items
+          .filter((i) => i.launchedBy === me && i.launchId)
+          .map((i) => `${i.id} ${i.launchId}`)
+          .join('\n')
+      : '';
   useEffect(() => {
     if (!projectKey || wrapperId == null) return undefined;
     const stop = new AbortController();
@@ -178,23 +201,38 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
           if (r.wrapperId === wrapperId) m.set(r.session, [...(m.get(r.session) || []), r]);
       },
       { signal: stop.signal },
-    ).then(
-      () => {
-        if (stop.signal.aborted) return;
-        for (const l of m.values()) l.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
-        setRuns(m);
-        setError(null);
-      },
-      (e: Error) => {
-        if (!stop.signal.aborted) setError(e);
-      },
-    );
+    )
+      .then(async () => {
+        const waiting = mine
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => line.split(' '))
+          .filter(([sid, launch]) => !(m.get(sid) || []).some((r) => r.launch === launch))
+          .map(([, launch]) => launch);
+        const gone = waiting.length
+          ? await api.unstarted([...new Set(waiting)]).catch(() => [])
+          : [];
+        return gone;
+      })
+      .then(
+        (gone) => {
+          if (stop.signal.aborted) return;
+          for (const l of m.values()) l.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+          setRuns(m);
+          setUnstarted(gone);
+          setError(null);
+        },
+        (e: Error) => {
+          if (!stop.signal.aborted) setError(e);
+        },
+      );
     return () => stop.abort();
-  }, [api, projectKey, wrapperId, tick, lastLaunch]);
-  const me = ctx.me.username;
-  const live = !!runs && !!w && w.items.some((i) => runState(me, i, runs.get(i.id))[2] === 'live');
+  }, [api, projectKey, wrapperId, tick, lastLaunch, mine]);
+  const shown = w && gaveUp(w, unstarted);
+  const live =
+    !!runs && !!shown && shown.items.some((i) => runState(me, i, runs.get(i.id))[2] === 'live');
   usePoll(() => setTick((n) => n + 1), live ? 10000 : null);
-  return { runs, error, reload: () => setTick((n) => n + 1) };
+  return { runs, unstarted, error, reload: () => setTick((n) => n + 1) };
 }
 export type Runs = ReturnType<typeof useRuns>;
 

@@ -70,8 +70,13 @@ and namespace use the `data-explorer` id too.
   session XNAT took no run for shows "Did not start" with XNAT's reason at once and is offered
   for a rerun. Each run carries the backend's reading of its status, going or over and how it
   ended, and a status it doesn't know counts as going. Container Service starts runs from a
-  queue, and one that fails before it starts leaves no container, only an entry in the session's
-  history in the legacy view. Commands come from asking XNAT what runs on each session type and
+  queue, and one that fails before it starts (staging) leaves no container, only its XNAT
+  workflow, failed, with the reason in its details and the launch ID as its job ID. So for the
+  user's own launches that show no run yet, the page asks the backend
+  (`/api/process/unstarted`), which reads the user's workflows of the last 90 days from the batch
+  launch plugin and names each session where every workflow of the launch failed that way; such a
+  session shows "Did not start" with that reason, stops being polled, and is offered for a rerun.
+  Commands come from asking XNAT what runs on each session type and
   on each scan type, since XNAT lists a command made for scans only for a scan type (and its
   children); a site can limit them with `processing.commands`, a list of Container Service
   wrapper or command names.

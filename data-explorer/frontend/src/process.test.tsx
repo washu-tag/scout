@@ -535,6 +535,45 @@ describe('shared processing worklists', () => {
   });
 });
 
+describe('a worklist launch XNAT gave up on before a run', () => {
+  it("says it didn't start, with XNAT's reason, and offers to rerun it", async () => {
+    let api = sampleApi();
+    const me = await api.me();
+    const [s, t] = await someSessions(api, 2);
+    const { id } = await processList(api, [s, t]);
+    const lists = JSON.parse(localStorage.getItem('scout-data-explorer-worklists') || '[]');
+    for (const w of lists)
+      if (w.id === id)
+        for (const i of w.items) {
+          i.launchedBy = me.username;
+          i.launchedAt = new Date().toISOString();
+          i.launchId = 'bulk-1';
+        }
+    localStorage.setItem('scout-data-explorer-worklists', JSON.stringify(lists));
+    api = sampleApi();
+    api.unstarted = vi.fn(async () => [
+      { launch: 'bulk-1', session: s.id, reason: 'No such input' },
+    ]);
+    await openList(api);
+    const row = (await screen.findByText(s.label, {}, { timeout: 3000 })).closest('tr')!;
+    expect(
+      await within(row).findByText('Did not start', {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByText(t.label).closest('tr')!).getByText('Starting'),
+    ).toBeInTheDocument();
+    expect(api.unstarted).toHaveBeenCalledWith(['bulk-1']);
+    expect(
+      await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    await act(async () => fireEvent.click(row));
+    const panel = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
+    expect(
+      await within(panel).findByText(/but it didn't start: No such input/),
+    ).toBeInTheDocument();
+  });
+});
+
 describe('more ways to launch', () => {
   it('runs a command on one session from its own page', async () => {
     const api = sampleApi();

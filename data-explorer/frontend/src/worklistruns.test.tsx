@@ -4,7 +4,7 @@ import type { Ctx } from './ctx';
 import { runState } from './runmodel';
 import type { Run, Worklist, WorklistItem } from './types';
 import { ranAs } from './sample';
-import { useRuns } from './worklists';
+import { gaveUp, useRuns } from './worklists';
 
 const HOUR = 60 * 60_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -55,6 +55,12 @@ describe("a processing worklist item's state", () => {
       ]);
   });
 
+  it("says a launch XNAT gave up on before a run didn't start, until a run of it shows", () => {
+    const gone = { ...item('me', 1000), launchError: 'No.' };
+    expect(runState('me', gone, [])).toEqual(['Did not start', 'rose', 'final']);
+    expect(runState('me', gone, [run(1, 'Running', 500, 'L2')])[0]).toBe('Running');
+  });
+
   it("shows another member's rerun as launched, not the run before it", () => {
     expect(runState('me', item('mlin', 30_000), [run(1, 'Failed', HOUR, 'L1')])[0]).toBe(
       'Launched',
@@ -101,10 +107,41 @@ describe("a processing worklist's runs", () => {
       items: [{ ...item('me', 20_000), project: 'P', state: 'todo' }],
     } as unknown as Worklist;
     const known = { map: new Map(), missing: [], loading: false, error: null };
-    const ctx = { api: { routed: true, runs }, me: { username: 'me' } } as unknown as Ctx;
+    const unstarted = async () => [];
+    const ctx = {
+      api: { routed: true, runs, unstarted },
+      me: { username: 'me' },
+    } as unknown as Ctx;
     renderHook(() => useRuns(ctx, w as never, known));
     await waitFor(() => expect(runs).toHaveBeenCalledTimes(1));
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(runs).toHaveBeenCalledTimes(2);
+  });
+
+  it("ask XNAT only of the reader's launches without a run, and stop once it gave up on them", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const runs = vi.fn(async () => [{ ...run(1, 'Complete', 5000, 'L3'), session: 'E2' }]);
+    const unstarted = vi.fn(async () => [
+      { launch: 'L2', session: 'E1', reason: 'No.' },
+      { launch: 'L9', session: 'E2', reason: 'An older launch.' },
+    ]);
+    const items = [
+      { ...item('me', 20_000, 'L2'), project: 'P', state: 'todo' },
+      { ...item('me', 20_000, 'L3'), id: 'E2', project: 'P', state: 'todo' },
+      { ...item('mlin', 20_000, 'L4'), id: 'E3', project: 'P', state: 'todo' },
+    ];
+    const w = { kind: 'process', command: { wrapperId: 4 }, items } as unknown as Worklist;
+    const known = { map: new Map(), missing: [], loading: false, error: null };
+    const ctx = {
+      api: { routed: true, runs, unstarted },
+      me: { username: 'me' },
+    } as unknown as Ctx;
+    const { result } = renderHook(() => useRuns(ctx, w as never, known));
+    await waitFor(() => expect(result.current.unstarted).toHaveLength(2));
+    expect(unstarted).toHaveBeenCalledWith(['L2']);
+    const shown = gaveUp(w, result.current.unstarted);
+    expect(shown.items.map((i) => i.launchError)).toEqual(['No.', null, null]);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(runs).toHaveBeenCalledTimes(1);
   });
 });

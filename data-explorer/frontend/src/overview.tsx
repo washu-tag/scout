@@ -19,6 +19,7 @@ import {
   KindPill,
   KINDS,
   ShareModal,
+  gaveUp,
   isOpen,
   nameOf,
   pname,
@@ -41,6 +42,7 @@ export function WorklistPage({ ctx }: { ctx: Ctx }) {
   const ids = useMemo(() => (wl.w ? wl.w.items.map((i) => i.id) : []), [wl.w]);
   const known = useSessions(ctx.api, ids);
   const runs = useRuns(ctx, wl.w, known);
+  const w = useMemo(() => wl.w && gaveUp(wl.w, runs.unstarted), [wl.w, runs.unstarted]);
   if (wl.error)
     return (
       <div className="page">
@@ -63,11 +65,12 @@ export function WorklistPage({ ctx }: { ctx: Ctx }) {
         </div>
       </div>
     );
+  const open = { ...wl, w: w! };
   return ctx.route.session ? (
-    <Runner ctx={ctx} wl={wl} runs={runs} known={known} />
+    <Runner ctx={ctx} wl={open} runs={runs} known={known} />
   ) : (
     <div className="page">
-      <Overview ctx={ctx} wl={wl} runs={runs} known={known} />
+      <Overview ctx={ctx} wl={open} runs={runs} known={known} />
     </div>
   );
 }
