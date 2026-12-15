@@ -986,7 +986,6 @@ export function RunSheet({
       sessions: [],
       launchIds: {},
       refused: {},
-      at: Date.now(),
     };
     let list: Target[] = [];
     try {
@@ -1030,7 +1029,6 @@ export function RunSheet({
           sessions: total.sessions,
           launchIds: total.launchIds,
           refused: total.refused,
-          at: total.at,
         });
       else {
         ctx.toast(errorText(e));

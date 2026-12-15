@@ -363,8 +363,6 @@ export interface Launched {
    it didn't. */
   launchIds?: Record<string, string>;
   refused?: Record<string, string>;
-  /** When the launch started, by this browser's clock. */
-  at?: number;
   /** Scans the choice picked whose type XNAT doesn't take the command for, left out. */
   skipped?: number;
 }

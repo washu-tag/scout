@@ -46,9 +46,6 @@ export const ms = (at: number | string | null | undefined) => Date.parse(when(at
 /** When a run was launched, or its last change where XNAT gave no history. */
 export const launchedAt = (r: Run) => ms(r.launched ?? r.at);
 
-// How long a launch waits for its run to show in XNAT, which starts runs from a queue. A run that
-// fails before it starts leaves none behind.
-export const STARTING_MS = 5 * 60 * 1000;
 export const isLive = (r: Ran) => r.phase === 'live';
 /** Runs by scan, then newest first. */
 export const byScan = (runs: Run[]) =>

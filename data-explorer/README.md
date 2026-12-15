@@ -117,9 +117,12 @@ and namespace use the `data-explorer` id too.
   A launch counts as going while a run of the same command in its project has no launch ID read
   yet, so a large launch is told of once. The launch picked shows its runs, cancels its running ones and
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
-  is going on or finished. A launch from a selection opens the Runs page on the user's launches
-  since. A project's owners have a Processing tab listing the commands for its latest 20 sessions,
-  what each runs on (its wrapper's contexts, from `/xapi/commands/{id}`) and when it last ran
+  is going on or finished. A launch from a selection, or a rerun from the Runs page, opens the
+  Runs page on exactly that launch, by the bulk launch IDs XNAT answered it with (one per project,
+  `/runs?launch=...`, as a notice's link names one); it waits while one of them shows no run,
+  unless XNAT gave up on its sessions before a run, which it names with XNAT's reason. A
+  project's owners have a Processing tab listing the commands for its latest 20 sessions, what
+  each runs on (its wrapper's contexts, from `/xapi/commands/{id}`) and when it last ran
   there, where they set the project's defaults for a
   command's inputs (`/xapi/projects/{p}/wrappers/{id}/config`). Container Service keeps one
   configuration per project and replaces it whole, so the page writes back the one it read with

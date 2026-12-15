@@ -47,7 +47,7 @@ import {
 import { COLUMNS, PAGE, SELECT_MAX, SelectAllNote, SessionTable } from './sessiontable';
 import { AddToWorklist, WorklistCards } from './worklists';
 import { RunMenu } from './process';
-import { launchSummary } from './runs';
+import { launchSummary, launchesOf } from './runs';
 
 /* ---------- home ---------- */
 type ProjectCol = 'name' | 'size' | 'role';
@@ -1283,9 +1283,9 @@ export function Tray({ ctx }: { ctx: Ctx }) {
               ctx={ctx}
               cls="btn sm"
               sessions={ids.map((id) => known.map.get(id)).filter((s): s is Session => !!s)}
-              onLaunched={(command, r) => {
+              onLaunched={(_c, r) => {
                 ctx.toast(launchSummary(r));
-                ctx.nav({ view: 'runs', command: command.wrapperId, since: r.at || Date.now() });
+                ctx.nav({ view: 'runs', launches: launchesOf(r) });
               }}
             />
           )}

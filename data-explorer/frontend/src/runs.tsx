@@ -15,23 +15,11 @@ import {
   cancelRuns,
   shortTime,
   useScanNames,
-  xnatMe,
 } from './process';
-import {
-  RUN,
-  STARTING_MS,
-  isLive,
-  latestOf,
-  launchedAt,
-  newestFirst,
-  toRerun,
-  unfinished,
-} from './runmodel';
+import { RUN, isLive, latestOf, launchedAt, newestFirst, toRerun, unfinished } from './runmodel';
 import type { Api, InputValues, Launched, Run, Session, Tone, WorklistCommand } from './types';
 import { Failed, Icon, Loading, Notice, Pill, useLoad, usePoll, useSessions } from './ui';
 
-/** Whether a launch at this time may still have runs to start. */
-const recent = (at: number) => Date.now() - at < STARTING_MS;
 // How often a page reads runs again: soon while some run, else now and then.
 const pollMs = (live: boolean, starting = false) => (starting ? 3000 : live ? 8000 : 60000);
 
@@ -75,6 +63,9 @@ export async function commandOf(ctx: Ctx, r: Run, fallback: string): Promise<Wor
     inputs,
   };
 }
+
+/** The bulk launches XNAT ran a launch in, one per project and batch. */
+export const launchesOf = (r: Launched) => [...new Set(Object.values(r.launchIds || {}))];
 
 /** What a launch did, in a sentence. */
 export const launchSummary = (r: Launched) =>
@@ -276,11 +267,11 @@ export function useRunNotices(api: Api, on: boolean) {
 }
 
 /* ---------- the runs page ---------- */
-// How far a launch's runs may seem to precede it, for the clocks of this browser and XNAT.
-const SKEW_MS = 2 * 60 * 1000;
 type Placed = Run & { project: string };
 export interface Launch {
   key: string;
+  /** XNAT's bulk launch ID, or '' for a run without one. */
+  launch: string;
   wrapperId: number;
   project: string;
   user: string;
@@ -301,6 +292,7 @@ export function launches(runs: Placed[]): Launch[] {
     const key = r.launch ? `${r.project}|${r.launch}` : `${r.project}|run:${r.id}`;
     const l = m.get(key) || {
       key,
+      launch: r.launch || '',
       wrapperId: r.wrapperId,
       project: r.project,
       user: r.user || '',
@@ -341,7 +333,8 @@ function Progress({ runs }: { runs: Run[] }) {
 }
 
 /** The user's runs, or every run XNAT shows them, in every project, as a table of launches,
- newest first; the launch picked opens beside it with its runs, and the run picked with its log. */
+ newest first, or only the launches the address names; the launch picked opens beside it with its
+ runs, and the run picked with its log. */
 export function RunsPage({ ctx }: { ctx: Ctx }) {
   const [mine, setMine] = useState(true);
   const [tick, setTick] = useState(0);
@@ -351,8 +344,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const [run, setRun] = useState<Run['id'] | null>(null);
   const [rerun, setRerun] = useState<Rerun | null>(null);
   const [cancelling, setCancelling] = useState<string | null>(null);
-  const command = ctx.route.command;
-  const since = ctx.route.since;
+  const named = ctx.route.launches;
   const got = useLoad(() => ctx.api.allRuns(mine), [mine], { refresh: tick, keep: true });
   const runs = useMemo(() => got.data?.runs || [], [got.data]);
   const ids = useMemo(
@@ -361,23 +353,26 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   );
   const known = useSessions(ctx.api, ids);
   const label = useCommandNames(ctx, runs);
-  const groups = launches(runs).filter(
+  const all = launches(runs);
+  const groups = all.filter(
     (l) =>
       (STATUS.find(([k]) => k === status) || STATUS[0])[2](l) &&
       (!where || l.project === where) &&
-      (!command || l.wrapperId === command) &&
-      (!since || (l.from >= since - SKEW_MS && l.user === xnatMe(ctx))),
+      (!named || named.includes(l.launch)),
   );
-  const waiting = !!since && !!got.data && !groups.length && recent(since);
+  // The named launches with no run yet, and those of their sessions XNAT gave up on.
+  const missing = got.data ? (named || []).filter((x) => !all.some((l) => l.launch === x)) : [];
+  const asked = useLoad(
+    () => (missing.length ? ctx.api.unstarted(missing) : Promise.resolve([])),
+    [missing.join()],
+    { refresh: tick, keep: true },
+  );
+  const gone = (asked.data || []).filter((u) => missing.includes(u.launch));
+  const waiting = missing.some((x) => !gone.some((u) => u.launch === x));
   const live = waiting || runs.some(isLive);
   usePoll(() => setTick((n) => n + 1), pollMs(live, waiting));
-  const named = ctx.route.launch
-    ? groups.find((l) => l.key.endsWith(`|${ctx.route.launch}`))
-    : null;
   const open =
-    groups.find((l) => l.key === picked) ||
-    named ||
-    (since || groups.length === 1 ? groups[0] : null);
+    groups.find((l) => l.key === picked) || (named || groups.length === 1 ? groups[0] : null);
   const nameOf = (r: Run) => known.map.get(r.session)?.label || r.session;
   const projectName = (id: string) => ctx.projects.find((p) => p.id === id)?.name ?? id;
   const rerunLaunch = async (l: Launch) => {
@@ -473,9 +468,9 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
             </option>
           ))}
         </select>
-        {since && (
+        {named && (
           <button className="chip on" onClick={() => ctx.nav({ view: 'runs' })}>
-            {`Your launches since ${shortTime(since)}`}
+            {named.length === 1 ? 'This launch' : 'These launches'}
             <Icon name="x" />
           </button>
         )}
@@ -491,6 +486,11 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
           {`XNAT did not list the runs in ${got.data.failed.join(', ')}.`}
         </Notice>
       ) : null}
+      {gone.length > 0 && (
+        <Notice kind="warning">
+          {`${fmt.plural(new Set(gone.map((u) => u.session)).size, 'session')} did not start: ${gone[0].reason}`}
+        </Notice>
+      )}
       {got.error && <Failed error={got.error} />}
       {!got.data && <Loading what="your runs" />}
       {got.data && !groups.length && (
@@ -575,10 +575,10 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
           only={rerun.only}
           title={`Run ${rerun.command.label} again`}
           warn={rerun.again ? COMPLETE_AGAIN : undefined}
-          onLaunched={(c, r) => {
+          onLaunched={(_c, r) => {
             setRerun(null);
             ctx.toast(launchSummary(r));
-            ctx.nav({ view: 'runs', command: c.wrapperId, since: r.at || Date.now() });
+            ctx.nav({ view: 'runs', launches: launchesOf(r) });
           }}
           onClose={() => setRerun(null)}
         />
