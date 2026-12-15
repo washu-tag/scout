@@ -79,26 +79,22 @@ export const rerunScans = (runs: Run[]) => toRerun(runs).flatMap((r) => (r.scan 
 export const RERUN = ['Failed', 'Cancelled', 'Did not start'];
 // States of a launch from the worklist that has no run in XNAT yet.
 export const WAITING = ['Starting', 'Did not start', 'Launched'];
-// A launch is recorded once XNAT has taken all its runs, so its runs may show up shortly before
-// it, and those of a large launch, sent 200 at a time, well before.
-const LAUNCH_NEAR_MS = 60_000;
-const LAUNCH_LONG_MS = 30 * 60_000;
 type ItemLaunch = Pick<WorklistItem, 'launchedBy' | 'launchedAt'>;
 /** The reader's own launch from this worklist that XNAT may not have started yet. */
-export const justLaunched = (me: string, it: ItemLaunch) =>
+const justLaunched = (me: string, it: ItemLaunch) =>
   it.launchedBy === me && Date.now() - Date.parse(it.launchedAt || '') < STARTING_MS;
-/** A processing item's state: from its runs XNAT shows the reader, unless its last launch from
- this worklist has none yet, since XNAT starts runs from a queue and shows a member only their
- own runs. */
+/** A processing item's state: from its runs XNAT shows the reader, unless XNAT has made none
+ since its last launch from this worklist started, as it starts runs from a queue and shows a
+ member only their own runs. */
 export function runState(
   me: string,
   it: ItemLaunch,
   runs: Run[] | undefined,
 ): [string, Tone, RunPhase] {
   const at = Date.parse(it.launchedAt || '');
-  const since = (before: number) => (runs || []).some((r) => launchedAt(r) >= at - before);
-  if (!it.launchedBy || !at || since(LAUNCH_NEAR_MS)) return RUN(summary(runs)?.status);
+  if (!it.launchedBy || !at || (runs || []).some((r) => launchedAt(r) >= at))
+    return RUN(summary(runs)?.status);
   if (it.launchedBy !== me) return ['Launched', 'slate', 'final'];
   if (justLaunched(me, it)) return ['Starting', 'indigo', 'live'];
-  return since(LAUNCH_LONG_MS) ? RUN(summary(runs)?.status) : ['Did not start', 'rose', 'final'];
+  return ['Did not start', 'rose', 'final'];
 }

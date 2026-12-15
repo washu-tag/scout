@@ -10,7 +10,7 @@ import { fmt, iso } from './format';
 import { xnatProject } from './inactive';
 import { pool } from './pool';
 import { PickCommand, sameCommand } from './process';
-import { justLaunched, runState, when } from './runmodel';
+import { runState, when } from './runmodel';
 import type {
   Api,
   Filter,
@@ -192,10 +192,7 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
     return () => stop.abort();
   }, [api, projectKey, wrapperId, tick, lastLaunch]);
   const me = ctx.me.username;
-  const live =
-    !!runs &&
-    !!w &&
-    w.items.some((i) => justLaunched(me, i) || runState(me, i, runs.get(i.id))[2] === 'live');
+  const live = !!runs && !!w && w.items.some((i) => runState(me, i, runs.get(i.id))[2] === 'live');
   usePoll(() => setTick((n) => n + 1), !live ? null : api.mode === 'sample' ? 2000 : 10000);
   return { runs, error, reload: () => setTick((n) => n + 1) };
 }
