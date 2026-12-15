@@ -216,7 +216,7 @@
       "allowedVersions": "/^v1\\.79\\.\\d+$/"
     },
     {
-      "matchDepNames": ["open-webui", "ghcr.io/open-webui/open-webui"],
+      "matchDepNames": ["ghcr.io/open-webui/helm-charts/open-webui", "ghcr.io/open-webui/open-webui"],
       "groupName": "Open WebUI chart + image",
       "prBodyNotes": [
         "**Version-coupling reminder:** `open_webui_image_tag` must equal the Open WebUI chart's appVersion (the deployed server), which the open-webui-bootstrap Job reuses for ORM/bcrypt lockstep. When the chart bumps, set the image tag to the chart's new appVersion."
