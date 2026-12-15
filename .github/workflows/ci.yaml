@@ -538,7 +538,11 @@ jobs:
         run: cd report-viewer/frontend && npm ci && npm run build
       - name: 'Frontend lint, unit tests and build: data-explorer'
         shell: bash
-        run: cd data-explorer/frontend && npm ci && npm run lint && npm test && npm run build
+        # The image viewer test runs in Chromium, installed here rather than taken from the runner.
+        run: |
+          cd data-explorer/frontend && npm ci
+          npx playwright-core install --with-deps chromium
+          npm run lint && npm test && npm run build
       - name: 'Unit tests: launchpad'
         shell: bash
         env:
