@@ -24,7 +24,7 @@ class InMemoryCopy:
         self.protected_settings: frozenset[str] | None = None
         self.defined_roles: frozenset[str] | None = None
         self.full_read_done = False
-        # Account flags; known only after a successful read of every account.
+        # Account flags from the last read of every account and live reads since.
         self.flags: dict[str, AccountFlags] = {}
         self.flags_read = False
         self._naming: dict[str, set[str]] = {}
@@ -50,14 +50,17 @@ class InMemoryCopy:
         self.flags_read = True
 
     def flags_unknown(self) -> None:
-        self.flags = {}
+        """Forget the last successful read of every account's flags; keep the
+        flags a live read stored after it (ADR 0049)."""
+        if self.flags_read:
+            self.flags = {}
         self.flags_read = False
 
     def set_flags(self, login: str, flags: AccountFlags) -> None:
         self.flags[login] = flags
 
     def known_flags(self, login: str) -> AccountFlags | None:
-        return self.flags.get(login) if self.flags_read else None
+        return self.flags.get(login)
 
     def unread(self, logins: frozenset[str]) -> frozenset[str]:
         """The logins never read: not recorded, not unreadable, not to retry."""
