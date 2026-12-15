@@ -317,6 +317,26 @@ def test_a_launch_is_whole_though_it_began_before_the_days_looked_at(monkeypatch
     assert (done, going) == ([], 1)
 
 
+def test_only_launches_not_told_of_yet_are_read_whole(monkeypatch):
+    fake = xnat_with(
+        monkeypatch,
+        [
+            flow(1, session="E1", launch="told-A"),
+            flow(2, session="E2", launch="new-B"),
+        ],
+    )
+
+    async def told(launches):
+        return {"told-A"} & set(launches)
+
+    done, going = asyncio.run(
+        process.finished_launches(Settings(), "t", "jsmith", 7, told)
+    )
+    assert ([d["launch"] for d in done], going) == (["new-B"], 0)
+    whole = [b for b in searches(fake) if "-A<" in b or "-B<" in b]
+    assert len(whole) == 1 and "new-B<" in whole[0] and "told-A<" not in whole[0]
+
+
 def test_a_run_without_a_launch_id_is_its_own_launch(monkeypatch):
     xnat_with(monkeypatch, [flow(7)])
     done, going = asyncio.run(

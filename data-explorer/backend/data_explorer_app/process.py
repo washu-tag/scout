@@ -693,7 +693,9 @@ async def finished_launches(
     final = {
         k for k, ws in groups.items() if all(_FINAL.match(w["status"]) for w in ws)
     }
-    whole = [k for k in final if not k.startswith("wf-")]
+    going = len(groups) - len(final)
+    final -= await told(sorted(final)) if final else set()
+    whole = sorted(k for k in final if not k.startswith("wf-"))
     if whole:
         for w in await launch_workflows(settings, token, login=login, launches=whole):
             if w["launch"] in final and w not in groups[w["launch"]]:
@@ -703,9 +705,7 @@ async def finished_launches(
         for k, ws in groups.items()
         if k in final and all(_FINAL.match(w["status"]) for w in ws)
     }
-    going = len(groups) - len(ended)
-    already = await told(list(ended)) if ended else set()
-    ended = {k: ws for k, ws in ended.items() if k not in already}
+    going += len(final) - len(ended)
     by_project: dict[str, dict[str, str]] = defaultdict(dict)
     for ws in ended.values():
         for w in ws:
