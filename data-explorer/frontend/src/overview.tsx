@@ -6,7 +6,7 @@ import { describeFilter, toFilter } from './filters';
 import { fmt } from './format';
 import { annotations } from './dicom';
 import { xnatProject } from './inactive';
-import { COMPLETE_AGAIN, RunSheet, cancelRuns } from './process';
+import { COMPLETE_AGAIN, RunSheet, cancelRuns, cancelledText, rerunText } from './process';
 import { pool } from './pool';
 import { launchSummary } from './runs';
 import {
@@ -153,9 +153,6 @@ function Overview({
     w.kind === 'process' && runMap
       ? w.items.filter((i) => known.map.has(i.id) && RERUN.includes(stateOf(i)[0]))
       : [];
-  const ended = new Set(
-    failed.map((i) => (stateOf(i)[0] === 'Cancelled' ? 'cancelled' : 'failed')),
-  );
   const complete =
     w.kind === 'process' && runMap
       ? w.items.filter((i) => known.map.has(i.id) && stateOf(i)[0] === 'Complete')
@@ -184,9 +181,7 @@ function Overview({
     setCancelling(true);
     const got = await cancelRuns(ctx, running);
     setCancelling(false);
-    ctx.toast(
-      `Cancelled ${fmt.plural(got.done, 'run')}.${got.refused ? ` XNAT did not let you cancel ${got.refused}: ${got.reason}` : ''}`,
-    );
+    ctx.toast(cancelledText(got));
     runs.reload();
   };
   const counts = (list: string[]) => {
@@ -452,7 +447,10 @@ function Overview({
                     disabled={!w.command || !!launching}
                     onClick={() => launch(failed, true)}
                   >
-                    {`Rerun ${fmt.num(failed.length)} ${ended.size > 1 ? 'failed or cancelled' : ended.has('cancelled') ? 'cancelled' : 'failed'}`}
+                    {rerunText(
+                      failed.length,
+                      failed.map((i) => (stateOf(i)[0] === 'Cancelled' ? 'cancelled' : 'failed')),
+                    )}
                   </button>
                 )}
                 {(notRun.length > 0 || !runs.runs) && (

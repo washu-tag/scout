@@ -377,6 +377,15 @@ export async function cancelRuns(ctx: Ctx, list: { project: string; run: Run }[]
   return { done, refused, reason };
 }
 
+/** What cancelling runs did, in a sentence. */
+export const cancelledText = (got: { done: number; refused: number; reason: string }) =>
+  `Cancelled ${fmt.plural(got.done, 'run')}.${got.refused ? ` XNAT did not let you cancel ${got.refused}: ${got.reason}` : ''}`;
+/** A button's words for rerunning these runs, or items, by how they ended. */
+export const rerunText = (n: number, states: string[]) => {
+  const ended = new Set(states.map((s) => s.toLowerCase()));
+  return `Rerun ${fmt.num(n)} ${ended.size > 1 ? 'failed or cancelled' : ended.has('cancelled') ? 'cancelled' : 'failed'}`;
+};
+
 /** The reader as XNAT names them in its runs. */
 export const xnatMe = (ctx: Ctx) => ctx.me.xnatLogin ?? ctx.me.username;
 /** Who launched a run: "You" for the reader. */

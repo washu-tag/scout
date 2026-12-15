@@ -13,6 +13,8 @@ import {
   RunTable,
   byWho,
   cancelRuns,
+  cancelledText,
+  rerunText,
   shortTime,
   useScanNames,
 } from './process';
@@ -426,9 +428,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       going.map((r) => ({ project: r.project, run: r })),
     );
     setCancelling(null);
-    ctx.toast(
-      `Cancelled ${fmt.plural(done.done, 'run')}.${done.refused ? ` XNAT did not let you cancel ${done.refused}: ${done.reason}` : ''}`,
-    );
+    ctx.toast(cancelledText(done));
     setTick((n) => n + 1);
   };
   const shownProjects = [...new Set(runs.map((r) => r.project))].sort();
@@ -634,7 +634,6 @@ function LaunchPanel({
 }) {
   const going = l.runs.filter(isLive).length;
   const sessions = new Set(l.runs.map((r) => r.session)).size;
-  const ended = new Set(rerun.map((r) => RUN(r)[0]));
   const list = [...l.runs].sort(
     (a, b) =>
       Number(isLive(b)) - Number(isLive(a)) ||
@@ -656,7 +655,10 @@ function LaunchPanel({
         <span className="actions">
           {rerun.length > 0 && (
             <button className="btn sm primary" disabled={busy} onClick={onRerun}>
-              {`Rerun ${fmt.num(rerun.length)} ${ended.size > 1 ? 'failed or cancelled' : ended.has('Cancelled') ? 'cancelled' : 'failed'}`}
+              {rerunText(
+                rerun.length,
+                rerun.map((r) => RUN(r)[0]),
+              )}
             </button>
           )}
           {going > 0 && (
