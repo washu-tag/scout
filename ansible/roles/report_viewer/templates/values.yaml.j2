@@ -23,6 +23,7 @@ actions:
 env:
   REPORT_VIEWER_EXTERNAL_URL: "https://{{ report_viewer_host }}"
   REPORT_VIEWER_CHAT_ORIGIN: "{{ report_viewer_chat_origin }}"
+  REPORT_VIEWER_PRODUCT_NAME: {{ product_name | to_json }}
   # Trino service + principal impersonation (ADR 0022).
   REPORT_VIEWER_TRINO_HOST: "{{ report_viewer_trino_host }}"
   REPORT_VIEWER_TRINO_PORT: "{{ report_viewer_trino_port }}"
