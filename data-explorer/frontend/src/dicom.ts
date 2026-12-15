@@ -32,14 +32,6 @@ export function annotationKind(scan: Scan): AnnotationKind | null {
   return null;
 }
 
-/** The scan an annotation was drawn on, from Workstation's scan ID, if that scan is here. */
-export function annotationSource(id: string, kind: AnnotationKind, ids: Set<string>) {
-  const m = id.match(DERIVED_ID);
-  if (!m || +m[1] < FIRST_PREFIX[kind]) return null;
-  const source = String(+m[2]);
-  return source !== '0' && ids.has(source) ? source : null;
-}
-
 /** The series a header refers to: each Series Instance UID inside its sequences, as a SEG's
     Referenced Series Sequence holds the series it was drawn on. */
 export function referencedSeries(tags: DicomTag[]) {
@@ -55,13 +47,13 @@ export function referencedSeries(tags: DicomTag[]) {
   return out;
 }
 
-/** A session's SEG, RTSTRUCT and SR scans, each with the scan it was drawn on. */
+/** A session's SEG, RTSTRUCT and SR scans; the scan each was drawn on is unknown until its own
+    header names it. */
 export function annotations(scans: Scan[]): Annotation[] {
-  const ids = new Set(scans.map((s) => s.id));
   const out: Annotation[] = [];
   for (const scan of scans) {
     const kind = annotationKind(scan);
-    if (kind) out.push({ scan, kind, source: annotationSource(scan.id, kind, ids) });
+    if (kind) out.push({ scan, kind, source: null });
   }
   return out;
 }

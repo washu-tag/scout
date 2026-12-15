@@ -286,9 +286,8 @@ export function QualitySelect({ ctx, session, scan }: { ctx: Ctx; session: Sessi
 }
 
 /** A session's annotation scans, each with the scan it was drawn on: the one whose series its
- header refers to, else, where the header can't be read or names no series, the one Workstation's
- scan numbering names. Reads only the annotations' headers, or ``only``'s. Sources are unknown
- until those are in. */
+ header refers to, else none. Reads only the annotations' headers, or ``only``'s. Sources are
+ unknown until those are in. */
 export function useAnnotations(
   ctx: Ctx,
   session: Session,
@@ -302,7 +301,7 @@ export function useAnnotations(
       const refs = await ctx.api.dicomHeader(session, a.scan).then(referencedSeries, () => null);
       const drawnOn =
         refs && (scans || []).find((s) => s.id !== a.scan.id && s.uid && refs.has(s.uid));
-      sources.set(a.scan.id, refs?.size ? (drawnOn?.id ?? null) : a.source);
+      sources.set(a.scan.id, drawnOn?.id ?? null);
     });
     return sources;
   }, [session.id, found.map((a) => a.scan.id).join()]);

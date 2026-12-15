@@ -16,7 +16,7 @@ const scan = (over: Partial<Scan>): Scan => ({
   xsiType: 'xnat:mrScanData',
   ...over,
 });
-const t1 = scan({});
+const t1 = scan({ uid: '1.2.840.3' });
 const seg = scan({
   id: '3003',
   desc: 'Liver',
@@ -25,6 +25,16 @@ const seg = scan({
   modality: 'SEG',
   xsiType: 'xnat:segScanData',
 });
+const header = (series: string) => [
+  { tag: '(0020,000E)', vr: 'UI', name: 'SeriesInstanceUID', value: '1.2.840.99' },
+  {
+    tag: '(0008,1115)',
+    vr: 'SQ',
+    name: 'ReferencedSeriesSequence',
+    value: '',
+    items: [[{ tag: '(0020,000E)', vr: 'UI', name: 'SeriesInstanceUID', value: series }]],
+  },
+];
 const session = {
   id: 'E1',
   project: 'P1',
@@ -53,7 +63,7 @@ const api = {
   ],
   extras: async () => ({ assessors: [], resources: [] }),
   scanResources: async () => [{ label: 'secondary', format: 'DICOM', count: 1, size: 1900 }],
-  dicomHeader: async () => [],
+  dicomHeader: async () => header(t1.uid),
   thumb: () => null,
   images: async () => null,
   xnatUrl: () => 'https://xnat.example.org',
@@ -98,16 +108,6 @@ describe("the scan an annotation was drawn on, from the annotation's own referen
     modality: 'SEG',
     xsiType: 'xnat:segScanData',
   });
-  const header = (series: string) => [
-    { tag: '(0020,000E)', vr: 'UI', name: 'SeriesInstanceUID', value: '1.2.840.99' },
-    {
-      tag: '(0008,1115)',
-      vr: 'SQ',
-      name: 'ReferencedSeriesSequence',
-      value: '',
-      items: [[{ tag: '(0020,000E)', vr: 'UI', name: 'SeriesInstanceUID', value: series }]],
-    },
-  ];
   const withHeader = (read: () => Promise<unknown>) =>
     ({
       ...ctx(),
@@ -134,14 +134,16 @@ describe("the scan an annotation was drawn on, from the annotation's own referen
     expect(await screen.findByText('Segmentation of scan 3 · Chest')).toBeInTheDocument();
   });
 
-  it("falls back to the ID's numbering when the header can't be read", async () => {
-    render(
-      <SessionDetail
-        ctx={withHeader(async () => Promise.reject(new Error('403')))}
-        session={session}
-      />,
-    );
+  it.each([
+    ["can't be read", async () => Promise.reject(new Error('403'))],
+    ['names no series', async () => header('').slice(0, 1)],
+  ])('marks none, not the one its ID numbers, when its header %s', async (_, read) => {
+    const c = withHeader(read);
+    render(<SessionDetail ctx={c} session={session} />);
     const scoutRow = await screen.findByRole('button', { name: 'Show scan 1, Scout' });
-    await waitFor(() => expect(scoutRow).toHaveTextContent('SEG'));
+    await waitFor(() => expect(c.api.dicomHeader).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(scoutRow).not.toHaveTextContent('SEG');
+    expect(screen.getByRole('button', { name: 'Show scan 3, Chest' })).not.toHaveTextContent('SEG');
   });
 });

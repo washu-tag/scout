@@ -26,8 +26,8 @@ and namespace use the `data-explorer` id too.
   loaded only when a viewer first shows; it decodes compressed files with WebAssembly in a
   worker, which is all the page's CSP allows beyond its own scripts, styles and fonts (Geist is
   bundled). A SEG, RTSTRUCT or SR scan shows as its kind and DICOM file count instead of images;
-  the scan it was drawn on is the session's scan whose series its header refers to, else the one
-  XNAT Workstation's scan numbering names.
+  the scan it was drawn on is the session's scan whose series its header refers to, and is left
+  unknown where the header can't be read or names none.
   A text file of up to 1 MiB (a log, a container's output) also opens in the page as plain text,
   read through the same path checks.
 - Each page reads only what it shows, from XNAT as the signed-in user (`search.py`,
