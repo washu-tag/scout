@@ -1,13 +1,13 @@
-/* XNAT Container Service: choosing and launching a command, following runs with their logs and
- details, and a project's defaults for its commands. Every call goes to XNAT as the signed-in user,
- so XNAT decides what they may see and run. */
+/* XNAT Container Service: choosing and launching a command, and following runs with their logs
+ and details (a project's defaults for its commands are in processingtab.tsx). Every call goes to
+ XNAT as the signed-in user, so XNAT decides what they may see and run. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
 import { LegacyLink } from './links';
-import { fmt, typesInWords } from './format';
-import { errorText } from './http';
+import { fmt } from './format';
+import { ApiError, errorText } from './http';
 import { projectRoles, xnatProject } from './inactive';
 import { pool } from './pool';
 import { RUN, isLive, launchedAt, when } from './runmodel';
@@ -19,7 +19,6 @@ import type {
   InputValues,
   Launched,
   LogFile,
-  Project,
   Run,
   Scan,
   Session,
@@ -30,17 +29,32 @@ import type {
 import { ActionMenu, Failed, Icon, Loading, Notice, Modal, Pill, useLoad } from './ui';
 
 // Container Service refuses a value holding any of these.
-const ILLEGAL = [';', '&&', '||', '`', '('];
+export const ILLEGAL = [';', '&&', '||', '`', '('];
 const settable = (i: CommandInput) => i.type !== 'password' && i.type !== 'other';
 // Scan IDs Data Explorer sends to Container Service; XNAT allows others, such as ones with spaces.
-const SCAN_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
+export const SCAN_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
 const LAUNCH_MAX = 200;
+/** Targets in batches of at most ``max``, each session's in one batch unless it alone has more. */
+export function batches<T extends { session: string }>(targets: T[], max: number): T[][] {
+  const by = new Map<string, T[]>();
+  for (const t of targets) by.set(t.session, [...(by.get(t.session) || []), t]);
+  const out: T[][] = [];
+  for (const mine of by.values())
+    for (let i = 0; i < mine.length; i += max) {
+      const part = mine.slice(i, i + max);
+      const open = out[out.length - 1];
+      if (open && open.length + part.length <= max) open.push(...part);
+      else out.push(part);
+    }
+  return out;
+}
 // The scan types one launch asks XNAT about; scans of any others are skipped.
 const TYPES_PER_LAUNCH = 40;
 
 /** Whether XNAT lists a command for a scan's type in a project, which it does for the command's
- own types and their children. Asked once per type; a type XNAT doesn't know takes no command. A
- scan whose type XNAT didn't give is kept. */
+ own types and their children. Asked once per type; a type XNAT refuses (4xx) takes no command. A
+ scan whose type XNAT didn't give is kept. Where XNAT doesn't answer, this fails, and the type is
+ asked again next time. */
 export function typeCheck(api: Api, wrapperId: number) {
   const asked = new Map<string, Promise<boolean>>();
   return (project: string, scan: Scan): Promise<boolean> => {
@@ -52,7 +66,11 @@ export function typeCheck(api: Api, wrapperId: number) {
         key,
         api.commands(project, scan.xsiType).then(
           (l) => l.some((c) => c.wrapperId === wrapperId),
-          () => false,
+          (e: unknown) => {
+            if (e instanceof ApiError && e.status >= 400 && e.status < 500) return false;
+            asked.delete(key);
+            throw e;
+          },
         ),
       );
     }
@@ -86,7 +104,7 @@ export function blockers(inputs: CommandInput[], value: (i: CommandInput) => str
   return out;
 }
 
-function InputField({
+export function InputField({
   input,
   value,
   disabled,
@@ -213,12 +231,17 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
   const [log, setLog] = useState<Shown | null>(null);
   const key = `${run.id}:${file}`;
   const api = ctx.api;
+  const going = useRef(isLive(run));
+  useEffect(() => {
+    going.current = isLive(run);
+  });
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let since: string | null = null;
     let text = '';
     let cut = false;
+    let failed = 0;
     const poll = async () => {
       try {
         const r = await api.runLog(run.id, file, since);
@@ -230,18 +253,22 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
           cut = true;
         }
         since = r.since;
+        failed = 0;
         setLog({ key, text, cut, done: r.done, tooLarge: r.tooLarge, error: null });
         if (!r.done) timer = setTimeout(poll, 4000);
       } catch (e) {
-        if (live)
-          setLog({
-            key,
-            text,
-            cut,
-            done: true,
-            tooLarge: false,
-            error: e instanceof Error ? e : new Error(String(e)),
-          });
+        if (!live) return;
+        // A live run's log is read again, each time after longer, unless XNAT refused it.
+        const again = going.current && !(e instanceof ApiError && e.status < 500);
+        setLog({
+          key,
+          text,
+          cut,
+          done: !again,
+          tooLarge: false,
+          error: e instanceof Error ? e : new Error(String(e)),
+        });
+        if (again) timer = setTimeout(poll, Math.min(4000 * 2 ** failed++, 60_000));
       }
     };
     poll();
@@ -345,6 +372,15 @@ export async function cancelRuns(ctx: Ctx, list: { project: string; run: Run }[]
   }
   return { done, refused, reason };
 }
+
+/** What cancelling runs did, in a sentence. */
+export const cancelledText = (got: { done: number; refused: number; reason: string }) =>
+  `Cancelled ${fmt.plural(got.done, 'run')}.${got.refused ? ` XNAT did not let you cancel ${got.refused}: ${got.reason}` : ''}`;
+/** A button's words for rerunning these runs, or items, by how they ended. */
+export const rerunText = (n: number, states: string[]) => {
+  const ended = new Set(states.map((s) => s.toLowerCase()));
+  return `Rerun ${fmt.num(n)} ${ended.size > 1 ? 'failed or cancelled' : ended.has('cancelled') ? 'cancelled' : 'failed'}`;
+};
 
 /** The reader as XNAT names them in its runs. */
 export const xnatMe = (ctx: Ctx) => ctx.me.xnatLogin ?? ctx.me.username;
@@ -577,7 +613,7 @@ export type Offered = Command & {
   /** A session it runs on, to read its inputs from. */
   sample: string;
 };
-const offeredKey = (c: { wrapperId: number; level?: CommandLevel }) =>
+export const offeredKey = (c: { wrapperId: number; level?: CommandLevel }) =>
   `${c.level || 'session'}:${c.wrapperId}`;
 export const asCommand = (c: Offered | null | undefined): WorklistCommand | null =>
   c
@@ -976,7 +1012,15 @@ export function RunSheet({
       patch.inputs = overrides;
     if (onScans && !only && filter.trim() !== (command.scans || '')) patch.scans = filter.trim();
     setBusy(true);
-    const total: Launched = { launched: 0, failed: 0, messages: [], sessions: [], at: Date.now() };
+    const total: Launched = {
+      launched: 0,
+      failed: 0,
+      messages: [],
+      sessions: [],
+      launchIds: {},
+      refused: {},
+      scans: {},
+    };
     let list: Target[] = [];
     try {
       if (canEdit && onSave && Object.keys(patch).length && !(await onSave(patch))) {
@@ -992,10 +1036,11 @@ export function RunSheet({
         setProgress('');
         return;
       }
-      for (let i = 0; i < list.length; i += LAUNCH_MAX) {
+      let sent = 0;
+      for (const batch of batches(list, LAUNCH_MAX)) {
         if (list.length > LAUNCH_MAX)
-          setProgress(`Launched ${fmt.num(i)} of ${fmt.num(list.length)}…`);
-        const batch = list.slice(i, i + LAUNCH_MAX);
+          setProgress(`Launched ${fmt.num(sent)} of ${fmt.num(list.length)}…`);
+        sent += batch.length;
         const values = { ...overrides, ...typed };
         const r = await (launchWith
           ? launchWith(batch, values)
@@ -1004,6 +1049,9 @@ export function RunSheet({
         total.failed += r.failed;
         total.messages.push(...r.messages);
         total.sessions!.push(...(r.sessions || []));
+        Object.assign(total.launchIds!, r.launchIds);
+        Object.assign(total.refused!, r.refused);
+        Object.assign(total.scans!, r.scans);
       }
       if (total.launched) ctx.watchRuns();
       onLaunched(command, total);
@@ -1015,7 +1063,9 @@ export function RunSheet({
           failed: list.length - total.launched,
           messages: [errorText(e), ...total.messages],
           sessions: total.sessions,
-          at: total.at,
+          launchIds: total.launchIds,
+          refused: total.refused,
+          scans: total.scans,
         });
       else {
         ctx.toast(errorText(e));
@@ -1305,187 +1355,5 @@ function RunMenuList({
         All commands…
       </button>
     </ActionMenu>
-  );
-}
-
-/* ---------- a project's commands, for its owners ---------- */
-/** The commands XNAT offers on a project's latest sessions: what each runs on, when it last ran
- there, and the project's defaults for its inputs. */
-export function ProcessingTab({ ctx, project }: { ctx: Ctx; project: Project }) {
-  const page = useLoad(
-    () =>
-      ctx.api.projectSessions(project.id, { sort: 'date', dir: 'desc', page: 1, size: SAMPLED }),
-    [project.id],
-  );
-  const sessions = useMemo(() => page.data?.rows || [], [page.data]);
-  const offered = useCommands(ctx, sessions, !!page.data);
-  const recent = useRecent(ctx, project.id);
-  const [open, setOpen] = useState<string | null>(null);
-  const list = offered.data || [];
-  const picked = list.find((c) => offeredKey(c) === open) || null;
-  const commandIds = [...new Set(list.map((c) => c.commandId).filter((x) => x != null))];
-  const wrappers = useLoad(
-    () => Promise.all(commandIds.map((id) => ctx.api.commandWrappers(id!).catch(() => []))),
-    [commandIds.join()],
-    { keep: true },
-  );
-  const runsOn = (c: Offered) =>
-    typesInWords(wrappers.data?.flat().find((w) => w.wrapperId === c.wrapperId)?.contexts || []) ||
-    (c.level === 'scan' ? 'Each scan' : 'Each session');
-  const error = page.error || offered.error;
-  return (
-    <div className="wrap" style={{ gap: '16px' }}>
-      {error && <Failed error={error} />}
-      {!error && !offered.data && <Loading what="commands" />}
-      {!error &&
-        offered.data &&
-        (list.length ? (
-          <div className="tbl">
-            <table>
-              <thead>
-                <tr>
-                  <th>Command</th>
-                  <th>Runs on</th>
-                  <th>Last run</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {list.map((c) => (
-                  <tr key={offeredKey(c)} className={open === offeredKey(c) ? 'sel' : undefined}>
-                    <td>
-                      <b>{c.label}</b>
-                      {c.description && <span className="row-l2 cmd-about">{c.description}</span>}
-                    </td>
-                    <td>{runsOn(c)}</td>
-                    <td className="num">
-                      {recent.get(c.wrapperId) ? shortTime(recent.get(c.wrapperId)!) : '—'}
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
-                      <button
-                        className="btn sm"
-                        aria-expanded={open === offeredKey(c)}
-                        onClick={() => setOpen(open === offeredKey(c) ? null : offeredKey(c))}
-                      >
-                        Defaults
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="panel empty">
-            <Icon name="orchestrator" />
-            <span>No commands for this project's sessions.</span>
-          </div>
-        ))}
-      {picked && (
-        <Defaults
-          key={offeredKey(picked)}
-          ctx={ctx}
-          project={project}
-          command={picked}
-          onClose={() => setOpen(null)}
-        />
-      )}
-    </div>
-  );
-}
-
-/** A project's defaults for one command's inputs, read for one of its sessions. */
-function Defaults({
-  ctx,
-  project,
-  command,
-  onClose,
-}: {
-  ctx: Ctx;
-  project: Project;
-  command: Offered;
-  onClose: () => void;
-}) {
-  const [values, setValues] = useState<InputValues>({});
-  const [busy, setBusy] = useState(false);
-  const [rev, setRev] = useState(0);
-  const fits = useMemo(() => typeCheck(ctx.api, command.wrapperId), [ctx.api, command.wrapperId]);
-  const got = useLoad(async () => {
-    let scan: string | undefined;
-    if (command.level === 'scan') {
-      for (const x of (await ctx.api.scans(command.sample)).filter((s) => SCAN_ID.test(s.id)))
-        if (await fits(project.id, x)) {
-          scan = x.id;
-          break;
-        }
-    }
-    return ctx.api.commandInputs(project.id, command.wrapperId, command.root, command.sample, scan);
-  }, [project.id, command.wrapperId, command.root, command.sample, rev]);
-  const inputs = (got.data || []).filter((i) => i.type !== 'other' && i.type !== 'password');
-  const changed = Object.fromEntries(
-    inputs
-      .filter((i) => values[i.name] !== undefined && values[i.name] !== i.default)
-      .map((i) => [i.name, values[i.name]]),
-  );
-  const unsafe = inputs.filter((i) => ILLEGAL.some((s) => (values[i.name] || '').includes(s)));
-  const save = async () => {
-    setBusy(true);
-    try {
-      await ctx.api.saveCommandDefaults(project.id, command.wrapperId, changed);
-      ctx.toast('Saved.');
-      setValues({});
-      setRev((n) => n + 1);
-    } catch (e) {
-      ctx.toast(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <section className="panel task-panel" aria-label={`${command.label} defaults`}>
-      <div className="p-row">
-        <h3 style={{ margin: 0 }}>{command.label}</h3>
-        <span className="muted" style={{ fontSize: '13px' }}>
-          Defaults for this project
-        </span>
-      </div>
-      {got.loading && <Loading what="inputs" />}
-      {got.error && <Failed error={got.error} />}
-      {got.data && !inputs.length && (
-        <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
-          No inputs to set.
-        </p>
-      )}
-      {inputs.length > 0 && (
-        <div className="inputs">
-          {inputs.map((i) => (
-            <InputField
-              key={i.name}
-              input={i}
-              value={values[i.name] ?? i.default}
-              disabled={busy}
-              onChange={(v) => setValues((s) => ({ ...s, [i.name]: v }))}
-            />
-          ))}
-        </div>
-      )}
-      {unsafe.map((i) => (
-        <Notice key={i.name} kind="warning" compact>
-          {`${i.label} can't hold ; && || \` or (.`}
-        </Notice>
-      ))}
-      <span className="actions" style={{ justifyContent: 'flex-end' }}>
-        <button className="btn" onClick={onClose}>
-          Close
-        </button>
-        <button
-          className="btn primary"
-          disabled={busy || !Object.keys(changed).length || unsafe.length > 0}
-          onClick={save}
-        >
-          Save
-        </button>
-      </span>
-    </section>
   );
 }

@@ -10,7 +10,17 @@ import { viewable } from './dicom';
 import { projectRoles, xnatProject } from './inactive';
 import { COMPLETE_AGAIN, RunPanel, RunSheet, RunTable, useScanNames } from './process';
 import { launchSummary } from './runs';
-import { RERUN, RUN, WAITING, byScan, latestOf, rerunScans, runState, summary } from './runmodel';
+import {
+  RERUN,
+  RUN,
+  WAITING,
+  byScan,
+  latestOf,
+  runState,
+  scansToRerun,
+  summary,
+  whyNotStarted,
+} from './runmodel';
 import type { Launched, Run, Scan, Session, Tone } from './types';
 import { Avatar, Failed, Gone, Icon, Loading, Pill, Thumb, Tile, useLoad } from './ui';
 import {
@@ -641,9 +651,18 @@ function ProcessPanel({
   const [launching, setLaunching] = useState(false);
   const all = runs.runs?.get(session.id) || [];
   const [state] = runState(ctx.me.username, item, all);
+  // Why this session's runs aren't known yet: still being read, or XNAT failed to list them.
+  const project = xnatProject(session);
+  const unknown = !runs.runs
+    ? runs.error
+      ? runs.error.message
+      : 'Reading the runs…'
+    : runs.failed.includes(project) && !runs.runs.has(session.id)
+      ? `XNAT did not list the runs in ${project}.`
+      : '';
   const onScans = w.command?.level === 'scan';
   const scanNames = useScanNames(ctx, session, onScans);
-  const failedScans = rerunScans(all);
+  const failedScans = scansToRerun(item, all);
   const failedRun = latestOf(all).find((r) => RUN(r)[0] === 'Failed')?.id ?? null;
   const [picked, setPicked] = useState<Run['id'] | null>(failedRun);
   const runStatus = run?.status;
@@ -679,6 +698,7 @@ function ProcessPanel({
         </h3>
         {w.command &&
           ctx.me.canLaunch &&
+          !unknown &&
           (state === 'Not run' || state === 'Complete' || RERUN.includes(state)) && (
             <button className="btn sm primary" onClick={() => setLaunching(true)}>
               {state === 'Not run'
@@ -693,14 +713,15 @@ function ProcessPanel({
       </div>
       {!run && (
         <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
-          {state === 'Starting'
-            ? `Launched ${since}. Waiting to start.`
-            : state === 'Did not start'
-              ? `Launched ${since}, but it didn't start: ${item.launchError} `
-              : state === 'Launched'
-                ? `${nameOf(w, item.launchedBy)} launched it ${since}.`
-                : 'Not run yet.'}
-          {state === 'Did not start' && (
+          {unknown ||
+            (state === 'Starting'
+              ? `Launched ${since}. Waiting to start.`
+              : state === 'Did not start'
+                ? `Launched ${since}, but it didn't start: ${whyNotStarted(item)} `
+                : state === 'Launched'
+                  ? `${nameOf(w, item.launchedBy)} launched it ${since}.`
+                  : 'Not run yet.')}
+          {!unknown && state === 'Did not start' && (
             <LegacyLink ctx={ctx} path={`/data/experiments/${session.id}?format=html`} cls="link">
               See why in the legacy view
             </LegacyLink>

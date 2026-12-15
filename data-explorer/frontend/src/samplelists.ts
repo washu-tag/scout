@@ -371,6 +371,7 @@ export function localLists(
             i.launchedAt = at;
             i.launchId = ids[i.id] ?? null;
             i.launchError = refused[i.id] ?? null;
+            i.launchTargets = r.scans?.[i.id] ?? null;
           }
         log(w, 'launched', null, { sessions: r.launched });
         save();

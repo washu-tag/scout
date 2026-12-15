@@ -9,6 +9,8 @@ from .process import FAILED_READS, FAILED_READS_DAYS
 CLAIM_SECONDS = 300
 # Longer than the Runs page looks back.
 LAUNCH_IDS_KEPT_DAYS = 120
+# A launch ID still asked about is kept on, at most once this often.
+LAUNCH_IDS_RENEW_DAYS = 30
 
 
 class LaunchIds:
@@ -16,7 +18,14 @@ class LaunchIds:
         self.db = db
 
     async def launch_ids(self, workflows: list[str]) -> dict[str, str]:
+        """The launch IDs known of these workflows; one asked about is kept another
+        LAUNCH_IDS_KEPT_DAYS."""
         async with self.db.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_launches SET read_at = now() WHERE workflow = ANY(%s)"
+                " AND read_at < now() - make_interval(days => %s)",
+                (workflows, LAUNCH_IDS_RENEW_DAYS),
+            )
             rows = await (
                 await conn.execute(
                     "SELECT workflow, coalesce(launch, '') AS launch FROM workflow_launches"
@@ -28,8 +37,8 @@ class LaunchIds:
         return {r["workflow"]: r["launch"] for r in rows}
 
     async def keep_launch_ids(self, found: dict[str, str | None]) -> None:
-        """Keeps launch IDs and counts failed reads, dropping what was read long before any
-        workflow the app still asks about was made."""
+        """Keeps launch IDs and counts failed reads, dropping those nobody asked about for
+        LAUNCH_IDS_KEPT_DAYS."""
         read = [(w, launch) for w, launch in found.items() if launch is not None]
         failed = [(w,) for w, launch in found.items() if launch is None]
         async with self.db.connection() as conn, conn.transaction():
@@ -53,9 +62,36 @@ class LaunchIds:
             )
 
 
+# The run_notices row that says a user's notices were checked before; no launch has this key.
+CHECKED = "~checked"
+
+
 class RunNotices:
     def __init__(self, db: Database):
         self.db = db
+
+    async def first_check(self, username: str) -> bool:
+        """Whether this is the user's first check for notices, recorded once across every tab and
+        replica."""
+        async with self.db.connection() as conn:
+            row = await (
+                await conn.execute(
+                    "INSERT INTO run_notices (username, launch, sent_at) VALUES (%s, %s, now())"
+                    " ON CONFLICT (username, launch) DO NOTHING RETURNING launch",
+                    (username, CHECKED),
+                )
+            ).fetchone()
+        return row is not None
+
+    async def mark_told(self, username: str, launches: list[str]) -> None:
+        """Records these launches as told without telling the user of them."""
+        async with self.db.connection() as conn, conn.cursor() as cur:
+            await cur.executemany(
+                "INSERT INTO run_notices (username, launch, sent_at) VALUES (%s, %s, now())"
+                " ON CONFLICT (username, launch) DO UPDATE"
+                " SET sent_at = coalesce(run_notices.sent_at, now())",
+                [(username, launch) for launch in launches],
+            )
 
     async def told(self, username: str, launches: list[str]) -> set[str]:
         """Which of these launches the user was already told had ended."""

@@ -547,6 +547,10 @@ def test_a_launch_names_the_sessions_xnat_took(cs):
         "sessions": ["E1"],
         "launchIds": {"E1": "bulk-1"},
         "refused": {"E2": "no"},
+        "scans": {
+            "E1": {"launched": ["3", "4"], "refused": {}},
+            "E2": {"launched": [], "refused": {"3": "no"}},
+        },
     }
 
 
@@ -566,6 +570,10 @@ def test_a_session_xnat_took_any_scan_of_did_start(cs):
     )
     assert result["launchIds"] == {"E1": "bulk-1"}
     assert result["refused"] == {"E2": "no"}
+    assert result["scans"] == {
+        "E1": {"launched": ["3"], "refused": {"4": "not this one"}},
+        "E2": {"launched": [], "refused": {"3": "no", "4": "not this one either"}},
+    }
 
 
 CONFIG = {

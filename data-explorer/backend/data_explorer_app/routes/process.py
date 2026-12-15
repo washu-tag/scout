@@ -1,7 +1,7 @@
 """XNAT Container Service as the signed-in user: commands and their inputs, runs, their logs and
 details, launching, cancelling, project defaults, and the notice that a launch has ended."""
 
-from fastapi import APIRouter, Body, Query, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from .. import notices, process, xnat
 from ..auth import CurrentUser
@@ -57,6 +57,26 @@ async def runs(
     return {"runs": await process.runs(settings, user.token, project, launches)}
 
 
+@router.get("/unstarted")
+async def unstarted(
+    user: CurrentUser,
+    settings: Config,
+    launches: Launches,
+    launch: list[str] = Query([]),
+):
+    """The sessions of the user's own launches `launch` that XNAT gave up on before a run."""
+    wanted = {x for x in launch if x}
+    if len(wanted) > process.MAX_LAUNCH or any(len(x) > 200 for x in wanted):
+        raise HTTPException(400, "Those are not valid launches.")
+    if not wanted:
+        return {"unstarted": []}
+    return {
+        "unstarted": await process.unstarted(
+            settings, user.token, xnat.login(user.username), wanted, launches
+        )
+    }
+
+
 @router.post("/notify")
 async def notify(
     request: Request,
@@ -65,21 +85,43 @@ async def notify(
     launches: Launches,
     told: Notices,
 ):
-    """Tells the user of each of their launches that has ended since they were last told."""
+    """Tells the user of each of their launches that has ended since they were last told. A
+    user's first check records the launches that had already ended as told, without a notice.
+    `pending` counts the launches still going and the notices not sent yet, whether another tab
+    holds them or the launchpad refused them, so the browser keeps checking. Without XNAT's
+    batch launch plugin nothing is pending, so it stops."""
     if not settings.notifications_url:
         return {"pending": 0, "sent": 0}
-    done, pending = await process.finished_launches(
-        settings,
-        user.token,
-        xnat.login(user.username),
-        NOTICE_DAYS,
-        launches,
-        lambda keys: told.told(user.username, keys),
-    )
+    first = None
+
+    async def already(keys: list[str]) -> set[str]:
+        nonlocal first
+        first = await told.first_check(user.username)
+        if first:
+            await told.mark_told(user.username, keys)
+            return set(keys)
+        return await told.told(user.username, keys)
+
+    try:
+        done, pending = await process.finished_launches(
+            settings,
+            user.token,
+            xnat.login(user.username),
+            NOTICE_DAYS,
+            launches,
+            already,
+        )
+    except HTTPException as exc:
+        if exc.status_code != 501:
+            raise
+        return {"pending": 0, "sent": 0}
+    if first is None:
+        await told.first_check(user.username)
     sent = 0
     for launch in done:
         key = launch["launch"]
         if not await told.claim(user.username, key):
+            pending += 1
             continue
         if await notices.runs_finished(
             settings, request.app.state.oidc, user.username, launch
@@ -88,6 +130,7 @@ async def notify(
             sent += 1
         else:
             await told.release(user.username, key)
+            pending += 1
     return {"pending": pending, "sent": sent}
 
 

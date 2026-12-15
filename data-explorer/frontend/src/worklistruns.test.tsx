@@ -1,10 +1,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
-import { runState } from './runmodel';
+import { runState, scansToRerun } from './runmodel';
 import type { Run, Worklist, WorklistItem } from './types';
 import { ranAs } from './sample';
-import { useRuns } from './worklists';
+import { gaveUp, useRuns } from './worklists';
 
 const HOUR = 60 * 60_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -55,6 +55,50 @@ describe("a processing worklist item's state", () => {
       ]);
   });
 
+  it("says a launch XNAT gave up on before a run didn't start, until a run of it shows", () => {
+    const unstarted = { launch: 'L2', session: 'E1', count: 1, reason: 'No.' };
+    const gone = { ...item('me', 1000), unstarted };
+    expect(runState('me', gone, [])).toEqual(['Did not start', 'rose', 'final']);
+    expect(runState('me', gone, [run(1, 'Running', 500, 'L2')])[0]).toBe('Running');
+  });
+
+  const onScan = (id: number, scan: string, status: string, launch = 'L2') => ({
+    ...run(id, status, 500, launch),
+    scan,
+  });
+
+  it('keeps a scan launch starting until every scan it took has a run of it', () => {
+    const it2 = { ...item('me', 1000), launchTargets: { launched: ['3', '4'], refused: {} } };
+    const first = onScan(1, '3', 'Complete');
+    expect(runState('me', it2, [first])).toEqual(['Starting', 'indigo', 'live']);
+    expect(runState('me', it2, [onScan(2, '4', 'Queued'), first])[2]).toBe('live');
+    expect(runState('me', it2, [onScan(2, '4', 'Complete'), first])).toEqual([
+      'Complete',
+      'emerald',
+      'final',
+    ]);
+    const older = onScan(3, '4', 'Failed', 'L1');
+    expect(runState('me', it2, [first, older])[0]).toBe('Starting');
+  });
+
+  it("says a scan launch didn't start where XNAT refused or gave up on one of its scans", () => {
+    const done = onScan(1, '3', 'Complete');
+    const refused = {
+      ...item('me', 1000),
+      launchTargets: { launched: ['3'], refused: { '4': 'no' } },
+    };
+    expect(runState('me', refused, [done])).toEqual(['Did not start', 'rose', 'final']);
+    expect(scansToRerun(refused, [done])).toEqual(['4']);
+    const unstarted = { launch: 'L2', session: 'E1', count: 1, reason: 'No.' };
+    const gone = {
+      ...item('me', 1000),
+      launchTargets: { launched: ['3', '4'], refused: {} },
+      unstarted,
+    };
+    expect(runState('me', gone, [done])).toEqual(['Did not start', 'rose', 'final']);
+    expect(scansToRerun(gone, [done, onScan(2, '5', 'Failed', 'L1')])).toEqual(['5', '4']);
+  });
+
   it("shows another member's rerun as launched, not the run before it", () => {
     expect(runState('me', item('mlin', 30_000), [run(1, 'Failed', HOUR, 'L1')])[0]).toBe(
       'Launched',
@@ -101,10 +145,66 @@ describe("a processing worklist's runs", () => {
       items: [{ ...item('me', 20_000), project: 'P', state: 'todo' }],
     } as unknown as Worklist;
     const known = { map: new Map(), missing: [], loading: false, error: null };
-    const ctx = { api: { routed: true, runs }, me: { username: 'me' } } as unknown as Ctx;
+    const unstarted = async () => [];
+    const ctx = {
+      api: { routed: true, runs, unstarted },
+      me: { username: 'me' },
+    } as unknown as Ctx;
     renderHook(() => useRuns(ctx, w as never, known));
     await waitFor(() => expect(runs).toHaveBeenCalledTimes(1));
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(runs).toHaveBeenCalledTimes(2);
+  });
+
+  it('keep the projects XNAT listed when another fails, name it, and read it again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let down = true;
+    const runs = vi.fn(async (p: string) => {
+      if (p === 'P1' && down) throw new Error('XNAT answered 502.');
+      return [{ ...run(1, 'Complete', 5000), session: `E-${p}` }];
+    });
+    const items = ['P1', 'P2'].map((p) => ({ id: `E-${p}`, project: p, state: 'todo' }));
+    const w = { kind: 'process', command: { wrapperId: 4 }, items } as unknown as Worklist;
+    const known = { map: new Map(), missing: [], loading: false, error: null };
+    const unstarted = async () => [];
+    const ctx = {
+      api: { routed: true, runs, unstarted },
+      me: { username: 'me' },
+    } as unknown as Ctx;
+    const { result } = renderHook(() => useRuns(ctx, w as never, known));
+    await waitFor(() => expect(result.current.runs?.get('E-P2')).toHaveLength(1));
+    expect(result.current.failed).toEqual(['P1']);
+    expect(result.current.error).toBeNull();
+    down = false;
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    await waitFor(() => expect(result.current.runs?.get('E-P1')).toHaveLength(1));
+    expect(result.current.failed).toEqual([]);
+  });
+
+  it("ask XNAT only of the reader's launches without a run, and stop once it gave up on them", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const runs = vi.fn(async () => [{ ...run(1, 'Complete', 5000, 'L3'), session: 'E2' }]);
+    const unstarted = vi.fn(async () => [
+      { launch: 'L2', session: 'E1', count: 1, reason: 'No.' },
+      { launch: 'L9', session: 'E2', count: 1, reason: 'An older launch.' },
+    ]);
+    const items = [
+      { ...item('me', 20_000, 'L2'), project: 'P', state: 'todo' },
+      { ...item('me', 20_000, 'L3'), id: 'E2', project: 'P', state: 'todo' },
+      { ...item('mlin', 20_000, 'L4'), id: 'E3', project: 'P', state: 'todo' },
+    ];
+    const w = { kind: 'process', command: { wrapperId: 4 }, items } as unknown as Worklist;
+    const known = { map: new Map(), missing: [], loading: false, error: null };
+    const ctx = {
+      api: { routed: true, runs, unstarted },
+      me: { username: 'me' },
+    } as unknown as Ctx;
+    const { result } = renderHook(() => useRuns(ctx, w as never, known));
+    await waitFor(() => expect(result.current.unstarted).toHaveLength(2));
+    expect(unstarted).toHaveBeenCalledWith(['L2']);
+    const shown = gaveUp(w, result.current.unstarted);
+    expect(shown.items.map((i) => i.unstarted?.reason)).toEqual(['No.', undefined, undefined]);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(runs).toHaveBeenCalledTimes(1);
   });
 });

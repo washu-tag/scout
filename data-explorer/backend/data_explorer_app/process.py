@@ -12,7 +12,7 @@ from typing import Protocol
 
 from fastapi import HTTPException
 
-from . import xnat
+from . import details, xnat
 from .settings import Settings
 
 _TARGET = re.compile(rf"/experiments/({xnat.ID})(?:/scans/({xnat.ID}))?$")
@@ -436,7 +436,9 @@ async def runs(
     }
     if only is not None:
         found = [c for c in found if workflow.get(id(c)) in only]
-    jobs = await _jobs(settings, token, list(workflow.values()), launches)
+    jobs = await _jobs(
+        settings, token, [workflow[id(c)] for c in found if id(c) in workflow], launches
+    )
     out = []
     for c in found:
         on = next(
@@ -483,9 +485,10 @@ async def runs(
 
 async def workflows(
     settings: Settings, token: str, login: str, mine: bool, days: int
-) -> list[dict]:
+) -> tuple[list[dict], bool]:
     """The Container Service workflows of the last `days` days the user may see in any project,
-    or only those they launched, newest first, from the batch launch plugin's listing.
+    or only those they launched, newest first, from the batch launch plugin's listing, and
+    whether the listing was cut at WORKFLOW_PAGES pages, so older ones may be left out.
     """
     filters = {"justification": {"backend": "sql_string", "like": LAUNCHED}}
     if mine and _LIKE.match(login):
@@ -519,8 +522,8 @@ async def workflows(
             and (not mine or w.get("createUser") == login)
         ]
         if len(rows) < WORKFLOW_PAGE:
-            break
-    return out
+            return out, False
+    return out, True
 
 
 async def all_runs(
@@ -529,7 +532,7 @@ async def all_runs(
     """The runs of the user's Container Service workflows, or of every one they may see, in every
     project: the plugin's listing names the workflows, then each project that holds one is read.
     Lists the projects whose runs XNAT didn't list."""
-    flows = await workflows(settings, token, login, mine, RUN_DAYS)
+    flows, cut = await workflows(settings, token, login, mine, RUN_DAYS)
     wanted = {str(w["wfid"]) for w in flows}
     projects = sorted(
         {
@@ -553,7 +556,45 @@ async def all_runs(
     return {
         "runs": [r for found in lists if found for r in found],
         "failed": [p for p, found in zip(projects, lists) if found is None],
+        "truncated": cut,
     }
+
+
+def _unmade(workflow: dict) -> bool:
+    """A workflow Container Service failed before it made its run, which it names in
+    `comments` once made."""
+    return not workflow.get("comments") and bool(
+        re.match(r"^failed", str(workflow.get("status") or ""), re.IGNORECASE)
+    )
+
+
+async def unstarted(
+    settings: Settings, token: str, login: str, wanted: set[str], launches: LaunchIds
+) -> list[dict]:
+    """How many targets of the user's launches `wanted` on each session Container Service gave up
+    on before it made a run, with XNAT's reason. Container Service makes a workflow for each
+    target of a bulk launch, carrying the launch ID as its job ID, then stages the run; a staging
+    that fails leaves the workflow failed with the reason in its details, and no run. A workflow
+    whose launch ID isn't read yet counts once it is."""
+    flows, _ = await workflows(settings, token, login, True, RUN_DAYS)
+    failed = [w for w in flows if _unmade(w) and isinstance(w.get("id"), str)]
+    jobs = await _jobs(settings, token, [str(w["wfid"]) for w in failed], launches)
+    groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for w in failed:
+        if (job := jobs.get(str(w["wfid"]))) in wanted:
+            groups[(job, w["id"])].append(w)
+    return [
+        {
+            "launch": launch,
+            "session": session,
+            "count": len({str(w["wfid"]) for w in ws}),
+            "reason": next(
+                (d for w in ws if (d := _text(w.get("details")))),
+                _text(ws[0].get("status"), 100),
+            ),
+        }
+        for (launch, session), ws in groups.items()
+    ]
 
 
 def _outcome(status) -> str:
@@ -569,15 +610,17 @@ def _place(workflow: dict) -> tuple:
     return workflow.get("externalId"), workflow.get("pipelineName")
 
 
-async def _label(settings: Settings, token: str, run: dict, named: dict) -> str:
+async def _label(settings: Settings, token: str, run: dict, named: dict) -> str | None:
     """A run's command as the Runs page names it, from the command's wrappers; '' where XNAT
-    doesn't say."""
+    doesn't name it, None where XNAT failed to answer."""
     command = run.get("commandId")
     if command not in named:
         try:
             named[command] = await wrappers(settings, token, command)
-        except HTTPException:
-            named[command] = []
+        except HTTPException as exc:
+            named[command] = [] if exc.status_code in (400, 404) else None
+    if named[command] is None:
+        return None
     return next(
         (w["label"] for w in named[command] if w["wrapperId"] == run.get("wrapperId")),
         "",
@@ -598,11 +641,15 @@ async def finished_launches(
     launch ID is one of its own. A workflow whose launch ID isn't read yet could belong to any
     launch of its command in its project, so those launches count as going until it is. A
     launch's runs, its command's name and how each run ended come from the projects' runs, as
-    the Runs page shows them; a workflow without a run there counts by its own status.
+    the Runs page shows them; a workflow without a run there counts by its own status. A launch
+    whose project's runs or command XNAT failed to give is told of on a later check. Where the
+    listing was cut, a launch with a workflow in its oldest page may have more past the cut, so
+    it counts as going.
     """
-    flows = await workflows(settings, token, login, True, days)
+    flows, cut = await workflows(settings, token, login, True, days)
     jobs = await _jobs(settings, token, [str(w["wfid"]) for w in flows], launches)
     unplaced = {_place(w) for w in flows if str(w["wfid"]) not in jobs}
+    edge = {str(w["wfid"]) for w in flows[-WORKFLOW_PAGE:]} if cut else set()
     groups: dict[str, list[dict]] = defaultdict(list)
     for w in flows:
         wfid = str(w["wfid"])
@@ -611,8 +658,10 @@ async def finished_launches(
     ended, going, waiting = {}, 0, set(unplaced)
     for key, ws in groups.items():
         places = {_place(w) for w in ws}
-        if places & unplaced or not all(
-            _FINAL.match(str(w.get("status") or "")) for w in ws
+        if (
+            places & unplaced
+            or any(str(w["wfid"]) in edge for w in ws)
+            or not all(_FINAL.match(str(w.get("status") or "")) for w in ws)
         ):
             going += 1
             waiting -= places
@@ -635,20 +684,27 @@ async def finished_launches(
         *(runs(settings, token, p, launches, wanted) for p in projects),
         return_exceptions=True,
     )
-    by_workflow = {}
-    for result in found:
+    by_workflow, unread = {}, set()
+    for project, result in zip(projects, found, strict=True):
         if isinstance(result, BaseException) and not isinstance(result, HTTPException):
             raise result
         if isinstance(result, list):
             by_workflow.update({r["workflow"]: r for r in result})
+        else:
+            unread.add(project)
     done, named = [], {}
     for key, ws in ended.items():
         ran = [by_workflow.get(str(w["wfid"])) for w in ws]
-        if any(r and r["phase"] == "live" for r in ran):
+        if {w.get("externalId") for w in ws} & unread or any(
+            r and r["phase"] == "live" for r in ran
+        ):
             going += 1
             continue
         first = next((r for r in ran if r), None)
         label = await _label(settings, token, first, named) if first else ""
+        if label is None:
+            going += 1
+            continue
         done.append(
             {
                 "launch": key,
@@ -731,9 +787,21 @@ async def launch(
             )
         by_project[project_of[sid]].append(_target(sid, scan))
     launched, failed, refused = 0, [], []
-    # Each session XNAT took a run for, by its bulk launch, and each it took none for, with why.
+    # Each session XNAT took a run for, by its bulk launch, and each it took none for, with why;
+    # for scan targets, the scans of each session it took and those it refused, with why.
     launch_ids: dict[str, str] = {}
     why: dict[str, str] = {}
+    scans: dict[str, dict] = {}
+
+    def scan_of(m, taken: bool, reason: str = "") -> None:
+        if m.group(2) is None:
+            return
+        entry = scans.setdefault(m.group(1), {"launched": [], "refused": {}})
+        if taken:
+            entry["launched"].append(m.group(2))
+        else:
+            entry["refused"].setdefault(m.group(2), reason)
+
     for project, paths in by_project.items():
         body = {**chosen, root: json.dumps(paths)}
         path = f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}/wrappers/{wrapper_id}"
@@ -746,7 +814,9 @@ async def launch(
             reason = f"{project}: {exc.detail}"[:200]
             failed += [reason] * len(paths)
             for p in paths:
-                why.setdefault(_TARGET.search(p).group(1), reason)
+                m = _TARGET.search(p)
+                why.setdefault(m.group(1), reason)
+                scan_of(m, False, reason)
             continue
         report = report if isinstance(report, dict) else {}
         launch = _text(report.get("bulk-launch-id"), 200)
@@ -756,6 +826,7 @@ async def launch(
             launched += 1
             if m := _TARGET.search(_param(s, root)):
                 launch_ids[m.group(1)] = launch
+                scan_of(m, True)
         for f in report.get("failures") or []:
             if not isinstance(f, dict):
                 continue
@@ -763,6 +834,7 @@ async def launch(
             failed.append(reason)
             if m := _TARGET.search(_param(f, root)):
                 why.setdefault(m.group(1), reason)
+                scan_of(m, False, reason)
     if len(refused) == len(by_project):
         raise refused[0]
     messages = list(dict.fromkeys(failed))[:5]
@@ -773,7 +845,64 @@ async def launch(
         "sessions": list(launch_ids),
         "launchIds": launch_ids,
         "refused": {s: r for s, r in why.items() if s not in launch_ids},
+        "scans": scans,
     }
+
+
+async def kept_inputs(
+    settings: Settings,
+    token: str,
+    command: dict,
+    project: str,
+    target: tuple[str, str | None],
+    given: dict | None,
+) -> dict[str, str]:
+    """A worklist launch's input values: those its owners keep on the worklist, and of the rest
+    only what the launcher types, a password, which is never kept. Container Service's bulk
+    launcher says which inputs are passwords, read for one target."""
+    kept = dict(command.get("inputs") or {})
+    extra = {k: v for k, v in (given or {}).items() if k not in kept}
+    if extra:
+        found = await inputs(
+            settings, token, project, command["wrapperId"], command["root"], *target
+        )
+        secret = {i["name"] for i in found if i["type"] == "password"}
+        kept.update((k, v) for k, v in extra.items() if k in secret)
+    return kept
+
+
+def picks(words: str, scan: dict) -> bool:
+    """Whether a worklist's choice of scans, comma-separated words, takes this scan: every scan
+    when it has none, else those whose type or series description holds one."""
+    wanted = [w.strip().lower() for w in words.split(",") if w.strip()]
+    names = f"{scan.get('type') or ''} {scan.get('desc') or ''}".lower()
+    return not wanted or any(w in names for w in wanted)
+
+
+async def check_picks(
+    settings: Settings, token: str, words: str, targets: list[tuple[str, str | None]]
+) -> None:
+    """Refuses a scan target the worklist's choice of scans doesn't take."""
+    by_session: dict[str, set[str]] = defaultdict(set)
+    for session, scan in targets:
+        if scan is not None:
+            by_session[session].add(scan)
+    if not words or not by_session:
+        return
+    gate = asyncio.Semaphore(6)
+
+    async def one(session: str) -> set[str]:
+        async with gate:
+            found = await details.scans(settings, token, session)
+        return {s["id"] for s in found if picks(words, s)}
+
+    taken = await asyncio.gather(*map(one, by_session))
+    for (session, asked), ok in zip(by_session.items(), taken, strict=True):
+        if asked - ok:
+            raise HTTPException(
+                400,
+                f"{session} scan {min(asked - ok)} isn't one this worklist runs on.",
+            )
 
 
 def _param(entry: dict, root: str) -> str:

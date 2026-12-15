@@ -23,10 +23,8 @@ export interface Route {
   filter?: Filter;
   worklist?: string;
   download?: string;
-  /** On the runs page: one command's runs, launched since a time in ms, or one launch. */
-  command?: number;
-  since?: number;
-  launch?: string;
+  /** On the runs page: only these launches, by XNAT's bulk launch IDs, one per project. */
+  launches?: string[];
 }
 
 /** Where a link or menu item goes: a partial route that ``normalize`` completes. */
@@ -54,10 +52,7 @@ export function toPath(r: Route): string {
   if (r.view === 'download') return `/downloads/${enc(r.download!)}`;
   if (r.view === 'downloads') return '/downloads';
   if (r.view === 'runs') {
-    const q = new URLSearchParams();
-    if (r.command) q.set('command', String(r.command));
-    if (r.since) q.set('since', String(r.since));
-    if (r.launch) q.set('launch', r.launch);
+    const q = new URLSearchParams((r.launches || []).map((l) => ['launch', l]));
     const s = q.toString();
     return '/runs' + (s ? '?' + s : '');
   }
@@ -82,15 +77,11 @@ function readPath(path: string, search: string): Route {
   if (path === '/incoming') return { view: 'incoming' };
   if (path === '/downloads' || path === '/downloads/') return { view: 'downloads' };
   if (path === '/runs' || path === '/runs/') {
-    const q = new URLSearchParams(search);
-    const n = (k: string) => (/^[0-9]{1,15}$/.test(q.get(k) || '') ? Number(q.get(k)) : undefined);
-    const launch = q.get('launch') || '';
-    return {
-      view: 'runs',
-      command: n('command'),
-      since: n('since'),
-      launch: /^[A-Za-z0-9_.:-]{1,200}$/.test(launch) ? launch : undefined,
-    };
+    const launches = new URLSearchParams(search)
+      .getAll('launch')
+      .filter((l) => /^[A-Za-z0-9_.:-]{1,200}$/.test(l))
+      .slice(0, 200);
+    return launches.length ? { view: 'runs', launches } : { view: 'runs' };
   }
   const dl = path.match(/^\/downloads\/([^/]+)\/?$/);
   if (dl) return { view: 'download', download: decodeURIComponent(dl[1]) };
@@ -135,7 +126,9 @@ export const normalize = (r: Go): Route =>
         : r.view === 'downloads'
           ? { view: 'downloads' }
           : r.view === 'runs'
-            ? { view: 'runs', command: r.command, since: r.since, launch: r.launch }
+            ? r.launches?.length
+              ? { view: 'runs', launches: r.launches }
+              : { view: 'runs' }
             : r.view === 'find'
               ? { view: 'find', ask: r.ask, filter: r.filter }
               : r.view === 'worklist'

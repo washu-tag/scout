@@ -782,17 +782,24 @@ def test_a_type_xnat_cannot_search_is_left_out_of_a_view_and_named(fake, caplog)
     assert exc.value.status_code == 502
 
 
-def test_a_check_fails_only_when_a_type_xnat_skipped_could_hold_what_is_missing(
+def test_sessions_a_skipped_type_could_hold_are_looked_up_in_xnats_listing(
     fake, signed_in
 ):
     client = signed_in("alice")
     assert client.get("/api/sessions/E99").status_code == 404
     fake.broken.add(CT)
     assert client.get("/api/sessions/E00").json()["xsiType"] == MR
-    found = client.post("/api/sessions/lookup", json={"ids": ["E00", "E02"]})
-    assert [s["id"] for s in found.json()["sessions"]] == ["E00", "E02"]
+    found = client.post("/api/sessions/lookup", json={"ids": ["E00", "E01", "E99"]})
+    assert [(s["id"], s["xsiType"]) for s in found.json()["sessions"]] == [
+        ("E00", MR),
+        ("E01", CT),
+    ]
+    assert client.get("/api/sessions/E01").json()["xsiType"] == CT
+    assert client.get("/api/sessions/E99").status_code == 404
+    listed = [c[2] for c in fake.calls if c[1] == "/data/experiments"]
+    assert listed and all("E00" not in c["ID"].split(",") for c in listed)
+    fake.listing_down = True
     for asked in (
-        client.get("/api/sessions/E01"),
         client.get("/api/sessions/E99"),
         client.post("/api/sessions/lookup", json={"ids": ["E00", "E01"]}),
     ):
@@ -839,8 +846,12 @@ def test_inactive_projects_fold_into_one_and_their_sessions_keep_their_projects(
     merged = viewer(settings=Settings(merge_inactive_subjects=True))
     both = run(views.subject_sessions(merged, "~inactive", "label:PAT1"))["rows"]
     assert [(r["id"], r["project"]) for r in both] == [("E30", "PI"), ("E31", "PJ")]
-    one = run(views.subject_sessions(merged, "~inactive", "S31"))["rows"]
-    assert [r["id"] for r in one] == ["E31"]
+    one = run(views.subject_sessions(merged, "~inactive", "S31"))
+    assert ([r["id"] for r in one["rows"]], one["partial"]) == (["E31"], [])
+    fake.broken.add(CT)
+    assert run(views.subject_sessions(merged, "~inactive", "S31"))["partial"] == [CT]
+    fake.broken.discard(CT)
+    assert run(views.subject_sessions(viewer(), "P1", "S1"))["partial"] == []
     subjects = run(
         views.project_subjects(
             merged, search.Searches(), "~inactive", None, None, None, 1, 10
@@ -886,6 +897,13 @@ def test_merged_inactive_subjects_page_by_label_with_matching_totals(fake):
     ]
     assert first["rows"][1]["projects"] == ["PI", "PJ"]
     assert first["merged"] is True
+
+    def ordered(sort, order):
+        found = views.project_subjects(merged, s, "~inactive", None, sort, order, 1, 2)
+        return [r["label"] for r in run(found)["rows"]]
+
+    assert ordered("inserted", "desc") == ["PAT0", "PAT1"]
+    assert ordered("label", "desc") == ["PAT2", "PAT1"]
     unmerged = run(
         views.project_subjects(viewer(), s, "~inactive", None, None, None, 1, 2)
     )
@@ -1210,6 +1228,12 @@ def test_quick_asks_again_when_xnat_answers_404_to_a_site_wide_listing(fake):
     assert fake.cold_misses == 0
     fake.cold_misses = 100
     assert run(views.quick(viewer(), shown, "L0"))["sessions"] == []
+
+
+def test_quick_names_the_session_types_xnat_failed_to_search(fake):
+    assert run(views.quick(viewer(), [], "L0"))["partial"] == []
+    fake.broken.add(CT)
+    assert run(views.quick(viewer(), [], "L0"))["partial"] == [CT]
 
 
 def test_quick_puts_labels_starting_with_the_words_first(fake):

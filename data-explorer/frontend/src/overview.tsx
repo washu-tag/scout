@@ -6,10 +6,19 @@ import { describeFilter, toFilter } from './filters';
 import { fmt } from './format';
 import { annotations } from './dicom';
 import { xnatProject } from './inactive';
-import { COMPLETE_AGAIN, RunSheet, cancelRuns } from './process';
+import { COMPLETE_AGAIN, RunSheet, cancelRuns, cancelledText, rerunText } from './process';
 import { pool } from './pool';
 import { launchSummary } from './runs';
-import { RERUN, WAITING, isLive, latestOf, rerunScans, runState, summary, when } from './runmodel';
+import {
+  RERUN,
+  WAITING,
+  isLive,
+  latestOf,
+  runState,
+  scansToRerun,
+  summary,
+  when,
+} from './runmodel';
 import type { Activity as ActivityEntry, Launched, QcResult, Session, WorklistKind } from './types';
 import { Avatar, Failed, Icon, Loading, Mod, Notice, Pill, Tile, useSessions } from './ui';
 import {
@@ -19,10 +28,12 @@ import {
   KindPill,
   KINDS,
   ShareModal,
+  gaveUp,
   isOpen,
   nameOf,
   pname,
   progress,
+  projectOf,
   status,
   takeNext,
   useRuns,
@@ -41,6 +52,7 @@ export function WorklistPage({ ctx }: { ctx: Ctx }) {
   const ids = useMemo(() => (wl.w ? wl.w.items.map((i) => i.id) : []), [wl.w]);
   const known = useSessions(ctx.api, ids);
   const runs = useRuns(ctx, wl.w, known);
+  const w = useMemo(() => wl.w && gaveUp(wl.w, runs.unstarted), [wl.w, runs.unstarted]);
   if (wl.error)
     return (
       <div className="page">
@@ -63,11 +75,12 @@ export function WorklistPage({ ctx }: { ctx: Ctx }) {
         </div>
       </div>
     );
+  const open = { ...wl, w: w! };
   return ctx.route.session ? (
-    <Runner ctx={ctx} wl={wl} runs={runs} known={known} />
+    <Runner ctx={ctx} wl={open} runs={runs} known={known} />
   ) : (
     <div className="page">
-      <Overview ctx={ctx} wl={wl} runs={runs} known={known} />
+      <Overview ctx={ctx} wl={open} runs={runs} known={known} />
     </div>
   );
 }
@@ -130,25 +143,27 @@ function Overview({
   const onScans = w.command?.level === 'scan';
   const goneIds = new Set(known.missing);
   const stateOf = (i: Item) => runState(me, i, runMap?.get(i.id));
+  // Sessions in a project whose runs XNAT failed to list.
+  const unread = (i: Item) => runs.failed.includes(projectOf(i, known) || '');
   const notRun =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => known.map.has(i.id) && stateOf(i)[0] === 'Not run')
+      ? w.items.filter((i) => known.map.has(i.id) && !unread(i) && stateOf(i)[0] === 'Not run')
       : [];
   const failed =
     w.kind === 'process' && runMap
       ? w.items.filter((i) => known.map.has(i.id) && RERUN.includes(stateOf(i)[0]))
       : [];
-  const ended = new Set(
-    failed.map((i) => (stateOf(i)[0] === 'Cancelled' ? 'cancelled' : 'failed')),
-  );
   const complete =
     w.kind === 'process' && runMap
       ? w.items.filter((i) => known.map.has(i.id) && stateOf(i)[0] === 'Complete')
       : [];
-  // A scan command reruns only the scans whose last run did not finish.
+  // A scan command reruns only the scans whose last run did not finish or that did not start.
   const failedScans = (ids: string[]) =>
     Object.fromEntries(
-      ids.map((id) => [id, rerunScans(runMap?.get(id) || [])]).filter(([, scans]) => scans.length),
+      w.items
+        .filter((i) => ids.includes(i.id))
+        .map((i) => [i.id, scansToRerun(i, runMap?.get(i.id) || [])])
+        .filter(([, scans]) => scans.length),
     );
   const running =
     w.kind === 'process' && runMap
@@ -166,9 +181,7 @@ function Overview({
     setCancelling(true);
     const got = await cancelRuns(ctx, running);
     setCancelling(false);
-    ctx.toast(
-      `Cancelled ${fmt.plural(got.done, 'run')}.${got.refused ? ` XNAT did not let you cancel ${got.refused}: ${got.reason}` : ''}`,
-    );
+    ctx.toast(cancelledText(got));
     runs.reload();
   };
   const counts = (list: string[]) => {
@@ -416,6 +429,11 @@ function Overview({
                 {runs.error.message}
               </span>
             )}
+            {!runs.error && runs.failed.length > 0 && (
+              <span className="muted" style={{ fontSize: '13px' }}>
+                {`XNAT did not list the runs in ${runs.failed.join(', ')}.`}
+              </span>
+            )}
             {ctx.me.canLaunch ? (
               <>
                 {running.length > 0 && (
@@ -429,7 +447,10 @@ function Overview({
                     disabled={!w.command || !!launching}
                     onClick={() => launch(failed, true)}
                   >
-                    {`Rerun ${fmt.num(failed.length)} ${ended.size > 1 ? 'failed or cancelled' : ended.has('cancelled') ? 'cancelled' : 'failed'}`}
+                    {rerunText(
+                      failed.length,
+                      failed.map((i) => (stateOf(i)[0] === 'Cancelled' ? 'cancelled' : 'failed')),
+                    )}
                   </button>
                 )}
                 {(notRun.length > 0 || !runs.runs) && (

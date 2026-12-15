@@ -10,7 +10,7 @@ const scan = (id: string, over: Partial<Scan> = {}): Scan =>
   ({ id, desc: `Scan ${id}`, type: '', modality: 'CT', frames: 10, ...over }) as Scan;
 
 describe("XNAT Workstation's annotations", () => {
-  it('finds SEG, RTSTRUCT and SR scans as Workstation saves them, with the scan each is on', () => {
+  it('finds SEG, RTSTRUCT and SR scans as Workstation saves them, never guessing their source by ID', () => {
     const found = annotations([
       scan('4'),
       scan('12'),
@@ -21,10 +21,10 @@ describe("XNAT Workstation's annotations", () => {
       scan('3099', { type: 'SEG', xsiType: 'xnat:segScanData' }),
     ]);
     expect(found.map((a) => [a.scan.id, a.kind, a.source])).toEqual([
-      ['3004', 'SEG', '4'],
-      ['3104', 'SEG', '4'],
-      ['4012', 'RTSTRUCT', '12'],
-      ['5004', 'SR', '4'],
+      ['3004', 'SEG', null],
+      ['3104', 'SEG', null],
+      ['4012', 'RTSTRUCT', null],
+      ['5004', 'SR', null],
       ['3099', 'SEG', null],
     ]);
   });

@@ -27,9 +27,9 @@ export function signIn() {
   return true;
 }
 
-async function answer<T>(res: Response): Promise<T> {
+async function answer<T>(res: Response, quiet = false): Promise<T> {
   if (endedSession(res.status)) {
-    signIn();
+    if (!quiet) signIn();
     throw new ApiError(res.status, 'Your session ended. Reload to sign in again.');
   }
   let body: unknown = null;
@@ -54,7 +54,14 @@ export async function getJson<T>(url: string): Promise<T> {
   );
 }
 
-export async function send<T>(method: string, url: string, body?: unknown): Promise<T> {
+/** Sends a write. A ``quiet`` one whose session ended fails without sending the window to sign
+ in, for a caller that handles that itself. */
+export async function send<T>(
+  method: string,
+  url: string,
+  body?: unknown,
+  { quiet = false }: { quiet?: boolean } = {},
+): Promise<T> {
   return answer<T>(
     await fetch(url, {
       method,
@@ -65,6 +72,7 @@ export async function send<T>(method: string, url: string, body?: unknown): Prom
           : { 'content-type': 'application/json', accept: 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
+    quiet,
   );
 }
 

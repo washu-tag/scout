@@ -104,16 +104,44 @@ def test_only_the_users_own_container_workflows_are_kept(monkeypatch):
             200, json=rows if json.loads(request.content)["page"] == 1 else []
         ),
     )
-    found = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
-    assert [w["wfid"] for w in found] == [1]
+    found, cut = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
+    assert ([w["wfid"] for w in found], cut) == ([1], False)
 
 
 def test_the_listing_is_read_page_by_page_until_a_short_page(monkeypatch):
     monkeypatch.setattr(process, "WORKFLOW_PAGE", 2)
     fake = xnat_with(monkeypatch, [flow(1), flow(2), flow(3)])
-    found = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
-    assert [w["wfid"] for w in found] == [1, 2, 3]
+    found, cut = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
+    assert ([w["wfid"] for w in found], cut) == ([1, 2, 3], False)
     assert [b["page"] for b in listings(fake)] == [1, 2]
+
+
+def test_a_listing_cut_at_its_last_page_says_so(monkeypatch):
+    monkeypatch.setattr(process, "WORKFLOW_PAGE", 2)
+    monkeypatch.setattr(process, "WORKFLOW_PAGES", 2)
+    xnat_with(monkeypatch, [flow(n) for n in (5, 4, 3, 2, 1)])
+    found, cut = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
+    assert ([w["wfid"] for w in found], cut) == ([5, 4, 3, 2], True)
+
+
+def test_a_launch_the_listings_cut_may_split_is_still_going(monkeypatch):
+    monkeypatch.setattr(process, "WORKFLOW_PAGE", 2)
+    monkeypatch.setattr(process, "WORKFLOW_PAGES", 2)
+    flows = [flow(5, session="E5")] + [flow(n, session=f"E{n}") for n in (4, 3, 2, 1)]
+    xnat_with(
+        monkeypatch,
+        flows,
+        {"P1": [container(c, c, session=f"E{c}") for c in (5, 4, 3, 2, 1)]},
+        {"5": "B", "4": "B", "3": "A", "2": "A", "1": "A"},
+    )
+    done, going = asyncio.run(
+        process.finished_launches(
+            Settings(), "t", "jsmith", 7, LaunchIds(), nothing_told
+        )
+    )
+    assert ([(d["launch"], d["sessions"]) for d in done], going) == ([("B", 2)], 1)
+    found = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True, LaunchIds()))
+    assert found["truncated"] is True
 
 
 @pytest.mark.parametrize("status", [404, 405])
@@ -143,6 +171,7 @@ def test_runs_are_read_only_in_the_projects_the_workflows_name(monkeypatch):
     ]
     assert found["failed"] == []
     assert sorted(runs_read(fake)) == ["P1", "P2"]
+    assert sorted(workflow_reads(fake)) == ["11", "12"]
 
 
 def test_a_project_xnat_does_not_list_is_named(monkeypatch):
@@ -247,7 +276,9 @@ async def nothing_told(launches):
     return set()
 
 
-def ended(monkeypatch, containers, flows=None, commands=None, told=nothing_told):
+def ended(
+    monkeypatch, containers, flows=None, commands=None, told=nothing_told, down=None
+):
     """The notices finished_launches gives for launch A, run as workflow 1 on E1 in P1, which
     the plugin lists as Failed."""
     fake = xnat_with(
@@ -257,6 +288,11 @@ def ended(monkeypatch, containers, flows=None, commands=None, told=nothing_told)
         {"1": "A"},
     )
     fake.commands.update(commands or {})
+    for what in down or ():
+        if what == "commands":
+            fake.commands_down = True
+        else:
+            fake.down_projects.add(what)
     done, going = asyncio.run(
         process.finished_launches(Settings(), "t", "jsmith", 7, LaunchIds(), told)
     )
@@ -287,7 +323,7 @@ DEBUG_FILE = {
 
 
 def test_a_cancelled_launchs_notice_says_cancelled_as_the_runs_page_does(monkeypatch):
-    done, going, _ = ended(monkeypatch, [KILLED])
+    done, going, _ = ended(monkeypatch, [KILLED], commands=DEBUG_FILE)
     assert (going, [dict(d["outcomes"]) for d in done]) == (0, [{"cancelled": 1}])
     page = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True, LaunchIds()))
     assert [(r["status"], r["outcome"]) for r in page["runs"]] == [
@@ -300,6 +336,16 @@ def test_a_notice_names_the_command_as_the_runs_page_does(monkeypatch):
     assert done[0]["command"] == "Debug - file"
     without, _, _ = ended(monkeypatch, [])
     assert without[0]["command"] == "debug-session"
+
+
+def test_a_notice_waits_while_xnat_fails_to_list_its_runs_or_name_its_command(
+    monkeypatch,
+):
+    for down in (["P1"], ["commands"]):
+        done, going, _ = ended(monkeypatch, [KILLED], commands=DEBUG_FILE, down=down)
+        assert (done, going) == ([], 1)
+    gone, _, _ = ended(monkeypatch, [KILLED])
+    assert gone[0]["command"] == "debug-session"
 
 
 def test_a_launch_whose_run_is_still_going_has_no_notice_yet(monkeypatch):
@@ -365,8 +411,18 @@ class FakeNotices:
     """The run_notices table, as RunNotices keeps it: each claimed notice, and whether it was
     sent."""
 
-    def __init__(self):
+    def __init__(self, checked=("jsmith",)):
         self.rows = {}
+        self.checked = set(checked)
+
+    async def first_check(self, username):
+        if username in self.checked:
+            return False
+        self.checked.add(username)
+        return True
+
+    async def mark_told(self, username, launches):
+        self.rows.update({(username, launch): True for launch in launches})
 
     async def told(self, username, launches):
         return {
@@ -423,13 +479,57 @@ def test_each_ended_launch_is_told_once(notify):
     assert set(client.app.state.notices.rows.values()) == {True}
 
 
+def test_a_users_first_check_tells_nothing_of_launches_that_had_already_ended(notify):
+    post, told, _, client = notify
+    client.app.state.notices = FakeNotices(checked=())
+    assert post() == {"pending": 1, "sent": 0}
+    assert post() == {"pending": 1, "sent": 0}
+    assert told == []
+    assert client.app.state.notices.rows == {
+        ("jsmith", "A"): True,
+        ("jsmith", "B"): True,
+    }
+
+
+def test_without_the_plugin_nothing_is_pending_and_no_first_check_is_spent(
+    monkeypatch, signed_in
+):
+    async def finished(*args):
+        raise HTTPException(501, process.NEEDS_PLUGIN)
+
+    monkeypatch.setattr(process, "finished_launches", finished)
+    client = signed_in("jsmith", notifications_url="http://launchpad")
+    client.app.state.notices = FakeNotices(checked=())
+    answer = client.post("/api/process/notify", json={})
+    assert (answer.status_code, answer.json()) == (200, {"pending": 0, "sent": 0})
+    assert client.app.state.notices.checked == set()
+
+
+def test_a_first_check_with_nothing_ended_is_still_the_first(monkeypatch, signed_in):
+    async def finished(settings, token, login, days, launches, already):
+        return [], 0
+
+    monkeypatch.setattr(process, "finished_launches", finished)
+    client = signed_in("jsmith", notifications_url="http://launchpad")
+    client.app.state.notices = FakeNotices(checked=())
+    client.post("/api/process/notify", json={})
+    assert client.app.state.notices.checked == {"jsmith"}
+
+
 def test_a_notice_the_launchpad_refused_is_sent_again(notify):
     post, told, delivers, _ = notify
     delivers[0] = False
-    assert post()["sent"] == 0
+    assert post() == {"pending": 3, "sent": 0}
     delivers[0] = True
-    assert post()["sent"] == 2
+    assert post() == {"pending": 1, "sent": 2}
     assert len(told) == 4
+
+
+def test_a_notice_another_tab_is_sending_counts_as_pending(notify):
+    post, told, _, client = notify
+    client.app.state.notices.rows[("jsmith", "A")] = False
+    assert post() == {"pending": 2, "sent": 1}
+    assert told == [("jsmith", "B")]
 
 
 def test_nothing_is_sent_without_notifications(monkeypatch, signed_in):
@@ -447,6 +547,93 @@ def test_nothing_is_sent_without_notifications(monkeypatch, signed_in):
         "sent": 0,
     }
     assert called == []
+
+
+def test_a_target_container_service_gave_up_on_before_a_run_is_told_with_xnats_reason(
+    monkeypatch,
+):
+    fake = xnat_with(
+        monkeypatch,
+        [
+            flow(11, session="E1", status="Failed (Command resolution)", details="No."),
+            flow(12, session="E2", status="Failed", comments="c-12", details="Ran."),
+            flow(13, session="E3", status="_Queued"),
+            flow(14, session="E4", status="Failed (Staging)", details="Elsewhere."),
+        ],
+        jobs={"11": "bulk-1", "12": "bulk-1", "13": "bulk-1", "14": "bulk-2"},
+    )
+    found = asyncio.run(
+        process.unstarted(Settings(), "t", "jsmith", {"bulk-1"}, LaunchIds())
+    )
+    assert found == [{"launch": "bulk-1", "session": "E1", "count": 1, "reason": "No."}]
+    assert listings(fake)[0]["days"] == process.RUN_DAYS
+    assert listings(fake)[0]["filters"]["createUser"]["like"] == "jsmith"
+    assert sorted(workflow_reads(fake)) == ["11", "14"]
+
+
+def test_each_session_counts_the_workflows_of_the_launch_xnat_gave_up_on(monkeypatch):
+    xnat_with(
+        monkeypatch,
+        [
+            flow(21, session="E1", status="Failed (Command resolution)", details="A."),
+            flow(22, session="E1", status="_Queued"),
+            flow(23, session="E2", status="Failed (Staging)", details="B."),
+            flow(24, session="E2", status="Complete", comments="c-24"),
+            flow(25, session="E3", status="Failed (JMS)", details=""),
+            flow(26, session="E3", status="Failed (Queue)", details="Queued too long."),
+            flow(27, session="E4", status="Failed (Staging)"),
+            flow(28, session="E5", status="Failed (Staging)", details="C."),
+            flow(29, session="E5", status="_Queued"),
+        ],
+        jobs={**{str(w): "bulk-1" for w in range(21, 29)}, "29": "bulk-9"},
+    )
+    found = asyncio.run(
+        process.unstarted(Settings(), "t", "jsmith", {"bulk-1"}, LaunchIds())
+    )
+    assert found == [
+        {"launch": "bulk-1", "session": "E1", "count": 1, "reason": "A."},
+        {"launch": "bulk-1", "session": "E2", "count": 1, "reason": "B."},
+        {"launch": "bulk-1", "session": "E3", "count": 2, "reason": "Queued too long."},
+        {"launch": "bulk-1", "session": "E4", "count": 1, "reason": "Failed (Staging)"},
+        {"launch": "bulk-1", "session": "E5", "count": 1, "reason": "C."},
+    ]
+
+
+def test_a_workflow_whose_launch_id_isnt_read_is_counted_later(monkeypatch):
+    xnat_with(
+        monkeypatch,
+        [
+            flow(31, session="E1", status="Failed (Staging)", details="X."),
+            flow(32, session="E1", status="Failed (Staging)", details="Y."),
+        ],
+        jobs={"31": "bulk-1", "32": None},
+    )
+    found = asyncio.run(
+        process.unstarted(Settings(), "t", "jsmith", {"bulk-1"}, LaunchIds())
+    )
+    assert found == [{"launch": "bulk-1", "session": "E1", "count": 1, "reason": "X."}]
+
+
+def test_unstarted_answers_for_the_users_own_launches(monkeypatch, signed_in):
+    asked = []
+
+    async def unstarted(settings, token, login, wanted, launches):
+        asked.append((login, wanted))
+        return [{"launch": "bulk-1", "session": "E1", "reason": "No."}]
+
+    monkeypatch.setattr(process, "unstarted", unstarted)
+    client = signed_in("jane@wustl.edu")
+    found = client.get("/api/process/unstarted", params={"launch": ["bulk-1", "b-2"]})
+    assert found.json() == {
+        "unstarted": [{"launch": "bulk-1", "session": "E1", "reason": "No."}]
+    }
+    assert asked == [("jane_wustl.edu", {"bulk-1", "b-2"})]
+    assert client.get("/api/process/unstarted").json() == {"unstarted": []}
+    assert len(asked) == 1
+    many = [f"bulk-{n}" for n in range(process.MAX_LAUNCH + 1)]
+    assert (
+        client.get("/api/process/unstarted", params={"launch": many}).status_code == 400
+    )
 
 
 def test_all_runs_answer_for_the_users_own_launches_by_default(monkeypatch, signed_in):
@@ -502,6 +689,12 @@ def test_a_notice_is_claimed_once_until_sent_or_its_claim_runs_out():
         out["other user"] = await store.claim("v", "L")
         await store.release("v", "L")
         out["after a release"] = await store.claim("v", "L")
+        out["first checks"] = await asyncio.gather(
+            *(store.first_check("w") for _ in range(3))
+        )
+        out["checked again"] = await store.first_check("w")
+        await store.mark_told("w", ["L", "M"])
+        out["marked"] = await store.told("w", ["L", "M", "N"])
         await db.close()
         return out
 
@@ -514,6 +707,9 @@ def test_a_notice_is_claimed_once_until_sent_or_its_claim_runs_out():
     assert out["after sending"] is False
     assert out["after a release of a sent one"] == {"L"}
     assert out["other user"] and out["after a release"]
+    assert sorted(out["first checks"]) == [False, False, True]
+    assert out["checked again"] is False
+    assert out["marked"] == {"L", "M"}
 
 
 @pytest.mark.skipif(
@@ -542,6 +738,17 @@ def test_postgres_keeps_launch_ids_and_gives_up_on_a_workflow_it_cant_read():
                     " WHERE workflow = '3'"
                 )
             out["later"] = await kept.launch_ids(["1", "2", "3", "4"])
+            async with db.connection() as conn:
+                await conn.execute(
+                    "UPDATE workflow_launches SET read_at = now() - interval '119 days'"
+                )
+            await kept.launch_ids(["1"])
+            async with db.connection() as conn:
+                await conn.execute(
+                    "UPDATE workflow_launches SET read_at = read_at - interval '2 days'"
+                )
+            await kept.keep_launch_ids({"9": "B"})
+            out["still asked about"] = await kept.launch_ids(["1", "2", "9"])
             return out
         finally:
             await db.close()
@@ -549,6 +756,7 @@ def test_postgres_keeps_launch_ids_and_gives_up_on_a_workflow_it_cant_read():
     out = asyncio.run(run())
     assert out["after one failure"] == {"4": ""}
     assert out["later"] == {"1": "A", "2": "", "3": "", "4": ""}
+    assert out["still asked about"] == {"1": "A", "9": "B"}
 
 
 @pytest.mark.skipif(

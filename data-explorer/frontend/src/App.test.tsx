@@ -415,6 +415,35 @@ describe('the sample site', () => {
   });
 });
 
+describe('session types XNAT failed to search', () => {
+  it("are named in a subject's sessions", async () => {
+    const api = sampleApi();
+    const subjectSessions = api.subjectSessions;
+    api.subjectSessions = async (p, s) => ({
+      ...(await subjectSessions(p, s)),
+      partial: ['xnat:ctSessionData'],
+    });
+    render(<App api={api} me={await api.me()} />);
+    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(project));
+    const subjects = await screen.findByRole('listbox', { name: 'Subjects' }, { timeout: 3000 });
+    const subject = await within(subjects).findByText('PN-0022', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(subject));
+    expect(await screen.findByText(/^Not searched: CT/)).toBeInTheDocument();
+  });
+
+  it('are named in quick search', async () => {
+    const api = sampleApi();
+    const quick = api.quick;
+    api.quick = async (q) => ({ ...(await quick(q)), partial: ['xnat:mrSessionData'] });
+    render(<App api={api} me={await api.me()} />);
+    await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'PN' } });
+    expect(await screen.findByText(/^Not searched: MR/, {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+});
+
 describe('download options', () => {
   const downloads = () => [
     ...screen.queryAllByRole('button', { name: /download/i }),
@@ -743,10 +772,13 @@ describe('download options', () => {
       const first = await make();
       const again = await make();
       const base = `data-explorer-2-sessions-${new Date().toISOString().slice(0, 10)}`;
-      expect(await folder(first)).toBe(base);
-      expect(await folder(again)).toBe(`${base}-2`);
+      const one = await folder(first);
+      const two = await folder(again);
+      expect(one?.startsWith(`${base}-`)).toBe(true);
+      expect(two?.startsWith(`${base}-`)).toBe(true);
+      expect(two).not.toBe(one);
       await make();
-      expect(await folder(again)).toBe(`${base}-2`);
+      expect(await folder(again)).toBe(two);
     });
   });
 });

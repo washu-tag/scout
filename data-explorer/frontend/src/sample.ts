@@ -964,6 +964,17 @@ export function sampleApi(): Api {
         sessions: [...new Set(targets.map((t) => t.session))],
         launchIds: Object.fromEntries(targets.map((t) => [t.session, job])),
         refused: {},
+        scans: Object.fromEntries(
+          targets
+            .filter((t) => t.scan)
+            .map((t) => [
+              t.session,
+              {
+                launched: targets.filter((x) => x.session === t.session).map((x) => x.scan!),
+                refused: {},
+              },
+            ]),
+        ),
       },
       500,
     );
@@ -1052,11 +1063,14 @@ export function sampleApi(): Api {
     },
     subjectSessions: (pid, sid) =>
       wait(
-        sortedBy(
-          sessionsOf(pid).filter((s) => s.subjectId === sid),
-          (s) => s.date,
-          -1,
-        ),
+        {
+          rows: sortedBy(
+            sessionsOf(pid).filter((s) => s.subjectId === sid),
+            (s) => s.date,
+            -1,
+          ),
+          partial: [],
+        },
         120,
       ),
     lookup: (ids) =>
@@ -1343,6 +1357,7 @@ export function sampleApi(): Api {
         150,
       );
     },
+    unstarted: () => wait([]),
     notifyRuns: () => wait({ pending: 0, sent: 0 }),
     commandWrappers: (commandId) =>
       wait(

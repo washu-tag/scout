@@ -1,7 +1,7 @@
 /* XNAT Container Service runs: a session's runs, and the runs page, a table of launches with the
  one picked open beside it. XNAT shows a user the runs they launched and, in projects they own,
  everyone's. */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Ctx } from './ctx';
 import { fmt } from './format';
 import { ApiError, errorText } from './http';
@@ -13,25 +13,15 @@ import {
   RunTable,
   byWho,
   cancelRuns,
+  cancelledText,
+  rerunText,
   shortTime,
   useScanNames,
-  xnatMe,
 } from './process';
-import {
-  RUN,
-  STARTING_MS,
-  isLive,
-  latestOf,
-  launchedAt,
-  newestFirst,
-  toRerun,
-  unfinished,
-} from './runmodel';
+import { RUN, isLive, latestOf, launchedAt, newestFirst, toRerun, unfinished } from './runmodel';
 import type { Api, InputValues, Launched, Run, Session, Tone, WorklistCommand } from './types';
 import { Failed, Icon, Loading, Notice, Pill, useLoad, usePoll, useSessions } from './ui';
 
-/** Whether a launch at this time may still have runs to start. */
-const recent = (at: number) => Date.now() - at < STARTING_MS;
 // How often a page reads runs again: soon while some run, else now and then.
 const pollMs = (live: boolean, starting = false) => (starting ? 3000 : live ? 8000 : 60000);
 
@@ -76,16 +66,27 @@ export async function commandOf(ctx: Ctx, r: Run, fallback: string): Promise<Wor
   };
 }
 
+/** The bulk launches XNAT ran a launch in, one per project and batch. */
+export const launchesOf = (r: Launched) => [...new Set(Object.values(r.launchIds || {}))];
+
 /** What a launch did, in a sentence. */
 export const launchSummary = (r: Launched) =>
   `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}${r.skipped ? ` ${fmt.plural(r.skipped, 'scan')} left out: this command doesn't take ${r.skipped === 1 ? 'its' : 'their'} type.` : ''}`;
 
-/** A launch from here whose runs XNAT has not shown yet. */
+/** A launch from here on one session: its launch ID and how many targets it took, or why XNAT
+ took no run for it. */
 export interface Pending {
-  wrapperId: number;
   label: string;
-  at: number;
+  launchId: string | null;
+  targets: number;
+  refused: string | null;
 }
+export const pendingOf = (label: string, session: string, r: Launched): Pending => ({
+  label,
+  launchId: r.launchIds?.[session] ?? null,
+  targets: r.scans?.[session]?.launched.length || 1,
+  refused: r.refused?.[session] ?? null,
+});
 
 interface Rerun {
   command: WorklistCommand;
@@ -96,17 +97,20 @@ interface Rerun {
 
 /** Every run on a session that XNAT shows the user, of any command and launcher, newest first, as
  a table; the run picked opens below with its log. A launch from the session page shows at once,
- as starting, until its run appears. */
+ as starting, until a run with its launch ID appears or XNAT says it gave up on it. */
 export function SessionRuns({
   ctx,
   session,
   pending,
   onLaunched,
+  onEnded,
 }: {
   ctx: Ctx;
   session: Session;
   pending: Pending | null;
   onLaunched: (p: Pending, r: Launched) => void;
+  /** Called when a run shown going has ended. */
+  onEnded?: () => void;
 }) {
   const project = xnatProject(session);
   const [tick, setTick] = useState(0);
@@ -123,22 +127,28 @@ export function SessionRuns({
     session,
     runs.some((r) => r.scan),
   );
-  // Runs XNAT made before the launch; a pending launch shows until a newer one of its command.
-  const [before, setBefore] = useState<{ at: number; id: number } | null>(null);
-  if (pending && got.data && before?.at !== pending.at)
-    setBefore({ at: pending.at, id: Math.max(0, ...runs.map((r) => Number(r.id) || 0)) });
-  const waiting =
-    !!pending &&
-    !!got.data &&
-    !runs.some(
-      (r) =>
-        r.wrapperId === pending.wrapperId &&
-        ((before?.at === pending.at && (Number(r.id) || 0) > before.id) ||
-          launchedAt(r) >= pending.at - 60_000),
-    );
-  const starting = waiting && !!pending && recent(pending.at);
-  const live = starting || runs.some(isLive);
-  usePoll(() => setTick((n) => n + 1), pollMs(live, starting));
+  const launchId = pending?.launchId ?? null;
+  const ran = !!launchId && runs.some((r) => r.launch === launchId);
+  const asking = !!launchId && !!got.data && !ran;
+  const gone = useLoad(
+    () => (asking && launchId ? ctx.api.unstarted([launchId]) : Promise.resolve([])),
+    [asking, launchId],
+    { refresh: tick, keep: true },
+  );
+  const given = gone.data?.find((u) => u.session === session.id && u.launch === launchId);
+  const reason =
+    pending && !ran
+      ? (pending.refused ?? (given && given.count >= pending.targets ? given.reason : null))
+      : null;
+  const waiting = asking && reason === null;
+  const live = waiting || runs.some(isLive);
+  usePoll(() => setTick((n) => n + 1), pollMs(live, waiting));
+  const going = runs.filter(isLive).map((r) => String(r.id));
+  const was = useRef<string[]>([]);
+  useEffect(() => {
+    if (was.current.some((id) => !going.includes(id))) onEnded?.();
+    was.current = going;
+  });
   const open = runs.find((r) => r.id === picked) || null;
   const again = async (r: Run) => {
     try {
@@ -165,11 +175,11 @@ export function SessionRuns({
     <div className="runs-tab">
       {got.error && <Failed error={got.error} />}
       {!got.data && got.loading && <Loading what="the runs" />}
-      {waiting && (
+      {pending && (waiting || reason !== null) && (
         <Notice kind="info" icon="orchestrator">
-          {starting
-            ? `${pending!.label}: waiting to start.`
-            : `${pending!.label}: launched, but it didn't start.`}
+          {waiting
+            ? `${pending.label}: waiting to start.`
+            : `${pending.label}: launched, but it didn't start: ${reason}`}
         </Notice>
       )}
       {got.data &&
@@ -185,7 +195,8 @@ export function SessionRuns({
             onPick={(r) => setPicked(picked === r.id ? null : r.id)}
           />
         ) : (
-          !waiting && (
+          !waiting &&
+          reason === null && (
             <div className="panel empty">
               <Icon name="orchestrator" />
               <span>No runs on this session.</span>
@@ -218,7 +229,7 @@ export function SessionRuns({
           warn={rerun.again ? COMPLETE_AGAIN : undefined}
           onLaunched={(c, r) => {
             setRerun(null);
-            onLaunched({ wrapperId: c.wrapperId, label: c.label, at: r.at || Date.now() }, r);
+            onLaunched(pendingOf(c.label, session.id, r), r);
             setTick((n) => n + 1);
           }}
           onClose={() => setRerun(null)}
@@ -269,11 +280,11 @@ export function useRunNotices(api: Api, on: boolean) {
 }
 
 /* ---------- the runs page ---------- */
-// How far a launch's runs may seem to precede it, for the clocks of this browser and XNAT.
-const SKEW_MS = 2 * 60 * 1000;
 type Placed = Run & { project: string };
 export interface Launch {
   key: string;
+  /** XNAT's bulk launch ID, or '' for a run without one. */
+  launch: string;
   wrapperId: number;
   project: string;
   user: string;
@@ -294,6 +305,7 @@ export function launches(runs: Placed[]): Launch[] {
     const key = r.launch ? `${r.project}|${r.launch}` : `${r.project}|run:${r.id}`;
     const l = m.get(key) || {
       key,
+      launch: r.launch || '',
       wrapperId: r.wrapperId,
       project: r.project,
       user: r.user || '',
@@ -334,7 +346,8 @@ function Progress({ runs }: { runs: Run[] }) {
 }
 
 /** The user's runs, or every run XNAT shows them, in every project, as a table of launches,
- newest first; the launch picked opens beside it with its runs, and the run picked with its log. */
+ newest first, or only the launches the address names; the launch picked opens beside it with its
+ runs, and the run picked with its log. */
 export function RunsPage({ ctx }: { ctx: Ctx }) {
   const [mine, setMine] = useState(true);
   const [tick, setTick] = useState(0);
@@ -344,8 +357,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const [run, setRun] = useState<Run['id'] | null>(null);
   const [rerun, setRerun] = useState<Rerun | null>(null);
   const [cancelling, setCancelling] = useState<string | null>(null);
-  const command = ctx.route.command;
-  const since = ctx.route.since;
+  const named = ctx.route.launches;
   const got = useLoad(() => ctx.api.allRuns(mine), [mine], { refresh: tick, keep: true });
   const runs = useMemo(() => got.data?.runs || [], [got.data]);
   const ids = useMemo(
@@ -354,23 +366,26 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   );
   const known = useSessions(ctx.api, ids);
   const label = useCommandNames(ctx, runs);
-  const groups = launches(runs).filter(
+  const all = launches(runs);
+  const groups = all.filter(
     (l) =>
       (STATUS.find(([k]) => k === status) || STATUS[0])[2](l) &&
       (!where || l.project === where) &&
-      (!command || l.wrapperId === command) &&
-      (!since || (l.from >= since - SKEW_MS && l.user === xnatMe(ctx))),
+      (!named || named.includes(l.launch)),
   );
-  const waiting = !!since && !!got.data && !groups.length && recent(since);
+  // The named launches with no run yet, and those of their sessions XNAT gave up on.
+  const missing = got.data ? (named || []).filter((x) => !all.some((l) => l.launch === x)) : [];
+  const asked = useLoad(
+    () => (missing.length ? ctx.api.unstarted(missing) : Promise.resolve([])),
+    [missing.join()],
+    { refresh: tick, keep: true },
+  );
+  const gone = (asked.data || []).filter((u) => missing.includes(u.launch));
+  const waiting = missing.some((x) => !gone.some((u) => u.launch === x));
   const live = waiting || runs.some(isLive);
   usePoll(() => setTick((n) => n + 1), pollMs(live, waiting));
-  const named = ctx.route.launch
-    ? groups.find((l) => l.key.endsWith(`|${ctx.route.launch}`))
-    : null;
   const open =
-    groups.find((l) => l.key === picked) ||
-    named ||
-    (since || groups.length === 1 ? groups[0] : null);
+    groups.find((l) => l.key === picked) || (named || groups.length === 1 ? groups[0] : null);
   const nameOf = (r: Run) => known.map.get(r.session)?.label || r.session;
   const projectName = (id: string) => ctx.projects.find((p) => p.id === id)?.name ?? id;
   const rerunLaunch = async (l: Launch) => {
@@ -413,9 +428,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       going.map((r) => ({ project: r.project, run: r })),
     );
     setCancelling(null);
-    ctx.toast(
-      `Cancelled ${fmt.plural(done.done, 'run')}.${done.refused ? ` XNAT did not let you cancel ${done.refused}: ${done.reason}` : ''}`,
-    );
+    ctx.toast(cancelledText(done));
     setTick((n) => n + 1);
   };
   const shownProjects = [...new Set(runs.map((r) => r.project))].sort();
@@ -466,9 +479,9 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
             </option>
           ))}
         </select>
-        {since && (
+        {named && (
           <button className="chip on" onClick={() => ctx.nav({ view: 'runs' })}>
-            {`Your launches since ${shortTime(since)}`}
+            {named.length === 1 ? 'This launch' : 'These launches'}
             <Icon name="x" />
           </button>
         )}
@@ -484,6 +497,12 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
           {`XNAT did not list the runs in ${got.data.failed.join(', ')}.`}
         </Notice>
       ) : null}
+      {got.data?.truncated && <Notice kind="info">Older runs aren't shown.</Notice>}
+      {gone.length > 0 && (
+        <Notice kind="warning">
+          {`${fmt.plural(new Set(gone.map((u) => u.session)).size, 'session')} did not start: ${gone[0].reason}`}
+        </Notice>
+      )}
       {got.error && <Failed error={got.error} />}
       {!got.data && <Loading what="your runs" />}
       {got.data && !groups.length && (
@@ -568,10 +587,10 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
           only={rerun.only}
           title={`Run ${rerun.command.label} again`}
           warn={rerun.again ? COMPLETE_AGAIN : undefined}
-          onLaunched={(c, r) => {
+          onLaunched={(_c, r) => {
             setRerun(null);
             ctx.toast(launchSummary(r));
-            ctx.nav({ view: 'runs', command: c.wrapperId, since: r.at || Date.now() });
+            ctx.nav({ view: 'runs', launches: launchesOf(r) });
           }}
           onClose={() => setRerun(null)}
         />
@@ -615,7 +634,6 @@ function LaunchPanel({
 }) {
   const going = l.runs.filter(isLive).length;
   const sessions = new Set(l.runs.map((r) => r.session)).size;
-  const ended = new Set(rerun.map((r) => RUN(r)[0]));
   const list = [...l.runs].sort(
     (a, b) =>
       Number(isLive(b)) - Number(isLive(a)) ||
@@ -637,7 +655,10 @@ function LaunchPanel({
         <span className="actions">
           {rerun.length > 0 && (
             <button className="btn sm primary" disabled={busy} onClick={onRerun}>
-              {`Rerun ${fmt.num(rerun.length)} ${ended.size > 1 ? 'failed or cancelled' : ended.has('Cancelled') ? 'cancelled' : 'failed'}`}
+              {rerunText(
+                rerun.length,
+                rerun.map((r) => RUN(r)[0]),
+              )}
             </button>
           )}
           {going > 0 && (

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
-import { DownloadsButton, DownloadsPage } from './downloads';
+import { DownloadsButton, DownloadsPage } from './downloadlist';
 import { normalize, toPath, type Go } from './route';
 import { sampleApi } from './sample';
 import type { Api, DownloadRecord } from './types';

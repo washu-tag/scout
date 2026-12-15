@@ -5,14 +5,14 @@ from contextlib import asynccontextmanager
 
 import psycopg
 import pytest
-from data_explorer_app import notices
+from data_explorer_app import notices, process
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.db import MIGRATIONS, UNAVAILABLE, Database
 from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
 from data_explorer_app.worklists import Worklists
-from fakexnat import FakeXnat, install
+from fakexnat import FakeXnat, Session, install
 from fakexnat import User as XnatUser
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -893,7 +893,7 @@ def bulk(fake) -> list[tuple[str, str, dict]]:
     return [
         (user, path, json.loads(body))
         for method, path, _, body, user in fake.calls
-        if path.endswith("/bulklaunch")
+        if method == "POST" and path.endswith("/bulklaunch")
     ]
 
 
@@ -916,7 +916,7 @@ def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
             "bob",
             "/xapi/projects/P1/wrappers/4/root/session/bulklaunch",
             {
-                "x": "2",
+                "x": "1",
                 "session": '["/archive/experiments/E1", "/archive/experiments/E2"]',
             },
         )
@@ -943,6 +943,87 @@ def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
         f"/api/worklists/{qc}/launch", json={"sessions": ["E1"]}
     )
     assert refused.status_code == 400
+    assert len(bulk(launches)) == 1
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_a_scan_launch_records_each_sessions_scans_taken_and_refused(as_user, launches):
+    launches.refused_targets["/archive/experiments/E1/scans/4"] = "not this one"
+    launches.refused_targets["/archive/experiments/E2/scans/3"] = "no"
+    alice = as_user("alice")
+    scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
+    wid = make(alice, kind="process", command=scan)
+    targets = [
+        {"session": "E1", "scan": "3"},
+        {"session": "E1", "scan": "4"},
+        {"session": "E2", "scan": "3"},
+    ]
+    body = alice.post(f"/api/worklists/{wid}/launch", json={"scans": targets}).json()
+    assert (body["launchIds"], body["refused"]) == ({"E1": "bulk-1"}, {"E2": "no"})
+    items = {
+        i["id"]: (i["launchId"], i["launchError"], i["launchTargets"])
+        for i in alice.get(f"/api/worklists/{wid}").json()["items"]
+    }
+    assert items["E1"] == (
+        "bulk-1",
+        None,
+        {"launched": ["3"], "refused": {"4": "not this one"}},
+    )
+    assert items["E2"] == (None, "no", {"launched": [], "refused": {"3": "no"}})
+    assert items["E3"] == (None, None, None)
+    session = alice.post(
+        f"/api/worklists/{make(alice, kind='process', command=DEBUG)}/launch",
+        json={"sessions": ["E1"]},
+    )
+    assert session.status_code == 200
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_a_worklist_launches_with_its_kept_inputs_and_only_a_typed_password(
+    as_user, launches
+):
+    launches.launch_ui["4"] = {
+        "input-config": [
+            {"name": "x", "input-type": "text", "user-settable": True},
+            {"name": "secret", "input-type": "password", "user-settable": True},
+            {"name": "y", "input-type": "text", "user-settable": True},
+        ],
+        "input-values": [],
+    }
+    alice = as_user("alice")
+    wid = make(alice, kind="process", command={**DEBUG, "inputs": {"x": "1"}})
+    alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
+    typed = {"x": "2", "secret": "pw", "y": "3"}
+    bob = as_user("bob")
+    assert (
+        bob.post(
+            f"/api/worklists/{wid}/launch", json={"sessions": ["E1"], "inputs": typed}
+        ).status_code
+        == 200
+    )
+    assert bulk(launches)[0][2] == {
+        "x": "1",
+        "secret": "pw",
+        "session": '["/archive/experiments/E1"]',
+    }
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_a_worklist_launches_only_on_scans_its_choice_picks(as_user, launches):
+    for sid in ("E1", "E2"):
+        launches.sessions[sid] = Session(sid, "xnat:mrSessionData", "P1", sid, "S", "S")
+        launches.scans[sid] = [
+            {"ID": "3", "type": "T1", "series_description": "T1 MPRAGE"},
+            {"ID": "4", "type": "FLAIR", "series_description": "AX FLAIR"},
+        ]
+    alice = as_user("alice")
+    scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
+    wid = make(alice, kind="process", command={**scan, "scans": "mprage"})
+    url = f"/api/worklists/{wid}/launch"
+    picked = [{"session": "E1", "scan": "3"}, {"session": "E2", "scan": "3"}]
+    assert alice.post(url, json={"scans": picked}).status_code == 200
+    other = alice.post(url, json={"scans": [{"session": "E1", "scan": "4"}]})
+    assert other.status_code == 400
     assert len(bulk(launches)) == 1
 
 
@@ -990,6 +1071,41 @@ def test_the_launch_marker_is_not_written_directly(as_user, launches):
         f"/api/worklists/{wid}", json={"kind": "process", "command": other}
     )
     assert changed.status_code == 409
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_the_command_cant_change_while_a_launch_waits_on_xnat(
+    as_user, launches, monkeypatch
+):
+    alice = as_user("alice")
+    wid = make(alice, kind="process", command=DEBUG)
+    other = {**DEBUG, "wrapperId": 5, "label": "debug-scan"}
+    url = f"/api/worklists/{wid}"
+    during = []
+    launch = process.launch
+
+    async def slow(*args, **kwargs):
+        change = {"kind": "process", "command": other}
+        try:
+            await alice.app.state.worklists.update("alice", wid, change)
+            during.append(200)
+        except HTTPException as exc:
+            during.append(exc.status_code)
+        return await launch(*args, **kwargs)
+
+    monkeypatch.setattr(process, "launch", slow)
+    launches.down_projects.add("P1")
+    failed = alice.post(f"{url}/launch", json={"sessions": ["E1"]})
+    assert failed.status_code == 502
+    assert during[0] == 409
+    w = alice.get(url).json()
+    assert (w["launchedAt"], w["command"]["wrapperId"]) == (None, 4)
+    launches.down_projects.clear()
+    assert alice.post(f"{url}/launch", json={"sessions": ["E1"]}).status_code == 200
+    assert during[1] == 409
+    assert (
+        alice.patch(url, json={"kind": "process", "command": other}).status_code == 409
+    )
 
 
 @pytest.mark.parametrize("outage", [PoolTimeout, psycopg.OperationalError])

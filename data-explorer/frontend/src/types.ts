@@ -148,6 +148,8 @@ export interface Quick {
   projects: { id: string; name: string }[];
   subjects: { id: string; label: string; project: string }[];
   sessions: Session[];
+  /** The session types XNAT failed to search. */
+  partial?: string[];
 }
 
 export interface Scan {
@@ -365,8 +367,8 @@ export interface Launched {
    it didn't. */
   launchIds?: Record<string, string>;
   refused?: Record<string, string>;
-  /** When the launch started, by this browser's clock. */
-  at?: number;
+  /** For scan targets, each session's scans XNAT took and refused. */
+  scans?: Record<string, LaunchTargets>;
   /** Scans the choice picked whose type XNAT doesn't take the command for, left out. */
   skipped?: number;
 }
@@ -468,6 +470,24 @@ export interface WorklistItem {
   /** That launch's ID in XNAT, which its runs carry as `launch`, or why XNAT started nothing. */
   launchId?: string | null;
   launchError?: string | null;
+  /** For a scan command, the scans of that launch XNAT took and those it refused, with why. */
+  launchTargets?: LaunchTargets | null;
+  /** On the page: the targets of that launch XNAT gave up on before a run. */
+  unstarted?: Unstarted | null;
+}
+
+export interface LaunchTargets {
+  launched: string[];
+  refused: Record<string, string>;
+}
+
+/** How many targets of one of the user's launches on a session XNAT gave up on before it made a
+ run, and why. */
+export interface Unstarted {
+  launch: string;
+  session: string;
+  count: number;
+  reason: string;
 }
 
 export interface Member {
@@ -612,7 +632,11 @@ export interface Api extends ListStore {
   /** The first ``limit`` sessions of a project view, in its order, by ID. */
   projectSessionIds(project: string, query: SessionQuery, limit: number): Promise<string[]>;
   projectSubjects(project: string, query: SubjectQuery): Promise<SubjectPage>;
-  subjectSessions(project: string, subject: string): Promise<Session[]>;
+  /** A subject's sessions, and the session types XNAT failed to search for them. */
+  subjectSessions(
+    project: string,
+    subject: string,
+  ): Promise<{ rows: Session[]; partial: string[] }>;
   /** The sessions the user can read, of those asked for; a missing one is not visible or gone. */
   lookup(ids: string[]): Promise<Session[]>;
   session(id: string): Promise<Session | null>;
@@ -656,8 +680,13 @@ export interface Api extends ListStore {
     scan?: string,
   ): Promise<CommandInput[]>;
   runs(project: string): Promise<Run[]>;
-  /** The user's runs, or every run they may see, in every project, and the projects XNAT didn't list. */
-  allRuns(mine: boolean): Promise<{ runs: (Run & { project: string })[]; failed: string[] }>;
+  /** The user's runs, or every run they may see, in every project, the projects XNAT didn't list,
+   and whether XNAT's listing left older runs out. */
+  allRuns(
+    mine: boolean,
+  ): Promise<{ runs: (Run & { project: string })[]; failed: string[]; truncated?: boolean }>;
+  /** The sessions of the user's own launches, by launch ID, that XNAT gave up on before a run. */
+  unstarted(launches: string[]): Promise<Unstarted[]>;
   /** Tells the launchpad of the user's launches that have ended; says how many are still going. */
   notifyRuns(): Promise<{ pending: number; sent: number }>;
   /** The names of a command's wrappers, to label its runs. */

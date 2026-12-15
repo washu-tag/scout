@@ -351,6 +351,7 @@ class Worklists:
                     "launchedAt": iso(i["launched_at"]),
                     "launchId": i["launch_id"],
                     "launchError": i["launch_error"],
+                    "launchTargets": i["launch_targets"],
                 }
                 for i in shown
             ],
@@ -437,23 +438,42 @@ class Worklists:
                     await self._event(conn, wid, username, key)
 
     async def launching(self, username: str, worklist_id: str) -> tuple[dict, set[str]]:
-        """What a member launches from a processing worklist: its command, and its sessions."""
+        """What a member launches from a processing worklist: its command, and its sessions. The
+        worklist counts as launched from here on, so its task can't change while XNAT answers;
+        `not_launched` undoes that for a launch that recorded nothing."""
         wid = _id(worklist_id)
-        async with self.connection() as conn:
+        async with self.connection() as conn, conn.transaction():
             await self._role(conn, wid, username)
             w = await (
                 await conn.execute(
-                    "SELECT kind, command FROM worklists WHERE id = %s", (wid,)
+                    "SELECT kind, command FROM worklists WHERE id = %s FOR UPDATE",
+                    (wid,),
                 )
             ).fetchone()
+            if w["kind"] != "process" or not w["command"]:
+                raise _bad("Only a processing worklist launches a command.")
+            await conn.execute(
+                "UPDATE worklists SET launched_at = coalesce(launched_at, now())"
+                " WHERE id = %s",
+                (wid,),
+            )
             items = await (
                 await conn.execute(
                     "SELECT session_id FROM items WHERE worklist_id = %s", (wid,)
                 )
             ).fetchall()
-        if w["kind"] != "process" or not w["command"]:
-            raise _bad("Only a processing worklist launches a command.")
         return w["command"], {i["session_id"] for i in items}
+
+    async def not_launched(self, worklist_id: str) -> None:
+        """Undoes `launching` for a launch that recorded nothing, where nothing was launched
+        from the worklist before."""
+        wid = _id(worklist_id)
+        async with self.connection() as conn:
+            await conn.execute(
+                "UPDATE worklists SET launched_at = NULL WHERE id = %s AND NOT EXISTS"
+                " (SELECT 1 FROM items WHERE worklist_id = %s AND launched_by IS NOT NULL)",
+                (wid, wid),
+            )
 
     async def launched(
         self,
@@ -461,11 +481,13 @@ class Worklists:
         worklist_id: str,
         launch_ids: dict[str, str],
         refused: dict[str, str],
+        scans: dict[str, dict],
         count: int,
         at: datetime,
     ) -> str | None:
         """Records a member's launch: when it started and who launched each session, with the
-        bulk launch XNAT ran it in, or why XNAT started nothing on it."""
+        bulk launch XNAT ran it in, or why XNAT started nothing on it, and for a scan command the
+        scans XNAT took and refused."""
         wid = _id(worklist_id)
         async with self.connection() as conn, conn.transaction():
             await self._role(conn, wid, username)
@@ -479,9 +501,18 @@ class Worklists:
             async with conn.cursor() as cur:
                 await cur.executemany(
                     "UPDATE items SET launched_by = %s, launched_at = %s, launch_id = %s,"
-                    " launch_error = %s WHERE worklist_id = %s AND session_id = %s",
+                    " launch_error = %s, launch_targets = %s"
+                    " WHERE worklist_id = %s AND session_id = %s",
                     [
-                        (username, at, launch_ids.get(s), refused.get(s), wid, s)
+                        (
+                            username,
+                            at,
+                            launch_ids.get(s),
+                            refused.get(s),
+                            Jsonb(scans[s]) if s in scans else None,
+                            wid,
+                            s,
+                        )
                         for s in {**launch_ids, **refused}
                     ],
                 )

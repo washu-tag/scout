@@ -2,8 +2,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Ctx } from './ctx';
 import { contents } from './dicom';
-import { DownloadManager, DownloadsButton, DownloadsPage } from './downloads';
-import { ProjectPage } from './explorer';
+import { DownloadsButton, DownloadsPage } from './downloadlist';
+import { DownloadManager } from './downloads';
+import { ProjectPage, useRouteSession } from './explorer';
 import { EMPTY_FILTER } from './filters';
 import { Find } from './find';
 import { fmt } from './format';
@@ -11,7 +12,7 @@ import { errorText } from './http';
 import { INACTIVE } from './inactive';
 import { fromPath, normalize, toPath, type Go, type Route } from './route';
 import { RunsButton, RunsPage, useRunNotices } from './runs';
-import type { Api, Me, Project, Session } from './types';
+import type { Api, Me, Project } from './types';
 import {
   Broken,
   Failed,
@@ -228,17 +229,14 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     () => (inSubject ? api.subjectSessions(route.project!, route.subject!) : Promise.resolve(null)),
     [inSubject, route.project, route.subject],
   );
-  const shown = useLoad(async (): Promise<Session | null> => {
-    if (!route.session) return null;
-    const near = inSubject
-      ? (await api.subjectSessions(route.project!, route.subject!).catch(() => [])).find(
-          (s) => s.id === route.session,
-        )
-      : undefined;
-    return near || api.session(route.session);
-  }, [inSubject, route.project, route.subject, route.session]);
+  const shown = useRouteSession(
+    api,
+    route.project ?? '',
+    inSubject ? route.subject : undefined,
+    route.session,
+  );
   const session = shown.data;
-  const subjectLabel = session?.subjectLabel || siblings.data?.[0]?.subjectLabel;
+  const subjectLabel = session?.subjectLabel || siblings.data?.rows[0]?.subjectLabel;
   const scans = useLoad(
     () => (route.session ? api.scans(route.session) : Promise.resolve(null)),
     [route.session],
@@ -330,7 +328,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       go: { project: project.id, subject: route.subject, session: route.session },
       items: siblings.data
         ? () =>
-            siblings.data!.map((s) => ({
+            siblings.data!.rows.map((s) => ({
               key: s.id,
               title: s.label,
               sub: `${fmt.date(s.date)} · ${s.modality}`,

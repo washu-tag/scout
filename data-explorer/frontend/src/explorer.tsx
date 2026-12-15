@@ -9,10 +9,10 @@ import { fmt, parseDate, sortedBy } from './format';
 import { errorText } from './http';
 import { isInactive, shownProject } from './inactive';
 import { legacyItems } from './links';
-import { ProcessingTab } from './process';
+import { ProcessingTab } from './processingtab';
 import type { Go, ProjectTab } from './route';
 import { ScanView, SessionDetail } from './session';
-import type { Project, Session, Subject } from './types';
+import type { Api, Project, Session, Subject } from './types';
 import {
   Failed,
   Gone,
@@ -37,7 +37,8 @@ import {
   usePage,
   useSlow,
 } from './ui';
-import { Incoming, People, Reading, SessionsTable } from './views';
+import { People } from './people';
+import { Incoming, Reading, SessionsTable } from './views';
 import { AddToWorklist } from './worklists';
 
 export function ProjectPage({ ctx }: { ctx: Ctx }) {
@@ -316,12 +317,11 @@ const ageInDays = (d: string | null | undefined) => {
 const isNew = (d: string | null | undefined) => (ageInDays(d) ?? Infinity) < NEW_DAYS;
 
 /** The session the route names: from the subject's sessions when they hold it, else from XNAT. */
-function useRouteSession(ctx: Ctx, project: string, subject?: string, session?: string) {
-  const { api } = ctx;
+export function useRouteSession(api: Api, project: string, subject?: string, session?: string) {
   return useLoad(async (): Promise<Session | null> => {
     if (!session) return null;
     const near = subject
-      ? (await api.subjectSessions(project, subject).catch(() => [] as Session[])).find(
+      ? (await api.subjectSessions(project, subject).catch(() => null))?.rows.find(
           (s) => s.id === session,
         )
       : undefined;
@@ -353,10 +353,10 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
     [project.id, route.subject],
   );
   const sessions = useMemo(
-    () => (own.data ? sortedBy(own.data, (s) => s.date || '', -1) : null),
+    () => (own.data ? sortedBy(own.data.rows, (s) => s.date || '', -1) : null),
     [own.data],
   );
-  const shown = useRouteSession(ctx, project.id, route.subject, route.session);
+  const shown = useRouteSession(api, project.id, route.subject, route.session);
   const session = shown.data;
   // A link to a session without its subject, as from a notice, opens beside its subject.
   const subjectOf = route.session && !route.subject ? session?.subjectId : undefined;
@@ -549,6 +549,7 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
             </div>
           </div>
           {own.loading && <Skeleton rows={4} label="Loading sessions" />}
+          <NotSearched types={own.data?.partial} />
           {own.error && (
             <div style={{ padding: '12px' }}>
               <Failed error={own.error} />

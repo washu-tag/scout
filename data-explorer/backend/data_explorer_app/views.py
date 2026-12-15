@@ -9,7 +9,9 @@ from fastapi import HTTPException
 
 from . import search, xnat
 from .search import (
+    EXTRA_COLUMNS,
     INACTIVE_ID,
+    REST_COLUMNS,
     SUBJECT,
     Filters,
     Searches,
@@ -19,6 +21,8 @@ from .search import (
     contains,
     criterion,
     in_projects,
+    is_session,
+    rest_session,
     session_columns,
     subject_columns,
 )
@@ -26,8 +30,6 @@ from .search import (
 SESSION_FACETS = ("modality", "date")
 FIND_FACETS = ("modality", "project", "date")
 SUBJECT_SORTS = ("label", "inserted")
-REST_COLUMNS = "ID,label,project,date,xsiType,subject_ID,subject_label,insert_date"
-EXTRA_COLUMNS = ",modality,dcmAccessionNumber,session_type"
 # With only these columns, a project's listing names its sessions by their labels there.
 PROJECT_LABEL_COLUMNS = "ID,label,project,subject_label"
 QUICK_PROJECTS, QUICK_SUBJECTS, QUICK_SESSIONS = 8, 10, 10
@@ -192,7 +194,8 @@ async def project_subjects(
         number == 1,
     )
     if labelled is None and viewer.settings.merge_inactive_subjects:
-        return await _merged_subjects(viewer, saved, scope, desc, number, size)
+        by_label = desc and sort == "label"
+        return await _merged_subjects(viewer, saved, scope, by_label, number, size)
     rows = await search.page(viewer, saved, sort, desc, number, size)
 
     def value(part: search.Part, row: dict, header: str) -> str:
@@ -223,7 +226,7 @@ async def _merged_subjects(
 ) -> dict:
     """Inactive projects' subjects as one per label, for sites whose labels there name the
     patient: the label facet gives every label and how many subjects hold it, so pages and the
-    total count labels. In label order whatever the sort."""
+    total count labels. In label order, reversed with `desc`."""
     found = await search.facets(viewer, saved, ("label",))
     labels = sorted(
         (f for f in found["label"] if xnat.XNAT_ID.fullmatch(f["value"])),
@@ -269,27 +272,6 @@ async def _merged_subjects(
     }
 
 
-def rest_session(r: dict) -> dict[str, str]:
-    xsi = str(r.get("xsiType") or "")
-    return {
-        "id": str(r.get("ID") or ""),
-        "label": str(r.get("label") or ""),
-        "project": str(r.get("project") or ""),
-        "subjectId": str(r.get("subject_ID") or ""),
-        "subjectLabel": str(r.get("subject_label") or ""),
-        "date": str(r.get("date") or ""),
-        "modality": str(r.get("modality") or search.MODALITY_OF.get(xsi.lower(), "")),
-        "accession": str(r.get("dcmAccessionNumber") or ""),
-        "type": str(r.get("session_type") or ""),
-        "inserted": str(r.get("insert_date") or ""),
-        "xsiType": xsi,
-    }
-
-
-def _is_session(r: dict) -> bool:
-    return str(r.get("xsiType") or "").lower().endswith("sessiondata")
-
-
 async def _listing(viewer: Viewer, path: str, params: dict[str, str]) -> list[dict]:
     try:
         found = await xnat.json_get(viewer.settings, viewer.token, path, params)
@@ -318,13 +300,14 @@ async def _experiments(viewer: Viewer, path: str, params: dict[str, str]) -> lis
         if exc.status_code not in (400, 502):
             raise
         rows = await _listing(viewer, path, {**params, "columns": REST_COLUMNS})
-    return [rest_session(r) for r in rows if _is_session(r)]
+    return [rest_session(r) for r in rows if is_session(r)]
 
 
 async def subject_sessions(viewer: Viewer, project: str, subject: str) -> dict:
     scope = viewer.project_scope(project)
     if project == INACTIVE_ID:
-        return {"rows": await _inactive_subject_sessions(viewer, scope, subject)}
+        rows, partial = await _inactive_subject_sessions(viewer, scope, subject)
+        return {"rows": rows, "partial": partial}
     if not xnat.XNAT_ID.fullmatch(subject):
         raise HTTPException(404, "Not found in XNAT.")
     path = f"/data/projects/{project}/subjects/{subject}/experiments"
@@ -339,14 +322,15 @@ async def subject_sessions(viewer: Viewer, project: str, subject: str) -> dict:
         s["label"] = str(here.get("label") or s["label"])
         s["subjectLabel"] = str(here.get("subject_label") or s["subjectLabel"])
     sessions.sort(key=lambda s: (s["date"], s["id"]), reverse=True)
-    return {"rows": sessions}
+    return {"rows": sessions, "partial": []}
 
 
 async def _inactive_subject_sessions(
     viewer: Viewer, scope: tuple[str, ...], subject: str
-) -> list[dict]:
+) -> tuple[list[dict], list[str]]:
     """A subject in Inactive projects: an XNAT subject ID, or when the site merges subjects by
-    label, `label:` and the label, for that subject in every inactive project."""
+    label, `label:` and the label, for that subject in every inactive project; and the session
+    types XNAT failed to search."""
     label = subject.removeprefix("label:") if subject.startswith("label:") else None
     if not xnat.XNAT_ID.fullmatch(label if label is not None else subject):
         raise HTTPException(404, "Not found in XNAT.")
@@ -363,10 +347,11 @@ async def _inactive_subject_sessions(
         part = search.Part(xsi, "", 0, {h: h for h in rows[0]} if rows else {})
         return [search.session(r, part) for r in rows]
 
-    found = [s for rows in (await search.per_type(viewer.types, one))[0] for s in rows]
+    lists, skipped = await search.per_type(viewer.types, one)
+    found = [s for rows in lists for s in rows]
     found.sort(key=lambda s: (s["date"], s["id"]), reverse=True)
     await search.relabel(viewer, found, scope)
-    return found
+    return found, list(skipped)
 
 
 def find_filters(viewer: Viewer, body: dict) -> Filters:
@@ -626,18 +611,21 @@ async def quick(viewer: Viewer, shown: list[dict], q: str) -> dict:
             )
             return [s for rows in found for s in rows]
 
-        found, _ = await search.per_type(viewer.types, one)
+        found, skipped = await search.per_type(viewer.types, one)
         unique = {s["id"]: s for rows in found for s in rows}
         picked = _ranked(list(unique.values()), text, ("label", "accession"))
         picked = picked[:QUICK_SESSIONS]
         await search.relabel(viewer, picked, viewer.readable)
-        return picked
+        return picked, list(skipped)
 
-    found_subjects, found_sessions = await asyncio.gather(subjects(), sessions())
+    found_subjects, (found_sessions, partial) = await asyncio.gather(
+        subjects(), sessions()
+    )
     return {
         "projects": projects,
         "subjects": found_subjects,
         "sessions": found_sessions,
+        "partial": partial,
     }
 
 

@@ -19,7 +19,7 @@ import { LegacyLink, WorkstationModal, openWorkstation } from './links';
 import { pool } from './pool';
 import { remember } from './lists';
 import { RunMenu } from './process';
-import { SessionRuns, launchSummary, type Pending } from './runs';
+import { SessionRuns, launchSummary, pendingOf, type Pending } from './runs';
 import { bySeries, isRoutine } from './scans';
 import type { DicomTag, FileEntry, FileGroup, Scan, Session } from './types';
 import { Failed, Icon, Loading, Mod, Modal, Pill, QTONE, Thumb, Tile, copy, useLoad } from './ui';
@@ -286,9 +286,8 @@ export function QualitySelect({ ctx, session, scan }: { ctx: Ctx; session: Sessi
 }
 
 /** A session's annotation scans, each with the scan it was drawn on: the one whose series its
- header refers to, else, where the header can't be read or names no series, the one Workstation's
- scan numbering names. Reads only the annotations' headers, or ``only``'s. Sources are unknown
- until those are in. */
+ header refers to, else none. Reads only the annotations' headers, or ``only``'s. Sources are
+ unknown until those are in. */
 export function useAnnotations(
   ctx: Ctx,
   session: Session,
@@ -302,7 +301,7 @@ export function useAnnotations(
       const refs = await ctx.api.dicomHeader(session, a.scan).then(referencedSeries, () => null);
       const drawnOn =
         refs && (scans || []).find((s) => s.id !== a.scan.id && s.uid && refs.has(s.uid));
-      sources.set(a.scan.id, refs?.size ? (drawnOn?.id ?? null) : a.source);
+      sources.set(a.scan.id, drawnOn?.id ?? null);
     });
     return sources;
   }, [session.id, found.map((a) => a.scan.id).join()]);
@@ -320,9 +319,20 @@ export function SessionDetail({
   session: Session;
   tab?: SessionTab;
 }) {
-  const scans = useLoad(() => ctx.api.scans(session.id), [session.id]);
-  const extras = useLoad(() => ctx.api.extras(session.id), [session.id]);
-  const files = useLoad(() => ctx.api.files(session.id), [session.id]);
+  // Bumped when one of the session's runs ends, which may have added to what it holds.
+  const [rev, setRev] = useState(0);
+  const scans = useLoad(() => ctx.api.scans(session.id), [session.id], {
+    refresh: rev,
+    keep: true,
+  });
+  const extras = useLoad(() => ctx.api.extras(session.id), [session.id], {
+    refresh: rev,
+    keep: true,
+  });
+  const files = useLoad(() => ctx.api.files(session.id), [session.id], {
+    refresh: rev,
+    keep: true,
+  });
   useEffect(() => remember(session.id), [session.id]);
   const x = extras.data || { assessors: [], resources: [] };
   const [tab, setTab] = useState<SessionTab>(first || 'scans');
@@ -412,11 +422,7 @@ export function SessionDetail({
               ctx={ctx}
               sessions={[session]}
               onLaunched={(command, r) => {
-                setPending({
-                  wrapperId: command.wrapperId,
-                  label: command.label,
-                  at: r.at || Date.now(),
-                });
+                setPending(pendingOf(command.label, session.id, r));
                 setTab('runs');
                 ctx.toast(launchSummary(r));
               }}
@@ -567,6 +573,10 @@ export function SessionDetail({
           onLaunched={(p, r) => {
             setPending(p);
             ctx.toast(launchSummary(r));
+          }}
+          onEnded={() => {
+            ctx.api.refresh(session.id);
+            setRev((n) => n + 1);
           }}
         />
       )}

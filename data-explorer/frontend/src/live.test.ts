@@ -119,7 +119,12 @@ describe('per-view reads', () => {
   const projects = {
     projects: [
       { id: 'P1', name: 'One', role: 'owner' },
-      { id: 'OLD', name: 'Old', role: 'owner', inactive: true },
+      {
+        id: '~inactive',
+        name: 'Inactive projects',
+        role: 'viewer',
+        parts: [{ id: 'OLD', role: 'owner' }],
+      },
     ],
   };
 
@@ -473,5 +478,71 @@ describe('Incoming', () => {
     const base = '/api/incoming/P1/20260101_101010123/S1_MR';
     expect(calls).toContainEqual(['POST', base + '/archive', { merge: true, subject: null }]);
     expect(calls).toContainEqual(['DELETE', base, undefined]);
+  });
+});
+
+describe("a download's progress", () => {
+  it('reports an ended session without sending the tab to sign in', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ detail: 'Sign in.' }), { status: 440 })),
+    );
+    sessionStorage.removeItem('data-explorer-signin');
+    const before = window.location.href;
+    await expect(
+      liveApi().updateDownload('d1', { status: 'running' } as never),
+    ).rejects.toMatchObject({ status: 440 });
+    expect(window.location.href).toBe(before);
+    expect(sessionStorage.getItem('data-explorer-signin')).toBeNull();
+  });
+});
+
+describe("a session's reads", () => {
+  it('are read again after a while, and all of them at once when the session is refreshed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const scan = { id: '3' } as Scan;
+    const calls = stub({
+      '/api/sessions/E1/scans': { scans: [] },
+      '/api/sessions/E1/files': { groups: [] },
+      '/api/sessions/E1/extras': { assessors: [], resources: [] },
+      '/api/sessions/E1/scans/3/resources': { resources: [] },
+      '/api/sessions/E1/scans/3/images': { urls: [] },
+      '/api/sessions/E1/scans/3/dicom': { tags: [] },
+      '/api/sessions/E10/scans/3/images': { urls: [] },
+      '/api/incoming': { sessions: [] },
+      '/api/projects/P1/people': { people: [] },
+    });
+    const api = liveApi();
+    const s = { id: 'E1', project: 'P1' } as Session;
+    const readAll = () =>
+      Promise.all([
+        api.scans('E1'),
+        api.files('E1'),
+        api.extras('E1'),
+        api.scanResources('E1', '3'),
+        api.images('E1', scan),
+        api.dicomHeader(s, scan),
+        api.images('E10', scan),
+        api.prearchive(),
+        api.people('P1'),
+      ]);
+    await readAll();
+    await readAll();
+    expect(calls).toHaveLength(9);
+    api.refresh('E1');
+    await readAll();
+    expect(calls.filter((u) => u.startsWith('/api/sessions/E1/'))).toHaveLength(12);
+    expect(calls.filter((u) => u.startsWith('/api/sessions/E10/'))).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(FRESH_MS);
+    await readAll();
+    for (const u of [
+      '/api/sessions/E1/scans',
+      '/api/sessions/E1/files',
+      '/api/sessions/E1/extras',
+      '/api/incoming',
+      '/api/projects/P1/people',
+    ])
+      expect(calls.filter((c) => c.split('?')[0] === u).length).toBeGreaterThanOrEqual(2);
+    expect(calls.filter((c) => c === '/api/incoming')).toHaveLength(2);
   });
 });

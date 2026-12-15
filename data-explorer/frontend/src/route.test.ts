@@ -88,25 +88,15 @@ describe('routes', () => {
   });
 });
 
-it("keeps the runs page's command and time in the address", () => {
-  const path = toPath(normalize({ view: 'runs', command: 9, since: 1765467000000 }));
-  expect(path).toBe('/runs?command=9&since=1765467000000');
+it('keeps the launches the runs page shows in its address, one per project', () => {
+  const path = toPath(normalize({ view: 'runs', launches: ['bulk-alex123', 'bulk-alex124'] }));
+  expect(path).toBe('/runs?launch=bulk-alex123&launch=bulk-alex124');
   const [pathname, search] = path.split('?');
-  expect(fromPath(pathname, search)).toEqual({ view: 'runs', command: 9, since: 1765467000000 });
-});
-
-it('reads only numbers for the runs page', () => {
-  expect(fromPath('/runs', 'command=9x&since=-1')).toEqual({
+  expect(fromPath(pathname, '?' + search)).toEqual({
     view: 'runs',
-    command: undefined,
-    since: undefined,
+    launches: ['bulk-alex123', 'bulk-alex124'],
   });
-});
-
-it('keeps the launch a notice links to in the runs address', () => {
-  const path = toPath(normalize({ view: 'runs', launch: 'bulk-alex123' }));
-  expect(path).toBe('/runs?launch=bulk-alex123');
-  const [pathname, search] = path.split('?');
-  expect(fromPath(pathname, '?' + search)).toMatchObject({ view: 'runs', launch: 'bulk-alex123' });
-  expect(fromPath('/runs', '?launch=a%3Cb').launch).toBeUndefined();
+  expect(fromPath('/runs', '?launch=bulk-alex123').launches).toEqual(['bulk-alex123']);
+  expect(fromPath('/runs', '?launch=a%3Cb&launch=ok').launches).toEqual(['ok']);
+  expect(fromPath('/runs', '?since=1765467000000')).toEqual({ view: 'runs' });
 });

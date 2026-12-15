@@ -2,7 +2,7 @@
  the task on every session: scan QC, annotation in XNAT Workstation, or an XNAT container run. Owners share a worklist, assign its sessions and change the task; readers take
  the next session and work it. A worklist holds session references only: everyone sees just the
  sessions their own XNAT access shows. Annotations and runs live in XNAT and are read back. */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Ctx, Worklists } from './ctx';
 import { EMPTY_FILTER, describeFilter } from './filters';
 import { errorText } from './http';
@@ -27,6 +27,7 @@ import type {
   WorklistKind,
   WorklistPatch,
   WorklistSummary,
+  Unstarted,
 } from './types';
 import {
   Avatar,
@@ -146,55 +147,105 @@ const normalize = (w: Worklist | LoadedWorklist): LoadedWorklist => ({
 /* ---------- runs from XNAT, for processing worklists ---------- */
 /** A worklist's runs by session, newest first. */
 type RunMap = Map<string, Run[]>;
+/** The worklist with, on each item, what XNAT gave up on of its latest launch before a run. */
+export const gaveUp = <W extends { items: WorklistItem[] }>(w: W, gone: Unstarted[]): W => {
+  if (!gone.length) return w;
+  const of = new Map(gone.map((g) => [`${g.session} ${g.launch}`, g]));
+  return {
+    ...w,
+    items: w.items.map((i) => {
+      const u = of.get(`${i.id} ${i.launchId}`);
+      return u ? { ...i, unstarted: u } : i;
+    }),
+  };
+};
+/** The XNAT project whose runs an item's are among. */
+export const projectOf = (i: WorklistItem, known: Known) => {
+  const s = known.map.get(i.id);
+  return s ? xnatProject(s) : i.project;
+};
+/** A processing worklist's runs, read project by project; a project XNAT fails to list is named
+ in ``failed``, keeps what was read of it before, and is read again. */
 export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
   const [runs, setRuns] = useState<RunMap | null>(null);
+  const [unstarted, setUnstarted] = useState<Unstarted[]>([]);
+  const [failed, setFailed] = useState<string[]>([]);
   const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
   const api = ctx.api;
+  const me = ctx.me.username;
   const projectKey =
     w && w.kind === 'process'
-      ? [
-          ...new Set(
-            w.items
-              .map((i) => {
-                const s = known.map.get(i.id);
-                return s ? xnatProject(s) : i.project;
-              })
-              .filter(Boolean),
-          ),
-        ].join()
+      ? [...new Set(w.items.map((i) => projectOf(i, known)).filter(Boolean))].join()
       : '';
   const wrapperId = w?.command?.wrapperId;
   const lastLaunch = w?.launchedAt;
+  // The reader's own launches from here, which are read again when one changes.
+  const mine =
+    w && w.kind === 'process'
+      ? w.items
+          .filter((i) => i.launchedBy === me && i.launchId)
+          .map((i) => `${i.id} ${i.launchId}`)
+          .join('\n')
+      : '';
+  const items = useRef(w?.items || []);
+  const last = useRef<RunMap | null>(null);
+  useEffect(() => {
+    items.current = w?.items || [];
+    last.current = runs;
+  });
   useEffect(() => {
     if (!projectKey || wrapperId == null) return undefined;
     const stop = new AbortController();
     const m: RunMap = new Map();
+    const projects = projectKey.split(',');
+    const missed: string[] = [];
+    let first: unknown = null;
     pool(
-      projectKey.split(','),
+      projects,
       6,
       async (p) => {
-        for (const r of await api.runs(p))
-          if (r.wrapperId === wrapperId) m.set(r.session, [...(m.get(r.session) || []), r]);
+        try {
+          for (const r of await api.runs(p))
+            if (r.wrapperId === wrapperId) m.set(r.session, [...(m.get(r.session) || []), r]);
+        } catch (e) {
+          missed.push(p);
+          first ??= e;
+        }
       },
       { signal: stop.signal },
-    ).then(
-      () => {
-        if (stop.signal.aborted) return;
-        for (const l of m.values()) l.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
-        setRuns(m);
-        setError(null);
-      },
-      (e: Error) => {
-        if (!stop.signal.aborted) setError(e);
-      },
-    );
+    )
+      .then(async () => {
+        if (missed.length === projects.length) throw first;
+        if (missed.length)
+          for (const [sid, l] of last.current || []) if (!m.has(sid)) m.set(sid, l);
+        const waiting = items.current
+          .filter(
+            (i) => i.launchedBy === me && i.launchId && runState(me, i, m.get(i.id))[2] === 'live',
+          )
+          .map((i) => i.launchId!);
+        return waiting.length ? await api.unstarted([...new Set(waiting)]).catch(() => []) : [];
+      })
+      .then(
+        (gone) => {
+          if (stop.signal.aborted) return;
+          for (const l of m.values()) l.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+          setRuns(m);
+          setUnstarted(gone);
+          setFailed(missed.sort());
+          setError(null);
+        },
+        (e: Error) => {
+          if (!stop.signal.aborted) setError(e);
+        },
+      );
     return () => stop.abort();
-  }, [api, projectKey, wrapperId, tick, lastLaunch]);
-  const me = ctx.me.username;
-  const live = !!runs && !!w && w.items.some((i) => runState(me, i, runs.get(i.id))[2] === 'live');
-  usePoll(() => setTick((n) => n + 1), live ? 10000 : null);
-  return { runs, error, reload: () => setTick((n) => n + 1) };
+  }, [api, projectKey, wrapperId, tick, lastLaunch, mine, me]);
+  const shown = w && gaveUp(w, unstarted);
+  const live =
+    !!runs && !!shown && shown.items.some((i) => runState(me, i, runs.get(i.id))[2] === 'live');
+  usePoll(() => setTick((n) => n + 1), live || failed.length || error ? 10000 : null);
+  return { runs, unstarted, failed, error, reload: () => setTick((n) => n + 1) };
 }
 export type Runs = ReturnType<typeof useRuns>;
 

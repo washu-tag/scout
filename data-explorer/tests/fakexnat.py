@@ -92,6 +92,8 @@ class FakeXnat:
         self.files: dict[str, bytes] = {}
         # Whether the site restricts a project's people to administrators.
         self.people_hidden = False
+        # Whether /data/experiments fails.
+        self.listing_down = False
         self.catalogs: dict[str, tuple[str, dict]] = {}
         # Container Service: each project's runs, each run's successive logSince answers by
         # (run, file), the commands available, each command, each wrapper's bulk launcher
@@ -109,6 +111,9 @@ class FakeXnat:
         # (None: its read fails).
         self.workflows: list[dict] | None = []
         self.jobs: dict[str, str | None] = {}
+        # Projects whose Container Service answers fail, and whether commands' do.
+        self.down_projects: set[str] = set()
+        self.commands_down = False
 
     # Requests.
 
@@ -146,6 +151,8 @@ class FakeXnat:
         if path in ("/data/experiments", "/data/subjects") and self.cold_misses:
             self.cold_misses -= 1
             return httpx.Response(404, text="<html>Status page</html>")
+        if path == "/data/experiments" and self.listing_down:
+            return httpx.Response(500, text="<html>Status page</html>")
         if path == "/data/experiments":
             return self.experiments(user, params)
         if path == "/data/subjects":
@@ -360,11 +367,15 @@ class FakeXnat:
                 }
             )
         m = re.fullmatch(r"/xapi/commands/([^/]+)", path)
+        if m and self.commands_down:
+            return httpx.Response(502, text="<html>Bad gateway</html>")
         if m and m[1] in self.commands:
             return self.json(self.commands[m[1]])
         return httpx.Response(404, text="not here")
 
     def in_project(self, user, method, project, rest, params, body) -> httpx.Response:
+        if project in self.down_projects:
+            return httpx.Response(502, text="<html>Bad gateway</html>")
         if not self.reads(user, project):
             return self.refused()
         if rest == "containers":
@@ -746,6 +757,8 @@ class FakeXnat:
         return self.result([self.rest(s) for s in found])
 
     def experiments(self, user, params) -> httpx.Response:
+        if params.get("xsiType") in self.broken:
+            return httpx.Response(502, text="<html>Bad gateway</html>")
         found = [
             s
             for s in self.sessions.values()
@@ -754,6 +767,8 @@ class FakeXnat:
         for name, attr in (("label", "label"), ("dcmAccessionNumber", "accession")):
             if name in params:
                 found = [s for s in found if rest_like(params[name], getattr(s, attr))]
+        if "ID" in params:
+            found = [s for s in found if s.id in params["ID"].split(",")]
         return self.result(
             [self.rest(s) for s in found][: int(params.get("limit") or 10**6)]
         )

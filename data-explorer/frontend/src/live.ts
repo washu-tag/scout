@@ -1,5 +1,5 @@
 /* Live XNAT, read through the app's backend as the signed-in user. */
-import { foldInactive, foldSession, inactiveParts, xnatProject } from './inactive';
+import { foldSession, inactiveParts, xnatProject } from './inactive';
 import { ApiError, getJson, send, uuid } from './http';
 import { readRecent, remoteLists } from './lists';
 import type {
@@ -31,6 +31,7 @@ import type {
   SessionQuery,
   SubjectPage,
   SubjectQuery,
+  Unstarted,
 } from './types';
 
 // ROI collections, from XNAT's own viewer.
@@ -119,7 +120,7 @@ export function liveApi(): Api {
         const read = await getJson<{ projects: Project[] }>(
           `/api/projects${renew ? '?fresh=true' : ''}`,
         );
-        return foldInactive(read.projects, []).projects;
+        return read.projects;
       });
     },
     projectCounts: () =>
@@ -144,10 +145,10 @@ export function liveApi(): Api {
     },
     subjectSessions: (pid, sid) =>
       fresh(`subjs:${pid}/${sid}`, async () => {
-        const { rows } = await getJson<{ rows: Session[] }>(
+        const { rows, partial } = await getJson<{ rows: Session[]; partial?: string[] }>(
           `/api/projects/${enc(pid)}/subjects/${enc(sid)}/sessions`,
         );
-        return fold(rows || []);
+        return { rows: await fold(rows || []), partial: partial || [] };
       }),
     lookup: async (ids) => {
       const now = Date.now();
@@ -192,7 +193,7 @@ export function liveApi(): Api {
         return { ...r, sessions: await fold(r.sessions || []) };
       }),
     scans: (eid) =>
-      once('scans:' + eid, async () =>
+      fresh('scans:' + eid, async () =>
         (await getJson<{ scans: Scan[] }>(`/api/sessions/${enc(eid)}/scans`)).scans.map((s) => ({
           ...s,
           live: true,
@@ -228,7 +229,7 @@ export function liveApi(): Api {
         return urls.length ? { urls } : null;
       }),
     extras: (eid) =>
-      once('extras:' + eid, async () => {
+      fresh('extras:' + eid, async () => {
         const x = await getJson<{ assessors: Omit<Assessor, 'tone'>[]; resources: Resource[] }>(
           `/api/sessions/${enc(eid)}/extras`,
         );
@@ -241,7 +242,7 @@ export function liveApi(): Api {
         };
       }),
     people: (pid) =>
-      once(
+      fresh(
         'people:' + pid,
         async () =>
           (await getJson<{ people: ProjectPerson[] }>(`/api/projects/${enc(pid)}/people`)).people,
@@ -279,7 +280,7 @@ export function liveApi(): Api {
         send('POST', `/api/projects/${enc(pid)}/access/${enc(login)}`, { approve, role }),
       ),
     prearchive: () =>
-      once('prearc', async () =>
+      fresh('prearc', async () =>
         (
           await getJson<{ sessions: Omit<Prearchived, 'scans' | 'message'>[] }>('/api/incoming')
         ).sessions.map((x): Prearchived => ({ ...x, scans: null, message: '' })),
@@ -289,12 +290,15 @@ export function liveApi(): Api {
       waiting(send('POST', `${incoming(x)}/archive`, { merge, subject: subject || null })),
     deleteIncoming: (x) => waiting(send('DELETE', incoming(x))),
     files: (eid) =>
-      once(
+      fresh(
         'files:' + eid,
         async () =>
           (await getJson<{ groups: FileGroup[] }>(`/api/sessions/${enc(eid)}/files`)).groups,
       ),
-    refresh: (eid) => ['files:', 'extras:', 'scans:'].forEach((k) => cache.delete(k + eid)),
+    refresh: (eid) => {
+      for (const k of ['files:', 'extras:', 'scans:']) cache.delete(k + eid);
+      for (const k of ['res:', 'images:', 'dicom:']) forget(`${k}${eid}:`);
+    },
     commands: (project, xsiType) =>
       once(
         `cmd:${project}:${xsiType}`,
@@ -317,6 +321,12 @@ export function liveApi(): Api {
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
     allRuns: (mine) => getJson(`/api/process/runs?${qs({ mine: String(mine) })}`),
+    unstarted: async (launches) =>
+      (
+        await getJson<{ unstarted: Unstarted[] }>(
+          `/api/process/unstarted?${new URLSearchParams(launches.map((l) => ['launch', l]))}`,
+        )
+      ).unstarted,
     notifyRuns: () => send('POST', '/api/process/notify', {}),
     commandWrappers: (commandId) =>
       once(
@@ -351,7 +361,8 @@ export function liveApi(): Api {
     createDownload: (plan) => send('POST', '/api/downloads', plan),
     listDownloads: async () =>
       (await getJson<{ downloads: DownloadRecord[] }>('/api/downloads')).downloads,
-    updateDownload: (id, patch) => send('PATCH', `/api/downloads/${enc(id)}`, patch),
+    updateDownload: (id, patch) =>
+      send('PATCH', `/api/downloads/${enc(id)}`, patch, { quiet: true }),
     archiveSize: (plan) => send('POST', '/api/archive/size', plan),
     recordsZips: () => false,
     // The tab can ask before the page that opened it has finished saving the plan.
