@@ -4,6 +4,7 @@ import static org.keycloak.models.utils.KeycloakModelUtils.runJobInTransaction;
 
 import edu.washu.tag.keycloak.requiredactions.ScoutTermsRequiredAction;
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
@@ -60,6 +61,8 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
     private static final String EMAIL_TEMPLATE_PARAMETER_SCOUT_URL = "scoutUrl";
     private static final String EMAIL_TEMPLATE_PARAMETER_SCOUT_SITE = "scoutSite";
     private static final String EMAIL_TEMPLATE_PARAMETER_APPROVAL_URL = "approvalUrl";
+    private static final String EMAIL_TEMPLATE_PARAMETER_PRODUCT_NAME = "productName";
+    private static final String DEFAULT_PRODUCT_NAME = "XNAT";
     private static final String ENV_SCOUT_URL = "KC_SCOUT_URL";
     // Named pool for approval-email sends; ExecutorsProvider returns a shared
     // managed pool keyed by name and handles shutdown on server reload.
@@ -182,7 +185,7 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
                 return;
             }
 
-            Map<String, Object> bodyAttributes = createBodyAttributes(user);
+            Map<String, Object> bodyAttributes = createBodyAttributes(realm, user);
 
             sendUserPendingApprovalEmail(sess, realm, user, bodyAttributes);
             sendAdminApprovalEmail(sess, realm, bodyAttributes, user);
@@ -215,7 +218,7 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
                 log.warnf("User %s not found in realm %s. Unable to check scout-user group membership.", username, realm.getName());
                 return;
             }
-            Map<String, Object> bodyAttributes = createBodyAttributes(user);
+            Map<String, Object> bodyAttributes = createBodyAttributes(realm, user);
 
             if (event.getOperationType() == OperationType.CREATE) {
                 sendUserEnabledEmail(sess, realm, user, bodyAttributes);
@@ -242,9 +245,8 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
         try {
             EmailTemplateProvider emailTemplateProvider = session.getProvider(EmailTemplateProvider.class);
             emailTemplateProvider.setRealm(realm).setUser(user);
-            String subject = "XNAT Approval Pending";
             String bodyTemplate = "email-user-pending.ftl";
-            emailTemplateProvider.send(subject, bodyTemplate, bodyAttributes);
+            emailTemplateProvider.send("{0} Approval Pending", List.of(productName(realm)), bodyTemplate, bodyAttributes);
             log.infof("Pending approval email sent to user: %s, email: %s", user.getUsername(), user.getEmail());
         } catch (Exception e) {
             log.errorf("Failed to send pending approval email for user: %s, email: %s", user.getUsername(), user.getEmail(), e);
@@ -259,9 +261,8 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
             Theme theme = themeManager.getTheme(realm.getEmailTheme(), Theme.Type.EMAIL);
             // Prefix the site so admins managing multiple Scout environments can
             // tell from the inbox which one a request is for.
-            String subject = getScoutSite()
-                    .map(site -> "[" + site + "] New XNAT User Approval Required")
-                    .orElse("New XNAT User Approval Required");
+            String subject = getScoutSite().map(site -> "[" + site + "] ").orElse("")
+                    + "New " + productName(realm) + " User Approval Required";
             // Deep-link the admin straight to the launchpad approval page for this user.
             getApprovalUrl(user).ifPresent(url -> bodyAttributes.put(EMAIL_TEMPLATE_PARAMETER_APPROVAL_URL, url));
             String plaintextBody = freeMarker.processTemplate(bodyAttributes, "text/email-admin-approval.ftl", theme);
@@ -285,9 +286,8 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
         try {
             EmailTemplateProvider emailTemplateProvider = session.getProvider(EmailTemplateProvider.class);
             emailTemplateProvider.setRealm(realm).setUser(user);
-            String subject = "Welcome to XNAT";
             String bodyTemplate = "email-user-enabled.ftl";
-            emailTemplateProvider.send(subject, bodyTemplate, bodyAttributes);
+            emailTemplateProvider.send("Welcome to {0}", List.of(productName(realm)), bodyTemplate, bodyAttributes);
             log.infof("Approval email sent to user: %s, email: %s", user.getUsername(), user.getEmail());
         } catch (EmailException e) {
             log.errorf("Failed to send user approval email for user: %s, email: %s", user.getUsername(), user.getEmail(), e);
@@ -298,9 +298,8 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
         try {
             EmailTemplateProvider emailTemplateProvider = session.getProvider(EmailTemplateProvider.class);
             emailTemplateProvider.setRealm(realm).setUser(user);
-            String subject = "XNAT Account Disabled";
             String bodyTemplate = "email-user-disabled.ftl";
-            emailTemplateProvider.send(subject, bodyTemplate, bodyAttributes);
+            emailTemplateProvider.send("{0} Account Disabled", List.of(productName(realm)), bodyTemplate, bodyAttributes);
             log.infof("Disabled email sent to user: %s, email: %s", user.getUsername(), user.getEmail());
         } catch (EmailException e) {
             log.errorf("Failed to send user disabled email for user: %s, email: %s", user.getUsername(), user.getEmail(), e);
@@ -359,9 +358,28 @@ public class UserApprovalEmailEventListenerProvider implements EventListenerProv
         return scoutBaseUrl.replaceFirst("/+$", "") + "/admin/users?user=" + userId;
     }
 
-    private Map<String, Object> createBodyAttributes(UserModel user) {
+    private static String productName(RealmModel realm) {
+        return productName(realm.getDisplayName());
+    }
+
+    /**
+     * The platform's name in emails: the realm's display name, which the realm
+     * import sets to the site's product name.
+     *
+     * @param realmDisplayName the realm's display name
+     * @return the trimmed display name, or XNAT when it is unset or blank
+     */
+    static String productName(String realmDisplayName) {
+        if (realmDisplayName == null || realmDisplayName.isBlank()) {
+            return DEFAULT_PRODUCT_NAME;
+        }
+        return realmDisplayName.trim();
+    }
+
+    private Map<String, Object> createBodyAttributes(RealmModel realm, UserModel user) {
         Map<String, Object> bodyAttributes = new java.util.HashMap<>();
         bodyAttributes.put(EMAIL_TEMPLATE_PARAMETER_USERNAME, user.getUsername());
+        bodyAttributes.put(EMAIL_TEMPLATE_PARAMETER_PRODUCT_NAME, productName(realm));
         getScoutUrl().ifPresent(url -> bodyAttributes.put(EMAIL_TEMPLATE_PARAMETER_SCOUT_URL, url));
         getScoutSite().ifPresent(site -> bodyAttributes.put(EMAIL_TEMPLATE_PARAMETER_SCOUT_SITE, site));
         return bodyAttributes;

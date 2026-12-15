@@ -68,6 +68,7 @@ spec:
     realmName: '${keycloak_realm_name}'
     oauth2ProxySubdomain: '${oauth2_proxy_subdomain}'
     enableXnat: '${keycloak_enable_xnat}'
+    productName: ${dq}${product_name}${dq}
     siteName: '${scout_env}'
     github:
       enabled: '${keycloak_github_enabled}'

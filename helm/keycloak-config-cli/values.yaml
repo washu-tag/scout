@@ -96,7 +96,8 @@ smtp:
   host: mailhog-service.mailhog
   port: '1025'
   from: example@example.com
-  fromDisplayName: XNAT
+  # Empty is productName.
+  fromDisplayName: ''
   replyTo: ''
   replyToDisplayName: ''
   envelopeFrom: ''
@@ -106,8 +107,12 @@ smtp:
   debug: 'false'
 # Terms-of-use localization overrides (realm messageBundles.en).
 termsLocalizations: {}
-# The site's name, as the launchpad shows it beside XNAT. Titles the Terms of Use
-# ("<siteName> Terms of Use") unless termsLocalizations sets termsTitle. Empty is XNAT.
+# The platform's name: the realm's display name, which the sign-in pages, the Terms of
+# Use and the account emails show. Empty is XNAT.
+productName: XNAT
+# The site's name, as the launchpad shows it beside productName. Titles the Terms of Use
+# ("<siteName> Terms of Use") unless termsLocalizations sets termsTitle. Empty is
+# productName.
 siteName: ''
 # Trino AuthZ user-profile attributes (OPA data-access dimensions). The realm reads
 # display_name/options/max_length/value_pattern per attribute; column is the OPA

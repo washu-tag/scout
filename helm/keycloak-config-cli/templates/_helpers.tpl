@@ -77,10 +77,17 @@ and hyphens, no `scout-` prefix (Scout's own groups), and no repeats.
 {{- end }}
 
 {{/*
-The site's name for titles, XNAT when siteName is empty.
+The platform's name, XNAT when productName is empty.
+*/}}
+{{- define "keycloak-config-cli.productName" -}}
+{{- .Values.productName | default "" | toString | trim | default "XNAT" -}}
+{{- end }}
+
+{{/*
+The site's name for titles, the platform's name when siteName is empty.
 */}}
 {{- define "keycloak-config-cli.siteName" -}}
-{{- .Values.siteName | default "" | toString | trim | default "XNAT" -}}
+{{- .Values.siteName | default "" | toString | trim | default (include "keycloak-config-cli.productName" .) -}}
 {{- end }}
 
 {{/*
