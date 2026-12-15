@@ -359,6 +359,10 @@ export interface Launched {
   messages: string[];
   /** The sessions XNAT took a run for. */
   sessions?: string[];
+  /** The launch ID of the bulk launch that took each session, and why XNAT took none for those
+   it didn't. */
+  launchIds?: Record<string, string>;
+  refused?: Record<string, string>;
   /** When the launch started, by this browser's clock. */
   at?: number;
   /** Scans the choice picked whose type XNAT doesn't take the command for, left out. */
@@ -459,6 +463,9 @@ export interface WorklistItem {
   /** On a processing worklist: who last launched the command on it from here, and when. */
   launchedBy?: string | null;
   launchedAt?: string | null;
+  /** That launch's ID in XNAT, which its runs carry as `launch`, or why XNAT started nothing. */
+  launchId?: string | null;
+  launchError?: string | null;
 }
 
 export interface Member {
@@ -540,7 +547,8 @@ export interface ListStore {
   unshare(id: string, who: string): Promise<unknown>;
   findPeople(q: string): Promise<Person[]>;
   /** Launches a processing worklist's command on some of its sessions or scans, as the reader,
-      and records who launched each session XNAT took, and when the launch started. */
+      and records on each session who launched it and when, with its launch ID in XNAT or why
+      XNAT started nothing on it. */
   launchList(id: string, targets: Target[], inputs: InputValues): Promise<ListLaunched>;
 }
 

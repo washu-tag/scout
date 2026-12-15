@@ -360,17 +360,22 @@ export function localLists(
         fail(400, 'Only a processing worklist launches a command.');
       const at = now();
       const r = await launch(w.command!.wrapperId, w.command!.root, targets, inputs);
-      if (r.launched) {
+      const ids = r.launchIds || {};
+      const refused = r.refused || {};
+      const recorded = Object.keys(ids).length + Object.keys(refused).length > 0;
+      if (recorded) {
         w.launchedAt = at;
         for (const i of w.items)
-          if (r.sessions?.includes(i.id)) {
+          if (i.id in ids || i.id in refused) {
             i.launchedBy = me.username;
             i.launchedAt = at;
+            i.launchId = ids[i.id] ?? null;
+            i.launchError = refused[i.id] ?? null;
           }
         log(w, 'launched', null, { sessions: r.launched });
         save();
       }
-      return later({ ...r, launchedAt: r.launched ? at : null, launchedBy: me.username });
+      return later({ ...r, launchedAt: recorded ? at : null, launchedBy: me.username });
     },
     findPeople: async (q) => {
       const s = q.trim().toLowerCase();

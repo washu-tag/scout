@@ -696,7 +696,7 @@ function ProcessPanel({
           {state === 'Starting'
             ? `Launched ${since}. Waiting to start.`
             : state === 'Did not start'
-              ? `Launched ${since}, but it didn't start. `
+              ? `Launched ${since}, but it didn't start: ${item.launchError} `
               : state === 'Launched'
                 ? `${nameOf(w, item.launchedBy)} launched it ${since}.`
                 : 'Not run yet.'}

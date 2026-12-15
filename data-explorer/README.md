@@ -62,18 +62,19 @@ and namespace use the `data-explorer` id too.
 - **Processing** runs XNAT Container Service commands as the signed-in user. Run status is read
   from the containers XNAT shows the user, each with who launched it: their own, and everyone's in
   projects they own. A launch from a worklist is one request to the backend, which checks the
-  launcher is a member and can open each session, launches the worklist's command and records
-  who launched it on each session XNAT took, so a member sees "Launched" and by whom where XNAT
-  hides the run from them, and isn't offered to launch it again. The backend dates a launch before
-  XNAT makes its runs, so a run is the latest launch's when XNAT made it at or after that time;
-  until one is, the session shows as starting. Each run carries the backend's reading of its
-  status, going or over and how it ended, and a status it doesn't know counts as going. A launch
-  from the worklist that has no run in XNAT after five minutes shows as
-  "Did not start" and is offered for a rerun: Container Service starts runs from a queue, and one
-  that fails before it starts leaves no container, only an entry in the session's history in the
-  legacy view. Commands come from asking XNAT what runs on each session type and on each scan
-  type, since XNAT lists a command made for scans only for a scan type (and its children); a site
-  can limit them with `processing.commands`, a list of Container Service wrapper or command names.
+  launcher is a member and can open each session, launches the worklist's command and records on
+  each session who launched it, with the ID of the bulk launch XNAT ran it in, or XNAT's reason
+  when it took no run for it. A member sees "Launched" and by whom where XNAT hides the run from
+  them, and isn't offered to launch it again. A run is the latest launch's when it carries that
+  launch ID; until one does, the session shows as starting, for as long as XNAT takes, and a
+  session XNAT took no run for shows "Did not start" with XNAT's reason at once and is offered
+  for a rerun. Each run carries the backend's reading of its status, going or over and how it
+  ended, and a status it doesn't know counts as going. Container Service starts runs from a
+  queue, and one that fails before it starts leaves no container, only an entry in the session's
+  history in the legacy view. Commands come from asking XNAT what runs on each session type and
+  on each scan type, since XNAT lists a command made for scans only for a scan type (and its
+  children); a site can limit them with `processing.commands`, a list of Container Service
+  wrapper or command names.
   Container Service's own per-project on/off switch doesn't apply here: 3.9 never checks it at
   launch, only for XNAT's own menus. The scan types are those the scans of up to 20 of the chosen
   sessions hold, at most 10 per project; where none of a project's sessions could be read, the
