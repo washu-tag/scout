@@ -110,6 +110,10 @@ def _target(session: str, scan: str | None = None) -> str:
     )
 
 
+def _whole(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def _container(container_id) -> str:
     return _check(str(container_id), _CONTAINER, "run")
 
@@ -283,6 +287,7 @@ async def commands(
     return [
         {
             "wrapperId": c.get("wrapper-id"),
+            "commandId": _whole(c.get("command-id")),
             "name": c.get("wrapper-name") or "",
             "label": c.get("wrapper-label") or c.get("wrapper-name") or "",
             "description": c.get("wrapper-description")
@@ -660,8 +665,8 @@ async def finished_launches(
 
 
 async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:
-    """The names of a command's wrappers, to label its runs. A label two wrappers share gets
-    each wrapper's name after it."""
+    """The names of a command's wrappers, to label its runs, and the XNAT types each runs on. A
+    label two wrappers share gets each wrapper's name after it."""
     if (
         not isinstance(command_id, int)
         or isinstance(command_id, bool)
@@ -670,11 +675,20 @@ async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:
         raise HTTPException(400, "That is not a valid command.")
     found = await xnat.json_get(settings, token, f"/xapi/commands/{command_id}", {})
     named = [
-        (w.get("id"), _text(w.get("name"), 200), _text(w.get("label"), 200))
+        (
+            w.get("id"),
+            _text(w.get("name"), 200),
+            _text(w.get("label"), 200),
+            [
+                c
+                for c in w.get("contexts") or []
+                if isinstance(c, str) and xnat.XSI_TYPE.match(c)
+            ][:20],
+        )
         for w in (found.get("xnat") if isinstance(found, dict) else None) or []
         if isinstance(w, dict) and isinstance(w.get("id"), int)
     ]
-    shared = Counter(label for _, _, label in named if label)
+    shared = Counter(label for _, _, label, _ in named if label)
     return [
         {
             "wrapperId": wid,
@@ -682,8 +696,9 @@ async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:
             "label": (
                 f"{label} ({name})" if shared[label] > 1 and name else label or name
             ),
+            "contexts": contexts,
         }
-        for wid, name, label in named
+        for wid, name, label, contexts in named
     ]
 
 

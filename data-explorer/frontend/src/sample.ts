@@ -1300,7 +1300,9 @@ export function sampleApi(): Api {
         return Promise.reject(new ApiError(502, 'XNAT answered 500.'));
       const parents = scan ? [xsiType, 'xnat:imageScanData'] : [xsiType, 'xnat:imageSessionData'];
       return wait(
-        SAMPLE_COMMANDS.filter((c) => CONTEXTS[c.wrapperId].some((t) => parents.includes(t))),
+        SAMPLE_COMMANDS.filter((c) => CONTEXTS[c.wrapperId].some((t) => parents.includes(t))).map(
+          (c) => ({ ...c, commandId: COMMAND_OF[c.wrapperId] }),
+        ),
         200,
       );
     },
@@ -1341,6 +1343,7 @@ export function sampleApi(): Api {
           wrapperId: c.wrapperId,
           name: c.name,
           label: c.label,
+          contexts: CONTEXTS[c.wrapperId],
         })),
       ),
     runDetail: (id) => {

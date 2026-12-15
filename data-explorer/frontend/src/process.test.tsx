@@ -603,11 +603,9 @@ describe("a project's Processing tab", () => {
     const save = vi.spyOn(api, 'saveCommandDefaults');
     const table = await openTab(api);
     const row = (await within(table).findByText('debug-session')).closest('tr')!;
-    expect(within(row).getByText('Each session')).toBeInTheDocument();
-    expect(within(row).queryByText(/CT/)).not.toBeInTheDocument();
-    expect(
-      within((await within(table).findByText('dcm2niix')).closest('tr')!).getByText('Each scan'),
-    ).toBeInTheDocument();
+    expect(await within(row).findByText('Image sessions')).toBeInTheDocument();
+    const dcm = (await within(table).findByText('dcm2niix')).closest('tr')!;
+    expect(await within(dcm).findByText('MR, CT and PET scans')).toBeInTheDocument();
     await act(async () => fireEvent.click(within(row).getByRole('button', { name: 'Defaults' })));
     const editor = await screen.findByRole('region', { name: 'debug-session defaults' });
     const command = await within(editor).findByLabelText(/^command/, {}, { timeout: 3000 });

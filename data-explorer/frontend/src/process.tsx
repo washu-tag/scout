@@ -6,7 +6,7 @@ import type { ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
 import { OutLink, xnatHref } from './links';
-import { fmt } from './format';
+import { fmt, typesInWords } from './format';
 import { errorText } from './http';
 import { projectRoles, xnatProject } from './inactive';
 import { pool } from './pool';
@@ -1326,6 +1326,15 @@ export function ProcessingTab({ ctx, project }: { ctx: Ctx; project: Project }) 
   const [open, setOpen] = useState<string | null>(null);
   const list = offered.data || [];
   const picked = list.find((c) => offeredKey(c) === open) || null;
+  const commandIds = [...new Set(list.map((c) => c.commandId).filter((x) => x != null))];
+  const wrappers = useLoad(
+    () => Promise.all(commandIds.map((id) => ctx.api.commandWrappers(id!).catch(() => []))),
+    [commandIds.join()],
+    { keep: true },
+  );
+  const runsOn = (c: Offered) =>
+    typesInWords(wrappers.data?.flat().find((w) => w.wrapperId === c.wrapperId)?.contexts || []) ||
+    (c.level === 'scan' ? 'Each scan' : 'Each session');
   const error = page.error || offered.error;
   return (
     <div className="wrap" style={{ gap: '16px' }}>
@@ -1351,7 +1360,7 @@ export function ProcessingTab({ ctx, project }: { ctx: Ctx; project: Project }) 
                       <b>{c.label}</b>
                       {c.description && <span className="row-l2 cmd-about">{c.description}</span>}
                     </td>
-                    <td>{c.level === 'scan' ? 'Each scan' : 'Each session'}</td>
+                    <td>{runsOn(c)}</td>
                     <td className="num">
                       {recent.get(c.wrapperId) ? shortTime(recent.get(c.wrapperId)!) : '—'}
                     </td>

@@ -7,7 +7,7 @@ import type {
   ReactNode,
   RefObject,
 } from 'react';
-import { MOD_TONE, ROLE, fmt } from './format';
+import { MOD_TONE, ROLE, fmt, typesInWords } from './format';
 import { countsOf, isInactive } from './inactive';
 import type { Go } from './route';
 import { isRoutine } from './scans';
@@ -1066,19 +1066,10 @@ export const Failed = ({ error, compact }: { error: unknown; compact?: boolean }
   </Notice>
 );
 
-/** The session types XNAT couldn't search, as "CT and PET sessions". */
-const sessionTypes = (types: string[]) => {
-  const names = types.map((t) => {
-    const n = t.replace(/^[a-z]+:/, '').replace(/SessionData$/, '');
-    return n.length <= 3 ? n.toUpperCase() : n[0].toUpperCase() + n.slice(1);
-  });
-  return `${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]} sessions`;
-};
-
 export const NotSearched = ({ types }: { types?: string[] }) =>
   types?.length ? (
     <Notice kind="warning" compact>
-      {`Not searched: ${sessionTypes(types)}`}
+      {`Not searched: ${typesInWords(types)}`}
     </Notice>
   ) : null;
 

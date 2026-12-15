@@ -256,11 +256,21 @@ export interface FileGroup {
 
 export interface Command {
   wrapperId: number;
+  /** The command the wrapper belongs to, where XNAT says. */
+  commandId?: number | null;
   name: string;
   label: string;
   description: string;
   image: string;
   root: string;
+}
+
+/** One of a command's wrappers: its names and the XNAT types it runs on. */
+export interface CommandWrapper {
+  wrapperId: number;
+  name: string;
+  label: string;
+  contexts?: string[];
 }
 
 /** An input a user may set on a command. A password's value is never read back. */
@@ -638,7 +648,7 @@ export interface Api extends ListStore {
   /** Tells the launchpad of the user's launches that have ended; says how many are still going. */
   notifyRuns(): Promise<{ pending: number; sent: number }>;
   /** The names of a command's wrappers, to label its runs. */
-  commandWrappers(commandId: number): Promise<{ wrapperId: number; name: string; label: string }[]>;
+  commandWrappers(commandId: number): Promise<CommandWrapper[]>;
   runDetail(id: Run['id']): Promise<RunDetail>;
   runLog(id: Run['id'], file: LogFile, since?: string | null): Promise<RunLog>;
   /** Stops a run; XNAT lets its launcher, the project's owners and site data admins. */

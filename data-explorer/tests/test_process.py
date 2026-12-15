@@ -603,6 +603,7 @@ def test_defaults_need_a_same_origin_json_put(cs, as_jsmith):
 AVAILABLE = [
     {
         "wrapper-id": 4,
+        "command-id": 1,
         "wrapper-name": "debug-session",
         "command-name": "debug",
         "image-name": "busybox:latest",
@@ -624,6 +625,7 @@ def test_commands_are_every_one_xnat_offers_or_the_sites_list(cs):
     cs.available = AVAILABLE
     found = asyncio.run(process.commands(Settings(), "t", "P1", "xnat:ctSessionData"))
     assert [c["wrapperId"] for c in found] == [4, 9]
+    assert [c["commandId"] for c in found] == [1, None]
     assert "enabled" not in found[0]
     site = Settings(processing_commands=["DCM2NIIX"])
     found = asyncio.run(process.commands(site, "t", "P1", "xnat:ctSessionData"))
@@ -728,13 +730,18 @@ def test_each_run_says_whether_it_is_over_and_how_it_ended(cs, status, phase, ou
     assert (run["phase"], run["outcome"]) == (phase, outcome)
 
 
-def test_a_commands_wrappers_name_its_runs(cs):
+def test_a_commands_wrappers_name_its_runs_and_say_what_they_run_on(cs):
     cs.commands["1"] = {
         "id": 1,
         "name": "debug",
         "xnat": [
-            {"id": 4, "name": "debug-session", "label": "Debug a session"},
-            {"id": 5, "name": "debug-scan"},
+            {
+                "id": 4,
+                "name": "debug-session",
+                "label": "Debug a session",
+                "contexts": ["xnat:imageSessionData", "xnat:mrSessionData", "../x", 3],
+            },
+            {"id": 5, "name": "debug-scan", "contexts": ["xnat:imageScanData"]},
             {"id": 6, "name": "debug-file-session", "label": "Debug - file"},
             {"id": 7, "name": "debug-file-scan", "label": "Debug - file"},
         ],
@@ -742,17 +749,29 @@ def test_a_commands_wrappers_name_its_runs(cs):
     found = asyncio.run(process.wrappers(Settings(), "t", 1))
     assert asked(cs) == [("/xapi/commands/1", {})]
     assert found == [
-        {"wrapperId": 4, "name": "debug-session", "label": "Debug a session"},
-        {"wrapperId": 5, "name": "debug-scan", "label": "debug-scan"},
+        {
+            "wrapperId": 4,
+            "name": "debug-session",
+            "label": "Debug a session",
+            "contexts": ["xnat:imageSessionData", "xnat:mrSessionData"],
+        },
+        {
+            "wrapperId": 5,
+            "name": "debug-scan",
+            "label": "debug-scan",
+            "contexts": ["xnat:imageScanData"],
+        },
         {
             "wrapperId": 6,
             "name": "debug-file-session",
             "label": "Debug - file (debug-file-session)",
+            "contexts": [],
         },
         {
             "wrapperId": 7,
             "name": "debug-file-scan",
             "label": "Debug - file (debug-file-scan)",
+            "contexts": [],
         },
     ]
     with pytest.raises(HTTPException):
