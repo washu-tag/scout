@@ -386,8 +386,7 @@ async def workflows(
     or only those they launched, or only those of the bulk launch `job` or in `project`, newest
     first, from the batch launch plugin's listing, and whether the listing was cut at
     WORKFLOW_PAGES pages, so older ones may be left out; one launch's is never cut. The same
-    listing for the same user is
-    answered from memory for LISTING_FRESH seconds."""
+    listing for the same user is answered from memory for LISTING_FRESH seconds."""
     key = (_user_key(token), login if mine else None, days, job, project)
     return await _LISTED.get(
         key, lambda: _workflows(settings, token, login, mine, days, job, project)
@@ -668,7 +667,8 @@ async def finished_launches(
     """The user's launches of the last `days` days whose every target has ended and that `told`
     doesn't name, each with its bulk launches, command, projects, sessions and outcomes, and how
     many launches are still going. A launch made from Data Explorer (`made` names it by any of
-    its bulk launches) is all its bulk launches, one per project; any other is the targets
+    its bulk launches) is all its bulk launches, one per project, and is going until each lists
+    as many workflows as XNAT took targets in it; any other is the targets
     Container Service queued together in one bulk launch, and a workflow without one is a launch
     of its own. Each bulk launch is read whole from the plugin's listing of its launch ID, back to
     the day before it was made where that is known. A launch's runs, its command's name and how
@@ -682,11 +682,13 @@ async def finished_launches(
     groups: dict[str, list[dict]] = defaultdict(list)
     parts: dict[str, list[str]] = {}
     since: dict[str, datetime] = {}
+    taken: dict[str, dict[str, int]] = {}
     for w in rows:
         if w["launch"] in here:
             key = here[w["launch"]]["id"]
             parts[key] = sorted(here[w["launch"]]["launchIds"])
             since[key] = here[w["launch"]]["at"]
+            taken[key] = here[w["launch"]]["taken"]
         else:
             key = w["launch"] or f"wf-{w['workflow']}"
             parts[key] = [w["launch"]] if w["launch"] else []
@@ -713,11 +715,14 @@ async def finished_launches(
     for k, more in zip(whole, read, strict=True):
         seen = {x["workflow"] for x in groups[k]}
         groups[k] += [w for w in more if w["workflow"] not in seen]
-    ended = {
-        k: ws
-        for k, ws in groups.items()
-        if k in final and all(_FINAL.match(w["status"]) for w in ws)
-    }
+
+    def settled(key: str, ws: list[dict]) -> bool:
+        listed = Counter(w["launch"] for w in ws)
+        return all(_FINAL.match(w["status"]) for w in ws) and all(
+            listed[launch] >= n for launch, n in taken.get(key, {}).items()
+        )
+
+    ended = {k: ws for k, ws in groups.items() if k in final and settled(k, ws)}
     going += len(final) - len(ended)
     by_project: dict[str, dict[str, str]] = defaultdict(dict)
     for ws in ended.values():
@@ -812,10 +817,13 @@ async def launch(
     targets: list[tuple[str, str | None]],
     project_of: dict[str, str],
     chosen: dict | None = None,
+    answered: Callable[[str, int], Awaitable[None]] | None = None,
 ) -> dict:
     """Launches one wrapper on each target, a session or one of its scans, one bulk launch per
     project, with the same input values for every run. Sessions are placed in projects from a
-    lookup as the user, never from the request."""
+    lookup as the user, never from the request. `answered` is told each bulk launch and how many
+    targets XNAT took in it as soon as XNAT answers, before the next project's goes out.
+    """
     require_launch(settings)
     wrapper_id = _wrapper(wrapper_id)
     root = _check(root, xnat.XNAT_ID, "command input")
@@ -866,13 +874,17 @@ async def launch(
             continue
         report = report if isinstance(report, dict) else {}
         launch = _text(report.get("bulk-launch-id"), 200)
+        taken = 0
         for s in report.get("successes") or []:
             if not isinstance(s, dict):
                 continue
             launched += 1
+            taken += 1
             if m := _TARGET.search(_param(s, root)):
                 launch_ids[m.group(1)] = launch
                 scan_of(m, True)
+        if answered and launch and taken:
+            await answered(launch, taken)
         for f in report.get("failures") or []:
             if not isinstance(f, dict):
                 continue

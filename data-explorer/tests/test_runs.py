@@ -417,12 +417,18 @@ async def nothing_made(launches):
 
 
 def made_here(*clicks, days_ago=0):
-    """The launches made from Data Explorer: each a list of its bulk launch IDs."""
+    """The launches made from Data Explorer: each the targets XNAT took in each of its bulk
+    launches, {launch ID: count}."""
     at = datetime.now(UTC) - timedelta(days=days_ago)
     found = {
-        launch: {"id": f"click-{n}", "launchIds": ids, "at": at}
-        for n, ids in enumerate(clicks, 1)
-        for launch in ids
+        launch: {
+            "id": f"click-{n}",
+            "launchIds": sorted(taken),
+            "taken": taken,
+            "at": at,
+        }
+        for n, taken in enumerate(clicks, 1)
+        for launch in taken
     }
 
     async def made(launches):
@@ -441,7 +447,7 @@ def test_a_launch_made_here_is_told_of_once_for_every_project(monkeypatch):
             flow(4, "P1", "E4", launch="bulk-3"),
         ],
     )
-    made = made_here(["bulk-1", "bulk-2"])
+    made = made_here({"bulk-1": 2, "bulk-2": 1})
     done, going = asyncio.run(
         process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told, made)
     )
@@ -461,6 +467,20 @@ def test_a_launch_made_here_is_told_of_once_for_every_project(monkeypatch):
     ]
 
 
+@pytest.mark.parametrize("listed", [1, 0])
+def test_a_launch_made_here_waits_until_xnat_lists_every_target_it_took(
+    monkeypatch, listed
+):
+    flows = [flow(1, "P1", "E1", launch="bulk-1"), flow(2, "P1", "E2", launch="bulk-1")]
+    flows += [flow(3, "P2", "E3", launch="bulk-2")][:listed]
+    xnat_with(monkeypatch, flows)
+    made = made_here({"bulk-1": 2, "bulk-2": 2})
+    done, going = asyncio.run(
+        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told, made)
+    )
+    assert (done, going) == ([], 1)
+
+
 def test_a_launch_made_here_waits_for_every_project_however_old(monkeypatch):
     old = (date.today() - timedelta(days=120)).isoformat() + " 10:00:00.0"
     fake = xnat_with(
@@ -470,7 +490,7 @@ def test_a_launch_made_here_waits_for_every_project_however_old(monkeypatch):
             flow(2, "P2", "E2", launch="bulk-2", status="Running", launchTime=old),
         ],
     )
-    made = made_here(["bulk-1", "bulk-2"], days_ago=120)
+    made = made_here({"bulk-1": 1, "bulk-2": 1}, days_ago=120)
     done, going = asyncio.run(
         process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told, made)
     )
@@ -811,7 +831,8 @@ def test_runs_name_the_launch_from_here_they_belong_to(monkeypatch, signed_in):
     monkeypatch.setattr(process, "all_runs", all_runs)
     client = signed_in("jane@wustl.edu")
     store = client.app.state.launches
-    asyncio.run(store.made("jane@wustl.edu", ["bulk-2", "bulk-1"]))
+    made = asyncio.run(store.add(None, "jane@wustl.edu", "bulk-2", 1))
+    asyncio.run(store.add(made, "jane@wustl.edu", "bulk-1", 1))
     found = client.get("/api/process/runs").json()["runs"]
     click = store.rows[0]["id"]
     assert [r.get("made") for r in found] == [click, click, None, None]
@@ -849,20 +870,20 @@ def test_a_launch_from_here_keeps_its_bulk_launches_who_made_it_and_when():
         db = Database(DATABASE_URL)
         await db.open()
         store = Launches(db)
-        first = await store.made("u", ["bulk-2", "bulk-1", "bulk-1"])
-        second = await store.made("v", ["bulk-3"])
-        none = await store.made("u", [])
+        first = await store.add(None, "u", "bulk-2", 3)
+        assert await store.add(first, "u", "bulk-1", 2) == first
+        second = await store.add(None, "v", "bulk-3", 1)
         found = await store.of(["bulk-1", "bulk-3", "bulk-9"])
         await db.close()
-        return first, second, none, found
+        return first, second, found
 
-    first, second, none, found = asyncio.run(run())
-    assert none is None
+    first, second, found = asyncio.run(run())
     assert set(found) == {"bulk-1", "bulk-3"}
     assert (found["bulk-1"]["id"], found["bulk-1"]["launchIds"]) == (
         first,
         ["bulk-1", "bulk-2"],
     )
+    assert found["bulk-1"]["taken"] == {"bulk-1": 2, "bulk-2": 3}
     assert found["bulk-1"]["username"] == "u"
     assert found["bulk-3"]["id"] == second
     assert isinstance(found["bulk-1"]["at"], datetime)

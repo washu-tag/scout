@@ -308,7 +308,11 @@ def test_the_page_launches_on_scans_it_can_read(cs, as_jsmith):
     response = client.post("/api/process/launch", json=body)
     assert response.json().get("launched") == 1, response.text
     [made] = client.app.state.launches.rows
-    assert (made["username"], made["launchIds"]) == ("jsmith", ["bulk-1"])
+    assert (made["username"], made["launchIds"], made["taken"]) == (
+        "jsmith",
+        ["bulk-1"],
+        {"bulk-1": 1},
+    )
     assert posted(cs) == [
         (
             "/xapi/projects/P1/wrappers/5/root/scan/bulklaunch",

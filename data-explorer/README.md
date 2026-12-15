@@ -135,8 +135,9 @@ and namespace use the `data-explorer` id too.
   projects those name, keeping the runs of those workflows; it never uses Container Service's
   site-wide listings. Without the plugin the page says so, and session and project runs still
   show. Runs are grouped by launch. Each launch made from Data Explorer (a Run, a worklist launch
-  or a rerun) is kept in Postgres (`launches`) with its bulk launch IDs, one per project, who made
-  it and when, and shows as one row listing its projects. A launch made elsewhere, as in XNAT's
+  or a rerun) is kept in Postgres (`launches`) with its bulk launch IDs, one per project, how many
+  targets XNAT took in each (written as each project's bulk launch answers), who made it and
+  when, and shows as one row listing its projects. A launch made elsewhere, as in XNAT's
   own pages, shows one row per bulk launch, by the job ID Container Service gives every run of
   one bulk launch in a project (a project's or session's runs read it from the plugin's listing
   of that project's workflows of the last 90 days); a run without one is a launch of its own. The
@@ -218,7 +219,8 @@ and namespace use the `data-explorer` id too.
   no notice is sent.
 - With notices on, the app tells a user in the bell when every run of one of their launches has
   ended, how many completed, failed or were cancelled, linking to the launch on the Runs page:
-  one notice for each launch from Data Explorer once every bulk launch in it has ended (naming
+  one notice for each launch from Data Explorer once each bulk launch in it lists a workflow for
+  every target XNAT took and all of them have ended (naming
   how many projects when there are several), and one for each bulk launch made elsewhere.
   The notice names the command and counts each run's ending as the Runs page does, from the
   project's runs; a workflow without a run there counts by its own status. Where XNAT fails to

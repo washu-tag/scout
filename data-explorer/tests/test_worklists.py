@@ -938,8 +938,10 @@ def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
         {"sessions": 1}
     ]
     with psycopg.connect(DATABASE_URL) as conn:
-        made = conn.execute("SELECT username, launch_ids FROM launches").fetchall()
-    assert made == [("bob", ["bulk-1"])]
+        made = conn.execute(
+            "SELECT username, launch_ids, taken FROM launches"
+        ).fetchall()
+    assert made == [("bob", ["bulk-1"], {"bulk-1": 1})]
     assert as_user("bob").post(url, json={"sessions": ["E3"]}).status_code == 404
     assert as_user("carol").post(url, json={"sessions": ["E1"]}).status_code == 404
     qc = make(as_user("alice"))

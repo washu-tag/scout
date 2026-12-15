@@ -38,16 +38,19 @@ class MadeLaunches:
     def __init__(self):
         self.rows: list[dict] = []
 
-    async def made(self, username, launch_ids):
-        if not launch_ids:
-            return None
-        row = {
-            "id": f"made-{len(self.rows) + 1}",
-            "username": username,
-            "at": datetime.now(UTC),
-            "launchIds": sorted(set(launch_ids)),
-        }
-        self.rows.append(row)
+    async def add(self, made, username, launch_id, taken):
+        row = next((r for r in self.rows if r["id"] == made), None)
+        if row is None:
+            row = {
+                "id": f"made-{len(self.rows) + 1}",
+                "username": username,
+                "at": datetime.now(UTC),
+                "launchIds": [],
+                "taken": {},
+            }
+            self.rows.append(row)
+        row["launchIds"] = sorted({*row["launchIds"], launch_id})
+        row["taken"][launch_id] = taken
         return row["id"]
 
     async def of(self, launch_ids):

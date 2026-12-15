@@ -105,7 +105,8 @@ CREATE TABLE launches (
     id uuid PRIMARY KEY,
     username text NOT NULL,
     launched_at timestamptz NOT NULL DEFAULT now(),
-    launch_ids text[] NOT NULL
+    launch_ids text[] NOT NULL,
+    taken jsonb NOT NULL
 );
 CREATE INDEX launches_ids_idx ON launches USING gin (launch_ids);
 CREATE TABLE run_notices (

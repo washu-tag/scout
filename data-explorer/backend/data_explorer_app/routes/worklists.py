@@ -7,6 +7,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 
 from .. import process, search
 from ..auth import CurrentUser
+from ..delivery import recorder
 from .deps import AsViewer, Config, Directory, Lists, Made, projects_of, visibility
 
 router = APIRouter(prefix="/api")
@@ -115,6 +116,7 @@ async def launch_worklist(
                 targets,
                 placed,
                 chosen,
+                recorder(made, user.username),
             )
             if targets
             else {
@@ -139,7 +141,6 @@ async def launch_worklist(
                 found["launched"],
                 started,
             )
-    await made.made(user.username, list(found["launchIds"].values()))
     return {**found, "launchedAt": at, "launchedBy": user.username}
 
 

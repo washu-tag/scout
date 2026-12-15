@@ -8,6 +8,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from .. import notices, process, search, xnat
 from ..auth import CurrentUser
+from ..delivery import recorder
 from .deps import AsViewer, Config, Made, Notices, projects_of
 
 # Launches ended this many days ago still get their notice.
@@ -222,6 +223,6 @@ async def launch(
         targets,
         await projects_of(viewer, [s for s, _ in targets]),
         inputs,
+        recorder(made, user.username),
     )
-    await made.made(user.username, list(found["launchIds"].values()))
     return found

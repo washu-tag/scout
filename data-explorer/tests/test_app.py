@@ -646,6 +646,31 @@ def test_a_launch_sends_each_projects_targets_in_one_request(fake):
     assert len(calls) == 2
 
 
+def test_each_projects_launch_is_told_as_soon_as_xnat_answers(fake):
+    import asyncio
+
+    from data_explorer_app import process
+
+    told = []
+
+    async def answered(launch, taken):
+        told.append((launch, taken, len(launches(fake))))
+
+    targets = [("E1", None), ("E3", None), ("E2", None)]
+    asyncio.run(
+        process.launch(
+            Settings(allow_launch=True),
+            "t",
+            4,
+            "session",
+            targets,
+            {"E1": "P1", "E2": "P2", "E3": "P1"},
+            answered=answered,
+        )
+    )
+    assert told == [("bulk-1", 2, 1), ("bulk-2", 1, 2)]
+
+
 def test_a_project_refusing_a_launch_keeps_the_other_projects_runs(fake):
     import asyncio
 

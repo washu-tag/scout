@@ -2,7 +2,10 @@
 and which launches each user was told had ended, claimed so several tabs or a restart tell them
 once."""
 
+from collections.abc import Awaitable, Callable
 from uuid import uuid4
+
+from psycopg.types.json import Jsonb
 
 from .db import Database
 
@@ -16,22 +19,30 @@ CHECKED = "~checked"
 
 class Launches:
     """Each launch made from Data Explorer (a Run, a worklist launch or a rerun): its bulk launches,
-    one per project, who made it and when."""
+    one per project, with how many targets XNAT took in each, who made it and when."""
 
     def __init__(self, db: Database):
         self.db = db
 
-    async def made(self, username: str, launch_ids: list[str]) -> str | None:
-        """Records a launch by its bulk launch IDs; None, and nothing kept, without any."""
-        ids = sorted(set(launch_ids))
-        if not ids:
-            return None
-        made = str(uuid4())
+    async def add(
+        self, made: str | None, username: str, launch_id: str, taken: int
+    ) -> str:
+        """Records one bulk launch of a launch and the targets XNAT took in it, starting the
+        launch where `made` is None, and returns the launch's ID."""
         async with self.db.connection() as conn:
-            await conn.execute(
-                "INSERT INTO launches (id, username, launch_ids) VALUES (%s, %s, %s)",
-                (made, username, ids),
-            )
+            if made is None:
+                made = str(uuid4())
+                await conn.execute(
+                    "INSERT INTO launches (id, username, launch_ids, taken)"
+                    " VALUES (%s, %s, %s, %s)",
+                    (made, username, [launch_id], Jsonb({launch_id: taken})),
+                )
+            else:
+                await conn.execute(
+                    "UPDATE launches SET launch_ids = array_append(launch_ids, %s),"
+                    " taken = taken || %s WHERE id = %s",
+                    (launch_id, Jsonb({launch_id: taken}), made),
+                )
         return made
 
     async def of(self, launch_ids: list[str]) -> dict[str, dict]:
@@ -40,7 +51,7 @@ class Launches:
         async with self.db.connection() as conn:
             rows = await (
                 await conn.execute(
-                    "SELECT id, username, launched_at, launch_ids FROM launches"
+                    "SELECT id, username, launched_at, launch_ids, taken FROM launches"
                     " WHERE launch_ids && %s",
                     (list(launch_ids),),
                 )
@@ -51,12 +62,26 @@ class Launches:
                 "id": str(r["id"]),
                 "username": r["username"],
                 "at": r["launched_at"],
-                "launchIds": r["launch_ids"],
+                "launchIds": sorted(r["launch_ids"]),
+                "taken": r["taken"],
             }
             for r in rows
             for launch in r["launch_ids"]
             if launch in wanted
         }
+
+
+def recorder(
+    launches: Launches, username: str
+) -> Callable[[str, int], Awaitable[None]]:
+    """What records one launch's bulk launches as XNAT answers each."""
+    made = None
+
+    async def answered(launch_id: str, taken: int) -> None:
+        nonlocal made
+        made = await launches.add(made, username, launch_id, taken)
+
+    return answered
 
 
 class RunNotices:
