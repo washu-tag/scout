@@ -12,7 +12,7 @@ import { openOut, xnatHref } from './links';
 import { ProcessingTab } from './process';
 import type { Go, ProjectTab } from './route';
 import { ScanView, SessionDetail } from './session';
-import type { Project, Session, Subject } from './types';
+import type { Api, Project, Session, Subject } from './types';
 import {
   Failed,
   Gone,
@@ -305,8 +305,7 @@ const ageInDays = (d: string | null | undefined) => {
 const isNew = (d: string | null | undefined) => (ageInDays(d) ?? Infinity) < NEW_DAYS;
 
 /** The session the route names: from the subject's sessions when they hold it, else from XNAT. */
-function useRouteSession(ctx: Ctx, project: string, subject?: string, session?: string) {
-  const { api } = ctx;
+export function useRouteSession(api: Api, project: string, subject?: string, session?: string) {
   return useLoad(async (): Promise<Session | null> => {
     if (!session) return null;
     const near = subject
@@ -345,7 +344,7 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
     () => (own.data ? sortedBy(own.data.rows, (s) => s.date || '', -1) : null),
     [own.data],
   );
-  const shown = useRouteSession(ctx, project.id, route.subject, route.session);
+  const shown = useRouteSession(api, project.id, route.subject, route.session);
   const session = shown.data;
   // A link to a session without its subject, as from a notice, opens beside its subject.
   const subjectOf = route.session && !route.subject ? session?.subjectId : undefined;
