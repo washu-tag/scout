@@ -24,6 +24,7 @@ os.environ.setdefault(
 def fresh_listings(monkeypatch):
     """Every test asks XNAT for workflows afresh, not from another test's memo."""
     monkeypatch.setattr(process, "_LISTED", search.Memo(process.LISTING_FRESH))
+    monkeypatch.setattr(process, "_PLUGIN", search.Memo(process.PLUGIN_FRESH))
 
 
 @pytest.fixture

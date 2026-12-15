@@ -704,6 +704,27 @@ def test_a_project_refusing_a_launch_keeps_the_other_projects_runs(fake):
     assert exc.value.status_code == 403
 
 
+@pytest.mark.parametrize(
+    "allowed, plugin, job_ids, can",
+    [
+        (True, True, True, True),
+        (True, True, False, False),
+        (True, False, True, False),
+        (False, True, True, False),
+    ],
+)
+def test_launching_needs_the_plugins_launch_ids(
+    fake, signed_in, allowed, plugin, job_ids, can
+):
+    fake.plugin, fake.job_ids = plugin, job_ids
+    client = signed_in(allow_launch=allowed)
+    assert client.get("/api/me").json()["canLaunch"] is can
+    asked = [c for c in fake.calls if c[1] == "/xapi/workflows"]
+    assert len(asked) == (1 if allowed else 0)
+    client.get("/api/me")
+    assert len([c for c in fake.calls if c[1] == "/xapi/workflows"]) == len(asked)
+
+
 def test_the_page_shows_downloads_unless_the_site_hides_them(monkeypatch, signed_in):
     assert signed_in().get("/api/me").json()["showDownloads"] is True
     monkeypatch.setenv("DATA_EXPLORER_SHOW_DOWNLOADS", "false")

@@ -175,7 +175,10 @@ and namespace use the `data-explorer` id too.
   each session's scans and answers the others as refused, with why, rather than refusing the
   launch, and a rerun offers only scans the worklist's words take. A password's value is never read back or kept, and a value Container Service would
   refuse (`;`, `&&`, `||`, a backtick or `(`) is refused before the launch. Launching is a
-  same-origin JSON POST, sent with the user's token, off unless `processing.launch=true`. Opening
+  same-origin JSON POST, sent with the user's token, off unless `processing.launch=true`, and it
+  needs the batch launch plugin with `jobId` in its workflow listing: `/api/me` says `canLaunch`
+  only where a probe of that listing, kept for ten minutes, answers filtered by `jobId`, and
+  without it Run is hidden as when launching is off. Opening
   a run shows its stdout or stderr from Container Service's `logSince`, which reads a live run's
   log and, once the run is over, the saved file; a live run's log is followed every few seconds
   from where the last read ended, and read again, each time after longer, when a read fails. A run on the Kubernetes backend has one log, stdout and stderr

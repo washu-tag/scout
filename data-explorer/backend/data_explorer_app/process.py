@@ -51,6 +51,9 @@ NEEDS_PLUGIN = "The Runs page needs XNAT's batch launch plugin."
 # tabs or views asking at once make one call to XNAT.
 LISTING_FRESH = 5
 _LISTED = search.Memo(LISTING_FRESH)
+# How long the answer to whether the batch launch plugin lists launch IDs is kept, in seconds.
+PLUGIN_FRESH = 600
+_PLUGIN = search.Memo(PLUGIN_FRESH)
 # Workflow listings and project run listings read from XNAT at once, over every request.
 XNAT_READS_AT_ONCE = 6
 _GATES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -401,6 +404,38 @@ async def workflows(
     return await _LISTED.get(
         key, lambda: _workflows(settings, token, login, mine, days, job, project)
     )
+
+
+async def lists_launches(settings: Settings, token: str) -> bool:
+    """Whether XNAT's batch launch plugin lists each workflow's launch ID (jobId), which
+    launching needs: its listing filtered by one answers. Kept for PLUGIN_FRESH seconds once
+    XNAT answers either way; False, not kept, while XNAT fails to answer."""
+    try:
+        return await _PLUGIN.get(None, lambda: _lists_launches(settings, token))
+    except HTTPException:
+        return False
+
+
+async def _lists_launches(settings: Settings, token: str) -> bool:
+    body = {
+        "data_type": "xdat:user",
+        "sortable": True,
+        "days": 1,
+        "page": 1,
+        "size": 1,
+        "sort_col": "wfid",
+        "sort_dir": "desc",
+        "filters": {"jobId": {"backend": "sql_string", "like": "bulk-"}},
+    }
+    try:
+        async with _reading():
+            await xnat.post_json(settings, token, WORKFLOWS_PATH, body)
+    except HTTPException as exc:
+        # No plugin, or one whose listing has no jobId column to filter by.
+        if exc.status_code == 404 or exc.detail == "XNAT answered 500.":
+            return False
+        raise
+    return True
 
 
 def _user_key(token: str) -> str:
