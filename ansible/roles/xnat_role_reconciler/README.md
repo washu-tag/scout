@@ -209,9 +209,10 @@ metric `read_failures_total` names the `call`:
   (logged at WARNING once per status, then at DEBUG). The reconciler reads that account's
   auth links again 1 minute after the failure when the account holds a mapped XNAT site
   role, or while account sync is live and an enabled approved Scout user who is not a
-  blocked user has no account; otherwise 15 minutes after it. Until a read succeeds, a
-  removal from that account waits and every create call waits (A18); other changes go
-  ahead.
+  blocked user has no account; otherwise 15 minutes after it. Until a read succeeds, no
+  XNAT site role grant or removal, disable or enable of that account is made (each change
+  reads the account's auth links first), and every create call waits (A18); changes to
+  other accounts go ahead.
 - `logins`: `event=login_list_failed` or `event=full_read_list_failed step=logins`. New
   XNAT accounts are not found until the read succeeds.
 - `settings`: `event=protected_settings_unreadable` or
@@ -402,13 +403,22 @@ sample, `event=account_planned` may list part of the plan or none of it. Review
 ### A18 Auth-link read keeps failing
 
 A10 fires with `call=links`, and `event=link_read_failed` names the login and `status`
-(repeated at DEBUG while the read keeps failing with the same `status`). Until a read of that account's auth links succeeds, account sync
-sends no create call for any user, so approved users without an account wait; disables,
-enables and XNAT site role changes go ahead. An XNAT site administrator reads the account
-with `GET /xapi/users/authDetails/<login>/` as `admin` (section "Tools for the account
-sync runbook"), finds the failing request in XNAT's log by the `status`, and repairs the
-account as XNAT's log says. After the repair, `read_failures_total{call="links"}` stops
-rising and `event=account_created` follows for each waiting user within a minute.
+(repeated at DEBUG while the read keeps failing with the same `status`). Until a read of
+that account's auth links succeeds, account sync sends no create call for any user, so
+approved users without an account wait, and makes no change of that account (A10);
+changes to other accounts go ahead. There is no bypass: a restart of the reconciler does
+not release the create calls, because its start-up fill reads the account's auth links
+again. An XNAT site administrator reads the account with
+`GET /xapi/users/authDetails/<login>/` as `admin` (section "Tools for the account sync
+runbook"), finds the failing request in XNAT's log by the `status`, and repairs the
+account as XNAT's log says. When XNAT's log names no cause the administrator can repair,
+report the login, the `status` and XNAT's log lines for the request to Scout's
+maintainers; the create calls stay held until the read succeeds. After the repair,
+`read_failures_total{call="links"}` stops rising. While account sync is live,
+`event=account_created` follows for each waiting user within two minutes (the repeated
+read, then the next Keycloak check). In dry-run the read is repeated 15 minutes after the
+last failure, and `event=account_planned action=create` follows; with account sync off
+no create call is planned.
 
 ### Other situations
 
@@ -420,6 +430,6 @@ rising and `event=account_created` follows for each waiting user within a minute
 | The dashboard lists a local account holding a mapped XNAT site role | `event=local_holder`. Decide whether the account is legitimate; otherwise remove the XNAT site role by hand. The reconciler never changes local accounts. |
 | Stop all changes now | Set `xnat_role_reconciler_dry_run: true` and run `make install-xnat`. |
 | Account sync stopped | After account sync is switched off, rolled back, or stopped by "Stop all changes now", an account that account sync disabled stays disabled, also after its user is approved again. List the logins of `event=account_disabled` whose users are approved again. An XNAT site administrator enables each with `PUT /xapi/users/<login>/enabled/true`, only after confirming that the user is the person who held the account. |
-| Remove a person for good | Offboard the user or disable the Keycloak user; never delete the Keycloak user. A new Keycloak user with the same username gets the old XNAT account and its projects once the new user is an enabled approved Scout user. |
+| Remove a person for good | Offboard the user or disable the Keycloak user; never delete the Keycloak user. A new Keycloak user with the same username gets the old XNAT account and its projects once the new user is an enabled approved Scout user. When the Keycloak user was already deleted, a Keycloak admin gives any other person a username other than the deleted one. |
 | Keep one person out of XNAT | Offboard the user or disable the Keycloak user: while account sync is live, a disable made only in XNAT is undone within 15 minutes. For an immediate stop, disable the Keycloak user first, then send `PUT /xapi/users/<login>/enabled/false` as an XNAT site administrator. |
 | Rotate a credential | Change the vault value, then `make install-xnat` (XNAT password) or `make install-auth` and `make install-xnat` (Keycloak client secret). |
