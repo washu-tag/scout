@@ -130,11 +130,9 @@
     tasks_from: deploy_helm_chart
   vars:
     helm_chart_name: '{{ open_webui_helm_release_name }}'
-    helm_chart_ref: '{{ open_webui_helm_repo_name }}/{{ open_webui_helm_chart_name }}'
+    helm_chart_ref: '{{ open_webui_chart_oci_ref }}'
     helm_chart_namespace: '{{ chatbot_namespace }}'
     helm_chart_version: '{{ open_webui_helm_chart_version }}'
-    helm_repo_name: '{{ open_webui_helm_repo_name }}'
-    helm_repo_url: '{{ open_webui_helm_repo_url }}'
     helm_chart_values: '{{ owui_helm_chart_values }}'
     helm_chart_timeout: '10m'
 

@@ -28,7 +28,7 @@ final String vLog4j2Bridge = '2.24.2'
 final String vSparkSql = '4.1.1'
 final String vDeltaSpark = '4.3.0'
 final String vHadoop = '3.4.2'
-final String vPostgres = '42.7.5'
+final String vPostgres = '42.7.15'
 final String vTemporal = '1.41.1'
 final String vAwaitility = '4.3.0'
 

@@ -15,23 +15,16 @@
   vars:
     ns: '{{ grafana_namespace }}'
 
-- name: Set harbor variables from staging host for air-gapped deployments
-  no_log: true
-  ansible.builtin.set_fact:
-    # Get harbor config from staging host where Harbor is deployed
-    _staging_host: "{{ groups['staging'][0] }}"
-    _staging_vars: "{{ hostvars[groups['staging'][0]] }}"
-  when: air_gapped | default(false)
-
-- name: Compute harbor URL from staging host variables
+- name: Set harbor variables from the staging host for air-gapped deployments
   no_log: true
   vars:
-    _harbor_subdomain: "{{ _staging_vars.harbor_subdomain | default('harbor') }}"
-    _external_url: '{{ _staging_vars.external_url | default(_staging_host) }}'
+    _staging_host: "{{ groups['staging'][0] }}"
+    _harbor_subdomain: "{{ hostvars[_staging_host].harbor_subdomain | default('harbor') }}"
+    _external_url: '{{ hostvars[_staging_host].external_url | default(_staging_host) }}'
   ansible.builtin.set_fact:
     harbor_hostname: '{{ _harbor_subdomain }}.{{ _external_url }}'
     harbor_registry_url: 'https://{{ _harbor_subdomain }}.{{ _external_url }}'
-    harbor_admin_password: '{{ _staging_vars.harbor_admin_password }}'
+    harbor_admin_password: '{{ hostvars[_staging_host].harbor_admin_password }}'
   when: air_gapped | default(false)
 
 - name: Stage Grafana plugins to Harbor (air-gapped only)
