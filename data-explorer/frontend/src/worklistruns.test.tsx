@@ -170,6 +170,19 @@ describe("an item's targets, each resolved once", () => {
     expect(grouped.map((l) => l.runs.length)).toEqual([1]);
   });
 
+  it('starts nothing again that a run of an unknown launch may already be running', () => {
+    const half = scanItem(['3', '4'], { targets: [listed('8', 'live')] });
+    const placed = { ...run(1, 'Running', 500, 'L2', '4'), workflow: '8' };
+    const unplaced = { ...run(2, 'Running', 400, '', '3'), workflow: '9' };
+    expect(scansToStart(half, [placed])).toEqual(['3']);
+    expect(scansToStart(half, [placed, unplaced])).toEqual([]);
+    const session = item({ targets: [] });
+    expect(canStartAgain(session, [], false)).toBe(true);
+    expect(canStartAgain(session, [{ ...run(3, 'Running', 400, ''), workflow: '9' }], false)).toBe(
+      false,
+    );
+  });
+
   it('counts each workflow and run once, however often XNAT lists it', () => {
     const twice = scanItem(['3', '4'], { targets: [listed('7', 'final'), listed('7', 'final')] });
     const done = { ...run(1, 'Complete', 500, 'L2', '3'), workflow: '7' };

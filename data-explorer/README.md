@@ -123,7 +123,7 @@ and namespace use the `data-explorer` id too.
   the reader can't see; the reader decides, nothing waits on a clock). For a scan command that
   starts only the scans the launch took with no workflow yet, and only once the runs of that
   launch name the scan of each workflow it has, since XNAT's workflow listing doesn't name a
-  scan; until a queued workflow has its run, nothing is offered. The scans a rerun or a start
+  scan; until a queued workflow has its run, nothing is offered, nor is a scan or session that a run of a launch neither listing names is on, since that run may be the target. The scans a rerun or a start
   again runs on are fixed when its run sheet opens, and a sheet left with none of a session's
   scans offers no run, never every scan. A launch sends every target to the backend in one
   request, up to 1,000 sessions, its scans grouped by session (one too large for the 1 MiB

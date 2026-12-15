@@ -333,20 +333,28 @@ export const runState = (it: ItemLaunch, runs: Run[] | undefined) => stateOf(res
  read: the one case where it may be run again before it settles. */
 export const noWorkflowYet = (it: ItemLaunch, runs: Run[] = []) =>
   resolvedOf(it, runs).some((r) => r.kind === 'missing');
+/** The runs on an item whose launch neither XNAT's runs listing nor a workflow of its last launch
+ names: any of them may be a target of that launch. */
+const unplaced = (it: ItemLaunch, runs: Run[]) =>
+  runsOf(listedRecords(it.targets || [], runs)).filter((r) => !r.launch);
 /** The scans of an item's last launch that XNAT took and has no workflow of yet: none unless the
  runs of that launch name the scan of every workflow it has, since XNAT's listing of workflows
- doesn't. */
+ doesn't, and none that a run of an unknown launch is on. */
 export const scansToStart = (it: ItemLaunch, runs: Run[]) => {
   const rs = resolvedOf(it, runs);
   const missing = rs.filter((r) => r.kind === 'missing').length;
   const ran = new Set(rs.flatMap((r) => (r.run?.scan ? [r.run.scan] : [])));
-  const left = (it.launchTargets?.launched || []).filter((x) => !ran.has(x));
+  const unsure = new Set(unplaced(it, runs).flatMap((r) => (r.scan ? [r.scan] : [])));
+  const left = (it.launchTargets?.launched || []).filter((x) => !ran.has(x) && !unsure.has(x));
   return missing > 0 && left.length === missing ? left : [];
 };
 /** Whether an item's last launch may be started again on what XNAT has no workflow of yet: the
- session, or for a scan command, the scans ``scansToStart`` names. */
+ session, where no run of an unknown launch is on it, or for a scan command, the scans
+ ``scansToStart`` names. */
 export const canStartAgain = (it: ItemLaunch, runs: Run[], onScans: boolean) =>
-  onScans ? scansToStart(it, runs).length > 0 : noWorkflowYet(it, runs);
+  onScans
+    ? scansToStart(it, runs).length > 0
+    : noWorkflowYet(it, runs) && !unplaced(it, runs).length;
 /** Why XNAT started nothing, or not everything, of an item's last launch. */
 export const whyNotStarted = (it: ItemLaunch) => settlement(resolvedOf(it, [])).notStarted[0] || '';
 /** The scans of a scan command to run again on an item: those whose last run, as it stands, failed
