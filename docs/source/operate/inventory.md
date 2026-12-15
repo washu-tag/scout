@@ -1263,7 +1263,8 @@ Only members of the groups in `keycloak_legacy_xnat_groups` see XNAT's own pages
 XNAT chip on the launchpad and Data Explorer's links into them. The list defaults to
 `[scout-admin]`. Add a site group, or `scout-user` to show them to everyone; `make install-auth`
 gives those groups the Keycloak realm role `legacy-xnat`. This hides links only: who can sign
-in to XNAT doesn't change.
+in to XNAT doesn't change. The launchpad reads the role at sign-in, so a user sees a change
+there, including the first deploy of this setting, after they next sign in.
 
 ```yaml
 keycloak_legacy_xnat_groups: [scout-admin, data-manager]
