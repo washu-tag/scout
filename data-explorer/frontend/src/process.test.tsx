@@ -572,6 +572,26 @@ describe("a worklist whose project's runs XNAT fails to list", () => {
   });
 });
 
+describe("a worklist session whose runs aren't known", () => {
+  it.each([
+    ['while they load', () => new Promise<never>(() => {}), 'Reading the runs…'],
+    [
+      'after XNAT fails to list them',
+      () => Promise.reject(new Error('XNAT answered 502.')),
+      'XNAT answered 502.',
+    ],
+  ])('offers no run %s', async (_, runs, says) => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    await processList(api, [s]);
+    api.runs = runs;
+    const panel = await openItem(api, s);
+    expect(await within(panel).findByText(says)).toBeInTheDocument();
+    expect(within(panel).queryByText('Not run yet.')).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'Run on this session' })).toBeNull();
+  });
+});
+
 describe('a worklist launch XNAT gave up on before a run', () => {
   it("says it didn't start, with XNAT's reason, and offers to rerun it", async () => {
     let api = sampleApi();
