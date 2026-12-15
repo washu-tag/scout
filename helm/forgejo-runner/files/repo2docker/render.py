@@ -25,7 +25,7 @@ bundle = "/etc/ssl/certs/ca-certificates.crt"
 class Capture:
     def build(self, *, fileobj, **kwargs):
         with tarfile.open(fileobj=fileobj) as tar:
-            tar.extractall(out, filter="tar")
+            tar.extractall(out, filter="data")
         yield from ()
 
 
