@@ -143,11 +143,12 @@ const normalize = (w: Worklist | LoadedWorklist): LoadedWorklist => ({
 /* ---------- runs from XNAT, for processing worklists ---------- */
 /** A worklist's runs by session, newest first. */
 type RunMap = Map<string, Run[]>;
+const readKey = (launch: string, session: string) => `${launch}\n${session}`;
 /** An item with what XNAT made of its last launch's targets on it, once every launch is read. */
 const itemTargets = <I extends WorklistItem>(i: I, read: Map<string, LaunchTarget[]>): I => {
-  const ids = i.launchIds || [];
-  return ids.length && ids.every((l) => read.has(l))
-    ? { ...i, targets: ids.flatMap((l) => read.get(l)!).filter((t) => t.session === i.id) }
+  const keys = (i.launchIds || []).map((l) => readKey(l, i.id));
+  return keys.length && keys.every((k) => read.has(k))
+    ? { ...i, targets: keys.flatMap((k) => read.get(k)!) }
     : i;
 };
 /** The XNAT project whose runs an item's are among. */
@@ -221,17 +222,20 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
             (i.launchIds || []).length &&
             runState(itemTargets(i, kept.current), m.get(i.id))[2] === 'live',
         );
-        const ids = (mine: boolean) => [
-          ...new Set(
-            open.filter((i) => (i.launchedBy === me) === mine).flatMap((i) => i.launchIds!),
-          ),
-        ];
-        const asked = [ids(true), ids(false)];
+        const whose = (mine: boolean) => open.filter((i) => (i.launchedBy === me) === mine);
+        const asked = [whose(true), whose(false)].map((its) => ({
+          launches: [...new Set(its.flatMap((i) => i.launchIds!))],
+          sessions: its.map((i) => i.id),
+        }));
         try {
           const found = await Promise.all(
-            asked.map((l, n) => (l.length ? api.launchTargets(l, n === 0) : Promise.resolve([]))),
+            asked.map((a, n) =>
+              a.launches.length
+                ? api.launchTargets(a.launches, n === 0, a.sessions)
+                : Promise.resolve([]),
+            ),
           );
-          return { asked: asked.flat(), found: found.flat(), lookup: null };
+          return { asked: open, found: found.flat(), lookup: null };
         } catch (e) {
           return { asked: [], found: [], lookup: e instanceof Error ? e : new Error(String(e)) };
         }
@@ -244,11 +248,12 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
           if (got.asked.length)
             setRead((before) => {
               const next = new Map(before);
-              for (const l of got.asked)
-                next.set(
-                  l,
-                  got.found.filter((t) => t.launch === l),
-                );
+              for (const i of got.asked)
+                for (const l of i.launchIds!)
+                  next.set(
+                    readKey(l, i.id),
+                    got.found.filter((t) => t.launch === l && t.session === i.id),
+                  );
               return next;
             });
           setLookup(got.lookup);

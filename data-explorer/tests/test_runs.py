@@ -61,6 +61,12 @@ def container(cid, workflow, session="E1", user="jsmith", status="Complete"):
     }
 
 
+@pytest.fixture(autouse=True)
+def fresh_searches(monkeypatch):
+    """Every test searches XNAT afresh, not from another test's memo."""
+    monkeypatch.setattr(process, "_SEARCHED", process.search.Memo(process.SEARCH_FRESH))
+
+
 def xnat_with(monkeypatch, flows, containers=None):
     """XNAT as `t`, an owner of P1, P2 and P3, sees it, with Container Service's workflows
     `flows` and each project's runs `containers[project]`."""
@@ -131,6 +137,36 @@ def test_a_launch_is_read_whole_by_its_launch_id_however_many_are_asked(monkeypa
     assert "1" not in {w["workflow"] for w in recent}
 
 
+def test_a_launch_is_read_by_its_sessions_where_they_are_known_and_once_for_a_while(
+    monkeypatch,
+):
+    fake = xnat_with(
+        monkeypatch,
+        [
+            flow(1, launch="L1"),
+            flow(2, session="E2", launch="L1"),
+            flow(3, launch="L2"),
+        ],
+    )
+
+    def read(sessions=None):
+        return asyncio.run(
+            process.launch_targets(
+                Settings(), "t", ["L1"], sessions=sessions, login="jsmith"
+            )
+        )
+
+    assert [t["session"] for t in read(["E1"])] == ["E1"]
+    assert (
+        "<xdat:schema_field>wrk:workflowData/ID</xdat:schema_field>"
+        in searches(fake)[0]
+    )
+    read(["E1"])
+    assert len(searches(fake)) == 1
+    assert [t["session"] for t in read()] == ["E1", "E2"]
+    assert len(searches(fake)) == 2
+
+
 def test_each_target_of_a_launch_says_where_it_stands(monkeypatch):
     xnat_with(
         monkeypatch,
@@ -168,28 +204,29 @@ def test_launches_answer_for_the_callers_own_or_their_readable_projects(
     readable({"jane@wustl.edu": {"E1": "P1"}})
     asked = []
 
-    async def launch_targets(settings, token, launches, login=None, projects=None):
-        asked.append((launches, login, projects))
+    async def launch_targets(
+        settings, token, launches, sessions=None, login=None, projects=None
+    ):
+        asked.append((launches, login, projects, sessions))
         return []
 
     monkeypatch.setattr(process, "launch_targets", launch_targets)
     client = signed_in("jane@wustl.edu")
-    found = client.get("/api/process/launches", params={"launch": ["bulk-1", "b'2"]})
+    url = "/api/process/launches"
+    found = client.post(url, json={"launches": ["bulk-1", "b'2"], "sessions": ["E1"]})
     assert found.json() == {"targets": []}
-    assert asked[0][1:] == ("jane_wustl.edu", None) and set(asked[0][0]) == {
-        "bulk-1",
-        "b'2",
-    }
-    client.get("/api/process/launches", params={"launch": "b3", "mine": "false"})
-    assert asked[1] == (["b3"], None, ("P1",))
-    assert client.get("/api/process/launches").json() == {"targets": []}
+    assert asked[0] == (["bulk-1", "b'2"], "jane_wustl.edu", None, ["E1"])
+    client.post(url, json={"launches": ["b3"], "mine": False})
+    assert asked[1] == (["b3"], None, ("P1",), None)
+    assert client.post(url, json={"launches": []}).json() == {"targets": []}
     assert len(asked) == 2
     many = [f"bulk-{n}" for n in range(process.MAX_LAUNCH + 1)]
-    assert (
-        client.get("/api/process/launches", params={"launch": many}).status_code == 400
-    )
-    bad = client.get("/api/process/launches", params={"launch": "a\x00b"})
-    assert bad.status_code == 400
+    for body in (
+        {"launches": many},
+        {"launches": ["a\x00b"]},
+        {"launches": ["b"], "sessions": ["../x"]},
+    ):
+        assert client.post(url, json=body).status_code in (400, 422)
 
 
 def test_runs_are_read_only_in_the_projects_the_workflows_name(monkeypatch):

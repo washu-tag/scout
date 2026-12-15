@@ -73,8 +73,9 @@ and namespace use the `data-explorer` id too.
   `runmodel.ts`): it is going while any of its targets is going or an expected target (the scans
   or session the launch took) has no workflow in XNAT yet, and settled once every expected target
   has a final run, ended without one, or was refused. Its targets come from
-  `/api/process/launches`, asked only about launches not settled yet, at most 200 a request; a read
-  that fails is said, with a way to try again. A target XNAT gave up on before a run shows as not
+  `/api/process/launches`, asked only about launches not settled yet, at most 200 a request, and
+  on the sessions they went to wherever the page knows them; a read that fails is said, with a way
+  to try again. A target XNAT gave up on before a run shows as not
   started beside the ones still going; once settled, a session with one did not start, with
   XNAT's reason, and is offered for a rerun. A member sees another member's launch as starting
   until it settles, then as its runs ended, read from its targets where XNAT hides the runs.
@@ -86,7 +87,8 @@ and namespace use the `data-explorer` id too.
   reads a launch's targets from those workflows with an XNAT search by launch ID
   (`/api/process/launches`), each with its session, status and whether its container was made,
   limited to the caller's launches or to projects the caller can read; a target that ended
-  without a container did not start, with that reason.
+  without a container did not start, with that reason. The same search by the same user is
+  answered from memory for a few seconds, so several tabs asking at once make one search.
   Commands come from asking XNAT what runs on each session type and
   on each scan type, since XNAT lists a command made for scans only for a scan type (and its
   children); a site can limit them with `processing.commands`, a list of Container Service

@@ -214,8 +214,8 @@ describe("a processing worklist's runs", () => {
     } as unknown as Ctx;
     const { result } = renderHook(() => useRuns(ctx, w as never, known));
     await waitFor(() => expect(result.current.read.size).toBe(3));
-    expect(launchTargets).toHaveBeenCalledWith(['L2', 'L3'], true);
-    expect(launchTargets).toHaveBeenCalledWith(['L4'], false);
+    expect(launchTargets).toHaveBeenCalledWith(['L2', 'L3'], true, ['E1', 'E2']);
+    expect(launchTargets).toHaveBeenCalledWith(['L4'], false, ['E3']);
     const shown = withTargets(w, result.current.read);
     expect(shown.items.map((i) => runState(i, [])[0])).toEqual([
       'Did not start',

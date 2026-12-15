@@ -131,23 +131,43 @@ export function remember(r: Launched) {
   }
 }
 
-/** The targets of these launches, read again on every ``tick`` while ``asking``; what was read
- last stays meanwhile, and a read that fails says so. */
-function useLaunchTargets(api: Api, launches: string[], asking: boolean, tick: number) {
-  const key = launches.join('\n');
-  const [read, setRead] = useState<{ key: string; targets?: LaunchTarget[]; error?: Error }>({
-    key: '',
+/** The targets of these launches on these sessions (or on any, where they aren't known), read
+ again on every ``tick`` while any is asked about; a launch keeps what was read of it last, and a
+ read that fails says so. */
+function useLaunchTargets(
+  api: Api,
+  launches: string[],
+  asked: string[],
+  sessions: string[] | undefined,
+  tick: number,
+) {
+  const key = asked.join('\n');
+  const where = sessions?.join('\n');
+  const [read, setRead] = useState<{ got: Map<string, LaunchTarget[]>; error: Error | null }>({
+    got: new Map(),
+    error: null,
   });
   const busy = useRef(false);
   useEffect(() => {
-    if (!asking || !key) return undefined;
+    if (!key) return undefined;
     let on = true;
     busy.current = true;
+    const ls = key.split('\n');
     api
-      .launchTargets(key.split('\n'))
+      .launchTargets(ls, true, where?.split('\n'))
       .then(
-        (targets) => on && setRead({ key, targets }),
-        (error: Error) => on && setRead((r) => ({ ...r, key: r.key || key, error })),
+        (targets) =>
+          on &&
+          setRead((r) => {
+            const got = new Map(r.got);
+            for (const l of ls)
+              got.set(
+                l,
+                targets.filter((t) => t.launch === l),
+              );
+            return { got, error: null };
+          }),
+        (error: Error) => on && setRead((r) => ({ ...r, error })),
       )
       .finally(() => {
         busy.current = false;
@@ -155,10 +175,14 @@ function useLaunchTargets(api: Api, launches: string[], asking: boolean, tick: n
     return () => {
       on = false;
     };
-  }, [api, key, asking, tick]);
-  return read.key === key
-    ? { targets: read.targets, error: read.error || null, busy }
-    : { targets: undefined, error: null, busy };
+  }, [api, key, where, tick]);
+  return {
+    targets: launches.every((l) => read.got.has(l))
+      ? launches.flatMap((l) => read.got.get(l)!)
+      : undefined,
+    error: read.error,
+    busy,
+  };
 }
 
 interface Rerun {
@@ -203,7 +227,13 @@ export function SessionRuns({
   const launched = pending?.expected.launches || [];
   const own = runs.filter((r) => !!r.launch && launched.includes(r.launch));
   const [settled, setSettled] = useState(false);
-  const read = useLaunchTargets(ctx.api, launched, !!pending && !settled, tick);
+  const read = useLaunchTargets(
+    ctx.api,
+    launched,
+    pending && !settled ? launched : [],
+    [session.id],
+    tick,
+  );
   const where = pending
     ? settle(
         pending.expected,
@@ -466,7 +496,15 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   // Where each named launch stands, from what it expected where it was made in this tab.
   const [settled, setSettled] = useState('');
   const unsettled = (named || []).filter((l) => !settled.split('\n').includes(l));
-  const read = useLaunchTargets(ctx.api, named || [], unsettled.length > 0, tick);
+  const read = useLaunchTargets(
+    ctx.api,
+    named || [],
+    unsettled,
+    unsettled.every((l) => made.has(l))
+      ? [...new Set(unsettled.flatMap((l) => Object.keys(made.get(l)!)))]
+      : undefined,
+    tick,
+  );
   const stands = (named || []).map((l) => settleLaunch(l, made.get(l) || null, read.targets));
   const done = (named || []).filter((_, n) => !stands[n].live).join('\n');
   if (named && done !== settled) setSettled(done);

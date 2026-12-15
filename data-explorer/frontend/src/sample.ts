@@ -1355,12 +1355,17 @@ export function sampleApi(): Api {
         150,
       );
     },
-    launchTargets: (launches) =>
+    launchTargets: (launches, _mine, sessions) =>
       wait(
         [...new Set(runs.map((r) => projectOf(r.session)))]
           .filter((p): p is string => !!p)
           .flatMap((p) => runsIn(p).map((r) => ({ ...r, project: p })))
-          .filter((r) => !!r.launch && launches.includes(r.launch))
+          .filter(
+            (r) =>
+              !!r.launch &&
+              launches.includes(r.launch) &&
+              (!sessions || sessions.includes(r.session)),
+          )
           .map((r) => ({
             launch: r.launch!,
             workflow: String(r.id),

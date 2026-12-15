@@ -4,6 +4,7 @@ cancelling runs. Every call goes out with the user's own token, so XNAT decides 
 launch what."""
 
 import asyncio
+import hashlib
 import json
 import re
 from collections import Counter, defaultdict
@@ -50,8 +51,12 @@ _WORKFLOW_COLUMNS = (
     ("justification", "justification"),
     ("meta/insert_user/login", "user"),
 )
-# Launch or workflow IDs one search asks about, at most.
+# Launch, workflow or session IDs one search asks about, at most.
 IDS_PER_SEARCH = 500
+# How long the same workflow search by the same user is answered from memory, in seconds, so
+# several tabs or views asking at once make one search.
+SEARCH_FRESH = 5
+_SEARCHED = search.Memo(SEARCH_FRESH)
 
 
 def require_launch(settings: Settings) -> None:
@@ -381,17 +386,49 @@ async def launch_workflows(
     projects: Iterable[str] | None = None,
     launches: Iterable[str] | None = None,
     workflows: Iterable[str] | None = None,
+    sessions: Iterable[str] | None = None,
     days: int | None = None,
 ) -> list[dict]:
     """Container Service's workflows, one per target of a launch, read by an XNAT search: the
     ones `login` launched, or the ones in `projects`, and of those only the bulk launches
-    `launches`, the workflows `workflows`, or the last `days` days. Results are limited to the
-    caller's launches (`login`) or to projects the caller can read (`projects`)."""
+    `launches`, the workflows `workflows`, those on `sessions`, or the last `days` days. Results
+    are limited to the caller's launches (`login`) or to projects the caller can read
+    (`projects`). Naming the sessions keeps a search by launch ID quick. The same search by the
+    same user is answered from memory for SEARCH_FRESH seconds."""
     if (login is None) == (projects is None):
         raise ValueError("Give a launcher or projects.")
     allowed = None if projects is None else set(projects)
     if allowed is not None and not allowed:
         return []
+    asked = [
+        None if ids is None else tuple(dict.fromkeys(ids))
+        for ids in (launches, workflows, sessions)
+    ]
+    if any(ids == () for ids in asked):
+        return []
+    key = (
+        hashlib.sha256(token.encode()).hexdigest()[:24],
+        login,
+        None if allowed is None else tuple(sorted(allowed)),
+        *asked,
+        days,
+    )
+    return await _SEARCHED.get(
+        key,
+        lambda: _search_workflows(settings, token, login, allowed, *asked, days),
+    )
+
+
+async def _search_workflows(
+    settings: Settings,
+    token: str,
+    login: str | None,
+    allowed: set[str] | None,
+    launches: tuple[str, ...] | None,
+    workflows: tuple[str, ...] | None,
+    sessions: tuple[str, ...] | None,
+    days: int | None,
+) -> list[dict]:
     scope = (
         search.criterion(f"{WORKFLOW}/meta/insert_user/login", "=", login)
         if login is not None
@@ -403,20 +440,23 @@ async def launch_workflows(
     if days:
         since = (date.today() - timedelta(days=days)).isoformat()
         where.append(search.criterion(f"{WORKFLOW}/launch_time", ">=", since))
-    narrowing = [[]]
-    for field, ids in (("jobID", launches), ("WRK_WORKFLOWDATA_ID", workflows)):
+    narrowing: list[list[str]] = [[]]
+    for field, ids in (
+        ("ID", sessions),
+        ("jobID", launches),
+        ("WRK_WORKFLOWDATA_ID", workflows),
+    ):
         if ids is None:
             continue
-        ids = list(dict.fromkeys(ids))
-        if not ids:
-            return []
         narrowing = [
             [
+                *extra,
                 search.either(
                     search.criterion(f"{WORKFLOW}/{field}", "=", i)
                     for i in ids[n : n + IDS_PER_SEARCH]
-                )
+                ),
             ]
+            for extra in narrowing
             for n in range(0, len(ids), IDS_PER_SEARCH)
         ]
     columns = [
@@ -441,6 +481,7 @@ async def launch_workflows(
             if (
                 _WORKFLOW.match(w["workflow"])
                 and w["justification"] == LAUNCHED
+                and (sessions is None or w["session"] in sessions)
                 and (login is None or w["user"] == login)
                 and (allowed is None or w["project"] in allowed)
             ):
@@ -563,6 +604,7 @@ async def launch_targets(
     settings: Settings,
     token: str,
     launches: list[str],
+    sessions: list[str] | None = None,
     login: str | None = None,
     projects: Iterable[str] | None = None,
 ) -> list[dict]:
@@ -572,7 +614,12 @@ async def launch_targets(
     container was made, and, for one that ended without a container, XNAT's reason."""
     wanted = set(launches)
     rows = await launch_workflows(
-        settings, token, login=login, projects=projects, launches=launches
+        settings,
+        token,
+        login=login,
+        projects=projects,
+        launches=launches,
+        sessions=sessions,
     )
     out = []
     for w in rows:
