@@ -913,6 +913,8 @@ async def left_out(
 
 def with_left_out(found: dict, left: set[tuple[str, str]], reason: str) -> dict:
     """A launch's answer with the targets left out of it as refused, with why."""
+    if not left:
+        return found
     found = {
         **found,
         "failed": found["failed"] + len(left),

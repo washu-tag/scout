@@ -911,6 +911,7 @@ def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
     body = launched.json()
     assert (body["launched"], body["failed"], body["sessions"]) == (1, 1, ["E1"])
     assert body["launchedBy"] == "bob" and body["launchedAt"]
+    assert process.NOT_PICKED not in body["messages"]
     assert bulk(launches) == [
         (
             "bob",
