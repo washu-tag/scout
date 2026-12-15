@@ -424,6 +424,45 @@ describe('the sample site', () => {
     expect(result.scans[scan]).not.toBe('unusable');
   });
 
+  it('writes one rating per scan at a time, and a refusal restores what XNAT last took', async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    const [s] = await someSessions(api, 1);
+    const answers: ((ok: boolean) => void)[] = [];
+    const quality = vi.spyOn(api, 'setScanQuality').mockImplementation(
+      () =>
+        new Promise((ok, no) => {
+          answers.push((good) => (good ? ok(null) : no(new Error('XNAT said no.'))));
+        }),
+    );
+    const kept = vi.spyOn(api, 'setItem');
+    await api.createList({ name: 'Solo QC', kind: 'qc', items: [{ session: s.id }] });
+    await openInWorklist(api, me, 'Solo QC', s.label);
+    const panel = await screen.findByRole('region', { name: 'Scan QC' }, { timeout: 3000 });
+    const [first, second] = await within(panel).findAllByRole(
+      'button',
+      { name: /^Scan \S+, / },
+      { timeout: 3000 },
+    );
+    const id = (b: HTMLElement) => b.getAttribute('aria-label')!.replace(/^Scan (\S+), .*$/, '$1');
+    const pick = (label: string) =>
+      act(async () => fireEvent.click(within(panel).getByRole('radio', { name: label })));
+    await pick('Usable');
+    await act(async () => answers[0](true));
+    await pick('Questionable');
+    expect(within(panel).getByRole('radio', { name: 'Unusable' })).toBeDisabled();
+    await pick('Unusable');
+    expect(quality).toHaveBeenCalledTimes(2);
+    await act(async () => fireEvent.click(second));
+    await pick('Unusable');
+    await act(async () => answers[2](true));
+    await act(async () => answers[1](false));
+    await act(async () => fireEvent.keyDown(window, { key: 'p' }));
+    await waitFor(() => expect(kept).toHaveBeenCalled());
+    const result = kept.mock.calls[0][2].result as { scans: Record<string, string> };
+    expect(result.scans).toMatchObject({ [id(first)]: 'usable', [id(second)]: 'unusable' });
+  });
+
   it("shows scan QC without the session's page below it", async () => {
     const api = sampleApi();
     const me = await api.me();

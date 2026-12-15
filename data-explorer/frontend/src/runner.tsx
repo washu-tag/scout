@@ -376,25 +376,31 @@ function QcPanel({
   const value = (s: Scan) =>
     ratings[s.id] || ctx.quality[session.id + '/' + s.id] || s.quality || '';
   const may = maySetQuality(ctx, session);
-  // Ratings XNAT hasn't answered yet; a verdict waits for them.
-  const [writing, setWriting] = useState(0);
+  // The scans whose rating XNAT hasn't answered yet: one write a scan at a time, and a verdict
+  // waits for them.
+  const [writing, setWriting] = useState<Set<string>>(() => new Set());
   const rate = (s: Scan, v: string) => {
-    if (readOnly || !may) return;
+    if (readOnly || !may || writing.has(s.id)) return;
+    const before = ratings[s.id];
     setRatings((r) => ({ ...r, [s.id]: v }));
-    setWriting((n) => n + 1);
+    setWriting((w) => new Set(w).add(s.id));
     ctx.setQuality(session.id, s.id, v, true).then((ok) => {
-      setWriting((n) => n - 1);
+      setWriting((w) => {
+        const rest = new Set(w);
+        rest.delete(s.id);
+        return rest;
+      });
       if (!ok)
         setRatings((r) => {
-          if (r[s.id] !== v) return r;
           const rest = { ...r };
-          delete rest[s.id];
+          if (before === undefined) delete rest[s.id];
+          else rest[s.id] = before;
           return rest;
         });
     });
   };
   const verdict = (v: 'pass' | 'fail') => {
-    if (writing) {
+    if (writing.size) {
       ctx.toast('Saving the ratings first. Try again in a moment.');
       return;
     }
@@ -490,7 +496,7 @@ function QcPanel({
                     <button
                       key={v}
                       role="radio"
-                      disabled={readOnly}
+                      disabled={readOnly || writing.has(cur.id)}
                       aria-checked={value(cur) === v}
                       className={value(cur) === v ? `on q-${t}` : ''}
                       onClick={() => rate(cur, v)}
