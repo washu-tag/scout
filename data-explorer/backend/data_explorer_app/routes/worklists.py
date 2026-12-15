@@ -1,6 +1,8 @@
 """Shared worklists: made from Find results, shared with other Data Explorer users, assigned and
 worked through, and for processing worklists, launched from."""
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Body, HTTPException, Query
 
 from .. import process, search
@@ -86,6 +88,8 @@ async def launch_worklist(
     ]
     if any(s not in held for s, _ in targets):
         raise HTTPException(404, "That session is not in this worklist.")
+    # Dated before XNAT makes any run, so every run of this launch is at or after it.
+    started = datetime.now(UTC)
     found = await process.launch(
         settings,
         user.token,
@@ -98,7 +102,7 @@ async def launch_worklist(
     at = None
     if found["launched"]:
         at = await lists.launched(
-            user.username, wid, found["sessions"], found["launched"]
+            user.username, wid, found["sessions"], found["launched"], started
         )
     return {**found, "launchedAt": at, "launchedBy": user.username}
 

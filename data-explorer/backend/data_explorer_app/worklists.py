@@ -4,6 +4,7 @@ worklist never shares images. Owners share, assign and change the task; readers 
 
 import json
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -453,23 +454,29 @@ class Worklists:
         return w["command"], {i["session_id"] for i in items}
 
     async def launched(
-        self, username: str, worklist_id: str, sessions: list[str], count: int
+        self,
+        username: str,
+        worklist_id: str,
+        sessions: list[str],
+        count: int,
+        at: datetime,
     ) -> str | None:
-        """Records a member's launch: when, and who launched each session XNAT took."""
+        """Records a member's launch: when it started, and who launched each session XNAT
+        took."""
         wid = _id(worklist_id)
         async with self.connection() as conn, conn.transaction():
             await self._role(conn, wid, username)
             row = await (
                 await conn.execute(
-                    "UPDATE worklists SET launched_at = now() WHERE id = %s"
+                    "UPDATE worklists SET launched_at = %s WHERE id = %s"
                     " RETURNING launched_at",
-                    (wid,),
+                    (at, wid),
                 )
             ).fetchone()
             await conn.execute(
-                "UPDATE items SET launched_by = %s, launched_at = now()"
+                "UPDATE items SET launched_by = %s, launched_at = %s"
                 " WHERE worklist_id = %s AND session_id = ANY(%s)",
-                (username, wid, sessions),
+                (username, at, wid, sessions),
             )
             await self._event(
                 conn, wid, username, "launched", detail={"sessions": count}
