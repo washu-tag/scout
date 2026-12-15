@@ -1,5 +1,4 @@
 /* Live XNAT, read through the app's backend as the signed-in user. */
-import { vocabulary, parseAsk } from './filters';
 import { INACTIVE, foldInactive, foldSession, inactiveParts, xnatProject } from './inactive';
 import { ApiError, getJson, send, uuid } from './http';
 import { readRecent, remoteLists } from './lists';
@@ -379,15 +378,7 @@ export function liveApi(): Api {
       }
     },
     archiveUrl: (id, name) => `/api/archive/${enc(id)}?name=${enc(name)}`,
-    interpret: async (q) => {
-      try {
-        return await getJson<Interpreted>(`/api/find/interpret?q=${enc(q)}`);
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 404)
-          return { filter: parseAsk(q, vocabulary(await api.projects())), model: null };
-        throw e;
-      }
-    },
+    interpret: (q) => getJson<Interpreted>(`/api/find/interpret?q=${enc(q)}`),
     thumb: (eid, scan) => `/api/sessions/${enc(eid)}/scans/${enc(scan.id)}/thumbnail`,
     recent: () => readRecent(),
     xnatUrl: () => me?.xnatUrl || '',

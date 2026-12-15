@@ -334,6 +334,16 @@ describe('per-view reads', () => {
     ]);
   });
 
+  it('reads a request in plain words on the server alone', async () => {
+    serve({
+      'GET /api/projects': projects,
+      'GET /api/find/interpret': new Response(JSON.stringify({ detail: 'Not found' }), {
+        status: 404,
+      }),
+    });
+    await expect(liveApi().interpret('CT from 2024')).rejects.toMatchObject({ status: 404 });
+  });
+
   it('never asks for a listing of every session', async () => {
     const hits = serve({
       'GET /api/me': { username: 'u', name: 'U', sharedWorklists: true },
@@ -343,6 +353,7 @@ describe('per-view reads', () => {
       'GET /api/projects/P1/subjects': { total: 0, page: 1, size: 50, rows: [] },
       'GET /api/projects/P1/subjects/S1/sessions': { rows: [] },
       'POST /api/sessions/lookup': { sessions: [] },
+      'GET /api/find/interpret': { filter: {}, model: null },
       'GET /api/quick': { projects: [], subjects: [], sessions: [] },
       'POST /api/find': {
         token: 't',

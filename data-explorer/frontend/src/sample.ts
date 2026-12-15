@@ -1,5 +1,6 @@
 /* A synthetic site, so the design can be shown anywhere. Loaded only when no backend answers. */
-import { EMPTY_FILTER, parseAsk, vocabulary } from './filters';
+import { EMPTY_FILTER } from './filters';
+import { parseAsk, vocabulary } from './samplefind';
 import { iso, sortedBy } from './format';
 import { ApiError, uuid } from './http';
 import { INACTIVE, foldInactive, xnatProject } from './inactive';
