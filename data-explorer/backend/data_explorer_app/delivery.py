@@ -138,9 +138,10 @@ class RunNotices:
         return row["failures"] if row else 0
 
     async def release(self, username: str, launch: str) -> None:
+        """Ends the claim on a notice not sent, keeping its count of refusals."""
         async with self.db.connection() as conn:
             await conn.execute(
-                "DELETE FROM run_notices WHERE username = %s AND launch = %s"
-                " AND sent_at IS NULL",
-                (username, launch),
+                "UPDATE run_notices SET claimed_at = now() - make_interval(secs => %s)"
+                " WHERE username = %s AND launch = %s AND sent_at IS NULL",
+                (CLAIM_SECONDS + 1, username, launch),
             )

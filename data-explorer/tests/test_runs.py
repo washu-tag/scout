@@ -900,6 +900,10 @@ def test_a_notice_is_claimed_once_until_sent_or_its_claim_runs_out():
         out["refusals"] = [await store.refused("w", "R")]
         out["claimed after a refusal"] = await store.claim("w", "R")
         out["refusals"].append(await store.refused("w", "R"))
+        await store.claim("w", "R")
+        await store.release("w", "R")
+        out["claimed after a failed send"] = await store.claim("w", "R")
+        out["refusals"].append(await store.refused("w", "R"))
         await store.mark_told("w", ["L", "M"])
         out["marked"] = await store.told("w", ["L", "M", "N"])
         await db.close()
@@ -916,5 +920,6 @@ def test_a_notice_is_claimed_once_until_sent_or_its_claim_runs_out():
     assert out["other user"] and out["after a release"]
     assert sorted(out["first checks"]) == [False, False, True]
     assert out["checked again"] is False
-    assert out["refusals"] == [1, 2] and out["claimed after a refusal"] is True
+    assert out["refusals"] == [1, 2, 3] and out["claimed after a refusal"] is True
+    assert out["claimed after a failed send"] is True
     assert out["marked"] == {"L", "M"}
