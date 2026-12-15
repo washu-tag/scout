@@ -115,9 +115,10 @@ and namespace use the `data-explorer` id too.
   worklist runs its command on the sessions not run yet, reruns the ones that failed, were
   cancelled or did not start, and, with a caution that it adds output, runs the complete ones
   again, as it does, with a caution that XNAT hasn't started them, the ones still starting (the
-  reader decides; nothing waits on a clock). A launch sends every target to the backend in one request, up to 1,000 sessions, and
-  the backend asks XNAT for one bulk launch per project with all of that project's sessions or
-  scans. The Run menu on a
+  reader decides; nothing waits on a clock). A launch sends every target to the backend in one
+  request, up to 1,000 sessions, its scans grouped by session (one too large for the 1 MiB
+  request body is refused, and the run sheet says so), and the backend asks XNAT for one bulk
+  launch per project with all of that project's sessions or scans. The Run menu on a
   session's page and on a selection lists the commands last launched in the project and those for
   the sessions, each opening one run sheet that also lists every command with a search. Sessions
   in projects where the user is a collaborator are skipped, since Container Service accepts their

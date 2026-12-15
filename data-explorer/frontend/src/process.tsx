@@ -27,6 +27,8 @@ import type {
 } from './types';
 import { ActionMenu, Failed, Icon, Loading, Notice, Modal, useLoad } from './ui';
 
+export const TOO_LARGE =
+  'This launch is too large to send at once. Run it on fewer sessions or scans.';
 // Container Service refuses a value holding any of these.
 export const ILLEGAL = [';', '&&', '||', '`', '('];
 const settable = (i: CommandInput) => i.type !== 'password' && i.type !== 'other';
@@ -625,7 +627,7 @@ export function RunSheet({
       if (r.launched) ctx.watchRuns();
       onLaunched(command, { ...r, skipped });
     } catch (e) {
-      ctx.toast(errorText(e));
+      ctx.toast(e instanceof ApiError && e.status === 413 ? TOO_LARGE : errorText(e));
       setBusy(false);
       setProgress('');
     }

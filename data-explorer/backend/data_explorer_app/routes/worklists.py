@@ -78,16 +78,14 @@ async def launch_worklist(
     lists: Lists,
     made: Made,
     sessions: list[str] = Body([], max_length=search.MAX_SESSIONS),
-    scans: list[dict[str, str]] = Body([]),
+    scans: dict[str, list[str]] = Body({}),
     inputs: dict[str, str] | None = Body(None),
 ):
     """Launches a processing worklist's command on some of its sessions or their scans as a
     member, and records who launched each session and the bulk launch XNAT ran it in, or why XNAT
     started nothing on it."""
     process.require_launch(settings)
-    targets = [(s, None) for s in sessions] + [
-        (t.get("session"), t.get("scan")) for t in scans
-    ]
+    targets = process.targets_of(sessions, scans)
     async with lists.launch_lock(wid):
         command, held = await lists.launching(user.username, wid)
         if not targets or any(s not in held for s, _ in targets):

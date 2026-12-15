@@ -978,11 +978,7 @@ def test_a_scan_launch_records_each_sessions_scans_taken_and_refused(as_user, la
     alice = as_user("alice")
     scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
     wid = make(alice, kind="process", command=scan)
-    targets = [
-        {"session": "E1", "scan": "3"},
-        {"session": "E1", "scan": "4"},
-        {"session": "E2", "scan": "3"},
-    ]
+    targets = {"E1": ["3", "4"], "E2": ["3"]}
     body = alice.post(f"/api/worklists/{wid}/launch", json={"scans": targets}).json()
     assert (body["launchIds"], body["refused"]) == ({"E1": "bulk-1"}, {"E2": "no"})
     items = {
@@ -1045,13 +1041,11 @@ def test_a_worklist_launches_only_on_scans_its_choice_picks(as_user, launches):
     scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
     wid = make(alice, kind="process", command={**scan, "scans": "mprage"})
     url = f"/api/worklists/{wid}/launch"
-    picked = [{"session": "E1", "scan": "3"}, {"session": "E2", "scan": "3"}]
+    picked = {"E1": ["3"], "E2": ["3"]}
     assert alice.post(url, json={"scans": picked}).status_code == 200
     rerun = alice.post(
         url,
-        json={
-            "scans": [{"session": "E1", "scan": "3"}, {"session": "E2", "scan": "4"}]
-        },
+        json={"scans": {"E1": ["3"], "E2": ["4"]}},
     ).json()
     assert (rerun["launched"], rerun["failed"]) == (1, 1)
     assert rerun["launchIds"] == {"E1": "bulk-2"}
@@ -1062,7 +1056,7 @@ def test_a_worklist_launches_only_on_scans_its_choice_picks(as_user, launches):
     }
     sent = bulk(launches)[-1][2]["scan"]
     assert json.loads(sent) == ["/archive/experiments/E1/scans/3"]
-    other = alice.post(url, json={"scans": [{"session": "E1", "scan": "4"}]}).json()
+    other = alice.post(url, json={"scans": {"E1": ["4"]}}).json()
     assert (other["launched"], other["refused"]) == (0, {"E1": process.NOT_PICKED})
     assert len(bulk(launches)) == 2
     items = {i["id"]: i for i in alice.get(f"/api/worklists/{wid}").json()["items"]}
@@ -1093,7 +1087,7 @@ def test_a_scan_launch_sends_every_scan_at_once_and_ignores_a_batch_group(
     scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
     wid = make(alice, kind="process", command=scan)
     url = f"/api/worklists/{wid}/launch"
-    targets = [{"session": "E1", "scan": str(n)} for n in range(250)]
+    targets = {"E1": [str(n) for n in range(250)]}
     body = alice.post(url, json={"scans": targets, "group": "g1"}).json()
     assert body["launchIds"] == {"E1": "bulk-1"}
     assert len(json.loads(bulk(launches)[0][2]["scan"])) == 250

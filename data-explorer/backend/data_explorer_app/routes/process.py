@@ -207,12 +207,11 @@ async def launch(
     wrapper_id: int = Body(alias="wrapperId"),
     root: str = Body(),
     sessions: list[str] = Body([], max_length=search.MAX_SESSIONS),
-    scans: list[dict[str, str]] = Body([]),
+    scans: dict[str, list[str]] = Body({}),
     inputs: dict[str, str] | None = Body(None),
 ):
-    targets = [(s, None) for s in sessions] + [
-        (t.get("session"), t.get("scan")) for t in scans
-    ]
+    """Launches a command on sessions, or on scans grouped by session ({session: [scan]})."""
+    targets = process.targets_of(sessions, scans)
     found = await process.launch(
         settings,
         user.token,

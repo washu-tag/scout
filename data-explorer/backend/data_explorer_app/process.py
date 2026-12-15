@@ -862,6 +862,15 @@ async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:
     ]
 
 
+def targets_of(
+    sessions: list[str], scans: dict[str, list[str]]
+) -> list[tuple[str, str | None]]:
+    """A launch's targets: each session, and each scan by its session."""
+    return [(s, None) for s in sessions] + [
+        (session, scan) for session, ids in scans.items() for scan in ids
+    ]
+
+
 async def launch(
     settings: Settings,
     token: str,

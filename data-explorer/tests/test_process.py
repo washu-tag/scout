@@ -305,7 +305,7 @@ def test_runs_name_the_scan_a_scan_command_ran_on(cs):
 
 def test_the_page_launches_on_scans_it_can_read(cs, as_jsmith):
     client = as_jsmith({"E1": "P1"})
-    body = {"wrapperId": 5, "root": "scan", "scans": [{"session": "E1", "scan": "3"}]}
+    body = {"wrapperId": 5, "root": "scan", "scans": {"E1": ["3"]}}
     response = client.post("/api/process/launch", json=body)
     assert response.json().get("launched") == 1, response.text
     [made] = client.app.state.launches.rows
@@ -320,8 +320,10 @@ def test_the_page_launches_on_scans_it_can_read(cs, as_jsmith):
             {"scan": '["/archive/experiments/E1/scans/3"]'},
         )
     ]
-    other = {**body, "scans": [{"session": "E9", "scan": "3"}]}
+    other = {**body, "scans": {"E9": ["3"]}}
     assert client.post("/api/process/launch", json=other).status_code == 404
+    listed = {**body, "scans": [{"session": "E1", "scan": "3"}]}
+    assert client.post("/api/process/launch", json=listed).status_code == 422
     none = {"wrapperId": 5, "root": "scan"}
     assert client.post("/api/process/launch", json=none).status_code == 400
 
@@ -337,7 +339,7 @@ def test_a_launch_xnat_took_is_answered_though_it_couldnt_be_recorded(
         raise psycopg.OperationalError("Postgres is out of reach")
 
     monkeypatch.setattr(client.app.state.launches, "add", down)
-    body = {"wrapperId": 5, "root": "scan", "scans": [{"session": "E1", "scan": "3"}]}
+    body = {"wrapperId": 5, "root": "scan", "scans": {"E1": ["3"]}}
     with caplog.at_level("WARNING"):
         answer = client.post("/api/process/launch", json=body)
     assert answer.status_code == 200, answer.text

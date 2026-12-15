@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import type { Ctx } from './ctx';
-import { PickCommand, typeCheck } from './process';
+import { PickCommand, TOO_LARGE, typeCheck } from './process';
 import { ApiError } from './http';
 import { RUN_NOTICE_MS, remember, useRunNotices } from './runs';
 import { STARTING_AGAIN } from './runview';
@@ -787,6 +787,22 @@ describe('more ways to launch', () => {
     await openList(api);
     const dialog = await runSheet('Run again on 2', 'Run debug-session on 2 sessions', false);
     expect(within(dialog).getByText(/already has a complete run/)).toBeInTheDocument();
+  });
+
+  it('says plainly when a launch is too large to send', async () => {
+    const api = sampleApi();
+    const sessions = await someSessions(api);
+    await processList(api, sessions);
+    api.launchList = async () => {
+      throw new ApiError(413, 'Request too large.');
+    };
+    await openList(api);
+    const dialog = await runSheet('Run on 2 to do', 'Run debug-session on 2 sessions', false);
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 2 sessions' })),
+    );
+    expect(await screen.findByText(TOO_LARGE)).toBeInTheDocument();
   });
 
   it('sends every run to XNAT in one request', async () => {
