@@ -16,12 +16,12 @@ import { errorText } from './http';
 import { pool } from './pool';
 import { isMr, isRoutine } from './scans';
 import type { DownloadPlan, FileGroup, Scan, Session } from './types';
-import { Failed, Icon, Modal, Notice, Tile, useSessions } from './ui';
+import { Failed, Icon, Modal, NotSearched, Notice, Tile, useLoad, useSessions } from './ui';
 
 // Up to about 2 GB, one zip that XNAT builds from a download catalog; larger, the download tab.
 // Every selected session is checked (its scan list and file listing, six at a time) up to
-// CHECK_ALL; above that, CHECK_ALL picked at random stand in for the rest, and XNAT reports the
-// exact total for what is chosen.
+// CHECK_ALL; above that, CHECK_ALL picked at random stand in for the rest's sizes, XNAT searches
+// every session's scan types, and XNAT reports the exact total for what is chosen.
 const CHECK_ALL = 300;
 const FORMAT_NAMES: Record<string, string> = {
   DICOM: 'DICOM',
@@ -44,11 +44,13 @@ interface Checked {
   files: FileGroup[];
 }
 interface TypeTally {
-  sessions: Set<string>;
+  sessions: number;
   scans: number;
   bytes: Record<string, number>;
   // Every scan of this type is a localizer, a dose or protocol page, or holds no images.
   routine: boolean;
+  // Whether the counts are of every session, not of those checked.
+  exact: boolean;
 }
 
 export function useSessionFiles(ctx: Ctx, sessions: Session[] | null) {
@@ -90,17 +92,25 @@ export function useSessionFiles(ctx: Ctx, sessions: Session[] | null) {
     };
   }, [api, sessions]);
   const { rows, done } = found.of === sessions ? found : { rows: [] as Checked[], done: false };
+  const many = !!sessions && sessions.length > CHECK_ALL;
+  const every = useLoad(
+    () =>
+      many && api.scanTypes ? api.scanTypes(sessions!.map((s) => s.id)) : Promise.resolve(null),
+    [many, sessions?.map((s) => s.id).join()],
+  );
   const data = useMemo(() => {
     if (!rows.length) return null;
     const types = new Map<string, TypeTally>();
+    const held = new Map<string, Set<string>>();
     const formats = new Map<string, number>();
     for (const { s, scans, files } of rows) {
       const typeOf = new Map(scans.map((x) => [x.id, x.type || x.desc]));
       for (const x of scans) {
         const k = x.type || x.desc;
         if (!k) continue;
-        const t = types.get(k) || { sessions: new Set(), scans: 0, bytes: {}, routine: true };
-        t.sessions.add(s.id);
+        const t = types.get(k) || { sessions: 0, scans: 0, bytes: {}, routine: true, exact: !many };
+        held.set(k, (held.get(k) || new Set()).add(s.id));
+        t.sessions = held.get(k)!.size;
         t.scans++;
         t.routine &&= isRoutine(x);
         types.set(k, t);
@@ -113,18 +123,30 @@ export function useSessionFiles(ctx: Ctx, sessions: Session[] | null) {
         formats.set(g.label, (formats.get(g.label) || 0) + g.size);
       }
     }
+    // Above CHECK_ALL, XNAT's count of every session's types, with the sample's sizes; a type
+    // the sample missed counts as not routine.
+    for (const e of every.data?.types || []) {
+      const t = types.get(e.type);
+      types.set(e.type, {
+        sessions: e.sessions,
+        scans: e.scans,
+        bytes: t?.bytes || {},
+        routine: t?.routine ?? false,
+        exact: true,
+      });
+    }
     return {
       sampled: rows.length,
       all: (sessions?.length ?? 0) <= CHECK_ALL,
-      types: [...types].sort(
-        (a, b) => b[1].sessions.size - a[1].sessions.size || a[0].localeCompare(b[0]),
-      ),
+      types: [...types].sort((a, b) => b[1].sessions - a[1].sessions || a[0].localeCompare(b[0])),
       formats: [...formats].sort((a, b) => b[1] - a[1]),
+      partial: every.data?.partial || [],
     };
-  }, [rows, sessions?.length]);
+  }, [rows, sessions?.length, many, every.data]);
   return {
     data,
-    loading: !done,
+    loading: !done || (many && !!api.scanTypes && every.loading),
+    typesError: every.error,
     checked: rows.length,
     of: Math.min(sessions?.length ?? 0, CHECK_ALL),
     error:
@@ -223,7 +245,9 @@ export function DownloadModal({
   const exact = measured && measured.key === planKey ? measured.size : null;
   const estimate = exact || listed;
   const exactNow = exact != null || (scale === 1 && !plans.loading);
-  const scanCount = Math.round(picked.reduce((a, [, t]) => a + t.scans, 0) * scale);
+  const scanCount = Math.round(
+    picked.reduce((a, [, t]) => a + (t.exact ? t.scans : t.scans * scale), 0),
+  );
   const projects = new Set(sessions.map((s) => s.project)).size;
   const shown = plans.data
     ? plans.data.types.filter(
@@ -596,8 +620,8 @@ export function DownloadModal({
             <div className="dl-types" role="group" aria-label="Scan types">
               {shown.map(([k, t]) => {
                 const on = chosen.has(k);
-                const sampled = plans.data?.sampled ?? 0;
-                const cover = t.sessions.size / Math.max(1, sampled);
+                const of = t.exact ? sessions.length : (plans.data?.sampled ?? 0);
+                const cover = t.sessions / Math.max(1, of);
                 return (
                   <label key={k} className={`dl-type${on ? ' on' : ''}`}>
                     <input
@@ -613,7 +637,7 @@ export function DownloadModal({
                       <>
                         <span
                           className="dl-cover"
-                          title={`In ${t.sessions.size} of ${sampled} sessions${scale > 1 ? ' checked' : ''}`}
+                          title={`In ${t.sessions} of ${of} sessions${t.exact ? '' : ' checked'}`}
                         >
                           <i style={{ width: Math.round(cover * 100) + '%' }} />
                         </span>
@@ -621,7 +645,7 @@ export function DownloadModal({
                       </>
                     )}
                     <span className="muted num">
-                      {fmt.plural(Math.round(t.scans * scale), 'scan')}
+                      {fmt.plural(t.exact ? t.scans : Math.round(t.scans * scale), 'scan')}
                     </span>
                     <span className="num dl-size">
                       {bytesOf(t) ? fmt.bytes(bytesOf(t) * scale) : '—'}
@@ -635,9 +659,11 @@ export function DownloadModal({
                 </p>
               )}
             </div>
+            <NotSearched types={plans.data.partial} />
+            {plans.typesError && <Failed error={plans.typesError} />}
             {scale > 1 && (
               <p className="muted dl-note">
-                {'Scan types from '}
+                {plans.data.types.some(([, t]) => t.exact) ? 'Sizes from ' : 'Scan types from '}
                 {fmt.num(plans.data.sampled)}
                 {' of '}
                 {fmt.num(sessions.length)}

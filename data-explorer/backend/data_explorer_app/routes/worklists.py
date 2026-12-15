@@ -78,6 +78,7 @@ async def launch_worklist(
     sessions: list[str] = Body([], max_length=process.MAX_LAUNCH),
     scans: list[dict[str, str]] = Body([], max_length=process.MAX_LAUNCH),
     inputs: dict[str, str] | None = Body(None),
+    group: str | None = Body(None, pattern=r"^[A-Za-z0-9-]{1,64}$"),
 ):
     """Launches a processing worklist's command on some of its sessions or their scans as a
     member, and records who launched each session and the bulk launch XNAT ran it in, or why XNAT
@@ -86,45 +87,59 @@ async def launch_worklist(
     targets = [(s, None) for s in sessions] + [
         (t.get("session"), t.get("scan")) for t in scans
     ]
-    command, held = await lists.launching(user.username, wid)
-    try:
+    async with lists.launch_lock(wid):
+        command, held = await lists.launching(user.username, wid)
         if not targets or any(s not in held for s, _ in targets):
             raise HTTPException(404, "That session is not in this worklist.")
         placed = await projects_of(viewer, [s for s, _ in targets])
         if targets[0][0] not in placed:
             raise HTTPException(404, "That session is not in your XNAT projects.")
-        await process.check_picks(
+        left = await process.left_out(
             settings, user.token, command.get("scans") or "", targets
         )
-        chosen = await process.kept_inputs(
-            settings, user.token, command, placed[targets[0][0]], targets[0], inputs
+        targets = [t for t in targets if t not in left]
+        chosen = (
+            await process.kept_inputs(
+                settings, user.token, command, placed[targets[0][0]], targets[0], inputs
+            )
+            if targets
+            else {}
         )
         started = datetime.now(UTC)
-        found = await process.launch(
-            settings,
-            user.token,
-            command["wrapperId"],
-            command["root"],
-            targets,
-            placed,
-            chosen,
+        found = (
+            await process.launch(
+                settings,
+                user.token,
+                command["wrapperId"],
+                command["root"],
+                targets,
+                placed,
+                chosen,
+            )
+            if targets
+            else {
+                "launched": 0,
+                "failed": 0,
+                "messages": [],
+                "sessions": [],
+                "launchIds": {},
+                "refused": {},
+                "scans": {},
+            }
         )
-    except Exception:
-        await lists.not_launched(wid)
-        raise
-    at = None
-    if not (found["launchIds"] or found["refused"]):
-        await lists.not_launched(wid)
-    else:
-        at = await lists.launched(
-            user.username,
-            wid,
-            found["launchIds"],
-            found["refused"],
-            found["scans"],
-            found["launched"],
-            started,
-        )
+        found = process.with_left_out(found, left, process.NOT_PICKED)
+        at = None
+        if found["launchIds"] or found["refused"]:
+            at = await lists.launched(
+                user.username,
+                wid,
+                found["launchIds"],
+                found["refused"],
+                found["scans"],
+                found["launched"],
+                started,
+                group,
+            )
     return {**found, "launchedAt": at, "launchedBy": user.username}
 
 

@@ -10,12 +10,12 @@ import {
   SAMPLED,
   SCAN_ID,
   offeredKey,
-  shortTime,
   typeCheck,
   useCommands,
   useRecent,
   type Offered,
 } from './process';
+import { shortTime } from './runview';
 import type { InputValues, Project } from './types';
 import { Failed, Icon, Loading, Notice, useLoad } from './ui';
 

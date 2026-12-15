@@ -31,7 +31,8 @@ import type {
   SessionQuery,
   SubjectPage,
   SubjectQuery,
-  Unstarted,
+  LaunchTarget,
+  ScanTypeCount,
 } from './types';
 
 // ROI collections, from XNAT's own viewer.
@@ -42,6 +43,8 @@ export const FRESH_MS = 30_000;
 const MAX_PAGE = 100;
 /** The most sessions one lookup asks about. */
 export const LOOKUP_MAX = 1000;
+/** The most launches one ask about their targets names. */
+export const LAUNCHES_MAX = 200;
 
 export function liveApi(): Api {
   const cache = new Map<string, Promise<unknown>>();
@@ -321,12 +324,18 @@ export function liveApi(): Api {
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
     allRuns: (mine) => getJson(`/api/process/runs?${qs({ mine: String(mine) })}`),
-    unstarted: async (launches) =>
-      (
-        await getJson<{ unstarted: Unstarted[] }>(
-          `/api/process/unstarted?${new URLSearchParams(launches.map((l) => ['launch', l]))}`,
-        )
-      ).unstarted,
+    launchTargets: async (launches) => {
+      const out: LaunchTarget[] = [];
+      for (let i = 0; i < launches.length; i += LAUNCHES_MAX)
+        out.push(
+          ...(
+            await send<{ targets: LaunchTarget[] }>('POST', '/api/process/launches', {
+              launches: launches.slice(i, i + LAUNCHES_MAX),
+            })
+          ).targets,
+        );
+      return out;
+    },
     notifyRuns: () => send('POST', '/api/process/notify', {}),
     commandWrappers: (commandId) =>
       once(
@@ -361,6 +370,27 @@ export function liveApi(): Api {
     createDownload: (plan) => send('POST', '/api/downloads', plan),
     listDownloads: async () =>
       (await getJson<{ downloads: DownloadRecord[] }>('/api/downloads')).downloads,
+    scanTypes: async (ids) => {
+      const counts = new Map<string, ScanTypeCount>();
+      const partial = new Set<string>();
+      for (let i = 0; i < ids.length; i += LOOKUP_MAX) {
+        const r = await send<{ types: ScanTypeCount[]; partial: string[] }>(
+          'POST',
+          '/api/sessions/scan-types',
+          { ids: ids.slice(i, i + LOOKUP_MAX) },
+        );
+        r.partial.forEach((t) => partial.add(t));
+        for (const t of r.types) {
+          const was = counts.get(t.type);
+          counts.set(t.type, {
+            type: t.type,
+            sessions: (was?.sessions || 0) + t.sessions,
+            scans: (was?.scans || 0) + t.scans,
+          });
+        }
+      }
+      return { types: [...counts.values()], partial: [...partial] };
+    },
     updateDownload: (id, patch) =>
       send('PATCH', `/api/downloads/${enc(id)}`, patch, { quiet: true }),
     archiveSize: (plan) => send('POST', '/api/archive/size', plan),

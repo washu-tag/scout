@@ -42,9 +42,10 @@ when every run of one of their processing launches has ended. That last notice i
 the user has Data Explorer open in a browser. Turning notices on or off takes
 `make install-data-explorer` as well as `make install-launchpad`.
 
-The Runs page and the processing notices read XNAT's batch launch plugin (`/xapi/workflows`).
-Without it, the Runs page says it needs the plugin, no processing notices are sent, and a
-session's and a project's runs still show.
+The Runs page, a processing worklist's launches and the processing notices read the batch launch
+plugin with `jobId` in its workflow listing (`/xapi/workflows`). Without the plugin, the Runs
+page says it needs it, no processing notices are sent, and a session's and a project's runs still
+show.
 
 ## Removing it
 

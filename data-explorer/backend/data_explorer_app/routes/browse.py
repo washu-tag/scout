@@ -149,6 +149,11 @@ async def lookup_sessions(viewer: AsViewer, body: dict = Body()):
     }
 
 
+@router.post("/sessions/scan-types")
+async def scan_types(viewer: AsViewer, body: dict = Body()):
+    return await views.scan_types(viewer, body.get("ids"))
+
+
 @router.get("/sessions/{session_id}")
 async def get_session(session_id: str, viewer: AsViewer):
     return await one_session(viewer, session_id)

@@ -4,7 +4,7 @@ it. The XNAT token in these tests is the username, as fakexnat expects."""
 import os
 
 import pytest
-from data_explorer_app import projects, search
+from data_explorer_app import process, projects, search
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.oidc import SESSION_COOKIE
@@ -17,6 +17,12 @@ os.environ.setdefault(
     os.environ.get("DATA_EXPLORER_TEST_DATABASE_URL")
     or "postgresql://127.0.0.1:1/none",
 )
+
+
+@pytest.fixture(autouse=True)
+def fresh_listings(monkeypatch):
+    """Every test asks XNAT for workflows afresh, not from another test's memo."""
+    monkeypatch.setattr(process, "_LISTED", search.Memo(process.LISTING_FRESH))
 
 
 @pytest.fixture

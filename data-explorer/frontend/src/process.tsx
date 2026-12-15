@@ -1,16 +1,16 @@
-/* XNAT Container Service: choosing and launching a command, and following runs with their logs
- and details (a project's defaults for its commands are in processingtab.tsx). Every call goes to
- XNAT as the signed-in user, so XNAT decides what they may see and run. */
+/* XNAT Container Service: choosing and launching a command (following runs is in runview.tsx, a
+ project's defaults for its commands in processingtab.tsx). Every call goes to XNAT as the
+ signed-in user, so XNAT decides what they may see and run. */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode, RefObject } from 'react';
+import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
-import { OutLink, xnatHref } from './links';
 import { fmt } from './format';
-import { ApiError, errorText } from './http';
+import { ApiError, errorText, uuid } from './http';
 import { projectRoles, xnatProject } from './inactive';
 import { pool } from './pool';
-import { RUN, isLive, launchedAt, when } from './runmodel';
+import { shortTime } from './runview';
+import { launchedAt } from './runmodel';
 import type {
   Api,
   Command,
@@ -18,7 +18,6 @@ import type {
   CommandLevel,
   InputValues,
   Launched,
-  LogFile,
   Run,
   Scan,
   Session,
@@ -26,7 +25,7 @@ import type {
   WorklistCommand,
   WorklistPatch,
 } from './types';
-import { ActionMenu, Failed, Icon, Loading, Notice, Modal, Pill, useLoad } from './ui';
+import { ActionMenu, Failed, Icon, Loading, Notice, Modal, useLoad } from './ui';
 
 // Container Service refuses a value holding any of these.
 export const ILLEGAL = [';', '&&', '||', '`', '('];
@@ -34,6 +33,28 @@ const settable = (i: CommandInput) => i.type !== 'password' && i.type !== 'other
 // Scan IDs Data Explorer sends to Container Service; XNAT allows others, such as ones with spaces.
 export const SCAN_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
 const LAUNCH_MAX = 200;
+/** Adds one batch's answer to a launch's: every session keeps each bulk launch it went out in
+ and every scan taken or refused, whichever batch it was in. */
+export function merge(total: Launched, r: Launched) {
+  total.launched += r.launched;
+  total.failed += r.failed;
+  total.messages.push(...r.messages);
+  total.sessions = [...new Set([...(total.sessions || []), ...(r.sessions || [])])];
+  total.launchIds = { ...total.launchIds, ...r.launchIds };
+  total.launches ??= {};
+  for (const [s, l] of Object.entries(r.launchIds || {}))
+    total.launches[s] = [...new Set([...(total.launches[s] || []), l])];
+  total.refused = { ...total.refused, ...r.refused };
+  for (const s of Object.keys(total.launches)) delete total.refused[s];
+  total.scans ??= {};
+  for (const [s, t] of Object.entries(r.scans || {})) {
+    const was = total.scans[s];
+    total.scans[s] = was
+      ? { launched: [...was.launched, ...t.launched], refused: { ...was.refused, ...t.refused } }
+      : t;
+  }
+  return total;
+}
 /** Targets in batches of at most ``max``, each session's in one batch unless it alone has more. */
 export function batches<T extends { session: string }>(targets: T[], max: number): T[][] {
   const by = new Map<string, T[]>();
@@ -209,400 +230,6 @@ export function InputField({
         </div>
       )}
       {about}
-    </div>
-  );
-}
-
-// The most of a log the page keeps while following a run; earlier lines go first.
-const LOG_MAX = 1024 * 1024;
-interface Shown {
-  key: string;
-  text: string;
-  cut: boolean;
-  done: boolean;
-  tooLarge: boolean;
-  error: Error | null;
-}
-
-/** A run's stdout or stderr, followed while the run goes on. Kubernetes keeps both in one log,
- which Container Service gives as stdout. */
-export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
-  const [file, setFile] = useState<LogFile>('stdout');
-  const [log, setLog] = useState<Shown | null>(null);
-  const key = `${run.id}:${file}`;
-  const api = ctx.api;
-  const going = useRef(isLive(run));
-  useEffect(() => {
-    going.current = isLive(run);
-  });
-  useEffect(() => {
-    let live = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let since: string | null = null;
-    let text = '';
-    let cut = false;
-    let failed = 0;
-    const poll = async () => {
-      try {
-        const r = await api.runLog(run.id, file, since);
-        if (!live) return;
-        text = r.whole ? r.text : text + r.text;
-        cut = !r.whole && cut;
-        if (text.length > LOG_MAX) {
-          text = text.slice(-LOG_MAX);
-          cut = true;
-        }
-        since = r.since;
-        failed = 0;
-        setLog({ key, text, cut, done: r.done, tooLarge: r.tooLarge, error: null });
-        if (!r.done) timer = setTimeout(poll, 4000);
-      } catch (e) {
-        if (!live) return;
-        // A live run's log is read again, each time after longer, unless XNAT refused it.
-        const again = going.current && !(e instanceof ApiError && e.status < 500);
-        setLog({
-          key,
-          text,
-          cut,
-          done: !again,
-          tooLarge: false,
-          error: e instanceof Error ? e : new Error(String(e)),
-        });
-        if (again) timer = setTimeout(poll, Math.min(4000 * 2 ** failed++, 60_000));
-      }
-    };
-    poll();
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [api, run.id, file, key]);
-  const shown = log && log.key === key ? log : null;
-  return (
-    <div className="run-log">
-      <div className="p-row">
-        {run.backend === 'kubernetes' ? (
-          <span className="label">Log</span>
-        ) : (
-          <div className="seg" role="tablist" aria-label="Log">
-            {(['stdout', 'stderr'] as const).map((f) => (
-              <button
-                key={f}
-                role="tab"
-                aria-selected={file === f}
-                className={file === f ? 'on' : ''}
-                onClick={() => setFile(f)}
-              >
-                {f}
-              </button>
-            ))}
-          </div>
-        )}
-        {shown && !shown.done && (
-          <span className="muted" style={{ fontSize: '13px' }}>
-            Following the run…
-          </span>
-        )}
-      </div>
-      {!shown && <Loading what="the log" />}
-      {shown?.error && <Failed error={shown.error} />}
-      {shown?.tooLarge && (
-        <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
-          {'This log is over 1 MiB, too large to show here. '}
-          <OutLink
-            ctx={ctx}
-            href={xnatHref(
-              ctx,
-              `/xapi/containers/${encodeURIComponent(String(run.id))}/logs/${file}`,
-            )}
-            cls="link"
-          >
-            Open it in XNAT
-          </OutLink>
-        </p>
-      )}
-      {shown?.cut && (
-        <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-          Showing the last 1 MiB.
-        </p>
-      )}
-      {shown &&
-        !shown.error &&
-        !shown.tooLarge &&
-        (shown.text ? (
-          <pre className="text-pv">{shown.text}</pre>
-        ) : (
-          <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
-            {shown.done ? 'This log is empty.' : 'Nothing logged yet.'}
-          </p>
-        ))}
-    </div>
-  );
-}
-
-const clock = (at: number | string | null, seconds = true) =>
-  !when(at)
-    ? ''
-    : new Date(when(at)).toLocaleString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-        ...(seconds ? { second: '2-digit' } : {}),
-      });
-/** A time as a table shows it: the clock for today, else the day. */
-export const shortTime = (at: number) => {
-  if (!at) return '';
-  const d = new Date(at);
-  return d.toDateString() === new Date().toDateString()
-    ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-    : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-};
-export const COMPLETE_AGAIN = 'Each of these already has a complete run.';
-/** Cancels runs one after another: how many XNAT stopped, how many it refused, and why. */
-export async function cancelRuns(ctx: Ctx, list: { project: string; run: Run }[]) {
-  let done = 0;
-  let refused = 0;
-  let reason = '';
-  for (const { project, run } of list) {
-    try {
-      await ctx.api.kill(project, run.id);
-      done++;
-    } catch (e) {
-      refused++;
-      reason ||= errorText(e);
-    }
-  }
-  return { done, refused, reason };
-}
-
-/** What cancelling runs did, in a sentence. */
-export const cancelledText = (got: { done: number; refused: number; reason: string }) =>
-  `Cancelled ${fmt.plural(got.done, 'run')}.${got.refused ? ` XNAT did not let you cancel ${got.refused}: ${got.reason}` : ''}`;
-/** A button's words for rerunning these runs, or items, by how they ended. */
-export const rerunText = (n: number, states: string[]) => {
-  const ended = new Set(states.map((s) => s.toLowerCase()));
-  return `Rerun ${fmt.num(n)} ${ended.size > 1 ? 'failed or cancelled' : ended.has('cancelled') ? 'cancelled' : 'failed'}`;
-};
-
-/** The reader as XNAT names them in its runs. */
-export const xnatMe = (ctx: Ctx) => ctx.me.xnatLogin ?? ctx.me.username;
-/** Who launched a run: "You" for the reader. */
-export const byWho = (
-  ctx: Ctx,
-  user: string | undefined,
-  name: (u: string) => string = (u) => u,
-) => (!user ? '' : user === xnatMe(ctx) ? 'You' : name(user));
-
-/** A session's scans by ID, named by type or series description. */
-export function useScanNames(ctx: Ctx, session: Session | undefined, on: boolean) {
-  const scans = useLoad(
-    () => (on && session ? ctx.api.scans(session.id) : Promise.resolve(null)),
-    [on, session?.id],
-  );
-  return new Map((scans.data || []).map((s) => [s.id, s.type || s.desc]));
-}
-
-// What a run ran on, as Container Service records it: a session's or a scan's archive path.
-const ON = /\/experiments\/([^/]+)(?:\/scans\/([^/]+))?$/;
-const inputValue = (value: string) => {
-  const m = value.match(ON);
-  return m ? (m[2] ? `Scan ${m[2]}` : 'Session') : value;
-};
-
-/** What a run ran with and made, and how it went, as XNAT shows it to the reader. */
-export function RunDetails({ ctx, run }: { ctx: Ctx; run: Run }) {
-  const got = useLoad(() => ctx.api.runDetail(run.id), [run.id, run.status], { keep: true });
-  const d = got.data;
-  if (got.error) return <Failed error={got.error} />;
-  if (!d) return <Loading what="the run" />;
-  return (
-    <div className="run-detail">
-      <dl className="run-facts">
-        <div>
-          <dt>Image</dt>
-          <dd className="mono">{d.image}</dd>
-        </div>
-        {d.exitCode != null && (
-          <div>
-            <dt>Exit code</dt>
-            <dd className="num">{d.exitCode}</dd>
-          </div>
-        )}
-        <div>
-          <dt>Run</dt>
-          <dd className="mono">{String(d.id)}</dd>
-        </div>
-      </dl>
-      {d.redacted ? (
-        <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-          Details hidden.
-        </p>
-      ) : (
-        <>
-          {d.inputs.length > 0 && (
-            <dl className="run-facts run-inputs">
-              {d.inputs.map((i) => (
-                <div key={i.name}>
-                  <dt>{i.name}</dt>
-                  <dd className={ON.test(i.value) ? undefined : 'mono'}>{inputValue(i.value)}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {d.outputs.length > 0 && (
-            <ul className="run-lines">
-              {d.outputs.map((o) => (
-                <li key={o.name}>
-                  <b>{o.label || o.name}</b>
-                  <span className="muted">{` ${o.type}`}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {d.history.length > 0 && (
-            <ol className="run-lines">
-              {d.history
-                .filter((h, n, all) => n === 0 || h.status !== all[n - 1].status)
-                .map((h, n) => (
-                  <li key={n}>
-                    <span className="muted num">{clock(h.at)}</span> <b>{h.status}</b>
-                    {h.by && ` by ${h.by === xnatMe(ctx) ? 'you' : h.by}`}
-                    {h.message && <span className="muted">{` ${h.message}`}</span>}
-                  </li>
-                ))}
-            </ol>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-/** One run picked from a list: its state, cancel or run again, its log, and on request what it
- ran with and its history. */
-export function RunPanel({
-  ctx,
-  run,
-  title,
-  project,
-  onChanged,
-  onRerun,
-}: {
-  ctx: Ctx;
-  run: Run;
-  title: ReactNode;
-  project: string;
-  onChanged: () => void;
-  onRerun?: (r: Run) => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [label, tone] = RUN(run);
-  const cancel = async () => {
-    if (!confirm('Cancel this run?')) return;
-    setBusy(true);
-    const got = await cancelRuns(ctx, [{ project, run }]);
-    setBusy(false);
-    ctx.toast(got.done ? 'Cancelled.' : got.reason);
-    onChanged();
-  };
-  return (
-    <div className="run-panel">
-      <div className="p-row">
-        <span className="run-what">{title}</span>
-        <span className="actions">
-          <Pill tone={tone} dot>
-            {label}
-          </Pill>
-          {ctx.me.canLaunch && isLive(run) && (
-            <button className="btn sm" disabled={busy} onClick={cancel}>
-              Cancel
-            </button>
-          )}
-          {ctx.me.canLaunch && onRerun && !isLive(run) && (
-            <button className="btn sm" onClick={() => onRerun(run)}>
-              Run again
-            </button>
-          )}
-        </span>
-      </div>
-      <LogView ctx={ctx} run={run} />
-      <details>
-        <summary>Inputs and history</summary>
-        <RunDetails ctx={ctx} run={run} />
-      </details>
-    </div>
-  );
-}
-
-/** Runs as table rows: the columns given, then status, who and when. A row opens its run. */
-export function RunTable({
-  ctx,
-  runs,
-  cols,
-  picked,
-  onPick,
-  name,
-}: {
-  ctx: Ctx;
-  runs: Run[];
-  cols: [string, (r: Run) => ReactNode][];
-  picked: Run['id'] | null;
-  onPick: (r: Run) => void;
-  name?: (u: string) => string;
-}) {
-  return (
-    <div className="tbl">
-      <table>
-        <thead>
-          <tr>
-            {cols.map(([h]) => (
-              <th key={h}>{h}</th>
-            ))}
-            <th>Status</th>
-            <th>By</th>
-            <th>Started</th>
-          </tr>
-        </thead>
-        <tbody>
-          {runs.map((r) => {
-            const [label, tone] = RUN(r);
-            return (
-              <tr
-                key={r.id}
-                className={`click${picked === r.id ? ' sel' : ''}`}
-                onClick={() => onPick(r)}
-              >
-                {cols.map(([h, cell], n) => (
-                  <td key={h}>
-                    {n === 0 ? (
-                      <button
-                        className="link row-link"
-                        aria-pressed={picked === r.id}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          onPick(r);
-                        }}
-                      >
-                        {cell(r)}
-                      </button>
-                    ) : (
-                      cell(r)
-                    )}
-                  </td>
-                ))}
-                <td>
-                  <Pill tone={tone} dot>
-                    {label}
-                  </Pill>
-                </td>
-                <td>{byWho(ctx, r.user, name)}</td>
-                <td className="num">{shortTime(launchedAt(r))}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
     </div>
   );
 }
@@ -906,7 +533,7 @@ export function RunSheet({
   /** May change the inputs and scans; otherwise only a password can be typed. */
   canEdit?: boolean;
   /** Launches a batch of runs some other way than on its own, as a worklist does. */
-  launchWith?: (targets: Target[], inputs: InputValues) => Promise<Launched>;
+  launchWith?: (targets: Target[], inputs: InputValues, group: string) => Promise<Launched>;
   onSave?: (patch: Pick<WorklistPatch, 'inputs' | 'scans'>) => Promise<unknown>;
   onLaunched: (command: WorklistCommand, r: Launched) => void;
   onClose: () => void;
@@ -921,6 +548,7 @@ export function RunSheet({
     () => typeCheck(ctx.api, command?.wrapperId ?? 0),
     [ctx.api, command?.wrapperId],
   );
+  const [retry, setRetry] = useState(0);
   const picked = useLoad(async () => {
     if (!command) return null;
     if (!onScans)
@@ -934,7 +562,7 @@ export function RunSheet({
       if (fit.size) return { session: s, scans, fit };
     }
     return null;
-  }, [onScans, command?.wrapperId, first.map((s) => s.id).join()]);
+  }, [onScans, command?.wrapperId, first.map((s) => s.id).join(), retry]);
   const sample = picked.data?.session;
   const sampleScan = onScans
     ? picked.data?.scans.find((x) => picked.data!.fit.has(x.id))?.id
@@ -967,7 +595,7 @@ export function RunSheet({
     i.type === 'password' ? (secrets[i.name] ?? '') : (values[i.name] ?? i.default);
   const problems = got.data ? blockers(inputs, shown) : [];
   const runsOn = (s: Session, scan: Scan) =>
-    only?.[s.id] ? only[s.id].includes(scan.id) : picks(filter, scan);
+    (!only?.[s.id] || only[s.id].includes(scan.id)) && picks(filter, scan);
   const matching =
     sample && picked.data
       ? picked.data.scans.filter((x) => runsOn(sample, x) && picked.data!.fit.has(x.id))
@@ -1023,7 +651,9 @@ export function RunSheet({
       launchIds: {},
       refused: {},
       scans: {},
+      launches: {},
     };
+    const group = uuid();
     let list: Target[] = [];
     try {
       if (canEdit && onSave && Object.keys(patch).length && !(await onSave(patch))) {
@@ -1046,15 +676,9 @@ export function RunSheet({
         sent += batch.length;
         const values = { ...overrides, ...typed };
         const r = await (launchWith
-          ? launchWith(batch, values)
+          ? launchWith(batch, values, group)
           : ctx.api.launch(command.wrapperId, command.root, batch, values));
-        total.launched += r.launched;
-        total.failed += r.failed;
-        total.messages.push(...r.messages);
-        total.sessions!.push(...(r.sessions || []));
-        Object.assign(total.launchIds!, r.launchIds);
-        Object.assign(total.refused!, r.refused);
-        Object.assign(total.scans!, r.scans);
+        merge(total, r);
       }
       if (total.launched) ctx.watchRuns();
       onLaunched(command, total);
@@ -1067,6 +691,7 @@ export function RunSheet({
           messages: [errorText(e), ...total.messages],
           sessions: total.sessions,
           launchIds: total.launchIds,
+          launches: total.launches,
           refused: total.refused,
           scans: total.scans,
         });
@@ -1173,7 +798,15 @@ export function RunSheet({
           )}
           {(picked.loading || got.loading) && <Loading what="inputs" />}
           {got.error && <Failed error={got.error} />}
-          {picked.data === null && !picked.loading && onScans && (
+          {picked.error && (
+            <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
+              {`${picked.error.message} `}
+              <button className="link" onClick={() => setRetry((n) => n + 1)}>
+                Try again
+              </button>
+            </p>
+          )}
+          {picked.data === null && !picked.error && !picked.loading && onScans && (
             <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
               No scan in the first sessions takes this command.
             </p>

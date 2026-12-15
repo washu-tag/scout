@@ -1,15 +1,18 @@
 """XNAT Container Service as the signed-in user: commands and their inputs, runs, their logs and
 details, launching, cancelling, project defaults, and the notice that a launch has ended."""
 
+import logging
+
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from .. import notices, process, xnat
 from ..auth import CurrentUser
-from .deps import AsViewer, Config, Launches, Notices, projects_of
+from .deps import AsViewer, Config, Notices, projects_of
 
 # Launches ended this many days ago still get their notice.
 NOTICE_DAYS = 7
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/process")
 
 
@@ -46,35 +49,32 @@ async def inputs(
 async def runs(
     user: CurrentUser,
     settings: Config,
-    launches: Launches,
     project: str | None = None,
     mine: bool = True,
 ):
     if project is None:
         return await process.all_runs(
-            settings, user.token, xnat.login(user.username), mine, launches
+            settings, user.token, xnat.login(user.username), mine
         )
-    return {"runs": await process.runs(settings, user.token, project, launches)}
+    return {"runs": await process.runs(settings, user.token, project)}
 
 
-@router.get("/unstarted")
-async def unstarted(
+@router.post("/launches")
+async def launches(
     user: CurrentUser,
     settings: Config,
-    launches: Launches,
-    launch: list[str] = Query([]),
+    launch: list[str] = Body([], alias="launches", embed=True),
 ):
-    """The sessions of the user's own launches `launch` that XNAT gave up on before a run."""
-    wanted = {x for x in launch if x}
-    if len(wanted) > process.MAX_LAUNCH or any(len(x) > 200 for x in wanted):
+    """Every target of the bulk launches `launches` that XNAT made a workflow for and shows the
+    user."""
+    wanted = list(dict.fromkeys(launch))
+    if len(wanted) > process.MAX_LAUNCH or not all(
+        0 < len(x) <= 200 and x.isprintable() for x in wanted
+    ):
         raise HTTPException(400, "Those are not valid launches.")
     if not wanted:
-        return {"unstarted": []}
-    return {
-        "unstarted": await process.unstarted(
-            settings, user.token, xnat.login(user.username), wanted, launches
-        )
-    }
+        return {"targets": []}
+    return {"targets": await process.launch_targets(settings, user.token, wanted)}
 
 
 @router.post("/notify")
@@ -82,7 +82,6 @@ async def notify(
     request: Request,
     user: CurrentUser,
     settings: Config,
-    launches: Launches,
     told: Notices,
 ):
     """Tells the user of each of their launches that has ended since they were last told. A
@@ -104,12 +103,7 @@ async def notify(
 
     try:
         done, pending = await process.finished_launches(
-            settings,
-            user.token,
-            xnat.login(user.username),
-            NOTICE_DAYS,
-            launches,
-            already,
+            settings, user.token, xnat.login(user.username), NOTICE_DAYS, already
         )
     except HTTPException as exc:
         if exc.status_code != 501:
@@ -123,13 +117,25 @@ async def notify(
         if not await told.claim(user.username, key):
             pending += 1
             continue
-        if await notices.runs_finished(
+        result = await notices.runs_finished(
             settings, request.app.state.oidc, user.username, launch
-        ):
+        )
+        if result == "sent":
             await told.sent(user.username, key)
             sent += 1
+        elif (
+            result == "refused"
+            and await told.refused(user.username, key) >= notices.REFUSALS
+        ):
+            await told.sent(user.username, key)
+            logger.warning(
+                "The launchpad refused the notice for launch %r %d times; gave up.",
+                key,
+                notices.REFUSALS,
+            )
         else:
-            await told.release(user.username, key)
+            if result == "failed":
+                await told.release(user.username, key)
             pending += 1
     return {"pending": pending, "sent": sent}
 

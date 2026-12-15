@@ -6,7 +6,7 @@ it. Someone whose processing launch has ended is told how its runs went."""
 
 import hashlib
 import logging
-from typing import Protocol
+from typing import Literal, Protocol
 from urllib.parse import quote
 
 import httpx
@@ -17,6 +17,8 @@ from .oidc import OidcClient, SessionEnded
 from .settings import Settings
 
 SCOPE = "launchpad-notifications"
+# A launch's notice the launchpad refuses this many times is given up.
+REFUSALS = 3
 CATEGORY = "access-request"
 DECISION = "access-decision"
 RUNS = "processing-finished"
@@ -47,6 +49,13 @@ def collapse_key(project: str, username: str, kind: str = "access") -> str:
 
 
 async def _send(settings: Settings, oidc: OidcClient, method: str, **request) -> bool:
+    return await _deliver(settings, oidc, method, **request) == "sent"
+
+
+async def _deliver(
+    settings: Settings, oidc: OidcClient, method: str, **request
+) -> Literal["sent", "refused", "failed"]:
+    """Sends a notice: sent, refused by the launchpad (4xx), or failed otherwise."""
     try:
         token = await oidc.client_token(SCOPE)
         async with _client(settings) as client:
@@ -55,15 +64,15 @@ async def _send(settings: Settings, oidc: OidcClient, method: str, **request) ->
             )
     except (HTTPException, SessionEnded, httpx.RequestError) as exc:
         log.warning("Could not send a launchpad notice: %s", type(exc).__name__)
-        return False
+        return "failed"
     if response.is_error:
         log.warning(
             "The launchpad refused a notice: %s %s",
             response.status_code,
             response.text[:200],
         )
-        return False
-    return True
+        return "refused" if response.is_client_error else "failed"
+    return "sent"
 
 
 async def access_requested(
@@ -155,9 +164,9 @@ def _counted(outcomes: dict[str, int]) -> str:
 
 async def runs_finished(
     settings: Settings, oidc: OidcClient, username: str, launch: dict
-) -> bool:
-    """Tells the user that every run of one of their launches has ended. False when the notice
-    wasn't delivered, so it can be sent again later."""
+) -> Literal["sent", "refused", "failed"]:
+    """Tells the user that every run of one of their launches has ended: sent, refused by the
+    launchpad (4xx), or failed otherwise."""
     sessions = launch["sessions"]
     title = (
         f"{launch['command'] or 'Processing'} finished on {sessions} "
@@ -175,4 +184,4 @@ async def runs_finished(
     }
     if launch["project"]:
         notice["detail"] = f"In {launch['project']}."
-    return await _send(settings, oidc, "POST", json=notice)
+    return await _deliver(settings, oidc, "POST", json=notice)

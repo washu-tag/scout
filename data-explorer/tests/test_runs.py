@@ -1,23 +1,37 @@
-"""Runs across projects from the batch launch plugin's workflow listing, and the notice a user
-gets once a launch of theirs has ended."""
+"""Container Service launches from the batch launch plugin's workflow listing: the user's, each
+one's targets, runs across projects, and the notice a user gets once a launch of theirs has
+ended."""
 
 import asyncio
 import json
 import os
+from datetime import date, timedelta
 
 import httpx
 import pytest
 from data_explorer_app import notices, process
 from data_explorer_app.db import Database
-from data_explorer_app.delivery import LaunchIds as KeptLaunchIds
 from data_explorer_app.delivery import RunNotices
 from data_explorer_app.settings import Settings
-from fakexnat import FakeXnat, LaunchIds, install, mock_xnat
+from fakexnat import FakeXnat, install, mock_xnat
 from fakexnat import User as XnatUser
 from fastapi import HTTPException
 
+TODAY = date.today().isoformat() + " 10:00:00.0"
 
-def flow(wfid, project="P1", session="E1", user="jsmith", status="Complete", **more):
+
+def flow(
+    wfid,
+    project="P1",
+    session="E1",
+    user="jsmith",
+    status="Complete",
+    launch="",
+    made=True,
+    **more,
+):
+    """One of Container Service's workflows: a target of launch `launch`, with a container
+    unless `made` is false."""
     return {
         "wfid": wfid,
         "id": session,
@@ -25,7 +39,10 @@ def flow(wfid, project="P1", session="E1", user="jsmith", status="Complete", **m
         "pipelineName": "dcm2niix",
         "justification": "Container launch",
         "status": status,
-        "createUser": user,
+        "login": user,
+        "jobID": launch,
+        "comments": f"c{wfid}" if made else "",
+        "launchTime": TODAY,
         **more,
     }
 
@@ -47,13 +64,12 @@ def container(cid, workflow, session="E1", user="jsmith", status="Complete"):
     }
 
 
-def xnat_with(monkeypatch, flows, containers=None, jobs=None):
-    """XNAT as `t`, an owner of P1, P2 and P3, sees it: the batch launch plugin lists `flows`,
-    each project lists `containers[project]`, and each workflow's launch ID comes from `jobs`,
-    where None fails the read."""
+def xnat_with(monkeypatch, flows, containers=None):
+    """XNAT as `t`, an owner of P1, P2 and P3, sees it, with Container Service's workflows
+    `flows` and each project's runs `containers[project]`."""
     owner = {p: "Owners" for p in ("P1", "P2", "P3")}
     fake = install(monkeypatch, FakeXnat([], {"t": XnatUser(set(owner), roles=owner)}))
-    fake.workflows, fake.containers, fake.jobs = flows, containers or {}, jobs or {}
+    fake.workflows, fake.containers = flows, containers or {}
     return fake
 
 
@@ -67,8 +83,86 @@ def runs_read(fake) -> list[str]:
     return [c[1].split("/")[3] for c in fake.calls if c[1].endswith("/containers")]
 
 
-def workflow_reads(fake) -> list[str]:
-    return [c[1].rsplit("/", 1)[1] for c in fake.calls if "/workflows/" in c[1]]
+def test_a_launch_is_read_from_the_listing_of_its_launch_id_once_for_a_while(
+    monkeypatch,
+):
+    fake = xnat_with(
+        monkeypatch,
+        [
+            flow(1, launch="bulk-1"),
+            flow(2, session="E2", launch="bulk-1", user="mlin"),
+            flow(3, launch="bulk-12"),
+            flow(4, launch="bulk-o'brien-7"),
+            flow(5, project="PX", launch="bulk-1"),
+        ],
+    )
+
+    def read(launches):
+        return asyncio.run(process.launch_targets(Settings(), "t", launches))
+
+    found = read(["bulk-1", "bulk-o'brien-7"])
+    assert [(t["launch"], t["workflow"]) for t in found] == [
+        ("bulk-1", "1"),
+        ("bulk-1", "2"),
+        ("bulk-o'brien-7", "4"),
+    ]
+    asked = [b["filters"] for b in listings(fake)]
+    assert [f["jobId"]["like"] for f in asked] == ["bulk-1", "brien-7"]
+    assert all("createUser" not in f for f in asked)
+    assert {b["days"] for b in listings(fake)} == {process.RUN_DAYS}
+    read(["bulk-1"])
+    assert len(listings(fake)) == 2
+
+
+def test_each_target_of_a_launch_says_where_it_stands(monkeypatch):
+    xnat_with(
+        monkeypatch,
+        [
+            flow(
+                11,
+                launch="L1",
+                status="Failed (Command resolution)",
+                made=False,
+                details="No.",
+            ),
+            flow(12, launch="L1", session="E2", status="Running"),
+            flow(13, launch="L1", session="E3", status="_Queued", made=False),
+            flow(14, launch="L1", session="E4", status="Complete"),
+            flow(15, launch="L1", session="E5", status="Failed (Staging)", made=False),
+            flow(16, launch="L2", session="E6"),
+        ],
+    )
+    found = asyncio.run(process.launch_targets(Settings(), "t", ["L1"]))
+    assert [
+        (t["session"], t["phase"], t["outcome"], t["made"], t["reason"]) for t in found
+    ] == [
+        ("E1", "final", "failed", False, "No."),
+        ("E2", "live", None, True, ""),
+        ("E3", "live", None, False, ""),
+        ("E4", "final", "complete", True, ""),
+        ("E5", "final", "failed", False, "Failed (Staging)"),
+    ]
+    assert {t["launch"] for t in found} == {"L1"}
+
+
+def test_launches_answer_with_the_targets_of_the_launches_asked(monkeypatch, signed_in):
+    asked = []
+
+    async def launch_targets(settings, token, launches):
+        asked.append((token, launches))
+        return []
+
+    monkeypatch.setattr(process, "launch_targets", launch_targets)
+    client = signed_in("jane@wustl.edu")
+    url = "/api/process/launches"
+    found = client.post(url, json={"launches": ["bulk-1", "b'2", "bulk-1"]})
+    assert found.json() == {"targets": []}
+    assert asked == [("jane@wustl.edu", ["bulk-1", "b'2"])]
+    assert client.post(url, json={"launches": []}).json() == {"targets": []}
+    assert len(asked) == 1
+    many = [f"bulk-{n}" for n in range(process.MAX_LAUNCH + 1)]
+    for body in ({"launches": many}, {"launches": ["a\x00b"]}, {"launches": [""]}):
+        assert client.post(url, json=body).status_code in (400, 422)
 
 
 def test_the_runs_page_asks_the_plugin_for_the_users_container_workflows(monkeypatch):
@@ -93,10 +187,10 @@ def test_the_runs_page_asks_the_plugin_for_the_users_container_workflows(monkeyp
 
 def test_only_the_users_own_container_workflows_are_kept(monkeypatch):
     rows = [
-        flow(1),
-        flow(2, user="jsmith2"),
-        flow(3, justification="Upload"),
-        flow("x"),
+        {"wfid": 1, "justification": "Container launch", "createUser": "jsmith"},
+        {"wfid": 2, "justification": "Container launch", "createUser": "jsmith2"},
+        {"wfid": 3, "justification": "Upload", "createUser": "jsmith"},
+        {"wfid": "x", "justification": "Container launch", "createUser": "jsmith"},
     ]
     mock_xnat(
         monkeypatch,
@@ -112,7 +206,7 @@ def test_the_listing_is_read_page_by_page_until_a_short_page(monkeypatch):
     monkeypatch.setattr(process, "WORKFLOW_PAGE", 2)
     fake = xnat_with(monkeypatch, [flow(1), flow(2), flow(3)])
     found, cut = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
-    assert ([w["wfid"] for w in found], cut) == ([1, 2, 3], False)
+    assert ([w["wfid"] for w in found], cut) == ([3, 2, 1], False)
     assert [b["page"] for b in listings(fake)] == [1, 2]
 
 
@@ -122,26 +216,26 @@ def test_a_listing_cut_at_its_last_page_says_so(monkeypatch):
     xnat_with(monkeypatch, [flow(n) for n in (5, 4, 3, 2, 1)])
     found, cut = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
     assert ([w["wfid"] for w in found], cut) == ([5, 4, 3, 2], True)
+    runs = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True))
+    assert runs["truncated"] is True
 
 
-def test_a_launch_the_listings_cut_may_split_is_still_going(monkeypatch):
+def test_a_launch_the_listings_cut_splits_is_read_whole(monkeypatch):
     monkeypatch.setattr(process, "WORKFLOW_PAGE", 2)
     monkeypatch.setattr(process, "WORKFLOW_PAGES", 2)
-    flows = [flow(5, session="E5")] + [flow(n, session=f"E{n}") for n in (4, 3, 2, 1)]
+    flows = [flow(n, session=f"E{n}", launch="B") for n in (5, 4)] + [
+        flow(n, session=f"E{n}", launch="A", status="Running" if n == 1 else "Complete")
+        for n in (3, 2, 1)
+    ]
     xnat_with(
         monkeypatch,
         flows,
-        {"P1": [container(c, c, session=f"E{c}") for c in (5, 4, 3, 2, 1)]},
-        {"5": "B", "4": "B", "3": "A", "2": "A", "1": "A"},
+        {"P1": [container(c, c, session=f"E{c}") for c in (5, 4, 3, 2)]},
     )
     done, going = asyncio.run(
-        process.finished_launches(
-            Settings(), "t", "jsmith", 7, LaunchIds(), nothing_told
-        )
+        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told)
     )
     assert ([(d["launch"], d["sessions"]) for d in done], going) == ([("B", 2)], 1)
-    found = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True, LaunchIds()))
-    assert found["truncated"] is True
 
 
 @pytest.mark.parametrize("status", [404, 405])
@@ -156,35 +250,55 @@ def test_without_the_batch_launch_plugin_the_runs_page_says_so(monkeypatch, stat
 def test_runs_are_read_only_in_the_projects_the_workflows_name(monkeypatch):
     fake = xnat_with(
         monkeypatch,
-        [flow(11, "P1"), flow(12, "P2", session="E2")],
+        [flow(11, "P1", launch="job-a"), flow(12, "P2", session="E2", launch="job-b")],
         {
             "P1": [container(1, 11), container(2, 99)],
             "P2": [container(3, 12, session="E2")],
             "P3": [container(4, 13)],
         },
-        {"11": "job-a", "12": "job-b"},
     )
-    found = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True, LaunchIds()))
+    found = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True))
     assert [(r["id"], r["project"], r["launch"]) for r in found["runs"]] == [
         (1, "P1", "job-a"),
         (3, "P2", "job-b"),
     ]
     assert found["failed"] == []
     assert sorted(runs_read(fake)) == ["P1", "P2"]
-    assert sorted(workflow_reads(fake)) == ["11", "12"]
+    assert len(listings(fake)) == 1
+    assert not [c for c in fake.calls if c[1] == "/data/search"]
+
+
+def test_everyones_runs_are_those_the_listing_shows(monkeypatch):
+    fake = xnat_with(
+        monkeypatch,
+        [
+            flow(11, "P1", launch="job-a", user="mlin"),
+            flow(12, "PX", session="E2", launch="job-b", user="mlin"),
+        ],
+        {"P1": [container(1, 11, user="mlin")], "PX": [container(3, 12)]},
+    )
+    found = asyncio.run(process.all_runs(Settings(), "t", "jsmith", False))
+    assert [(r["id"], r["project"], r["launch"]) for r in found["runs"]] == [
+        (1, "P1", "job-a")
+    ]
+    assert "createUser" not in listings(fake)[0]["filters"]
 
 
 def test_a_project_xnat_does_not_list_is_named(monkeypatch):
-    xnat_with(monkeypatch, [flow(11, "P1"), flow(12, "P2")], {"P1": [container(1, 11)]})
+    xnat_with(
+        monkeypatch,
+        [flow(11, "P1"), flow(12, "P2")],
+        {"P1": [container(1, 11)]},
+    )
     real = process.runs
 
-    async def runs(settings, token, project, launches, only=None):
+    async def runs(settings, token, project, only=None):
         if project == "P2":
-            raise HTTPException(502, "XNAT answered 500.")
-        return await real(settings, token, project, launches, only)
+            raise HTTPException(502, "XNAT answered 502.")
+        return await real(settings, token, project, only)
 
     monkeypatch.setattr(process, "runs", runs)
-    found = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True, LaunchIds()))
+    found = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True))
     assert [r["id"] for r in found["runs"]] == [1]
     assert found["failed"] == ["P2"]
 
@@ -193,18 +307,15 @@ def test_a_launch_ends_when_every_run_has(monkeypatch):
     xnat_with(
         monkeypatch,
         [
-            flow(1, session="E1", status="Complete"),
-            flow(2, session="E2", status="Failed"),
-            flow(3, session="E3", status="Killed"),
-            flow(4, session="E4", status="Running"),
-            flow(5, session="E5", status="Complete"),
+            flow(1, session="E1", status="Complete", launch="A"),
+            flow(2, session="E2", status="Failed", launch="A"),
+            flow(3, session="E3", status="Killed", launch="A"),
+            flow(4, session="E4", status="Running", launch="B"),
+            flow(5, session="E5", status="Complete", launch="B"),
         ],
-        jobs={"1": "A", "2": "A", "3": "A", "4": "B", "5": "B"},
     )
     done, going = asyncio.run(
-        process.finished_launches(
-            Settings(), "t", "jsmith", 7, LaunchIds(), nothing_told
-        )
+        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told)
     )
     assert going == 1
     assert [(d["launch"], d["sessions"], dict(d["outcomes"])) for d in done] == [
@@ -213,63 +324,49 @@ def test_a_launch_ends_when_every_run_has(monkeypatch):
     assert done[0]["command"] == "dcm2niix"
 
 
+def test_a_launch_is_whole_though_it_began_before_the_days_looked_at(monkeypatch):
+    old = (date.today() - timedelta(days=30)).isoformat() + " 10:00:00.0"
+    xnat_with(
+        monkeypatch,
+        [
+            flow(1, session="E1", status="Complete", launch="A"),
+            flow(2, session="E2", status="Running", launch="A", launchTime=old),
+        ],
+    )
+    done, going = asyncio.run(
+        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told)
+    )
+    assert (done, going) == ([], 1)
+
+
+def test_only_launches_not_told_of_yet_are_read_whole(monkeypatch):
+    fake = xnat_with(
+        monkeypatch,
+        [
+            flow(1, session="E1", launch="told-A"),
+            flow(2, session="E2", launch="new-B"),
+        ],
+    )
+
+    async def told(launches):
+        return {"told-A"} & set(launches)
+
+    done, going = asyncio.run(
+        process.finished_launches(Settings(), "t", "jsmith", 7, told)
+    )
+    assert ([d["launch"] for d in done], going) == (["new-B"], 0)
+    whole = [
+        b["filters"]["jobId"]["like"] for b in listings(fake) if "jobId" in b["filters"]
+    ]
+    assert whole == ["new-B"]
+
+
 def test_a_run_without_a_launch_id_is_its_own_launch(monkeypatch):
     xnat_with(monkeypatch, [flow(7)])
     done, going = asyncio.run(
-        process.finished_launches(
-            Settings(), "t", "jsmith", 7, LaunchIds(), nothing_told
-        )
+        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told)
     )
     assert (going, [d["launch"] for d in done]) == (0, ["wf-7"])
-
-
-def test_a_launch_is_going_until_every_run_of_it_is_placed(monkeypatch):
-    monkeypatch.setattr(process, "WORKFLOW_READS", 1)
-    flows = [flow(n, session=f"E{n}") for n in (3, 2, 1)] + [
-        flow(9, project="P2", session="E9")
-    ]
-    fake = xnat_with(monkeypatch, flows, jobs={"1": "A", "2": "A", "3": "A", "9": None})
-    launches = LaunchIds()
-
-    def poll():
-        done, going = asyncio.run(
-            process.finished_launches(
-                Settings(), "t", "jsmith", 7, launches, nothing_told
-            )
-        )
-        return [(d["launch"], d["sessions"]) for d in done], going
-
-    assert poll() == ([], 2)
-    assert poll() == ([], 2)
-    assert poll() == ([("A", 3)], 1)
-    polls = [poll() for _ in range(process.FAILED_READS + 1)]
-    assert polls[-1] == ([("A", 3), ("wf-9", 1)], 0)
-    assert all(going == 1 for _, going in polls[:-1])
-    reads = workflow_reads(fake)
-    assert sorted(set(reads)) == ["1", "2", "3", "9"]
-    assert reads.count("9") == process.FAILED_READS
-
-
-def test_a_launch_id_read_that_failed_is_read_again_before_its_notice(monkeypatch):
-    fake = xnat_with(
-        monkeypatch,
-        [flow(2, session="E2"), flow(1, session="E1")],
-        jobs={"1": "A", "2": None},
-    )
-    launches = LaunchIds()
-
-    def poll():
-        done, going = asyncio.run(
-            process.finished_launches(
-                Settings(), "t", "jsmith", 7, launches, nothing_told
-            )
-        )
-        return [(d["launch"], d["sessions"]) for d in done], going
-
-    assert poll() == ([], 1)
-    fake.jobs["2"] = "A"
-    assert poll() == ([("A", 2)], 0)
-    assert workflow_reads(fake) == ["2", "1", "2"]
 
 
 async def nothing_told(launches):
@@ -283,9 +380,8 @@ def ended(
     the plugin lists as Failed."""
     fake = xnat_with(
         monkeypatch,
-        flows or [flow(1, status="Failed", pipelineName="debug-session")],
+        flows or [flow(1, status="Failed", pipelineName="debug-session", launch="A")],
         {"P1": containers},
-        {"1": "A"},
     )
     fake.commands.update(commands or {})
     for what in down or ():
@@ -294,7 +390,7 @@ def ended(
         else:
             fake.down_projects.add(what)
     done, going = asyncio.run(
-        process.finished_launches(Settings(), "t", "jsmith", 7, LaunchIds(), told)
+        process.finished_launches(Settings(), "t", "jsmith", 7, told)
     )
     return done, going, fake
 
@@ -325,7 +421,7 @@ DEBUG_FILE = {
 def test_a_cancelled_launchs_notice_says_cancelled_as_the_runs_page_does(monkeypatch):
     done, going, _ = ended(monkeypatch, [KILLED], commands=DEBUG_FILE)
     assert (going, [dict(d["outcomes"]) for d in done]) == (0, [{"cancelled": 1}])
-    page = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True, LaunchIds()))
+    page = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True))
     assert [(r["status"], r["outcome"]) for r in page["runs"]] == [
         ("Failed (Killed)", "cancelled")
     ]
@@ -362,27 +458,14 @@ def test_runs_are_read_only_for_launches_not_told_of_yet(monkeypatch):
     assert (done, going, runs_read(fake)) == ([], 0, [])
 
 
-def test_a_workflow_without_a_launch_id_is_read_once(monkeypatch):
-    fake = xnat_with(monkeypatch, [flow(7)], {"P1": [container(11, 7)]})
-    launches = LaunchIds()
-    for _ in range(2):
-        asyncio.run(
-            process.finished_launches(
-                Settings(), "t", "jsmith", 7, launches, nothing_told
-            )
-        )
-        asyncio.run(process.runs(Settings(), "t", "P1", launches))
-    assert workflow_reads(fake) == ["7"]
-
-
 def test_the_finished_notice_counts_the_runs_and_links_to_the_launch(monkeypatch):
     sent = []
 
     async def send(settings, oidc, method, **request):
         sent.append((method, request["json"]))
-        return True
+        return "sent"
 
-    monkeypatch.setattr(notices, "_send", send)
+    monkeypatch.setattr(notices, "_deliver", send)
     launch = {
         "launch": "job/1",
         "command": "dcm2niix",
@@ -390,7 +473,9 @@ def test_the_finished_notice_counts_the_runs_and_links_to_the_launch(monkeypatch
         "sessions": 12,
         "outcomes": {"complete": 11, "failed": 1},
     }
-    assert asyncio.run(notices.runs_finished(Settings(), None, "jsmith", launch))
+    assert (
+        asyncio.run(notices.runs_finished(Settings(), None, "jsmith", launch)) == "sent"
+    )
     method, body = sent[0]
     assert method == "POST"
     assert body["recipients"] == {"users": ["jsmith"]}
@@ -414,6 +499,14 @@ class FakeNotices:
     def __init__(self, checked=("jsmith",)):
         self.rows = {}
         self.checked = set(checked)
+        self.refusals = {}
+
+    async def refused(self, username, launch):
+        n = self.refusals[(username, launch)] = (
+            self.refusals.get((username, launch), 0) + 1
+        )
+        self.rows.pop((username, launch), None)
+        return n
 
     async def first_check(self, username):
         if username in self.checked:
@@ -451,14 +544,18 @@ def notify(monkeypatch, signed_in):
     told = []
     delivers = [True]
 
-    async def finished(settings, token, login, days, launches, already):
+    async def finished(settings, token, login, days, already):
         assert (token, login, days) == ("jsmith", "jsmith", 7)
         sent = await already(["A", "B"])
         return [{"launch": k} for k in ("A", "B") if k not in sent], 1
 
     async def runs_finished(settings, oidc, username, launch):
         told.append((username, launch["launch"]))
-        return delivers[0]
+        return (
+            delivers[0]
+            if isinstance(delivers[0], str)
+            else ("sent" if delivers[0] else "failed")
+        )
 
     monkeypatch.setattr(process, "finished_launches", finished)
     monkeypatch.setattr(notices, "runs_finished", runs_finished)
@@ -506,7 +603,7 @@ def test_without_the_plugin_nothing_is_pending_and_no_first_check_is_spent(
 
 
 def test_a_first_check_with_nothing_ended_is_still_the_first(monkeypatch, signed_in):
-    async def finished(settings, token, login, days, launches, already):
+    async def finished(settings, token, login, days, already):
         return [], 0
 
     monkeypatch.setattr(process, "finished_launches", finished)
@@ -523,6 +620,22 @@ def test_a_notice_the_launchpad_refused_is_sent_again(notify):
     delivers[0] = True
     assert post() == {"pending": 1, "sent": 2}
     assert len(told) == 4
+
+
+def test_a_notice_the_launchpad_keeps_refusing_is_given_up_and_logged_once(
+    notify, caplog
+):
+    post, told, delivers, client = notify
+    delivers[0] = "refused"
+    with caplog.at_level("WARNING", logger="data_explorer_app.routes.process"):
+        answers = [post() for _ in range(notices.REFUSALS + 1)]
+    assert [a["pending"] for a in answers] == [3] * (notices.REFUSALS - 1) + [1, 1]
+    assert client.app.state.notices.rows == {
+        ("jsmith", "A"): True,
+        ("jsmith", "B"): True,
+    }
+    assert len(told) == 2 * notices.REFUSALS
+    assert caplog.text.count("gave up") == 2
 
 
 def test_a_notice_another_tab_is_sending_counts_as_pending(notify):
@@ -549,97 +662,10 @@ def test_nothing_is_sent_without_notifications(monkeypatch, signed_in):
     assert called == []
 
 
-def test_a_target_container_service_gave_up_on_before_a_run_is_told_with_xnats_reason(
-    monkeypatch,
-):
-    fake = xnat_with(
-        monkeypatch,
-        [
-            flow(11, session="E1", status="Failed (Command resolution)", details="No."),
-            flow(12, session="E2", status="Failed", comments="c-12", details="Ran."),
-            flow(13, session="E3", status="_Queued"),
-            flow(14, session="E4", status="Failed (Staging)", details="Elsewhere."),
-        ],
-        jobs={"11": "bulk-1", "12": "bulk-1", "13": "bulk-1", "14": "bulk-2"},
-    )
-    found = asyncio.run(
-        process.unstarted(Settings(), "t", "jsmith", {"bulk-1"}, LaunchIds())
-    )
-    assert found == [{"launch": "bulk-1", "session": "E1", "count": 1, "reason": "No."}]
-    assert listings(fake)[0]["days"] == process.RUN_DAYS
-    assert listings(fake)[0]["filters"]["createUser"]["like"] == "jsmith"
-    assert sorted(workflow_reads(fake)) == ["11", "14"]
-
-
-def test_each_session_counts_the_workflows_of_the_launch_xnat_gave_up_on(monkeypatch):
-    xnat_with(
-        monkeypatch,
-        [
-            flow(21, session="E1", status="Failed (Command resolution)", details="A."),
-            flow(22, session="E1", status="_Queued"),
-            flow(23, session="E2", status="Failed (Staging)", details="B."),
-            flow(24, session="E2", status="Complete", comments="c-24"),
-            flow(25, session="E3", status="Failed (JMS)", details=""),
-            flow(26, session="E3", status="Failed (Queue)", details="Queued too long."),
-            flow(27, session="E4", status="Failed (Staging)"),
-            flow(28, session="E5", status="Failed (Staging)", details="C."),
-            flow(29, session="E5", status="_Queued"),
-        ],
-        jobs={**{str(w): "bulk-1" for w in range(21, 29)}, "29": "bulk-9"},
-    )
-    found = asyncio.run(
-        process.unstarted(Settings(), "t", "jsmith", {"bulk-1"}, LaunchIds())
-    )
-    assert found == [
-        {"launch": "bulk-1", "session": "E1", "count": 1, "reason": "A."},
-        {"launch": "bulk-1", "session": "E2", "count": 1, "reason": "B."},
-        {"launch": "bulk-1", "session": "E3", "count": 2, "reason": "Queued too long."},
-        {"launch": "bulk-1", "session": "E4", "count": 1, "reason": "Failed (Staging)"},
-        {"launch": "bulk-1", "session": "E5", "count": 1, "reason": "C."},
-    ]
-
-
-def test_a_workflow_whose_launch_id_isnt_read_is_counted_later(monkeypatch):
-    xnat_with(
-        monkeypatch,
-        [
-            flow(31, session="E1", status="Failed (Staging)", details="X."),
-            flow(32, session="E1", status="Failed (Staging)", details="Y."),
-        ],
-        jobs={"31": "bulk-1", "32": None},
-    )
-    found = asyncio.run(
-        process.unstarted(Settings(), "t", "jsmith", {"bulk-1"}, LaunchIds())
-    )
-    assert found == [{"launch": "bulk-1", "session": "E1", "count": 1, "reason": "X."}]
-
-
-def test_unstarted_answers_for_the_users_own_launches(monkeypatch, signed_in):
-    asked = []
-
-    async def unstarted(settings, token, login, wanted, launches):
-        asked.append((login, wanted))
-        return [{"launch": "bulk-1", "session": "E1", "reason": "No."}]
-
-    monkeypatch.setattr(process, "unstarted", unstarted)
-    client = signed_in("jane@wustl.edu")
-    found = client.get("/api/process/unstarted", params={"launch": ["bulk-1", "b-2"]})
-    assert found.json() == {
-        "unstarted": [{"launch": "bulk-1", "session": "E1", "reason": "No."}]
-    }
-    assert asked == [("jane_wustl.edu", {"bulk-1", "b-2"})]
-    assert client.get("/api/process/unstarted").json() == {"unstarted": []}
-    assert len(asked) == 1
-    many = [f"bulk-{n}" for n in range(process.MAX_LAUNCH + 1)]
-    assert (
-        client.get("/api/process/unstarted", params={"launch": many}).status_code == 400
-    )
-
-
 def test_all_runs_answer_for_the_users_own_launches_by_default(monkeypatch, signed_in):
     asked = []
 
-    async def all_runs(settings, token, login, mine, launches):
+    async def all_runs(settings, token, login, mine):
         asked.append((login, mine))
         return {"runs": [], "failed": []}
 
@@ -693,6 +719,10 @@ def test_a_notice_is_claimed_once_until_sent_or_its_claim_runs_out():
             *(store.first_check("w") for _ in range(3))
         )
         out["checked again"] = await store.first_check("w")
+        await store.claim("w", "R")
+        out["refusals"] = [await store.refused("w", "R")]
+        out["claimed after a refusal"] = await store.claim("w", "R")
+        out["refusals"].append(await store.refused("w", "R"))
         await store.mark_told("w", ["L", "M"])
         out["marked"] = await store.told("w", ["L", "M", "N"])
         await db.close()
@@ -709,78 +739,5 @@ def test_a_notice_is_claimed_once_until_sent_or_its_claim_runs_out():
     assert out["other user"] and out["after a release"]
     assert sorted(out["first checks"]) == [False, False, True]
     assert out["checked again"] is False
+    assert out["refusals"] == [1, 2] and out["claimed after a refusal"] is True
     assert out["marked"] == {"L", "M"}
-
-
-@pytest.mark.skipif(
-    not DATABASE_URL, reason="DATA_EXPLORER_TEST_DATABASE_URL is not set"
-)
-def test_postgres_keeps_launch_ids_and_gives_up_on_a_workflow_it_cant_read():
-    import psycopg
-
-    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
-        conn.execute("DROP SCHEMA public CASCADE")
-        conn.execute("CREATE SCHEMA public")
-
-    async def run():
-        db = Database(DATABASE_URL)
-        await db.open()
-        kept = KeptLaunchIds(db)
-        try:
-            await kept.keep_launch_ids({"1": None, "2": None, "3": None, "4": ""})
-            out = {"after one failure": await kept.launch_ids(["1", "2", "3", "4"])}
-            await kept.keep_launch_ids({"1": "A"})
-            for _ in range(process.FAILED_READS - 1):
-                await kept.keep_launch_ids({"2": None})
-            async with db.connection() as conn:
-                await conn.execute(
-                    "UPDATE workflow_launches SET first_failed_at = now() - interval '25 hours'"
-                    " WHERE workflow = '3'"
-                )
-            out["later"] = await kept.launch_ids(["1", "2", "3", "4"])
-            async with db.connection() as conn:
-                await conn.execute(
-                    "UPDATE workflow_launches SET read_at = now() - interval '119 days'"
-                )
-            await kept.launch_ids(["1"])
-            async with db.connection() as conn:
-                await conn.execute(
-                    "UPDATE workflow_launches SET read_at = read_at - interval '2 days'"
-                )
-            await kept.keep_launch_ids({"9": "B"})
-            out["still asked about"] = await kept.launch_ids(["1", "2", "9"])
-            return out
-        finally:
-            await db.close()
-
-    out = asyncio.run(run())
-    assert out["after one failure"] == {"4": ""}
-    assert out["later"] == {"1": "A", "2": "", "3": "", "4": ""}
-    assert out["still asked about"] == {"1": "A", "9": "B"}
-
-
-@pytest.mark.skipif(
-    not DATABASE_URL, reason="DATA_EXPLORER_TEST_DATABASE_URL is not set"
-)
-def test_launch_ids_outlive_the_process_in_postgres(monkeypatch):
-    import psycopg
-
-    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
-        conn.execute("DROP SCHEMA public CASCADE")
-        conn.execute("CREATE SCHEMA public")
-    fake = xnat_with(monkeypatch, [flow(1), flow(2)], jobs={"1": "A", "2": "A"})
-
-    async def poll():
-        db = Database(DATABASE_URL)
-        await db.open()
-        try:
-            return await process.finished_launches(
-                Settings(), "t", "jsmith", 7, KeptLaunchIds(db), nothing_told
-            )
-        finally:
-            await db.close()
-
-    for _ in range(2):
-        done, going = asyncio.run(poll())
-        assert ([d["launch"] for d in done], going) == (["A"], 0)
-    assert workflow_reads(fake) == ["1", "2"]
