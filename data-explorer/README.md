@@ -166,7 +166,8 @@ and namespace use the `data-explorer` id too.
   `/runs?launch=...`, as a notice's link names one); it waits while one of them is not settled,
   judged by what each launch made in that tab expected, else by the targets XNAT made, and names
   the targets that did not start with XNAT's reason; a launch made elsewhere that XNAT has no
-  workflow of once read says no runs were found and isn't waited for. A
+  workflow of once read says no runs were found and isn't waited for, until the listing of runs
+  shows one of its workflows. A
   project's owners have a Processing tab listing the commands for its latest 20 sessions, what
   each runs on (its wrapper's contexts, from `/xapi/commands/{id}`) and when it last ran
   there, where they set the project's defaults for a

@@ -573,9 +573,14 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       : undefined,
   );
   const targets = targetsOf(read.got, named || []);
-  // A launch made elsewhere that XNAT has no workflow of once read has no runs to wait for.
+  // A launch made elsewhere that XNAT has no workflow of once read has no runs to wait for, until
+  // the listing of runs shows one.
   const empty = (named || []).filter(
-    (l) => !made.has(l) && !!targets && !targets.some((t) => t.launch === l),
+    (l) =>
+      !made.has(l) &&
+      !!targets &&
+      !targets.some((t) => t.launch === l) &&
+      !all.some((x) => x.launches.includes(l)),
   );
   const counted = (l: string): Counted | undefined => {
     const here = Object.values(fromHere).find((h) => h.launchIds.includes(l));

@@ -1482,7 +1482,7 @@ describe('the runs page', () => {
     try {
       const api = { ...sampleApi(), routed: true };
       api.allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({ runs: [], failed: [] });
-      const launchTargets = vi.fn(async () => []);
+      const launchTargets = vi.fn<Api['launchTargets']>(async () => []);
       api.launchTargets = launchTargets;
       window.history.pushState({}, '', '/runs?launch=bulk-gone');
       render(<App api={api} me={await api.me()} />);
@@ -1491,8 +1491,19 @@ describe('the runs page', () => {
       ).toBeInTheDocument();
       expect(screen.queryByText('Waiting for XNAT to start the runs…')).not.toBeInTheDocument();
       const asked = launchTargets.mock.calls.length;
-      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
       expect(launchTargets.mock.calls.length).toBe(asked);
+      const late = { ...gaveUp('bulk-gone', 'XNAT_E1'), status: 'Queued', phase: 'live' as const };
+      api.allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({
+        runs: [],
+        targets: [late],
+        failed: [],
+      });
+      launchTargets.mockResolvedValue([late]);
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      await waitFor(() =>
+        expect(screen.queryByText('No runs found for this launch.')).not.toBeInTheDocument(),
+      );
     } finally {
       window.history.pushState({}, '', '/');
       vi.useRealTimers();
