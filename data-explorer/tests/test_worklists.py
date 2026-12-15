@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 import psycopg
 import pytest
-from data_explorer_app import notices
+from data_explorer_app import notices, process
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.db import MIGRATIONS, UNAVAILABLE, Database
@@ -1022,6 +1022,41 @@ def test_the_launch_marker_is_not_written_directly(as_user, launches):
         f"/api/worklists/{wid}", json={"kind": "process", "command": other}
     )
     assert changed.status_code == 409
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_the_command_cant_change_while_a_launch_waits_on_xnat(
+    as_user, launches, monkeypatch
+):
+    alice = as_user("alice")
+    wid = make(alice, kind="process", command=DEBUG)
+    other = {**DEBUG, "wrapperId": 5, "label": "debug-scan"}
+    url = f"/api/worklists/{wid}"
+    during = []
+    launch = process.launch
+
+    async def slow(*args, **kwargs):
+        change = {"kind": "process", "command": other}
+        try:
+            await alice.app.state.worklists.update("alice", wid, change)
+            during.append(200)
+        except HTTPException as exc:
+            during.append(exc.status_code)
+        return await launch(*args, **kwargs)
+
+    monkeypatch.setattr(process, "launch", slow)
+    launches.down_projects.add("P1")
+    failed = alice.post(f"{url}/launch", json={"sessions": ["E1"]})
+    assert failed.status_code == 502
+    assert during[0] == 409
+    w = alice.get(url).json()
+    assert (w["launchedAt"], w["command"]["wrapperId"]) == (None, 4)
+    launches.down_projects.clear()
+    assert alice.post(f"{url}/launch", json={"sessions": ["E1"]}).status_code == 200
+    assert during[1] == 409
+    assert (
+        alice.patch(url, json={"kind": "process", "command": other}).status_code == 409
+    )
 
 
 @pytest.mark.parametrize("outage", [PoolTimeout, psycopg.OperationalError])

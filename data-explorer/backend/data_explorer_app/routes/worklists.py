@@ -83,24 +83,30 @@ async def launch_worklist(
     member, and records who launched each session and the bulk launch XNAT ran it in, or why XNAT
     started nothing on it."""
     process.require_launch(settings)
-    command, held = await lists.launching(user.username, wid)
     targets = [(s, None) for s in sessions] + [
         (t.get("session"), t.get("scan")) for t in scans
     ]
-    if any(s not in held for s, _ in targets):
-        raise HTTPException(404, "That session is not in this worklist.")
-    started = datetime.now(UTC)
-    found = await process.launch(
-        settings,
-        user.token,
-        command["wrapperId"],
-        command["root"],
-        targets,
-        await projects_of(viewer, [s for s, _ in targets]),
-        inputs,
-    )
+    command, held = await lists.launching(user.username, wid)
+    try:
+        if any(s not in held for s, _ in targets):
+            raise HTTPException(404, "That session is not in this worklist.")
+        started = datetime.now(UTC)
+        found = await process.launch(
+            settings,
+            user.token,
+            command["wrapperId"],
+            command["root"],
+            targets,
+            await projects_of(viewer, [s for s, _ in targets]),
+            inputs,
+        )
+    except Exception:
+        await lists.not_launched(wid)
+        raise
     at = None
-    if found["launchIds"] or found["refused"]:
+    if not (found["launchIds"] or found["refused"]):
+        await lists.not_launched(wid)
+    else:
         at = await lists.launched(
             user.username,
             wid,

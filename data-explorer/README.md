@@ -63,8 +63,8 @@ and namespace use the `data-explorer` id too.
 - **Processing** runs XNAT Container Service commands as the signed-in user. Run status is read
   from the containers XNAT shows the user, each with who launched it: their own, and everyone's in
   projects they own. A launch from a worklist is one request to the backend, which checks the
-  launcher is a member and can open each session, launches the worklist's command and records on
-  each session who launched it, with the ID of the bulk launch XNAT ran it in, or XNAT's reason
+  launcher is a member and can open each session, launches the worklist's command (which can't change
+  from then on, so not while XNAT answers either) and records on each session who launched it, with the ID of the bulk launch XNAT ran it in, or XNAT's reason
   when it took no run for it. A member sees "Launched" and by whom where XNAT hides the run from
   them, and isn't offered to launch it again. A run is the latest launch's when it carries that
   launch ID; until one does, the session shows as starting, for as long as XNAT takes, and a
