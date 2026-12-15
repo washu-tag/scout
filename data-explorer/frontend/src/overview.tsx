@@ -7,6 +7,7 @@ import { fmt } from './format';
 import { annotations } from './dicom';
 import { xnatProject } from './inactive';
 import { COMPLETE_AGAIN, RunSheet, cancelRuns } from './process';
+import { pool } from './pool';
 import { launchSummary } from './runs';
 import { RERUN, WAITING, isLive, latestOf, rerunScans, runState, summary, when } from './runmodel';
 import type { Activity as ActivityEntry, Launched, QcResult, Session, WorklistKind } from './types';
@@ -214,24 +215,25 @@ function Overview({
         i.state === 'todo' && known.map.has(i.id) && (!i.assignee || i.assignee === me || owner),
     );
     let found = 0;
-    setChecking({ done: 0, total: list.length });
-    for (let i = 0; i < list.length; i += 4) {
-      await Promise.all(
-        list.slice(i, i + 4).map(async (it) => {
-          ctx.api.refresh(it.id);
-          const x = await ctx.api.scans(it.id).catch(() => null);
-          const c = x ? annotations(x).length : 0;
-          if (
-            c &&
-            (await ctx.api
-              .setItem(w.id, it.id, { state: 'done', result: { found: c } })
-              .catch(() => null))
-          )
-            found++;
-        }),
-      );
-      setChecking({ done: Math.min(i + 4, list.length), total: list.length });
-    }
+    let done = 0;
+    setChecking({ done, total: list.length });
+    await pool(
+      list,
+      4,
+      async (it) => {
+        ctx.api.refresh(it.id);
+        const x = await ctx.api.scans(it.id).catch(() => null);
+        const c = x ? annotations(x).length : 0;
+        if (
+          c &&
+          (await ctx.api
+            .setItem(w.id, it.id, { state: 'done', result: { found: c } })
+            .catch(() => null))
+        )
+          found++;
+      },
+      { onEach: () => setChecking({ done: ++done, total: list.length }) },
+    );
     setChecking(null);
     wl.reload();
     ctx.worklists.reload();

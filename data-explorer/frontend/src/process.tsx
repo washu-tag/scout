@@ -9,6 +9,7 @@ import { OutLink, xnatHref } from './links';
 import { fmt } from './format';
 import { errorText } from './http';
 import { projectRoles, xnatProject } from './inactive';
+import { pool } from './pool';
 import { RUN, isLive, launchedAt, when } from './runmodel';
 import type {
   Api,
@@ -934,24 +935,30 @@ export function RunSheet({
       : [];
   const targets = async (): Promise<{ list: Target[]; skipped: number }> => {
     if (!onScans) return { list: sessions.map((s) => ({ session: s.id })), skipped: 0 };
-    const out: Target[] = [];
+    const found: Target[][] = [];
     let left = 0;
-    for (let i = 0; i < sessions.length; i += 6) {
-      if (sessions.length > 6)
-        setProgress(`Finding scans in ${fmt.num(i)} of ${fmt.num(sessions.length)} sessions…`);
-      const found = await Promise.all(
-        sessions.slice(i, i + 6).map(async (s) => {
-          const scans = (await ctx.api.scans(s.id)).filter(
-            (x) => SCAN_ID.test(x.id) && runsOn(s, x),
-          );
-          const ok = await Promise.all(scans.map((x) => fits(xnatProject(s), x)));
-          left += ok.filter((x) => !x).length;
-          return scans.filter((_, n) => ok[n]).map((x) => ({ session: s.id, scan: x.id }));
-        }),
-      );
-      out.push(...found.flat());
-    }
-    return { list: out, skipped: left };
+    let read = 0;
+    const say = () =>
+      sessions.length > 6 &&
+      setProgress(`Finding scans in ${fmt.num(read)} of ${fmt.num(sessions.length)} sessions…`);
+    say();
+    await pool(
+      sessions,
+      6,
+      async (s, k) => {
+        const scans = (await ctx.api.scans(s.id)).filter((x) => SCAN_ID.test(x.id) && runsOn(s, x));
+        const ok = await Promise.all(scans.map((x) => fits(xnatProject(s), x)));
+        left += ok.filter((x) => !x).length;
+        found[k] = scans.filter((_, n) => ok[n]).map((x) => ({ session: s.id, scan: x.id }));
+      },
+      {
+        onEach: () => {
+          read++;
+          say();
+        },
+      },
+    );
+    return { list: found.flat(), skipped: left };
   };
   const launch = async () => {
     if (!command) return;
