@@ -224,7 +224,8 @@ and namespace use the `data-explorer` id too.
   how many projects when there are several), and one for each bulk launch made elsewhere.
   The notice names the command and counts each run's ending as the Runs page does, from the
   project's runs; a workflow without a run there counts by its own status. Where XNAT fails to
-  list the project's runs or to name the command, the notice waits for a later check.
+  list the project's runs or to name the command, the notice waits for a later check and counts
+  as unsent, not as going.
   These notices are sent only while Data Explorer is open in one of the user's browser tabs, and
   need the batch launch plugin with `jobId` in its workflow listing; without the plugin the server
   answers that nothing is going or unsent, so the browser stops asking. The browser asks: once
@@ -238,8 +239,8 @@ and namespace use the `data-explorer` id too.
   launch going, each time after twice the wait while the same number stay unsent. One the
   launchpad refuses (4xx)
   three times is given up and logged once. A launch that ends while the app is closed
-  is told of the next time it opens; a user's first check ever records the launches that had
-  already ended as told, without a notice.
+  is told of the next time it opens; a user's first check ever records as told, without a
+  notice, the launches it found ended once each was read whole.
 - `helm/data-explorer` installs the app with a Keycloak realm fragment, a launchpad catalog chip (Apps
   menu) and a deep-link ingress.
 

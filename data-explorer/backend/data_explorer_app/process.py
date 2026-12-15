@@ -663,7 +663,7 @@ async def finished_launches(
     days: int,
     told: Callable[[list[str]], Awaitable[set[str]]],
     made: Callable[[list[str]], Awaitable[dict[str, dict]]],
-) -> tuple[list[dict], int]:
+) -> tuple[list[dict], int, list[str]]:
     """The user's launches of the last `days` days whose every target has ended and that `told`
     doesn't name, each with its bulk launches, command, projects, sessions and outcomes, and how
     many launches are still going. A launch made from Data Explorer (`made` names it by any of
@@ -673,8 +673,8 @@ async def finished_launches(
     of its own. Each bulk launch is read whole from the plugin's listing of its launch ID, back to
     the day before it was made where that is known. A launch's runs, its command's name and how
     each run ended come from the projects' runs, as the Runs page shows them; a target without a
-    run there counts by its workflow's status. A launch whose project's runs or command XNAT
-    failed to give is told of on a later check."""
+    run there counts by its workflow's status. A launch that has ended but whose project's runs
+    or command XNAT failed to give is named apart, to be told of on a later check."""
     flows, _ = await workflows(settings, token, login, True, days)
     rows = list(map(_row, flows))
     ids = sorted({w["launch"] for w in rows if w["launch"]})
@@ -742,18 +742,19 @@ async def finished_launches(
             by_workflow.update({r["workflow"]: r for r in result})
         else:
             unread.add(project)
-    done, named = [], {}
+    done, untold, named = [], [], {}
     for key, ws in ended.items():
         ran = [by_workflow.get(w["workflow"]) for w in ws]
-        if {w["project"] for w in ws} & unread or any(
-            r and r["phase"] == "live" for r in ran
-        ):
+        if any(r and r["phase"] == "live" for r in ran):
             going += 1
+            continue
+        if {w["project"] for w in ws} & unread:
+            untold.append(key)
             continue
         first = next((r for r in ran if r), None)
         label = await _label(settings, token, first, named) if first else ""
         if label is None:
-            going += 1
+            untold.append(key)
             continue
         done.append(
             {
@@ -768,7 +769,7 @@ async def finished_launches(
                 ),
             }
         )
-    return done, going
+    return done, going, untold
 
 
 async def wrappers(settings: Settings, token: str, command_id) -> list[dict]:

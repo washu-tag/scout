@@ -251,7 +251,7 @@ def test_a_launch_the_listings_cut_splits_is_read_whole(monkeypatch):
         flows,
         {"P1": [container(c, c, session=f"E{c}") for c in (5, 4, 3, 2)]},
     )
-    done, going = asyncio.run(
+    done, going, _ = asyncio.run(
         process.finished_launches(
             Settings(), "t", "jsmith", 7, nothing_told, nothing_made
         )
@@ -347,7 +347,7 @@ def test_a_launch_ends_when_every_run_has(monkeypatch):
             flow(5, session="E5", status="Complete", launch="B"),
         ],
     )
-    done, going = asyncio.run(
+    done, going, _ = asyncio.run(
         process.finished_launches(
             Settings(), "t", "jsmith", 7, nothing_told, nothing_made
         )
@@ -368,7 +368,7 @@ def test_a_launch_is_whole_though_it_began_before_the_days_looked_at(monkeypatch
             flow(2, session="E2", status="Running", launch="A", launchTime=old),
         ],
     )
-    done, going = asyncio.run(
+    done, going, _ = asyncio.run(
         process.finished_launches(
             Settings(), "t", "jsmith", 7, nothing_told, nothing_made
         )
@@ -388,7 +388,7 @@ def test_only_launches_not_told_of_yet_are_read_whole(monkeypatch):
     async def told(launches):
         return {"told-A"} & set(launches)
 
-    done, going = asyncio.run(
+    done, going, _ = asyncio.run(
         process.finished_launches(Settings(), "t", "jsmith", 7, told, nothing_made)
     )
     assert ([d["launch"] for d in done], going) == (["new-B"], 0)
@@ -400,7 +400,7 @@ def test_only_launches_not_told_of_yet_are_read_whole(monkeypatch):
 
 def test_a_run_without_a_launch_id_is_its_own_launch(monkeypatch):
     xnat_with(monkeypatch, [flow(7)])
-    done, going = asyncio.run(
+    done, going, _ = asyncio.run(
         process.finished_launches(
             Settings(), "t", "jsmith", 7, nothing_told, nothing_made
         )
@@ -448,7 +448,7 @@ def test_a_launch_made_here_is_told_of_once_for_every_project(monkeypatch):
         ],
     )
     made = made_here({"bulk-1": 2, "bulk-2": 1})
-    done, going = asyncio.run(
+    done, going, _ = asyncio.run(
         process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told, made)
     )
     assert going == 0
@@ -475,7 +475,7 @@ def test_a_launch_made_here_waits_until_xnat_lists_every_target_it_took(
     flows += [flow(3, "P2", "E3", launch="bulk-2")][:listed]
     xnat_with(monkeypatch, flows)
     made = made_here({"bulk-1": 2, "bulk-2": 2})
-    done, going = asyncio.run(
+    done, going, _ = asyncio.run(
         process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told, made)
     )
     assert (done, going) == ([], 1)
@@ -491,7 +491,7 @@ def test_a_launch_made_here_waits_for_every_project_however_old(monkeypatch):
         ],
     )
     made = made_here({"bulk-1": 1, "bulk-2": 1}, days_ago=120)
-    done, going = asyncio.run(
+    done, going, _ = asyncio.run(
         process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told, made)
     )
     assert (done, going) == ([], 1)
@@ -519,10 +519,10 @@ def ended(
             fake.commands_down = True
         else:
             fake.down_projects.add(what)
-    done, going = asyncio.run(
+    done, going, unread = asyncio.run(
         process.finished_launches(Settings(), "t", "jsmith", 7, told, nothing_made)
     )
-    return done, going, fake
+    return done, (going, unread), fake
 
 
 KILLED = {
@@ -550,7 +550,7 @@ DEBUG_FILE = {
 
 def test_a_cancelled_launchs_notice_says_cancelled_as_the_runs_page_does(monkeypatch):
     done, going, _ = ended(monkeypatch, [KILLED], commands=DEBUG_FILE)
-    assert (going, [dict(d["outcomes"]) for d in done]) == (0, [{"cancelled": 1}])
+    assert (going, [dict(d["outcomes"]) for d in done]) == ((0, []), [{"cancelled": 1}])
     page = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True))
     assert [(r["status"], r["outcome"]) for r in page["runs"]] == [
         ("Failed (Killed)", "cancelled")
@@ -564,12 +564,12 @@ def test_a_notice_names_the_command_as_the_runs_page_does(monkeypatch):
     assert without[0]["command"] == "debug-session"
 
 
-def test_a_notice_waits_while_xnat_fails_to_list_its_runs_or_name_its_command(
+def test_a_notice_xnat_fails_to_read_the_runs_or_command_of_is_unsent_not_going(
     monkeypatch,
 ):
     for down in (["P1"], ["commands"]):
         done, going, _ = ended(monkeypatch, [KILLED], commands=DEBUG_FILE, down=down)
-        assert (done, going) == ([], 1)
+        assert (done, going) == ([], (0, ["A"]))
     gone, _, _ = ended(monkeypatch, [KILLED])
     assert gone[0]["command"] == "debug-session"
 
@@ -577,7 +577,7 @@ def test_a_notice_waits_while_xnat_fails_to_list_its_runs_or_name_its_command(
 def test_a_launch_whose_run_is_still_going_has_no_notice_yet(monkeypatch):
     finalizing = {**container(11, 1, status="Finalizing")}
     done, going, _ = ended(monkeypatch, [finalizing])
-    assert (done, going) == ([], 1)
+    assert (done, going) == ([], (1, []))
 
 
 def test_runs_are_read_only_for_launches_not_told_of_yet(monkeypatch):
@@ -585,7 +585,7 @@ def test_runs_are_read_only_for_launches_not_told_of_yet(monkeypatch):
         return set(launches)
 
     done, going, fake = ended(monkeypatch, [KILLED], told=told)
-    assert (done, going, runs_read(fake)) == ([], 0, [])
+    assert (done, going, runs_read(fake)) == ([], (0, []), [])
 
 
 def test_the_finished_notice_counts_the_runs_and_links_to_the_launch(monkeypatch):
@@ -697,7 +697,7 @@ def notify(monkeypatch, signed_in):
         assert (token, login, days) == ("jsmith", "jsmith", 7)
         assert await made(["bulk-9"]) == {}
         sent = await already(["A", "B"])
-        return [{"launch": k} for k in ("A", "B") if k not in sent], 1
+        return [{"launch": k} for k in ("A", "B") if k not in sent], 1, []
 
     async def runs_finished(settings, oidc, username, launch):
         told.append((username, launch["launch"]))
@@ -755,9 +755,40 @@ def test_without_the_plugin_nothing_is_going_and_no_first_check_is_spent(
     assert client.app.state.notices.checked == set()
 
 
+def test_a_first_check_marks_told_only_launches_it_found_ended_whole(
+    monkeypatch, signed_in
+):
+    old = (date.today() - timedelta(days=30)).isoformat() + " 10:00:00.0"
+    fake = xnat_with(
+        monkeypatch,
+        [
+            flow(1, user="t", launch="bulk-A"),
+            flow(2, session="E2", user="t", launch="bulk-A", launchTime=old),
+            flow(3, session="E3", user="t", launch="bulk-B"),
+        ],
+    )
+    fake.workflows[1]["status"] = "Running"
+    told = []
+
+    async def runs_finished(settings, oidc, username, launch):
+        told.append(launch["launch"])
+        return "sent"
+
+    monkeypatch.setattr(notices, "runs_finished", runs_finished)
+    client = signed_in("t", notifications_url="http://launchpad")
+    client.app.state.notices = FakeNotices(checked=())
+    post = lambda: client.post("/api/process/notify", json={}).json()  # noqa: E731
+    assert post() == {"going": 1, "unsent": 0, "sent": 0}
+    assert client.app.state.notices.rows == {("t", "bulk-B"): True}
+    fake.workflows[1]["status"] = "Complete"
+    monkeypatch.setattr(process, "_LISTED", process.search.Memo(process.LISTING_FRESH))
+    assert post() == {"going": 0, "unsent": 0, "sent": 1}
+    assert told == ["bulk-A"]
+
+
 def test_a_first_check_with_nothing_ended_is_still_the_first(monkeypatch, signed_in):
     async def finished(settings, token, login, days, already, made):
-        return [], 0
+        return [], 0, []
 
     monkeypatch.setattr(process, "finished_launches", finished)
     client = signed_in("jsmith", notifications_url="http://launchpad")
@@ -804,7 +835,7 @@ def test_nothing_is_sent_without_notifications(monkeypatch, signed_in):
 
     async def finished(*args):
         called.append(args)
-        return [], 0
+        return [], 0, []
 
     monkeypatch.setattr(process, "finished_launches", finished)
     client = signed_in("jsmith")

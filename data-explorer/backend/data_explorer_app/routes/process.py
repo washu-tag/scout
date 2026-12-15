@@ -100,25 +100,19 @@ async def notify(
     made: Made,
 ):
     """Tells the user of each of their launches that has ended since they were last told. A
-    user's first check records the launches that had already ended as told, without a notice.
+    user's first check records the launches it found ended as told, without a notice.
     `going` counts the launches still going and `unsent` the ended ones whose notice wasn't sent
-    this time, whether another tab holds it, the launchpad refused it or the send failed, so the
-    browser keeps checking. Without XNAT's batch launch plugin there are none, so it stops.
-    """
+    this time, whether another tab holds it, the launchpad refused it, the send failed or XNAT
+    failed to give its runs, so the browser keeps checking. Without XNAT's batch launch plugin
+    there are none, so it stops."""
     if not settings.notifications_url:
         return {"going": 0, "unsent": 0, "sent": 0}
-    first = None
 
     async def already(keys: list[str]) -> set[str]:
-        nonlocal first
-        first = await told.first_check(user.username)
-        if first:
-            await told.mark_told(user.username, keys)
-            return set(keys)
         return await told.told(user.username, keys)
 
     try:
-        done, going = await process.finished_launches(
+        done, going, untold = await process.finished_launches(
             settings,
             user.token,
             xnat.login(user.username),
@@ -130,9 +124,10 @@ async def notify(
         if exc.status_code != 501:
             raise
         return {"going": 0, "unsent": 0, "sent": 0}
-    if first is None:
-        await told.first_check(user.username)
-    sent = unsent = 0
+    if await told.first_check(user.username):
+        await told.mark_told(user.username, [d["launch"] for d in done] + untold)
+        return {"going": going, "unsent": 0, "sent": 0}
+    sent, unsent = 0, len(untold)
     for launch in done:
         key = launch["launch"]
         if not await told.claim(user.username, key):
