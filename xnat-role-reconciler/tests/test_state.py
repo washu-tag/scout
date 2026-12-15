@@ -192,7 +192,62 @@ def test_list_retry_stays_at_list_retry_after_many_rounds():
     assert delay == 900.0
 
 
-F, G = flags(), flags(enabled=False, last_modified=None)
+@pytest.mark.parametrize(
+    ("calls", "link_retry", "links_failed"),
+    [
+        pytest.param(
+            [lambda c: c.link_read_failed("a")],
+            {"a"},
+            {"a"},
+            id="link-read-failed-adds-to-both",
+        ),
+        pytest.param(
+            [lambda c: c.read_links_again("a")],
+            {"a"},
+            set(),
+            id="read-links-again-adds-to-retry-only",
+        ),
+        pytest.param(
+            [
+                lambda c: c.link_read_failed("a"),
+                lambda c: c.link_read_failed("b"),
+                lambda c: c.set_links("a", frozenset()),
+            ],
+            {"b"},
+            {"b"},
+            id="set-links-clears-both",
+        ),
+        pytest.param(
+            [
+                lambda c: c.link_read_failed("a"),
+                lambda c: c.link_read_failed("b"),
+                lambda c: c.mark_unreadable("a"),
+            ],
+            {"b"},
+            {"b"},
+            id="mark-unreadable-clears-both",
+        ),
+        pytest.param(
+            [
+                lambda c: c.link_read_failed("a"),
+                lambda c: c.link_read_failed("b"),
+                lambda c: c.read_links_again("c"),
+                lambda c: c.replace_logins(frozenset({"b"})),
+            ],
+            {"b"},
+            {"b"},
+            id="replace-logins-narrows-both",
+        ),
+    ],
+)
+def test_links_failed(calls, link_retry, links_failed):
+    copy = InMemoryCopy()
+    for call in calls:
+        call(copy)
+    assert (copy.link_retry, copy.links_failed) == (link_retry, links_failed)
+
+
+F, G = flags(), flags(enabled=False)
 
 
 @pytest.mark.parametrize(

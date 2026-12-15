@@ -35,6 +35,7 @@ class CopyView(Protocol):
     logins: frozenset[str]
     unreadable: Set[str]
     link_retry: Set[str]
+    links_failed: Set[str]
     full_read_done: bool
 
     def logins_naming(self, user: str) -> frozenset[str]: ...

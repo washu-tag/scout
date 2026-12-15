@@ -20,6 +20,7 @@ class InMemoryCopy:
         self.logins: frozenset[str] = frozenset()
         self.unreadable: set[str] = set()
         self.link_retry: set[str] = set()
+        self.links_failed: set[str] = set()
         self.protected_settings: frozenset[str] | None = None
         self.defined_roles: frozenset[str] | None = None
         self.full_read_done = False
@@ -37,6 +38,7 @@ class InMemoryCopy:
         self.links[login] = users
         self.unreadable.discard(login)
         self.link_retry.discard(login)
+        self.links_failed.discard(login)
         self.logins |= {login}
         if self._linked_since_login_read is not None:
             self._linked_since_login_read.add(login)
@@ -63,11 +65,17 @@ class InMemoryCopy:
 
     def link_read_failed(self, login: str) -> None:
         self.link_retry.add(login)
+        self.links_failed.add(login)
+
+    def read_links_again(self, login: str) -> None:
+        """Read again with no failure: no create waits for this read."""
+        self.link_retry.add(login)
 
     def mark_unreadable(self, login: str) -> None:
         self._unindex(login)
         self.links.pop(login, None)
         self.link_retry.discard(login)
+        self.links_failed.discard(login)
         self.unreadable.add(login)
 
     def set_holders(self, role: str, logins: frozenset[str]) -> None:
@@ -97,6 +105,7 @@ class InMemoryCopy:
             del self.links[login]
         self.unreadable &= keep
         self.link_retry &= keep
+        self.links_failed &= keep
         self.flags = {login: f for login, f in self.flags.items() if login in keep}
         self.logins = keep
 
