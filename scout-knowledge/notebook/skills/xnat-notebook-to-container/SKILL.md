@@ -155,18 +155,14 @@ questions and facts about gated models.
 Ask every question the analysis didn't settle, and no others. For each, put your
 proposed answer first, with the reason from the analysis.
 
-Every question follows "Talking to the builder" above.
-
-Go in the order below, since
-early answers change later questions (the unit of work decides the inputs); requests
-left over from step 1 come first. Don't ask which XNAT or Container Service version the
-site runs: step 6 works out the oldest release the command needs, and whoever installs it
-checks that. Use a structured question tool if you have one, over
-several calls if it caps how many fit in one; otherwise ask numbered questions in plain
-text and wait for answers. Don't generate files while an answer that changes
-`command.json` is open, unless the builder tells you
-to go ahead; then take the smallest option and list it in the contract as a decision
-they still owe.
+Go in the order below, since early answers change later questions (the unit of work
+decides the inputs); requests left over from step 1 come first. Don't ask which XNAT or
+Container Service version the site runs: step 6 works out the oldest release the command
+needs, and whoever installs it checks that. Use a structured question tool if you have
+one, over several calls if it caps how many fit in one; otherwise ask numbered questions
+in plain text and wait for answers. Don't generate files while an answer that changes
+`command.json` is open, unless the builder tells you to go ahead; then take the smallest
+option and list it in the contract as a decision they still owe.
 
 1. **Unit of work.** One container processes one scan, session, subject, or project? Where
    do the input files live (resource label, on which object type, and which scans, by
@@ -215,8 +211,9 @@ they still owe.
    counts toward the memory limit.
 7. **Models.** Which models need a Hugging Face login (gated), and does the builder's
    account have access? Bake the weights in at build time: the container then needs
-   neither the internet nor a token at run time. Offer run-time download only if the
-   builder asks for it (for example, the weights are too large to bake). It needs compute
+   neither the internet nor a token at run time. Use run-time download only if the
+   builder asks for it (for example, the weights are too large to bake) or a model can't
+   load from a baked copy (`references/trident.md` lists TRIDENT's). It needs compute
    nodes that reach the internet and a Container Service secret the site admin sets on the
    server, and on Kubernetes anyone who can read the Job spec can read the token: put those
    in `HANDOFF.md`, not in a question. Baked gated weights go to anyone who can pull the
@@ -227,8 +224,8 @@ they still owe.
 9. **Naming.** Image repository and tag, command name and label, and registry. Use a
    new tag for every build: nodes cache images by tag, so a rebuilt tag can keep running
    the old image. Record the git commit each tag was built from. A private registry is
-   required if gated model weights are baked in; how the site pulls from it depends on the
-   backend (see "Embedding the command in the image" in `references/command-json.md`).
+   required if gated model weights are baked in; pull access from it goes in the site
+   requirements (see "Embedding the command in the image" in `references/command-json.md`).
 
 ### 4. Write the contract
 
@@ -247,13 +244,11 @@ Start from `templates/` and `references/command-json.md`. Rules:
 - **Inputs as environment variables.** Every command input reaches the code through
   `environment-variables` (`"PATCH_ENCODER": "#patch_encoder#"`) and the command line
   stays fixed. Container Service substitutes values into the command line unquoted, so
-  a label with a space or a quote breaks it. An optional input that resolves to nothing
-  arrives as its literal replacement key (`#prior_id#`), so the code treats `#...#` as
-  unset. Defaults: in notebook mode, the value the
-  builder used in Jupyter, so the notebook still runs there, except that subject or
-  session labels become a neutral value and home or workspace paths (such as
-  `/workspace/<username>/...`) become paths relative to the notebook's folder, so no user
-  name appears; in script mode, the container paths and launch defaults.
+  a label with a space or a quote breaks it. An input with no value arrives as `""` or
+  as its literal replacement key (`#prior_id#`); the code treats both as unset (see
+  "Command inputs" in `references/command-json.md`). Defaults: in notebook mode, as
+  "Settings cell" in `references/jupyter-to-container.md` says; in script mode, the
+  container paths and launch defaults.
 - **Entry point.** Set `"override-entrypoint": true` (Container Service then runs
   `/bin/sh -c "<command-line>"` on every backend) and `ENTRYPOINT []` in the Dockerfile so
   a local `docker run` behaves the same.
@@ -308,12 +303,10 @@ Start from `templates/` and `references/command-json.md`. Rules:
   the base image lacks, pin to the report's versions, resolve the set before building, and
   install editable or git packages from git at a commit, never by name.
 - **GPU.** When a GPU is needed, set both `"runtime": "nvidia"` and
-  `"generic-resources": {"gpu": "1"}`, and never put `NVIDIA_VISIBLE_DEVICES` in
-  `command.json`; see "GPU" in
-  `references/command-json.md`. Don't ask the builder what kind of server the site runs.
-  If the base image lacks `NVIDIA_VISIBLE_DEVICES`, keep the template's line commented,
-  and say in the README's site requirements that standalone Docker needs it uncommented
-  and a rebuild.
+  `"generic-resources": {"gpu": "1"}`, never `NVIDIA_VISIBLE_DEVICES`, in `command.json`
+  (see "GPU" in `references/command-json.md`). Keep the Dockerfile's
+  `NVIDIA_VISIBLE_DEVICES` line commented and fill the README's standalone Docker
+  placeholder.
 
 For TRIDENT, bake weights with `templates/trident_fetch_weights.py` as
 `references/trident.md` describes.
@@ -331,8 +324,8 @@ uv run <skill-dir>/scripts/check_command.py command.json --docker <repo/name:tag
 
 `check_command.py` needs no Docker. Its last line is the oldest Container Service release
 the command needs, from the fields it uses: copy it into the contract's site requirements
-and into `HANDOFF.md` when there is one. Add `--cs-version <X.Y.Z>` only if the builder
-already knows the site's version; it errors on fields that version predates.
+and into `HANDOFF.md` when there is one. With `--cs-version <X.Y.Z>` (the site's
+release, when known; step 7) it errors on fields that release predates.
 
 If there is no Docker here (Scout notebook servers have none), run the two
 `check_command.py` lines, then package the build directory, from its parent folder, so
@@ -370,8 +363,8 @@ Before 3.7.0 they need the Administrator role. Enabling on a project needs Conta
 Manager or project Owner. Previewing and launching need read access on the project and
 its inputs; launching also needs edit access on the output targets.
 
-Ask the builder whether they hold that role (Container Manager, or Administrator before
-3.7.0) on the target XNAT. If they're unsure, treat it as no.
+Ask the builder whether they can install and enable commands on that XNAT themselves.
+If they're unsure, treat it as no.
 
 **No:** fill `references/admin-handoff.md` into `<build-dir>/HANDOFF.md`, tell the
 builder to send it to their site admin (someone with the Container Manager role), and
@@ -381,15 +374,19 @@ make the test launch (item 3 below).
 
 **Yes:** with the builder's go-ahead, and on a development XNAT first:
 
-1. Push the image.
+1. If the site's Container Service release can be read (Administer > Plugin Settings, or
+   `GET /xapi/plugins`), rerun `check_command.py --cs-version` with it and stop on any
+   ERROR; if it can't, say so in the report. Then push the image.
 2. Install for the site's backend, enable for the site and the project, and preview, as
    "What to run" in `references/admin-handoff.md` lists. Don't ask the builder which
    backend: try `POST /xapi/docker/pull`, and if it fails because the server has no
    Docker daemon, the site runs Kubernetes, so post `command.json` instead.
 3. Launch on one item, read the container's stdout and stderr in the UI, and check the
-   output resource. Then bulk-launch. If a GPU command ran without a GPU (TRIDENT logs
-   `CUDA not available, using CPU`) and the pull worked, uncomment the Dockerfile's
-   `NVIDIA_VISIBLE_DEVICES` line, rebuild with a new tag, and install that tag.
+   output resource. Then bulk-launch. If a GPU command logs that it found no GPU, cancel
+   it. If the pull worked and `GET /xapi/docker/server` shows `"swarm-mode": false`,
+   uncomment the Dockerfile's `NVIDIA_VISIBLE_DEVICES` line, rebuild with a new tag, and
+   install that tag. Otherwise (Swarm, or the call is refused) don't rebuild: report it,
+   since Swarm needs the GPU resource name from the site admin.
 
 On an XNAT with real patient data, give the builder these steps instead of running them.
 

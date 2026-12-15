@@ -136,8 +136,8 @@ ENV HF_HUB_OFFLINE=1
 TRIDENT must be installed (from `requirements.txt`) before this block, since the script
 writes into the installed package. Build with
 `./build.sh <image> --secret id=hf_token,env=HF_TOKEN`. An image with gated weights inside
-must stay in a private registry. With no gated models, drop the `--mount=type=secret` line
-and the `HF_TOKEN=...` prefix, and build without `--secret`.
+must stay in a private registry. With no gated models, build without `--secret` (see the
+weights block in `templates/Dockerfile`).
 
 Tested with a patch encoder and `hest` at TRIDENT 0.3.2: the build's `--verify` step and a run
 with no network as another UID both pass. For other models, check the first build's

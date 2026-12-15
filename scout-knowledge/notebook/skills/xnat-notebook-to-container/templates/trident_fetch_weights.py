@@ -22,8 +22,7 @@ from importlib.util import find_spec
 from pathlib import Path
 
 # (registry folder in the trident package, model name, Hugging Face repo, files). The first
-# file is registered; the rest are downloaded next to it. Encoders that load with
-# Transformers read the registered file's folder, so list their config.json too.
+# file is registered; the rest land beside it (see references/trident.md).
 WEIGHTS = [
     # Gated: needs HF_TOKEN.
     ("patch_encoder_models", "uni_v1", "MahmoodLab/UNI", ("pytorch_model.bin",)),
