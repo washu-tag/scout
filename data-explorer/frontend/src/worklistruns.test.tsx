@@ -41,17 +41,16 @@ describe("a processing worklist item's state", () => {
     );
   });
 
-  it('counts only runs XNAT made at or after the launch started, give or take 5 seconds', () => {
-    expect(runState('me', item('me', 30_000), [run(1, 'Failed', 34_000)])[0]).toBe('Failed');
-    const before = run(1, 'Failed', 36_000);
+  it('counts only runs XNAT made at or after the launch started', () => {
+    const before = run(1, 'Failed', 31_000);
     expect(runState('me', item('me', 30_000), [before])[0]).toBe('Starting');
     expect(runState('me', item('me', 30_000), [before, run(2, 'Queued', 29_000)])[0]).toBe(
       'Queued',
     );
   });
 
-  it("says a launch didn't start when no run is within 5 seconds of it, however close", () => {
-    const before = run(1, 'Complete', STARTING_MS + 66_000);
+  it("says a launch didn't start when no run is as new, however close the last one", () => {
+    const before = run(1, 'Complete', STARTING_MS + 61_000);
     expect(runState('me', item('me', STARTING_MS + 60_000), [before])[0]).toBe('Did not start');
   });
 });
