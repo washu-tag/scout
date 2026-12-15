@@ -9,6 +9,7 @@ import itertools
 import json
 import math
 import re
+import weakref
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
@@ -50,8 +51,17 @@ NEEDS_PLUGIN = "The Runs page needs XNAT's batch launch plugin."
 # tabs or views asking at once make one call to XNAT.
 LISTING_FRESH = 5
 _LISTED = search.Memo(LISTING_FRESH)
-# Launches read from XNAT at once.
-LAUNCHES_AT_ONCE = 6
+# Workflow listings and project run listings read from XNAT at once, over every request.
+XNAT_READS_AT_ONCE = 6
+_GATES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _reading() -> asyncio.Semaphore:
+    """The one limit on the workflow and run listings read from XNAT at once."""
+    loop = asyncio.get_running_loop()
+    if loop not in _GATES:
+        _GATES[loop] = asyncio.Semaphore(XNAT_READS_AT_ONCE)
+    return _GATES[loop]
 
 
 def require_launch(settings: Settings) -> None:
@@ -430,7 +440,8 @@ async def _workflows(
             "filters": filters,
         }
         try:
-            found = await xnat.post_json(settings, token, WORKFLOWS_PATH, body)
+            async with _reading():
+                found = await xnat.post_json(settings, token, WORKFLOWS_PATH, body)
         except HTTPException as exc:
             if exc.status_code == 404:
                 raise HTTPException(501, NEEDS_PLUGIN) from None
@@ -486,9 +497,10 @@ async def runs(
     launch comes from the plugin's listing of the project's workflows of the last RUN_DAYS days,
     and without the plugin each run is a launch of its own."""
     project = _check(project, xnat.PROJECT_ID, "project")
-    found = await xnat.json_get(
-        settings, token, f"/xapi/projects/{project}/containers", {}
-    )
+    async with _reading():
+        found = await xnat.json_get(
+            settings, token, f"/xapi/projects/{project}/containers", {}
+        )
     found = [c for c in found if isinstance(c, dict)] if isinstance(found, list) else []
     workflow = {
         id(c): w for c in found if _WORKFLOW.match(w := str(c.get("workflow-id") or ""))
@@ -561,14 +573,12 @@ async def all_runs(settings: Settings, token: str, login: str, mine: bool) -> di
         if xnat.PROJECT_ID.fullmatch(w["project"]):
             by_project[w["project"]][w["workflow"]] = w["launch"]
     projects = sorted(by_project)
-    gate = asyncio.Semaphore(6)
 
     async def one(project: str) -> list[dict] | None:
-        async with gate:
-            try:
-                found = await runs(settings, token, project, by_project[project])
-            except HTTPException:
-                return None
+        try:
+            found = await runs(settings, token, project, by_project[project])
+        except HTTPException:
+            return None
         return [dict(r, project=project) for r in found]
 
     lists = await asyncio.gather(*(one(p) for p in projects))
@@ -589,11 +599,9 @@ async def _members(
 ) -> list[dict]:
     """Every workflow of each of these bulk launches of the last `days` days, from the plugin's
     listing of that launch, one call each."""
-    gate = asyncio.Semaphore(LAUNCHES_AT_ONCE)
 
     async def one(launch: str) -> list[dict]:
-        async with gate:
-            found, _ = await workflows(settings, token, login, mine, days, job=launch)
+        found, _ = await workflows(settings, token, login, mine, days, job=launch)
         return [_row(w) for w in found]
 
     found = await asyncio.gather(*map(one, dict.fromkeys(launches)))

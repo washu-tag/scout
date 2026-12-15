@@ -398,6 +398,32 @@ def test_only_launches_not_told_of_yet_are_read_whole(monkeypatch):
     assert whole == ["new-B"]
 
 
+def test_a_notice_check_reads_xnat_a_few_at_a_time_however_many_launches(monkeypatch):
+    fake = xnat_with(
+        monkeypatch,
+        [flow(n, session=f"E{n}", launch=f"bulk-{n}") for n in range(1, 41)],
+        {"P1": [container(n, n, session=f"E{n}") for n in range(1, 41)]},
+    )
+    going = most = 0
+
+    async def handler(request):
+        nonlocal going, most
+        going += 1
+        most = max(most, going)
+        await asyncio.sleep(0.005)
+        going -= 1
+        return fake.handle(request)
+
+    mock_xnat(monkeypatch, handler)
+    done, _, _ = asyncio.run(
+        process.finished_launches(
+            Settings(), "t", "jsmith", 7, nothing_told, nothing_made
+        )
+    )
+    assert len(done) == 40 and len(listings(fake)) == 41
+    assert 1 < most <= process.XNAT_READS_AT_ONCE
+
+
 def test_a_run_without_a_launch_id_is_its_own_launch(monkeypatch):
     xnat_with(monkeypatch, [flow(7)])
     done, going, _ = asyncio.run(

@@ -133,7 +133,8 @@ and namespace use the `data-explorer` id too.
   in every project (the newest 5,000; the page says when older ones are left out), each with its
   project and its bulk launch (`jobId`), then `/xapi/projects/{p}/containers` is read only in the
   projects those name, keeping the runs of those workflows; it never uses Container Service's
-  site-wide listings. Without the plugin the page says so, and session and project runs still
+  site-wide listings. The backend reads at most six of these workflow and run listings from XNAT
+  at once, over every request, the notice check's included. Without the plugin the page says so, and session and project runs still
   show. Runs are grouped by launch. Each launch made from Data Explorer (a Run, a worklist launch
   or a rerun) is kept in Postgres (`launches`) with its bulk launch IDs, one per project, how many
   targets XNAT took in each (written as each project's bulk launch answers), who made it and
