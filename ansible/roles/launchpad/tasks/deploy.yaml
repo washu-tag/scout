@@ -108,6 +108,7 @@
       productName: '{{ product_name }}'
       scoutEnv: '{{ scout_env }}'
       deployerName: '{{ deployer_name }}'
+      showDeveloperCredit: '{{ launchpad_show_developer_credit | bool | lower }}'
       docsUrl: '{{ scout_docs_url }}'
       image:
         repository: '{{ launchpad_image_repository }}'

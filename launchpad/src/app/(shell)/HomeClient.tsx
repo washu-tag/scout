@@ -9,6 +9,7 @@ interface HomeClientProps {
   productName: string;
   environment: string;
   siteName: string;
+  showDeveloperCredit: boolean;
   deployerName?: string;
 }
 
@@ -17,6 +18,7 @@ export default function HomeClient({
   productName,
   environment,
   siteName,
+  showDeveloperCredit,
   deployerName,
 }: HomeClientProps) {
   const [mounted, setMounted] = useState(false);
@@ -44,23 +46,32 @@ export default function HomeClient({
             audience-filtered and link-resolved server-side. */}
         <CatalogSections model={model} />
 
-        <footer className="pt-4 border-t border-slate-200 dark:border-slate-800 text-sm text-slate-500 dark:text-slate-400">
-          Developed at{' '}
-          <a
-            href="https://github.com/washu-tag/scout"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white underline-offset-2 hover:underline"
-          >
-            Washington University in St. Louis
-          </a>
-          {deployerName && (
-            <>
-              {' · Deployed by '}
-              <span className="font-medium text-slate-600 dark:text-slate-300">{deployerName}</span>
-            </>
-          )}
-        </footer>
+        {(showDeveloperCredit || deployerName) && (
+          <footer className="pt-4 border-t border-slate-200 dark:border-slate-800 text-sm text-slate-500 dark:text-slate-400">
+            {showDeveloperCredit && (
+              <>
+                Developed at{' '}
+                <a
+                  href="https://github.com/washu-tag/scout"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white underline-offset-2 hover:underline"
+                >
+                  Washington University in St. Louis
+                </a>
+              </>
+            )}
+            {showDeveloperCredit && deployerName && ' · '}
+            {deployerName && (
+              <>
+                {'Deployed by '}
+                <span className="font-medium text-slate-600 dark:text-slate-300">
+                  {deployerName}
+                </span>
+              </>
+            )}
+          </footer>
+        )}
       </div>
     </div>
   );

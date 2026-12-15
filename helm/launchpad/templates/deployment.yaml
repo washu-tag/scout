@@ -84,6 +84,10 @@ spec:
             - name: DEPLOYER_NAME
               value: {{ .Values.deployerName | quote }}
             {{- end }}
+            {{- if eq (toString .Values.showDeveloperCredit) "false" }}
+            - name: SHOW_DEVELOPER_CREDIT
+              value: 'false'
+            {{- end }}
             {{- if .Values.docsUrl }}
             - name: SCOUT_DOCS_URL
               value: {{ .Values.docsUrl | quote }}

@@ -55,6 +55,7 @@ launchpad_imaging_group_description
 launchpad_imaging_group_title
 launchpad_notification_disabled_senders
 launchpad_notification_rate_limit
+launchpad_show_developer_credit
 loki_admin_bucket
 loki_chunks_bucket
 loki_ruler_bucket

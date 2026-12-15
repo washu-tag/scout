@@ -73,6 +73,7 @@ spec:
     productName: ${dq}${product_name}${dq}
     scoutEnv: '${scout_env}'
     deployerName: ${dq}${deployer_name}${dq}
+    showDeveloperCredit: '${launchpad_show_developer_credit:=true}'
     docsUrl: '${scout_docs_url}'
     auth:
       keycloak:

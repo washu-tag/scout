@@ -73,6 +73,9 @@ scoutEnv: ''
 # footer copyright line. Empty string hides the copyright line.
 deployerName: ''
 
+# Show "Developed at Washington University in St. Louis" in the home page's footer.
+showDeveloperCredit: true
+
 # Base URL for Scout documentation links (no trailing slash). Empty string
 # falls back to the latest published docs.
 docsUrl: ''
