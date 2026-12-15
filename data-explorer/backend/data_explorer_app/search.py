@@ -335,20 +335,18 @@ class Filters:
 
 
 async def per_type(
-    types: Iterable[str], call: Callable[[str], Awaitable[Any]], strict: bool = False
+    types: Iterable[str], call: Callable[[str], Awaitable[Any]]
 ) -> tuple[list[Any], tuple[str, ...]]:
     """`call` for each session type at once, and the types left out. A type XNAT can't search
     (it answers 5xx, as for a type whose display document lacks a field asked for) is left out
     with a warning, so one odd type doesn't hide every other; if every type fails, so does this.
-    `strict` fails on any type, for checks that must see every session."""
+    """
     types = list(types)
     found = await asyncio.gather(*map(call, types), return_exceptions=True)
     out, skipped = [], []
     for xsi, result in zip(types, found, strict=True):
         if isinstance(result, HTTPException) and result.status_code == 502:
             log.warning("XNAT could not search %s: %s", xsi, result.detail)
-            if strict:
-                raise HTTPException(502, SEARCH_FAILED)
             skipped.append(xsi)
         elif isinstance(result, BaseException):
             raise result
@@ -1021,7 +1019,8 @@ async def relabel_subjects(
 async def lookup(viewer: Viewer, ids: list[str]) -> list[dict]:
     """The sessions among `ids` the user can read, in the order asked, each under its own
     project if the user can open it, else under a project it is shared into. One search per
-    session type, by an OR of IDs."""
+    session type, by an OR of IDs. When a session isn't found and XNAT couldn't search one of
+    the types, whether the user can read it is unknown, so this fails."""
     ids = session_ids(ids)
     if not ids or not viewer.types:
         return []
@@ -1031,9 +1030,11 @@ async def lookup(viewer: Viewer, ids: list[str]) -> list[dict]:
         part = Part(xsi, "", 0, {h: h for h in rows[0]} if rows else {})
         return [session(r, part) for r in rows]
 
-    found, _ = await per_type(viewer.types, one, strict=True)
+    found, skipped = await per_type(viewer.types, one)
     unique = {s["id"]: s for rows in found for s in rows if s["id"] in set(ids)}
     sessions = [unique[i] for i in ids if i in unique]
+    if skipped and len(sessions) < len(ids):
+        raise HTTPException(502, SEARCH_FAILED)
     await relabel(viewer, sessions, viewer.readable)
     return sessions
 

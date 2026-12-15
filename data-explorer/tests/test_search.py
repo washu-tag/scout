@@ -776,14 +776,28 @@ def test_a_type_xnat_cannot_search_is_left_out_of_a_view_and_named(fake, caplog)
     assert run(views.find_page(v, s, found["token"], 1, None, None))["partial"] == [CT]
     fake.broken.discard(CT)
     assert run(views.find(v, search.Searches(), {"q": "L0"}))["partial"] == []
-    fake.broken.add(CT)
-    with pytest.raises(HTTPException) as exc:
-        run(search.lookup(v, ["E00", "E01"]))
-    assert exc.value.status_code == 502
-    fake.broken.add(MR)
+    fake.broken |= {CT, MR}
     with pytest.raises(HTTPException) as exc:
         run(views.find(v, search.Searches(), {"q": "L0"}))
     assert exc.value.status_code == 502
+
+
+def test_a_check_fails_only_when_a_type_xnat_skipped_could_hold_what_is_missing(
+    fake, signed_in
+):
+    client = signed_in("alice")
+    assert client.get("/api/sessions/E99").status_code == 404
+    fake.broken.add(CT)
+    assert client.get("/api/sessions/E00").json()["xsiType"] == MR
+    found = client.post("/api/sessions/lookup", json={"ids": ["E00", "E02"]})
+    assert [s["id"] for s in found.json()["sessions"]] == ["E00", "E02"]
+    for asked in (
+        client.get("/api/sessions/E01"),
+        client.get("/api/sessions/E99"),
+        client.post("/api/sessions/lookup", json={"ids": ["E00", "E01"]}),
+    ):
+        assert asked.status_code == 502
+        assert asked.json()["detail"] == search.SEARCH_FAILED
 
 
 # Inactive projects.

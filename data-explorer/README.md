@@ -30,7 +30,8 @@ and namespace use the `data-explorer` id too.
   and a search XNAT has dropped (an hour after its last read) is built again. A session shared
   into a project carries that project's labels there. A session type XNAT fails to search is
   left out of a view, which names it as missing. Downloads, worklists and the other checks look
-  up only the sessions involved, at most 1,000 at a time, and fail rather than leave a type out. Text typed into a
+  up only the sessions involved, at most 1,000 at a time, and fail when a session isn't found and
+  a type XNAT failed to search might hold it. Text typed into a
   search is held to letters, digits, spaces and `. _ - / + : #`; an underscore matches any one
   character, as XNAT can't escape it. Project counts come from one search for the whole site,
   kept for five minutes, and each user sees only their own projects' counts.
