@@ -252,12 +252,17 @@ export function DicomHeaderModal({
   );
 }
 
+/** Whether the reader may set a scan's quality in the session's project. */
+export const maySetQuality = (ctx: Ctx, session: Session) => {
+  const role = projectRoles(ctx.projects).get(xnatProject(session));
+  return role === 'owner' || role === 'member';
+};
+
 export function QualitySelect({ ctx, session, scan }: { ctx: Ctx; session: Session; scan: Scan }) {
   const sessionId = session.id;
   const q = ctx.quality[sessionId + '/' + scan.id] || scan.quality || '';
-  const role = projectRoles(ctx.projects).get(xnatProject(session));
   if (!q) return null;
-  if (role !== 'owner' && role !== 'member')
+  if (!maySetQuality(ctx, session))
     return (
       <Pill tone={QTONE[q] || 'slate'}>
         <span>{q[0].toUpperCase() + q.slice(1)}</span>
