@@ -275,28 +275,20 @@ ANN_DIGEST = profile_digest("Ann", "Lee", "a@x.org")[1]
 @pytest.mark.parametrize(
     ("row", "expected"),
     [
-        pytest.param(FULL_ROW, KcMember(True, 5, True, ANN_DIGEST), id="full-row"),
+        pytest.param(FULL_ROW, KcMember(True, True, ANN_DIGEST), id="full-row"),
         pytest.param(
             {**FULL_ROW, "enabled": False},
-            KcMember(False, 5, True, ANN_DIGEST),
+            KcMember(False, True, ANN_DIGEST),
             id="disabled",
-        ),
-        *(
-            pytest.param(
-                {**FULL_ROW, "createdTimestamp": value},
-                KcMember(True, None, True, ANN_DIGEST),
-                id=f"created-{name}",
-            )
-            for name, value in (("missing", None), ("bool", True), ("text", "5"))
         ),
         pytest.param(
             {k: v for k, v in FULL_ROW.items() if k != "lastName"},
-            KcMember(True, 5, False, ""),
+            KcMember(True, False, ""),
             id="last-name-missing",
         ),
         pytest.param(
             {**FULL_ROW, "email": ["a@x.org"]},
-            KcMember(True, 5, False, ""),
+            KcMember(True, False, ""),
             id="email-not-text",
         ),
         pytest.param({**FULL_ROW, "username": ""}, BadResponse, id="username-empty"),
@@ -333,73 +325,39 @@ def test_member_rows_requests(world, count):
     assert sent[1] == sent[0]
 
 
-ANN_CREATED = 1_700_001_000_000
-
-
 @pytest.mark.parametrize(
-    ("details", "names", "expected"),
+    ("names", "expected"),
     [
         pytest.param(
             False,
-            False,
-            LiveUser(
-                True, frozenset({SCOUT_USER, SCOUT_ADMIN}), None, None, None, None
-            ),
-            id="neither",
+            LiveUser(True, frozenset({SCOUT_USER, SCOUT_ADMIN}), None, None, None),
+            id="without-names",
         ),
         pytest.param(
-            True,
-            False,
-            LiveUser(
-                True,
-                frozenset({SCOUT_USER, SCOUT_ADMIN}),
-                ANN_CREATED,
-                None,
-                None,
-                None,
-            ),
-            id="details",
-        ),
-        pytest.param(
-            False,
             True,
             LiveUser(
                 True,
                 frozenset({SCOUT_USER, SCOUT_ADMIN}),
-                None,
                 "Pat",
                 "Doe",
                 "ann@example.org",
             ),
             id="names",
         ),
-        pytest.param(
-            True,
-            True,
-            LiveUser(
-                True,
-                frozenset({SCOUT_USER, SCOUT_ADMIN}),
-                ANN_CREATED,
-                "Pat",
-                "Doe",
-                "ann@example.org",
-            ),
-            id="details-and-names",
-        ),
     ],
 )
-def test_user_reads(world, client, details, names, expected):
+def test_user_reads(world, client, names, expected):
     """The keywords add values, never a request."""
     client.user("ann")
     world.requests.clear()
     client.user("ann")
     plain = list(world.requests)
     world.requests.clear()
-    assert client.user("ann", details=details, names=names) == expected
+    assert client.user("ann", names=names) == expected
     assert world.requests == plain
 
 
-def test_user_values_that_are_not_text_or_numbers(world, client):
+def test_user_values_that_are_not_text(world, client):
     _users_answer(
         world,
         [
@@ -407,19 +365,18 @@ def test_user_values_that_are_not_text_or_numbers(world, client):
                 "id": world.kc.users["ann"].id,
                 "username": "ann",
                 "enabled": True,
-                "createdTimestamp": False,
                 "firstName": 5,
                 "email": None,
             }
         ],
     )
-    assert client.user("ann", details=True, names=True) == LiveUser(
-        True, frozenset({SCOUT_USER, SCOUT_ADMIN}), None, "", "", ""
+    assert client.user("ann", names=True) == LiveUser(
+        True, frozenset({SCOUT_USER, SCOUT_ADMIN}), "", "", ""
     )
 
 
 def test_live_user_repr_hides_names():
-    text = repr(LiveUser(True, frozenset(), 1, "Ann", "Lee", "a@x.org"))
+    text = repr(LiveUser(True, frozenset(), "Ann", "Lee", "a@x.org"))
     assert ("Ann" in text, "Lee" in text, "a@x.org" in text) == (False, False, False)
 
 

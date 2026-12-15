@@ -210,27 +210,22 @@ SESSION_CASES = [
 # A sequence case runs its setup, then its steps in order, one second apart.
 # Paths and JSON bodies name the case's accounts through placeholders:
 # {login}, {login2}, {login3} (XNAT logins), {user}, {user2} (Keycloak
-# usernames of their auth links), {missing} (a login no account has) and
-# {project}. Each placeholder has a random suffix against the real services.
+# usernames of their auth links) and {missing} (a login no account has). Each
+# placeholder has a random suffix against the real services.
 #
 # Setups: "none"; "linked" (an account at {login} created with the create
 # body of `xnat.create_body`, linked to {user}); "disabled", "unverified"
 # ("linked", then that flag cleared); "three" ({login} linked, {login2}
 # disabled, {login3} unverified); "no-auth-row" ("linked", then every auth row
-# of {login} deleted with SQL); "old-role" ("linked", then DataManager in the
-# older role table with SQL); "project" ("linked", and project {project});
-# "null-enabled" ("linked", then xdat_user.enabled of {login} set to NULL with
-# SQL).
+# of {login} deleted with SQL); "null-enabled" ("linked", then
+# xdat_user.enabled of {login} set to NULL with SQL).
 #
 # Body rules: "any", "empty", "json-empty-list", "keycloak-link-only" (exactly
 # one auth row: openid/keycloak naming {user}), "account-flags" ({login},
-# enabled, verified, integer lastModified), "profiles-three" (the rows of
-# "three" with their flags and integer lastModified), "profiles-login-disabled"
-# ({login}'s row: enabled false, verified true), "profiles-omit-login"
-# (no row for {login}), "near-now" (lastModified within 120 s of the
-# runner's clock), "caller-profile" (on 200, the profile of the signed-in
-# account). `capture` reads lastModified ({login}'s row of a list): "first"
-# keeps it, "same" and "later" compare it with the value kept before.
+# enabled, verified), "profiles-three" (the rows of "three" with their flags),
+# "profiles-login-disabled" ({login}'s row: enabled false, verified true),
+# "profiles-omit-login" (no row for {login}), "caller-profile" (on 200, the
+# profile of the signed-in account).
 
 
 @dataclass(frozen=True)
@@ -240,7 +235,6 @@ class Step:
     status: int | tuple[int, ...]
     body: str = "any"
     json: dict | None = None
-    capture: str = ""
 
 
 @dataclass(frozen=True)
@@ -259,8 +253,8 @@ def create(login="{login2}", user="{user2}", method_id="keycloak", **names) -> d
     return body
 
 
-def read(capture: str = "", body: str = "any", path: str = "/xapi/users/{login}/"):
-    return Step("GET", path, 200, body, capture=capture)
+def read(body: str = "any", path: str = "/xapi/users/{login}/"):
+    return Step("GET", path, 200, body)
 
 
 def put(path: str) -> Step:
@@ -273,13 +267,6 @@ def flag(name: str, value: str) -> Step:
 
 def post(status: int, body: dict) -> Step:
     return Step("POST", "/xapi/users", status, json=body)
-
-
-def moves(name: str, setup: str, change: Step, compare: str, real_only=False):
-    """lastModified read before and after one change."""
-    return SequenceCase(
-        name, setup, (read("first"), change, read(compare)), real_only=real_only
-    )
 
 
 XNAT_SEQUENCE_CASES = [
@@ -350,39 +337,12 @@ XNAT_SEQUENCE_CASES = [
             read(body="keycloak-link-only", path="/xapi/users/authDetails/{login}/"),
         ),
     ),
-    moves(
-        "enabled-unchanged-keeps-last-modified",
-        "linked",
-        flag("enabled", "true"),
-        "same",
-    ),
-    moves("enable-moves-last-modified", "disabled", flag("enabled", "true"), "later"),
-    moves("disable-moves-last-modified", "linked", flag("enabled", "false"), "later"),
-    moves(
-        "verified-moves-last-modified", "unverified", flag("verified", "true"), "later"
-    ),
     SequenceCase(
-        "create-sets-last-modified",
-        "linked",
-        (
-            read("first"),
-            post(201, create()),
-            read("later", path="/xapi/users/{login2}/"),
-        ),
-    ),
-    moves(
-        "grant-keeps-last-modified",
-        "linked",
-        put("/xapi/users/{login}/roles/CustomFormManager"),
-        "same",
-    ),
-    SequenceCase(
-        "account-and-profiles-agree-after-disable",
+        "profiles-show-disable",
         "linked",
         (
             flag("enabled", "false"),
-            read("first"),
-            read("same", path="/xapi/users/profiles"),
+            read(body="profiles-login-disabled", path="/xapi/users/profiles"),
         ),
     ),
     SequenceCase(
@@ -393,12 +353,6 @@ XNAT_SEQUENCE_CASES = [
             read(),
             read(body="profiles-omit-login", path="/xapi/users/profiles"),
         ),
-    ),
-    SequenceCase(
-        "enabled-change-last-modified-near-now",
-        "linked",
-        (flag("enabled", "false"), read(body="near-now")),
-        real_only=True,
     ),
     # XNAT's single-account read turns a NULL enabled into true
     # (XDATUser.isEnabled), the profile list into false (getInt == 1).
@@ -411,34 +365,18 @@ XNAT_SEQUENCE_CASES = [
         ),
         real_only=True,
     ),
-    moves(
-        "project-add-moves-last-modified",
-        "project",
-        # XNAT answers with the project's member table, names and emails included.
-        Step("PUT", "/data/projects/{project}/users/Members/{login}", 200),
-        "later",
-        real_only=True,
-    ),
-    moves(
-        "remove-old-role-moves-last-modified",
-        "old-role",
-        Step("DELETE", "/xapi/users/{login}/roles/DataManager", 200, "empty"),
-        "later",
-        real_only=True,
-    ),
 ]
 
 # Keycloak cases: (id, setup, request, real_only). Setups: "names" (user
 # {user} with first name, last name and email, in group {group}): {user}'s row
-# has an integer createdTimestamp and all three values; "no-last-name" (the
-# same without a last name): the row has an integer createdTimestamp, a first
-# name and no lastName key. Requests: "members" (the group's brief member
+# has all three values; "no-last-name" (the same without a last name): the row
+# has a first name and no lastName key. Requests: "members" (the group's brief member
 # list), "user" (the brief exact search for {user}), "rename" (PUT the user
 # with another username, as the realm administrator: 400, and the user keeps
 # its id).
 KC_ACCOUNT_CASES = [
-    ("members-brief-has-created-and-names", "names", "members", False),
+    ("members-brief-has-names", "names", "members", False),
     ("members-brief-omits-empty-names", "no-last-name", "members", False),
-    ("user-exact-brief-has-created-and-names", "names", "user", False),
+    ("user-exact-brief-has-names", "names", "user", False),
     ("admin-rename-refused", "names", "rename", True),
 ]

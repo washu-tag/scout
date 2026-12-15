@@ -32,7 +32,6 @@ from .httpio import (
     Observe,
     checked,
     decoded,
-    json_int,
     no_observe,
     segment,
     send,
@@ -365,9 +364,4 @@ def _flags(row: dict) -> AccountFlags | None:
     enabled, verified = row.get("enabled"), row.get("verified")
     if not isinstance(enabled, bool) or not isinstance(verified, bool):
         return None
-    return AccountFlags(enabled, verified, _last_modified(row.get("lastModified")))
-
-
-def _last_modified(value: object) -> int | None:
-    """Epoch milliseconds, as XNAT's JSON mapper writes a java.util.Date."""
-    return json_int(value)
+    return AccountFlags(enabled, verified)

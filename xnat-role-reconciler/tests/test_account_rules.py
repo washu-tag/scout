@@ -10,7 +10,7 @@ from conftest import OWN, copy_with, flags, live_user, member, sync_facts
 from scout_xnat_role_reconciler.account_rules import (
     CreateVerdict,
     EnableVerdict,
-    guard_passes,
+    creates_allowed,
     is_approved,
     live_approved,
     live_create_verdict,
@@ -176,23 +176,6 @@ def test_derived_login_matches_plugin(username, login):
     assert derived_login(username) == login
 
 
-@pytest.mark.parametrize(
-    ("created", "last_modified", "expected"),
-    [
-        pytest.param([1], 2, True, id="created-before"),
-        pytest.param([2], 2, False, id="created-equal"),
-        pytest.param([3], 2, False, id="created-after"),
-        pytest.param([None], 2, False, id="created-unknown"),
-        pytest.param([1], None, False, id="last-modified-unknown"),
-        pytest.param([3, 1], 2, True, id="one-of-two-created-before"),
-        pytest.param([], 2, False, id="no-user"),
-        pytest.param([5], 9, True, id="last-modified-moved-later"),
-    ],
-)
-def test_guard_passes(created, last_modified, expected):
-    assert guard_passes(created, last_modified) is expected
-
-
 ANN = sync_facts(["ann"])
 LINKED = copy_with(links={"ann_x": {"ann"}}, flags={"ann_x": flags()})
 
@@ -208,7 +191,7 @@ LINKED = copy_with(links={"ann_x": {"ann"}}, flags={"ann_x": flags()})
             copy_with(),
             PROTECTED,
             0,
-            ("d", 1, True, None, False, False, False, 0),
+            ("d", True, None, False, False, False, 0),
             id="create",
         ),
         pytest.param(
@@ -219,18 +202,18 @@ LINKED = copy_with(links={"ann_x": {"ann"}}, flags={"ann_x": flags()})
             copy_with(),
             PROTECTED,
             0,
-            (None, None, None, None, False, False, False, 0),
+            (None, None, None, False, False, False, 0),
             id="create-member-missing",
         ),
         pytest.param(
             CREATE,
             "ann",
             "ann",
-            sync_facts({"ann": member(created=7, enabled=False, digest="e")}),
+            sync_facts({"ann": member(enabled=False, digest="e")}),
             copy_with(links={"ann": {"bob"}}),
             PROTECTED,
             3,
-            ("e", 7, False, frozenset({"bob"}), False, False, False, 3),
+            ("e", False, frozenset({"bob"}), False, False, False, 3),
             id="create-member-and-link-and-refreshes",
         ),
         pytest.param(
@@ -241,7 +224,7 @@ LINKED = copy_with(links={"ann_x": {"ann"}}, flags={"ann_x": flags()})
             copy_with(unreadable={"ann"}),
             PROTECTED | {"ann"},
             0,
-            ("d", 1, True, None, True, False, True, 0),
+            ("d", True, None, True, False, True, 0),
             id="create-unreadable-and-protected",
         ),
         pytest.param(
@@ -252,7 +235,7 @@ LINKED = copy_with(links={"ann_x": {"ann"}}, flags={"ann_x": flags()})
             copy_with(link_retry={"ann"}),
             PROTECTED,
             0,
-            ("d", 1, True, None, False, True, False, 0),
+            ("d", True, None, False, True, False, 0),
             id="create-link-retry",
         ),
         pytest.param(
@@ -263,19 +246,19 @@ LINKED = copy_with(links={"ann_x": {"ann"}}, flags={"ann_x": flags()})
             LINKED,
             PROTECTED,
             0,
-            ((("ann", 1, True),), frozenset({"ann"}), flags(), False, 0),
+            ((("ann", True),), frozenset({"ann"}), flags(), False, 0),
             id="enable-user-unused",
         ),
         pytest.param(
             ENABLE,
             "ann",
             "ann_x",
-            sync_facts({"ann": member(digest="e"), "bob": member(created=4)}),
+            sync_facts({"ann": member(digest="e"), "bob": member(enabled=False)}),
             copy_with(links={"ann_x": {"ann", "bob", "cy"}}),
             PROTECTED | {"ann_x"},
             2,
             (
-                (("ann", 1, True), ("bob", 4, True)),
+                (("ann", True), ("bob", False)),
                 frozenset({"ann", "bob", "cy"}),
                 None,
                 True,
@@ -309,6 +292,7 @@ def expect(
     blocks=(),
     refreshes=0,
     blocked=None,
+    held_creates=(),
 ):
     """The account plan with each block's retry key computed now; `blocked`
     adds stored blocks as they are."""
@@ -328,6 +312,9 @@ def expect(
         }
         | (blocked or {}),
         evaluated=True,
+        held_creates=tuple(
+            AccountChange(CREATE, derived_login(u), user=u) for u in held_creates
+        ),
     )
 
 
@@ -391,6 +378,46 @@ PLAN_CASES = [
         copy_with(link_retry={"ann"}, flags={}),
         {"creates": ["ann"]},
     ),
+    (
+        "failed-read-holds-every-create",
+        sync_facts(["ann", "bob"]),
+        copy_with(links_failed={"ann"}, flags={}),
+        {"held_creates": ["ann", "bob"]},
+    ),
+    (
+        "failed-read-of-another-login-holds-the-create",
+        ANN,
+        copy_with(links_failed={"zed"}, flags={}),
+        {"held_creates": ["ann"]},
+    ),
+    (
+        "failed-read-nothing-to-create",
+        ANN,
+        copy_with(
+            links={"ann_x": {"ann"}}, links_failed={"zed"}, flags={"ann_x": flags()}
+        ),
+        {},
+    ),
+    (
+        "failed-read-only-blocked-user",
+        sync_facts({"ann": member(complete=False)}),
+        copy_with(links_failed={"zed"}, flags={}),
+        {"blocks": [("ann", "ann", CREATE, BlockReason.NO_PROFILE)]},
+    ),
+    (
+        "failed-read-keeps-disables-and-enables",
+        sync_facts(["ann", "cy"]),
+        copy_with(
+            links={"ann_x": {"ann"}, "bob": {"bob"}},
+            links_failed={"zed"},
+            flags={"ann_x": flags(enabled=False), "bob": flags()},
+        ),
+        {
+            "disables": [("bob", {"bob"})],
+            "enables": [("ann_x", {"ann"})],
+            "held_creates": ["cy"],
+        },
+    ),
     ("linked-elsewhere", ANN, LINKED, {}),
     (
         "renamed-user",
@@ -429,11 +456,10 @@ PLAN_CASES = [
         {},
     ),
     (
-        "two-links-one-taken-again",
-        sync_facts({"ann": member(created=9), "bob": member(created=1)}),
+        "two-links-both-approved-disabled",
+        sync_facts(["ann", "bob"]),
         copy_with(
-            links={"ann_x": {"ann", "bob"}},
-            flags={"ann_x": flags(enabled=False, last_modified=5)},
+            links={"ann_x": {"ann", "bob"}}, flags={"ann_x": flags(enabled=False)}
         ),
         {"enables": [("ann_x", {"ann", "bob"})]},
     ),
@@ -450,12 +476,6 @@ PLAN_CASES = [
             links={"ann_x": {"ann", "bob"}}, flags={"ann_x": flags(verified=False)}
         ),
         {"enables": [("ann_x", {"ann"})]},
-    ),
-    (
-        "reuse-guard",
-        sync_facts({"ann": member(created=3)}),
-        copy_with(links={"ann_x": {"ann"}}, flags={"ann_x": flags(enabled=False)}),
-        {"blocks": [("ann", "ann_x", ENABLE, BlockReason.REUSE_GUARD)]},
     ),
     (
         "fixed-path-disabled-approved",
@@ -495,9 +515,21 @@ PLAN_CASES = [
     [pytest.param(f, c, e, id=i) for i, f, c, e in PLAN_CASES],
 )
 def test_plan_accounts(facts, copy, expected):
-    assert plan_accounts(facts, copy, PROTECTED, {}, 0) == expect(
-        facts, copy, **expected
-    )
+    plan = plan_accounts(facts, copy, PROTECTED, {}, 0)
+    assert plan == expect(facts, copy, **expected)
+    assert plan.creates_held is bool(expected.get("held_creates"))
+
+
+@pytest.mark.parametrize(
+    ("copy", "expected"),
+    [
+        pytest.param(copy_with(), True, id="no-failed-read"),
+        pytest.param(copy_with(links_failed={"zed"}), False, id="failed-read"),
+        pytest.param(copy_with(link_retry={"zed"}), True, id="re-read-only"),
+    ],
+)
+def test_creates_allowed(copy, expected):
+    assert creates_allowed(copy) is expected
 
 
 STORED = {("ann", "ann"): Blocked(CREATE, BlockReason.NO_PROFILE, ("old",))}
@@ -536,10 +568,9 @@ def stored(action, reason, user, login, facts, copy, refreshes=0):
 
 
 NO_PROFILE = sync_facts({"ann": member(complete=False)})
-GUARDED = sync_facts({"ann": member(created=3)})
 DISABLED_X = copy_with(links={"ann_x": {"ann"}}, flags={"ann_x": flags(enabled=False)})
 OLD_ENABLE_BLOCK = {
-    ("ann", "ann_x"): Blocked(ENABLE, BlockReason.REUSE_GUARD, ("old",))
+    ("ann", "ann_x"): Blocked(ENABLE, BlockReason.REPEATED_FAILURE, ("old",))
 }
 
 
@@ -600,14 +631,14 @@ OLD_ENABLE_BLOCK = {
             id="create-block-gone-once-linked",
         ),
         pytest.param(
-            GUARDED,
+            ANN,
             DISABLED_X,
             stored(
                 ENABLE,
                 BlockReason.REPEATED_FAILURE,
                 "ann",
                 "ann_x",
-                GUARDED,
+                ANN,
                 DISABLED_X,
             ),
             0,
@@ -615,16 +646,13 @@ OLD_ENABLE_BLOCK = {
             id="enable-block-kept-while-key-unchanged",
         ),
         pytest.param(
-            GUARDED,
-            copy_with(links={"ann_x": {"ann"}}, flags={"ann_x": flags(enabled=False)}),
+            ANN,
+            DISABLED_X,
             stored(
-                ENABLE, BlockReason.REUSE_GUARD, "ann", "ann_x", GUARDED, DISABLED_X
+                ENABLE, BlockReason.REPEATED_FAILURE, "ann", "ann_x", ANN, DISABLED_X
             ),
             1,
-            {
-                "blocks": [("ann", "ann_x", ENABLE, BlockReason.REUSE_GUARD)],
-                "refreshes": 1,
-            },
+            {"enables": [("ann_x", {"ann"})], "refreshes": 1},
             id="enable-block-retried-at-refresh",
         ),
         pytest.param(
@@ -691,17 +719,17 @@ def test_live_disable_ok(kind, account, users, expected):
         ),
         pytest.param(
             MANAGED,
-            flags(verified=False, last_modified=None),
+            flags(verified=False),
             {"ann": live_user()},
             EnableVerdict.VERIFY_ONLY,
-            id="verify-only-without-guard",
+            id="verify-only",
         ),
         pytest.param(
             MANAGED,
-            flags(enabled=False, last_modified=1),
-            {"ann": live_user(created=1), "bob": live_user("/x", created=0)},
-            EnableVerdict.GUARD_BLOCKS,
-            id="guard-blocks-unapproved-user-ignored",
+            flags(enabled=False),
+            {"ann": live_user(), "bob": live_user("/x")},
+            EnableVerdict.ENABLE,
+            id="enable-unapproved-user-ignored",
         ),
         pytest.param(
             MANAGED,

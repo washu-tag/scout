@@ -2,9 +2,9 @@
 
 A refused token counts as a Keycloak outage: the cause is a rotated or missing
 credential, or a lost `view-users` grant, and no mapping can be checked
-without it. Member answers carry profile fields; only `id`, `username`,
-`enabled` and `createdTimestamp` are kept, with a keyed digest of the names and
-email for account sync. `user(names=True)` returns names and email for one
+without it. Member answers carry profile fields; only `id`, `username` and
+`enabled` are kept, with a keyed digest of the names and email for account
+sync. `user(names=True)` returns names and email for one
 create call, and nothing keeps them. No body reaches a log line or an exception.
 """
 
@@ -20,7 +20,6 @@ from .httpio import (
     Observe,
     checked,
     decoded,
-    json_int,
     no_observe,
     segment,
     send,
@@ -166,7 +165,6 @@ class Keycloak:
         return {
             user: KcMember(
                 enabled,
-                _created(row),
                 *profile_digest(*(row.get(k) for k in PROFILE_FIELDS.values())),
             )
             for user, enabled, row in self._member_pages(group_id)
@@ -191,10 +189,8 @@ class Keycloak:
         found = self._find(username)
         return None if found is None else found["enabled"]
 
-    def user(
-        self, username: str, details: bool = False, names: bool = False
-    ) -> LiveUser | None:
-        """`details` adds the creation time, `names` the names and email."""
+    def user(self, username: str, names: bool = False) -> LiveUser | None:
+        """`names` adds the names and email."""
         found = self._find(username)
         if found is None:
             return None
@@ -211,17 +207,11 @@ class Keycloak:
             if names
             else {}
         )
-        return LiveUser(
-            found["enabled"], paths, _created(found) if details else None, **profile
-        )
+        return LiveUser(found["enabled"], paths, **profile)
 
 
 def _plain(value: object) -> str:
     return value if isinstance(value, str) else ""
-
-
-def _created(item: dict) -> int | None:
-    return json_int(item.get("createdTimestamp"))
 
 
 def _flag(item: dict, key: str, call: str) -> bool:

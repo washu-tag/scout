@@ -29,7 +29,6 @@ from conftest import (
     FakeClock,
     FakeKeycloak,
     FakeXnat,
-    wall_ms,
 )
 from contract_cases import (
     KC_ACCOUNT_CASES,
@@ -246,7 +245,6 @@ def test_keycloak_default_page_email_and_subgroup_paths():
 
 REAL = os.environ.get("CONTRACT_REAL") == "1"
 TIMEOUT = 30.0
-NEAR_NOW_MS = 120_000
 
 
 def fill(value, names: dict[str, str]):
@@ -280,9 +278,6 @@ class FakeTarget:
 
     def wait(self) -> None:
         self.clock.advance(1)
-
-    def now_ms(self) -> int:
-        return wall_ms(self.clock)
 
     def remove_auth_rows(self, login: str) -> None:
         account = self.fx.accounts[login]
@@ -334,16 +329,12 @@ class RealTarget:
         self.kc_headers = {"Authorization": f"Bearer {token}"}
         self.created: list[tuple[str, str]] = []
         self.logins: list[str] = []
-        self.projects: list[str] = []
 
     def names(self) -> dict[str, str]:
         return names(secrets.token_hex(4))
 
     def wait(self) -> None:
         time.sleep(1)
-
-    def now_ms(self) -> int:
-        return int(time.time() * 1000)
 
     def sql(self, statement: str) -> None:
         kubectl = shlex.split(os.environ.get("KUBECTL", "kubectl"))
@@ -399,14 +390,6 @@ class RealTarget:
             login, f"UPDATE xdat_user SET enabled = NULL WHERE login = '{login}'"
         )
 
-    def add_old_role(self, login: str) -> None:
-        self.user_sql(
-            login,
-            "INSERT INTO xdat_r_xdat_role_type_assign_xdat_user"
-            " (xdat_user_xdat_user_id, xdat_role_type_role_name)"
-            f" SELECT xdat_user_id, 'DataManager' FROM xdat_user WHERE login = '{login}'",
-        )
-
     def add_kc_user(self, user: str, group: str, last_name: bool) -> str:
         realm = "/admin/realms/scout"
         answer = self.kc.post(
@@ -434,21 +417,12 @@ class RealTarget:
 
     def cleanup(self) -> None:
         """Disable the run's XNAT accounts first (XNAT cannot delete an
-        account), then delete its project and its Keycloak users and groups.
+        account), then delete its Keycloak users and groups.
         Each call runs whatever the others did; the teardown then fails naming
         what was left."""
         calls = [
             (self.xnat, "PUT", f"/xapi/users/{login}/enabled/false", self.xnat_headers)
             for login in self.logins
-        ]
-        calls += [
-            (
-                self.xnat,
-                "DELETE",
-                f"/data/projects/{project}?removeFiles=true",
-                self.xnat_headers,
-            )
-            for project in self.projects
         ]
         calls += [
             (self.kc, "DELETE", f"/admin/realms/scout/{kind}/{item}", self.kc_headers)
@@ -486,7 +460,6 @@ def names(suffix: str) -> dict[str, str]:
         "user": f"t-sync-kc-{suffix}",
         "user2": f"t-sync-kc-{suffix}-2",
         "missing": f"t-sync-none-{suffix}",
-        "project": f"tsync{suffix}",
         "group": f"/t-sync-{suffix}",
     }
 
@@ -525,14 +498,8 @@ def setup_accounts(target, setup: str, n: dict[str, str]) -> None:
         assert send(target, "PUT", path).status_code == 200
     if setup == "no-auth-row":
         target.remove_auth_rows(n["login"])
-    if setup == "old-role":
-        target.add_old_role(n["login"])
     if setup == "null-enabled":
         target.clear_enabled(n["login"])
-    if setup == "project":
-        path = fill("/data/projects/{project}", n)
-        assert send(target, "PUT", path).status_code in (200, 201)
-        target.projects.append(n["project"])
 
 
 def rows_of(body: object, login: str) -> list[dict]:
@@ -572,20 +539,14 @@ def check_account_body(target, rule: str, response: httpx.Response, n) -> None:
     elif rule == "account-flags":
         found = (body["username"], body["enabled"], body["verified"])
         check(found == (n["login"], True, True), status, "flags", found)
-        kind = type(body["lastModified"]).__name__
-        check(kind == "int", status, "lastModified type", kind)
     elif rule == "profiles-three":
         expected = {
-            n["login"]: (True, True, "int"),
-            n["login2"]: (False, True, "int"),
-            n["login3"]: (True, False, "int"),
+            n["login"]: (True, True),
+            n["login2"]: (False, True),
+            n["login3"]: (True, False),
         }
         found = {
-            r["username"]: (
-                r["enabled"],
-                r["verified"],
-                type(r["lastModified"]).__name__,
-            )
+            r["username"]: (r["enabled"], r["verified"])
             for r in body
             if r.get("username") in expected
         }
@@ -596,18 +557,9 @@ def check_account_body(target, rule: str, response: httpx.Response, n) -> None:
     elif rule == "profiles-omit-login":
         listed = bool(rows_of(body, n["login"]))
         check(not listed, status, "login listed", listed)
-    elif rule == "near-now":
-        offset = body["lastModified"] - target.now_ms()
-        check(abs(offset) <= NEAR_NOW_MS, status, "lastModified - now (ms)", offset)
     elif rule == "caller-profile":
         login = body["username"]
         check(login == target.admin, status, "username", login)
-
-
-def last_modified(response: httpx.Response, login: str) -> int:
-    body = response.json()
-    row = body if isinstance(body, dict) else rows_of(body, login)[0]
-    return row["lastModified"]
 
 
 @pytest.mark.parametrize(
@@ -618,7 +570,6 @@ def test_xnat_account_contract(target, case: SequenceCase):
         pytest.skip("real XNAT only")
     n = target.names()
     setup_accounts(target, case.setup, n)
-    kept = None
     for step in case.steps:
         target.wait()
         response = send(target, step.method, fill(step.path, n), fill(step.json, n))
@@ -626,13 +577,6 @@ def test_xnat_account_contract(target, case: SequenceCase):
         status = response.status_code
         check(status in statuses, status, f"{step.method} {step.path}", statuses)
         check_account_body(target, step.body, response, n)
-        if step.capture:
-            value = last_modified(response, n["login"])
-            if step.capture == "same":
-                check(value == kept, status, "lastModified (kept, now)", (kept, value))
-            elif step.capture == "later":
-                check(value > kept, status, "lastModified (kept, now)", (kept, value))
-            kept = value
 
 
 @pytest.mark.parametrize(
@@ -679,8 +623,6 @@ def test_keycloak_account_contract(target, case_id, setup, request_kind, real_on
         status, rows = get("/users", search)
     check(len(rows) == 1, status, "rows", len(rows))
     row = rows[0]
-    kind = type(row["createdTimestamp"]).__name__
-    check(kind == "int", status, "createdTimestamp type", kind)
     present = tuple(bool(row.get(k)) for k in ("firstName", "lastName", "email"))
     if setup == "names":
         check(all(present), status, "names and email set", present)
