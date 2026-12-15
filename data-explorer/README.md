@@ -35,7 +35,8 @@ and namespace use the `data-explorer` id too.
   user can browse, merged in XNAT's order and paged; paging, sorting and facets re-use them,
   and a search XNAT has dropped (an hour after its last read) is built again. A session shared
   into a project carries that project's labels there. A session type XNAT fails to search is
-  left out of a view, which names it as missing. Downloads, worklists and the other checks look
+  left out of a view, which names it as missing; so do a subject's sessions in Inactive projects
+  and quick search. Downloads, worklists and the other checks look
   up only the sessions involved, at most 1,000 at a time; where a session isn't found and a type
   XNAT failed to search might hold it, they read it from XNAT's REST listing by ID, and fail only
   when that fails too. Text typed into a

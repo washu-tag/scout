@@ -306,7 +306,8 @@ async def _experiments(viewer: Viewer, path: str, params: dict[str, str]) -> lis
 async def subject_sessions(viewer: Viewer, project: str, subject: str) -> dict:
     scope = viewer.project_scope(project)
     if project == INACTIVE_ID:
-        return {"rows": await _inactive_subject_sessions(viewer, scope, subject)}
+        rows, partial = await _inactive_subject_sessions(viewer, scope, subject)
+        return {"rows": rows, "partial": partial}
     if not xnat.XNAT_ID.fullmatch(subject):
         raise HTTPException(404, "Not found in XNAT.")
     path = f"/data/projects/{project}/subjects/{subject}/experiments"
@@ -321,14 +322,15 @@ async def subject_sessions(viewer: Viewer, project: str, subject: str) -> dict:
         s["label"] = str(here.get("label") or s["label"])
         s["subjectLabel"] = str(here.get("subject_label") or s["subjectLabel"])
     sessions.sort(key=lambda s: (s["date"], s["id"]), reverse=True)
-    return {"rows": sessions}
+    return {"rows": sessions, "partial": []}
 
 
 async def _inactive_subject_sessions(
     viewer: Viewer, scope: tuple[str, ...], subject: str
-) -> list[dict]:
+) -> tuple[list[dict], list[str]]:
     """A subject in Inactive projects: an XNAT subject ID, or when the site merges subjects by
-    label, `label:` and the label, for that subject in every inactive project."""
+    label, `label:` and the label, for that subject in every inactive project; and the session
+    types XNAT failed to search."""
     label = subject.removeprefix("label:") if subject.startswith("label:") else None
     if not xnat.XNAT_ID.fullmatch(label if label is not None else subject):
         raise HTTPException(404, "Not found in XNAT.")
@@ -345,10 +347,11 @@ async def _inactive_subject_sessions(
         part = search.Part(xsi, "", 0, {h: h for h in rows[0]} if rows else {})
         return [search.session(r, part) for r in rows]
 
-    found = [s for rows in (await search.per_type(viewer.types, one))[0] for s in rows]
+    lists, skipped = await search.per_type(viewer.types, one)
+    found = [s for rows in lists for s in rows]
     found.sort(key=lambda s: (s["date"], s["id"]), reverse=True)
     await search.relabel(viewer, found, scope)
-    return found
+    return found, list(skipped)
 
 
 def find_filters(viewer: Viewer, body: dict) -> Filters:
@@ -608,18 +611,21 @@ async def quick(viewer: Viewer, shown: list[dict], q: str) -> dict:
             )
             return [s for rows in found for s in rows]
 
-        found, _ = await search.per_type(viewer.types, one)
+        found, skipped = await search.per_type(viewer.types, one)
         unique = {s["id"]: s for rows in found for s in rows}
         picked = _ranked(list(unique.values()), text, ("label", "accession"))
         picked = picked[:QUICK_SESSIONS]
         await search.relabel(viewer, picked, viewer.readable)
-        return picked
+        return picked, list(skipped)
 
-    found_subjects, found_sessions = await asyncio.gather(subjects(), sessions())
+    found_subjects, (found_sessions, partial) = await asyncio.gather(
+        subjects(), sessions()
+    )
     return {
         "projects": projects,
         "subjects": found_subjects,
         "sessions": found_sessions,
+        "partial": partial,
     }
 
 

@@ -475,6 +475,7 @@ export function Palette({
               Searching subjects and sessions in XNAT…
             </div>
           )}
+          {s.length >= 2 && <NotSearched types={found.data?.partial} />}
           {found.error && s.length >= 2 && (
             <div style={{ padding: '8px 12px' }}>
               <Failed error={found.error} />

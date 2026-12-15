@@ -146,6 +146,8 @@ export interface Quick {
   projects: { id: string; name: string }[];
   subjects: { id: string; label: string; project: string }[];
   sessions: Session[];
+  /** The session types XNAT failed to search. */
+  partial?: string[];
 }
 
 export interface Scan {
@@ -628,7 +630,11 @@ export interface Api extends ListStore {
   /** The first ``limit`` sessions of a project view, in its order, by ID. */
   projectSessionIds(project: string, query: SessionQuery, limit: number): Promise<string[]>;
   projectSubjects(project: string, query: SubjectQuery): Promise<SubjectPage>;
-  subjectSessions(project: string, subject: string): Promise<Session[]>;
+  /** A subject's sessions, and the session types XNAT failed to search for them. */
+  subjectSessions(
+    project: string,
+    subject: string,
+  ): Promise<{ rows: Session[]; partial: string[] }>;
   /** The sessions the user can read, of those asked for; a missing one is not visible or gone. */
   lookup(ids: string[]): Promise<Session[]>;
   session(id: string): Promise<Session | null>;

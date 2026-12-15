@@ -231,14 +231,14 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   const shown = useLoad(async (): Promise<Session | null> => {
     if (!route.session) return null;
     const near = inSubject
-      ? (await api.subjectSessions(route.project!, route.subject!).catch(() => [])).find(
+      ? (await api.subjectSessions(route.project!, route.subject!).catch(() => null))?.rows.find(
           (s) => s.id === route.session,
         )
       : undefined;
     return near || api.session(route.session);
   }, [inSubject, route.project, route.subject, route.session]);
   const session = shown.data;
-  const subjectLabel = session?.subjectLabel || siblings.data?.[0]?.subjectLabel;
+  const subjectLabel = session?.subjectLabel || siblings.data?.rows[0]?.subjectLabel;
   const scans = useLoad(
     () => (route.session ? api.scans(route.session) : Promise.resolve(null)),
     [route.session],
@@ -330,7 +330,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       go: { project: project.id, subject: route.subject, session: route.session },
       items: siblings.data
         ? () =>
-            siblings.data!.map((s) => ({
+            siblings.data!.rows.map((s) => ({
               key: s.id,
               title: s.label,
               sub: `${fmt.date(s.date)} · ${s.modality}`,

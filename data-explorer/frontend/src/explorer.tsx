@@ -310,7 +310,7 @@ function useRouteSession(ctx: Ctx, project: string, subject?: string, session?: 
   return useLoad(async (): Promise<Session | null> => {
     if (!session) return null;
     const near = subject
-      ? (await api.subjectSessions(project, subject).catch(() => [] as Session[])).find(
+      ? (await api.subjectSessions(project, subject).catch(() => null))?.rows.find(
           (s) => s.id === session,
         )
       : undefined;
@@ -342,7 +342,7 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
     [project.id, route.subject],
   );
   const sessions = useMemo(
-    () => (own.data ? sortedBy(own.data, (s) => s.date || '', -1) : null),
+    () => (own.data ? sortedBy(own.data.rows, (s) => s.date || '', -1) : null),
     [own.data],
   );
   const shown = useRouteSession(ctx, project.id, route.subject, route.session);
@@ -538,6 +538,7 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
             </div>
           </div>
           {own.loading && <Skeleton rows={4} label="Loading sessions" />}
+          <NotSearched types={own.data?.partial} />
           {own.error && (
             <div style={{ padding: '12px' }}>
               <Failed error={own.error} />

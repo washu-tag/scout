@@ -846,8 +846,12 @@ def test_inactive_projects_fold_into_one_and_their_sessions_keep_their_projects(
     merged = viewer(settings=Settings(merge_inactive_subjects=True))
     both = run(views.subject_sessions(merged, "~inactive", "label:PAT1"))["rows"]
     assert [(r["id"], r["project"]) for r in both] == [("E30", "PI"), ("E31", "PJ")]
-    one = run(views.subject_sessions(merged, "~inactive", "S31"))["rows"]
-    assert [r["id"] for r in one] == ["E31"]
+    one = run(views.subject_sessions(merged, "~inactive", "S31"))
+    assert ([r["id"] for r in one["rows"]], one["partial"]) == (["E31"], [])
+    fake.broken.add(CT)
+    assert run(views.subject_sessions(merged, "~inactive", "S31"))["partial"] == [CT]
+    fake.broken.discard(CT)
+    assert run(views.subject_sessions(viewer(), "P1", "S1"))["partial"] == []
     subjects = run(
         views.project_subjects(
             merged, search.Searches(), "~inactive", None, None, None, 1, 10
@@ -1224,6 +1228,12 @@ def test_quick_asks_again_when_xnat_answers_404_to_a_site_wide_listing(fake):
     assert fake.cold_misses == 0
     fake.cold_misses = 100
     assert run(views.quick(viewer(), shown, "L0"))["sessions"] == []
+
+
+def test_quick_names_the_session_types_xnat_failed_to_search(fake):
+    assert run(views.quick(viewer(), [], "L0"))["partial"] == []
+    fake.broken.add(CT)
+    assert run(views.quick(viewer(), [], "L0"))["partial"] == [CT]
 
 
 def test_quick_puts_labels_starting_with_the_words_first(fake):

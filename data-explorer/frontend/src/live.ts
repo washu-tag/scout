@@ -145,10 +145,10 @@ export function liveApi(): Api {
     },
     subjectSessions: (pid, sid) =>
       fresh(`subjs:${pid}/${sid}`, async () => {
-        const { rows } = await getJson<{ rows: Session[] }>(
+        const { rows, partial } = await getJson<{ rows: Session[]; partial?: string[] }>(
           `/api/projects/${enc(pid)}/subjects/${enc(sid)}/sessions`,
         );
-        return fold(rows || []);
+        return { rows: await fold(rows || []), partial: partial || [] };
       }),
     lookup: async (ids) => {
       const now = Date.now();

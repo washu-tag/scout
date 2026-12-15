@@ -1061,11 +1061,14 @@ export function sampleApi(): Api {
     },
     subjectSessions: (pid, sid) =>
       wait(
-        sortedBy(
-          sessionsOf(pid).filter((s) => s.subjectId === sid),
-          (s) => s.date,
-          -1,
-        ),
+        {
+          rows: sortedBy(
+            sessionsOf(pid).filter((s) => s.subjectId === sid),
+            (s) => s.date,
+            -1,
+          ),
+          partial: [],
+        },
         120,
       ),
     lookup: (ids) =>

@@ -757,6 +757,8 @@ class FakeXnat:
         return self.result([self.rest(s) for s in found])
 
     def experiments(self, user, params) -> httpx.Response:
+        if params.get("xsiType") in self.broken:
+            return httpx.Response(502, text="<html>Bad gateway</html>")
         found = [
             s
             for s in self.sessions.values()
