@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from './http';
-import { localDownload, localLists } from './lists';
+import { localDownload, localLists } from './samplelists';
 import type { WorklistKind } from './types';
 
 const me = { username: 'mlin', name: 'Mei Lin' };

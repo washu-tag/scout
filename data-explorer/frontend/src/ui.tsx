@@ -11,7 +11,6 @@ import { MOD_TONE, ROLE, fmt, typesInWords } from './format';
 import { countsOf, isInactive } from './inactive';
 import type { Go } from './route';
 import { isRoutine } from './scans';
-import { drawSlice } from './slices';
 import type {
   Api,
   Dir,
@@ -155,27 +154,10 @@ export const Avatar = ({ name, accent }: { name?: string; accent?: boolean }) =>
     </span>
   );
 };
-// A scan image: XNAT's own thumbnail when live, a synthetic slice in sample mode.
-export function Thumb({
-  api,
-  sessionId,
-  scan,
-  size,
-  t,
-}: {
-  api: Api;
-  sessionId: string;
-  scan: Scan;
-  size?: number;
-  t?: number | null;
-}) {
-  const ref = useRef<HTMLCanvasElement>(null);
+/** A scan's thumbnail, or "No preview" where there is none. */
+export function Thumb({ api, sessionId, scan }: { api: Api; sessionId: string; scan: Scan }) {
   const [failed, setFailed] = useState(false);
   const src = api.thumb(sessionId, scan);
-  useEffect(() => {
-    if (!src && ref.current)
-      drawSlice(ref.current, scan, t == null ? 0.5 : t, { size: size || 160 });
-  }, [src, scan, t, size]);
   if (src && !failed)
     return (
       <img
@@ -186,22 +168,20 @@ export function Thumb({
         style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
       />
     );
-  if (src)
-    return (
-      <span
-        style={{
-          display: 'flex',
-          height: '100%',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: 'var(--viewer-ink)',
-          font: '12px var(--mono)',
-        }}
-      >
-        No preview
-      </span>
-    );
-  return <canvas ref={ref} aria-hidden="true" />;
+  return (
+    <span
+      style={{
+        display: 'flex',
+        height: '100%',
+        alignItems: 'center',
+        justifyContent: 'center',
+        color: 'var(--viewer-ink)',
+        font: '12px var(--mono)',
+      }}
+    >
+      No preview
+    </span>
+  );
 }
 
 /** A session's first image scan, read from XNAT only once the picture scrolls into view. */
@@ -230,7 +210,7 @@ export function SessionThumb({ api, sessionId }: { api: Api; sessionId: string }
   const scan = scans.data && (scans.data.find((x) => !isRoutine(x)) || scans.data[0]);
   return (
     <span ref={ref} className="thumb s-thumb" aria-hidden="true">
-      {scan && <Thumb api={api} sessionId={sessionId} scan={scan} size={120} />}
+      {scan && <Thumb api={api} sessionId={sessionId} scan={scan} />}
     </span>
   );
 }

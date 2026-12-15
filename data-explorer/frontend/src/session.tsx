@@ -960,7 +960,7 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
               aria-current={s.id === scan.id}
               onClick={() => ctx.nav({ ...ctx.route, scan: s.id })}
             >
-              <Thumb api={ctx.api} sessionId={session.id} scan={s} size={96} />
+              <Thumb api={ctx.api} sessionId={session.id} scan={s} />
               <span>{s.id}</span>
             </button>
           ))}

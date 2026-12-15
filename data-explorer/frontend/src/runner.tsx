@@ -481,7 +481,7 @@ function QcPanel({
                   onClick={() => move(n)}
                 >
                   <span className="qc-thumb">
-                    <Thumb api={ctx.api} sessionId={session.id} scan={s} size={48} />
+                    <Thumb api={ctx.api} sessionId={session.id} scan={s} />
                   </span>
                   <span className="row-main">
                     <span className="trunc qc-name">

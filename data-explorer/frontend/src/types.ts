@@ -677,7 +677,7 @@ export interface Api extends ListStore {
   updateDownload(id: string, patch: DownloadProgress): Promise<unknown>;
   recordsZips(): boolean;
   interpret(q: string): Promise<Interpreted>;
-  thumb(session: string, scan: Scan): string | null;
+  thumb(session: string, scan: Scan): string;
   recent(): Recent[];
   xnatUrl(): string;
 }

@@ -4,10 +4,11 @@ import { parseAsk, vocabulary } from './samplefind';
 import { iso, sortedBy } from './format';
 import { ApiError, uuid } from './http';
 import { INACTIVE, foldInactive, xnatProject } from './inactive';
-import { localDownload, localLists, readRecent, type StoredWorklist } from './lists';
-import { writeDicom } from './dicom';
+import { readRecent } from './lists';
+import { localDownload, localLists, type StoredWorklist } from './samplelists';
+import { writeDicom } from './sampledicom';
 import { isRoutine } from './scans';
-import { mulberry, sampleHasImages, sliceValues } from './slices';
+import { drawSlice, mulberry, sampleHasImages, sliceValues } from './slices';
 import type {
   AccessRequest,
   WorklistItem,
@@ -962,6 +963,7 @@ export function sampleApi(): Api {
       500,
     );
   };
+  const thumbs = new Map<string, string>();
   const lists = localLists(
     db.me,
     PEOPLE.map(([username, name]) => ({ username, name })),
@@ -1446,7 +1448,15 @@ export function sampleApi(): Api {
         },
         450,
       ),
-    thumb: () => null,
+    thumb: (eid, scan) => {
+      const key = `${eid}/${scan.id}`;
+      if (!thumbs.has(key)) {
+        const canvas = document.createElement('canvas');
+        drawSlice(canvas, scan, 0.5, { size: 160 });
+        thumbs.set(key, canvas.toDataURL());
+      }
+      return thumbs.get(key)!;
+    },
     recent: () => {
       const r = readRecent();
       return r.length ? r : db.recent;
