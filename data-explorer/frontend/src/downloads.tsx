@@ -366,7 +366,8 @@ function useReporter(ctx: Ctx, id: string): Report {
     [api, id],
   );
 }
-const leftText = (sec: number | null | undefined) =>
+/** How long a transfer has left, in words. */
+export const leftText = (sec: number | null | undefined) =>
   sec == null
     ? ''
     : sec < 90

@@ -7,6 +7,7 @@ import {
   canPickFolder,
   downloadArchive,
   isLive,
+  leftText,
   openDownloadTab,
   useDownloadFeed,
 } from './downloads';
@@ -325,7 +326,7 @@ export function DownloadModal({
                     ? 'Download the zip parts from the download tab.'
                     : 'Choose a folder in the download tab to start.'
                   : m.status === 'running'
-                    ? `${fmt.bytes(m.bytesDone || 0)} of ${fmt.bytes(m.bytesTotal || 0)}${m.speed ? ` · ${fmt.bytes(m.speed)}/s` : ''}${left != null ? ` · ${left < 90 ? 'under 2 minutes left' : left < 5400 ? `about ${Math.round(left / 60)} minutes left` : `about ${(left / 3600).toFixed(1)} hours left`}` : ''}`
+                    ? `${fmt.bytes(m.bytesDone || 0)} of ${fmt.bytes(m.bytesTotal || 0)}${m.speed ? ` · ${fmt.bytes(m.speed)}/s` : ''}${left != null ? ` · ${leftText(left)}` : ''}`
                     : m.status === 'paused'
                       ? 'Paused in the download tab.'
                       : m.status === 'done'
