@@ -111,7 +111,7 @@ async function show(name: string) {
     .poll(async () => `${await stage.getAttribute('aria-label')}: ${await stage.textContent()}`, {
       timeout: 30_000,
     })
-    .toMatch(/^Image |Couldn't load the images\./);
+    .toMatch(/^(?:Image |.*Couldn't load the images\.)/);
   expect(await stage.textContent()).not.toContain("Couldn't load the images.");
   return { page, problems, stage };
 }
