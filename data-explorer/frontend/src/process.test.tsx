@@ -74,6 +74,29 @@ async function openItem(api: Api, s: Session) {
   return screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
 }
 
+describe('the run sheet', () => {
+  it("says why XNAT couldn't say which scans take a command, and asks again", async () => {
+    const api = sampleApi();
+    const sessions = await someSessions(api);
+    await processList(api, sessions, { command: DCM });
+    const commands = api.commands;
+    let down = true;
+    api.commands = async (p, t) => {
+      if (down) throw new ApiError(502, 'XNAT answered 502.');
+      return commands(p, t);
+    };
+    await openList(api);
+    const dialog = await runSheet('Run on 2 to do', 'Run dcm2niix on 2 sessions', false);
+    expect(await within(dialog).findByText('XNAT answered 502.')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/No scan in the first sessions/)).toBeNull();
+    down = false;
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' })),
+    );
+    await waitFor(() => expect(within(dialog).queryByText('XNAT answered 502.')).toBeNull());
+  });
+});
+
 describe('a launch of more than 200 runs', () => {
   const on = (session: string, n: number) =>
     Array.from({ length: n }, (_, k) => ({ session, scan: String(k + 1) }));

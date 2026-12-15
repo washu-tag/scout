@@ -943,6 +943,7 @@ export function RunSheet({
     () => typeCheck(ctx.api, command?.wrapperId ?? 0),
     [ctx.api, command?.wrapperId],
   );
+  const [retry, setRetry] = useState(0);
   const picked = useLoad(async () => {
     if (!command) return null;
     if (!onScans)
@@ -956,7 +957,7 @@ export function RunSheet({
       if (fit.size) return { session: s, scans, fit };
     }
     return null;
-  }, [onScans, command?.wrapperId, first.map((s) => s.id).join()]);
+  }, [onScans, command?.wrapperId, first.map((s) => s.id).join(), retry]);
   const sample = picked.data?.session;
   const sampleScan = onScans
     ? picked.data?.scans.find((x) => picked.data!.fit.has(x.id))?.id
@@ -1192,7 +1193,15 @@ export function RunSheet({
           )}
           {(picked.loading || got.loading) && <Loading what="inputs" />}
           {got.error && <Failed error={got.error} />}
-          {picked.data === null && !picked.loading && onScans && (
+          {picked.error && (
+            <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
+              {`${picked.error.message} `}
+              <button className="link" onClick={() => setRetry((n) => n + 1)}>
+                Try again
+              </button>
+            </p>
+          )}
+          {picked.data === null && !picked.error && !picked.loading && onScans && (
             <p className="muted" style={{ margin: 0, fontSize: '13.5px' }}>
               No scan in the first sessions takes this command.
             </p>
