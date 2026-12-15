@@ -41,13 +41,16 @@ def _rds_iam_database_uri():
     @event.listens_for(Engine, "do_connect")
     def _rds_iam_do_connect(dialect, conn_rec, cargs, cparams):
         if cparams.get(marker) != nonce:
-            return
-        del cparams[marker]
-        cparams["password"] = rds_client().generate_db_auth_token(
+            return None
+        # The engine passes this same dict to every connect: copy it, so the next
+        # connection still matches and gets its own token.
+        params = {k: v for k, v in cparams.items() if k != marker}
+        params["password"] = rds_client().generate_db_auth_token(
             DBHostname=host, Port=port, DBUsername=user
         )
-        cparams["sslmode"] = "verify-full"
-        cparams["sslrootcert"] = sslrootcert
+        params["sslmode"] = "verify-full"
+        params["sslrootcert"] = sslrootcert
+        return dialect.connect(*cargs, **params)
 
     return f"postgresql+psycopg2://{user}@{host}:{port}/{db_name}?{marker}={nonce}"
 
