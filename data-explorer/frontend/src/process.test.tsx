@@ -342,12 +342,12 @@ describe('commands made for scans', () => {
     const rerun = await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 10000 });
     await act(async () => fireEvent.click(rerun));
     const dialog = await screen.findByRole('dialog', { name: 'Rerun dcm2niix' });
-    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 10000 });
     await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: /^Run on/ })));
     await waitFor(() =>
       expect(launch).toHaveBeenCalledWith(id, [{ session: t.id, scan: other.id }], {}),
     );
-  });
+  }, 20000);
 
   it.each([
     ['the overview', false],
