@@ -224,7 +224,7 @@ flips it as below.
 - **TLS.** RDS accepts IAM tokens over TLS only. Clients use `sslmode=verify-full` against a
   site-provided ConfigMap `rds-global-bundle` (key `global-bundle.pem`, from
   `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`) in each namespace with
-  a client on `verify-full`, mounted at `/etc/rds` (the staging steps below already mount it).
+  a client on `verify-full`, mounted at `/etc/rds` (the steps below mount it).
 - **IRSA.** The client's ServiceAccount role needs `rds-db:connect` on
   `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/R_iam`. The DbiResourceId
   changes when the instance is restored from a snapshot.
