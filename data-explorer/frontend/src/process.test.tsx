@@ -1971,6 +1971,56 @@ describe('the runs page', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 
+  it('reads in full the sibling launches a launch it was opened on waits for', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = { ...sampleApi(), routed: true };
+      const [a, b] = await someSessions(api, 2);
+      const A = 'bulk-arivera17658000000006';
+      const B = 'bulk-arivera17658000000007';
+      const fromHere = {
+        m1: {
+          projects: { PULM_NODULE: { launch: A, taken: 1 }, LIRADS: { launch: B, taken: 1 } },
+        },
+      };
+      const done = (L: string, s: Session, n: number): LaunchTarget => ({
+        ...gaveUp(L, s.id),
+        workflow: String(n),
+        status: 'Complete',
+        phase: 'final',
+        outcome: 'complete',
+        made: true,
+        reason: '',
+        madeIn: 'm1',
+      });
+      api.allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({
+        runs: [],
+        targets: [done(A, a, 1)],
+        fromHere,
+        failed: [],
+        truncated: true,
+      });
+      const launchTargets = vi.fn<Api['launchTargets']>(async (ls) => ({
+        targets: [done(A, a, 1), done(B, b, 2)].filter((t) => ls.includes(t.launch)),
+        fromHere,
+      }));
+      api.launchTargets = launchTargets;
+      window.history.pushState({}, '', `/runs?launch=${A}`);
+      render(<App api={api} me={await api.me()} />);
+      const table = await screen.findByRole('table', {}, { timeout: 3000 });
+      await waitFor(() =>
+        expect(within(table).getAllByRole('row')[1]).toHaveTextContent('2 complete'),
+      );
+      expect(launchTargets.mock.calls.flatMap((c) => c[0])).toContain(B);
+      const asked = launchTargets.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(launchTargets.mock.calls.length).toBe(asked);
+    } finally {
+      window.history.pushState({}, '', '/');
+      vi.useRealTimers();
+    }
+  });
+
   it('reads the runs often while a listed target is going, though no run is', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

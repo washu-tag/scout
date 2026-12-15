@@ -567,9 +567,13 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const label = useCommandNames(ctx, runs);
   const titleOf = (l: Launch) =>
     l.runs[0] ? label(l.runs[0]) : l.targets[0]?.pipeline || 'Command';
-  // The launches named are read whole by launch ID, with what each expects, until each settles.
+  // The launches named, and the other bulk launches the reader can read of the launches from Data
+  // Explorer they were made in, are read whole by launch ID, with what each expects, until each
+  // settles.
   const [settled, setSettled] = useState('');
-  const unsettled = (named || []).filter((l) => !settled.split('\n').includes(l));
+  const [siblings, setSiblings] = useState('');
+  const asked = [...new Set([...(named || []), ...siblings.split('\n').filter(Boolean)])];
+  const unsettled = asked.filter((l) => !settled.split('\n').includes(l));
   const read = useLaunchTargets(
     ctx.api,
     unsettled,
@@ -581,8 +585,13 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
     () => ({ ...got.data?.fromHere, ...read.fromHere }),
     [got.data, read.fromHere],
   );
+  const expects = (x: string) => Object.values(fromHere).find((h) => launchIdsIn(h).includes(x));
+  const others = [
+    ...new Set((named || []).flatMap((x) => launchIdsIn(expects(x) || { projects: {} }))),
+  ].join('\n');
+  if (others !== siblings) setSiblings(others);
   // A target is as the whole read of its launch has it where the page has one, else as listed.
-  const whole = (named || []).flatMap((l) => read.got.get(l) || []);
+  const whole = asked.flatMap((l) => read.got.get(l) || []);
   const wholeIds = new Set(whole.map((t) => t.workflow));
   const all = launches(
     runs,
@@ -597,21 +606,21 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       (!named || l.launches.some((x) => named.includes(x))),
   );
   const groupOf = (x: string) => all.find((l) => l.launches.includes(x));
-  const expects = (x: string) => Object.values(fromHere).find((h) => launchIdsIn(h).includes(x));
   // A named launch with no workflow once read and nothing it expects has no runs to wait for,
   // until the listing of runs shows one.
   const empty = (named || []).filter(
     (x) => read.got.has(x) && !groupOf(x) && !made.has(x) && !expects(x),
   );
-  const namedStands = (named || []).map((x): Settlement => {
+  const standOf = (x: string): Settlement => {
     const g = groupOf(x);
     const h = expects(x);
     if (!read.got.has(x)) return { ...SETTLED, live: true };
     if (g) return stands.get(g.key)!;
     if (empty.includes(x)) return SETTLED;
     return settleLaunch(x, made.get(x) || null, [], h && countedIn(h, x));
-  });
-  const done = (named || []).filter((_, n) => !namedStands[n].live);
+  };
+  const namedStands = (named || []).map(standOf);
+  const done = asked.filter((x) => !standOf(x).live);
   // A named launch that settles has the runs listed again at once, after any listing still out.
   const [relist, setRelist] = useState(false);
   if (named && done.join('\n') !== settled) {
