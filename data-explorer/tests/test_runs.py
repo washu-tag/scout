@@ -275,7 +275,9 @@ async def nothing_told(launches):
     return set()
 
 
-def ended(monkeypatch, containers, flows=None, commands=None, told=nothing_told):
+def ended(
+    monkeypatch, containers, flows=None, commands=None, told=nothing_told, down=None
+):
     """The notices finished_launches gives for launch A, run as workflow 1 on E1 in P1, which
     the plugin lists as Failed."""
     fake = xnat_with(
@@ -285,6 +287,11 @@ def ended(monkeypatch, containers, flows=None, commands=None, told=nothing_told)
         {"1": "A"},
     )
     fake.commands.update(commands or {})
+    for what in down or ():
+        if what == "commands":
+            fake.commands_down = True
+        else:
+            fake.down_projects.add(what)
     done, going = asyncio.run(
         process.finished_launches(Settings(), "t", "jsmith", 7, LaunchIds(), told)
     )
@@ -315,7 +322,7 @@ DEBUG_FILE = {
 
 
 def test_a_cancelled_launchs_notice_says_cancelled_as_the_runs_page_does(monkeypatch):
-    done, going, _ = ended(monkeypatch, [KILLED])
+    done, going, _ = ended(monkeypatch, [KILLED], commands=DEBUG_FILE)
     assert (going, [dict(d["outcomes"]) for d in done]) == (0, [{"cancelled": 1}])
     page = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True, LaunchIds()))
     assert [(r["status"], r["outcome"]) for r in page["runs"]] == [
@@ -328,6 +335,16 @@ def test_a_notice_names_the_command_as_the_runs_page_does(monkeypatch):
     assert done[0]["command"] == "Debug - file"
     without, _, _ = ended(monkeypatch, [])
     assert without[0]["command"] == "debug-session"
+
+
+def test_a_notice_waits_while_xnat_fails_to_list_its_runs_or_name_its_command(
+    monkeypatch,
+):
+    for down in (["P1"], ["commands"]):
+        done, going, _ = ended(monkeypatch, [KILLED], commands=DEBUG_FILE, down=down)
+        assert (done, going) == ([], 1)
+    gone, _, _ = ended(monkeypatch, [KILLED])
+    assert gone[0]["command"] == "debug-session"
 
 
 def test_a_launch_whose_run_is_still_going_has_no_notice_yet(monkeypatch):

@@ -608,15 +608,17 @@ def _place(workflow: dict) -> tuple:
     return workflow.get("externalId"), workflow.get("pipelineName")
 
 
-async def _label(settings: Settings, token: str, run: dict, named: dict) -> str:
+async def _label(settings: Settings, token: str, run: dict, named: dict) -> str | None:
     """A run's command as the Runs page names it, from the command's wrappers; '' where XNAT
-    doesn't say."""
+    doesn't name it, None where XNAT failed to answer."""
     command = run.get("commandId")
     if command not in named:
         try:
             named[command] = await wrappers(settings, token, command)
-        except HTTPException:
-            named[command] = []
+        except HTTPException as exc:
+            named[command] = [] if exc.status_code in (400, 404) else None
+    if named[command] is None:
+        return None
     return next(
         (w["label"] for w in named[command] if w["wrapperId"] == run.get("wrapperId")),
         "",
@@ -637,7 +639,8 @@ async def finished_launches(
     launch ID is one of its own. A workflow whose launch ID isn't read yet could belong to any
     launch of its command in its project, so those launches count as going until it is. A
     launch's runs, its command's name and how each run ended come from the projects' runs, as
-    the Runs page shows them; a workflow without a run there counts by its own status. Where the
+    the Runs page shows them; a workflow without a run there counts by its own status. A launch
+    whose project's runs or command XNAT failed to give is told of on a later check. Where the
     listing was cut, a launch with a workflow in its oldest page may have more past the cut, so
     it counts as going.
     """
@@ -679,20 +682,27 @@ async def finished_launches(
         *(runs(settings, token, p, launches, wanted) for p in projects),
         return_exceptions=True,
     )
-    by_workflow = {}
-    for result in found:
+    by_workflow, unread = {}, set()
+    for project, result in zip(projects, found, strict=True):
         if isinstance(result, BaseException) and not isinstance(result, HTTPException):
             raise result
         if isinstance(result, list):
             by_workflow.update({r["workflow"]: r for r in result})
+        else:
+            unread.add(project)
     done, named = [], {}
     for key, ws in ended.items():
         ran = [by_workflow.get(str(w["wfid"])) for w in ws]
-        if any(r and r["phase"] == "live" for r in ran):
+        if {w.get("externalId") for w in ws} & unread or any(
+            r and r["phase"] == "live" for r in ran
+        ):
             going += 1
             continue
         first = next((r for r in ran if r), None)
         label = await _label(settings, token, first, named) if first else ""
+        if label is None:
+            going += 1
+            continue
         done.append(
             {
                 "launch": key,

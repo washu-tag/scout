@@ -111,6 +111,9 @@ class FakeXnat:
         # (None: its read fails).
         self.workflows: list[dict] | None = []
         self.jobs: dict[str, str | None] = {}
+        # Projects whose Container Service answers fail, and whether commands' do.
+        self.down_projects: set[str] = set()
+        self.commands_down = False
 
     # Requests.
 
@@ -364,11 +367,15 @@ class FakeXnat:
                 }
             )
         m = re.fullmatch(r"/xapi/commands/([^/]+)", path)
+        if m and self.commands_down:
+            return httpx.Response(502, text="<html>Bad gateway</html>")
         if m and m[1] in self.commands:
             return self.json(self.commands[m[1]])
         return httpx.Response(404, text="not here")
 
     def in_project(self, user, method, project, rest, params, body) -> httpx.Response:
+        if project in self.down_projects:
+            return httpx.Response(502, text="<html>Bad gateway</html>")
         if not self.reads(user, project):
             return self.refused()
         if rest == "containers":
