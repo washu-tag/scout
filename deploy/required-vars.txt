@@ -116,6 +116,7 @@ service_mode
 spark_sql_shuffle_partitions
 superset_init_image_repository
 superset_init_image_tag
+temporal_db_auth
 temporal_web_auth
 timezone
 trino_https_port
