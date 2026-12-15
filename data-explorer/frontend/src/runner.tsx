@@ -19,10 +19,11 @@ import {
   WAITING,
   byScan,
   latestOf,
-  noWorkflowYet,
+  canStartAgain,
   ownRuns,
   runState,
   scansToRerun,
+  scansToStart,
   summary,
   whyNotStarted,
 } from './runmodel';
@@ -699,6 +700,8 @@ function ProcessPanel({
   const onScans = w.command?.level === 'scan';
   const scanNames = useScanNames(ctx, session, onScans);
   const failedScans = scansToRerun(item, all);
+  const again = canStartAgain(item, all, onScans);
+  const only = again ? scansToStart(item, all) : failedScans;
   const failedRun = latestOf(all).find((r) => RUN(r)[0] === 'Failed')?.id ?? null;
   const [picked, setPicked] = useState<Run['id'] | null>(failedRun);
   const runStatus = run?.status;
@@ -737,16 +740,18 @@ function ProcessPanel({
           !unknown &&
           (state === 'Not run' ||
             state === 'Complete' ||
-            (state === 'Starting' && noWorkflowYet(item)) ||
+            again ||
             (RERUN.includes(state) && (!onScans || failedScans.length > 0))) && (
             <button className="btn sm primary" onClick={() => setLaunching(true)}>
               {state === 'Not run'
                 ? 'Run on this session'
-                : onScans && failedScans.length
-                  ? 'Rerun unfinished scans'
-                  : RERUN.includes(state)
-                    ? 'Rerun'
-                    : 'Run again'}
+                : again
+                  ? 'Run again'
+                  : onScans && failedScans.length
+                    ? 'Rerun unfinished scans'
+                    : RERUN.includes(state)
+                      ? 'Rerun'
+                      : 'Run again'}
             </button>
           )}
       </div>
@@ -794,15 +799,9 @@ function ProcessPanel({
           ctx={ctx}
           command={w.command}
           sessions={[session]}
-          only={onScans && failedScans.length ? { [session.id]: failedScans } : undefined}
+          only={onScans && only.length ? { [session.id]: only } : undefined}
           title={`Run ${w.command.label}`}
-          warn={
-            state === 'Complete'
-              ? COMPLETE_AGAIN
-              : state === 'Starting'
-                ? STARTING_AGAIN
-                : undefined
-          }
+          warn={state === 'Complete' ? COMPLETE_AGAIN : again ? STARTING_AGAIN : undefined}
           canEdit={w.role === 'owner'}
           onSave={(patch) => wl.update(patch)}
           launchWith={(targets, inputs) => ctx.api.launchList(w.id, targets, inputs)}

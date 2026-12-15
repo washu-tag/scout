@@ -2,10 +2,12 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
 import {
+  canStartAgain,
   noWorkflowYet,
   ownRuns,
   runState,
   scansToRerun,
+  scansToStart,
   settle,
   settleLaunch,
   whyNotStarted,
@@ -103,6 +105,23 @@ describe('a worklist item still starting', () => {
         target('live', false),
       ]).missing,
     ).toBe(1);
+  });
+});
+
+describe('starting a launch again', () => {
+  it('starts only the scans with no workflow, where the runs say which scans have one', () => {
+    const half = scanItem(['3', '4'], { targets: [target('live', true)] });
+    const queued = [run(1, 'Queued', 500, 'L2', '3')];
+    expect(scansToStart(half, queued)).toEqual(['4']);
+    expect(canStartAgain(half, queued, true)).toBe(true);
+    const unknown = scanItem(['3', '4'], { targets: [target('live', false)] });
+    expect(scansToStart(unknown, [])).toEqual([]);
+    expect(canStartAgain(unknown, [], true)).toBe(false);
+    expect(canStartAgain(scanItem(['3'], { targets: [target('live', true)] }), [], true)).toBe(
+      false,
+    );
+    expect(canStartAgain(item({ targets: [] }), [], false)).toBe(true);
+    expect(canStartAgain(item({ targets: [target('live', false)] }), [], false)).toBe(false);
   });
 });
 

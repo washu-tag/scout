@@ -348,6 +348,77 @@ describe('commands made for scans', () => {
     );
   });
 
+  it.each(['the overview', "the session's panel"])(
+    'start again from %s only the scans XNAT has no workflow of yet',
+    async (from) => {
+      let api = sampleApi();
+      const me = await api.me();
+      const [s] = await someSessions(api, 1);
+      const [queued, missing] = await api.scans(s.id);
+      const { id } = await processList(api, [s], { command: DCM });
+      const lists = JSON.parse(localStorage.getItem('scout-data-explorer-worklists') || '[]');
+      for (const w of lists)
+        if (w.id === id)
+          for (const i of w.items) {
+            i.launchedBy = me.username;
+            i.launchedAt = new Date().toISOString();
+            i.launchId = 'L1';
+            i.launchTargets = { launched: [queued.id, missing.id], refused: {} };
+          }
+      localStorage.setItem('scout-data-explorer-worklists', JSON.stringify(lists));
+      api = sampleApi();
+      api.runs = async () => [
+        {
+          id: 1,
+          session: s.id,
+          scan: queued.id,
+          wrapperId: DCM.wrapperId,
+          at: 1,
+          launched: 1,
+          launch: 'L1',
+          workflow: '1',
+          ...ranAs('Queued'),
+        },
+      ];
+      api.launchTargets = async () => ({
+        targets: [
+          {
+            ...gaveUp('L1', s.id),
+            status: 'Queued',
+            phase: 'live' as const,
+            outcome: null,
+            made: true,
+            reason: '',
+          },
+        ],
+        fromHere: {},
+      });
+      const launch = vi.spyOn(api, 'launchList');
+      let dialog: HTMLElement;
+      if (from === 'the overview') {
+        await openList(api);
+        dialog = await runSheet('Run again on 1 starting', 'Run dcm2niix on 1 session', false);
+      } else {
+        const panel = await openItem(api, s);
+        const again = await within(panel).findByRole(
+          'button',
+          { name: 'Run again' },
+          { timeout: 3000 },
+        );
+        await act(async () => fireEvent.click(again));
+        dialog = await screen.findByRole('dialog', { name: 'Run dcm2niix' });
+      }
+      expect(within(dialog).getByText(STARTING_AGAIN)).toBeInTheDocument();
+      await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+      await act(async () =>
+        fireEvent.click(within(dialog).getByRole('button', { name: /^Run on/ })),
+      );
+      await waitFor(() =>
+        expect(launch).toHaveBeenCalledWith(id, [{ session: s.id, scan: missing.id }], {}),
+      );
+    },
+  );
+
   it("rerun only the failed scans that the worklist's choice of scans takes", async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);

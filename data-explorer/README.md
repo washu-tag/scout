@@ -116,9 +116,12 @@ and namespace use the `data-explorer` id too.
   IDs hold spaces or commas are left out. A
   worklist runs its command on the sessions not run yet, reruns the ones that failed, were
   cancelled or did not start, and, with a caution that it adds output, runs the complete ones
-  again, as it does, with a caution that XNAT hasn't started them, the ones still starting whose
+  again, as it does, with a caution that XNAT hasn't started them, the ones still going whose
   target has no workflow in XNAT yet (not one queued in Container Service, or another member's run
-  the reader can't see; the reader decides, nothing waits on a clock). A launch sends every target to the backend in one
+  the reader can't see; the reader decides, nothing waits on a clock). For a scan command that
+  starts only the scans the launch took with no workflow yet, and only once the runs of that
+  launch name the scan of each workflow it has, since XNAT's workflow listing doesn't name a
+  scan; until a queued workflow has its run, nothing is offered. A launch sends every target to the backend in one
   request, up to 1,000 sessions, its scans grouped by session (one too large for the 1 MiB
   request body is refused, and the run sheet says so), and the backend asks XNAT for one bulk
   launch per project with all of that project's sessions or scans. The Run menu on a

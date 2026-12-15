@@ -207,6 +207,19 @@ export function runState(it: ItemLaunch, runs: Run[] | undefined): [string, Tone
 /** Whether a target of an item's last launch has no workflow in XNAT yet, once its targets are
  read: the one case where it may be run again before it settles. */
 export const noWorkflowYet = (it: ItemLaunch) => settle(expectedOf(it), it.targets).missing > 0;
+/** The scans of an item's last launch that XNAT took and has no workflow of yet: none unless the
+ runs of that launch name the scan of every workflow it has, since XNAT's listing of workflows
+ doesn't. */
+export const scansToStart = (it: ItemLaunch, runs: Run[]) => {
+  const { missing } = settle(expectedOf(it), it.targets);
+  const ran = new Set(ownRuns(it, runs).flatMap((r) => (r.scan ? [r.scan] : [])));
+  const left = (it.launchTargets?.launched || []).filter((x) => !ran.has(x));
+  return missing > 0 && left.length === missing ? left : [];
+};
+/** Whether an item's last launch may be started again on what XNAT has no workflow of yet: the
+ session, or for a scan command, the scans ``scansToStart`` names. */
+export const canStartAgain = (it: ItemLaunch, runs: Run[], onScans: boolean) =>
+  onScans ? scansToStart(it, runs).length > 0 : noWorkflowYet(it);
 /** Why XNAT started nothing, or not everything, of an item's last launch. */
 export const whyNotStarted = (it: ItemLaunch) =>
   settle(expectedOf(it), it.targets).notStarted[0] || '';
