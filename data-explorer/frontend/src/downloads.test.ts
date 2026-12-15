@@ -104,17 +104,23 @@ describe('download rows', () => {
 });
 
 describe('the folder a download writes', () => {
+  const id = '3f2a9c1b-7d4e-4c1a-9b2e-5a6f7c8d9e0f';
   it('keeps its name on a later day, so a resume finds the files already saved', () => {
     const sessions = [{ label: 'A' }, { label: 'B' }] as Session[];
-    expect(jobName(record(), sessions)).toBe('data-explorer-2-sessions-2026-12-08');
-    expect(jobName(record({ sessions: ['s1'] }), [{ label: 'CT/1' } as Session])).toBe('CT_1');
+    expect(jobName(record({ id }), sessions)).toBe('data-explorer-2-sessions-2026-12-08-3f2a9c1b');
+    expect(jobName(record({ id, sessions: ['s1'] }), [{ label: 'CT/1' } as Session])).toBe(
+      'CT_1-3f2a9c1b',
+    );
   });
 
-  it('is a new one for a download made again', () => {
+  it("is its own for every download, so two never skip each other's files", () => {
     const sessions = [{ label: 'A' }, { label: 'B' }] as Session[];
-    expect(jobName(record(), sessions, 1)).toBe('data-explorer-2-sessions-2026-12-08');
-    expect(jobName(record(), sessions, 2)).toBe('data-explorer-2-sessions-2026-12-08-2');
-    expect(jobName(record({ sessions: ['s1'] }), [{ label: 'CT/1' } as Session], 3)).toBe('CT_1-3');
+    const other = 'c0ffee00-1111-4222-8333-444455556666';
+    expect(jobName(record({ id }), sessions)).not.toBe(jobName(record({ id: other }), sessions));
+    const ct = [{ label: 'CT1' } as Session];
+    expect(jobName(record({ id, sessions: ['s1'] }), ct)).not.toBe(
+      jobName(record({ id: other, sessions: ['s9'] }), ct),
+    );
   });
 });
 
@@ -162,6 +168,15 @@ describe('the files a folder download writes', () => {
       'mr_1-E3/scans/3-T1/DICOM/1.dcm',
       'mr_1-E4/scans/3-T1/DICOM/1.dcm',
     ]);
+  });
+
+  it('keeps sessions apart whose added IDs would give a name another session has', async () => {
+    const got = await paths([
+      session('E1', 'A', 'scan'),
+      session('E2', 'B', 'scan'),
+      session('E3', 'C', 'scan-E1'),
+    ]);
+    expect(new Set(got.map((p) => p.split('/')[0].toLowerCase())).size).toBe(3);
   });
 
   it('keeps projects apart in the project layout without renaming', async () => {

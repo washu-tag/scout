@@ -74,12 +74,13 @@ const safe = (s: string | null | undefined) => {
     .replace(/[. ]+$/, '');
   return !v || v === '.' || v === '..' ? '_' : v;
 };
-// A download made again gets its attempt number, so it writes a folder of its own.
-export const jobName = (job: DownloadRecord, sessions: Session[], attempt = 1) =>
-  (job.sessions.length === 1 && sessions.length === 1
-    ? safe(sessions[0].label)
-    : `data-explorer-${job.sessions.length}-sessions-${String(job.created).slice(0, 10)}`) +
-  (attempt > 1 ? `-${attempt}` : '');
+// Every download writes a folder of its own, named with the start of its ID.
+export const jobName = (job: DownloadRecord, sessions: Session[]) =>
+  `${
+    job.sessions.length === 1 && sessions.length === 1
+      ? safe(sessions[0].label)
+      : `data-explorer-${job.sessions.length}-sessions-${String(job.created).slice(0, 10)}`
+  }-${safe(job.id).slice(0, 8)}`;
 
 interface Entry {
   sid: string;
@@ -94,7 +95,8 @@ interface Plan {
 }
 
 // Each session's folder, laid out the way XNAT lays out its zips. Sessions whose folders would have
-// the same name on disk each get their ID added, so none writes over or skips another's files.
+// the same name on disk each get their ID added, and a number too where that name is taken, so none
+// writes over or skips another's files.
 function sessionFolders(sessions: Session[], layout: string) {
   const folder = (s: Session) =>
     [...(layout === 'project' ? [xnatProject(s), s.subjectLabel] : []), s.label].map(safe);
@@ -104,10 +106,17 @@ function sessionFolders(sessions: Session[], layout: string) {
     const k = key(folder(s));
     seen.set(k, (seen.get(k) || 0) + 1);
   }
+  const taken = new Set(sessions.map((s) => key(folder(s))).filter((k) => seen.get(k) === 1));
   return new Map(
     sessions.map((s) => {
       const parts = folder(s);
-      if (seen.get(key(parts))! > 1) parts.push(safe(`${parts.pop()}-${s.id}`));
+      if (seen.get(key(parts))! > 1) {
+        const last = parts.pop()!;
+        let name = safe(`${last}-${s.id}`);
+        for (let n = 2; taken.has(key([...parts, name])); n++) name = safe(`${last}-${s.id}-${n}`);
+        parts.push(name);
+        taken.add(key(parts));
+      }
       return [s.id, [...parts, 'scans']];
     }),
   );
@@ -1150,10 +1159,7 @@ function Finished({ ctx, job, name }: { ctx: Ctx; job: DownloadRecord; name: str
 
 export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
   const framed = ctx.api.routed && window.parent !== window;
-  const job = useLoad(async () => {
-    const d = await ctx.api.getDownload(id);
-    return { ...d, attempt: attempts(await ctx.api.listDownloads()).get(id)?.[0] };
-  }, [id]);
+  const job = useLoad(() => ctx.api.getDownload(id), [id]);
   const finished = job.data?.status === 'done';
   const [ended, setEnded] = useState(false);
   const mine = useDownloadLock(id, !framed && !!job.data && !finished && !ended);
@@ -1221,7 +1227,7 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
         </div>
       </div>
     );
-  const name = job.data ? jobName(job.data, sessions, job.data.attempt) : '';
+  const name = job.data ? jobName(job.data, sessions) : '';
   const missing = looked ? known.missing.length : 0;
   return (
     <div className="wrap dm">

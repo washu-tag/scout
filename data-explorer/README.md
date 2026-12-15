@@ -159,9 +159,11 @@ and namespace use the `data-explorer` id too.
   picker to a cross-origin frame): in Chrome or Edge it writes each file to a folder the user
   picks, with progress, retries, and a resume that asks to write to the same folder again (its
   handle is kept in the browser's IndexedDB) and skips files already saved; other browsers get
-  zips of about 2 GB each. Each session's files go in a folder named by its label (under its
+  zips of about 2 GB each. A download writes into a folder of its own, named with the start of
+  its ID, which a resume keeps. Each session's files go in a folder named by its label (under its
   project and subject in that layout); sessions whose folders would share a name on disk each get
-  their ID added, so none overwrites or skips another's files. Each download started from the download dialog is logged in the
+  their ID added (and a number where that name is taken too), so none overwrites or skips
+  another's files. Each download started from the download dialog is logged in the
   `downloads` table with the user and the sessions, and the browser reports how far it got; the
   Downloads page lists them, and a running download tab reports its progress to the app's other
   pages in the browser (BroadcastChannel) and holds a Web Lock while open, so they know it is
