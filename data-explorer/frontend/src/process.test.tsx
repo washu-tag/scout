@@ -2165,6 +2165,47 @@ describe('the runs page', () => {
     }
   });
 
+  it('reads the runs now and then once a launch it waits on ended, though a stale run says going', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = { ...sampleApi(), routed: true };
+      const [a] = await someSessions(api, 1);
+      const L = 'bulk-arivera17658000000008';
+      const done: LaunchTarget = {
+        ...gaveUp(L, a.id),
+        workflow: '11',
+        status: 'Complete',
+        outcome: 'complete',
+        made: true,
+        reason: '',
+      };
+      const allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({
+        runs: [{ ...run(1, a, T, 'Running', L), workflow: '11', project: 'PULM_NODULE' }],
+        targets: [done],
+        failed: [],
+      });
+      api.allRuns = allRuns;
+      api.launchTargets = vi.fn<Api['launchTargets']>(async () => ({
+        targets: [done],
+        fromHere: {},
+      }));
+      window.history.pushState({}, '', `/runs?launch=${L}`);
+      render(<App api={api} me={await api.me()} />);
+      const table = await screen.findByRole('table', {}, { timeout: 3000 });
+      await waitFor(() =>
+        expect(within(table).getAllByRole('row')[1]).toHaveTextContent('1 complete'),
+      );
+      await waitFor(() => expect(allRuns.mock.calls.length).toBeGreaterThan(1));
+      const read = allRuns.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(9000));
+      expect(allRuns.mock.calls.length).toBe(read);
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    } finally {
+      window.history.pushState({}, '', '/');
+      vi.useRealTimers();
+    }
+  });
+
   it('reads the runs often while a listed target is going, though no run is', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

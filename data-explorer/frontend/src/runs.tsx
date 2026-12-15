@@ -22,21 +22,21 @@ import {
   RUN,
   SETTLED,
   countedIn,
-  effective,
   isLive,
-  latestOf,
   launchIdsIn,
   launchedAt,
+  listedRecords,
   merge,
   ms,
   newestFirst,
-  runsWith,
+  runsOf,
   settle,
   settleLaunch,
   toRerun,
   unanswered,
   unfinished,
   type Expected,
+  type Resolved,
   type RunPhase,
   type Settlement,
 } from './runmodel';
@@ -253,7 +253,7 @@ export function SessionRuns({
   const [settled, setSettled] = useState(false);
   const read = useLaunchTargets(ctx.api, pending && !settled ? launched : [], pending?.at);
   const listed = targetsOf(read.got, launched)?.filter((t) => t.session === session.id);
-  const runs = runsWith(all, listed);
+  const runs = runsOf(listedRecords(listed || [], all)).sort(newestFirst);
   const own = runs.filter((r) => !!r.launch && launched.includes(r.launch));
   const where = pending ? settle(pending.expected, listed, all) : null;
   if (where && !where.live !== settled) setSettled(!where.live);
@@ -425,39 +425,40 @@ export interface Launch {
   projects: string[];
   user: string;
   from: number;
-  /** Its runs, each as it stands with its workflow. */
+  /** Its runs, each as its record has it. */
   runs: Placed[];
-  /** Its targets XNAT made a workflow for, run or not. */
+  /** Its targets XNAT made a workflow for, run or not, as listed. */
   targets: LaunchTarget[];
+  /** Its workflows and runs, resolved once: what everything about it reads. */
+  records: Resolved<Placed>[];
   /** For a launch from Data Explorer, what it expects, as the server keeps it. */
   expect?: FromHere;
 }
 type State = [string, Tone, RunPhase];
 const STARTING: State = ['Starting', 'indigo', 'live'];
 const DID_NOT_START: State = ['Did not start', 'rose', 'final'];
-/** Where a launch stands, the one result its progress, its filters and a wait on it read. Each
- target stands as ``effective`` reads it with its run, so one that ended without a run did not
- start; the launch is settled by the one settlement rule for each of its bulk launches whose
- expectations this tab or the server knows, and going while any target or run with no target
- listed is; its states add one starting for each target XNAT took that has no workflow yet and
- for each project still to answer. */
+/** Where a launch stands, from its records, the one result its progress, its filters, a wait on
+ it and the page's polling read: settled by the one settlement rule for each of its bulk launches
+ whose expectations this tab or the server knows, and going while any record is; one state per
+ record, so one that ended without a run did not start, and one starting for each target XNAT
+ took that has no workflow or run yet and for each project still to answer. */
 export interface Stand extends Settlement {
   states: State[];
 }
 export function stand(l: Launch): Stand {
-  const last = latestOf(l.runs);
-  const ran = new Map(last.flatMap((r) => (r.workflow ? [[r.workflow, r] as const] : [])));
-  const targets = l.targets.map((t) => effective(t, ran.get(t.workflow)));
-  const listed = new Set(l.targets.map((t) => t.workflow));
   const s = l.launches
     .map((x) => {
-      const one = settleLaunch(x, made.get(x) || null, targets, l.expect && countedIn(l.expect, x));
+      const one = settleLaunch(
+        x,
+        made.get(x) || null,
+        l.records,
+        l.expect && countedIn(l.expect, x),
+      );
       return made.has(x) || l.expect ? one : { ...one, live: false };
     })
     .reduce(merge, SETTLED);
   const states = [
-    ...targets.map((t) => (t.phase === 'final' && !t.made ? DID_NOT_START : RUN(t))),
-    ...last.filter((r) => !r.workflow || !listed.has(r.workflow)).map((r) => RUN(r)),
+    ...l.records.map((r) => (r.phase === 'final' && !r.made ? DID_NOT_START : RUN(r))),
     ...Array<State>(s.missing + (l.expect ? unanswered(l.expect) : 0)).fill(STARTING),
   ];
   return { ...s, live: s.live || states.some(([, , p]) => p === 'live'), states };
@@ -495,6 +496,7 @@ export function launches(
       from: at || Infinity,
       runs: [],
       targets: [],
+      records: [],
       ...(one.madeIn && fromHere[one.madeIn] ? { expect: fromHere[one.madeIn] } : {}),
     };
     if (one.launch && !l.launches.includes(one.launch)) l.launches.push(one.launch);
@@ -508,11 +510,16 @@ export function launches(
   for (const r of runs)
     add(r, r.workflow ? `wf:${r.workflow}` : `run:${r.id}`, launchedAt(r)).runs.push(r);
   return [...m.values()]
-    .map((l) => ({
-      ...l,
-      from: l.from === Infinity ? 0 : l.from,
-      launches: l.expect ? [...new Set([...l.launches, ...launchIdsIn(l.expect)])] : l.launches,
-    }))
+    .map((l) => {
+      const records = listedRecords(l.targets, l.runs);
+      return {
+        ...l,
+        from: l.from === Infinity ? 0 : l.from,
+        launches: l.expect ? [...new Set([...l.launches, ...launchIdsIn(l.expect)])] : l.launches,
+        records,
+        runs: runsOf(records),
+      };
+    })
     .sort((a, b) => b.from - a.from);
 }
 
@@ -596,8 +603,8 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const whole = asked.flatMap((l) => read.got.get(l) || []);
   const wholeIds = new Set(whole.map((t) => t.workflow));
   const targets = [...whole, ...listed.filter((t) => !wholeIds.has(t.workflow))];
-  const shown = runsWith(runs, targets);
-  const all = launches(shown, targets, fromHere);
+  const all = launches(runs, targets, fromHere);
+  const shown = all.flatMap((l) => l.runs);
   const stands = new Map(all.map((l) => [l.key, stand(l)]));
   const groups = all.filter(
     (l) =>
@@ -635,11 +642,9 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const going = namedStands.some((s) => s.live);
   const waiting = going && !!named?.some((x) => !groupOf(x));
   const live = going || [...stands.values()].some((s) => s.live);
-  // The listing is read again while it still shows a run or target going, until it catches up
-  // with what the reads by launch ID say.
   usePoll(
     () => setTick((n) => n + 1),
-    pollMs(live || runs.some(isLive) || listed.some((t) => t.phase === 'live')),
+    pollMs(live),
     () => got.busy,
   );
   const open =
@@ -907,9 +912,8 @@ function LaunchPanel({
   busy: boolean;
 }) {
   const going = l.runs.filter(isLive).length;
-  const sessions = new Set([...l.runs, ...l.targets].map((r) => r.session)).size;
-  const ran = new Set(l.runs.map((r) => r.workflow));
-  const unrun = l.targets.filter((t) => !ran.has(t.workflow));
+  const sessions = new Set(l.records.map((r) => r.session)).size;
+  const unrun = l.records.filter((r) => !r.run);
   const list = [...l.runs].sort(
     (a, b) =>
       Number(isLive(b)) - Number(isLive(a)) ||
@@ -968,7 +972,7 @@ function LaunchPanel({
         {unrun.map((t) => {
           const [k, tone] = t.phase === 'final' && !t.made ? DID_NOT_START : RUN(t);
           return (
-            <li key={`wf-${t.workflow}`}>
+            <li key={`wf-${t.workflow?.workflow}`}>
               <span className="launch-run">
                 <span className="run-what">
                   {nameOf(t)}
