@@ -13,9 +13,9 @@ import {
   settleLaunch,
   whyNotStarted,
 } from './runmodel';
-import type { LaunchTarget, Run, Worklist, WorklistItem } from './types';
+import type { Api, LaunchTarget, LaunchesRead, Run, Worklist, WorklistItem } from './types';
 import { ranAs } from './sample';
-import { launchSummary } from './runs';
+import { launchSummary, useLaunchTargets } from './runs';
 import { useRuns, withTargets } from './worklists';
 
 const HOUR = 60 * 60_000;
@@ -135,6 +135,34 @@ describe('a target as it stands', () => {
         { ...done, ...ranAs('Running') },
       ])[0],
     ).toBe('Complete');
+  });
+});
+
+describe('the targets of launches as asked', () => {
+  afterEach(() => vi.useRealTimers());
+  it('keep the newest answer when more launches are asked while a read is out', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const answers: (() => void)[] = [];
+    const launchTargets = vi.fn(
+      (ls: string[]) =>
+        new Promise<LaunchesRead>((ok) =>
+          answers.push(() =>
+            ok({ targets: ls.map((l) => target('final', true, '', l)), fromHere: {} }),
+          ),
+        ),
+    );
+    const api = { launchTargets } as unknown as Api;
+    const { result, rerender } = renderHook(
+      ({ asked }) => useLaunchTargets(api, asked, undefined),
+      { initialProps: { asked: ['A'] } },
+    );
+    rerender({ asked: ['A', 'B'] });
+    expect(launchTargets).toHaveBeenCalledTimes(2);
+    await act(async () => answers[0]());
+    await act(() => vi.advanceTimersByTimeAsync(3500));
+    expect(launchTargets).toHaveBeenCalledTimes(2);
+    await act(async () => answers[1]());
+    expect([...result.current.got.keys()].sort()).toEqual(['A', 'B']);
   });
 });
 

@@ -163,16 +163,19 @@ export function useLaunchTargets(api: Api, asked: string[], since: string | unde
   }>({ got: new Map(), fromHere: {}, error: null });
   const [tick, setTick] = useState(0);
   const busy = useRef(false);
+  // Only the latest read may answer or end the wait, so one asked before the launches changed
+  // can't free a poll that would drop the read still out.
+  const latest = useRef(0);
   useEffect(() => {
-    if (!key) return undefined;
-    let on = true;
+    if (!key) return;
+    const mine = ++latest.current;
     busy.current = true;
     const ls = key.split('\n');
     api
       .launchTargets(ls, since)
       .then(
         ({ targets, fromHere }) =>
-          on &&
+          latest.current === mine &&
           setRead((r) => {
             const got = new Map(r.got);
             for (const l of ls)
@@ -182,14 +185,11 @@ export function useLaunchTargets(api: Api, asked: string[], since: string | unde
               );
             return { got, fromHere: { ...r.fromHere, ...fromHere }, error: null };
           }),
-        (error: Error) => on && setRead((r) => ({ ...r, error })),
+        (error: Error) => latest.current === mine && setRead((r) => ({ ...r, error })),
       )
       .finally(() => {
-        busy.current = false;
+        if (latest.current === mine) busy.current = false;
       });
-    return () => {
-      on = false;
-    };
   }, [api, key, since, tick]);
   usePoll(() => setTick((n) => n + 1), useWaitMs(!!key), busy);
   return {
