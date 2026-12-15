@@ -58,7 +58,7 @@ data:
                   enabled: true
                   caFile: /etc/rds/global-bundle.pem
                   enableHostVerification: true
-      additionalInitContainers:
+      additionalInitContainers: &rdsIamInit
         - name: rds-iam-token
           # renovate: datasource=docker depName=amazon/aws-cli
           image: docker.io/amazon/aws-cli:2.40.1
@@ -93,7 +93,7 @@ data:
             - name: rds-iam-scripts
               mountPath: /opt/rds-iam
               readOnly: true
-      additionalVolumes:
+      additionalVolumes: &rdsIamVolumes
         - name: rds-iam-token
           emptyDir:
             medium: Memory
@@ -121,53 +121,8 @@ data:
       securityContext:
         runAsUser: 1000
         fsGroup: 1000
-      additionalInitContainers:
-        - name: rds-iam-token
-          # renovate: datasource=docker depName=amazon/aws-cli
-          image: docker.io/amazon/aws-cli:2.40.1
-          restartPolicy: Always
-          command: [/bin/sh, /opt/rds-iam/token-loop.sh]
-          env:
-            - name: HOME
-              value: /tmp
-          startupProbe:
-            exec:
-              command: [/bin/sh, -c, 'test -s /var/run/rds-iam/token']
-            periodSeconds: 2
-            failureThreshold: 60
-          livenessProbe:
-            exec:
-              command: [/bin/sh, -c, 'find /var/run/rds-iam -name token -mmin -11 | grep -q .']
-            periodSeconds: 60
-            failureThreshold: 2
-          resources:
-            requests:
-              cpu: 10m
-              memory: 64Mi
-            limits:
-              memory: 256Mi
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
-          volumeMounts:
-            - name: rds-iam-token
-              mountPath: /var/run/rds-iam
-            - name: rds-iam-scripts
-              mountPath: /opt/rds-iam
-              readOnly: true
-      additionalVolumes:
-        - name: rds-iam-token
-          emptyDir:
-            medium: Memory
-            sizeLimit: 1Mi
-        - name: rds-iam-scripts
-          configMap:
-            name: temporal-rds-iam
-            defaultMode: 0555
-        - name: rds-ca
-          configMap:
-            name: rds-global-bundle
+      additionalInitContainers: *rdsIamInit
+      additionalVolumes: *rdsIamVolumes
       additionalVolumeMounts:
         - name: rds-iam-token
           mountPath: /var/run/rds-iam

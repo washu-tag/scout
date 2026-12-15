@@ -40,7 +40,9 @@ spec:
   # Pinned in versions.yaml (temporal_version), Renovate-tracked there. Literal
   # mirror, not stamped (stamper covers only Scout charts); keep in lockstep.
   # On a bump, check the iam variant (db-auth.yaml) still lands its sidecar, mounts
-  # and wrapper in the server pods and the schema Job.
+  # and wrapper in the server pods and the schema Job. Once admin-tools includes
+  # temporalio/temporal#12719 (temporal-sql-tool --password-command), pass the token
+  # command to the schema Job (SQL_PASSWORD_COMMAND) and drop the temporal-sql-tool wrapper.
   chart:
     spec:
       chart: temporal
