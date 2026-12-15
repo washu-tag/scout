@@ -318,6 +318,35 @@ def test_starting_settles_a_launch_a_stopped_process_left_unanswered(db):
     }
 
 
+def test_a_launch_lock_whose_connection_dropped_lets_the_launch_answer():
+    class Dropped:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def execute(self, sql, params=None):
+            if "unlock" in sql:
+                raise psycopg.OperationalError("server closed the connection")
+
+            class Row:
+                async def fetchone(self):
+                    return {"got": True}
+
+            return Row()
+
+    class Db:
+        async def own_connection(self):
+            return Dropped()
+
+    async def run():
+        async with Worklists(Db()).launch_lock("00000000-0000-0000-0000-000000000001"):
+            return "XNAT's answer"
+
+    assert asyncio.run(run()) == "XNAT's answer"
+
+
 def test_next_rechecks_membership_after_the_visibility_lookup(db):
     async def run():
         database = Database(db)
