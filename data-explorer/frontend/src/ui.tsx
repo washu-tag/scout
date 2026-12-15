@@ -12,7 +12,17 @@ import { countsOf, isInactive } from './inactive';
 import type { Go } from './route';
 import { isRoutine } from './scans';
 import { drawSlice } from './slices';
-import type { Api, Dir, ModalityCounts, Project, ProjectRole, Scan, Session, Tone } from './types';
+import type {
+  Api,
+  Dir,
+  ModalityCounts,
+  Person,
+  Project,
+  ProjectRole,
+  Scan,
+  Session,
+  Tone,
+} from './types';
 
 const P: Record<string, string> = {
   users:
@@ -780,6 +790,60 @@ export function useLoad<T>(
   if (state?.key === key) return { data: state.data, error: state.error, loading: false };
   if (keep && state && state.data !== null) return { data: state.data, error: null, loading: true };
   return { data: null, error: null, loading: true };
+}
+
+/** The people Data Explorer knows by a name or username starting with ``q``, once typing pauses. */
+export function usePeople(api: Api, q: string) {
+  const [found, setFound] = useState<Person[]>([]);
+  useEffect(() => {
+    if (!q.trim()) return undefined;
+    const t = setTimeout(() => api.findPeople(q).then(setFound, () => setFound([])), 200);
+    return () => clearTimeout(t);
+  }, [q, api]);
+  return q.trim() ? found : [];
+}
+
+/** People to pick from, or ``empty`` when there are none. With ``needsXnat``, someone XNAT doesn't
+    know yet can't be picked. */
+export function PeopleFound({
+  people,
+  onPick,
+  empty,
+  needsXnat,
+}: {
+  people: Person[];
+  onPick: (p: Person) => void;
+  empty: ReactNode;
+  needsXnat?: boolean;
+}) {
+  return (
+    <div className="suggest" role="listbox" aria-label="People">
+      {people.map((p) => (
+        <button
+          key={p.username}
+          className="li"
+          role="option"
+          aria-selected={false}
+          disabled={needsXnat && p.xnat === false}
+          onClick={() => onPick(p)}
+        >
+          <Avatar name={p.name || p.username} />
+          <span className="row-main">
+            <span style={{ fontWeight: 600 }}>{p.name || p.username}</span>
+            <span className="row-l2">
+              {p.username}
+              {needsXnat && p.xnat === false ? ' · no XNAT account yet' : ''}
+            </span>
+          </span>
+        </button>
+      ))}
+      {!people.length && (
+        <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
+          {empty}
+        </p>
+      )}
+    </div>
+  );
 }
 
 /** Calls ``fn`` every ``ms`` while ``ms`` is set. */

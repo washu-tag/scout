@@ -17,7 +17,6 @@ import type {
   ItemResult,
   ItemState,
   Member,
-  Person,
   QcResult,
   Run,
   Session,
@@ -29,7 +28,19 @@ import type {
   WorklistPatch,
   WorklistSummary,
 } from './types';
-import { Avatar, Icon, MenuButton, Modal, Notice, Pill, Tile, usePoll, useSessions } from './ui';
+import {
+  Avatar,
+  Icon,
+  MenuButton,
+  Modal,
+  Notice,
+  PeopleFound,
+  Pill,
+  Tile,
+  usePeople,
+  usePoll,
+  useSessions,
+} from './ui';
 
 interface KindInfo {
   label: string;
@@ -573,21 +584,11 @@ export function ShareModal({
   const owner = w.role === 'owner';
   const [q, setQ] = useState('');
   const [role, setRole] = useState<Member['role']>('reader');
-  const [found, setFound] = useState<Person[]>([]);
-  const api = ctx.api;
-  useEffect(() => {
-    if (!q.trim()) return undefined;
-    const t = setTimeout(() => api.findPeople(q).then(setFound, () => setFound([])), 200);
-    return () => clearTimeout(t);
-  }, [q, api]);
-  const query = (value: string) => {
-    setQ(value);
-    if (!value.trim()) setFound([]);
-  };
+  const found = usePeople(ctx.api, q);
   const add = (username: string | null) => {
     const u = (username || q).trim();
     if (!u) return;
-    query('');
+    setQ('');
     wl.share(u, role);
   };
   const leave = async () => {
@@ -629,7 +630,7 @@ export function ShareModal({
                 autoComplete="off"
                 placeholder="Add people by name or username"
                 value={q}
-                onChange={(ev) => query(ev.target.value)}
+                onChange={(ev) => setQ(ev.target.value)}
                 onKeyDown={(ev) => {
                   if (ev.key === 'Enter')
                     add(suggestions.length === 1 ? suggestions[0].username : null);
@@ -654,27 +655,11 @@ export function ShareModal({
             </button>
           </div>
           {q.trim() && (
-            <div className="suggest" role="listbox" aria-label="People">
-              {suggestions.map((p) => (
-                <button
-                  key={p.username}
-                  className="li"
-                  role="option"
-                  onClick={() => add(p.username)}
-                >
-                  <Avatar name={p.name || p.username} />
-                  <span className="row-main">
-                    <span style={{ fontWeight: 600 }}>{p.name || p.username}</span>
-                    <span className="row-l2">{p.username}</span>
-                  </span>
-                </button>
-              ))}
-              {!suggestions.length && (
-                <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-                  No one by that name has opened Data Explorer yet. Add “{q.trim()}” as a username.
-                </p>
-              )}
-            </div>
+            <PeopleFound
+              people={suggestions}
+              onPick={(p) => add(p.username)}
+              empty={`No one by that name has opened Data Explorer yet. Add “${q.trim()}” as a username.`}
+            />
           )}
         </>
       )}

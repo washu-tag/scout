@@ -1,5 +1,5 @@
 /* Data Explorer home, the project tables (sessions, people, incoming) and the selection tray. */
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
 import { TypeBar, TypeLegend, modColor, splitCounts } from './charts';
@@ -26,6 +26,7 @@ import {
   Mod,
   Notice,
   Pager,
+  PeopleFound,
   Pill,
   RolePill,
   SessionThumb,
@@ -37,6 +38,7 @@ import {
   Tile,
   useDebounced,
   useLoad,
+  usePeople,
   usePage,
   useSessions,
   useSlow,
@@ -761,16 +763,11 @@ function AddPeople({
   onSave: Save;
 }) {
   const [q, setQ] = useState('');
-  const [found, setFound] = useState<Person[]>([]);
   const [who, setWho] = useState<Person | null>(null);
   const [role, setRole] = useState<ProjectRole>('member');
   const [busy, setBusy] = useState(false);
   const api = ctx.api;
-  useEffect(() => {
-    if (!q.trim()) return undefined;
-    const t = setTimeout(() => api.findPeople(q).then(setFound, () => setFound([])), 200);
-    return () => clearTimeout(t);
-  }, [q, api]);
+  const found = usePeople(api, q);
   const suggestions = found.filter(
     (p) => !members.some((m) => m.login === (p.login ?? p.username)),
   );
@@ -830,38 +827,15 @@ function AddPeople({
                 autoComplete="off"
                 placeholder="Name or username"
                 value={q}
-                onChange={(ev) => {
-                  setQ(ev.target.value);
-                  if (!ev.target.value.trim()) setFound([]);
-                }}
+                onChange={(ev) => setQ(ev.target.value)}
               />
               {q.trim() && (
-                <div className="suggest" role="listbox" aria-label="People">
-                  {suggestions.map((p) => (
-                    <button
-                      key={p.username}
-                      className="li"
-                      role="option"
-                      aria-selected={false}
-                      disabled={p.xnat === false}
-                      onClick={() => setWho(p)}
-                    >
-                      <Avatar name={p.name || p.username} />
-                      <span className="row-main">
-                        <span style={{ fontWeight: 600 }}>{p.name || p.username}</span>
-                        <span className="row-l2">
-                          {p.username}
-                          {p.xnat === false ? ' · no XNAT account yet' : ''}
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                  {!suggestions.length && (
-                    <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
-                      No one by that name has opened Data Explorer yet.
-                    </p>
-                  )}
-                </div>
+                <PeopleFound
+                  people={suggestions}
+                  onPick={setWho}
+                  empty="No one by that name has opened Data Explorer yet."
+                  needsXnat
+                />
               )}
             </div>
           </>
