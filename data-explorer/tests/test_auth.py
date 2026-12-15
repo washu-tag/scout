@@ -529,7 +529,7 @@ def test_a_session_reaches_xnat_with_a_token_exchanged_for_it(monkeypatch):
     monkeypatch.setattr(xnat, "get", get)
     client = signed_in_with(keycloak)
     for _ in range(2):
-        assert client.get("/api/xnat/data/projects").status_code == 200
+        assert client.get("/api/sessions/E1/scans/2/thumbnail").status_code == 200
     assert tokens == ["for-xnat", "for-xnat"]
     assert [f["grant_type"] for f in keycloak.forms] == [REFRESH, EXCHANGE]
     assert keycloak.forms[1]["scope"] == "xnat-audience"
@@ -539,14 +539,14 @@ def test_a_session_whose_access_token_fails_its_checks_signs_in_again(monkeypatc
     keycloak = Keycloak(
         **{REFRESH: {"access_token": access(azp="x"), "expires_in": 300}}
     )
-    response = signed_in_with(keycloak).get("/api/xnat/data/projects")
+    response = signed_in_with(keycloak).get("/api/sessions/E1/scans/2/thumbnail")
     assert response.status_code == SIGN_IN_STATUS
     assert [f["grant_type"] for f in keycloak.forms] == [REFRESH]
 
 
 def test_an_ended_session_answers_440_and_clears_its_cookie():
     response = signed_in_with(Keycloak(**{REFRESH: refused()})).get(
-        "/api/xnat/data/projects"
+        "/api/sessions/E1/scans/2/thumbnail"
     )
     assert response.status_code == SIGN_IN_STATUS
     assert "Max-Age=0" in set_cookie(response, SESSION_COOKIE)
@@ -554,7 +554,7 @@ def test_an_ended_session_answers_440_and_clears_its_cookie():
 
 def test_keycloak_refusing_the_app_keeps_the_session():
     keycloak = Keycloak(**{REFRESH: refused(400, "invalid_client")})
-    response = signed_in_with(keycloak).get("/api/xnat/data/projects")
+    response = signed_in_with(keycloak).get("/api/sessions/E1/scans/2/thumbnail")
     assert response.status_code == 502
     assert "set-cookie" not in response.headers
 
@@ -567,7 +567,9 @@ def test_a_request_without_a_sessions_refresh_token_signs_in_again(session):
     app, client = app_with(keycloak)
     if session is not None:
         client.cookies.set(SESSION_COOKIE, app.state.cookies.seal(session))
-    assert client.get("/api/xnat/data/projects").status_code == SIGN_IN_STATUS
+    assert (
+        client.get("/api/sessions/E1/scans/2/thumbnail").status_code == SIGN_IN_STATUS
+    )
     assert keycloak.forms == []
 
 
@@ -603,7 +605,7 @@ def test_a_renewed_refresh_token_is_kept_on_a_route_that_answers_itself(monkeypa
     client.cookies.set(
         SESSION_COOKIE, app.state.cookies.seal({"rt": "old", "name": "J"})
     )
-    response = client.get("/api/xnat/data/projects")
+    response = client.get("/api/sessions/E1/scans/2/thumbnail")
     assert response.status_code == 200
     sealed = response.cookies.get(SESSION_COOKIE).strip('"')
     assert app.state.cookies.open(sealed, 60) == {"rt": "renewed", "name": "J"}

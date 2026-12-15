@@ -388,7 +388,7 @@ export function liveApi(): Api {
         throw e;
       }
     },
-    thumb: (eid, scan) => `/api/xnat/xapi/experiments/${eid}/scan/${enc(scan.id)}/thumbnail`,
+    thumb: (eid, scan) => `/api/sessions/${enc(eid)}/scans/${enc(scan.id)}/thumbnail`,
     recent: () => readRecent(),
     xnatUrl: () => me?.xnatUrl || '',
   };

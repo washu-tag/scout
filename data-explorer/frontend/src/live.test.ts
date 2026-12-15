@@ -56,6 +56,7 @@ describe('live XNAT', () => {
     expect((await api.extras('E1')).assessors[0].tone).toBe('rose');
     expect(calls).toContain('/api/sessions/E1/scans/3/dicom?project=P1');
     expect(calls.filter((c) => c.startsWith('/api/xnat'))).toEqual([]);
+    expect(api.thumb('E1', { id: '3 a' } as Scan)).toBe('/api/sessions/E1/scans/3%20a/thumbnail');
   });
 
   it('asks only for pages the server takes', async () => {

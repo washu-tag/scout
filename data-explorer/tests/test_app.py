@@ -56,9 +56,7 @@ def client(tmp_path):
     "path",
     [
         "/data/projects",
-        "/data/projects/PULM_NODULE/subjects",
         "/data/projects/201601/users",
-        "/data/experiments",
         "/data/experiments/XNAT_E00001/scans",
         "/data/experiments/XNAT_E00001/scans/2/resources",
         "/data/prearchive/projects",
@@ -84,7 +82,10 @@ def test_allowed_paths(path):
         "/data/services/archive",
         "/xapi/experiments/E/scan/1/snapshot/4X4",
         "/data/experiments/E/scans/1/resources/DICOM/files/1.dcm",
-        "/data/projects/P 1/subjects",
+        "/data/projects/P1/subjects",
+        "/data/projects/P1/subjects/S1/experiments",
+        "/data/experiments",
+        "/data/projects/P 1/users",
     ],
 )
 def test_refused_paths(path):
@@ -97,9 +98,13 @@ def test_refused_params():
     with pytest.raises(HTTPException):
         xnat.check_request("/data/projects", {"XNAT_CSRF": "x"})
     with pytest.raises(HTTPException):
-        xnat.check_request("/data/experiments", {"columns": "ID\nX"})
-    assert xnat.check_request("/data/projects", {"owner": "true", "format": "xml"}) == {
-        "owner": "true",
+        xnat.check_request("/data/experiments/E1/scans", {"columns": "ID\nX"})
+    with pytest.raises(HTTPException):
+        xnat.check_request("/data/projects", {"owner": "true"})
+    assert xnat.check_request(
+        "/data/projects", {"accessible": "true", "format": "xml"}
+    ) == {
+        "accessible": "true",
         "format": "json",
     }
 
@@ -148,8 +153,8 @@ def test_a_page_whose_last_part_has_a_dot_still_loads(client):
 
 
 def test_api_needs_session_and_is_read_only(client):
-    assert client.get("/api/xnat/data/projects").status_code == 440
-    assert client.post("/api/xnat/data/projects").status_code == 405
+    assert client.get("/api/sessions/E1/scans/2/thumbnail").status_code == 440
+    assert client.post("/api/sessions/E1/scans/2/thumbnail").status_code == 405
     assert (
         client.put("/api/projects/P1/members/bob", json={"role": "owner"}).status_code
         == 405
@@ -541,12 +546,13 @@ def test_interpreted_filters_keep_only_known_values():
     assert "scan_all" in llm.schema(vocab)["required"]
 
 
-def test_the_xnat_proxy_takes_no_scan_type_filter():
+def test_xnat_reads_take_no_scan_type_filter():
     # XNAT's REST scan-type filter reads every session's scans: tens of seconds at scale.
     for value in ("*t1 post*", "*a,b*"):
         with pytest.raises(HTTPException):
             xnat.check_request(
-                "/data/experiments", {"xnat:imageSessionData/scans/scan/type": value}
+                "/data/experiments/E1/scans",
+                {"xnat:imageSessionData/scans/scan/type": value},
             )
 
 
@@ -730,7 +736,10 @@ def test_worklist_writes_need_same_origin(client, origin):
         client.put("/api/worklists/x/items/E1", json={}, headers=origin).status_code
         == 440
     )
-    assert client.delete("/api/xnat/data/projects", headers=origin).status_code == 440
+    assert (
+        client.delete("/api/sessions/E1/scans/2/thumbnail", headers=origin).status_code
+        == 440
+    )
 
 
 def test_openai_style_model_gets_a_json_schema_and_the_key(monkeypatch):

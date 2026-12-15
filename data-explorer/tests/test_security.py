@@ -53,7 +53,7 @@ def test_xnat_calls_carry_a_token_exchanged_for_xnat(xnat_calls):
     app.state.verifier.verify = lambda token: User(username="alice", token=token)
     client = TestClient(app)
     client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
-    assert client.get("/api/xnat/data/projects").status_code == 200
+    assert client.get("/api/sessions/E1/scans").status_code == 200
     assert exchanged == [("app-token", XNAT_SCOPE)]
     assert xnat_calls[0][2] == "Bearer xnat-token"
 
@@ -61,7 +61,7 @@ def test_xnat_calls_carry_a_token_exchanged_for_xnat(xnat_calls):
 @pytest.mark.parametrize(
     "path", ["/data/projects/../users", "/data/projects/./P1/subjects"]
 )
-def test_the_xnat_proxy_refuses_dot_segments(path):
+def test_xnat_reads_refuse_dot_segments(path):
     with pytest.raises(HTTPException) as exc:
         xnat.check_request(path, {})
     assert exc.value.status_code == 404
@@ -69,7 +69,7 @@ def test_the_xnat_proxy_refuses_dot_segments(path):
 
 def test_an_encoded_dot_segment_never_reaches_xnat(xnat_calls, signed_in):
     client = signed_in("alice")
-    assert client.get("/api/xnat/data/projects/%2E%2E/users").status_code == 404
+    assert client.get("/api/projects/%2E%2E/people").status_code == 404
     assert xnat_calls == []
 
 
@@ -165,15 +165,28 @@ def test_an_oversized_body_is_refused(signed_in):
     assert response.status_code == 413
 
 
-def test_proxied_images_are_not_cached(monkeypatch, signed_in):
+def test_a_scan_thumbnail_is_read_as_the_user_and_not_cached(monkeypatch, signed_in):
+    asked = []
+
     async def fetch(settings, token, path, query, limit):
+        asked.append(path)
         return b"\x89PNG", "image/png"
 
     monkeypatch.setattr(xnat, "fetch", fetch)
     client = signed_in("alice")
-    response = client.get("/api/xnat/xapi/experiments/E1/scan/2/thumbnail")
+    response = client.get("/api/sessions/E1/scans/AXIAL%20CHEST,2/thumbnail")
     assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
     assert response.headers["cache-control"] == "no-store"
+    assert asked == ["/xapi/experiments/E1/scan/AXIAL CHEST,2/thumbnail"]
+    assert client.get("/api/sessions/E1/scans/..%2Fx/thumbnail").status_code == 404
+    assert len(asked) == 1
+
+
+def test_xnat_is_not_open_to_the_page_beyond_the_app_s_own_reads(xnat_calls, signed_in):
+    client = signed_in("alice")
+    assert client.get("/api/xnat/data/projects").status_code == 404
+    assert xnat_calls == []
 
 
 def test_saved_search_reads_take_only_names_xnat_gave(xnat_calls):
@@ -398,6 +411,8 @@ def test_every_write_route_takes_only_same_origin_json(signed_in):
             assert form.status_code == 405, (method, path)
     for method in ("POST", "PUT", "PATCH", "DELETE"):
         assert (
-            client.request(method, "/api/xnat/data/projects", json={}).status_code
+            client.request(
+                method, "/api/sessions/E1/scans/2/thumbnail", json={}
+            ).status_code
             == 405
         )

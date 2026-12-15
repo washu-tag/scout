@@ -30,9 +30,7 @@ ALLOWED_PATHS = [
     re.compile(p)
     for p in (
         r"^/data/projects$",
-        rf"^/data/projects/{ID}/(subjects|users)$",
-        rf"^/data/projects/{ID}/subjects/{ID}/experiments$",
-        r"^/data/experiments$",
+        rf"^/data/projects/{ID}/users$",
         rf"^/data/experiments/{ID}/(scans|assessors|resources|files)$",
         rf"^/data/experiments/{ID}/scans/{LABEL}/resources$",
         rf"^/data/experiments/{ID}/scans/{LABEL}/resources/{LABEL}/files$",
@@ -45,12 +43,7 @@ ALLOWED_PATHS = [
 ALLOWED_PARAMS = {
     "format",
     "columns",
-    "xsiType",
-    "owner",
-    "member",
-    "collaborator",
     "accessible",
-    "limit",
     "all",
     "src",
     "permissions",

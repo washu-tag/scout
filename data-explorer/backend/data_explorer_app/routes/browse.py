@@ -1,5 +1,5 @@
-"""Reading XNAT as the signed-in user: projects, their sessions and subjects, a session, Find,
-the quick search, and the allowlisted proxy; and the one field the app writes on a scan."""
+"""Reading XNAT as the signed-in user: projects, their sessions and subjects, a session and its
+scans, Find and the quick search; and the one field the app writes on a scan."""
 
 import asyncio
 import logging
@@ -36,11 +36,6 @@ async def one_session(viewer: search.Viewer, session_id: str) -> dict:
     if not found:
         raise HTTPException(404, NOT_YOURS)
     return found
-
-
-@router.get("/xnat/{path:path}")
-async def xnat_get(path: str, request: Request, user: CurrentUser, settings: Config):
-    return await xnat.get(settings, user.token, "/" + path, dict(request.query_params))
 
 
 @router.get("/projects")
@@ -195,6 +190,18 @@ async def dicom_header(
             settings, user.token, project, session_id, scan_id
         )
     }
+
+
+@router.get("/sessions/{session_id}/scans/{scan_id}/thumbnail")
+async def scan_thumbnail(
+    session_id: str, scan_id: str, user: CurrentUser, settings: Config
+):
+    return await xnat.get(
+        settings,
+        user.token,
+        f"/xapi/experiments/{session_id}/scan/{scan_id}/thumbnail",
+        {},
+    )
 
 
 @router.get("/sessions/{session_id}/files")
