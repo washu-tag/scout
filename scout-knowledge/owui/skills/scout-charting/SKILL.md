@@ -99,5 +99,6 @@ scout_get_chart_data(chart_id="p_...")
 ```
 
 Rules:
-- **Do not re-chart or restate.** The user is already looking at the chart and you already have the rows; don't call `scout_chart_sql` again unless they ask for a new or different chart, and don't dump the table or SQL back into your reply.
+- **Do not re-chart or restate.** The user is already looking at the chart; don't call `scout_chart_sql` again unless they ask for a new or different chart, and don't dump the table or SQL back into your reply.
+- **A long chart's rows are cut.** When the result says it shows only some rows, get totals, extremes and trends from `scout_query_sql` aggregates over the chart's SQL before you describe them.
 - **Response: analysis only.** Patterns, outliers, notable groupings, and follow-up questions worth asking of the data.
