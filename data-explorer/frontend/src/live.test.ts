@@ -168,24 +168,24 @@ describe('per-view reads', () => {
     ]);
   });
 
-  it('shows one subject per label in Inactive projects when the site merges them', async () => {
+  it("shows Inactive projects' subjects as the server merged and paged them", async () => {
+    const merged = {
+      total: 2,
+      page: 1,
+      size: 50,
+      merged: true,
+      rows: [
+        { id: 'label:PAT1', label: 'PAT1', project: 'PI', projects: ['PI', 'PJ'], subjects: 2 },
+        { id: 'label:PAT2', label: 'PAT2', project: 'PI', projects: ['PI'], subjects: 1 },
+      ],
+    };
     serve({
       'GET /api/me': { username: 'u', name: 'U', mergeInactiveSubjects: true },
-      'GET /api/projects/~inactive/subjects': {
-        total: 3,
-        page: 1,
-        size: 50,
-        rows: [
-          { id: 'S1', label: 'PAT1' },
-          { id: 'S7', label: 'PAT1' },
-          { id: 'S2', label: 'PAT2' },
-        ],
-      },
+      'GET /api/projects/~inactive/subjects': merged,
     });
     const api = liveApi();
     await api.me();
-    const page = await api.projectSubjects('~inactive', {});
-    expect(page.rows.map((s) => s.id)).toEqual(['label:PAT1', 'label:PAT2']);
+    expect(await api.projectSubjects('~inactive', {})).toEqual(merged);
   });
 
   it('looks sessions up a thousand at a time, asking only about ones not just seen', async () => {

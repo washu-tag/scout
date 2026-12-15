@@ -1,5 +1,5 @@
 /* Live XNAT, read through the app's backend as the signed-in user. */
-import { INACTIVE, foldInactive, foldSession, inactiveParts, xnatProject } from './inactive';
+import { foldInactive, foldSession, inactiveParts, xnatProject } from './inactive';
 import { ApiError, getJson, send, uuid } from './http';
 import { readRecent, remoteLists } from './lists';
 import type {
@@ -28,7 +28,6 @@ import type {
   Session,
   SessionPage,
   SessionQuery,
-  Subject,
   SubjectPage,
   SubjectQuery,
 } from './types';
@@ -140,16 +139,7 @@ export function liveApi(): Api {
     },
     projectSubjects: (pid, q: SubjectQuery) => {
       const url = `/api/projects/${enc(pid)}/subjects${query({ ...q })}`;
-      return fresh('subjp:' + url, async () => {
-        const page = await getJson<SubjectPage>(url);
-        if (pid !== INACTIVE || !me?.mergeInactiveSubjects) return page;
-        const rows = new Map<string, Subject>();
-        for (const s of page.rows) {
-          const id = 'label:' + s.label;
-          if (!rows.has(id)) rows.set(id, { ...s, id });
-        }
-        return { ...page, rows: [...rows.values()] };
-      });
+      return fresh('subjp:' + url, () => getJson<SubjectPage>(url));
     },
     subjectSessions: (pid, sid) =>
       fresh(`subjs:${pid}/${sid}`, async () => {
