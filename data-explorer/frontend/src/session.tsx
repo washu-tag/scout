@@ -278,6 +278,7 @@ export function QualitySelect({ ctx, session, scan }: { ctx: Ctx; session: Sessi
         id={`q-${sessionId}-${scan.id}`}
         className={`q t-${QTONE[q] || 'slate'}`}
         value={q}
+        disabled={ctx.savingQuality.has(sessionId + '/' + scan.id)}
         onChange={(ev) => ctx.setQuality(sessionId, scan.id, ev.target.value)}
       >
         {['usable', 'questionable', 'unusable'].map((v) => (

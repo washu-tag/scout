@@ -463,6 +463,100 @@ describe('the sample site', () => {
     expect(result.scans).toMatchObject({ [id(first)]: 'usable', [id(second)]: 'unusable' });
   });
 
+  describe('one rating write per scan across every control', () => {
+    async function rating() {
+      const api = sampleApi();
+      const me = await api.me();
+      const [s] = await someSessions(api, 1);
+      const answers: ((ok: boolean) => void)[] = [];
+      const quality = vi.spyOn(api, 'setScanQuality').mockImplementation(
+        () =>
+          new Promise((ok, no) => {
+            answers.push((good) => (good ? ok(null) : no(new Error('XNAT said no.'))));
+          }),
+      );
+      const kept = vi.spyOn(api, 'setItem');
+      const xnat = new Map((await api.scans(s.id)).map((x) => [x.id, x.quality || '']));
+      await api.createList({ name: 'Solo QC', kind: 'qc', items: [{ session: s.id }] });
+      await openInWorklist(api, me, 'Solo QC', s.label);
+      const panel = await screen.findByRole('region', { name: 'Scan QC' }, { timeout: 3000 });
+      const scans = await within(panel).findAllByRole(
+        'button',
+        { name: /^Scan \S+, / },
+        { timeout: 3000 },
+      );
+      const id = (b: HTMLElement) =>
+        b.getAttribute('aria-label')!.replace(/^Scan (\S+), .*$/, '$1');
+      const radio = (label: string) =>
+        within(screen.getByRole('region', { name: 'Scan QC' })).getByRole('radio', {
+          name: label,
+        });
+      const pick = (label: string) => act(async () => fireEvent.click(radio(label)));
+      const answer = (n: number, ok: boolean) => act(async () => answers[n](ok));
+      return { s, xnat, quality, kept, panel, scans, id, radio, pick, answer };
+    }
+
+    it("locks the scan page's select while scan QC writes, and the other way round", async () => {
+      const { quality, scans, id, radio, pick, answer } = await rating();
+      await pick('Usable');
+      await answer(0, true);
+      await act(async () => fireEvent.keyDown(window, { key: 'o' }));
+      const select = await screen.findByRole(
+        'combobox',
+        { name: `Quality of scan ${id(scans[0])}` },
+        { timeout: 3000 },
+      );
+      await pick('Questionable');
+      expect(select).toBeDisabled();
+      await act(async () => fireEvent.change(select, { target: { value: 'unusable' } }));
+      expect(quality).toHaveBeenCalledTimes(2);
+      await answer(1, false);
+      expect(select).toHaveValue('usable');
+      expect(radio('Usable')).toHaveAttribute('aria-checked', 'true');
+      await act(async () => fireEvent.change(select, { target: { value: 'unusable' } }));
+      expect(radio('Questionable')).toBeDisabled();
+      await answer(2, true);
+      expect(radio('Unusable')).toHaveAttribute('aria-checked', 'true');
+    });
+
+    it('restores each scan to what XNAT last took when writes to two scans fail', async () => {
+      const { xnat, kept, scans, id, pick, answer } = await rating();
+      await pick('Usable');
+      await answer(0, true);
+      await pick('Questionable');
+      await act(async () => fireEvent.click(scans[1]));
+      await pick('Unusable');
+      await answer(2, false);
+      await answer(1, false);
+      await act(async () => fireEvent.keyDown(window, { key: 'p' }));
+      await waitFor(() => expect(kept).toHaveBeenCalled());
+      const result = kept.mock.calls[0][2].result as { scans: Record<string, string> };
+      expect(result.scans[id(scans[0])]).toBe('usable');
+      expect(result.scans[id(scans[1])] || '').toBe(xnat.get(id(scans[1])));
+    });
+
+    it('keeps a rating being written when the reader leaves scan QC and comes back', async () => {
+      const { s, kept, radio, pick, answer } = await rating();
+      await pick('Unusable');
+      const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+      await act(async () =>
+        fireEvent.click(within(crumbs).getByRole('button', { name: 'Data Explorer' })),
+      );
+      const card = await screen.findByText('Solo QC', {}, { timeout: 3000 });
+      await act(async () => fireEvent.click(card));
+      const row = await screen.findByText(s.label, {}, { timeout: 3000 });
+      await act(async () => fireEvent.click(row));
+      const panel = await screen.findByRole('region', { name: 'Scan QC' }, { timeout: 3000 });
+      await within(panel).findAllByRole('button', { name: /^Scan \S+, / }, { timeout: 3000 });
+      expect(radio('Questionable')).toBeDisabled();
+      await act(async () => fireEvent.keyDown(window, { key: 'p' }));
+      expect(kept).not.toHaveBeenCalled();
+      await answer(0, false);
+      expect(radio('Unusable')).not.toHaveAttribute('aria-checked', 'true');
+      expect(radio('Questionable')).toBeEnabled();
+    });
+  });
+
   it("shows scan QC without the session's page below it", async () => {
     const api = sampleApi();
     const me = await api.me();

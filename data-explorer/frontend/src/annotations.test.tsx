@@ -77,6 +77,7 @@ const ctx = (on?: string) =>
     nav: vi.fn(),
     toast: vi.fn(),
     quality: {},
+    savingQuality: new Set(),
     setQuality: vi.fn(),
   }) as unknown as Ctx;
 
