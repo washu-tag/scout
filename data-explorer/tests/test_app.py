@@ -743,6 +743,35 @@ def test_a_passing_xnat_failure_doesnt_hide_launching(fake, signed_in):
     assert client.get("/api/me").json()["canLaunch"] is True
 
 
+def test_a_passing_failure_that_names_the_jobid_column_isnt_kept(fake, signed_in):
+    client = signed_in(allow_launch=True)
+    fake.workflows_down = "Temporary database outage while reading column jobId"
+    assert client.get("/api/me").json()["canLaunch"] is False
+    fake.workflows_down = False
+    assert client.get("/api/me").json()["canLaunch"] is True
+
+
+@pytest.mark.parametrize(
+    "answer, kept",
+    [
+        ("No column corresponding to jobId", True),
+        ("SortOrFilterException: No column corresponding to jobid", True),
+        ("SortOrFilterException: Filtering on column jobId is not allowed", True),
+        ("Filtering on column wfid is not allowed", False),
+        ("No column corresponding to jobIdentity", False),
+        ("Column jobId could not be read: connection reset", False),
+    ],
+)
+def test_only_xnats_unknown_jobid_filter_answer_is_kept_as_no(
+    fake, signed_in, answer, kept
+):
+    client = signed_in(allow_launch=True)
+    fake.workflows_down = answer
+    assert client.get("/api/me").json()["canLaunch"] is False
+    fake.workflows_down = False
+    assert client.get("/api/me").json()["canLaunch"] is not kept
+
+
 def test_the_page_shows_downloads_unless_the_site_hides_them(monkeypatch, signed_in):
     assert signed_in().get("/api/me").json()["showDownloads"] is True
     monkeypatch.setenv("DATA_EXPLORER_SHOW_DOWNLOADS", "false")
