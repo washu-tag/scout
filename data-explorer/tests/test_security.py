@@ -416,3 +416,16 @@ def test_every_write_route_takes_only_same_origin_json(signed_in):
             ).status_code
             == 405
         )
+
+
+def test_the_viewer_browser_test_runs_under_the_apps_policy():
+    import re
+    from pathlib import Path
+
+    from data_explorer_app.app import content_security_policy
+
+    viewer = Path(__file__).parents[1] / "frontend" / "e2e" / "viewer.test.ts"
+    block = viewer.read_text().split("const CSP =", 1)[1].split(";\n", 1)[0]
+    copied = "".join(re.findall(r'"([^"]*)"', block))
+    policy = content_security_policy(Settings()).rsplit("; frame-ancestors", 1)[0]
+    assert copied == policy

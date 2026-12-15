@@ -9,7 +9,8 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const FRONTEND = fileURLToPath(new URL('..', import.meta.url));
-// The backend's policy (content_security_policy in data_explorer_app/app.py), less frame-ancestors.
+// The backend's policy (content_security_policy in data_explorer_app/app.py), less frame-ancestors;
+// tests/test_security.py checks the two match.
 const CSP =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; " +
   "img-src 'self' data: blob:; style-src 'self'; font-src 'self'; frame-src 'none'; " +
