@@ -681,6 +681,32 @@ describe('run logs', () => {
     expect(await within(panel).findByText('boom')).toBeInTheDocument();
   });
 
+  it("open each session's failed run as the reader moves to the next", async () => {
+    const api = sampleApi();
+    const [s, t] = await someSessions(api, 2);
+    await processList(api, [s, t]);
+    api.runs = async () =>
+      [s, t].map((x, n) => ({
+        id: 7 + n,
+        session: x.id,
+        wrapperId: 4,
+        at: Date.now(),
+        ...ranAs('Failed'),
+      }));
+    api.runLog = async (id) => ({
+      text: id === 7 ? 'boom A\n' : 'boom B\n',
+      since: null,
+      done: true,
+      whole: true,
+      tooLarge: false,
+    });
+    const panel = await openItem(api, s);
+    expect(await within(panel).findByText('boom A')).toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Next' })));
+    const next = await screen.findByRole('region', { name: 'Processing' });
+    expect(await within(next).findByText('boom B', {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+
   it('show one log for a run on Kubernetes, which keeps stdout and stderr together', async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);

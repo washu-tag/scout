@@ -127,7 +127,7 @@ and namespace use the `data-explorer` id too.
   the reader can't see; the reader decides, nothing waits on a clock). For a scan command that
   starts only the scans the launch took with no workflow yet, and only once the runs of that
   launch name the scan of each workflow it has, since XNAT's workflow listing doesn't name a
-  scan; until a queued workflow has its run, nothing is offered. The scans a rerun or a start
+  scan; until a queued workflow has its run, nothing is offered, nor is a scan or session that a run of a launch neither listing names is on, since that run may be the target. The scans a rerun or a start
   again runs on are fixed when its run sheet opens, and a sheet left with none of a session's
   scans offers no run, never every scan. A launch sends every target to the backend in one
   request, up to 1,000 sessions, its scans grouped by session (one too large for the 1 MiB
@@ -169,8 +169,8 @@ and namespace use the `data-explorer` id too.
   else its workflow's, and its workflow's too where the run was read going but the workflow has
   since ended (a workflow ends a few seconds after its run, as it finalizes); one that ended
   without a run did not start. A launch's targets on a session are resolved once into records
-  of that state, one per workflow or run XNAT shows (its workflow and run listings may be read
-  at different moments, so a run whose workflow a read missed is still a target), with one for
+  of that state, one per workflow or run XNAT shows, however often its listings repeat one (its workflow and run listings may be read
+  at different moments, so a run whose workflow a read missed is still a target, and a run takes the launch of the workflow it names where its own listing missed it), with one for
   each target it expected that has neither yet and each XNAT refused, and everything reads them or the runs as they stand: a worklist item's state (its
   going run, else the worst way its targets ended, so a target known only by its workflow
   counts), the run tables, waits and polling, and which scans a rerun, a start again or a cancel

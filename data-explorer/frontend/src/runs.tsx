@@ -506,9 +506,13 @@ export function launches(
     m.set(key, l);
     return l;
   };
+  const listed = new Map(targets.map((t) => [t.workflow, t]));
   for (const t of targets) add(t, `wf:${t.workflow}`, ms(t.at)).targets.push(t);
-  for (const r of runs)
-    add(r, r.workflow ? `wf:${r.workflow}` : `run:${r.id}`, launchedAt(r)).runs.push(r);
+  for (const r of runs) {
+    const t = r.workflow ? listed.get(r.workflow) : undefined;
+    const as = { ...r, launch: r.launch || t?.launch, madeIn: r.madeIn || t?.madeIn };
+    add(as, r.workflow ? `wf:${r.workflow}` : `run:${r.id}`, launchedAt(r)).runs.push(r);
+  }
   return [...m.values()]
     .map((l) => {
       const records = listedRecords(l.targets, l.runs);

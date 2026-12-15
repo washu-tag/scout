@@ -139,11 +139,13 @@ const placeholder = (
 });
 const ofRun = <R extends Run>(r: R, t: LaunchTarget | null = null): Resolved<R> => {
   const { status, phase, outcome } = t ? effective(t, r) : r;
+  const launch = r.launch || t?.launch || '';
+  const run = t ? runAsIs(r, t) : r;
   return {
     kind: 'target',
-    launch: r.launch || '',
+    launch,
     session: r.session,
-    run: t ? runAsIs(r, t) : r,
+    run: run.launch === launch ? run : { ...run, launch },
     workflow: t,
     scan: r.scan ?? null,
     status,
@@ -166,17 +168,23 @@ const ofWorkflow = <R extends Run>(t: LaunchTarget): Resolved<R> => ({
   made: t.made,
   reason: t.phase === 'final' && !t.made ? t.reason : '',
 });
+/** Each entry once, by its key, the last one listed where XNAT lists it more than once. */
+const once = <T>(xs: T[], key: (x: T) => string) => [
+  ...new Map(xs.map((x) => [key(x), x])).values(),
+];
 /** The workflows XNAT listed and the runs it shows, resolved once: each workflow with its run,
  and each run whose workflow isn't listed, as XNAT's two listings may be read at different
- moments. */
+ moments; each workflow, and each run without one, counted once, as a listing read page by page
+ may repeat one. A run takes the launch of the workflow it names where its own listing missed
+ it. */
 export function listedRecords<R extends Run>(targets: LaunchTarget[], runs: R[]): Resolved<R>[] {
-  const ran = byWorkflow(runs);
-  const listed = new Set(targets.map((t) => t.workflow));
+  const ts = once(targets, (t) => t.workflow);
+  const rs = once(runs, (r) => (r.workflow ? `wf:${r.workflow}` : `run:${r.id}`));
+  const ran = byWorkflow(rs);
+  const listed = new Set(ts.map((t) => t.workflow));
   return [
-    ...targets.map((t) =>
-      ran.has(t.workflow) ? ofRun(ran.get(t.workflow)!, t) : ofWorkflow<R>(t),
-    ),
-    ...runs.filter((r) => !r.workflow || !listed.has(r.workflow)).map((r) => ofRun(r)),
+    ...ts.map((t) => (ran.has(t.workflow) ? ofRun(ran.get(t.workflow)!, t) : ofWorkflow<R>(t))),
+    ...rs.filter((r) => !r.workflow || !listed.has(r.workflow)).map((r) => ofRun(r)),
   ];
 }
 /** A launch's targets on a session: the records of it (``read`` once its workflows are), one for
@@ -325,20 +333,28 @@ export const runState = (it: ItemLaunch, runs: Run[] | undefined) => stateOf(res
  read: the one case where it may be run again before it settles. */
 export const noWorkflowYet = (it: ItemLaunch, runs: Run[] = []) =>
   resolvedOf(it, runs).some((r) => r.kind === 'missing');
+/** The runs on an item whose launch neither XNAT's runs listing nor a workflow of its last launch
+ names: any of them may be a target of that launch. */
+const unplaced = (it: ItemLaunch, runs: Run[]) =>
+  runsOf(listedRecords(it.targets || [], runs)).filter((r) => !r.launch);
 /** The scans of an item's last launch that XNAT took and has no workflow of yet: none unless the
  runs of that launch name the scan of every workflow it has, since XNAT's listing of workflows
- doesn't. */
+ doesn't, and none that a run of an unknown launch is on. */
 export const scansToStart = (it: ItemLaunch, runs: Run[]) => {
   const rs = resolvedOf(it, runs);
   const missing = rs.filter((r) => r.kind === 'missing').length;
   const ran = new Set(rs.flatMap((r) => (r.run?.scan ? [r.run.scan] : [])));
-  const left = (it.launchTargets?.launched || []).filter((x) => !ran.has(x));
+  const unsure = new Set(unplaced(it, runs).flatMap((r) => (r.scan ? [r.scan] : [])));
+  const left = (it.launchTargets?.launched || []).filter((x) => !ran.has(x) && !unsure.has(x));
   return missing > 0 && left.length === missing ? left : [];
 };
 /** Whether an item's last launch may be started again on what XNAT has no workflow of yet: the
- session, or for a scan command, the scans ``scansToStart`` names. */
+ session, where no run of an unknown launch is on it, or for a scan command, the scans
+ ``scansToStart`` names. */
 export const canStartAgain = (it: ItemLaunch, runs: Run[], onScans: boolean) =>
-  onScans ? scansToStart(it, runs).length > 0 : noWorkflowYet(it, runs);
+  onScans
+    ? scansToStart(it, runs).length > 0
+    : noWorkflowYet(it, runs) && !unplaced(it, runs).length;
 /** Why XNAT started nothing, or not everything, of an item's last launch. */
 export const whyNotStarted = (it: ItemLaunch) => settlement(resolvedOf(it, [])).notStarted[0] || '';
 /** The scans of a scan command to run again on an item: those whose last run, as it stands, failed

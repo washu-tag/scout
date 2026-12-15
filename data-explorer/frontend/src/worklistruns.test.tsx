@@ -18,7 +18,7 @@ import {
 } from './runmodel';
 import type { Api, LaunchTarget, LaunchesRead, Run, Worklist, WorklistItem } from './types';
 import { ranAs } from './sample';
-import { launchSummary, useLaunchTargets } from './runs';
+import { launchSummary, launches, useLaunchTargets } from './runs';
 import { useRuns, withTargets } from './worklists';
 
 const HOUR = 60 * 60_000;
@@ -156,6 +156,49 @@ describe("an item's targets, each resolved once", () => {
     expect(runState(ended, [going])).toEqual(['Failed', 'rose', 'final']);
     const still = scanItem(['3', '4'], { targets: [listed('7', 'final'), listed('8', 'live')] });
     expect(runState(still, [going])[2]).toBe('live');
+  });
+
+  it('keeps the launch of a run its workflow names, though the runs listing missed it', () => {
+    const one = scanItem(['3'], { targets: [listed('7', 'final')] });
+    const done = [{ ...run(1, 'Complete', 500, '', '3'), workflow: '7' }];
+    expect(runState(one, done)).toEqual(['Complete', 'emerald', 'final']);
+    expect(noWorkflowYet(one, done)).toBe(false);
+    expect(canStartAgain(one, done, true)).toBe(false);
+    expect(itemRuns(one, done).map((r) => r.launch)).toEqual(['L2']);
+    const placed = (r: Run) => ({ ...r, project: 'P', session: 'E1' });
+    const grouped = launches([placed(done[0])], [{ ...listed('7', 'final'), project: 'P' }]);
+    expect(grouped.map((l) => l.runs.length)).toEqual([1]);
+  });
+
+  it('starts nothing again that a run of an unknown launch may already be running', () => {
+    const half = scanItem(['3', '4'], { targets: [listed('8', 'live')] });
+    const placed = { ...run(1, 'Running', 500, 'L2', '4'), workflow: '8' };
+    const unplaced = { ...run(2, 'Running', 400, '', '3'), workflow: '9' };
+    expect(scansToStart(half, [placed])).toEqual(['3']);
+    expect(scansToStart(half, [placed, unplaced])).toEqual([]);
+    const session = item({ targets: [] });
+    expect(canStartAgain(session, [], false)).toBe(true);
+    expect(canStartAgain(session, [{ ...run(3, 'Running', 400, ''), workflow: '9' }], false)).toBe(
+      false,
+    );
+  });
+
+  it('counts each workflow and run once, however often XNAT lists it', () => {
+    const twice = scanItem(['3', '4'], { targets: [listed('7', 'final'), listed('7', 'final')] });
+    const done = { ...run(1, 'Complete', 500, 'L2', '3'), workflow: '7' };
+    const bare = run(2, 'Complete', 400, 'L2', '4');
+    expect(noWorkflowYet(twice, [done, done])).toBe(true);
+    expect(itemRuns(twice, [done, done, bare, bare]).map((r) => r.id)).toEqual([1, 2]);
+    expect(runState(twice, [done, done])[2]).toBe('live');
+    const placed = (r: Run) => ({ ...r, project: 'P', session: 'E1' });
+    const [l] = launches(
+      [placed(done), placed(done)],
+      [
+        { ...listed('7', 'final'), project: 'P' },
+        { ...listed('7', 'final'), project: 'P' },
+      ],
+    );
+    expect([l.runs.length, l.records.length]).toEqual([1, 1]);
   });
 
   it('counts a run whose workflow the read missed as a target, so no scan is started twice', () => {
