@@ -64,7 +64,7 @@ and namespace use the `data-explorer` id too.
   the worklist; a scan takes one rating at a time from any control, Scan QC's or the scan
   page's, while every control for it waits, also when the reader leaves and comes back, one XNAT
   refuses gives way to the scan's last rating XNAT took, and a verdict waits until every rating
-  is written), **Annotate** (opens the session in XNAT Workstation and counts the SEG,
+  of the session is written and its scans are read), **Annotate** (opens the session in XNAT Workstation and counts the SEG,
   RTSTRUCT and SR scans saved there), or **Process** (an XNAT Container Service command run on every session, below).
 - **Processing** runs XNAT Container Service commands as the signed-in user. Run status is read
   from the containers XNAT shows the user, each with who launched it: their own, and everyone's in

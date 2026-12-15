@@ -383,8 +383,16 @@ function QcPanel({
     void ctx.setQuality(session.id, s.id, v, true);
   };
   const verdict = (v: 'pass' | 'fail') => {
-    if (list.some(saving)) {
+    if ([...ctx.savingQuality].some((k) => k.startsWith(session.id + '/'))) {
       ctx.toast('Saving the ratings first. Try again in a moment.');
+      return;
+    }
+    if (!scans.data) {
+      ctx.toast(
+        scans.error
+          ? "Couldn't read the scans, so no verdict was saved."
+          : 'Reading the scans first. Try again in a moment.',
+      );
       return;
     }
     const all = Object.fromEntries(list.map((s) => [s.id, value(s)]).filter(([, q]) => q));
