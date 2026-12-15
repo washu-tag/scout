@@ -1332,6 +1332,37 @@ describe('the runs page', () => {
     window.history.pushState({}, '', '/');
   });
 
+  it('shows a launch from here as one row over its projects, and others by bulk launch', async () => {
+    const api = { ...sampleApi(), routed: true };
+    const [a, b] = await someSessions(api, 2);
+    const placed = [
+      { ...run(1, a, T, 'Complete', 'j1'), project: 'PULM_NODULE', made: 'here-1' },
+      { ...run(2, b, T + MIN, 'Failed', 'j2'), project: 'LIRADS', made: 'here-1' },
+      { ...run(3, a, T + 2 * MIN, 'Complete', 'j3'), project: 'PULM_NODULE' },
+      { ...run(4, b, T + 3 * MIN, 'Complete', 'j4'), project: 'LIRADS' },
+    ];
+    api.allRuns = async () => ({ runs: placed, failed: [] });
+    window.history.pushState({}, '', '/runs?launch=j1&launch=j2');
+    try {
+      render(<App api={api} me={await api.me()} />);
+      const table = await screen.findByRole('table', {}, { timeout: 3000 });
+      await waitFor(() => expect(within(table).getAllByRole('row').slice(1)).toHaveLength(1));
+      const [row] = within(table).getAllByRole('row').slice(1);
+      expect(within(row).getAllByRole('cell')[1]).toHaveTextContent(
+        'LI-RADS Progression, Pulmonary Nodule Cohort',
+      );
+      expect(row).toHaveTextContent('1 complete · 1 failed');
+      await act(async () =>
+        fireEvent.click(screen.getByRole('button', { name: 'These launches' })),
+      );
+      await waitFor(() =>
+        expect(within(screen.getByRole('table')).getAllByRole('row').slice(1)).toHaveLength(3),
+      );
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+
   it("names a launch only once XNAT names its command, not by the command's image", async () => {
     const api = sampleApi();
     await withRuns(api);

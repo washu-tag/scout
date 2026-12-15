@@ -319,6 +319,8 @@ export interface Run {
   launched?: number | string | null;
   /** Container Service's ID for the launch that queued it, shared by that launch's runs. */
   launch?: string;
+  /** On the Runs page: the launch from Data Explorer its bulk launch was made in, if any. */
+  made?: string;
   commandId?: number | null;
   /** The command input it ran on, as session or scan. */
   root?: string;

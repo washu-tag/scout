@@ -252,7 +252,9 @@ def test_a_launch_the_listings_cut_splits_is_read_whole(monkeypatch):
         {"P1": [container(c, c, session=f"E{c}") for c in (5, 4, 3, 2)]},
     )
     done, going = asyncio.run(
-        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told)
+        process.finished_launches(
+            Settings(), "t", "jsmith", 7, nothing_told, nothing_made
+        )
     )
     assert ([(d["launch"], d["sessions"]) for d in done], going) == ([("B", 2)], 1)
 
@@ -334,7 +336,9 @@ def test_a_launch_ends_when_every_run_has(monkeypatch):
         ],
     )
     done, going = asyncio.run(
-        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told)
+        process.finished_launches(
+            Settings(), "t", "jsmith", 7, nothing_told, nothing_made
+        )
     )
     assert going == 1
     assert [(d["launch"], d["sessions"], dict(d["outcomes"])) for d in done] == [
@@ -353,7 +357,9 @@ def test_a_launch_is_whole_though_it_began_before_the_days_looked_at(monkeypatch
         ],
     )
     done, going = asyncio.run(
-        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told)
+        process.finished_launches(
+            Settings(), "t", "jsmith", 7, nothing_told, nothing_made
+        )
     )
     assert (done, going) == ([], 1)
 
@@ -371,7 +377,7 @@ def test_only_launches_not_told_of_yet_are_read_whole(monkeypatch):
         return {"told-A"} & set(launches)
 
     done, going = asyncio.run(
-        process.finished_launches(Settings(), "t", "jsmith", 7, told)
+        process.finished_launches(Settings(), "t", "jsmith", 7, told, nothing_made)
     )
     assert ([d["launch"] for d in done], going) == (["new-B"], 0)
     whole = [
@@ -383,13 +389,86 @@ def test_only_launches_not_told_of_yet_are_read_whole(monkeypatch):
 def test_a_run_without_a_launch_id_is_its_own_launch(monkeypatch):
     xnat_with(monkeypatch, [flow(7)])
     done, going = asyncio.run(
-        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told)
+        process.finished_launches(
+            Settings(), "t", "jsmith", 7, nothing_told, nothing_made
+        )
     )
     assert (going, [d["launch"] for d in done]) == (0, ["wf-7"])
 
 
 async def nothing_told(launches):
     return set()
+
+
+async def nothing_made(launches):
+    return {}
+
+
+def made_here(*clicks, days_ago=0):
+    """The launches made from Data Explorer: each a list of its bulk launch IDs."""
+    at = datetime.now(UTC) - timedelta(days=days_ago)
+    found = {
+        launch: {"id": f"click-{n}", "launchIds": ids, "at": at}
+        for n, ids in enumerate(clicks, 1)
+        for launch in ids
+    }
+
+    async def made(launches):
+        return {launch: found[launch] for launch in launches if launch in found}
+
+    return made
+
+
+def test_a_launch_made_here_is_told_of_once_for_every_project(monkeypatch):
+    xnat_with(
+        monkeypatch,
+        [
+            flow(1, "P1", "E1", launch="bulk-1"),
+            flow(2, "P1", "E2", launch="bulk-1", status="Failed"),
+            flow(3, "P2", "E3", launch="bulk-2"),
+            flow(4, "P1", "E4", launch="bulk-3"),
+        ],
+    )
+    made = made_here(["bulk-1", "bulk-2"])
+    done, going = asyncio.run(
+        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told, made)
+    )
+    assert going == 0
+    assert sorted(
+        (d["launch"], d["launches"], d["projects"], d["sessions"], dict(d["outcomes"]))
+        for d in done
+    ) == [
+        ("bulk-3", ["bulk-3"], ["P1"], 1, {"complete": 1}),
+        (
+            "click-1",
+            ["bulk-1", "bulk-2"],
+            ["P1", "P2"],
+            3,
+            {"complete": 2, "failed": 1},
+        ),
+    ]
+
+
+def test_a_launch_made_here_waits_for_every_project_however_old(monkeypatch):
+    old = (date.today() - timedelta(days=120)).isoformat() + " 10:00:00.0"
+    fake = xnat_with(
+        monkeypatch,
+        [
+            flow(1, "P1", "E1", launch="bulk-1"),
+            flow(2, "P2", "E2", launch="bulk-2", status="Running", launchTime=old),
+        ],
+    )
+    made = made_here(["bulk-1", "bulk-2"], days_ago=120)
+    done, going = asyncio.run(
+        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told, made)
+    )
+    assert (done, going) == ([], 1)
+    whole = {
+        b["filters"]["jobId"]["like"]: b["days"]
+        for b in listings(fake)
+        if "jobId" in b["filters"]
+    }
+    assert whole == {"bulk-1": 122, "bulk-2": 122}
 
 
 def ended(
@@ -409,7 +488,7 @@ def ended(
         else:
             fake.down_projects.add(what)
     done, going = asyncio.run(
-        process.finished_launches(Settings(), "t", "jsmith", 7, told)
+        process.finished_launches(Settings(), "t", "jsmith", 7, told, nothing_made)
     )
     return done, going, fake
 
@@ -487,8 +566,9 @@ def test_the_finished_notice_counts_the_runs_and_links_to_the_launch(monkeypatch
     monkeypatch.setattr(notices, "_deliver", send)
     launch = {
         "launch": "job/1",
+        "launches": ["job/1"],
         "command": "dcm2niix",
-        "project": "P1",
+        "projects": ["P1"],
         "sessions": 12,
         "outcomes": {"complete": 11, "failed": 1},
     }
@@ -504,11 +584,29 @@ def test_the_finished_notice_counts_the_runs_and_links_to_the_launch(monkeypatch
     assert body["detail"] == "In P1."
     asyncio.run(
         notices.runs_finished(
-            Settings(), None, "jsmith", {**launch, "launch": "wf-9", "sessions": 1}
+            Settings(),
+            None,
+            "jsmith",
+            {**launch, "launch": "wf-9", "launches": [], "sessions": 1},
         )
     )
     assert sent[1][1]["link"] == "/runs"
     assert sent[1][1]["title"].startswith("dcm2niix finished on 1 session:")
+    clicked = {
+        "launch": "0b9e",
+        "launches": ["bulk-1", "bulk-2", "bulk-3"],
+        "command": "Debug - file",
+        "projects": ["P1", "P2", "P3"],
+        "sessions": 350,
+        "outcomes": {"complete": 348, "failed": 2},
+    }
+    asyncio.run(notices.runs_finished(Settings(), None, "jsmith", clicked))
+    assert sent[2][1]["title"] == (
+        "Debug - file finished on 350 sessions in 3 projects: 348 complete, 2 failed"
+    )
+    assert sent[2][1]["link"] == "/runs?launch=bulk-1&launch=bulk-2&launch=bulk-3"
+    assert "detail" not in sent[2][1]
+    assert sent[2][1]["collapseKey"] == notices.collapse_key("0b9e", "jsmith", "runs")
 
 
 class FakeNotices:
@@ -563,8 +661,9 @@ def notify(monkeypatch, signed_in):
     told = []
     delivers = [True]
 
-    async def finished(settings, token, login, days, already):
+    async def finished(settings, token, login, days, already, made):
         assert (token, login, days) == ("jsmith", "jsmith", 7)
+        assert await made(["bulk-9"]) == {}
         sent = await already(["A", "B"])
         return [{"launch": k} for k in ("A", "B") if k not in sent], 1
 
@@ -622,7 +721,7 @@ def test_without_the_plugin_nothing_is_pending_and_no_first_check_is_spent(
 
 
 def test_a_first_check_with_nothing_ended_is_still_the_first(monkeypatch, signed_in):
-    async def finished(settings, token, login, days, already):
+    async def finished(settings, token, login, days, already, made):
         return [], 0
 
     monkeypatch.setattr(process, "finished_launches", finished)
@@ -681,6 +780,26 @@ def test_nothing_is_sent_without_notifications(monkeypatch, signed_in):
     assert called == []
 
 
+def test_runs_name_the_launch_from_here_they_belong_to(monkeypatch, signed_in):
+    async def all_runs(settings, token, login, mine):
+        runs = [("bulk-1", "P1"), ("bulk-2", "P2"), ("bulk-9", "P1"), ("", "P1")]
+        return {
+            "runs": [
+                {"id": n, "launch": launch, "project": p}
+                for n, (launch, p) in enumerate(runs)
+            ],
+            "failed": [],
+        }
+
+    monkeypatch.setattr(process, "all_runs", all_runs)
+    client = signed_in("jane@wustl.edu")
+    store = client.app.state.launches
+    asyncio.run(store.made("jane@wustl.edu", ["bulk-2", "bulk-1"]))
+    found = client.get("/api/process/runs").json()["runs"]
+    click = store.rows[0]["id"]
+    assert [r.get("made") for r in found] == [click, click, None, None]
+
+
 def test_all_runs_answer_for_the_users_own_launches_by_default(monkeypatch, signed_in):
     asked = []
 
@@ -696,6 +815,40 @@ def test_all_runs_answer_for_the_users_own_launches_by_default(monkeypatch, sign
 
 
 DATABASE_URL = os.environ.get("DATA_EXPLORER_TEST_DATABASE_URL")
+
+
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="DATA_EXPLORER_TEST_DATABASE_URL is not set"
+)
+def test_a_launch_from_here_keeps_its_bulk_launches_who_made_it_and_when():
+    import psycopg
+    from data_explorer_app.delivery import Launches
+
+    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
+        conn.execute("DROP SCHEMA public CASCADE")
+        conn.execute("CREATE SCHEMA public")
+
+    async def run():
+        db = Database(DATABASE_URL)
+        await db.open()
+        store = Launches(db)
+        first = await store.made("u", ["bulk-2", "bulk-1", "bulk-1"])
+        second = await store.made("v", ["bulk-3"])
+        none = await store.made("u", [])
+        found = await store.of(["bulk-1", "bulk-3", "bulk-9"])
+        await db.close()
+        return first, second, none, found
+
+    first, second, none, found = asyncio.run(run())
+    assert none is None
+    assert set(found) == {"bulk-1", "bulk-3"}
+    assert (found["bulk-1"]["id"], found["bulk-1"]["launchIds"]) == (
+        first,
+        ["bulk-1", "bulk-2"],
+    )
+    assert found["bulk-1"]["username"] == "u"
+    assert found["bulk-3"]["id"] == second
+    assert isinstance(found["bulk-1"]["at"], datetime)
 
 
 @pytest.mark.skipif(

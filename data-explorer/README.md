@@ -134,9 +134,13 @@ and namespace use the `data-explorer` id too.
   project and its bulk launch (`jobId`), then `/xapi/projects/{p}/containers` is read only in the
   projects those name, keeping the runs of those workflows; it never uses Container Service's
   site-wide listings. Without the plugin the page says so, and session and project runs still
-  show. Runs are grouped by launch, by the job ID Container Service gives every run of one bulk
-  launch in a project (a project's or session's runs read it from the plugin's listing of that
-  project's workflows of the last 90 days); a run without one is a launch of its own. The launch picked shows its runs, cancels its running ones and
+  show. Runs are grouped by launch. Each launch made from Data Explorer (a Run, a worklist launch
+  or a rerun) is kept in Postgres (`launches`) with its bulk launch IDs, one per project, who made
+  it and when, and shows as one row listing its projects. A launch made elsewhere, as in XNAT's
+  own pages, shows one row per bulk launch, by the job ID Container Service gives every run of
+  one bulk launch in a project (a project's or session's runs read it from the plugin's listing
+  of that project's workflows of the last 90 days); a run without one is a launch of its own. The
+  launch picked shows its runs, cancels its running ones and
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
   is going on or finished. A launch from a selection, or a rerun from the Runs page, opens the
   Runs page on exactly that launch, by the bulk launch IDs XNAT answered it with (one per project,
@@ -212,7 +216,9 @@ and namespace use the `data-explorer` id too.
   the requester, which XNAT allows unless the site restricts user lists to administrators; there
   no notice is sent.
 - With notices on, the app tells a user in the bell when every run of one of their launches has
-  ended, how many completed, failed or were cancelled, linking to the launch on the Runs page.
+  ended, how many completed, failed or were cancelled, linking to the launch on the Runs page:
+  one notice for each launch from Data Explorer once every bulk launch in it has ended (naming
+  how many projects when there are several), and one for each bulk launch made elsewhere.
   The notice names the command and counts each run's ending as the Runs page does, from the
   project's runs; a workflow without a run there counts by its own status. Where XNAT fails to
   list the project's runs or to name the command, the notice waits for a later check.

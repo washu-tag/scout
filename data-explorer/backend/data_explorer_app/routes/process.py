@@ -2,14 +2,13 @@
 details, launching, cancelling, project defaults, and the notice that a launch has ended."""
 
 import logging
-import math
-from datetime import UTC, datetime
+from datetime import datetime
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from .. import notices, process, search, xnat
 from ..auth import CurrentUser
-from .deps import AsViewer, Config, Notices, projects_of
+from .deps import AsViewer, Config, Made, Notices, projects_of
 
 # Launches ended this many days ago still get their notice.
 NOTICE_DAYS = 7
@@ -51,14 +50,23 @@ async def inputs(
 async def runs(
     user: CurrentUser,
     settings: Config,
+    made: Made,
     project: str | None = None,
     mine: bool = True,
 ):
-    if project is None:
-        return await process.all_runs(
-            settings, user.token, xnat.login(user.username), mine
-        )
-    return {"runs": await process.runs(settings, user.token, project)}
+    """A project's runs, or the user's (or everyone's) in every project, each of those with the
+    launch from Data Explorer its bulk launch was made in (`made`), where it was."""
+    if project is not None:
+        return {"runs": await process.runs(settings, user.token, project)}
+    found = await process.all_runs(
+        settings, user.token, xnat.login(user.username), mine
+    )
+    ids = sorted({r["launch"] for r in found["runs"] if r["launch"]})
+    by = await made.of(ids) if ids else {}
+    for r in found["runs"]:
+        if r["launch"] in by:
+            r["made"] = by[r["launch"]]["id"]
+    return found
 
 
 @router.post("/launches")
@@ -78,12 +86,7 @@ async def launches(
         raise HTTPException(400, "Those are not valid launches.")
     if not wanted:
         return {"targets": []}
-    days = process.RUN_DAYS
-    if since is not None:
-        if since.tzinfo is None:
-            since = since.replace(tzinfo=UTC)
-        age = (datetime.now(UTC) - since).total_seconds() / 86400
-        days = math.ceil(max(age, 0)) + 1
+    days = process.RUN_DAYS if since is None else process.days_since(since)
     return {"targets": await process.launch_targets(settings, user.token, wanted, days)}
 
 
@@ -93,6 +96,7 @@ async def notify(
     user: CurrentUser,
     settings: Config,
     told: Notices,
+    made: Made,
 ):
     """Tells the user of each of their launches that has ended since they were last told. A
     user's first check records the launches that had already ended as told, without a notice.
@@ -113,7 +117,12 @@ async def notify(
 
     try:
         done, pending = await process.finished_launches(
-            settings, user.token, xnat.login(user.username), NOTICE_DAYS, already
+            settings,
+            user.token,
+            xnat.login(user.username),
+            NOTICE_DAYS,
+            already,
+            made.of,
         )
     except HTTPException as exc:
         if exc.status_code != 501:
@@ -194,6 +203,7 @@ async def launch(
     user: CurrentUser,
     viewer: AsViewer,
     settings: Config,
+    made: Made,
     wrapper_id: int = Body(alias="wrapperId"),
     root: str = Body(),
     sessions: list[str] = Body([], max_length=search.MAX_SESSIONS),
@@ -203,7 +213,7 @@ async def launch(
     targets = [(s, None) for s in sessions] + [
         (t.get("session"), t.get("scan")) for t in scans
     ]
-    return await process.launch(
+    found = await process.launch(
         settings,
         user.token,
         wrapper_id,
@@ -212,3 +222,5 @@ async def launch(
         await projects_of(viewer, [s for s, _ in targets]),
         inputs,
     )
+    await made.made(user.username, list(found["launchIds"].values()))
+    return found

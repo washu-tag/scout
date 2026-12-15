@@ -7,7 +7,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 
 from .. import process, search
 from ..auth import CurrentUser
-from .deps import AsViewer, Config, Directory, Lists, projects_of, visibility
+from .deps import AsViewer, Config, Directory, Lists, Made, projects_of, visibility
 
 router = APIRouter(prefix="/api")
 
@@ -75,6 +75,7 @@ async def launch_worklist(
     viewer: AsViewer,
     settings: Config,
     lists: Lists,
+    made: Made,
     sessions: list[str] = Body([], max_length=search.MAX_SESSIONS),
     scans: list[dict[str, str]] = Body([]),
     inputs: dict[str, str] | None = Body(None),
@@ -138,6 +139,7 @@ async def launch_worklist(
                 found["launched"],
                 started,
             )
+    await made.made(user.username, list(found["launchIds"].values()))
     return {**found, "launchedAt": at, "launchedBy": user.username}
 
 
