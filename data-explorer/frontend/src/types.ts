@@ -485,9 +485,6 @@ export interface NewWorklist {
 }
 
 export interface WorklistPatch {
-  launched?: boolean;
-  count?: number;
-  sessions?: string[];
   name?: string;
   kind?: WorklistKind;
   command?: WorklistCommand | null;
@@ -524,7 +521,12 @@ export interface ListStore {
   share(id: string, who: string, role: Member['role']): Promise<unknown>;
   unshare(id: string, who: string): Promise<unknown>;
   findPeople(q: string): Promise<Person[]>;
+  /** Launches a processing worklist's command on some of its sessions or scans, as the reader,
+      and records who launched each session XNAT took, and when the launch started. */
+  launchList(id: string, targets: Target[], inputs: InputValues): Promise<ListLaunched>;
 }
+
+export type ListLaunched = Launched & { launchedAt: string | null; launchedBy: string };
 
 /* ---------- downloads ---------- */
 

@@ -331,6 +331,30 @@ describe('per-view reads', () => {
     expect(read()).toBe(2);
   });
 
+  it("launches a worklist's command from the worklist, which records the launch", async () => {
+    const hits = serve({
+      'POST /api/worklists/W1/launch': {
+        launched: 2,
+        failed: 0,
+        messages: [],
+        sessions: ['E1', 'E2'],
+        launchedAt: '2026-12-14T10:00:00+00:00',
+        launchedBy: 'u',
+      },
+    });
+    const r = await liveApi().launchList('W1', [{ session: 'E1' }, { session: 'E2', scan: '3' }], {
+      x: '1',
+    });
+    expect(r.launchedAt).toBe('2026-12-14T10:00:00+00:00');
+    expect(hits).toEqual([
+      {
+        method: 'POST',
+        url: '/api/worklists/W1/launch',
+        body: { sessions: ['E1'], scans: [{ session: 'E2', scan: '3' }], inputs: { x: '1' } },
+      },
+    ]);
+  });
+
   it('never asks for a listing of every session', async () => {
     const hits = serve({
       'GET /api/me': { username: 'u', name: 'U', sharedWorklists: true },

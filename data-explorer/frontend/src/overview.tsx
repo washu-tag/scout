@@ -250,7 +250,8 @@ function Overview({
     });
   const launched = (r: Launched) => {
     setLaunching(null);
-    wl.update({ launched: true, count: r.launched, sessions: r.sessions });
+    wl.reload();
+    ctx.worklists.reload();
     ctx.toast(launchSummary(r));
     runs.reload();
   };
@@ -745,6 +746,7 @@ function Overview({
           }
           canEdit={owner}
           onSave={(patch) => wl.update(patch)}
+          launchWith={(targets, inputs) => ctx.api.launchList(w.id, targets, inputs)}
           onLaunched={(_c, r) => launched(r)}
           onClose={() => setLaunching(null)}
         />

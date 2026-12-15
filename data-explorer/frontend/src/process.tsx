@@ -853,6 +853,7 @@ export function RunSheet({
   title,
   warn,
   canEdit = true,
+  launchWith,
   onSave,
   onLaunched,
   onClose,
@@ -868,6 +869,8 @@ export function RunSheet({
   warn?: string;
   /** May change the inputs and scans; otherwise only a password can be typed. */
   canEdit?: boolean;
+  /** Launches a batch of runs some other way than on its own, as a worklist does. */
+  launchWith?: (targets: Target[], inputs: InputValues) => Promise<Launched>;
   onSave?: (patch: Pick<WorklistPatch, 'inputs' | 'scans'>) => Promise<unknown>;
   onLaunched: (command: WorklistCommand, r: Launched) => void;
   onClose: () => void;
@@ -995,12 +998,11 @@ export function RunSheet({
       for (let i = 0; i < list.length; i += LAUNCH_MAX) {
         if (list.length > LAUNCH_MAX)
           setProgress(`Launched ${fmt.num(i)} of ${fmt.num(list.length)}…`);
-        const r = await ctx.api.launch(
-          command.wrapperId,
-          command.root,
-          list.slice(i, i + LAUNCH_MAX),
-          { ...overrides, ...typed },
-        );
+        const batch = list.slice(i, i + LAUNCH_MAX);
+        const values = { ...overrides, ...typed };
+        const r = await (launchWith
+          ? launchWith(batch, values)
+          : ctx.api.launch(command.wrapperId, command.root, batch, values));
         total.launched += r.launched;
         total.failed += r.failed;
         total.messages.push(...r.messages);

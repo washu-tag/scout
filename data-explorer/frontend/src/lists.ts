@@ -9,11 +9,14 @@ import type {
   DownloadPlan,
   DownloadProgress,
   DownloadRecord,
+  InputValues,
+  Launched,
   ListStore,
   Me,
   Member,
   Person,
   Recent,
+  Target,
   Worklist,
   WorklistItem,
   WorklistKind,
@@ -128,6 +131,12 @@ export function localLists(
   me: Pick<Me, 'username' | 'name'>,
   directory: Person[],
   seed: StoredWorklist | null,
+  launch: (
+    wrapperId: number,
+    root: string,
+    targets: Target[],
+    inputs: InputValues,
+  ) => Promise<Launched>,
 ): ListStore {
   const now = () => new Date().toISOString();
   const fail = (status: number, message: string): never => {
@@ -242,15 +251,6 @@ export function localLists(
     },
     updateList: async (id, patch) => {
       const w = get(id);
-      if (patch.launched) {
-        w.launchedAt = now();
-        for (const i of w.items)
-          if (patch.sessions?.includes(i.id)) {
-            i.launchedBy = me.username;
-            i.launchedAt = now();
-          }
-        log(w, 'launched', null, { sessions: patch.count || 0 });
-      }
       if (['name', 'kind', 'inputs', 'scans'].some((k) => k in patch)) owner(w);
       if (patch.name !== undefined) {
         w.name = patch.name;
@@ -377,6 +377,24 @@ export function localLists(
       log(w, 'unshared', null, { with: who });
       return done({ ok: true });
     },
+    launchList: async (id, targets, inputs) => {
+      const w = get(id);
+      if (w.kind !== 'process' || !w.command)
+        fail(400, 'Only a processing worklist launches a command.');
+      const at = now();
+      const r = await launch(w.command!.wrapperId, w.command!.root, targets, inputs);
+      if (r.launched) {
+        w.launchedAt = at;
+        for (const i of w.items)
+          if (r.sessions?.includes(i.id)) {
+            i.launchedBy = me.username;
+            i.launchedAt = at;
+          }
+        log(w, 'launched', null, { sessions: r.launched });
+        save();
+      }
+      return later({ ...r, launchedAt: r.launched ? at : null, launchedBy: me.username });
+    },
     findPeople: async (q) => {
       const s = q.trim().toLowerCase();
       return later(
@@ -418,5 +436,11 @@ export function remoteLists(): ListStore {
     unshare: (id, who) => send('DELETE', `${W}/${enc(id)}/members/${enc(who)}`),
     findPeople: async (q) =>
       (await getJson<{ people: Person[] }>(`/api/people?q=${enc(q)}`)).people,
+    launchList: (id, targets, inputs) =>
+      send('POST', `${W}/${enc(id)}/launch`, {
+        sessions: targets.filter((t) => t.scan === undefined).map((t) => t.session),
+        scans: targets.filter((t) => t.scan !== undefined),
+        inputs,
+      }),
   };
 }

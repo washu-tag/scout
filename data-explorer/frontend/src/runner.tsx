@@ -654,7 +654,8 @@ function ProcessPanel({
   }, [runStatus, refresh]);
   const launched = (r: Launched) => {
     setLaunching(false);
-    wl.update({ launched: true, count: r.launched, sessions: r.sessions });
+    wl.reload();
+    ctx.worklists.reload();
     ctx.toast(launchSummary(r));
     runs.reload();
   };
@@ -739,6 +740,7 @@ function ProcessPanel({
           warn={state === 'Complete' ? COMPLETE_AGAIN : undefined}
           canEdit={w.role === 'owner'}
           onSave={(patch) => wl.update(patch)}
+          launchWith={(targets, inputs) => ctx.api.launchList(w.id, targets, inputs)}
           onLaunched={(_c, r) => launched(r)}
           onClose={() => setLaunching(false)}
         />

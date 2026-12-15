@@ -926,10 +926,32 @@ export function sampleApi(): Api {
     if (!list) throw new ApiError(410, 'This search has expired. Run it again.');
     return list;
   };
+  const launch: Api['launch'] = (wrapperId, root, targets, inputs) => {
+    const job = `bulk-${db.me.username}${Date.now()}`;
+    for (const t of targets)
+      runs.push({
+        id: runs.length + 1,
+        ...t,
+        wrapperId,
+        at: Date.now(),
+        inputs: inputs || {},
+        job,
+      });
+    return wait(
+      {
+        launched: targets.length,
+        failed: 0,
+        messages: [],
+        sessions: [...new Set(targets.map((t) => t.session))],
+      },
+      500,
+    );
+  };
   const lists = localLists(
     db.me,
     PEOPLE.map(([username, name]) => ({ username, name })),
     sampleSeed(db),
+    launch,
   );
   const setMember = (pid: string, login: string, role: ProjectRole) => {
     const list = (db.people[pid] = db.people[pid] || []);
@@ -1392,27 +1414,7 @@ export function sampleApi(): Api {
       if (['Created', 'Running'].includes(runStatus(r))) r.killed = Date.now();
       return wait({ ok: true }, 200);
     },
-    launch: (wrapperId, root, targets, inputs) => {
-      const job = `bulk-${db.me.username}${Date.now()}`;
-      for (const t of targets)
-        runs.push({
-          id: runs.length + 1,
-          ...t,
-          wrapperId,
-          at: Date.now(),
-          inputs: inputs || {},
-          job,
-        });
-      return wait(
-        {
-          launched: targets.length,
-          failed: 0,
-          messages: [],
-          sessions: [...new Set(targets.map((t) => t.session))],
-        },
-        500,
-      );
-    },
+    launch,
     annotated: (eid) => {
       const scans = db.scans[eid] || [];
       const on = scans.find((x) => sampleHasImages(x) && !isRoutine(x));

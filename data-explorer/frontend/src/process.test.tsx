@@ -67,7 +67,7 @@ describe('launching a command', () => {
     const api = sampleApi();
     const sessions = await someSessions(api);
     const { id } = await processList(api, sessions);
-    const launch = vi.spyOn(api, 'launch');
+    const launch = vi.spyOn(api, 'launchList');
     await openList(api);
     const dialog = await runSheet('Run on 2 to do', 'Run debug-session on 2 sessions');
     expect(within(dialog).getByText(/Project defaults · 2 set/)).toBeInTheDocument();
@@ -81,8 +81,7 @@ describe('launching a command', () => {
     );
     await waitFor(() =>
       expect(launch).toHaveBeenCalledWith(
-        4,
-        'session',
+        id,
         sessions.map((s) => ({ session: s.id })),
         { command: 'ls /input' },
       ),
@@ -115,7 +114,7 @@ describe('launching a command', () => {
     });
     await api.share(id, 'mlin', 'owner');
     await api.share(id, me.username, 'reader');
-    const launch = vi.spyOn(api, 'launch');
+    const launch = vi.spyOn(api, 'launchList');
     await openList(api);
     const dialog = await runSheet('Run on 2 to do', 'Run debug-session on 2 sessions');
     expect(within(dialog).getByLabelText(/^command/)).toHaveValue('pwd');
@@ -123,7 +122,7 @@ describe('launching a command', () => {
     await act(async () =>
       fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 2 sessions' })),
     );
-    expect(launch.mock.calls[0][3]).toEqual({ command: 'pwd' });
+    expect(launch.mock.calls[0][2]).toEqual({ command: 'pwd' });
   });
 
   it('skips sessions in projects where the reader collaborates, and says so', async () => {
@@ -187,11 +186,38 @@ describe('commands made for scans', () => {
     ).toEqual([expect.stringMatching(/^dcm2niix/)]);
   });
 
+  it('launches from the worklist, which records who launched each session', async () => {
+    const api = sampleApi();
+    const sessions = await someSessions(api);
+    const { id } = await processList(api, sessions);
+    const launchList = vi.spyOn(api, 'launchList');
+    const launch = vi.spyOn(api, 'launch');
+    const update = vi.spyOn(api, 'updateList');
+    await openList(api);
+    const dialog = await runSheet('Run on 2 to do', 'Run debug-session on 2 sessions', false);
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 2 sessions' })),
+    );
+    await waitFor(() =>
+      expect(launchList).toHaveBeenCalledWith(
+        id,
+        sessions.map((s) => ({ session: s.id })),
+        {},
+      ),
+    );
+    expect(launch).not.toHaveBeenCalledWith(4, 'session', expect.anything(), expect.anything());
+    expect(update).not.toHaveBeenCalled();
+    await waitFor(async () =>
+      expect((await api.list(id)).items.map((i) => i.launchedBy)).toEqual(['arivera', 'arivera']),
+    );
+  });
+
   it('run on the scans the owner picks, and the choice is kept', async () => {
     const api = sampleApi();
     const sessions = await someSessions(api);
     const { id } = await processList(api, sessions, { command: DCM });
-    const launch = vi.spyOn(api, 'launch');
+    const launch = vi.spyOn(api, 'launchList');
     await openList(api);
     const dialog = await runSheet('Run on 2 to do', 'Run dcm2niix on 2 sessions');
     fireEvent.change(within(dialog).getByLabelText('Scans'), { target: { value: 'lung, MIP' } });
@@ -210,7 +236,7 @@ describe('commands made for scans', () => {
         .filter((x) => /lung|mip/i.test(`${x.type} ${x.desc}`))
         .map((x) => ({ session: s.id, scan: x.id })),
     );
-    await waitFor(() => expect(launch).toHaveBeenCalledWith(9, 'scan', targets, {}));
+    await waitFor(() => expect(launch).toHaveBeenCalledWith(id, targets, {}));
     expect((await api.list(id)).command?.scans).toBe('lung, MIP');
   });
 
@@ -539,7 +565,7 @@ describe('more ways to launch', () => {
       command: DEBUG,
       items: ids.slice(0, 250).map((session) => ({ session })),
     });
-    const launch = vi.spyOn(api, 'launch');
+    const launch = vi.spyOn(api, 'launchList');
     await openList(api);
     const button = await screen.findByRole(
       'button',
@@ -553,7 +579,7 @@ describe('more ways to launch', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 250 sessions' })),
     );
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(2), { timeout: 5000 });
-    expect(launch.mock.calls.map((c) => c[2].length)).toEqual([200, 50]);
+    expect(launch.mock.calls.map((c) => c[1].length)).toEqual([200, 50]);
     await waitFor(async () =>
       expect((await api.list(id)).items.filter((i) => i.launchedBy).length).toBe(250),
     );
@@ -1058,7 +1084,7 @@ describe('scan types', () => {
     const scans = await api.scans(s.id);
     const dose = scans.filter((x) => x.xsiType === 'xnat:srScanData');
     expect(dose.length).toBeGreaterThan(0);
-    const launch = vi.spyOn(api, 'launch');
+    const launch = vi.spyOn(api, 'launchList');
     await openList(api);
     const dialog = await runSheet('Run on 1 to do', 'Run dcm2niix on 1 session');
     expect(
@@ -1070,7 +1096,7 @@ describe('scan types', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 1 session' })),
     );
     await waitFor(() => expect(launch).toHaveBeenCalled(), { timeout: 3000 });
-    const sent = launch.mock.calls[0][2].map((t) => t.scan);
+    const sent = launch.mock.calls[0][1].map((t) => t.scan);
     expect(sent).toEqual(scans.filter((x) => x.xsiType !== 'xnat:srScanData').map((x) => x.id));
     expect(
       await screen.findByText(
