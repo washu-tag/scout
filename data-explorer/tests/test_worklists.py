@@ -1022,9 +1022,26 @@ def test_a_worklist_launches_only_on_scans_its_choice_picks(as_user, launches):
     url = f"/api/worklists/{wid}/launch"
     picked = [{"session": "E1", "scan": "3"}, {"session": "E2", "scan": "3"}]
     assert alice.post(url, json={"scans": picked}).status_code == 200
-    other = alice.post(url, json={"scans": [{"session": "E1", "scan": "4"}]})
-    assert other.status_code == 400
-    assert len(bulk(launches)) == 1
+    rerun = alice.post(
+        url,
+        json={
+            "scans": [{"session": "E1", "scan": "3"}, {"session": "E2", "scan": "4"}]
+        },
+    ).json()
+    assert (rerun["launched"], rerun["failed"]) == (1, 1)
+    assert rerun["launchIds"] == {"E1": "bulk-2"}
+    assert rerun["refused"] == {"E2": process.NOT_PICKED}
+    assert rerun["scans"]["E2"] == {
+        "launched": [],
+        "refused": {"4": process.NOT_PICKED},
+    }
+    sent = bulk(launches)[-1][2]["scan"]
+    assert json.loads(sent) == ["/archive/experiments/E1/scans/3"]
+    other = alice.post(url, json={"scans": [{"session": "E1", "scan": "4"}]}).json()
+    assert (other["launched"], other["refused"]) == (0, {"E1": process.NOT_PICKED})
+    assert len(bulk(launches)) == 2
+    items = {i["id"]: i for i in alice.get(f"/api/worklists/{wid}").json()["items"]}
+    assert items["E1"]["launchError"] == process.NOT_PICKED
 
 
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])

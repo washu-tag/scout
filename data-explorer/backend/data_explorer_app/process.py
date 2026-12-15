@@ -864,16 +864,19 @@ def picks(words: str, scan: dict) -> bool:
     return not wanted or any(w in names for w in wanted)
 
 
-async def check_picks(
+NOT_PICKED = "Not one of the scans this worklist runs on."
+
+
+async def left_out(
     settings: Settings, token: str, words: str, targets: list[tuple[str, str | None]]
-) -> None:
-    """Refuses a scan target the worklist's choice of scans doesn't take."""
+) -> set[tuple[str, str]]:
+    """The scan targets the worklist's choice of scans doesn't take."""
     by_session: dict[str, set[str]] = defaultdict(set)
     for session, scan in targets:
         if scan is not None:
             by_session[session].add(scan)
     if not words or not by_session:
-        return
+        return set()
     gate = asyncio.Semaphore(6)
 
     async def one(session: str) -> set[str]:
@@ -882,12 +885,28 @@ async def check_picks(
         return {s["id"] for s in found if picks(words, s)}
 
     taken = await asyncio.gather(*map(one, by_session))
-    for (session, asked), ok in zip(by_session.items(), taken, strict=True):
-        if asked - ok:
-            raise HTTPException(
-                400,
-                f"{session} scan {min(asked - ok)} isn't one this worklist runs on.",
-            )
+    return {
+        (session, scan)
+        for (session, asked), ok in zip(by_session.items(), taken, strict=True)
+        for scan in asked - ok
+    }
+
+
+def with_left_out(found: dict, left: set[tuple[str, str]], reason: str) -> dict:
+    """A launch's answer with the targets left out of it as refused, with why."""
+    found = {
+        **found,
+        "failed": found["failed"] + len(left),
+        "messages": list(dict.fromkeys([*found["messages"], reason]))[:5],
+        "refused": dict(found["refused"]),
+        "scans": {s: dict(t) for s, t in found["scans"].items()},
+    }
+    for session, scan in sorted(left):
+        entry = found["scans"].setdefault(session, {"launched": [], "refused": {}})
+        entry["refused"] = {**entry["refused"], scan: reason}
+        if session not in found["launchIds"]:
+            found["refused"].setdefault(session, reason)
+    return found
 
 
 def _param(entry: dict, root: str) -> str:

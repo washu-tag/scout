@@ -288,6 +288,33 @@ describe('commands made for scans', () => {
     expect((await api.list(id)).command?.scans).toBe('lung, MIP');
   });
 
+  it("rerun only the failed scans that the worklist's choice of scans takes", async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    const scans = await api.scans(s.id);
+    const lung = scans.find((x) => /lung/i.test(`${x.type} ${x.desc}`))!;
+    const other = scans.find((x) => !/lung/i.test(`${x.type} ${x.desc}`))!;
+    await processList(api, [s], { command: { ...DCM, scans: 'lung' } });
+    api.runs = async () =>
+      [lung, other].map((x, n) => ({
+        id: n + 1,
+        session: s.id,
+        wrapperId: DCM.wrapperId,
+        scan: x.id,
+        at: 1,
+        launch: 'old',
+        ...ranAs('Failed'),
+      }));
+    const launch = vi.spyOn(api, 'launchList');
+    await openList(api);
+    const dialog = await runSheet(/^Rerun 1 failed/, /^Rerun dcm2niix/);
+    const go = within(dialog).getByRole('button', { name: /^Run on 1 session/ });
+    await waitFor(() => expect(go).toBeEnabled());
+    await act(async () => fireEvent.click(go));
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(launch.mock.calls[0][1]).toEqual([{ session: s.id, scan: lung.id }]);
+  });
+
   it("list every scan's run on the session", async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);

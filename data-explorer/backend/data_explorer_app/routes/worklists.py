@@ -94,22 +94,40 @@ async def launch_worklist(
         placed = await projects_of(viewer, [s for s, _ in targets])
         if targets[0][0] not in placed:
             raise HTTPException(404, "That session is not in your XNAT projects.")
-        await process.check_picks(
+        left = await process.left_out(
             settings, user.token, command.get("scans") or "", targets
         )
-        chosen = await process.kept_inputs(
-            settings, user.token, command, placed[targets[0][0]], targets[0], inputs
+        targets = [t for t in targets if t not in left]
+        chosen = (
+            await process.kept_inputs(
+                settings, user.token, command, placed[targets[0][0]], targets[0], inputs
+            )
+            if targets
+            else {}
         )
         started = datetime.now(UTC)
-        found = await process.launch(
-            settings,
-            user.token,
-            command["wrapperId"],
-            command["root"],
-            targets,
-            placed,
-            chosen,
+        found = (
+            await process.launch(
+                settings,
+                user.token,
+                command["wrapperId"],
+                command["root"],
+                targets,
+                placed,
+                chosen,
+            )
+            if targets
+            else {
+                "launched": 0,
+                "failed": 0,
+                "messages": [],
+                "sessions": [],
+                "launchIds": {},
+                "refused": {},
+                "scans": {},
+            }
         )
+        found = process.with_left_out(found, left, process.NOT_PICKED)
     except Exception:
         await lists.not_launched(wid)
         raise
