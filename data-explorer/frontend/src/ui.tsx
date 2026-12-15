@@ -782,6 +782,19 @@ export function useLoad<T>(
   return { data: null, error: null, loading: true };
 }
 
+/** Calls ``fn`` every ``ms`` while ``ms`` is set. */
+export function usePoll(fn: () => void, ms: number | null) {
+  const latest = useRef(fn);
+  useEffect(() => {
+    latest.current = fn;
+  });
+  useEffect(() => {
+    if (ms == null) return undefined;
+    const t = setInterval(() => latest.current(), ms);
+    return () => clearInterval(t);
+  }, [ms]);
+}
+
 /** ``value``, once it has stopped changing for ``ms``. */
 export function useDebounced<T>(value: T, ms = 400): T {
   const [settled, setSettled] = useState(value);

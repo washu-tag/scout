@@ -28,7 +28,7 @@ import {
   unfinished,
 } from './runmodel';
 import type { Api, InputValues, Launched, Run, Session, Tone, WorklistCommand } from './types';
-import { Failed, Icon, Loading, Notice, Pill, useLoad, useSessions } from './ui';
+import { Failed, Icon, Loading, Notice, Pill, useLoad, usePoll, useSessions } from './ui';
 
 /** Whether a launch at this time may still have runs to start. */
 const recent = (at: number) => Date.now() - at < STARTING_MS;
@@ -139,11 +139,7 @@ export function SessionRuns({
     );
   const starting = waiting && !!pending && recent(pending.at);
   const live = starting || runs.some(isLive);
-  const mode = ctx.api.mode;
-  useEffect(() => {
-    const t = setTimeout(() => setTick((n) => n + 1), pollMs(mode, live, starting));
-    return () => clearTimeout(t);
-  }, [live, starting, got.data, mode]);
+  usePoll(() => setTick((n) => n + 1), pollMs(ctx.api.mode, live, starting));
   const open = runs.find((r) => r.id === picked) || null;
   const again = async (r: Run) => {
     try {
@@ -368,11 +364,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   );
   const waiting = !!since && !!got.data && !groups.length && recent(since);
   const live = waiting || runs.some(isLive);
-  const mode = ctx.api.mode;
-  useEffect(() => {
-    const t = setTimeout(() => setTick((n) => n + 1), pollMs(mode, live, waiting));
-    return () => clearTimeout(t);
-  }, [live, waiting, got.data, mode]);
+  usePoll(() => setTick((n) => n + 1), pollMs(ctx.api.mode, live, waiting));
   const named = ctx.route.launch
     ? groups.find((l) => l.key.endsWith(`|${ctx.route.launch}`))
     : null;

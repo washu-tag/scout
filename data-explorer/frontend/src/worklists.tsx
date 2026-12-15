@@ -29,7 +29,7 @@ import type {
   WorklistPatch,
   WorklistSummary,
 } from './types';
-import { Avatar, Icon, MenuButton, Modal, Notice, Pill, Tile, useSessions } from './ui';
+import { Avatar, Icon, MenuButton, Modal, Notice, Pill, Tile, usePoll, useSessions } from './ui';
 
 interface KindInfo {
   label: string;
@@ -185,12 +185,7 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
     !!runs &&
     !!w &&
     w.items.some((i) => justLaunched(me, i) || runState(me, i, runs.get(i.id))[2] === 'live');
-  const mode = api.mode;
-  useEffect(() => {
-    if (!live) return;
-    const t = setTimeout(() => setTick((n) => n + 1), mode === 'sample' ? 2000 : 10000);
-    return () => clearTimeout(t);
-  }, [live, runs, mode]);
+  usePoll(() => setTick((n) => n + 1), !live ? null : api.mode === 'sample' ? 2000 : 10000);
   return { runs, error, reload: () => setTick((n) => n + 1) };
 }
 export type Runs = ReturnType<typeof useRuns>;
@@ -888,13 +883,12 @@ export function useWorklist(ctx: Ctx, id: string) {
   useEffect(() => {
     load();
   }, [load]);
-  useEffect(() => {
-    if (api.mode !== 'live') return undefined;
-    const t = setInterval(() => {
+  usePoll(
+    () => {
       if (document.visibilityState === 'visible') load();
-    }, 15000);
-    return () => clearInterval(t);
-  }, [api, load]);
+    },
+    api.mode === 'live' ? 15000 : null,
+  );
   const w = state.id === id ? state.w : null;
   const error = state.id === id ? state.error : null;
   // Every write reloads the worklist and the home cards. A failed write says why and returns null.
