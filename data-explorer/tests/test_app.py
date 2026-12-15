@@ -735,6 +735,14 @@ def test_launching_needs_the_plugins_launch_ids(
     assert len([c for c in fake.calls if c[1] == "/xapi/workflows"]) == len(asked)
 
 
+def test_a_passing_xnat_failure_doesnt_hide_launching(fake, signed_in):
+    client = signed_in(allow_launch=True)
+    fake.workflows_down = True
+    assert client.get("/api/me").json()["canLaunch"] is False
+    fake.workflows_down = False
+    assert client.get("/api/me").json()["canLaunch"] is True
+
+
 def test_the_page_shows_downloads_unless_the_site_hides_them(monkeypatch, signed_in):
     assert signed_in().get("/api/me").json()["showDownloads"] is True
     monkeypatch.setenv("DATA_EXPLORER_SHOW_DOWNLOADS", "false")

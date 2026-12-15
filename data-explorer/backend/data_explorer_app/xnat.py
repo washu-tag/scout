@@ -313,6 +313,16 @@ async def saved_search(
     return _result_set(body)
 
 
+async def post_answer(
+    settings: Settings, token: str, path: str, body: dict
+) -> tuple[int, bytes]:
+    """POSTs JSON as the user and returns XNAT's status and body as they are, a refusal too."""
+    status, answer, _ = await _read(
+        settings, token, "POST", path, settings.max_json_bytes, json=body
+    )
+    return status, answer
+
+
 async def post_json(settings: Settings, token: str, path: str, body: dict):
     """POSTs JSON as the user and returns XNAT's JSON answer."""
     return _loads(await _write(settings, token, "POST", path, json=body))

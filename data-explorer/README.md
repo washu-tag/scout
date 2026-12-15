@@ -183,7 +183,8 @@ and namespace use the `data-explorer` id too.
   refuse (`;`, `&&`, `||`, a backtick or `(`) is refused before the launch. Launching is a
   same-origin JSON POST, sent with the user's token, off unless `processing.launch=true`, and it
   needs the batch launch plugin with `jobId` in its workflow listing: `/api/me` says `canLaunch`
-  only where a probe of that listing, kept for ten minutes, answers filtered by `jobId`, and
+  only where a probe of that listing answers filtered by `jobId` (kept for ten minutes once XNAT
+  says either way, not after a passing failure), and
   without it Run is hidden as when launching is off. Opening
   a run shows its stdout or stderr from Container Service's `logSince`, which reads a live run's
   log and, once the run is over, the saved file; a live run's log is followed every few seconds

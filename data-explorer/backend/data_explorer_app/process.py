@@ -413,7 +413,8 @@ async def workflows(
 async def lists_launches(settings: Settings, token: str) -> bool:
     """Whether XNAT's batch launch plugin lists each workflow's launch ID (jobId), which
     launching needs: its listing filtered by one answers. Kept for PLUGIN_FRESH seconds once
-    XNAT answers either way; False, not kept, while XNAT fails to answer."""
+    XNAT says either way (no listing, or no jobId column); False, not kept, while XNAT fails
+    otherwise."""
     try:
         return await _PLUGIN.get(None, lambda: _lists_launches(settings, token))
     except HTTPException:
@@ -431,15 +432,17 @@ async def _lists_launches(settings: Settings, token: str) -> bool:
         "sort_dir": "desc",
         "filters": {"jobId": {"backend": "sql_string", "like": "bulk-"}},
     }
-    try:
-        async with _reading():
-            await xnat.post_json(settings, token, WORKFLOWS_PATH, body)
-    except HTTPException as exc:
-        # No plugin, or one whose listing has no jobId column to filter by.
-        if exc.status_code == 404 or exc.detail == "XNAT answered 500.":
-            return False
-        raise
-    return True
+    async with _reading():
+        status, answer = await xnat.post_answer(settings, token, WORKFLOWS_PATH, body)
+    said = answer.lower()
+    if status == 200:
+        return True
+    # No plugin, or one whose listing has no jobId to filter by.
+    if status in (404, 405) or (
+        status == 500 and b"jobid" in said and b"column" in said
+    ):
+        return False
+    raise HTTPException(502, f"XNAT answered {status}.")
 
 
 def _user_key(token: str) -> str:
