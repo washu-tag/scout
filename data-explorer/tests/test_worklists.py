@@ -1146,12 +1146,16 @@ def test_the_command_cant_change_while_a_launch_waits_on_xnat(
     launch = process.launch
 
     async def slow(*args, **kwargs):
-        change = {"kind": "process", "command": other}
-        try:
-            await store.update("alice", wid, change)
-            during.append(200)
-        except HTTPException as exc:
-            during.append(exc.status_code)
+        for change in (
+            {"kind": "process", "command": other},
+            {"inputs": {"x": "2"}},
+            {"scans": "flair"},
+        ):
+            try:
+                await store.update("alice", wid, change)
+                during.append(200)
+            except HTTPException as exc:
+                during.append(exc.status_code)
         try:
             async with store.launch_lock(wid):
                 during.append(200)
@@ -1163,7 +1167,7 @@ def test_the_command_cant_change_while_a_launch_waits_on_xnat(
     launches.down_projects.add("P1")
     failed = alice.post(f"{url}/launch", json={"sessions": ["E1"]})
     assert failed.status_code == 502
-    assert during == [409, 409]
+    assert during == [409, 409, 409, 409]
     w = alice.get(url).json()
     assert (w["launchedAt"], w["command"]["wrapperId"]) == (None, 4)
     monkeypatch.setattr(process, "launch", launch)

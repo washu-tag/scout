@@ -67,7 +67,8 @@ and namespace use the `data-explorer` id too.
   from the containers XNAT shows the user, each with who launched it: their own, and everyone's in
   projects they own. A launch from a worklist is one request to the backend, which checks the
   launcher is a member and can open each session, launches the worklist's command (holding the
-  worklist's launch lock meanwhile, so its command can't change and no second launch from it
+  worklist's launch lock meanwhile, so its command, inputs and choice of scans can't change and no
+  second launch from it
   starts until XNAT answers) and records on each session who launched
   it, with the bulk launch XNAT ran it in, or XNAT's reason when it took no run for it. One rule says when a
   launch is done, used by the worklist, the session's Runs tab and the Runs page (`settle` in

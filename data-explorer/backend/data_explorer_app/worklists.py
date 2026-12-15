@@ -383,6 +383,15 @@ class Worklists:
                 return
             if role != "owner":
                 raise HTTPException(403, "Only an owner of this worklist can do that.")
+            if {"kind", "command", "inputs", "scans"} & changes.keys():
+                free = await (
+                    await conn.execute(
+                        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS got",
+                        (str(wid),),
+                    )
+                ).fetchone()
+                if not free["got"]:
+                    raise HTTPException(409, LAUNCHING)
             if "name" in changes:
                 name = _text(changes["name"], 200, "name", empty=False)
                 await conn.execute(
@@ -394,14 +403,6 @@ class Worklists:
                 if kind not in KINDS:
                     raise _bad("That is not a valid task.")
                 command = _command(kind, changes.get("command"))
-                free = await (
-                    await conn.execute(
-                        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS got",
-                        (str(wid),),
-                    )
-                ).fetchone()
-                if not free["got"]:
-                    raise HTTPException(409, LAUNCHING)
                 old = await (
                     await conn.execute(
                         """SELECT kind, command, launched_at IS NOT NULL OR EXISTS (
