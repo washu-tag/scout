@@ -361,6 +361,23 @@ describe('the sample site', () => {
     expect(screen.queryByRole('tablist', { name: 'Session sections' })).not.toBeInTheDocument();
   });
 
+  it("lists a session worked in scan QC among Home's recent sessions", async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    const s = (await someSessions(api, 10)).find((x) => !api.recent().some((r) => r.id === x.id))!;
+    await api.createList({ name: 'Solo QC', kind: 'qc', items: [{ session: s.id }] });
+    await openInWorklist(api, me, 'Solo QC', s.label);
+    await screen.findByRole('region', { name: 'Scan QC' }, { timeout: 3000 });
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    await act(async () =>
+      fireEvent.click(within(crumbs).getByRole('button', { name: 'Data Explorer' })),
+    );
+    const heading = await screen.findByRole('heading', { name: 'Recent sessions' });
+    expect(
+      await within(heading.closest('section')!).findByText(s.label, {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+  });
+
   it('links a session in a worklist to its project', async () => {
     const api = sampleApi();
     const me = await api.me();

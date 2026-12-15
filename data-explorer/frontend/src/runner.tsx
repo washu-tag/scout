@@ -9,6 +9,7 @@ import { ImageViewer } from './viewer';
 import { fmt } from './format';
 import { viewable } from './dicom';
 import { projectRoles, xnatProject } from './inactive';
+import { remember } from './lists';
 import { COMPLETE_AGAIN, RunPanel, RunSheet, RunTable, useScanNames } from './process';
 import { launchSummary } from './runs';
 import {
@@ -337,6 +338,7 @@ function QcPanel({
   readOnly: boolean;
 }) {
   const scans = useLoad(() => ctx.api.scans(session.id), [session.id]);
+  useEffect(() => remember(session.id), [session.id]);
   const list = (scans.data || []).filter(viewable);
   const [ratings, setRatings] = useState<Record<string, string>>(() => ({
     ...((item.qc && item.qc.scans) || {}),
