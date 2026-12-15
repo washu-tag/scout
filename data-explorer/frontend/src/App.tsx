@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Ctx } from './ctx';
 import { contents } from './dicom';
-import { DownloadManager, DownloadsButton, DownloadsPage } from './downloads';
+import { DownloadsButton, DownloadsPage } from './downloadlist';
+import { DownloadManager } from './downloads';
 import { ProjectPage, useRouteSession } from './explorer';
 import { EMPTY_FILTER } from './filters';
 import { Find } from './find';

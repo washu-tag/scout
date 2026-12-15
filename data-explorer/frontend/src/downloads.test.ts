@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Ctx } from './ctx';
-import {
-  attempts,
-  isLive,
-  jobName,
-  listFiles,
-  reopenLabel,
-  rowStatus,
-  withFeed,
-  type Feed,
-} from './downloads';
+import { attempts, reopenLabel, rowStatus, withFeed } from './downloadlist';
+import { isLive, jobName, listFiles, type Feed } from './downloads';
 import type { DownloadRecord, FileGroup, Scan, Session } from './types';
 
 const record = (over: Partial<DownloadRecord> = {}): DownloadRecord => ({
