@@ -72,4 +72,14 @@ describe('the Cornerstone viewer', async () => {
       expect.objectContaining({ dangerouslyDisableFidelityIndicator: true }),
     );
   });
+
+  it('resets to the window it opened with, not the window of the image shown', async () => {
+    const v = await open(document.createElement('div'), { urls }, () => {});
+    expect(cs.vp.props.voiRange).toEqual({ lower: 0, upper: 86 });
+    v.go(9);
+    await Promise.resolve();
+    v.windowBy(40, 10);
+    v.reset();
+    expect(cs.vp.props.voiRange).toEqual({ lower: 0, upper: 86 });
+  });
 });

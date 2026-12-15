@@ -155,6 +155,7 @@ export async function open(
   vp.render();
   loaded = 1;
   report();
+  const opening = vp.getProperties().voiRange;
 
   // The rest of the series outward from the middle, then into slice order.
   void (async () => {
@@ -232,6 +233,7 @@ export async function open(
     reset: () => {
       vp.resetCamera();
       vp.resetProperties();
+      if (opening) vp.setProperties({ voiRange: opening });
       vp.render();
     },
     destroy: cleanup,
