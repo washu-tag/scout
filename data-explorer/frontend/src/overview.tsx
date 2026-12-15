@@ -7,7 +7,7 @@ import { fmt } from './format';
 import { annotations } from './dicom';
 import { xnatProject } from './inactive';
 import { RunSheet } from './process';
-import { COMPLETE_AGAIN, cancelRuns, cancelledText, rerunText } from './runview';
+import { COMPLETE_AGAIN, STARTING_AGAIN, cancelledText, cancelRuns, rerunText } from './runview';
 import { pool } from './pool';
 import { launchSummary } from './runs';
 import {
@@ -159,6 +159,10 @@ function Overview({
   const complete =
     w.kind === 'process' && runMap
       ? w.items.filter((i) => current(i) && stateOf(i)[0] === 'Complete')
+      : [];
+  const starting =
+    w.kind === 'process' && runMap
+      ? w.items.filter((i) => current(i) && stateOf(i)[0] === 'Starting')
       : [];
   // A scan command reruns only the scans whose last run did not finish or that did not start.
   const failedScans = (ids: string[]) =>
@@ -473,6 +477,15 @@ function Overview({
                     {`Run on ${fmt.num(notRun.length)} to do`}
                   </button>
                 )}
+                {starting.length > 0 && (
+                  <button
+                    className="btn"
+                    disabled={!w.command || !!launching}
+                    onClick={() => launch(starting, false)}
+                  >
+                    {`Run again on ${fmt.num(starting.length)} starting`}
+                  </button>
+                )}
                 {runs.runs && !notRun.length && !failed.length && complete.length > 0 && (
                   <button
                     className="btn"
@@ -774,9 +787,13 @@ function Overview({
               : `Run ${w.command.label} on ${fmt.plural(launching.sessions.length, 'session')}`
           }
           warn={
-            !launching.rerun && launching.sessions.every((s) => complete.some((i) => i.id === s.id))
-              ? COMPLETE_AGAIN
-              : undefined
+            launching.rerun
+              ? undefined
+              : launching.sessions.every((s) => complete.some((i) => i.id === s.id))
+                ? COMPLETE_AGAIN
+                : launching.sessions.every((s) => starting.some((i) => i.id === s.id))
+                  ? STARTING_AGAIN
+                  : undefined
           }
           canEdit={owner}
           onSave={(patch) => wl.update(patch)}

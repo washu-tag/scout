@@ -11,7 +11,7 @@ import { viewable } from './dicom';
 import { xnatProject } from './inactive';
 import { remember } from './lists';
 import { RunSheet } from './process';
-import { COMPLETE_AGAIN, RunPanel, RunTable, useScanNames } from './runview';
+import { COMPLETE_AGAIN, STARTING_AGAIN, RunPanel, RunTable, useScanNames } from './runview';
 import { launchSummary } from './runs';
 import {
   RERUN,
@@ -712,7 +712,10 @@ function ProcessPanel({
         {w.command &&
           ctx.me.canLaunch &&
           !unknown &&
-          (state === 'Not run' || state === 'Complete' || RERUN.includes(state)) && (
+          (state === 'Not run' ||
+            state === 'Complete' ||
+            state === 'Starting' ||
+            RERUN.includes(state)) && (
             <button className="btn sm primary" onClick={() => setLaunching(true)}>
               {state === 'Not run'
                 ? 'Run on this session'
@@ -772,7 +775,13 @@ function ProcessPanel({
           sessions={[session]}
           only={onScans && failedScans.length ? { [session.id]: failedScans } : undefined}
           title={`Run ${w.command.label}`}
-          warn={state === 'Complete' ? COMPLETE_AGAIN : undefined}
+          warn={
+            state === 'Complete'
+              ? COMPLETE_AGAIN
+              : state === 'Starting'
+                ? STARTING_AGAIN
+                : undefined
+          }
           canEdit={w.role === 'owner'}
           onSave={(patch) => wl.update(patch)}
           launchWith={(targets, inputs) => ctx.api.launchList(w.id, targets, inputs)}

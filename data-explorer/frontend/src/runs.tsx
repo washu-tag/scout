@@ -562,7 +562,15 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       : undefined,
     tick,
   );
-  const stands = (named || []).map((l) => settleLaunch(l, made.get(l) || null, read.targets));
+  // A launch made elsewhere that XNAT has no workflow of once read has no runs to wait for.
+  const empty = (named || []).filter(
+    (l) => !made.has(l) && !!read.targets && !read.targets.some((t) => t.launch === l),
+  );
+  const stands = (named || []).map((l) =>
+    empty.includes(l)
+      ? { live: false, notStarted: [], ended: [] }
+      : settleLaunch(l, made.get(l) || null, read.targets),
+  );
   const done = (named || []).filter((_, n) => !stands[n].live).join('\n');
   if (named && done !== settled) setSettled(done);
   const notStarted = stands.flatMap((s) => s.notStarted);
@@ -692,6 +700,13 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       {notStarted.length > 0 && (
         <Notice kind="warning">
           {`${fmt.plural(notStarted.length, 'run')} did not start: ${notStarted[0]}`}
+        </Notice>
+      )}
+      {empty.length > 0 && (
+        <Notice kind="info">
+          {empty.length === 1
+            ? 'No runs found for this launch.'
+            : `No runs found for ${fmt.num(empty.length)} of these launches.`}
         </Notice>
       )}
       {read.error && (

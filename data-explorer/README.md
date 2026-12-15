@@ -112,7 +112,8 @@ and namespace use the `data-explorer` id too.
   IDs hold spaces or commas are left out. A
   worklist runs its command on the sessions not run yet, reruns the ones that failed, were
   cancelled or did not start, and, with a caution that it adds output, runs the complete ones
-  again. A launch sends every target to the backend in one request, up to 1,000 sessions, and
+  again, as it does, with a caution that XNAT hasn't started them, the ones still starting (the
+  reader decides; nothing waits on a clock). A launch sends every target to the backend in one request, up to 1,000 sessions, and
   the backend asks XNAT for one bulk launch per project with all of that project's sessions or
   scans. The Run menu on a
   session's page and on a selection lists the commands last launched in the project and those for
@@ -155,7 +156,8 @@ and namespace use the `data-explorer` id too.
   Runs page on exactly that launch, by the bulk launch IDs XNAT answered it with (one per project,
   `/runs?launch=...`, as a notice's link names one); it waits while one of them is not settled,
   judged by what each launch made in that tab expected, else by the targets XNAT made, and names
-  the targets that did not start with XNAT's reason. A
+  the targets that did not start with XNAT's reason; a launch made elsewhere that XNAT has no
+  workflow of once read says no runs were found and isn't waited for. A
   project's owners have a Processing tab listing the commands for its latest 20 sessions, what
   each runs on (its wrapper's contexts, from `/xapi/commands/{id}`) and when it last ran
   there, where they set the project's defaults for a

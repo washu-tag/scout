@@ -13,6 +13,7 @@ import type { Ctx } from './ctx';
 import { PickCommand, typeCheck } from './process';
 import { ApiError } from './http';
 import { RUN_NOTICE_MS, remember, useRunNotices } from './runs';
+import { STARTING_AGAIN } from './runview';
 import { ranAs, sampleApi } from './sample';
 import type { Api, LaunchTarget, Scan, Session } from './types';
 
@@ -615,6 +616,48 @@ describe('shared processing worklists', () => {
       await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 3000 }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Run on \d+ to do/ })).not.toBeInTheDocument();
+  });
+
+  it('offer to run again a session still starting, counted with a warning', async () => {
+    let api = sampleApi();
+    const me = await api.me();
+    const sessions = await someSessions(api, 2);
+    const { id } = await processList(api, sessions);
+    launchedBy(id, { [sessions[0].id]: [me.username, 30 * 60_000] });
+    api = sampleApi();
+    const launch = vi.spyOn(api, 'launchList');
+    await openList(api);
+    const again = await screen.findByRole(
+      'button',
+      { name: 'Run again on 1 starting' },
+      { timeout: 3000 },
+    );
+    await act(async () => fireEvent.click(again));
+    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session on 1 session' });
+    expect(within(dialog).getByText(STARTING_AGAIN)).toBeInTheDocument();
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 1 session' })),
+    );
+    await waitFor(() => expect(launch).toHaveBeenCalledWith(id, [{ session: sessions[0].id }], {}));
+  });
+
+  it("offer to run again on a session's page while it is still starting", async () => {
+    let api = sampleApi();
+    const me = await api.me();
+    const [s] = await someSessions(api, 1);
+    const { id } = await processList(api, [s]);
+    launchedBy(id, { [s.id]: [me.username, 30 * 60_000] });
+    api = sampleApi();
+    const panel = await openItem(api, s);
+    const again = await within(panel).findByRole(
+      'button',
+      { name: 'Run again' },
+      { timeout: 3000 },
+    );
+    await act(async () => fireEvent.click(again));
+    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session' });
+    expect(within(dialog).getByText(STARTING_AGAIN)).toBeInTheDocument();
   });
 
   it("say why XNAT didn't start a launch", async () => {
@@ -1350,6 +1393,28 @@ describe('the runs page', () => {
         launchTargets.mock.calls.slice(1).map(() => [['bulk-b'], expect.any(String)]),
       );
       expect(screen.getByText('1 run did not start: No such input')).toBeInTheDocument();
+    } finally {
+      window.history.pushState({}, '', '/');
+      vi.useRealTimers();
+    }
+  });
+
+  it('says it found no runs for a launch it was opened on that has none, and stops waiting', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = { ...sampleApi(), routed: true };
+      api.allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({ runs: [], failed: [] });
+      const launchTargets = vi.fn(async () => []);
+      api.launchTargets = launchTargets;
+      window.history.pushState({}, '', '/runs?launch=bulk-gone');
+      render(<App api={api} me={await api.me()} />);
+      expect(
+        await screen.findByText('No runs found for this launch.', {}, { timeout: 3000 }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText('Waiting for XNAT to start the runs…')).not.toBeInTheDocument();
+      const asked = launchTargets.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(launchTargets.mock.calls.length).toBe(asked);
     } finally {
       window.history.pushState({}, '', '/');
       vi.useRealTimers();
