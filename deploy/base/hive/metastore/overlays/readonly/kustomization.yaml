@@ -33,3 +33,11 @@ patches:
       - op: replace
         path: /spec/values/envFrom/0/secretRef/name
         value: hive-metastore-readonly-secret
+      # SELECT-only, so it starts after the write metastore upgrades the schema.
+      - op: add
+        path: /spec/dependsOn
+        value:
+          - name: hive-metastore
+      - op: add
+        path: /spec/values/readonly
+        value: true

@@ -10,6 +10,12 @@ metadata:
   namespace: '${hive_namespace}'
 spec:
   interval: 30m
+  # Recreate waits on the new pod, and its startup probe allows 10m for a schema upgrade.
+  timeout: 12m
+  # Server-side apply keeps the API server's defaulted strategy.rollingUpdate, which
+  # the chart's Recreate rejects; the client-side three-way merge drops it.
+  upgrade:
+    serverSideApply: disabled
   # chart version stamped into the config artifact at publish (build-lane haul);
   # placeholder here until the stamping job lands (matches postgres base).
   chart:
@@ -25,12 +31,9 @@ spec:
     mode: '${service_mode}'
     sseType: '${s3_sse_type:=NONE}'
     image:
-      repository: starburstdata/hive
+      repository: ghcr.io/washu-tag/hive-metastore
       pullPolicy: IfNotPresent
-      # hive_image_tag in versions.yaml (Renovate-tracked, regex-pinned to the
-      # plain multi-arch tags). Overrides the chart appVersion.
-      # renovate: datasource=docker depName=starburstdata/hive versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?<compatibility>-e\.)(?<build>\d+)$
-      tag: '3.1.3-e.15'
+      tag: latest
     fullnameOverride: hive-metastore
     # aws: IRSA SA via ${irsa_role_prefix}-hive-metastore. on-prem has no IRSA webhook, so the empty
     # role-arn annotation is inert and the SA just runs the pod.
@@ -60,8 +63,6 @@ spec:
         port: 9083
       initialDelaySeconds: 5
       periodSeconds: 10
-    # Chart appends the empty cloud-provider env stubs (opt-in; see helm/hive-metastore).
-    cloudEnvStubs: true
     env:
       - name: HIVE_METASTORE_DRIVER
         value: org.postgresql.Driver

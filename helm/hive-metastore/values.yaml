@@ -5,9 +5,15 @@
 # This will set the replicaset count more information can be found here: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
 replicaCount: 1
 
+# A start can upgrade the database schema, so the old pod stops before the new one
+# starts instead of serving from a schema that's changing under it. Recreate also keeps
+# Helm's --wait and the Available condition waiting for the new pod.
+strategy:
+  type: Recreate
+
 # This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
 image:
-  repository: starburstdata/hive
+  repository: ghcr.io/washu-tag/hive-metastore
   # This sets the pull policy for images.
   pullPolicy: IfNotPresent
   # Empty -> defaults to the chart appVersion, so the version is defined once.
@@ -74,9 +80,7 @@ resources:
   #   cpu: 100m
   #   memory: 128Mi
 
-# 10s x 60 retries = 600s = 10 minutes for startup
-# hive image's startup script can wait 300s for postgres db to start before trying schema setup,
-#  so 600s should give us headroom
+# 10s x 60 retries = 10 minutes, room for a schema upgrade before the metastore listens.
 startupProbe:
   tcpSocket:
     port: http
@@ -120,8 +124,8 @@ mode: on-prem
 # aws only. S3 adds an SSE-S3 header (an SCP or bucket policy may demand one); NONE sends
 # none, so the bucket default (SSE-S3 or SSE-KMS) applies.
 sseType: NONE
-# Follows the Hadoop version the image ships.
-coreSitePath: /opt/hadoop-3.3.6/etc/hadoop/core-site.xml
+# aws only: the image's core-site template, which the entrypoint renders at start.
+coreSitePath: /opt/hive/conf/core-site.xml.template
 
 nodeSelector: {}
 
@@ -129,10 +133,9 @@ tolerations: []
 
 affinity: {}
 
-# Append the cloud-provider env stubs the image entrypoint requires (empty in the
-# on-prem/MinIO path) so callers don't restate them. Default false: a caller that
-# still lists the stubs in env (e.g. the Ansible role) must not double them.
-cloudEnvStubs: false
+# For a metastore whose database user can only SELECT: it skips the schema upgrade and
+# leaves Hive's housekeeping to the write metastore. Sets IS_RESUME and SERVICE_OPTS.
+readonly: false
 
 env:
   - name: HIVE_METASTORE_DRIVER

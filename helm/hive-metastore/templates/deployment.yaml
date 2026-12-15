@@ -8,6 +8,10 @@ spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
+  {{- with .Values.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "hive-metastore.selectorLabels" . | nindent 6 }}
@@ -74,15 +78,22 @@ spec:
           volumeMounts:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- $env := .Values.env | default list -}}
-          {{- if .Values.cloudEnvStubs -}}
-          {{- /* Cloud-provider env the image entrypoint requires present but empty in
-                 the on-prem/MinIO path; opt-in so callers don't restate them (Helm
-                 replaces env wholesale). Default off, so a caller that still lists
-                 them in env isn't doubled. */ -}}
-          {{- range list "GOOGLE_CLOUD_KEY_FILE_PATH" "AZURE_ADL_CLIENT_ID" "AZURE_ADL_CREDENTIAL" "AZURE_ADL_REFRESH_URL" "AZURE_ABFS_STORAGE_ACCOUNT" "AZURE_ABFS_ACCESS_KEY" "AZURE_WASB_STORAGE_ACCOUNT" "AZURE_ABFS_OAUTH" "AZURE_ABFS_OAUTH_TOKEN_PROVIDER" "AZURE_ABFS_OAUTH_CLIENT_ID" "AZURE_ABFS_OAUTH_SECRET" "AZURE_ABFS_OAUTH_ENDPOINT" "AZURE_WASB_ACCESS_KEY" -}}
-          {{- $env = append $env (dict "name" . "value" "") -}}
-          {{- end -}}
+          {{- $env := .Values.env | default list }}
+          {{- if .Values.readonly }}
+          {{- /* Skip the schema upgrade, and name a housekeeping leader host no pod has, so
+                 this one never takes Hive's housekeeping lease. A caller's SERVICE_OPTS
+                 keeps its flags ahead of these. */}}
+          {{- $opts := "-Dmetastore.housekeeping.leader.election=host -Dmetastore.housekeeping.leader.hostname=write-metastore" }}
+          {{- $kept := list }}
+          {{- range $env }}
+          {{- if eq .name "SERVICE_OPTS" }}
+          {{- if hasKey . "valueFrom" }}{{ fail "readonly needs env SERVICE_OPTS as a value, not valueFrom" }}{{ end }}
+          {{- with .value }}{{ $opts = printf "%s %s" . $opts }}{{ end }}
+          {{- else if ne .name "IS_RESUME" }}
+          {{- $kept = append $kept . }}
+          {{- end }}
+          {{- end }}
+          {{- $env = concat $kept (list (dict "name" "IS_RESUME" "value" "true") (dict "name" "SERVICE_OPTS" "value" $opts)) }}
           {{- end }}
           {{- with $env }}
           env:
