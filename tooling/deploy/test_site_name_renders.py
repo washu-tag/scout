@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 DEPLOY = REPO / "deploy"
 
-pytestmark = pytest.mark.skipif(
+needs_flux_and_helm = pytest.mark.skipif(
     shutil.which("flux") is None or shutil.which("helm") is None,
     reason="flux and helm required; validate-deploy installs them",
 )
@@ -96,6 +96,7 @@ def realm(**site):
     raise AssertionError("no realm in the render")
 
 
+@needs_flux_and_helm
 @pytest.mark.parametrize("name", YAML_TYPED)
 def test_site_name_reaches_the_charts_as_written(name):
     assert launchpad_env(scout_env=name)["SCOUT_ENV"] == name
@@ -103,6 +104,7 @@ def test_site_name_reaches_the_charts_as_written(name):
     assert terms == f"{name} Terms of Use"
 
 
+@needs_flux_and_helm
 @pytest.mark.parametrize("name", YAML_TYPED)
 def test_product_name_reaches_the_charts_as_written(name):
     assert launchpad_env(product_name=name)["PRODUCT_NAME"] == name
@@ -122,6 +124,7 @@ def pages(docs):
     )["data"]
 
 
+@needs_flux_and_helm
 @pytest.mark.parametrize("name", YAML_TYPED)
 def test_site_name_reaches_the_error_page_as_written(name):
     page = pages(oauth2_proxy(scout_env=name))["error.html"]
@@ -133,13 +136,38 @@ def rollout_annotations(**site):
     return release["spec"]["values"]["podAnnotations"]
 
 
+@needs_flux_and_helm
 def test_moving_a_word_between_the_names_rolls_oauth2_proxy():
     before = rollout_annotations(product_name="A B", scout_env="C")
     after = rollout_annotations(product_name="A", scout_env="B C")
     assert before != after
 
 
+@needs_flux_and_helm
 @pytest.mark.parametrize("name", YAML_TYPED)
 def test_rollout_annotations_stay_strings(name):
     annotations = rollout_annotations(product_name=name, scout_env=name)
     assert all(isinstance(value, str) for value in annotations.values())
+
+
+@needs_flux_and_helm
+def test_sign_in_page_names_the_platform():
+    page = pages(oauth2_proxy(product_name="Example Imaging"))["sign_in.html"]
+    assert "<title>Sign In | Example Imaging</title>" in page
+    assert "<h2>Welcome to Example Imaging</h2>" in page
+
+
+@pytest.mark.parametrize("page", ["error.html", "sign_in.html"])
+def test_oauth2_proxy_pages_match_the_ansible_role(page):
+    """The GitOps copy is the role's file with Flux placeholders where the role's deploy
+    task fills in the docs URL, the platform's name and the Terms of Use title."""
+    role = (REPO / "ansible" / "roles" / "oauth2-proxy" / "files" / page).read_text()
+    expected = (
+        role.replace(
+            "https://washu-scout.readthedocs.io/en/latest", "${scout_docs_url}"
+        )
+        .replace("XNAT Terms of Use", "\0 Terms of Use")
+        .replace("XNAT", "${product_name:=XNAT}")
+        .replace("\0", "${scout_env:=${product_name:=XNAT}}")
+    )
+    assert (DEPLOY / "base" / "oauth2-proxy" / page).read_text() == expected
