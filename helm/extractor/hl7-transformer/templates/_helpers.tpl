@@ -108,6 +108,13 @@ spark.sql.hive.metastore.jars path
 spark.sql.hive.metastore.jars.path file:///opt/spark/hive-3.1.3/*.jar
 spark.sql.warehouse.dir {{ required "sparkDefaults.warehouseDir is required when sparkDefaults is enabled" $s.warehouseDir }}
 spark.sql.shuffle.partitions {{ $s.shufflePartitions }}
+# The worker keeps one Spark context, so cap the job history it keeps, and have
+# its cleaner remove finished activities' shuffle files every few minutes.
+spark.cleaner.periodicGC.interval 5min
+spark.ui.retainedJobs 50
+spark.ui.retainedStages 100
+spark.ui.retainedTasks 1000
+spark.sql.ui.retainedExecutions 50
 spark.driver.extraJavaOptions -Divy.cache.dir=/tmp -Divy.home=/tmp
 # Local mode (single JVM): spark.driver.memory is the live heap and
 # spark.executor.memory is inert; set both from the one value (as the on-prem
