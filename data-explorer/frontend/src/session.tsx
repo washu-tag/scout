@@ -321,6 +321,9 @@ export function SessionDetail({
 }) {
   // Bumped when one of the session's runs ends, which may have added to what it holds.
   const [rev, setRev] = useState(0);
+  // Once the session's runs have been shown, they stay watched on every tab, so the page reads
+  // the session again when one of them ends.
+  const [watching, setWatching] = useState(false);
   const scans = useLoad(() => ctx.api.scans(session.id), [session.id], {
     refresh: rev,
     keep: true,
@@ -336,6 +339,7 @@ export function SessionDetail({
   useEffect(() => remember(session.id), [session.id]);
   const x = extras.data || { assessors: [], resources: [] };
   const [tab, setTab] = useState<SessionTab>(first || 'scans');
+  if (tab === 'runs' && !watching) setWatching(true);
   const [ws, setWs] = useState(false);
   const [header, setHeader] = useState<Scan | null>(null);
   const [adding, setAdding] = useState(false);
@@ -565,20 +569,22 @@ export function SessionDetail({
         </div>
       )}
       {tab === 'files' && <Files ctx={ctx} session={session} scans={scans.data} files={files} />}
-      {tab === 'runs' && (
-        <SessionRuns
-          ctx={ctx}
-          session={session}
-          pending={pending}
-          onLaunched={(p, r) => {
-            setPending(p);
-            ctx.toast(launchSummary(r));
-          }}
-          onEnded={() => {
-            ctx.api.refresh(session.id);
-            setRev((n) => n + 1);
-          }}
-        />
+      {(tab === 'runs' || watching) && (
+        <div hidden={tab !== 'runs'}>
+          <SessionRuns
+            ctx={ctx}
+            session={session}
+            pending={pending}
+            onLaunched={(p, r) => {
+              setPending(p);
+              ctx.toast(launchSummary(r));
+            }}
+            onEnded={() => {
+              ctx.api.refresh(session.id);
+              setRev((n) => n + 1);
+            }}
+          />
+        </div>
       )}
       {tab === 'derived' && (
         <div className="panel">

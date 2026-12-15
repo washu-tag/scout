@@ -115,8 +115,9 @@ and namespace use the `data-explorer` id too.
   the user, of any command and launcher, newest first; the run picked shows its log, its inputs
   and history, cancel and Run again, which starts from the inputs the run ran with where XNAT
   shows them. A launch from the page shows there at once, as starting, until it settles; targets
-  XNAT refused, or gave up on before a run, say why. When one of
-  the session's runs ends, the page reads its scans, files and derived data again; the browser
+  XNAT refused, or gave up on before a run, say why. Once the
+  Runs tab has been shown, the session's runs stay watched on every tab, and when one of them
+  ends the page reads its scans, files and derived data again; the browser
   keeps those, a project's people and the prearchive for 30 seconds.
   Runs are named from `/xapi/commands/{id}`, with the wrapper's name added where two of a
   command's wrappers share a label, and dated by the first entry of their history, which Container
