@@ -119,7 +119,12 @@ describe('per-view reads', () => {
   const projects = {
     projects: [
       { id: 'P1', name: 'One', role: 'owner' },
-      { id: 'OLD', name: 'Old', role: 'owner', inactive: true },
+      {
+        id: '~inactive',
+        name: 'Inactive projects',
+        role: 'viewer',
+        parts: [{ id: 'OLD', role: 'owner' }],
+      },
     ],
   };
 
