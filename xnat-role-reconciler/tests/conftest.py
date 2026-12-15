@@ -567,7 +567,9 @@ class FakeXnat:
 
     def _create(self) -> httpx.Response:
         """In the order of XNAT's validateUser: names, email and login (400),
-        an existing login (409), the authorization (400)."""
+        an existing login (409), the authorization (400). The account is saved
+        before its auth link; a link whose Keycloak username another account
+        holds fails (500) and leaves the account without an auth row."""
         user = json.loads(self.body)
         login, auth = user["username"], user["authorization"]
         if not (
@@ -592,9 +594,10 @@ class FakeXnat:
             )
         )
         self.accounts[login] = account
-        if self.fail_link_save:
+        link = ("openid", "keycloak", auth["authUser"])
+        if self.fail_link_save or any(link in a.links for a in self.accounts.values()):
             return httpx.Response(500, text="Error occurred creating user")
-        account.links.append(("openid", "keycloak", auth["authUser"]))
+        account.links.append(link)
         return httpx.Response(201, json=self._profile(login))
 
     def _logins(self) -> httpx.Response:
