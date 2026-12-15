@@ -78,6 +78,7 @@ async def launch_worklist(
     sessions: list[str] = Body([], max_length=process.MAX_LAUNCH),
     scans: list[dict[str, str]] = Body([], max_length=process.MAX_LAUNCH),
     inputs: dict[str, str] | None = Body(None),
+    group: str | None = Body(None, pattern=r"^[A-Za-z0-9-]{1,64}$"),
 ):
     """Launches a processing worklist's command on some of its sessions or their scans as a
     member, and records who launched each session and the bulk launch XNAT ran it in, or why XNAT
@@ -124,6 +125,7 @@ async def launch_worklist(
             found["scans"],
             found["launched"],
             started,
+            group,
         )
     return {**found, "launchedAt": at, "launchedBy": user.username}
 
