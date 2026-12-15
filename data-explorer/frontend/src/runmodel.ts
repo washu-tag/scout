@@ -115,12 +115,20 @@ export function settle(e: Expected, targets: LaunchTarget[] | undefined): Settle
     ended: ws.filter((t) => t.phase === 'final' && t.made),
   };
 }
+/** What a launch from Data Explorer expects of one of its bulk launches, as the server keeps it:
+ how many targets XNAT took in it, and whether a project of the launch is still to answer. */
+export interface Counted {
+  taken: number;
+  pending: boolean;
+}
 /** Where one bulk launch stands over every session it went to: from what each session expected
- where that is known, else from every target XNAT made, none of which may still be going. */
+ where that is known, else from every target XNAT made, none of which may still be going, and, for
+ a launch from Data Explorer, as many as XNAT took with no project still to answer (``counted``). */
 export function settleLaunch(
   launch: string,
   expected: Record<string, Expected> | null,
   targets: LaunchTarget[] | undefined,
+  counted?: Counted,
 ): Settlement {
   if (expected)
     return Object.entries(expected)
@@ -140,7 +148,10 @@ export function settleLaunch(
       );
   const ws = targets?.filter((t) => t.launch === launch);
   return {
-    live: !ws || !ws.length || ws.some((t) => t.phase === 'live'),
+    live:
+      !ws ||
+      (counted ? counted.pending || ws.length < counted.taken : !ws.length) ||
+      ws.some((t) => t.phase === 'live'),
     notStarted: (ws || []).filter((t) => t.phase === 'final' && !t.made).map((t) => t.reason),
     ended: (ws || []).filter((t) => t.phase === 'final' && t.made),
   };

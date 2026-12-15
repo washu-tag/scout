@@ -995,6 +995,13 @@ def test_runs_name_the_launch_from_here_they_belong_to(monkeypatch, signed_in):
     click = store.rows[0]["id"]
     assert [r.get("madeIn") for r in found["runs"]] == [click, click, None, None]
     assert [t.get("madeIn") for t in found["targets"]] == [click]
+    assert found["fromHere"] == {
+        click: {
+            "launchIds": ["bulk-1", "bulk-2"],
+            "taken": {"bulk-1": 1, "bulk-2": 1},
+            "pending": False,
+        }
+    }
 
 
 def test_all_runs_answer_for_the_users_own_launches_by_default(monkeypatch, signed_in):
@@ -1010,6 +1017,7 @@ def test_all_runs_answer_for_the_users_own_launches_by_default(monkeypatch, sign
         "runs": [],
         "targets": [],
         "failed": [],
+        "fromHere": {},
     }
     client.get("/api/process/runs", params={"mine": "false"})
     assert asked == [("jane_wustl.edu", True), ("jane_wustl.edu", False)]

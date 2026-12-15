@@ -57,7 +57,8 @@ async def runs(
 ):
     """A project's runs, or the user's (or everyone's) in every project with their workflows as
     targets, each of those with the launch from Data Explorer its bulk launch was made in
-    (`madeIn`), where it was."""
+    (`madeIn`), where it was, and what each such launch expects (`fromHere`): its bulk launches,
+    the targets XNAT took in each, and whether a project is still to answer."""
     if project is not None:
         return {"runs": await process.runs(settings, user.token, project)}
     found = await process.all_runs(
@@ -70,6 +71,10 @@ async def runs(
     for r in [*found["runs"], *found["targets"]]:
         if r["launch"] in by:
             r["madeIn"] = by[r["launch"]]["id"]
+    found["fromHere"] = {
+        m["id"]: {k: m[k] for k in ("launchIds", "taken", "pending")}
+        for m in by.values()
+    }
     return found
 
 

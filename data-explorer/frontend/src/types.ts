@@ -490,6 +490,14 @@ export interface LaunchTargets {
   refused: Record<string, string>;
 }
 
+/** A launch from Data Explorer as the server keeps it: its bulk launches, the targets XNAT took in
+ each, and whether a project of it is still to answer. */
+export interface FromHere {
+  launchIds: string[];
+  taken: Record<string, number>;
+  pending: boolean;
+}
+
 /** A target of a bulk launch that XNAT made a workflow for: going or ended, as a run's state
  reads, whether its container was made, and, for one that ended without, XNAT's reason. */
 export interface LaunchTarget {
@@ -706,6 +714,8 @@ export interface Api extends ListStore {
     runs: (Run & { project: string })[];
     /** Every workflow of those launches, run or not. */
     targets?: LaunchTarget[];
+    /** What each launch from Data Explorer among them expects, by its ``madeIn``. */
+    fromHere?: Record<string, FromHere>;
     failed: string[];
     truncated?: boolean;
   }>;

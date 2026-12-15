@@ -153,7 +153,9 @@ and namespace use the `data-explorer` id too.
   Rows come from the launches' workflows as well as their runs, so a launch whose targets all
   ended before a run still shows; a row's progress and its Running and Failed filters count each
   target by its run where XNAT shows one, else by its workflow, and one that ended without a run
-  did not start. The launch picked shows its runs and its targets that did not start, with
+  did not start; a launch from Data Explorer also counts the targets XNAT took that aren't listed
+  yet as starting, and is going while one of its projects is still to answer, from what the
+  server keeps of it, whichever tab made it. The launch picked shows its runs and its targets that did not start, with
   XNAT's reason, cancels its running ones and
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
   is going on or finished. A launch from a selection clears the selection once it is sent, as a

@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
-import { ownRuns, runState, scansToRerun, settle, whyNotStarted } from './runmodel';
+import { ownRuns, runState, scansToRerun, settle, settleLaunch, whyNotStarted } from './runmodel';
 import type { LaunchTarget, Run, Worklist, WorklistItem } from './types';
 import { ranAs } from './sample';
 import { launchSummary } from './runs';
@@ -71,6 +71,16 @@ describe('the one rule for when a launch is done', () => {
     expect(
       settle({ launches: [], scans: null, refused: {}, error: 'Refused.' }, undefined),
     ).toEqual({ live: false, notStarted: ['Refused.'], ended: [] });
+  });
+});
+
+describe('a launch from Data Explorer made elsewhere', () => {
+  it('is going until each bulk launch lists as many targets as XNAT took', () => {
+    const one = target('final', true, '', 'L2');
+    expect(settleLaunch('L2', null, [one], { taken: 2, pending: false }).live).toBe(true);
+    const two = [one, target('final', true, '', 'L2')];
+    expect(settleLaunch('L2', null, two, { taken: 2, pending: false }).live).toBe(false);
+    expect(settleLaunch('L2', null, two, { taken: 2, pending: true }).live).toBe(true);
   });
 });
 

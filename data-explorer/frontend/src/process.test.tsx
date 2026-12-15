@@ -1515,6 +1515,35 @@ describe('the runs page', () => {
     expect(screen.queryByText('2 did not start')).not.toBeInTheDocument();
   });
 
+  it('counts a launch from here as going until XNAT lists every target it took', async () => {
+    const api = sampleApi();
+    const [a] = await someSessions(api, 1);
+    const L = 'bulk-arivera17658000000001';
+    api.allRuns = async () => ({
+      runs: [
+        { ...run(1, a, T, 'Complete', L), workflow: '11', project: 'PULM_NODULE', madeIn: 'm1' },
+      ],
+      targets: [
+        {
+          ...gaveUp(L, a.id),
+          workflow: '11',
+          status: 'Complete',
+          made: true,
+          outcome: 'complete' as const,
+          reason: '',
+          madeIn: 'm1',
+        },
+      ],
+      fromHere: { m1: { launchIds: [L], taken: { [L]: 2 }, pending: false } },
+      failed: [],
+    });
+    const table = await openRunsTable(api);
+    const [row] = within(table).getAllByRole('row').slice(1);
+    expect(row).toHaveTextContent('1 of 2');
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Running' })));
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
+  });
+
   it('shows the targets without a run beside the runs of a launch', async () => {
     const api = sampleApi();
     const [a, b] = await someSessions(api, 2);
