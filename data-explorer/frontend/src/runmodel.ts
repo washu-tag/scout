@@ -339,14 +339,15 @@ const unplaced = (it: ItemLaunch, runs: Run[]) =>
   runsOf(listedRecords(it.targets || [], runs)).filter((r) => !r.launch);
 /** The scans of an item's last launch that XNAT took and has no workflow of yet: none unless the
  runs of that launch name the scan of every workflow it has, since XNAT's listing of workflows
- doesn't, and none that a run of an unknown launch is on. */
+ doesn't; of those, none that a run of an unknown launch is on. */
 export const scansToStart = (it: ItemLaunch, runs: Run[]) => {
   const rs = resolvedOf(it, runs);
   const missing = rs.filter((r) => r.kind === 'missing').length;
   const ran = new Set(rs.flatMap((r) => (r.run?.scan ? [r.run.scan] : [])));
+  const left = (it.launchTargets?.launched || []).filter((x) => !ran.has(x));
+  if (!missing || left.length !== missing) return [];
   const unsure = new Set(unplaced(it, runs).flatMap((r) => (r.scan ? [r.scan] : [])));
-  const left = (it.launchTargets?.launched || []).filter((x) => !ran.has(x) && !unsure.has(x));
-  return missing > 0 && left.length === missing ? left : [];
+  return left.filter((x) => !unsure.has(x));
 };
 /** Whether an item's last launch may be started again on what XNAT has no workflow of yet: the
  session, where no run of an unknown launch is on it, or for a scan command, the scans

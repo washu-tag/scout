@@ -183,6 +183,23 @@ describe("an item's targets, each resolved once", () => {
     );
   });
 
+  it.each(['Running', 'Complete', 'Failed'])(
+    'starts no scan again while a workflow of the launch names no scan, whatever a %s run of an unknown launch is on',
+    (status) => {
+      const queued = scanItem(['3', '4'], { targets: [listed('8', 'live')] });
+      const unplaced = { ...run(2, status, 400, '', '3'), workflow: '9' };
+      expect(scansToStart(queued, [unplaced])).toEqual([]);
+      expect(canStartAgain(queued, [unplaced], true)).toBe(false);
+    },
+  );
+
+  it('still starts a scan proven missing where a run of an unknown launch is on another', () => {
+    const half = scanItem(['3', '4'], { targets: [listed('8', 'live')] });
+    const placed = { ...run(1, 'Running', 500, 'L2', '4'), workflow: '8' };
+    const elsewhere = { ...run(2, 'Complete', 400, '', '5'), workflow: '9' };
+    expect(scansToStart(half, [placed, elsewhere])).toEqual(['3']);
+  });
+
   it('counts each workflow and run once, however often XNAT lists it', () => {
     const twice = scanItem(['3', '4'], { targets: [listed('7', 'final'), listed('7', 'final')] });
     const done = { ...run(1, 'Complete', 500, 'L2', '3'), workflow: '7' };
