@@ -535,6 +535,27 @@ describe('shared processing worklists', () => {
   });
 });
 
+describe("a worklist whose project's runs XNAT fails to list", () => {
+  it('names the project and offers to run only on the sessions it knows', async () => {
+    const api = sampleApi();
+    const [a] = await someSessions(api, 1);
+    const [b] = (await api.projectSessions('LIRADS', { size: 1 })).rows;
+    await processList(api, [a, b]);
+    const runs = api.runs;
+    api.runs = async (p) => {
+      if (p === 'LIRADS') throw new Error('XNAT answered 502.');
+      return runs(p);
+    };
+    await openList(api);
+    expect(
+      await screen.findByText('XNAT did not list the runs in LIRADS.', {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Run on 1 to do' }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe('a worklist launch XNAT gave up on before a run', () => {
   it("says it didn't start, with XNAT's reason, and offers to rerun it", async () => {
     let api = sampleApi();

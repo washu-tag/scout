@@ -33,6 +33,7 @@ import {
   nameOf,
   pname,
   progress,
+  projectOf,
   status,
   takeNext,
   useRuns,
@@ -142,9 +143,11 @@ function Overview({
   const onScans = w.command?.level === 'scan';
   const goneIds = new Set(known.missing);
   const stateOf = (i: Item) => runState(me, i, runMap?.get(i.id));
+  // Sessions in a project whose runs XNAT failed to list.
+  const unread = (i: Item) => runs.failed.includes(projectOf(i, known) || '');
   const notRun =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => known.map.has(i.id) && stateOf(i)[0] === 'Not run')
+      ? w.items.filter((i) => known.map.has(i.id) && !unread(i) && stateOf(i)[0] === 'Not run')
       : [];
   const failed =
     w.kind === 'process' && runMap
@@ -429,6 +432,11 @@ function Overview({
             {runs.error && (
               <span className="muted" style={{ fontSize: '13px' }}>
                 {runs.error.message}
+              </span>
+            )}
+            {!runs.error && runs.failed.length > 0 && (
+              <span className="muted" style={{ fontSize: '13px' }}>
+                {`XNAT did not list the runs in ${runs.failed.join(', ')}.`}
               </span>
             )}
             {ctx.me.canLaunch ? (

@@ -159,25 +159,24 @@ export const gaveUp = <W extends { items: WorklistItem[] }>(w: W, gone: Unstarte
     }),
   };
 };
+/** The XNAT project whose runs an item's are among. */
+export const projectOf = (i: WorklistItem, known: Known) => {
+  const s = known.map.get(i.id);
+  return s ? xnatProject(s) : i.project;
+};
+/** A processing worklist's runs, read project by project; a project XNAT fails to list is named
+ in ``failed``, keeps what was read of it before, and is read again. */
 export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
   const [runs, setRuns] = useState<RunMap | null>(null);
   const [unstarted, setUnstarted] = useState<Unstarted[]>([]);
+  const [failed, setFailed] = useState<string[]>([]);
   const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
   const api = ctx.api;
   const me = ctx.me.username;
   const projectKey =
     w && w.kind === 'process'
-      ? [
-          ...new Set(
-            w.items
-              .map((i) => {
-                const s = known.map.get(i.id);
-                return s ? xnatProject(s) : i.project;
-              })
-              .filter(Boolean),
-          ),
-        ].join()
+      ? [...new Set(w.items.map((i) => projectOf(i, known)).filter(Boolean))].join()
       : '';
   const wrapperId = w?.command?.wrapperId;
   const lastLaunch = w?.launchedAt;
@@ -190,23 +189,36 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
           .join('\n')
       : '';
   const items = useRef(w?.items || []);
+  const last = useRef<RunMap | null>(null);
   useEffect(() => {
     items.current = w?.items || [];
+    last.current = runs;
   });
   useEffect(() => {
     if (!projectKey || wrapperId == null) return undefined;
     const stop = new AbortController();
     const m: RunMap = new Map();
+    const projects = projectKey.split(',');
+    const missed: string[] = [];
+    let first: unknown = null;
     pool(
-      projectKey.split(','),
+      projects,
       6,
       async (p) => {
-        for (const r of await api.runs(p))
-          if (r.wrapperId === wrapperId) m.set(r.session, [...(m.get(r.session) || []), r]);
+        try {
+          for (const r of await api.runs(p))
+            if (r.wrapperId === wrapperId) m.set(r.session, [...(m.get(r.session) || []), r]);
+        } catch (e) {
+          missed.push(p);
+          first ??= e;
+        }
       },
       { signal: stop.signal },
     )
       .then(async () => {
+        if (missed.length === projects.length) throw first;
+        if (missed.length)
+          for (const [sid, l] of last.current || []) if (!m.has(sid)) m.set(sid, l);
         const waiting = items.current
           .filter(
             (i) => i.launchedBy === me && i.launchId && runState(me, i, m.get(i.id))[2] === 'live',
@@ -220,6 +232,7 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
           for (const l of m.values()) l.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
           setRuns(m);
           setUnstarted(gone);
+          setFailed(missed.sort());
           setError(null);
         },
         (e: Error) => {
@@ -231,8 +244,8 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
   const shown = w && gaveUp(w, unstarted);
   const live =
     !!runs && !!shown && shown.items.some((i) => runState(me, i, runs.get(i.id))[2] === 'live');
-  usePoll(() => setTick((n) => n + 1), live ? 10000 : null);
-  return { runs, unstarted, error, reload: () => setTick((n) => n + 1) };
+  usePoll(() => setTick((n) => n + 1), live || failed.length || error ? 10000 : null);
+  return { runs, unstarted, failed, error, reload: () => setTick((n) => n + 1) };
 }
 export type Runs = ReturnType<typeof useRuns>;
 

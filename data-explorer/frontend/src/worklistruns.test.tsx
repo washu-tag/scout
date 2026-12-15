@@ -156,6 +156,31 @@ describe("a processing worklist's runs", () => {
     expect(runs).toHaveBeenCalledTimes(2);
   });
 
+  it('keep the projects XNAT listed when another fails, name it, and read it again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let down = true;
+    const runs = vi.fn(async (p: string) => {
+      if (p === 'P1' && down) throw new Error('XNAT answered 502.');
+      return [{ ...run(1, 'Complete', 5000), session: `E-${p}` }];
+    });
+    const items = ['P1', 'P2'].map((p) => ({ id: `E-${p}`, project: p, state: 'todo' }));
+    const w = { kind: 'process', command: { wrapperId: 4 }, items } as unknown as Worklist;
+    const known = { map: new Map(), missing: [], loading: false, error: null };
+    const unstarted = async () => [];
+    const ctx = {
+      api: { routed: true, runs, unstarted },
+      me: { username: 'me' },
+    } as unknown as Ctx;
+    const { result } = renderHook(() => useRuns(ctx, w as never, known));
+    await waitFor(() => expect(result.current.runs?.get('E-P2')).toHaveLength(1));
+    expect(result.current.failed).toEqual(['P1']);
+    expect(result.current.error).toBeNull();
+    down = false;
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    await waitFor(() => expect(result.current.runs?.get('E-P1')).toHaveLength(1));
+    expect(result.current.failed).toEqual([]);
+  });
+
   it("ask XNAT only of the reader's launches without a run, and stop once it gave up on them", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const runs = vi.fn(async () => [{ ...run(1, 'Complete', 5000, 'L3'), session: 'E2' }]);
