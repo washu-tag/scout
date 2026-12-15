@@ -1010,3 +1010,17 @@ export class ErrorBoundary extends Component<
     return this.state.broken ? <Broken error={this.state.error} /> : this.props.children;
   }
 }
+
+/** Says plainly that something the page was asked for can't be shown to this user. */
+export function Gone({ what, id, error }: { what: string; id: string; error?: Error | null }) {
+  if (error) return <Failed error={error} />;
+  return (
+    <Notice kind="info" icon="lock">
+      <span>
+        {`This ${what} (`}
+        <span className="mono">{id}</span>
+        {') is no longer visible to you.'}
+      </span>
+    </Notice>
+  );
+}

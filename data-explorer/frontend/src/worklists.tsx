@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Ctx, Worklists } from './ctx';
-import { Gone, ScanView, SessionDetail } from './explorer';
+import { ScanView, SessionDetail } from './session';
 import { OutLink, WorkstationModal, clickLink, openWorkstation, xnatHref } from './links';
 import { EMPTY_FILTER, toFilter } from './filters';
 import { ImageViewer } from './viewer';
@@ -63,6 +63,7 @@ import type {
 import {
   Avatar,
   Failed,
+  Gone,
   Icon,
   Loading,
   MenuButton,

@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { Ctx } from './ctx';
-import { TextPreview, previewable } from './explorer';
+import { TextPreview, previewable } from './session';
 import { ApiError } from './http';
 import type { FileText } from './types';
 

@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
-import { ScanView, SessionDetail } from './explorer';
+import { ScanView, SessionDetail } from './session';
 import type { Scan, Session } from './types';
 
 const scan = (over: Partial<Scan>): Scan => ({
