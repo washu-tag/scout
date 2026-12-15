@@ -54,8 +54,8 @@ import {
   useWaitMs,
 } from './ui';
 
-// How often a page reads runs again: soon while some run is going, else now and then.
-const pollMs = (live: boolean) => (live ? 8000 : 60000);
+// How often a page reads runs again: soon while some run or launch is going, else now and then.
+export const pollMs = (live: boolean) => (live ? 8000 : 60000);
 
 /** How runs' commands are named: by their wrappers' labels, else, once those are in, their
  image. */
@@ -139,21 +139,17 @@ export function remember(r: Launched) {
   }
 }
 
-/** The targets of these launches, those in ``asked`` read again on every ``tick``, back to when
- the oldest of them was made where that is known (``since``); a launch keeps what was read of it
- last, and a read that fails says so. */
-function useLaunchTargets(
-  api: Api,
-  launches: string[],
-  asked: string[],
-  since: string | undefined,
-  tick: number,
-) {
+/** What XNAT made of the targets of launches: those in ``asked`` are read while there are any,
+ every 3 seconds for 2 minutes, then every 30, never while the last read is out, back to when the
+ oldest of them was made where that is known (``since``). A launch keeps what was read of it last;
+ a read that fails says so, and ``retry`` reads again at once. */
+export function useLaunchTargets(api: Api, asked: string[], since: string | undefined) {
   const key = asked.join('\n');
   const [read, setRead] = useState<{ got: Map<string, LaunchTarget[]>; error: Error | null }>({
     got: new Map(),
     error: null,
   });
+  const [tick, setTick] = useState(0);
   const busy = useRef(false);
   useEffect(() => {
     if (!key) return undefined;
@@ -183,14 +179,12 @@ function useLaunchTargets(
       on = false;
     };
   }, [api, key, since, tick]);
-  return {
-    targets: launches.every((l) => read.got.has(l))
-      ? launches.flatMap((l) => read.got.get(l)!)
-      : undefined,
-    error: read.error,
-    busy,
-  };
+  usePoll(() => setTick((n) => n + 1), useWaitMs(!!key), busy);
+  return { got: read.got, error: read.error, retry: () => setTick((n) => n + 1) };
 }
+/** The targets of these launches, once every one is read. */
+export const targetsOf = (got: Map<string, LaunchTarget[]>, launches: string[]) =>
+  launches.every((l) => got.has(l)) ? launches.flatMap((l) => got.get(l)!) : undefined;
 
 interface Rerun {
   command: WorklistCommand;
@@ -234,26 +228,19 @@ export function SessionRuns({
   const launched = pending?.expected.launches || [];
   const own = runs.filter((r) => !!r.launch && launched.includes(r.launch));
   const [settled, setSettled] = useState(false);
-  const read = useLaunchTargets(
-    ctx.api,
-    launched,
-    pending && !settled ? launched : [],
-    pending?.at,
-    tick,
-  );
+  const read = useLaunchTargets(ctx.api, pending && !settled ? launched : [], pending?.at);
   const where = pending
     ? settle(
         pending.expected,
-        read.targets?.filter((t) => t.session === session.id),
+        targetsOf(read.got, launched)?.filter((t) => t.session === session.id),
       )
     : null;
   if (where && !where.live !== settled) setSettled(!where.live);
   const waiting = !!where?.live && !own.length;
-  const wait = useWaitMs(!!where?.live);
   usePoll(
     () => setTick((n) => n + 1),
-    wait ?? pollMs(runs.some(isLive)),
-    () => got.busy || read.busy.current,
+    pollMs(runs.some(isLive) || !!where?.live),
+    () => got.busy,
   );
   const going = runs.filter(isLive).map((r) => String(r.id));
   const was = useRef<string[]>([]);
@@ -300,7 +287,7 @@ export function SessionRuns({
       {pending && read.error && (
         <Notice kind="warning">
           {`Couldn't read how the launch stands: ${read.error.message} `}
-          <button className="link" onClick={() => setTick((n) => n + 1)}>
+          <button className="link" onClick={read.retry}>
             Try again
           </button>
         </Notice>
@@ -555,32 +542,30 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const unsettled = (named || []).filter((l) => !settled.split('\n').includes(l));
   const read = useLaunchTargets(
     ctx.api,
-    named || [],
     unsettled,
     unsettled.every((l) => madeAt.has(l))
       ? unsettled.map((l) => madeAt.get(l)!).sort()[0]
       : undefined,
-    tick,
   );
+  const targets = targetsOf(read.got, named || []);
   // A launch made elsewhere that XNAT has no workflow of once read has no runs to wait for.
   const empty = (named || []).filter(
-    (l) => !made.has(l) && !!read.targets && !read.targets.some((t) => t.launch === l),
+    (l) => !made.has(l) && !!targets && !targets.some((t) => t.launch === l),
   );
   const stands = (named || []).map((l) =>
     empty.includes(l)
       ? { live: false, notStarted: [], ended: [] }
-      : settleLaunch(l, made.get(l) || null, read.targets),
+      : settleLaunch(l, made.get(l) || null, targets),
   );
   const done = (named || []).filter((_, n) => !stands[n].live).join('\n');
   if (named && done !== settled) setSettled(done);
   const notStarted = stands.flatMap((s) => s.notStarted);
   const going = stands.some((s) => s.live);
   const waiting = going && !!named?.some((x) => !all.some((l) => l.launches.includes(x)));
-  const wait = useWaitMs(going);
   usePoll(
     () => setTick((n) => n + 1),
-    wait ?? pollMs(runs.some(isLive)),
-    () => got.busy || read.busy.current,
+    pollMs(runs.some(isLive) || going),
+    () => got.busy,
   );
   const live = going || runs.some(isLive);
   const open =
@@ -712,7 +697,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       {read.error && (
         <Notice kind="warning">
           {`Couldn't read how the launches stand: ${read.error.message} `}
-          <button className="link" onClick={() => setTick((n) => n + 1)}>
+          <button className="link" onClick={read.retry}>
             Try again
           </button>
         </Notice>

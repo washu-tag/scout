@@ -1060,9 +1060,9 @@ describe("a session's runs", () => {
     shown = [{ ...older, id: 2, ...ranAs('Running'), launch: 'bulk-new' }, older];
     await waitFor(
       () => expect(screen.queryByText('debug-session: waiting to start.')).not.toBeInTheDocument(),
-      { timeout: 5000 },
+      { timeout: 10000 },
     );
-  }, 15000);
+  }, 20000);
 
   it('say why XNAT gave up on a launch from the session page before its run', async () => {
     const api = sampleApi();
@@ -1320,20 +1320,34 @@ describe('the runs page', () => {
     );
   });
 
-  it('looks for a new launch often while it waits for its runs', async () => {
+  it('asks often about a launch it waits for, and reads the runs less often', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const api = { ...sampleApi(), routed: true };
       const allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({ runs: [], failed: [] });
       api.allRuns = allRuns;
-      window.history.pushState({}, '', '/runs?launch=bulk-new');
+      remember({
+        launched: 1,
+        failed: 0,
+        messages: [],
+        sessions: ['XNAT_E1'],
+        launchIds: { XNAT_E1: 'bulk-waited' },
+        refused: {},
+      });
+      const launchTargets = vi.fn(async () => []);
+      api.launchTargets = launchTargets;
+      window.history.pushState({}, '', '/runs?launch=bulk-waited');
       render(<App api={api} me={await api.me()} />);
       expect(
         await screen.findByText('Waiting for XNAT to start the runs…', {}, { timeout: 3000 }),
       ).toBeInTheDocument();
-      const asked = allRuns.mock.calls.length;
-      await act(() => vi.advanceTimersByTimeAsync(3500));
-      expect(allRuns.mock.calls.length).toBeGreaterThan(asked);
+      const [runs, targets] = [allRuns.mock.calls.length, launchTargets.mock.calls.length];
+      await act(() => vi.advanceTimersByTimeAsync(3100));
+      await act(() => vi.advanceTimersByTimeAsync(3100));
+      expect(launchTargets.mock.calls.length).toBe(targets + 2);
+      expect(allRuns.mock.calls.length).toBe(runs);
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(allRuns.mock.calls.length).toBe(runs + 1);
     } finally {
       window.history.pushState({}, '', '/');
       vi.useRealTimers();

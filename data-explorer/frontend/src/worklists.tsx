@@ -11,6 +11,7 @@ import { xnatProject } from './inactive';
 import { pool } from './pool';
 import { PickCommand, sameCommand } from './process';
 import { runState, when } from './runmodel';
+import { pollMs, useLaunchTargets } from './runs';
 import type {
   Api,
   Filter,
@@ -41,7 +42,6 @@ import {
   usePeople,
   usePoll,
   useSessions,
-  useWaitMs,
 } from './ui';
 
 interface KindInfo {
@@ -163,10 +163,8 @@ export const withTargets = <W extends { items: WorklistItem[] }>(
  not settled yet are read too, the reader's own and other members', and kept once settled. */
 export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
   const [runs, setRuns] = useState<RunMap | null>(null);
-  const [read, setRead] = useState<Map<string, LaunchTarget[]>>(() => new Map());
   const [failed, setFailed] = useState<string[]>([]);
   const [error, setError] = useState<Error | null>(null);
-  const [lookup, setLookup] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
   const busy = useRef(false);
   const api = ctx.api;
@@ -176,16 +174,9 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
       : '';
   const wrapperId = w?.command?.wrapperId;
   const lastLaunch = w?.launchedAt;
-  // Every item's launch, which is read again when one changes.
-  const launchKey =
-    w && w.kind === 'process' ? w.items.map((i) => i.launchId || '').join('\n') : '';
-  const items = useRef(w?.items || []);
   const last = useRef<RunMap | null>(null);
-  const kept = useRef(read);
   useEffect(() => {
-    items.current = w?.items || [];
     last.current = runs;
-    kept.current = read;
   });
   useEffect(() => {
     if (!projectKey || wrapperId == null) return undefined;
@@ -209,65 +200,58 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
       },
       { signal: stop.signal },
     )
-      .then(async () => {
+      .then(() => {
+        if (stop.signal.aborted) return;
         if (missed.length === projects.length) throw first;
         if (missed.length)
           for (const [sid, l] of last.current || []) if (!m.has(sid)) m.set(sid, l);
-        const open = items.current.filter(
-          (i) => !!i.launchId && runState(itemTargets(i, kept.current), m.get(i.id))[2] === 'live',
-        );
-        const launches = [...new Set(open.map((i) => i.launchId!))];
-        const since = open
-          .map((i) => i.launchedAt)
-          .filter((at): at is string => !!at)
-          .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
-        try {
-          const found = launches.length ? await api.launchTargets(launches, since) : [];
-          return { asked: launches, found, lookup: null };
-        } catch (e) {
-          return { asked: [], found: [], lookup: e instanceof Error ? e : new Error(String(e)) };
-        }
+        for (const l of m.values()) l.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+        setRuns(m);
+        setFailed(missed.sort());
+        setError(null);
       })
-      .then(
-        (got) => {
-          if (stop.signal.aborted) return;
-          for (const l of m.values()) l.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
-          setRuns(m);
-          if (got.asked.length)
-            setRead((before) => {
-              const next = new Map(before);
-              for (const l of got.asked)
-                next.set(
-                  l,
-                  got.found.filter((t) => t.launch === l),
-                );
-              return next;
-            });
-          setLookup(got.lookup);
-          setFailed(missed.sort());
-          setError(null);
-        },
-        (e: Error) => {
-          if (stop.signal.aborted) return;
-          setError(e);
-          setFailed(projects.sort());
-        },
-      )
+      .catch((e: Error) => {
+        if (stop.signal.aborted) return;
+        setError(e);
+        setFailed(projects.sort());
+      })
       .finally(() => {
         busy.current = false;
       });
     return () => stop.abort();
-  }, [api, projectKey, wrapperId, tick, lastLaunch, launchKey]);
+  }, [api, projectKey, wrapperId, tick, lastLaunch]);
+  const [read, setRead] = useState<Map<string, LaunchTarget[]>>(() => new Map());
+  const open = (w?.kind === 'process' ? w.items : []).filter(
+    (i) => !!i.launchId && runState(itemTargets(i, read), runs?.get(i.id))[2] === 'live',
+  );
+  const targets = useLaunchTargets(
+    api,
+    [...new Set(open.map((i) => i.launchId!))],
+    open
+      .map((i) => i.launchedAt)
+      .filter((at): at is string => !!at)
+      .sort((a, b) => Date.parse(a) - Date.parse(b))[0],
+  );
+  if (targets.got !== read) setRead(targets.got);
   const shown = w && withTargets(w, read);
   const live =
     !!runs && !!shown && shown.items.some((i) => runState(i, runs.get(i.id))[2] === 'live');
-  const wait = useWaitMs(live);
   usePoll(
     () => setTick((n) => n + 1),
-    wait ?? (failed.length || error || lookup ? 10000 : null),
+    live ? pollMs(true) : failed.length || error ? 10000 : null,
     busy,
   );
-  return { runs, read, failed, error, lookup, reload: () => setTick((n) => n + 1) };
+  return {
+    runs,
+    read,
+    failed,
+    error,
+    lookup: targets.error,
+    reload: () => {
+      setTick((n) => n + 1);
+      targets.retry();
+    },
+  };
 }
 export type Runs = ReturnType<typeof useRuns>;
 

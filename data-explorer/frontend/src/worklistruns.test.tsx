@@ -197,17 +197,19 @@ describe("a processing worklist's runs", () => {
     expect(result.current.failed).toEqual([]);
   });
 
-  it('look often after a launch while its runs are not settled', async () => {
+  it('ask often about a launch not settled, and read the runs less often meanwhile', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const runs = vi.fn(async () => [run(1, 'Failed', 45_000)]);
+    const launchTargets = vi.fn(async () => []);
     const ctx = {
-      api: { routed: true, runs, launchTargets: async () => [] },
+      api: { routed: true, runs, launchTargets },
       me: { username: 'me' },
     } as unknown as Ctx;
     renderHook(() => useRuns(ctx, process([{ ...item(), project: 'P' }]) as never, known));
-    await waitFor(() => expect(runs).toHaveBeenCalledTimes(1));
-    await act(() => vi.advanceTimersByTimeAsync(3500));
-    expect(runs.mock.calls.length).toBeGreaterThanOrEqual(2);
+    await waitFor(() => expect(launchTargets).toHaveBeenCalledTimes(1));
+    for (let n = 0; n < 3; n++) await act(() => vi.advanceTimersByTimeAsync(3100));
+    expect(launchTargets).toHaveBeenCalledTimes(4);
+    expect(runs.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
   it("ask about the launches not settled, the reader's own and others', and stop once settled", async () => {
