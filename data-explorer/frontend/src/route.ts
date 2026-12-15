@@ -79,7 +79,7 @@ function readPath(path: string, search: string): Route {
   if (path === '/runs' || path === '/runs/') {
     const launches = new URLSearchParams(search)
       .getAll('launch')
-      .filter((l) => /^[A-Za-z0-9_.:-]{1,200}$/.test(l))
+      .filter((l) => l.length <= 200 && /^[^\p{Cc}]+$/u.test(l))
       .slice(0, 200);
     return launches.length ? { view: 'runs', launches } : { view: 'runs' };
   }

@@ -97,6 +97,10 @@ it('keeps the launches the runs page shows in its address, one per project', () 
     launches: ['bulk-alex123', 'bulk-alex124'],
   });
   expect(fromPath('/runs', '?launch=bulk-alex123').launches).toEqual(['bulk-alex123']);
-  expect(fromPath('/runs', '?launch=a%3Cb&launch=ok').launches).toEqual(['ok']);
+  expect(fromPath('/runs', '?launch=a%00b&launch=ok').launches).toEqual(['ok']);
+  expect(fromPath('/runs', "?launch=bulk-o'brien1&launch=a%3Cb").launches).toEqual([
+    "bulk-o'brien1",
+    'a<b',
+  ]);
   expect(fromPath('/runs', '?since=1765467000000')).toEqual({ view: 'runs' });
 });
