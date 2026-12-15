@@ -904,20 +904,6 @@ def test_download_progress_needs_same_origin(client, origin):
     assert client.put("/api/downloads/x", json={}, headers=origin).status_code == 440
 
 
-def fake_xnat(monkeypatch, routes):
-    import httpx
-
-    calls = []
-
-    def handler(request):
-        calls.append(f"{request.method} {request.url.path}")
-        status, body = routes[f"{request.method} {request.url.path}"]
-        return httpx.Response(status, json=body)
-
-    mock_xnat(monkeypatch, handler)
-    return calls
-
-
 def test_downloads_name_sessions_from_a_lookup_of_only_those_asked(
     fake, signed_in, readable
 ):
