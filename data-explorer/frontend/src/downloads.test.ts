@@ -171,6 +171,38 @@ describe('the files a folder download writes', () => {
     expect(new Set(got.map((p) => p.split('/')[0].toLowerCase())).size).toBe(3);
   });
 
+  it('gives files whose names would be the same on disk names of their own, the same each time', async () => {
+    const files = ['a:b.dcm', 'a?b.dcm', 'A_B.dcm', 'c.dcm'];
+    const many = {
+      ...ctx,
+      api: {
+        ...ctx.api,
+        files: async (id: string) =>
+          [
+            {
+              kind: 'scan',
+              owner: '3',
+              label: 'DICOM',
+              files: files.map((name) => ({ name, path: `/files/${id}/${name}`, size: 10 })),
+            },
+          ] as FileGroup[],
+      },
+    } as unknown as Ctx;
+    const once = async () =>
+      (
+        await listFiles(
+          many,
+          record({ layout: 'session', scanTypes: ['T1'] }),
+          [session('E1', 'A', 'MR1')],
+          () => {},
+        )
+      ).entries.map((e) => e.path.join('/'));
+    const got = await once();
+    expect(new Set(got.map((p) => p.toLowerCase())).size).toBe(4);
+    expect(got).toContain('MR1/scans/3-T1/DICOM/c.dcm');
+    expect(await once()).toEqual(got);
+  });
+
   it('keeps projects apart in the project layout without renaming', async () => {
     expect(await paths([session('E1', 'A', 'MR1'), session('E2', 'B', 'MR1')], 'project')).toEqual([
       'A/SUBJ/MR1/scans/3-T1/DICOM/1.dcm',

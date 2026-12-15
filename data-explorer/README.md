@@ -179,8 +179,9 @@ and namespace use the `data-explorer` id too.
   zips of about 2 GB each. A download writes into a folder of its own, named with the end of
   its ID, which a resume keeps. Each session's files go in a folder named by its label (under its
   project and subject in that layout); sessions whose folders would share a name on disk each get
-  their ID added (and a number where that name is taken too), so none overwrites or skips
-  another's files. Each download started from the download dialog is logged in the
+  their ID added (and a number where that name is taken too), and files whose names would be
+  the same on disk, where case doesn't count, each get a number in a fixed order, so none
+  overwrites or skips another's files and a resume finds the same names. Each download started from the download dialog is logged in the
   `downloads` table with the user and the sessions, and the browser reports how far it got; the
   Downloads page lists them, and a running download tab reports its progress to the app's other
   pages in the browser (BroadcastChannel) and holds a Web Lock while open, so they know it is
