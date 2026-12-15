@@ -319,9 +319,20 @@ export function SessionDetail({
   session: Session;
   tab?: SessionTab;
 }) {
-  const scans = useLoad(() => ctx.api.scans(session.id), [session.id]);
-  const extras = useLoad(() => ctx.api.extras(session.id), [session.id]);
-  const files = useLoad(() => ctx.api.files(session.id), [session.id]);
+  // Bumped when one of the session's runs ends, which may have added to what it holds.
+  const [rev, setRev] = useState(0);
+  const scans = useLoad(() => ctx.api.scans(session.id), [session.id], {
+    refresh: rev,
+    keep: true,
+  });
+  const extras = useLoad(() => ctx.api.extras(session.id), [session.id], {
+    refresh: rev,
+    keep: true,
+  });
+  const files = useLoad(() => ctx.api.files(session.id), [session.id], {
+    refresh: rev,
+    keep: true,
+  });
   useEffect(() => remember(session.id), [session.id]);
   const x = extras.data || { assessors: [], resources: [] };
   const [tab, setTab] = useState<SessionTab>(first || 'scans');
@@ -562,6 +573,10 @@ export function SessionDetail({
           onLaunched={(p, r) => {
             setPending(p);
             ctx.toast(launchSummary(r));
+          }}
+          onEnded={() => {
+            ctx.api.refresh(session.id);
+            setRev((n) => n + 1);
           }}
         />
       )}

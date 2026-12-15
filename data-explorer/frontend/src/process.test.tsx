@@ -1007,6 +1007,24 @@ describe("a session's runs", () => {
     expect(unstarted).not.toHaveBeenCalled();
   });
 
+  it("read the session's files again once one of its runs ends", async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    const run = { id: 1, session: s.id, wrapperId: 4, at: 1, launched: 1, launch: 'b' };
+    let status = 'Running';
+    api.runs = async () => [{ ...run, ...ranAs(status) }];
+    const files = vi.spyOn(api, 'files');
+    const refresh = vi.spyOn(api, 'refresh');
+    await openSessionPage(api, s);
+    const tab = await screen.findByRole('tab', { name: /^Runs/ }, { timeout: 3000 });
+    await act(async () => fireEvent.click(tab));
+    await screen.findByRole('table', {}, { timeout: 3000 });
+    const read = files.mock.calls.length;
+    status = 'Complete';
+    await waitFor(() => expect(refresh).toHaveBeenCalledWith(s.id), { timeout: 12000 });
+    await waitFor(() => expect(files.mock.calls.length).toBeGreaterThan(read));
+  }, 20000);
+
   it('run again with the inputs a run ran with', async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);

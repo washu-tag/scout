@@ -1,7 +1,7 @@
 /* XNAT Container Service runs: a session's runs, and the runs page, a table of launches with the
  one picked open beside it. XNAT shows a user the runs they launched and, in projects they own,
  everyone's. */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Ctx } from './ctx';
 import { fmt } from './format';
 import { ApiError, errorText } from './http';
@@ -101,11 +101,14 @@ export function SessionRuns({
   session,
   pending,
   onLaunched,
+  onEnded,
 }: {
   ctx: Ctx;
   session: Session;
   pending: Pending | null;
   onLaunched: (p: Pending, r: Launched) => void;
+  /** Called when a run shown going has ended. */
+  onEnded?: () => void;
 }) {
   const project = xnatProject(session);
   const [tick, setTick] = useState(0);
@@ -138,6 +141,12 @@ export function SessionRuns({
   const waiting = asking && reason === null;
   const live = waiting || runs.some(isLive);
   usePoll(() => setTick((n) => n + 1), pollMs(live, waiting));
+  const going = runs.filter(isLive).map((r) => String(r.id));
+  const was = useRef<string[]>([]);
+  useEffect(() => {
+    if (was.current.some((id) => !going.includes(id))) onEnded?.();
+    was.current = going;
+  });
   const open = runs.find((r) => r.id === picked) || null;
   const again = async (r: Run) => {
     try {

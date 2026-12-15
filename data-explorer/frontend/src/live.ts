@@ -193,7 +193,7 @@ export function liveApi(): Api {
         return { ...r, sessions: await fold(r.sessions || []) };
       }),
     scans: (eid) =>
-      once('scans:' + eid, async () =>
+      fresh('scans:' + eid, async () =>
         (await getJson<{ scans: Scan[] }>(`/api/sessions/${enc(eid)}/scans`)).scans.map((s) => ({
           ...s,
           live: true,
@@ -229,7 +229,7 @@ export function liveApi(): Api {
         return urls.length ? { urls } : null;
       }),
     extras: (eid) =>
-      once('extras:' + eid, async () => {
+      fresh('extras:' + eid, async () => {
         const x = await getJson<{ assessors: Omit<Assessor, 'tone'>[]; resources: Resource[] }>(
           `/api/sessions/${enc(eid)}/extras`,
         );
@@ -242,7 +242,7 @@ export function liveApi(): Api {
         };
       }),
     people: (pid) =>
-      once(
+      fresh(
         'people:' + pid,
         async () =>
           (await getJson<{ people: ProjectPerson[] }>(`/api/projects/${enc(pid)}/people`)).people,
@@ -280,7 +280,7 @@ export function liveApi(): Api {
         send('POST', `/api/projects/${enc(pid)}/access/${enc(login)}`, { approve, role }),
       ),
     prearchive: () =>
-      once('prearc', async () =>
+      fresh('prearc', async () =>
         (
           await getJson<{ sessions: Omit<Prearchived, 'scans' | 'message'>[] }>('/api/incoming')
         ).sessions.map((x): Prearchived => ({ ...x, scans: null, message: '' })),
@@ -290,12 +290,15 @@ export function liveApi(): Api {
       waiting(send('POST', `${incoming(x)}/archive`, { merge, subject: subject || null })),
     deleteIncoming: (x) => waiting(send('DELETE', incoming(x))),
     files: (eid) =>
-      once(
+      fresh(
         'files:' + eid,
         async () =>
           (await getJson<{ groups: FileGroup[] }>(`/api/sessions/${enc(eid)}/files`)).groups,
       ),
-    refresh: (eid) => ['files:', 'extras:', 'scans:'].forEach((k) => cache.delete(k + eid)),
+    refresh: (eid) => {
+      for (const k of ['files:', 'extras:', 'scans:']) cache.delete(k + eid);
+      for (const k of ['res:', 'images:', 'dicom:']) forget(`${k}${eid}:`);
+    },
     commands: (project, xsiType) =>
       once(
         `cmd:${project}:${xsiType}`,
