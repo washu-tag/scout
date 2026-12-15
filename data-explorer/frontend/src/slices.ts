@@ -32,7 +32,6 @@ export const WINDOWS = {
 };
 // Sample kinds drawn with MR windows: every MR kind, and the head localizer.
 const mrWindows = (kind: string | undefined) => /^(?:mr|loc-head$)/.test(kind || '');
-export const windowsFor = (scan: Scan) => (mrWindows(scan.kind) ? WINDOWS.mr : WINDOWS.ct);
 export const defaultWindow = (scan: Scan) =>
   scan.kind === 'ct-chest' && !/MIP/.test(scan.desc)
     ? 'lung'

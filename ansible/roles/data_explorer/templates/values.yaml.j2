@@ -27,6 +27,11 @@ networkPolicy:
 
 database:
   secretName: '{{ data_explorer_database_secret_name }}'
+{% if data_explorer_trust_traefik_ca | bool %}
+
+trustedCa:
+  secretName: data-explorer-trusted-ca
+{% endif %}
 
 notifications:
   enabled: {{ enable_notifications | bool | to_json }}

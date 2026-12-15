@@ -52,6 +52,33 @@ describe('routes', () => {
     });
   });
 
+  it('keeps only the parts of a filter in the address that are the right type', () => {
+    const f = {
+      projects: 'P1',
+      roles: ['owner', 'boss', 'constructor'],
+      modalities: ['CT', 3],
+      yearFrom: '2020',
+      yearTo: 2021,
+      accession: 'maybe',
+      scanTerms: [{}],
+      scanAll: 'yes',
+      q: 5,
+    };
+    expect(fromPath('/find', 'f=' + encodeURIComponent(JSON.stringify(f))).filter).toEqual({
+      ...EMPTY_FILTER,
+      roles: ['owner'],
+      modalities: ['CT'],
+      yearTo: 2021,
+    });
+    expect(fromPath('/find', 'f=%5B1%5D').filter).toEqual(EMPTY_FILTER);
+  });
+
+  it('sends an address it cannot decode home', () => {
+    expect(fromPath('/p/%E0%A4%A')).toEqual({ view: 'home' });
+    expect(fromPath('/downloads/%')).toEqual({ view: 'home' });
+    expect(fromPath('/w/%zz/e/E1')).toEqual({ view: 'home' });
+  });
+
   it('decodes encoded labels', () => {
     expect(fromPath('/p/A%20B/s/S%2F1')).toMatchObject({ project: 'A B', subject: 'S/1' });
   });

@@ -24,6 +24,15 @@
   vars:
     ns: '{{ data_explorer_namespace }}'
 
+- name: Mirror Traefik's certificate into the namespace as a CA bundle
+  when: data_explorer_trust_traefik_ca | bool
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: traefik_ca_secret
+  vars:
+    traefik_ca_secret_name: data-explorer-trusted-ca
+    traefik_ca_secret_namespace: '{{ data_explorer_namespace }}'
+
 - name: Initialize the Data Explorer database
   ansible.builtin.include_role:
     name: scout_common

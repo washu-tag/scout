@@ -4,36 +4,39 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Ctx } from './ctx';
 import { fmt } from './format';
-import { errorText } from './http';
+import { ApiError, errorText } from './http';
 import { xnatProject } from './inactive';
 import {
   COMPLETE_AGAIN,
-  RUN,
   RunPanel,
   RunSheet,
   RunTable,
-  STARTING_MS,
   byWho,
   cancelRuns,
-  isLive,
-  launchedAt,
   shortTime,
-  unfinished,
   useScanNames,
   xnatMe,
 } from './process';
+import {
+  RUN,
+  STARTING_MS,
+  isLive,
+  latestOf,
+  launchedAt,
+  newestFirst,
+  toRerun,
+  unfinished,
+} from './runmodel';
 import type { Api, InputValues, Launched, Run, Session, Tone, WorklistCommand } from './types';
-import { Failed, Icon, Loading, Notice, Pill, useLoad, useSessions } from './ui';
+import { Failed, Icon, Loading, Notice, Pill, useLoad, usePoll, useSessions } from './ui';
 
 /** Whether a launch at this time may still have runs to start. */
 const recent = (at: number) => Date.now() - at < STARTING_MS;
-export const newestFirst = (a: Run, b: Run) =>
-  launchedAt(b) - launchedAt(a) || (Number(b.id) || 0) - (Number(a.id) || 0);
 // How often a page reads runs again: soon while some run, else now and then.
-const pollMs = (mode: string, live: boolean, starting = false) =>
-  mode === 'sample' ? (live ? 1500 : 20000) : starting ? 3000 : live ? 8000 : 60000;
+const pollMs = (live: boolean, starting = false) => (starting ? 3000 : live ? 8000 : 60000);
 
-/** How runs' commands are named: by their wrappers' labels, else their image. */
+/** How runs' commands are named: by their wrappers' labels, else, once those are in, their
+ image. */
 export function useCommandNames(ctx: Ctx, runs: Run[]) {
   const ids = [
     ...new Set(runs.map((r) => r.commandId).filter((x): x is number => typeof x === 'number')),
@@ -44,7 +47,8 @@ export function useCommandNames(ctx: Ctx, runs: Run[]) {
     { keep: true },
   );
   const named = new Map((got.data || []).flat().map((w) => [w.wrapperId, w.label || w.name]));
-  return (r: Run) => named.get(r.wrapperId) || r.image || `Command ${r.wrapperId}`;
+  return (r: Run) =>
+    named.get(r.wrapperId) || (got.loading ? '…' : r.image || `Command ${r.wrapperId}`);
 }
 
 /** The command a run ran, to launch again with the inputs it ran with where XNAT shows them. */
@@ -134,11 +138,7 @@ export function SessionRuns({
     );
   const starting = waiting && !!pending && recent(pending.at);
   const live = starting || runs.some(isLive);
-  const mode = ctx.api.mode;
-  useEffect(() => {
-    const t = setTimeout(() => setTick((n) => n + 1), pollMs(mode, live, starting));
-    return () => clearTimeout(t);
-  }, [live, starting, got.data, mode]);
+  usePoll(() => setTick((n) => n + 1), pollMs(live, starting));
   const open = runs.find((r) => r.id === picked) || null;
   const again = async (r: Run) => {
     try {
@@ -146,7 +146,7 @@ export function SessionRuns({
         command: await commandOf(ctx, r, label(r)),
         sessions: [session],
         only: r.scan ? { [session.id]: [r.scan] } : undefined,
-        again: RUN(r.status)[0] === 'Complete',
+        again: RUN(r)[0] === 'Complete',
       });
     } catch (e) {
       ctx.toast(errorText(e));
@@ -229,14 +229,16 @@ export function SessionRuns({
 }
 
 /* ---------- telling the launchpad when launches end ---------- */
-// How often to look again while a launch of the user's is going, and how many looks a new launch
-// gets before its runs show up as going.
+// How often to look again while a launch of the user's is going, how many looks a new launch gets
+// before its runs show up as going, and the longest wait after a failed look.
 export const RUN_NOTICE_MS = 45_000;
 const NEW_LAUNCH_LOOKS = 3;
+const RETRY_MAX_MS = 15 * 60_000;
 
 /** Asks the server to send the launchpad notice for each of the user's launches that has ended:
- once when the app opens, then while any is going or one was just launched. Returns what to call
- after a launch. */
+ once when the app opens, then while any is going or one was just launched. A look the server
+ fails or never answers is tried again, each time after twice the wait. Returns what to call after
+ a launch. */
 export function useRunNotices(api: Api, on: boolean) {
   const [launched, setLaunched] = useState(0);
   useEffect(() => {
@@ -244,13 +246,18 @@ export function useRunNotices(api: Api, on: boolean) {
     let stopped = false;
     let timer: number | undefined;
     let grace = launched ? NEW_LAUNCH_LOOKS : 0;
+    let failed = 0;
     const look = () =>
       api.notifyRuns().then(
         (r) => {
+          failed = 0;
           if (stopped || (!r.pending && grace-- <= 0)) return;
           timer = window.setTimeout(look, RUN_NOTICE_MS);
         },
-        () => undefined,
+        (e: unknown) => {
+          if (stopped || (e instanceof ApiError && e.status < 500)) return;
+          timer = window.setTimeout(look, Math.min(RUN_NOTICE_MS * 2 ** failed++, RETRY_MAX_MS));
+        },
       );
     look();
     return () => {
@@ -276,7 +283,7 @@ export interface Launch {
 const STATUS: [string, string, (l: Launch) => boolean][] = [
   ['all', 'All', () => true],
   ['running', 'Running', (l) => l.runs.some(isLive)],
-  ['failed', 'Failed', (l) => latestOf(l.runs).some((r) => RUN(r.status)[0] === 'Failed')],
+  ['failed', 'Failed', (l) => latestOf(l.runs).some((r) => RUN(r)[0] === 'Failed')],
 ];
 
 /** Runs grouped by the launch that queued them, as Container Service's launch ID says; a run
@@ -300,37 +307,13 @@ export function launches(runs: Placed[]): Launch[] {
   return [...m.values()].sort((a, b) => b.from - a.from);
 }
 
-/** The latest run of each command on each session or scan. */
-export const latestOf = <T extends Run>(runs: T[]) => {
-  const seen = new Set<string>();
-  return [...runs].sort(newestFirst).filter((r) => {
-    const key = `${r.wrapperId}:${r.session}:${r.scan ?? ''}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-};
-
-/** A launch's runs to run again: those that failed or were cancelled, unless a later run of the
- same command on the same session or scan is going or finished. */
-export const toRerun = (l: Launch, all: Run[]) => {
-  const newest = new Map(
-    latestOf(all).map((r) => [`${r.wrapperId}:${r.session}:${r.scan ?? ''}`, r]),
-  );
-  return latestOf(l.runs).filter(
-    (r) =>
-      unfinished(r.status) &&
-      newest.get(`${r.wrapperId}:${r.session}:${r.scan ?? ''}`)?.id === r.id,
-  );
-};
-
 const TONES: Tone[] = ['emerald', 'rose', 'amber', 'indigo', 'slate'];
 /** A launch's progress: a bar of its latest runs by state, and how far it is in words. */
 function Progress({ runs }: { runs: Run[] }) {
   const last = latestOf(runs);
   const counts = new Map<string, [number, Tone]>();
   for (const r of last) {
-    const [k, tone] = RUN(r.status);
+    const [k, tone] = RUN(r);
     counts.set(k, [(counts.get(k)?.[0] || 0) + 1, isLive(r) ? 'slate' : tone]);
   }
   const parts = [...counts].sort((a, b) => TONES.indexOf(a[1][1]) - TONES.indexOf(b[1][1]));
@@ -378,13 +361,9 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       (!command || l.wrapperId === command) &&
       (!since || (l.from >= since - SKEW_MS && l.user === xnatMe(ctx))),
   );
-  const waiting = !!since && got.data && !groups.length && recent(since);
-  const live = !!waiting || runs.some(isLive);
-  const mode = ctx.api.mode;
-  useEffect(() => {
-    const t = setTimeout(() => setTick((n) => n + 1), pollMs(mode, live));
-    return () => clearTimeout(t);
-  }, [live, got.data, mode]);
+  const waiting = !!since && !!got.data && !groups.length && recent(since);
+  const live = waiting || runs.some(isLive);
+  usePoll(() => setTick((n) => n + 1), pollMs(live, waiting));
   const named = ctx.route.launch
     ? groups.find((l) => l.key.endsWith(`|${ctx.route.launch}`))
     : null;
@@ -395,7 +374,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const nameOf = (r: Run) => known.map.get(r.session)?.label || r.session;
   const projectName = (id: string) => ctx.projects.find((p) => p.id === id)?.name ?? id;
   const rerunLaunch = async (l: Launch) => {
-    const failed = toRerun(l, runs);
+    const failed = toRerun(l.runs, runs);
     const sessions = [...new Set(failed.map((r) => r.session))]
       .map((id) => known.map.get(id))
       .filter((s): s is Session => !!s);
@@ -422,7 +401,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
       command: await commandOf(ctx, r, label(r)),
       sessions: [s],
       only: r.scan ? { [s.id]: [r.scan] } : undefined,
-      again: RUN(r.status)[0] === 'Complete',
+      again: RUN(r)[0] === 'Complete',
     });
   };
   const cancelLaunch = async (l: Launch) => {
@@ -566,7 +545,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
               ctx={ctx}
               launch={open}
               label={label(open.runs[0])}
-              rerun={toRerun(open, runs)}
+              rerun={toRerun(open.runs, runs)}
               nameOf={nameOf}
               projectName={projectName}
               run={run}
@@ -589,10 +568,10 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
           only={rerun.only}
           title={`Run ${rerun.command.label} again`}
           warn={rerun.again ? COMPLETE_AGAIN : undefined}
-          onLaunched={(_c, r) => {
+          onLaunched={(c, r) => {
             setRerun(null);
             ctx.toast(launchSummary(r));
-            setTick((n) => n + 1);
+            ctx.nav({ view: 'runs', command: c.wrapperId, since: r.at || Date.now() });
           }}
           onClose={() => setRerun(null)}
         />
@@ -636,11 +615,11 @@ function LaunchPanel({
 }) {
   const going = l.runs.filter(isLive).length;
   const sessions = new Set(l.runs.map((r) => r.session)).size;
-  const ended = new Set(rerun.map((r) => RUN(r.status)[0]));
+  const ended = new Set(rerun.map((r) => RUN(r)[0]));
   const list = [...l.runs].sort(
     (a, b) =>
       Number(isLive(b)) - Number(isLive(a)) ||
-      Number(unfinished(b.status)) - Number(unfinished(a.status)) ||
+      Number(unfinished(b)) - Number(unfinished(a)) ||
       nameOf(a).localeCompare(nameOf(b)) ||
       (a.scan ?? '').localeCompare(b.scan ?? '', undefined, { numeric: true }),
   );
@@ -670,7 +649,7 @@ function LaunchPanel({
       )}
       <ul className="launch-runs">
         {list.map((r) => {
-          const [k, tone] = RUN(r.status);
+          const [k, tone] = RUN(r);
           return (
             <li key={r.id}>
               <button

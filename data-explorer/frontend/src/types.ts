@@ -23,6 +23,8 @@ export interface Me {
   notices?: boolean;
   /** Subjects that share a label across inactive projects are one subject. */
   mergeInactiveSubjects?: boolean;
+  /** Names data that isn't the site's own, such as sample data, in the top bar. */
+  dataLabel?: string;
   /** Holds the legacy-xnat role, so sees links to XNAT's own pages. */
   legacyXnat?: boolean;
 }
@@ -92,6 +94,8 @@ export interface SessionPage {
   size: number;
   rows: Session[];
   facets?: { modality: Facet[]; year: Facet[]; project?: Facet[] };
+  /** The session types XNAT failed to search, whose sessions the page leaves out. */
+  partial?: string[];
 }
 
 export interface Subject {
@@ -256,11 +260,21 @@ export interface FileGroup {
 
 export interface Command {
   wrapperId: number;
+  /** The command the wrapper belongs to, where XNAT says. */
+  commandId?: number | null;
   name: string;
   label: string;
   description: string;
   image: string;
   root: string;
+}
+
+/** One of a command's wrappers: its names and the XNAT types it runs on. */
+export interface CommandWrapper {
+  wrapperId: number;
+  name: string;
+  label: string;
+  contexts?: string[];
 }
 
 /** An input a user may set on a command. A password's value is never read back. */
@@ -290,6 +304,10 @@ export interface Target {
 export interface Run {
   id: number | string;
   session: string;
+  /** Over or not, as the server reads the status; a status it doesn't know is not over. */
+  phase: 'live' | 'final';
+  /** How a run that is over ended. */
+  outcome: 'complete' | 'cancelled' | 'failed' | null;
   /** The scan a scan command ran on. */
   scan?: string | null;
   wrapperId: number;
@@ -487,9 +505,6 @@ export interface NewWorklist {
 }
 
 export interface WorklistPatch {
-  launched?: boolean;
-  count?: number;
-  sessions?: string[];
   name?: string;
   kind?: WorklistKind;
   command?: WorklistCommand | null;
@@ -526,7 +541,12 @@ export interface ListStore {
   share(id: string, who: string, role: Member['role']): Promise<unknown>;
   unshare(id: string, who: string): Promise<unknown>;
   findPeople(q: string): Promise<Person[]>;
+  /** Launches a processing worklist's command on some of its sessions or scans, as the reader,
+      and records who launched each session XNAT took, and when the launch started. */
+  launchList(id: string, targets: Target[], inputs: InputValues): Promise<ListLaunched>;
 }
+
+export type ListLaunched = Launched & { launchedAt: string | null; launchedBy: string };
 
 /* ---------- downloads ---------- */
 
@@ -574,7 +594,8 @@ export interface Archive {
 /* ---------- the API every view reads through ---------- */
 
 export interface Api extends ListStore {
-  mode: 'live' | 'sample';
+  /** The address names what the page shows, so a link or a new tab opens it again. */
+  routed: boolean;
   me(): Promise<Me>;
   /** With ``renew``, read from XNAT now rather than from the server's copy. */
   projects(renew?: boolean): Promise<Project[]>;
@@ -632,7 +653,7 @@ export interface Api extends ListStore {
   /** Tells the launchpad of the user's launches that have ended; says how many are still going. */
   notifyRuns(): Promise<{ pending: number; sent: number }>;
   /** The names of a command's wrappers, to label its runs. */
-  commandWrappers(commandId: number): Promise<{ wrapperId: number; name: string; label: string }[]>;
+  commandWrappers(commandId: number): Promise<CommandWrapper[]>;
   runDetail(id: Run['id']): Promise<RunDetail>;
   runLog(id: Run['id'], file: LogFile, since?: string | null): Promise<RunLog>;
   /** Stops a run; XNAT lets its launcher, the project's owners and site data admins. */
@@ -661,7 +682,7 @@ export interface Api extends ListStore {
   updateDownload(id: string, patch: DownloadProgress): Promise<unknown>;
   recordsZips(): boolean;
   interpret(q: string): Promise<Interpreted>;
-  thumb(session: string, scan: Scan): string | null;
+  thumb(session: string, scan: Scan): string;
   recent(): Recent[];
   xnatUrl(): string;
 }

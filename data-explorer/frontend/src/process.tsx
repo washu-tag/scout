@@ -5,10 +5,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
-import { OutLink, xnatHref } from './explorer';
-import { fmt } from './format';
+import { OutLink, xnatHref } from './links';
+import { fmt, typesInWords } from './format';
 import { errorText } from './http';
 import { projectRoles, xnatProject } from './inactive';
+import { pool } from './pool';
+import { RUN, isLive, launchedAt, when } from './runmodel';
 import type {
   Api,
   Command,
@@ -22,60 +24,10 @@ import type {
   Scan,
   Session,
   Target,
-  Tone,
   WorklistCommand,
   WorklistPatch,
 } from './types';
-import { Failed, Icon, Loading, Notice, Modal, Pill, useEscape, useLoad } from './ui';
-
-export type RunPhase = 'none' | 'final' | 'live';
-// Container Service's statuses. One it doesn't list here shows as XNAT gave it and counts as over,
-// so the page never waits on it.
-export const RUN = (status: string | null | undefined): [string, Tone, RunPhase] =>
-  !status
-    ? ['Not run', 'slate', 'none']
-    : /^complete/i.test(status)
-      ? ['Complete', 'emerald', 'final']
-      : /^(?:killed|failed \(killed\))/i.test(status)
-        ? ['Cancelled', 'amber', 'final']
-        : /^(?:failed|died|error)/i.test(status)
-          ? ['Failed', 'rose', 'final']
-          : /^(?:running|finalizing)/i.test(status)
-            ? ['Running', 'indigo', 'live']
-            : /^(?:created|pending|waiting|queued|staging)/i.test(status)
-              ? ['Queued', 'indigo', 'live']
-              : [status, 'slate', 'final'];
-/** A run that ended without finishing, so it may be run again: failed or cancelled. */
-export const unfinished = (status: string | null | undefined) =>
-  ['Failed', 'Cancelled'].includes(RUN(status)[0]);
-export const when = (at: number | string | null | undefined) =>
-  at == null
-    ? ''
-    : new Date(typeof at === 'number' ? at : String(at).replace(' ', 'T')).toISOString();
-
-/** A session's runs, newest first, as the latest on each thing they ran on: the session itself,
- or each scan. */
-export const latest = (runs: Run[] | undefined): Run[] => {
-  const seen = new Set<string>();
-  return (runs || []).filter((r) => {
-    const key = r.scan ?? '';
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-};
-/** The run that stands for a session's state: one still going, else one that did not finish,
- else the newest. */
-export const summary = (runs: Run[] | undefined): Run | undefined => {
-  const l = latest(runs);
-  return l.find((r) => RUN(r.status)[2] === 'live') || l.find((r) => unfinished(r.status)) || l[0];
-};
-/** Each status's count among the latest runs, as words: "Complete 2 · Running 1". */
-export const tallyOf = (runs: Run[]) => {
-  const m = new Map<string, number>();
-  for (const r of runs) m.set(RUN(r.status)[0], (m.get(RUN(r.status)[0]) || 0) + 1);
-  return [...m].map(([l, n]) => `${l} ${n}`).join(' · ');
-};
+import { ActionMenu, Failed, Icon, Loading, Notice, Modal, Pill, useLoad } from './ui';
 
 // Container Service refuses a value holding any of these.
 const ILLEGAL = [';', '&&', '||', '`', '('];
@@ -279,7 +231,7 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
         }
         since = r.since;
         setLog({ key, text, cut, done: r.done, tooLarge: r.tooLarge, error: null });
-        if (!r.done) timer = setTimeout(poll, api.mode === 'sample' ? 1000 : 4000);
+        if (!r.done) timer = setTimeout(poll, 4000);
       } catch (e) {
         if (live)
           setLog({
@@ -362,7 +314,7 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
 }
 
 const clock = (at: number | string | null, seconds = true) =>
-  at == null
+  !when(at)
     ? ''
     : new Date(when(at)).toLocaleString(undefined, {
         month: 'short',
@@ -379,24 +331,7 @@ export const shortTime = (at: number) => {
     ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
     : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 };
-export const ms = (at: number | string | null | undefined) =>
-  at == null ? 0 : Date.parse(when(at));
-/** When a run was launched, or its last change where XNAT gave no history. */
-export const launchedAt = (r: Run) => ms(r.launched ?? r.at);
-
-// How long a launch waits for its run to show in XNAT, which starts runs from a queue. A run that
-// fails before it starts leaves none behind.
-export const STARTING_MS = 5 * 60 * 1000;
 export const COMPLETE_AGAIN = 'Each of these already has a complete run.';
-export const isLive = (r: Run) => RUN(r.status)[2] === 'live';
-/** Runs by scan, then newest first. */
-export const byScan = (runs: Run[]) =>
-  [...runs].sort(
-    (a, b) =>
-      (a.scan ?? '').localeCompare(b.scan ?? '', undefined, { numeric: true }) ||
-      (Number(b.id) || 0) - (Number(a.id) || 0),
-  );
-
 /** Cancels runs one after another: how many XNAT stopped, how many it refused, and why. */
 export async function cancelRuns(ctx: Ctx, list: { project: string; run: Run }[]) {
   let done = 0;
@@ -526,7 +461,7 @@ export function RunPanel({
   onRerun?: (r: Run) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [label, tone] = RUN(run.status);
+  const [label, tone] = RUN(run);
   const cancel = async () => {
     if (!confirm('Cancel this run?')) return;
     setBusy(true);
@@ -595,7 +530,7 @@ export function RunTable({
         </thead>
         <tbody>
           {runs.map((r) => {
-            const [label, tone] = RUN(r.status);
+            const [label, tone] = RUN(r);
             return (
               <tr
                 key={r.id}
@@ -642,8 +577,6 @@ export function RunTable({
 export type Offered = Command & {
   level: CommandLevel;
   projects: string[];
-  /** The session or scan types XNAT listed it for. */
-  types: string[];
   /** A session it runs on, to read its inputs from. */
   sample: string;
 };
@@ -670,11 +603,6 @@ const scanType = (xsiType: string) =>
 // Sessions whose scans are read for their types, and the most types asked about per project.
 export const SAMPLED = 20;
 const TYPES_PER_PROJECT = 10;
-/** A session or scan type in words: "CT" for xnat:ctScanData. */
-export const typeName = (xsiType: string) => {
-  const n = xsiType.replace(/^[a-z]+:/, '').replace(/(Scan|Session)Data$/, '');
-  return n.length <= 3 ? n.toUpperCase() : n[0].toUpperCase() + n.slice(1);
-};
 
 /** The scan types to ask XNAT about, by project: those of the scans in a few sessions of each
  project and session type, else the type that goes with the session type. */
@@ -724,19 +652,16 @@ export function useCommands(ctx: Ctx, sessions: Session[], on = true) {
         asks.map(([p, level, t]) => {
           const got = ctx.api
             .commands(p, t)
-            .then((l) =>
-              l.map((c) => ({ c, p, level, t, sample: firstIn(sessions, p, level, t) })),
-            );
+            .then((l) => l.map((c) => ({ c, p, level, sample: firstIn(sessions, p, level, t) })));
           return level === 'scan' ? got.catch(() => []) : got;
         }),
       );
       const m = new Map<string, Offered>();
-      for (const { c, p, level, t, sample } of lists.flat()) {
+      for (const { c, p, level, sample } of lists.flat()) {
         if (!c.root || !sample) continue;
         const key = offeredKey({ wrapperId: c.wrapperId, level });
-        const cur = m.get(key) || { ...c, level, projects: [], types: [], sample };
+        const cur = m.get(key) || { ...c, level, projects: [], sample };
         if (!cur.projects.includes(p)) cur.projects.push(p);
-        if (!cur.types.includes(t)) cur.types.push(t);
         m.set(key, cur);
       }
       return [...m.values()].sort((a, b) => a.label.localeCompare(b.label));
@@ -928,6 +853,7 @@ export function RunSheet({
   title,
   warn,
   canEdit = true,
+  launchWith,
   onSave,
   onLaunched,
   onClose,
@@ -943,6 +869,8 @@ export function RunSheet({
   warn?: string;
   /** May change the inputs and scans; otherwise only a password can be typed. */
   canEdit?: boolean;
+  /** Launches a batch of runs some other way than on its own, as a worklist does. */
+  launchWith?: (targets: Target[], inputs: InputValues) => Promise<Launched>;
   onSave?: (patch: Pick<WorklistPatch, 'inputs' | 'scans'>) => Promise<unknown>;
   onLaunched: (command: WorklistCommand, r: Launched) => void;
   onClose: () => void;
@@ -1010,24 +938,30 @@ export function RunSheet({
       : [];
   const targets = async (): Promise<{ list: Target[]; skipped: number }> => {
     if (!onScans) return { list: sessions.map((s) => ({ session: s.id })), skipped: 0 };
-    const out: Target[] = [];
+    const found: Target[][] = [];
     let left = 0;
-    for (let i = 0; i < sessions.length; i += 6) {
-      if (sessions.length > 6)
-        setProgress(`Finding scans in ${fmt.num(i)} of ${fmt.num(sessions.length)} sessions…`);
-      const found = await Promise.all(
-        sessions.slice(i, i + 6).map(async (s) => {
-          const scans = (await ctx.api.scans(s.id)).filter(
-            (x) => SCAN_ID.test(x.id) && runsOn(s, x),
-          );
-          const ok = await Promise.all(scans.map((x) => fits(xnatProject(s), x)));
-          left += ok.filter((x) => !x).length;
-          return scans.filter((_, n) => ok[n]).map((x) => ({ session: s.id, scan: x.id }));
-        }),
-      );
-      out.push(...found.flat());
-    }
-    return { list: out, skipped: left };
+    let read = 0;
+    const say = () =>
+      sessions.length > 6 &&
+      setProgress(`Finding scans in ${fmt.num(read)} of ${fmt.num(sessions.length)} sessions…`);
+    say();
+    await pool(
+      sessions,
+      6,
+      async (s, k) => {
+        const scans = (await ctx.api.scans(s.id)).filter((x) => SCAN_ID.test(x.id) && runsOn(s, x));
+        const ok = await Promise.all(scans.map((x) => fits(xnatProject(s), x)));
+        left += ok.filter((x) => !x).length;
+        found[k] = scans.filter((_, n) => ok[n]).map((x) => ({ session: s.id, scan: x.id }));
+      },
+      {
+        onEach: () => {
+          read++;
+          say();
+        },
+      },
+    );
+    return { list: found.flat(), skipped: left };
   };
   const launch = async () => {
     if (!command) return;
@@ -1064,12 +998,11 @@ export function RunSheet({
       for (let i = 0; i < list.length; i += LAUNCH_MAX) {
         if (list.length > LAUNCH_MAX)
           setProgress(`Launched ${fmt.num(i)} of ${fmt.num(list.length)}…`);
-        const r = await ctx.api.launch(
-          command.wrapperId,
-          command.root,
-          list.slice(i, i + LAUNCH_MAX),
-          { ...overrides, ...typed },
-        );
+        const batch = list.slice(i, i + LAUNCH_MAX);
+        const values = { ...overrides, ...typed };
+        const r = await (launchWith
+          ? launchWith(batch, values)
+          : ctx.api.launch(command.wrapperId, command.root, batch, values));
         total.launched += r.launched;
         total.failed += r.failed;
         total.messages.push(...r.messages);
@@ -1322,16 +1255,6 @@ function RunMenuList({
   onClose: () => void;
   onPick: (c: WorklistCommand | null) => void;
 }) {
-  useEscape(onClose);
-  useEffect(() => {
-    const f = (ev: MouseEvent) => {
-      const t = ev.target as Element;
-      if (anchor.current?.contains(t) || t.closest?.('.act-menu')) return;
-      onClose();
-    };
-    document.addEventListener('mousedown', f);
-    return () => document.removeEventListener('mousedown', f);
-  }, [anchor, onClose]);
   const can = useMemo(() => runnable(ctx, sessions), [ctx, sessions]);
   const offered = useCommands(ctx, can);
   const project = can[0] ? xnatProject(can[0]) : null;
@@ -1354,24 +1277,14 @@ function RunMenuList({
       {meta && <span className="muted cmd-meta">{meta}</span>}
     </button>
   );
-  // Opens upwards from a button near the bottom, as the selection bar's.
-  const up = window.innerHeight - rect.bottom < 280 && rect.top > window.innerHeight / 2;
-  return createPortal(
-    <div
-      className="menu act-menu run-menu"
-      role="menu"
-      style={{
-        left:
-          Math.max(8, Math.min(rect.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8)) + 'px',
-        ...(up
-          ? { bottom: window.innerHeight - rect.top + 6 + 'px', maxHeight: rect.top - 16 + 'px' }
-          : {
-              top: rect.bottom + 6 + 'px',
-              maxHeight: Math.max(160, window.innerHeight - rect.bottom - 16) + 'px',
-            }),
-        width: MENU_WIDTH + 'px',
-        overflowY: 'auto',
-      }}
+  return (
+    <ActionMenu
+      width={MENU_WIDTH}
+      rect={rect}
+      anchor={anchor}
+      onClose={onClose}
+      flip
+      className="run-menu"
     >
       {!offered.data && !offered.error && <div className="menu-note">Loading commands…</div>}
       {offered.error && <div className="menu-note">{errorText(offered.error)}</div>}
@@ -1394,8 +1307,7 @@ function RunMenuList({
       <button type="button" role="menuitem" className="menu-item" onClick={() => onPick(null)}>
         All commands…
       </button>
-    </div>,
-    document.body,
+    </ActionMenu>
   );
 }
 
@@ -1414,6 +1326,15 @@ export function ProcessingTab({ ctx, project }: { ctx: Ctx; project: Project }) 
   const [open, setOpen] = useState<string | null>(null);
   const list = offered.data || [];
   const picked = list.find((c) => offeredKey(c) === open) || null;
+  const commandIds = [...new Set(list.map((c) => c.commandId).filter((x) => x != null))];
+  const wrappers = useLoad(
+    () => Promise.all(commandIds.map((id) => ctx.api.commandWrappers(id!).catch(() => []))),
+    [commandIds.join()],
+    { keep: true },
+  );
+  const runsOn = (c: Offered) =>
+    typesInWords(wrappers.data?.flat().find((w) => w.wrapperId === c.wrapperId)?.contexts || []) ||
+    (c.level === 'scan' ? 'Each scan' : 'Each session');
   const error = page.error || offered.error;
   return (
     <div className="wrap" style={{ gap: '16px' }}>
@@ -1439,11 +1360,7 @@ export function ProcessingTab({ ctx, project }: { ctx: Ctx; project: Project }) 
                       <b>{c.label}</b>
                       {c.description && <span className="row-l2 cmd-about">{c.description}</span>}
                     </td>
-                    <td>
-                      {c.level === 'scan'
-                        ? `${c.types.map(typeName).join(', ')} scans`
-                        : `${c.types.map(typeName).join(', ')} sessions`}
-                    </td>
+                    <td>{runsOn(c)}</td>
                     <td className="num">
                       {recent.get(c.wrapperId) ? shortTime(recent.get(c.wrapperId)!) : '—'}
                     </td>

@@ -24,6 +24,8 @@ export interface ViewState {
 
 export interface Viewer {
   go(index: number): void;
+  /** Moves by ``delta`` images from the one it last went to, shown yet or not. */
+  step(delta: number): void;
   windowBy(dx: number, dy: number): void;
   preset(width: number, center: number): void;
   zoomBy(factor: number): void;
@@ -40,7 +42,8 @@ let made = 0;
 
 function start() {
   if (engine) return engine;
-  initCore();
+  // Its fidelity indicator adds a <style> element, which the page's CSP refuses.
+  initCore({ dangerouslyDisableFidelityIndicator: true, debug: {} });
   initLoader({ maxWebWorkers: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) / 2)) });
   imageLoader.registerImageLoader(SAMPLE, (imageId: string) => ({
     promise: (async () => {
@@ -138,10 +141,12 @@ export async function open(
   };
 
   try {
+    // The stack shows a black image for one it can't load, so the first is loaded here, to fail.
+    await imageLoader.loadAndCacheImage(ids[Math.floor(ids.length / 2)]);
     await vp.setStack(ids, Math.floor(ids.length / 2));
     const frames = Number(
-      (metaData.get('multiframeModule', ids[0]) as { NumberOfFrames?: number } | undefined)
-        ?.NumberOfFrames,
+      (metaData.get('generalImageModule', ids[0]) as { numberOfFrames?: number } | undefined)
+        ?.numberOfFrames,
     );
     if (ids.length === 1 && frames > 1) {
       ids = Array.from({ length: frames }, (_, i) => `${ids[0]}?frame=${i + 1}`);
@@ -154,6 +159,13 @@ export async function open(
   vp.render();
   loaded = 1;
   report();
+  const opening = vp.getProperties().voiRange;
+  let target = vp.getCurrentImageIdIndex();
+  const go = (index: number) => {
+    if (closed) return;
+    target = Math.max(0, Math.min(ids.length - 1, index));
+    void vp.setImageIdIndex(target);
+  };
 
   // The rest of the series outward from the middle, then into slice order.
   void (async () => {
@@ -175,11 +187,11 @@ export async function open(
     if (closed) return;
     const order = sorted(ids);
     if (order && order.some((id, i) => id !== ids[i])) {
-      const at = order.indexOf(ids[vp.getCurrentImageIdIndex()]);
+      target = order.indexOf(ids[target]);
       const { voiRange } = vp.getProperties();
       const camera = vp.getCamera();
       ids = order;
-      await vp.setStack(ids, at);
+      await vp.setStack(ids, target);
       if (voiRange) vp.setProperties({ voiRange });
       vp.setCamera(camera);
       vp.render();
@@ -188,10 +200,8 @@ export async function open(
   })();
 
   return {
-    go: (index) => {
-      if (closed) return;
-      void vp.setImageIdIndex(Math.max(0, Math.min(ids.length - 1, index)));
-    },
+    go,
+    step: (delta) => go(target + delta),
     windowBy: (dx, dy) => {
       const range = vp.getProperties().voiRange;
       if (!range) return;
@@ -231,6 +241,7 @@ export async function open(
     reset: () => {
       vp.resetCamera();
       vp.resetProperties();
+      if (opening) vp.setProperties({ voiRange: opening });
       vp.render();
     },
     destroy: cleanup,

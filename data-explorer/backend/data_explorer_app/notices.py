@@ -6,6 +6,7 @@ it. Someone whose processing launch has ended is told how its runs went."""
 
 import hashlib
 import logging
+from typing import Protocol
 from urllib.parse import quote
 
 import httpx
@@ -23,6 +24,11 @@ PATH = "/api/notifications"
 TITLE_MAX = 120
 
 log = logging.getLogger(__name__)
+
+
+class Directory(Protocol):
+    async def usernames(self, logins: set[str]) -> list[str]:
+        """The Scout usernames whose XNAT logins are among `logins`."""
 
 
 def _client(settings: Settings) -> httpx.AsyncClient:
@@ -68,10 +74,13 @@ async def access_requested(
     username: str,
     name: str,
     role: str,
+    people: Directory,
 ) -> None:
-    """Tells the project's owners, read from XNAT as the person asking. XNAT lists a project's
-    people to any signed-in user unless the site restricts user lists to administrators; there
-    nobody is told, and owners find the request under People as before."""
+    """Tells the project's owners, read from XNAT as the person asking, by the Scout usernames
+    Data Explorer has seen sign in under their XNAT logins; an owner who never opened Data
+    Explorer isn't told. XNAT lists a project's people to any signed-in user unless the site
+    restricts user lists to administrators; there nobody is told, and owners find the request
+    under People as before."""
     if not settings.notifications_url:
         return
     try:
@@ -83,7 +92,9 @@ async def access_requested(
             exc.status_code,
         )
         return
-    owners = sorted(who for who, roles in held.items() if "owner" in roles)
+    owners = sorted(
+        await people.usernames({who for who, roles in held.items() if "owner" in roles})
+    )
     if not owners:
         return
     await _send(

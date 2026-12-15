@@ -1,5 +1,5 @@
 /* Shared pieces, drawn like the launchpad: tone tiles, pills, drawers and dialogs. */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   DependencyList,
@@ -7,12 +7,21 @@ import type {
   ReactNode,
   RefObject,
 } from 'react';
-import { MOD_TONE, ROLE, fmt } from './format';
+import { MOD_TONE, ROLE, fmt, typesInWords } from './format';
 import { countsOf, isInactive } from './inactive';
 import type { Go } from './route';
 import { isRoutine } from './scans';
-import { drawSlice } from './slices';
-import type { Api, Dir, ModalityCounts, Project, ProjectRole, Scan, Session, Tone } from './types';
+import type {
+  Api,
+  Dir,
+  ModalityCounts,
+  Person,
+  Project,
+  ProjectRole,
+  Scan,
+  Session,
+  Tone,
+} from './types';
 
 const P: Record<string, string> = {
   users:
@@ -145,27 +154,10 @@ export const Avatar = ({ name, accent }: { name?: string; accent?: boolean }) =>
     </span>
   );
 };
-// A scan image: XNAT's own thumbnail when live, a synthetic slice in sample mode.
-export function Thumb({
-  api,
-  sessionId,
-  scan,
-  size,
-  t,
-}: {
-  api: Api;
-  sessionId: string;
-  scan: Scan;
-  size?: number;
-  t?: number | null;
-}) {
-  const ref = useRef<HTMLCanvasElement>(null);
+/** A scan's thumbnail, or "No preview" where there is none. */
+export function Thumb({ api, sessionId, scan }: { api: Api; sessionId: string; scan: Scan }) {
   const [failed, setFailed] = useState(false);
   const src = api.thumb(sessionId, scan);
-  useEffect(() => {
-    if (!src && ref.current)
-      drawSlice(ref.current, scan, t == null ? 0.5 : t, { size: size || 160 });
-  }, [src, scan, t, size]);
   if (src && !failed)
     return (
       <img
@@ -176,22 +168,20 @@ export function Thumb({
         style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
       />
     );
-  if (src)
-    return (
-      <span
-        style={{
-          display: 'flex',
-          height: '100%',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: 'var(--viewer-ink)',
-          font: '12px var(--mono)',
-        }}
-      >
-        No preview
-      </span>
-    );
-  return <canvas ref={ref} aria-hidden="true" />;
+  return (
+    <span
+      style={{
+        display: 'flex',
+        height: '100%',
+        alignItems: 'center',
+        justifyContent: 'center',
+        color: 'var(--viewer-ink)',
+        font: '12px var(--mono)',
+      }}
+    >
+      No preview
+    </span>
+  );
 }
 
 /** A session's first image scan, read from XNAT only once the picture scrolls into view. */
@@ -220,7 +210,7 @@ export function SessionThumb({ api, sessionId }: { api: Api; sessionId: string }
   const scan = scans.data && (scans.data.find((x) => !isRoutine(x)) || scans.data[0]);
   return (
     <span ref={ref} className="thumb s-thumb" aria-hidden="true">
-      {scan && <Thumb api={api} sessionId={sessionId} scan={scan} size={120} />}
+      {scan && <Thumb api={api} sessionId={sessionId} scan={scan} />}
     </span>
   );
 }
@@ -654,33 +644,49 @@ export function MenuButton({
         {children || <Icon name="more" />}
       </button>
       {rect && (
-        <ActionMenu
-          items={items}
-          head={head}
-          width={width}
-          rect={rect}
-          anchor={btn}
-          onClose={close}
-        />
+        <ActionMenu width={width} rect={rect} anchor={btn} onClose={close}>
+          {head && <div className="menu-note">{head}</div>}
+          {items.map((it, i) => (
+            <button
+              key={`${i}:${it.label}`}
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              autoFocus={i === 0}
+              onClick={() => {
+                close();
+                it.onSelect();
+              }}
+            >
+              {it.icon && <Icon name={it.icon} />}
+              {it.label}
+              {it.badge && <span style={{ marginLeft: 'auto' }}>{it.badge}</span>}
+            </button>
+          ))}
+        </ActionMenu>
       )}
     </>
   );
 }
 
-function ActionMenu({
-  items,
-  head,
+/** A menu under the button at ``rect``, closed by Escape or a click outside it. With ``flip`` it
+    opens upwards from a button near the bottom of the window. */
+export function ActionMenu({
   width = 220,
   rect,
   anchor,
   onClose,
+  flip,
+  className,
+  children,
 }: {
-  items: MenuAction[];
-  head?: ReactNode;
   width?: number;
   rect: DOMRect;
   anchor: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
+  flip?: boolean;
+  className?: string;
+  children: ReactNode;
 }) {
   useEscape(onClose);
   useEffect(() => {
@@ -692,36 +698,24 @@ function ActionMenu({
     document.addEventListener('mousedown', f);
     return () => document.removeEventListener('mousedown', f);
   }, [anchor, onClose]);
+  const up = flip && window.innerHeight - rect.bottom < 280 && rect.top > window.innerHeight / 2;
   return createPortal(
     <div
-      className="menu act-menu"
+      className={['menu act-menu', className].filter(Boolean).join(' ')}
       role="menu"
       style={{
         left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px',
-        top: rect.bottom + 6 + 'px',
+        ...(up
+          ? { bottom: window.innerHeight - rect.top + 6 + 'px', maxHeight: rect.top - 16 + 'px' }
+          : {
+              top: rect.bottom + 6 + 'px',
+              maxHeight: Math.max(160, window.innerHeight - rect.bottom - 16) + 'px',
+            }),
         width: width + 'px',
-        maxHeight: Math.max(160, window.innerHeight - rect.bottom - 16) + 'px',
         overflowY: 'auto',
       }}
     >
-      {head && <div className="menu-note">{head}</div>}
-      {items.map((it, i) => (
-        <button
-          key={`${i}:${it.label}`}
-          type="button"
-          role="menuitem"
-          className="menu-item"
-          autoFocus={i === 0}
-          onClick={() => {
-            onClose();
-            it.onSelect();
-          }}
-        >
-          {it.icon && <Icon name={it.icon} />}
-          {it.label}
-          {it.badge && <span style={{ marginLeft: 'auto' }}>{it.badge}</span>}
-        </button>
-      ))}
+      {children}
     </div>,
     document.body,
   );
@@ -776,6 +770,73 @@ export function useLoad<T>(
   if (state?.key === key) return { data: state.data, error: state.error, loading: false };
   if (keep && state && state.data !== null) return { data: state.data, error: null, loading: true };
   return { data: null, error: null, loading: true };
+}
+
+/** The people Data Explorer knows by a name or username starting with ``q``, once typing pauses. */
+export function usePeople(api: Api, q: string) {
+  const [found, setFound] = useState<Person[]>([]);
+  useEffect(() => {
+    if (!q.trim()) return undefined;
+    const t = setTimeout(() => api.findPeople(q).then(setFound, () => setFound([])), 200);
+    return () => clearTimeout(t);
+  }, [q, api]);
+  return q.trim() ? found : [];
+}
+
+/** People to pick from, or ``empty`` when there are none. With ``needsXnat``, someone XNAT doesn't
+    know yet can't be picked. */
+export function PeopleFound({
+  people,
+  onPick,
+  empty,
+  needsXnat,
+}: {
+  people: Person[];
+  onPick: (p: Person) => void;
+  empty: ReactNode;
+  needsXnat?: boolean;
+}) {
+  return (
+    <div className="suggest" role="listbox" aria-label="People">
+      {people.map((p) => (
+        <button
+          key={p.username}
+          className="li"
+          role="option"
+          aria-selected={false}
+          disabled={needsXnat && p.xnat === false}
+          onClick={() => onPick(p)}
+        >
+          <Avatar name={p.name || p.username} />
+          <span className="row-main">
+            <span style={{ fontWeight: 600 }}>{p.name || p.username}</span>
+            <span className="row-l2">
+              {p.username}
+              {needsXnat && p.xnat === false ? ' · no XNAT account yet' : ''}
+            </span>
+          </span>
+        </button>
+      ))}
+      {!people.length && (
+        <p className="muted" style={{ margin: 0, fontSize: '13px' }}>
+          {empty}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Calls ``fn`` every ``ms`` while ``ms`` is set. */
+export function usePoll(fn: () => void, ms: number | null) {
+  const latest = useRef(fn);
+  useEffect(() => {
+    latest.current = fn;
+  });
+  useEffect(() => {
+    if (ms == null) return undefined;
+    const t = setInterval(() => latest.current(), ms);
+    return () => clearInterval(t);
+  }, [ms]);
 }
 
 /** ``value``, once it has stopped changing for ``ms``. */
@@ -984,3 +1045,50 @@ export const Failed = ({ error, compact }: { error: unknown; compact?: boolean }
     {(error instanceof Error && error.message) || 'Something went wrong.'}
   </Notice>
 );
+
+export const NotSearched = ({ types }: { types?: string[] }) =>
+  types?.length ? (
+    <Notice kind="warning" compact>
+      {`Not searched: ${typesInWords(types)}`}
+    </Notice>
+  ) : null;
+
+/** What stopped the page, and a way to start it again. */
+export const Broken = ({ error }: { error: unknown }) => (
+  <div className="page">
+    <div className="wrap">
+      <Failed error={error} />
+      <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => location.reload()}>
+        Reload
+      </button>
+    </div>
+  </div>
+);
+
+/** Shows what broke the page inside it, with Reload, instead of leaving it blank. */
+export class ErrorBoundary extends Component<
+  { children: ReactNode },
+  { broken: boolean; error: unknown }
+> {
+  state = { broken: false, error: null as unknown };
+  static getDerivedStateFromError(error: unknown) {
+    return { broken: true, error };
+  }
+  render() {
+    return this.state.broken ? <Broken error={this.state.error} /> : this.props.children;
+  }
+}
+
+/** Says plainly that something the page was asked for can't be shown to this user. */
+export function Gone({ what, id, error }: { what: string; id: string; error?: Error | null }) {
+  if (error) return <Failed error={error} />;
+  return (
+    <Notice kind="info" icon="lock">
+      <span>
+        {`This ${what} (`}
+        <span className="mono">{id}</span>
+        {') is no longer visible to you.'}
+      </span>
+    </Notice>
+  );
+}

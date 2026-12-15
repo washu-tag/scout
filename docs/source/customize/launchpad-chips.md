@@ -304,8 +304,7 @@ Icons come from a curated registry bundled into the launchpad image
 works air-gapped. The generic glyphs are
 [Heroicons](https://github.com/tailwindlabs/heroicons) v1 (MIT) and the brand marks are
 [Simple Icons](https://simpleicons.org/) (CC0), both shipped via the
-[react-icons](https://react-icons.github.io/react-icons/) package, and `imaging` is Data
-Explorer's own mark — but the *names*
+[react-icons](https://react-icons.github.io/react-icons/) package — but the *names*
 below are Scout's own, so use this gallery rather than the upstream sites. It is
 generated from the registry itself (`npm run docs-assets` in `launchpad/`), so what you
 see is exactly what renders:
@@ -323,14 +322,13 @@ see is exactly what renders:
 | ![document-text](../images/launchpad/icons/document-text.svg) | `document-text` | ![download](../images/launchpad/icons/download.svg) | `download` | ![external-link](../images/launchpad/icons/external-link.svg) | `external-link` |
 | ![eye](../images/launchpad/icons/eye.svg) | `eye` | ![film](../images/launchpad/icons/film.svg) | `film` | ![folder](../images/launchpad/icons/folder.svg) | `folder` |
 | ![github](../images/launchpad/icons/github.svg) | `github` | ![globe](../images/launchpad/icons/globe.svg) | `globe` | ![grafana](../images/launchpad/icons/grafana.svg) | `grafana` |
-| ![heart](../images/launchpad/icons/heart.svg) | `heart` | ![imaging](../images/launchpad/icons/imaging.svg) | `imaging` | ![jupyter](../images/launchpad/icons/jupyter.svg) | `jupyter` |
-| ![key](../images/launchpad/icons/key.svg) | `key` | ![kubernetes](../images/launchpad/icons/kubernetes.svg) | `kubernetes` | ![lightning-bolt](../images/launchpad/icons/lightning-bolt.svg) | `lightning-bolt` |
-| ![link](../images/launchpad/icons/link.svg) | `link` | ![mail](../images/launchpad/icons/mail.svg) | `mail` | ![minio](../images/launchpad/icons/minio.svg) | `minio` |
-| ![photograph](../images/launchpad/icons/photograph.svg) | `photograph` | ![postgresql](../images/launchpad/icons/postgresql.svg) | `postgresql` | ![puzzle](../images/launchpad/icons/puzzle.svg) | `puzzle` |
-| ![python](../images/launchpad/icons/python.svg) | `python` | ![search](../images/launchpad/icons/search.svg) | `search` | ![server](../images/launchpad/icons/server.svg) | `server` |
-| ![shield-check](../images/launchpad/icons/shield-check.svg) | `shield-check` | ![sparkles](../images/launchpad/icons/sparkles.svg) | `sparkles` | ![table](../images/launchpad/icons/table.svg) | `table` |
-| ![temporal](../images/launchpad/icons/temporal.svg) | `temporal` | ![terminal](../images/launchpad/icons/terminal.svg) | `terminal` | ![upload](../images/launchpad/icons/upload.svg) | `upload` |
-| ![user-group](../images/launchpad/icons/user-group.svg) | `user-group` |  |  |  |  |
+| ![heart](../images/launchpad/icons/heart.svg) | `heart` | ![jupyter](../images/launchpad/icons/jupyter.svg) | `jupyter` | ![key](../images/launchpad/icons/key.svg) | `key` |
+| ![kubernetes](../images/launchpad/icons/kubernetes.svg) | `kubernetes` | ![lightning-bolt](../images/launchpad/icons/lightning-bolt.svg) | `lightning-bolt` | ![link](../images/launchpad/icons/link.svg) | `link` |
+| ![mail](../images/launchpad/icons/mail.svg) | `mail` | ![minio](../images/launchpad/icons/minio.svg) | `minio` | ![photograph](../images/launchpad/icons/photograph.svg) | `photograph` |
+| ![postgresql](../images/launchpad/icons/postgresql.svg) | `postgresql` | ![puzzle](../images/launchpad/icons/puzzle.svg) | `puzzle` | ![python](../images/launchpad/icons/python.svg) | `python` |
+| ![search](../images/launchpad/icons/search.svg) | `search` | ![server](../images/launchpad/icons/server.svg) | `server` | ![shield-check](../images/launchpad/icons/shield-check.svg) | `shield-check` |
+| ![sparkles](../images/launchpad/icons/sparkles.svg) | `sparkles` | ![table](../images/launchpad/icons/table.svg) | `table` | ![temporal](../images/launchpad/icons/temporal.svg) | `temporal` |
+| ![terminal](../images/launchpad/icons/terminal.svg) | `terminal` | ![upload](../images/launchpad/icons/upload.svg) | `upload` | ![user-group](../images/launchpad/icons/user-group.svg) | `user-group` |
 
 <!-- generated:icons:end -->
 

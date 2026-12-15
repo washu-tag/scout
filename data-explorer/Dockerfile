@@ -27,4 +27,4 @@ COPY backend/ backend/
 COPY --from=frontend /src/backend/data_explorer_app/static backend/data_explorer_app/static
 USER 10001
 EXPOSE 8001
-CMD ["/app/.venv/bin/uvicorn", "data_explorer_app.app:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
+CMD ["/app/.venv/bin/uvicorn", "--factory", "data_explorer_app.app:create_app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]

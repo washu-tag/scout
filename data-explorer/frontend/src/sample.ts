@@ -1,12 +1,14 @@
 /* A synthetic site, so the design can be shown anywhere. Loaded only when no backend answers. */
-import { EMPTY_FILTER, parseAsk, vocabulary } from './filters';
+import { EMPTY_FILTER } from './filters';
+import { parseAsk, vocabulary } from './samplefind';
 import { iso, sortedBy } from './format';
 import { ApiError, uuid } from './http';
 import { INACTIVE, foldInactive, xnatProject } from './inactive';
-import { localDownload, localLists, readRecent, type StoredWorklist } from './lists';
-import { writeDicom } from './dicom';
+import { readRecent } from './lists';
+import { localDownload, localLists, type StoredWorklist } from './samplelists';
+import { writeDicom } from './sampledicom';
 import { isRoutine } from './scans';
-import { mulberry, sampleHasImages, sliceValues } from './slices';
+import { drawSlice, mulberry, sampleHasImages, sliceValues } from './slices';
 import type {
   AccessRequest,
   WorklistItem,
@@ -409,10 +411,11 @@ function buildSample(): SampleDb {
     me: {
       username: PEOPLE[0][0],
       name: PEOPLE[0][1],
-      xnatUrl: 'https://xnat.example.org',
+      xnatUrl: '',
       launchpadUrl: '',
       canLaunch: true,
       showDownloads: true,
+      dataLabel: 'Sample data',
       // ?legacy=0 shows the app as a user without the legacy-xnat role sees it.
       legacyXnat: new URLSearchParams(location.search).get('legacy') !== '0',
     },
@@ -734,6 +737,20 @@ const SAMPLE_INPUTS: Record<number, CommandInput[]> = {
     }),
   ],
 };
+/** A status as the server reads it: over or not, and if over, how it ended. */
+export const ranAs = (status: string): Pick<Run, 'status' | 'phase' | 'outcome'> =>
+  !/^(?:complete|failed|killed|died|error)/i.test(status)
+    ? { status, phase: 'live', outcome: null }
+    : {
+        status,
+        phase: 'final',
+        outcome: /^complete/i.test(status)
+          ? 'complete'
+          : /^(?:killed|failed \(killed\))/i.test(status)
+            ? 'cancelled'
+            : 'failed',
+      };
+
 interface SampleRun {
   id: number;
   session: string;
@@ -780,7 +797,7 @@ export function sampleApi(): Api {
         scan: r.scan ?? null,
         wrapperId: r.wrapperId,
         at: r.killed ?? r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
-        status: runStatus(r),
+        ...ranAs(runStatus(r)),
         user: db.me.username,
         launched: r.at,
         launch: r.job,
@@ -928,10 +945,33 @@ export function sampleApi(): Api {
     if (!list) throw new ApiError(410, 'This search has expired. Run it again.');
     return list;
   };
+  const launch: Api['launch'] = (wrapperId, root, targets, inputs) => {
+    const job = `bulk-${db.me.username}${Date.now()}`;
+    for (const t of targets)
+      runs.push({
+        id: runs.length + 1,
+        ...t,
+        wrapperId,
+        at: Date.now(),
+        inputs: inputs || {},
+        job,
+      });
+    return wait(
+      {
+        launched: targets.length,
+        failed: 0,
+        messages: [],
+        sessions: [...new Set(targets.map((t) => t.session))],
+      },
+      500,
+    );
+  };
+  const thumbs = new Map<string, string>();
   const lists = localLists(
     db.me,
     PEOPLE.map(([username, name]) => ({ username, name })),
     sampleSeed(db),
+    launch,
   );
   const setMember = (pid: string, login: string, role: ProjectRole) => {
     const list = (db.people[pid] = db.people[pid] || []);
@@ -946,7 +986,7 @@ export function sampleApi(): Api {
   };
   return {
     ...lists,
-    mode: 'sample',
+    routed: false,
     me: () => wait(db.me, 10),
     projects: () =>
       wait(
@@ -1265,7 +1305,9 @@ export function sampleApi(): Api {
         return Promise.reject(new ApiError(502, 'XNAT answered 500.'));
       const parents = scan ? [xsiType, 'xnat:imageScanData'] : [xsiType, 'xnat:imageSessionData'];
       return wait(
-        SAMPLE_COMMANDS.filter((c) => CONTEXTS[c.wrapperId].some((t) => parents.includes(t))),
+        SAMPLE_COMMANDS.filter((c) => CONTEXTS[c.wrapperId].some((t) => parents.includes(t))).map(
+          (c) => ({ ...c, commandId: COMMAND_OF[c.wrapperId] }),
+        ),
         200,
       );
     },
@@ -1306,6 +1348,7 @@ export function sampleApi(): Api {
           wrapperId: c.wrapperId,
           name: c.name,
           label: c.label,
+          contexts: CONTEXTS[c.wrapperId],
         })),
       ),
     runDetail: (id) => {
@@ -1394,27 +1437,7 @@ export function sampleApi(): Api {
       if (['Created', 'Running'].includes(runStatus(r))) r.killed = Date.now();
       return wait({ ok: true }, 200);
     },
-    launch: (wrapperId, root, targets, inputs) => {
-      const job = `bulk-${db.me.username}${Date.now()}`;
-      for (const t of targets)
-        runs.push({
-          id: runs.length + 1,
-          ...t,
-          wrapperId,
-          at: Date.now(),
-          inputs: inputs || {},
-          job,
-        });
-      return wait(
-        {
-          launched: targets.length,
-          failed: 0,
-          messages: [],
-          sessions: [...new Set(targets.map((t) => t.session))],
-        },
-        500,
-      );
-    },
+    launch,
     annotated: (eid) => {
       const scans = db.scans[eid] || [];
       const on = scans.find((x) => sampleHasImages(x) && !isRoutine(x));
@@ -1428,7 +1451,15 @@ export function sampleApi(): Api {
         },
         450,
       ),
-    thumb: () => null,
+    thumb: (eid, scan) => {
+      const key = `${eid}/${scan.id}`;
+      if (!thumbs.has(key)) {
+        const canvas = document.createElement('canvas');
+        drawSlice(canvas, scan, 0.5, { size: 160 });
+        thumbs.set(key, canvas.toDataURL());
+      }
+      return thumbs.get(key)!;
+    },
     recent: () => {
       const r = readRecent();
       return r.length ? r : db.recent;

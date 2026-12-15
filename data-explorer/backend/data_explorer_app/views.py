@@ -81,7 +81,7 @@ async def _project_searches(
     )
     labelled = None if project == INACTIVE_ID else project
 
-    async def build() -> list[search.Part]:
+    async def build() -> tuple[list[search.Part], tuple[str, ...]]:
         return await search.per_type(
             viewer.types,
             lambda xsi: build_part(
@@ -133,6 +133,7 @@ async def project_sessions(
         "size": size,
         "rows": sessions,
         "facets": found,
+        "partial": list(saved.skipped),
     }
 
 
@@ -150,8 +151,8 @@ async def project_session_ids(
 ) -> dict:
     """The first `limit` session IDs of a project's view, in its order, for select-all."""
     sort, desc = ordering(sort, order, search.SORTS[:-1])
-    if not 1 <= limit <= search.MAX_LOOKUP:
-        raise bad(f"Ask for 1 to {search.MAX_LOOKUP} sessions.")
+    if not 1 <= limit <= search.MAX_SESSIONS:
+        raise bad(f"Ask for 1 to {search.MAX_SESSIONS} sessions.")
     saved = await _project_searches(
         viewer, searches, project, q, modality, start, end, True
     )
@@ -180,8 +181,8 @@ async def project_subjects(
             contains([f"{SUBJECT}/label", f"{SUBJECT}/sharing/share/label"], text)
         )
 
-    async def build() -> list[search.Part]:
-        return [await build_part(viewer, SUBJECT, subject_columns(labelled), where)]
+    async def build() -> tuple[list[search.Part], tuple[str, ...]]:
+        return [await build_part(viewer, SUBJECT, subject_columns(labelled), where)], ()
 
     saved = await search.opened(
         searches,
@@ -190,6 +191,8 @@ async def project_subjects(
         build,
         number == 1,
     )
+    if labelled is None and viewer.settings.merge_inactive_subjects:
+        return await _merged_subjects(viewer, saved, scope, desc, number, size)
     rows = await search.page(viewer, saved, sort, desc, number, size)
 
     def value(part: search.Part, row: dict, header: str) -> str:
@@ -208,6 +211,62 @@ async def project_subjects(
     if labelled is None:
         await search.relabel_subjects(viewer, subjects, scope)
     return {"total": saved.total, "page": number, "size": size, "rows": subjects}
+
+
+async def _merged_subjects(
+    viewer: Viewer,
+    saved: search.Saved,
+    scope: tuple[str, ...],
+    desc: bool,
+    number: int,
+    size: int,
+) -> dict:
+    """Inactive projects' subjects as one per label, for sites whose labels there name the
+    patient: the label facet gives every label and how many subjects hold it, so pages and the
+    total count labels. In label order whatever the sort."""
+    found = await search.facets(viewer, saved, ("label",))
+    labels = sorted(
+        (f for f in found["label"] if xnat.XNAT_ID.fullmatch(f["value"])),
+        key=lambda f: f["value"],
+        reverse=desc,
+    )
+    shown = labels[(number - 1) * size : number * size]
+    held: dict[str, list[dict]] = {}
+    if shown:
+        columns = [
+            search.Column(SUBJECT, f"{SUBJECT}/{c}", c) for c in ("ID", "label")
+        ] + [search.Column(SUBJECT, c, c.lower()) for c in ("PROJECT", "INSERT_DATE")]
+        where = [
+            in_projects(SUBJECT, scope),
+            search.either(
+                criterion(f"{SUBJECT}/label", "=", f["value"]) for f in shown
+            ),
+        ]
+        for r in await search.search_rows(viewer, SUBJECT, columns, where):
+            held.setdefault(str(r.get("label") or ""), []).append(r)
+    rows = []
+    for f in shown:
+        subjects = sorted(held.get(f["value"], []), key=lambda r: str(r.get("ID")))
+        projects = sorted({str(r.get("project") or "") for r in subjects} - {""})
+        rows.append(
+            {
+                "id": f"label:{f['value']}",
+                "label": f["value"],
+                "project": projects[0] if projects else "",
+                "projects": projects,
+                "subjects": f["count"],
+                "inserted": min(
+                    (str(r.get("insert_date") or "") for r in subjects), default=""
+                ),
+            }
+        )
+    return {
+        "total": len(labels),
+        "page": number,
+        "size": size,
+        "rows": rows,
+        "merged": True,
+    }
 
 
 def rest_session(r: dict) -> dict[str, str]:
@@ -304,7 +363,7 @@ async def _inactive_subject_sessions(
         part = search.Part(xsi, "", 0, {h: h for h in rows[0]} if rows else {})
         return [search.session(r, part) for r in rows]
 
-    found = [s for rows in await search.per_type(viewer.types, one) for s in rows]
+    found = [s for rows in (await search.per_type(viewer.types, one))[0] for s in rows]
     found.sort(key=lambda s: (s["date"], s["id"]), reverse=True)
     await search.relabel(viewer, found, scope)
     return found
@@ -358,12 +417,16 @@ async def _find_rows(viewer: Viewer, saved: search.Saved, rows) -> list[dict]:
 def _learn_shared(viewer: Viewer, saved: search.Saved) -> None:
     """Starts learning a Find's sessions seen only through a share, unless it is learned,
     under way, or its project facet shows only projects the user can open."""
-    if saved.shared is not None or saved.filters is None or saved.facets is None:
+    if (
+        saved.shared is not None
+        or saved.filters is None
+        or "project" not in saved.facets
+    ):
         return
     if saved.learning is not None and not saved.learning.done():
         return
     shown_in = _shown_in(viewer, saved)
-    homes = {f["value"] for f in saved.facets.get("project", [])}
+    homes = {f["value"] for f in saved.facets["project"]}
     others = sorted(homes - set(shown_in))
     if not others:
         saved.shared = {}
@@ -375,7 +438,7 @@ def _learn_shared(viewer: Viewer, saved: search.Saved) -> None:
 
 
 def _find_build(viewer: Viewer, filters: Filters):
-    async def build() -> list[search.Part]:
+    async def build() -> tuple[list[search.Part], tuple[str, ...]]:
         if filters.scan_all:
             return await search.all_scans_parts(viewer, filters)
         return await search.per_type(
@@ -445,6 +508,7 @@ async def find(viewer: Viewer, searches: Searches, body: dict) -> dict:
         "size": size,
         "rows": await _find_rows(viewer, saved, rows),
         "facets": found,
+        "partial": list(saved.skipped),
     }
 
 
@@ -482,13 +546,14 @@ async def find_page(
         "page": number,
         "size": size,
         "rows": await _find_rows(viewer, saved, rows),
+        "partial": list(saved.skipped),
     }
 
 
 async def find_ids(viewer: Viewer, searches: Searches, token: str, limit: int) -> dict:
     saved, view = _found(searches, viewer, token)
-    if not 1 <= limit <= search.MAX_LOOKUP:
-        raise bad(f"Ask for 1 to {search.MAX_LOOKUP} sessions.")
+    if not 1 <= limit <= search.MAX_SESSIONS:
+        raise bad(f"Ask for 1 to {search.MAX_SESSIONS} sessions.")
     sort, desc = view.sort
     rows = await search.page(viewer, saved, sort, desc, 1, limit)
     return {"ids": [search.row_key(r, part) for part, r in rows]}
@@ -561,7 +626,7 @@ async def quick(viewer: Viewer, shown: list[dict], q: str) -> dict:
             )
             return [s for rows in found for s in rows]
 
-        found = await search.per_type(viewer.types, one)
+        found, _ = await search.per_type(viewer.types, one)
         unique = {s["id"]: s for rows in found for s in rows}
         picked = _ranked(list(unique.values()), text, ("label", "accession"))
         picked = picked[:QUICK_SESSIONS]

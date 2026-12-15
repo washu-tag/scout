@@ -88,6 +88,24 @@ export const fmt = {
   },
 };
 
+/** XNAT session and scan types in words: "CT and PET sessions" for xnat:ctSessionData and
+    xnat:petSessionData. */
+export function typesInWords(types: string[]) {
+  const name = (t: string) => {
+    const n = t.replace(/^[a-z]+:/i, '').replace(/(Session|Scan)Data$/, '');
+    return n.length <= 3 ? n.toUpperCase() : n[0].toUpperCase() + n.slice(1);
+  };
+  const list = (names: string[]) =>
+    names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  const of = (kind: string) => types.filter((t) => t.endsWith(`${kind}Data`)).map(name);
+  return [
+    of('Session').length ? `${list(of('Session'))} sessions` : '',
+    of('Scan').length ? `${list(of('Scan'))} scans` : '',
+  ]
+    .filter(Boolean)
+    .join(' and ');
+}
+
 export const MOD_TONE: Record<string, Tone> = {
   CT: 'cyan',
   MR: 'violet',

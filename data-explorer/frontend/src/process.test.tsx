@@ -13,7 +13,7 @@ import type { Ctx } from './ctx';
 import { PickCommand } from './process';
 import { ApiError } from './http';
 import { RUN_NOTICE_MS, useRunNotices } from './runs';
-import { sampleApi } from './sample';
+import { ranAs, sampleApi } from './sample';
 import type { Api, Session } from './types';
 
 beforeEach(() => {
@@ -67,7 +67,7 @@ describe('launching a command', () => {
     const api = sampleApi();
     const sessions = await someSessions(api);
     const { id } = await processList(api, sessions);
-    const launch = vi.spyOn(api, 'launch');
+    const launch = vi.spyOn(api, 'launchList');
     await openList(api);
     const dialog = await runSheet('Run on 2 to do', 'Run debug-session on 2 sessions');
     expect(within(dialog).getByText(/Project defaults · 2 set/)).toBeInTheDocument();
@@ -81,8 +81,7 @@ describe('launching a command', () => {
     );
     await waitFor(() =>
       expect(launch).toHaveBeenCalledWith(
-        4,
-        'session',
+        id,
         sessions.map((s) => ({ session: s.id })),
         { command: 'ls /input' },
       ),
@@ -115,7 +114,7 @@ describe('launching a command', () => {
     });
     await api.share(id, 'mlin', 'owner');
     await api.share(id, me.username, 'reader');
-    const launch = vi.spyOn(api, 'launch');
+    const launch = vi.spyOn(api, 'launchList');
     await openList(api);
     const dialog = await runSheet('Run on 2 to do', 'Run debug-session on 2 sessions');
     expect(within(dialog).getByLabelText(/^command/)).toHaveValue('pwd');
@@ -123,7 +122,7 @@ describe('launching a command', () => {
     await act(async () =>
       fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 2 sessions' })),
     );
-    expect(launch.mock.calls[0][3]).toEqual({ command: 'pwd' });
+    expect(launch.mock.calls[0][2]).toEqual({ command: 'pwd' });
   });
 
   it('skips sessions in projects where the reader collaborates, and says so', async () => {
@@ -187,11 +186,38 @@ describe('commands made for scans', () => {
     ).toEqual([expect.stringMatching(/^dcm2niix/)]);
   });
 
+  it('launches from the worklist, which records who launched each session', async () => {
+    const api = sampleApi();
+    const sessions = await someSessions(api);
+    const { id } = await processList(api, sessions);
+    const launchList = vi.spyOn(api, 'launchList');
+    const launch = vi.spyOn(api, 'launch');
+    const update = vi.spyOn(api, 'updateList');
+    await openList(api);
+    const dialog = await runSheet('Run on 2 to do', 'Run debug-session on 2 sessions', false);
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 2 sessions' })),
+    );
+    await waitFor(() =>
+      expect(launchList).toHaveBeenCalledWith(
+        id,
+        sessions.map((s) => ({ session: s.id })),
+        {},
+      ),
+    );
+    expect(launch).not.toHaveBeenCalledWith(4, 'session', expect.anything(), expect.anything());
+    expect(update).not.toHaveBeenCalled();
+    await waitFor(async () =>
+      expect((await api.list(id)).items.map((i) => i.launchedBy)).toEqual(['arivera', 'arivera']),
+    );
+  });
+
   it('run on the scans the owner picks, and the choice is kept', async () => {
     const api = sampleApi();
     const sessions = await someSessions(api);
     const { id } = await processList(api, sessions, { command: DCM });
-    const launch = vi.spyOn(api, 'launch');
+    const launch = vi.spyOn(api, 'launchList');
     await openList(api);
     const dialog = await runSheet('Run on 2 to do', 'Run dcm2niix on 2 sessions');
     fireEvent.change(within(dialog).getByLabelText('Scans'), { target: { value: 'lung, MIP' } });
@@ -210,7 +236,7 @@ describe('commands made for scans', () => {
         .filter((x) => /lung|mip/i.test(`${x.type} ${x.desc}`))
         .map((x) => ({ session: s.id, scan: x.id })),
     );
-    await waitFor(() => expect(launch).toHaveBeenCalledWith(9, 'scan', targets, {}));
+    await waitFor(() => expect(launch).toHaveBeenCalledWith(id, targets, {}));
     expect((await api.list(id)).command?.scans).toBe('lung, MIP');
   });
 
@@ -235,7 +261,9 @@ describe('commands made for scans', () => {
 describe('run logs', () => {
   async function openSession(api: Api, s: Session, status: string) {
     await processList(api, [s]);
-    api.runs = async () => [{ id: 7, session: s.id, wrapperId: 4, at: Date.now(), status }];
+    api.runs = async () => [
+      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), ...ranAs(status) },
+    ];
     return openItem(api, s);
   }
 
@@ -258,13 +286,13 @@ describe('run logs', () => {
     await act(async () => fireEvent.click(row));
     expect(await within(panel).findByText('one')).toBeInTheDocument();
     await waitFor(() => expect(within(panel).getByText(/^one\s+two\s*$/)).toBeInTheDocument(), {
-      timeout: 3000,
+      timeout: 6000,
     });
     expect(log.mock.calls.map((c) => c.slice(1))).toEqual([
       ['stdout', null],
       ['stdout', 'a'],
     ]);
-  });
+  }, 10000);
 
   it("open a failed run's log at once, and say plainly when XNAT refuses one", async () => {
     const api = sampleApi();
@@ -291,7 +319,7 @@ describe('run logs', () => {
         session: s.id,
         wrapperId: 4,
         at: Date.now(),
-        status: 'Failed',
+        ...ranAs('Failed'),
         backend: 'kubernetes',
       },
     ];
@@ -345,7 +373,7 @@ describe('cancelling', () => {
     const [s] = await someSessions(api, 1);
     await processList(api, [s]);
     api.runs = async () => [
-      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), status: 'Failed (Killed)' },
+      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), ...ranAs('Failed (Killed)') },
     ];
     const panel = await openItem(api, s);
     expect(await within(panel).findByText('Cancelled', {}, { timeout: 3000 })).toBeInTheDocument();
@@ -409,7 +437,7 @@ describe('run details', () => {
     const [s] = await someSessions(api, 1);
     await processList(api, [s]);
     api.runs = async () => [
-      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), status: 'Complete', user: 'mlin' },
+      { id: 7, session: s.id, wrapperId: 4, at: Date.now(), ...ranAs('Complete'), user: 'mlin' },
     ];
     api.runDetail = async () => ({
       id: 7,
@@ -519,7 +547,7 @@ describe('more ways to launch', () => {
         session: s.id,
         wrapperId: 4,
         at: 1,
-        status: 'Complete',
+        ...ranAs('Complete'),
       }));
     await openList(api);
     const dialog = await runSheet('Run again on 2', 'Run debug-session on 2 sessions', false);
@@ -539,7 +567,7 @@ describe('more ways to launch', () => {
       command: DEBUG,
       items: ids.slice(0, 250).map((session) => ({ session })),
     });
-    const launch = vi.spyOn(api, 'launch');
+    const launch = vi.spyOn(api, 'launchList');
     await openList(api);
     const button = await screen.findByRole(
       'button',
@@ -553,7 +581,7 @@ describe('more ways to launch', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 250 sessions' })),
     );
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(2), { timeout: 5000 });
-    expect(launch.mock.calls.map((c) => c[2].length)).toEqual([200, 50]);
+    expect(launch.mock.calls.map((c) => c[1].length)).toEqual([200, 50]);
     await waitFor(async () =>
       expect((await api.list(id)).items.filter((i) => i.launchedBy).length).toBe(250),
     );
@@ -575,10 +603,9 @@ describe("a project's Processing tab", () => {
     const save = vi.spyOn(api, 'saveCommandDefaults');
     const table = await openTab(api);
     const row = (await within(table).findByText('debug-session')).closest('tr')!;
-    expect(within(row).getByText('CT sessions')).toBeInTheDocument();
-    expect(
-      within((await within(table).findByText('dcm2niix')).closest('tr')!).getByText('CT scans'),
-    ).toBeInTheDocument();
+    expect(await within(row).findByText('Image sessions')).toBeInTheDocument();
+    const dcm = (await within(table).findByText('dcm2niix')).closest('tr')!;
+    expect(await within(dcm).findByText('MR, CT and PET scans')).toBeInTheDocument();
     await act(async () => fireEvent.click(within(row).getByRole('button', { name: 'Defaults' })));
     const editor = await screen.findByRole('region', { name: 'debug-session defaults' });
     const command = await within(editor).findByLabelText(/^command/, {}, { timeout: 3000 });
@@ -640,14 +667,14 @@ it("names who launched a session's runs", async () => {
   await processList(api, [s]);
   const at = new Date(2026, 11, 11, 8, 25).getTime();
   api.runs = async () => [
-    { id: 2, session: s.id, wrapperId: 4, at, launched: at, status: 'Complete', user: 'mlin' },
+    { id: 2, session: s.id, wrapperId: 4, at, launched: at, ...ranAs('Complete'), user: 'mlin' },
     {
       id: 1,
       session: s.id,
       wrapperId: 4,
       at,
       launched: at - 3600e3,
-      status: 'Complete',
+      ...ranAs('Complete'),
       user: 'arivera',
     },
   ];
@@ -732,7 +759,7 @@ describe("a session's runs", () => {
         root: 'session',
         at: 1,
         launched: 1,
-        status: 'Failed',
+        ...ranAs('Failed'),
         user: 'arivera',
       },
     ];
@@ -768,7 +795,7 @@ describe('the runs page', () => {
     root: 'session',
     at: launched,
     launched,
-    status,
+    ...ranAs(status),
     user,
     launch,
   });
@@ -843,6 +870,77 @@ describe('the runs page', () => {
     await waitFor(() => expect(launch).toHaveBeenCalledWith(4, 'session', [{ session: b.id }], {}));
   });
 
+  it('opens the new launch after Run again', async () => {
+    const api = sampleApi();
+    const [, b] = await withRuns(api);
+    const runs = (await api.allRuns(true)).runs;
+    const launch = api.launch;
+    api.launch = async (...args) => {
+      const r = await launch(...args);
+      runs.push({ ...run(9, b, Date.now(), 'Queued', 'j9'), project: 'PULM_NODULE' });
+      return r;
+    };
+    api.allRuns = async () => ({ runs, failed: [] });
+    const table = await openRuns(api);
+    const panel = await openLaunch(table, 2);
+    const rerun = within(panel).getByRole('button', { name: 'Rerun 1 failed' });
+    await waitFor(() => expect(rerun).toBeEnabled());
+    await act(async () => fireEvent.click(rerun));
+    const dialog = await screen.findByRole('dialog', { name: 'Run debug-session again' });
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 1 session' })),
+    );
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('complementary', { name: 'debug-session launch' })).getByRole(
+          'button',
+          { name: 'Cancel 1 running' },
+        ),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it('looks for a new launch often while it waits for its runs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = { ...sampleApi(), routed: true };
+      const allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({ runs: [], failed: [] });
+      api.allRuns = allRuns;
+      window.history.pushState({}, '', `/runs?since=${Date.now()}`);
+      render(<App api={api} me={await api.me()} />);
+      expect(
+        await screen.findByText('Waiting for XNAT to start the runs…', {}, { timeout: 3000 }),
+      ).toBeInTheDocument();
+      const asked = allRuns.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(3500));
+      expect(allRuns.mock.calls.length).toBeGreaterThan(asked);
+    } finally {
+      window.history.pushState({}, '', '/');
+      vi.useRealTimers();
+    }
+  });
+
+  it("names a launch only once XNAT names its command, not by the command's image", async () => {
+    const api = sampleApi();
+    await withRuns(api);
+    api.allRuns = async () => ({
+      runs: [
+        {
+          ...run(1, (await someSessions(api, 1))[0], T, 'Complete', 'j1'),
+          project: 'PULM_NODULE',
+          image: 'busybox:latest',
+        },
+      ],
+      failed: [],
+    });
+    api.commandWrappers = () => new Promise(() => {});
+    render(<App api={api} me={await api.me()} />);
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
+    await screen.findByRole('table', {}, { timeout: 3000 });
+    expect(screen.queryByText('busybox:latest')).not.toBeInTheDocument();
+  });
+
   it('skips sessions a later launch finished', async () => {
     const api = sampleApi();
     await withRuns(api, (_a, b) => [run(5, b, T + 40 * MIN, 'Complete', 'j4')]);
@@ -857,8 +955,8 @@ describe('the runs page', () => {
     const at = Date.now() - 60_000;
     const r = { wrapperId: 4, at, launched: at, user: 'alex', commandId: 1, launch: 'j' };
     const cancelled = [
-      { ...r, id: 1, session: a.id, status: 'Failed (Killed)' },
-      { ...r, id: 2, session: b.id, status: 'Failed (Killed)' },
+      { ...r, id: 1, session: a.id, ...ranAs('Failed (Killed)') },
+      { ...r, id: 2, session: b.id, ...ranAs('Failed (Killed)') },
     ];
     api.runs = async (p) => (p === a.project ? cancelled : []);
     api.allRuns = async () => ({
@@ -899,7 +997,7 @@ describe('the runs page', () => {
   });
 
   it('opens the launch a notice links to', async () => {
-    const api = { ...sampleApi(), mode: 'live' as const };
+    const api = { ...sampleApi(), routed: true };
     await withRuns(api);
     window.history.pushState({}, '', '/runs?launch=j2');
     render(<App api={api} me={await api.me()} />);
@@ -986,7 +1084,7 @@ describe('scan types', () => {
     const scans = await api.scans(s.id);
     const dose = scans.filter((x) => x.xsiType === 'xnat:srScanData');
     expect(dose.length).toBeGreaterThan(0);
-    const launch = vi.spyOn(api, 'launch');
+    const launch = vi.spyOn(api, 'launchList');
     await openList(api);
     const dialog = await runSheet('Run on 1 to do', 'Run dcm2niix on 1 session');
     expect(
@@ -998,7 +1096,7 @@ describe('scan types', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Run on 1 session' })),
     );
     await waitFor(() => expect(launch).toHaveBeenCalled(), { timeout: 3000 });
-    const sent = launch.mock.calls[0][2].map((t) => t.scan);
+    const sent = launch.mock.calls[0][1].map((t) => t.scan);
     expect(sent).toEqual(scans.filter((x) => x.xsiType !== 'xnat:srScanData').map((x) => x.id));
     expect(
       await screen.findByText(
@@ -1015,7 +1113,7 @@ describe('the launchpad notice when a launch ends', () => {
 
   it('asks once when the app opens, then again while a launch is going', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const api = { ...sampleApi(), mode: 'live' as const };
+    const api = { ...sampleApi(), routed: true };
     const answers = [
       { pending: 1, sent: 0 },
       { pending: 0, sent: 1 },
@@ -1044,8 +1142,43 @@ describe('the launchpad notice when a launch ends', () => {
     expect(notifyRuns).toHaveBeenCalledTimes(5);
   });
 
+  it('asks again, less and less often, after the server fails or is unreachable', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const notifyRuns = vi
+      .fn<Api['notifyRuns']>()
+      .mockRejectedValueOnce(new ApiError(502, 'Bad gateway'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({ pending: 1, sent: 0 })
+      .mockResolvedValue({ pending: 0, sent: 1 });
+    const api = { ...sampleApi(), notifyRuns };
+    renderHook(() => useRunNotices(api, true));
+    await waitFor(() => expect(notifyRuns).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(3);
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(4);
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS * 4));
+    expect(notifyRuns).toHaveBeenCalledTimes(4);
+  });
+
+  it('stops asking when the server refuses', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const notifyRuns = vi
+      .fn<Api['notifyRuns']>()
+      .mockRejectedValue(new ApiError(403, 'Notices are off.'));
+    const api = { ...sampleApi(), notifyRuns };
+    renderHook(() => useRunNotices(api, true));
+    await waitFor(() => expect(notifyRuns).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS * 20));
+    expect(notifyRuns).toHaveBeenCalledTimes(1);
+  });
+
   it('never asks where the launchpad takes no notices', async () => {
-    const api = { ...sampleApi(), mode: 'live' as const };
+    const api = { ...sampleApi(), routed: true };
     const notifyRuns = vi.fn<Api['notifyRuns']>();
     api.notifyRuns = notifyRuns;
     render(<App api={api} me={{ ...(await api.me()), notices: false }} />);

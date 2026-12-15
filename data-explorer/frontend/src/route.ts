@@ -1,4 +1,4 @@
-import { EMPTY_FILTER } from './filters';
+import { toFilter } from './filters';
 import type { Filter } from './types';
 
 export type View =
@@ -68,7 +68,17 @@ export function toPath(r: Route): string {
   return `/p/${enc(r.project)}${r.tab ? '/' + r.tab : ''}${r.subject ? '/s/' + enc(r.subject) : ''}${r.session ? '/e/' + enc(r.session) : ''}${r.scan ? '/scan/' + enc(r.scan) : ''}`;
 }
 
+/** The route an address names; home for one it can't read. */
 export function fromPath(path: string, search = ''): Route {
+  try {
+    return readPath(path, search);
+  } catch (e) {
+    if (e instanceof URIError) return { view: 'home' };
+    throw e;
+  }
+}
+
+function readPath(path: string, search: string): Route {
   if (path === '/incoming') return { view: 'incoming' };
   if (path === '/downloads' || path === '/downloads/') return { view: 'downloads' };
   if (path === '/runs' || path === '/runs/') {
@@ -95,7 +105,7 @@ export function fromPath(path: string, search = ''): Route {
     return {
       view: 'find',
       ask: q.get('ask') || undefined,
-      filter: filter && typeof filter === 'object' ? { ...EMPTY_FILTER, ...filter } : undefined,
+      filter: filter && typeof filter === 'object' ? toFilter(filter) : undefined,
     };
   }
   const d = (x: string | undefined) => (x ? decodeURIComponent(x) : undefined);

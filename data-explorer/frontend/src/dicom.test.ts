@@ -1,6 +1,7 @@
 import dicomParser from 'dicom-parser';
 import { describe, expect, it } from 'vitest';
-import { annotations, orderFiles, presetsFor, viewable, writeDicom } from './dicom';
+import { annotations, orderFiles, presetsFor, viewable } from './dicom';
+import { writeDicom } from './sampledicom';
 import { bySeries } from './scans';
 import { sliceValues } from './slices';
 import type { FileGroup, Scan } from './types';

@@ -45,7 +45,8 @@ class Settings(BaseSettings):
     llm_api: Literal["ollama", "openai"] = "ollama"
     llm_api_key: SecretStr | None = None
     llm_timeout_seconds: float = Field(default=45, gt=0)
-    database_url: SecretStr | None = None
+    # Worklists, the download log, access requests and notices' records.
+    database_url: SecretStr
     # The launchpad's in-cluster address, for its notices. Empty sends none.
     notifications_url: str = ""
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from './http';
-import { legacyWorklists, localDownload, localLists } from './lists';
+import { localDownload, localLists } from './samplelists';
 import type { WorklistKind } from './types';
 
 const me = { username: 'mlin', name: 'Mei Lin' };
@@ -11,9 +11,11 @@ const directory = [
 
 beforeEach(() => localStorage.clear());
 
+const noLaunch = async () => ({ launched: 0, failed: 0, messages: [] });
+
 describe('worklists kept in this browser', () => {
   const create = async (sessions = ['E1', 'E2', 'E3']) => {
-    const lists = localLists(me, directory, null);
+    const lists = localLists(me, directory, null, noLaunch);
     const { id } = await lists.createList({
       name: 'QC',
       kind: 'qc',
@@ -32,7 +34,7 @@ describe('worklists kept in this browser', () => {
       people: 1,
       counts: { total: 3, todo: 3 },
     });
-    await expect(localLists(me, directory, null).lists()).resolves.toHaveLength(1);
+    await expect(localLists(me, directory, null, noLaunch).lists()).resolves.toHaveLength(1);
   });
 
   it('hands out the next open session, then the reader’s own', async () => {
@@ -64,7 +66,7 @@ describe('worklists kept in this browser', () => {
       'scout-data-explorer-worklists',
       JSON.stringify([{ id: 'r', name: 'Old', kind: 'review', items: [] }]),
     );
-    const lists = localLists(me, directory, null);
+    const lists = localLists(me, directory, null, noLaunch);
     expect(await lists.lists()).toEqual([]);
     await expect(
       lists.createList({ name: 'R', kind: 'review' as WorklistKind, items: [{ session: 'E1' }] }),
@@ -91,49 +93,14 @@ describe('worklists kept in this browser', () => {
 
   it('hides worklists from people they are not shared with', async () => {
     const { id } = await create();
-    const other = localLists({ username: 'tnguyen', name: 'Tuan Nguyen' }, directory, null);
+    const other = localLists(
+      { username: 'tnguyen', name: 'Tuan Nguyen' },
+      directory,
+      null,
+      noLaunch,
+    );
     expect(await other.lists()).toEqual([]);
     await expect(other.list(id)).rejects.toBeInstanceOf(ApiError);
-  });
-});
-
-describe('worklists saved only in this browser before server storage', () => {
-  it('drops the ones without a current task', () => {
-    const key = 'scout-data-explorer-worklists';
-    localStorage.setItem(
-      key,
-      JSON.stringify([
-        { id: 'a', kind: 'review', items: [] },
-        { id: 'b', items: [] },
-        { id: 'c', kind: 'qc', items: [] },
-      ]),
-    );
-    expect(legacyWorklists().map((w) => w.id)).toEqual(['c']);
-    expect(JSON.parse(localStorage.getItem(key) || '[]').map((w: { id: string }) => w.id)).toEqual([
-      'c',
-    ]);
-  });
-
-  it("reads each item's QC result and annotation count, in either saved shape", () => {
-    localStorage.setItem(
-      'scout-data-explorer-worklists',
-      JSON.stringify([
-        {
-          id: 'c',
-          kind: 'qc',
-          items: [
-            { id: 'E1', state: 'done', qc: { verdict: 'fail' } },
-            { id: 'E2', state: 'done', found: 2 },
-            { id: 'E3', state: 'done', result: { verdict: 'pass', found: 1 } },
-          ],
-        },
-      ]),
-    );
-    expect(legacyWorklists()[0].items.map((i) => i.result)).toEqual([
-      { verdict: 'fail' },
-      { found: 2 },
-      { verdict: 'pass', found: 1 },
-    ]);
   });
 });
 

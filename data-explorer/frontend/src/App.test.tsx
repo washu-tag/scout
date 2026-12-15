@@ -4,7 +4,7 @@ import App from './App';
 import { fmt } from './format';
 import { ApiError } from './http';
 import { FRESH_MS, liveApi } from './live';
-import { sampleApi } from './sample';
+import { ranAs, sampleApi } from './sample';
 import type { Api, Me, Session } from './types';
 
 beforeEach(() => {
@@ -309,7 +309,9 @@ describe('the sample site', () => {
       command: { wrapperId: 7, label: 'Debug', root: 'session' },
       items: [{ session: s.id }],
     });
-    api.runs = async () => [{ id: 1, session: s.id, wrapperId: 7, at: Date.now(), status }];
+    api.runs = async () => [
+      { id: 1, session: s.id, wrapperId: 7, at: Date.now(), ...ranAs(status) },
+    ];
     await openInWorklist(api, me, 'Debug runs', s.label);
     const card = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
     const row = await within(card).findByRole('button', { name: 'Session' }, { timeout: 3000 });
@@ -349,7 +351,7 @@ describe('the sample site', () => {
 
   it("links to XNAT's own pages only for holders of the legacy-xnat role", async () => {
     for (const legacyXnat of [true, false]) {
-      const api = { ...sampleApi(), mode: 'live' as const };
+      const api = { ...sampleApi(), routed: true };
       const me = { ...(await api.me()), legacyXnat };
       const [s] = await someSessions(api, 1);
       history.pushState(null, '', `/p/${s.project}/e/${s.id}`);
@@ -585,7 +587,7 @@ describe('download options', () => {
     });
 
     it('opens as a summary of what was saved, without asking for a folder', async () => {
-      const api = { ...sampleApi(), mode: 'live' as const };
+      const api = { ...sampleApi(), routed: true };
       const id = await finished(api);
       (window as { showDirectoryPicker?: unknown }).showDirectoryPicker = () => {
         throw new Error('The page asked for a folder.');
@@ -631,7 +633,7 @@ describe('download options', () => {
     async (show) => {
       history.pushState(null, '', '/downloads/650ceba8-4545-4713-a8a8-ae607ded38a0');
       try {
-        const api = { ...sampleApi(), mode: 'live' as const };
+        const api = { ...sampleApi(), routed: true };
         const me = { ...(await api.me()), showDownloads: show };
         render(<App api={api} me={me} />);
         expect(
@@ -654,7 +656,7 @@ describe('download options', () => {
       history.replaceState(null, '', '/');
     });
     const open = async (launchpadUrl: string) => {
-      const api = { ...sampleApi(), mode: 'live' as const };
+      const api = { ...sampleApi(), routed: true };
       const [first] = await someSessions(api, 1);
       await api.createDownload({
         sessions: [first.id],
@@ -714,7 +716,7 @@ describe('download options', () => {
 
     it('saves to a folder of its own, and keeps that folder when resumed', async () => {
       (window as { showDirectoryPicker?: unknown }).showDirectoryPicker = () => {};
-      const api = { ...sampleApi(), mode: 'live' as const };
+      const api = { ...sampleApi(), routed: true };
       const me = { ...(await api.me()), showDownloads: true };
       const ids = (await someSessions(api)).map((s) => s.id);
       const scans = await api.scans(ids[0]);
@@ -788,7 +790,7 @@ describe('the live site', () => {
         counts: { P1: { MR: 3, CT: 0, PET: 0, other: 0, total: 3 } },
         built: 0,
       },
-      'GET /api/xnat/data/prearchive/projects': { ResultSet: { Result: [] } },
+      'GET /api/incoming': { sessions: [] },
       'GET /api/projects/P1/sessions': {
         total: 3,
         page: 1,
@@ -862,6 +864,17 @@ describe('the live site', () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+
+  it("opens a link to a session without its subject at the session's subject", async () => {
+    server({ 'GET /api/sessions/E1': E1 });
+    history.pushState(null, '', '/p/P1/e/E1');
+    render(<App api={liveApi()} me={me} />);
+    await waitFor(() => expect(location.pathname).toBe('/p/P1/s/S1/e/E1'));
+    expect(await screen.findByRole('listbox', { name: 'Sessions' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'Alpha_E1' })).toBeInTheDocument(),
+    );
   });
 
   it('opens a link to a project made after the list was read, asking for a fresh list once', async () => {
@@ -1003,13 +1016,11 @@ describe('the live site', () => {
 
   it('knows an email-style user by their XNAT login among a project’s members', async () => {
     server({
-      'GET /api/xnat/data/projects/P1/users': {
-        ResultSet: {
-          Result: [
-            { login: 'jane_wustl.edu', firstname: 'Jane', lastname: 'Doe', GROUP_ID: 'P1_owner' },
-            { login: 'bob', firstname: 'Bob', lastname: 'Bell', GROUP_ID: 'P1_member' },
-          ],
-        },
+      'GET /api/projects/P1/people': {
+        people: [
+          { login: 'jane_wustl.edu', name: 'Jane Doe', email: '', role: 'owner' },
+          { login: 'bob', name: 'Bob Bell', email: '', role: 'member' },
+        ],
       },
       'GET /api/projects/P1/access': { requests: [] },
       'GET /api/people': {
@@ -1037,6 +1048,27 @@ describe('the live site', () => {
     const found = await screen.findByRole('listbox', { name: 'People' });
     expect(await within(found).findByText('carl@wustl.edu', {}, { timeout: 3000 })).toBeVisible();
     expect(within(found).queryByText('Jane Doe')).toBeNull();
+  });
+
+  it('names the session types XNAT could not search, in Find and a project', async () => {
+    server({
+      'POST /api/find': { ...found('t1', [E3]), partial: ['xnat:ctSessionData'] },
+      'GET /api/projects/P1/sessions': {
+        total: 1,
+        page: 1,
+        size: 50,
+        rows: [E3],
+        facets: { modality: [{ value: 'MR', count: 1 }], year: [] },
+        partial: ['xnat:ctSessionData', 'xnat:petSessionData'],
+      },
+    });
+    history.pushState(null, '', '/find?f=' + encodeURIComponent('{"modalities":["MR"]}'));
+    const { unmount } = render(<App api={liveApi()} me={me} />);
+    expect(await screen.findByText('Not searched: CT sessions')).toBeInTheDocument();
+    unmount();
+    history.pushState(null, '', '/p/P1/sessions');
+    render(<App api={liveApi()} me={me} />);
+    expect(await screen.findByText('Not searched: CT and PET sessions')).toBeInTheDocument();
   });
 
   it('opens a Find for all of its scan types from the address', async () => {
@@ -1103,7 +1135,7 @@ describe('the live site', () => {
     });
     const counts = { total: 2, todo: 2, done: 0, skipped: 0, mine: 0 };
     const calls = server({
-      'GET /api/me': { ...me, sharedWorklists: true },
+      'GET /api/me': { ...me },
       'GET /api/worklists': {
         worklists: [
           {
@@ -1149,41 +1181,6 @@ describe('the live site', () => {
       calls.find((c) => c.method === 'POST' && c.url === '/api/sessions/lookup')?.body,
     ).toEqual({ ids: ['E1', 'E404'] });
     noFullListing(calls);
-  });
-
-  it('moves a worklist saved in this browser to the server with its results', async () => {
-    localStorage.setItem(
-      'scout-data-explorer-worklists',
-      JSON.stringify([
-        {
-          id: 'old',
-          name: 'Kept here',
-          kind: 'qc',
-          items: [
-            { id: 'E1', state: 'done', result: { verdict: 'fail', found: 2 } },
-            { id: 'E2', state: 'done', qc: { verdict: 'pass' } },
-          ],
-        },
-      ]),
-    );
-    const calls = server({ 'GET /api/worklists': { worklists: [] }, 'POST /api/worklists': {} });
-    render(<App api={liveApi()} me={me} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
-    await waitFor(() =>
-      expect(calls.find((c) => c.method === 'POST' && c.url === '/api/worklists')?.body).toEqual({
-        name: 'Kept here',
-        kind: 'qc',
-        command: null,
-        ask: '',
-        filter: {},
-        items: [
-          { session: 'E1', state: 'done', result: { verdict: 'fail', found: 2 } },
-          { session: 'E2', state: 'done', result: { verdict: 'pass' } },
-        ],
-      }),
-    );
-    expect(await screen.findByText('Moved 1 worklist.')).toBeVisible();
-    expect(localStorage.getItem('scout-data-explorer-worklists')).toBeNull();
   });
 
   it('asks XNAT for subjects and sessions from the palette, after a pause in typing', async () => {
@@ -1619,7 +1616,7 @@ describe('sessions held elsewhere', () => {
   });
 
   it('say so when the address names a session that is gone', async () => {
-    const api = { ...sampleApi(), mode: 'live' as const };
+    const api = { ...sampleApi(), routed: true };
     history.pushState(null, '', `/p/PULM_NODULE/e/${GONE}`);
     try {
       render(<App api={api} me={await api.me()} />);

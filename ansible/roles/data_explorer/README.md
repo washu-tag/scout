@@ -31,25 +31,20 @@ The defaults in `defaults/main.yaml` describe each one:
   wrapper or command name; empty offers every command Container Service lists.
 - `data_explorer_max_json_bytes`: the largest single XNAT answer the app reads, such as a page of
   a search or a project list; 24 MiB by default.
+- `data_explorer_trust_traefik_ca`: trust the certificate Traefik serves for the app's calls to
+  Keycloak, where it is self-signed (CI).
 - `data_explorer_show_downloads`, `data_explorer_merge_inactive_subjects`,
   `data_explorer_resources`.
 
 With `enable_notifications`, the app tells a project's owners in the launchpad bell when someone
 asks to join the project, tells that person when an owner approves or declines, and tells a user
-when every run of one of their processing launches has ended. Turning notices on or off takes
+when every run of one of their processing launches has ended. That last notice is sent only while
+the user has Data Explorer open in a browser. Turning notices on or off takes
 `make install-data-explorer` as well as `make install-launchpad`.
 
 The Runs page and the processing notices read XNAT's batch launch plugin (`/xapi/workflows`).
 Without it, the Runs page says it needs the plugin, no processing notices are sent, and a
 session's and a project's runs still show.
-
-## Turning it on
-
-A site that ran Data Explorer as a `pluggable_apps` entry named `data-explorer`, in namespace
-`data-explorer` with database `data_explorer`, can switch without losing worklists: delete the
-entry rather than setting `state: absent`, which would uninstall the release, set
-`data_explorer_db_password` to the entry's database password, and run the role. It upgrades the
-same release in place, so the Keycloak client and its secret stay.
 
 ## Removing it
 

@@ -5,6 +5,7 @@ change."""
 import json
 import re
 import ssl
+from collections.abc import Awaitable
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -24,32 +25,25 @@ USERNAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.'@\-]{0,63}$")
 _OUTSIDE_LOGIN = re.compile(r"[^a-zA-Z0-9\-_'.]")
 XSI_TYPE = re.compile(r"^[A-Za-z0-9_]{1,32}:[A-Za-z0-9_]{1,64}$")
 # Scan IDs and resource labels are free text in XNAT, so they may hold spaces and commas too.
-_LABEL = r"[A-Za-z0-9_\-][A-Za-z0-9_.,\- ]{0,127}"
+LABEL = r"[A-Za-z0-9_\-][A-Za-z0-9_.,\- ]{0,127}"
 ALLOWED_PATHS = [
     re.compile(p)
     for p in (
         r"^/data/projects$",
-        rf"^/data/projects/{ID}/(subjects|users)$",
-        rf"^/data/projects/{ID}/subjects/{ID}/experiments$",
-        r"^/data/experiments$",
+        rf"^/data/projects/{ID}/users$",
         rf"^/data/experiments/{ID}/(scans|assessors|resources|files)$",
-        rf"^/data/experiments/{ID}/scans/{_LABEL}/resources$",
-        rf"^/data/experiments/{ID}/scans/{_LABEL}/resources/{_LABEL}/files$",
+        rf"^/data/experiments/{ID}/scans/{LABEL}/resources$",
+        rf"^/data/experiments/{ID}/scans/{LABEL}/resources/{LABEL}/files$",
         r"^/data/prearchive/projects$",
         rf"^/data/prearchive/projects/{ID}/{ID}/{ID}/logs$",
         r"^/data/services/dicomdump$",
-        rf"^/xapi/experiments/{ID}/scan/{_LABEL}/thumbnail$",
+        rf"^/xapi/experiments/{ID}/scan/{LABEL}/thumbnail$",
     )
 ]
 ALLOWED_PARAMS = {
     "format",
     "columns",
-    "xsiType",
-    "owner",
-    "member",
-    "collaborator",
     "accessible",
-    "limit",
     "all",
     "src",
     "permissions",
@@ -57,7 +51,7 @@ ALLOWED_PARAMS = {
 }
 DOWNLOAD_PATH = re.compile(
     rf"^/data/experiments/{ID}(/scans/[^/]{{1,512}}|/(assessors|reconstructions)/{ID}(/(in|out))?)?"
-    rf"/resources/{_LABEL}/files(/.+)?$"
+    rf"/resources/{LABEL}/files(/.+)?$"
 )
 DICOM_DUMP = "/data/services/dicomdump"
 DICOM_DUMP_SRC = re.compile(rf"^/archive/projects/{ID}/experiments/{ID}/scans/{ID}$")
@@ -68,8 +62,6 @@ TEXT_BYTES = 1024 * 1024
 # XNAT names a saved search after its owner's login and the time it was made.
 SEARCH_ID = re.compile(r"^[A-Za-z0-9_@\-][A-Za-z0-9_.@\-]{0,199}$")
 SEARCH_COLUMN = re.compile(r"^[a-z0-9_]{1,200}$")
-# From the openid plugin's error page, which has no structured field for it.
-NO_ACCOUNT = "no xnat account is mapped"
 UNREACHABLE = "XNAT is not reachable right now."
 CONFLICT = "XNAT refused this request."
 NOT_JSON = "XNAT did not return JSON."
@@ -112,14 +104,20 @@ class Expired(Exception):
 
 def _refused(status: int, body: bytes) -> HTTPException:
     if status in (401, 403):
-        if NO_ACCOUNT in body[:2048].decode("utf-8", "replace").lower():
-            return HTTPException(
-                409, "Open XNAT once to create your account, then reload."
-            )
         return HTTPException(403, "XNAT did not allow this request.")
     if status in (404, 405):
         return HTTPException(404, "Not found in XNAT.")
     return HTTPException(502, f"XNAT answered {status}.")
+
+
+async def refused_as(call: Awaitable, message: str):
+    """`call`, with XNAT's refusal told in `message`: who may do this."""
+    try:
+        return await call
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            raise HTTPException(403, message) from None
+        raise
 
 
 def no_dot_segments(path: str) -> str:

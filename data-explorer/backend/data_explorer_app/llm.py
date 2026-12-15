@@ -1,6 +1,7 @@
-"""Turns a request in plain words into the Find view's filters with the site's language model.
-The model only chooses among values the user can already see, and anything else it returns is
-dropped, so the filters stay editable and nothing outside the user's projects is searched."""
+"""Turns a request in plain words into the Find view's filters, with the site's language model or,
+without one, by keywords. Either way only values the user can already see are chosen, and
+anything else is dropped, so the filters stay editable and nothing outside the user's projects is
+searched."""
 
 import json
 import re
@@ -118,9 +119,114 @@ def clean(raw: Any, vocab: dict) -> dict:
     }
 
 
+# Words that name a modality in any case, then abbreviations that count only in capitals, since
+# "us", "pt", "mr" and "mrs" are ordinary words too.
+_MODALITY_WORDS = [
+    ("CT", r"\b(ct|cts|cat scans?)\b", None),
+    ("MR", r"\b(mri|mris)\b", r"\bMRs?\b"),
+    ("PT", r"\bpet\b", r"\bPT\b"),
+    ("US", r"\bultrasounds?\b", r"\bUS\b"),
+    ("XA", r"\b(xa|angiograms?)\b", None),
+    ("CR", r"\b(x-?rays?|radiographs?)\b", r"\bCR\b"),
+    ("DX", r"\b(x-?rays?|radiographs?)\b", r"\bDX\b"),
+]
+_STOP = set(
+    "contrast accession report reports the and any some their that those these without"
+    " follow follow-up followup prior no not or with showing scan scans from in since after"
+    " before added".split()
+)
+_UNITS = {"day": 1, "week": 7, "month": 30, "year": 365}
+_YEAR = r"((?:19|20)\d\d)"
+_SCAN_WORD = r"([a-z0-9][a-z0-9-]{1,30})"
+_NEXT_SCAN = re.compile(
+    rf"\s*(?:scans?\b)?\s*,?\s*(and|or)?\s+(?:an?\s+|the\s+)?{_SCAN_WORD}", re.ASCII
+)
+
+
+def _names(word: str, caps: str | None, lower: str, original: str) -> bool:
+    return bool(
+        re.search(word, lower, re.ASCII)
+        or (caps and re.search(caps, original, re.ASCII))
+    )
+
+
+def by_keywords(question: str, vocab: dict, today: date) -> dict:
+    """The filters a request names by keywords, as `clean` gives the language model's."""
+    text = " " + re.sub("[“”]", '"', question.lower()) + " "
+    original = f" {question} "
+    raw: dict[str, Any] = {
+        "modalities": [
+            m
+            for m, word, caps in _MODALITY_WORDS
+            if _names(word, caps, text, original) and m in vocab["modalities"]
+        ],
+        "roles": [],
+    }
+    if re.search(
+        r"\b(i own|i'm an owner|projects i own|my own projects|as owner)\b", text
+    ):
+        raw["roles"].append("owner")
+    if re.search(r"\b(i'm a member|i am a member|member of)\b", text):
+        raw["roles"].append("member")
+    if m := re.search(
+        rf"\b(?:(?:from|between)\s+{_YEAR}\s*(?:to|and|-|–|through|until)|{_YEAR}\s*(?:-|–|to))"
+        rf"\s*{_YEAR}\b",
+        text,
+    ):
+        raw["year_from"], raw["year_to"] = int(m[1] or m[2]), int(m[3])
+    elif m := re.search(rf"\b(since|after|before)\s+{_YEAR}\b", text):
+        if m[1] == "before":
+            raw["year_to"] = int(m[2]) - 1
+        else:
+            raw["year_from"] = int(m[2]) + (m[1] == "after")
+    elif m := re.search(rf"\b{_YEAR}\b", text):
+        raw["year_from"] = raw["year_to"] = int(m[1])
+    elif re.search(r"\blast year\b", text):
+        raw["year_from"] = raw["year_to"] = today.year - 1
+    elif re.search(r"\bthis year\b", text):
+        raw["year_from"] = raw["year_to"] = today.year
+    if m := re.search(
+        r"\badded (?:in )?(?:the )?(?:last|past) (\d+ )?(day|week|month|year)s?\b", text
+    ):
+        raw["added_within_days"] = int(m[1] or 1) * _UNITS[m[2]]
+    elif re.search(r"\b(newly added|recently added|new sessions)\b", text):
+        raw["added_within_days"] = 30
+    if re.search(r"\b(without|no|missing) (an )?accession", text):
+        raw["accession"] = "without"
+    elif re.search(r"\bwith (an )?accession", text):
+        raw["accession"] = "with"
+    raw["projects"] = [
+        pid
+        for pid, name in vocab["projects"]
+        if f" {pid.lower()} " in text or (len(name) > 5 and name.lower() in text)
+    ]
+    terms = [t.strip() for t in re.findall(r'"([^"]{2,40})"', text)]
+
+    def scan_word(w: str) -> None:
+        if w not in _STOP and not any(
+            _names(word, caps, f" {w} ", f" {w} ") for _, word, caps in _MODALITY_WORDS
+        ):
+            terms.append(w)
+
+    joins = set()
+    for m in re.finditer(
+        rf"\b(?:with|showing)\s+(?:an?\s+|the\s+)?{_SCAN_WORD}", text, re.ASCII
+    ):
+        scan_word(m[1])
+        at = m.end()
+        while (n := _NEXT_SCAN.match(text, at)) and (n[1] or "," in n[0]):
+            if n[1]:
+                joins.add(n[1])
+            scan_word(n[2])
+            at = n.end()
+    raw["scan_terms"] = list(dict.fromkeys(terms))[:3]
+    raw["scan_all"] = "and" in joins and "or" not in joins
+    return clean(raw, vocab)
+
+
 async def interpret(settings: Settings, question: str, vocab: dict) -> dict:
     if not settings.llm_url or not settings.llm_model:
-        raise HTTPException(404, "No language model is set up for Data Explorer.")
+        return {"filter": by_keywords(question, vocab, date.today()), "model": None}
     messages = [
         {"role": "system", "content": prompt(vocab, date.today())},
         {"role": "user", "content": question},

@@ -4,6 +4,8 @@ import type { Ctx } from './ctx';
 import { fmt } from './format';
 import { endedSession, errorText } from './http';
 import { xnatProject } from './inactive';
+import { clickLink } from './links';
+import { pool } from './pool';
 import type {
   DownloadMode,
   DownloadPlan,
@@ -78,23 +80,6 @@ export const jobName = (job: DownloadRecord, sessions: Session[], attempt = 1) =
     ? safe(sessions[0].label)
     : `data-explorer-${job.sessions.length}-sessions-${String(job.created).slice(0, 10)}`) +
   (attempt > 1 ? `-${attempt}` : '');
-async function pool<T>(
-  items: T[],
-  n: number,
-  fn: (item: T, k: number) => Promise<void>,
-  onEach?: () => void,
-) {
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(n, items.length) }, async () => {
-      while (next < items.length) {
-        const k = next++;
-        await fn(items[k], k);
-        if (onEach) onEach();
-      }
-    }),
-  );
-}
 
 interface Entry {
   sid: string;
@@ -108,9 +93,29 @@ interface Plan {
   perSession: Map<string, number>;
 }
 
+// Each session's folder, laid out the way XNAT lays out its zips. Sessions whose folders would have
+// the same name on disk each get their ID added, so none writes over or skips another's files.
+function sessionFolders(sessions: Session[], layout: string) {
+  const folder = (s: Session) =>
+    [...(layout === 'project' ? [xnatProject(s), s.subjectLabel] : []), s.label].map(safe);
+  const key = (parts: string[]) => parts.join('/').toLowerCase();
+  const seen = new Map<string, number>();
+  for (const s of sessions) {
+    const k = key(folder(s));
+    seen.set(k, (seen.get(k) || 0) + 1);
+  }
+  return new Map(
+    sessions.map((s) => {
+      const parts = folder(s);
+      if (seen.get(key(parts))! > 1) parts.push(safe(`${parts.pop()}-${s.id}`));
+      return [s.id, [...parts, 'scans']];
+    }),
+  );
+}
+
 // Every file the plan covers, from each session's file listing: scan resources whose scan type
-// and resource label were chosen, laid out the way XNAT lays out its zips.
-async function listFiles(
+// and resource label were chosen.
+export async function listFiles(
   ctx: Ctx,
   job: DownloadRecord,
   sessions: Session[],
@@ -120,6 +125,7 @@ async function listFiles(
   const formats = new Set(job.formats);
   const entries: Entry[] = [];
   const perSession = new Map<string, number>();
+  const heads = sessionFolders(sessions, job.layout);
   let listed = 0;
   await pool(
     sessions,
@@ -132,11 +138,7 @@ async function listFiles(
         const scan = g.kind === 'scan' && scanOf.get(g.owner);
         const type = scan && (scan.type || scan.desc);
         if (!scan || !type || !types.has(type) || !formats.has(g.label)) continue;
-        const head = [
-          ...(job.layout === 'project' ? [xnatProject(s), s.subjectLabel] : []),
-          s.label,
-          'scans',
-        ].map(safe);
+        const head = heads.get(s.id)!;
         const folder = job.simplified
           ? [safe(`${scan.id}-${type}`), safe(g.label)]
           : [safe(scan.id), 'resources', safe(g.label), 'files'];
@@ -152,7 +154,7 @@ async function listFiles(
       }
       perSession.set(s.id, bytes);
     },
-    () => onProgress(++listed),
+    { onEach: () => onProgress(++listed) },
   );
   return { entries, perSession };
 }
@@ -363,24 +365,13 @@ const leftText = (sec: number | null | undefined) =>
       : sec < 5400
         ? `about ${Math.round(sec / 60)} minutes left`
         : `about ${(sec / 3600).toFixed(1)} hours left`;
-// Opens a download where it runs: a new tab or this one, or this page with sample data.
+// Opens a download where it runs: a new tab or this one, or this page where the address can't.
 export const openDownloadTab = (ctx: Ctx, id: string, how: 'tab' | 'here' = 'tab') => {
   const go = { view: 'download', download: id } as const;
-  if (ctx.api.mode === 'sample') ctx.nav(go);
+  if (!ctx.api.routed) ctx.nav(go);
   else if (how === 'here') location.assign(ctx.href(go));
   else window.open(ctx.href(go), '_blank', 'noopener');
 };
-
-/** Follows a link as the user's click would: a file to save, a new tab or the top window. */
-export function clickLink(
-  href: string,
-  attrs: Partial<Pick<HTMLAnchorElement, 'download' | 'target' | 'rel'>> = {},
-) {
-  const a = Object.assign(document.createElement('a'), { href }, attrs);
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
 
 /** A download record's plan, without its ID, mode and progress. */
 export const planOf = (d: DownloadPlan): DownloadPlan => ({
@@ -502,7 +493,7 @@ const see = (s: Transfer): Seen => ({
 });
 
 function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
-  const sample = ctx.api.mode === 'sample';
+  const sample = !plan.entries.some((e) => e.url);
   const total = plan.entries.reduce((a, e) => a + e.size, 0);
   const [state, setState] = useState<RunState>('ready');
   const [folder, setFolder] = useState<{
@@ -1158,7 +1149,7 @@ function Finished({ ctx, job, name }: { ctx: Ctx; job: DownloadRecord; name: str
 }
 
 export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
-  const framed = ctx.api.mode === 'live' && window.parent !== window;
+  const framed = ctx.api.routed && window.parent !== window;
   const job = useLoad(async () => {
     const d = await ctx.api.getDownload(id);
     return { ...d, attempt: attempts(await ctx.api.listDownloads()).get(id)?.[0] };
@@ -1199,8 +1190,7 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
     // Lists once, when the plan, its sessions and the lock are all in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job.data, looked, mine]);
-  const folderMode =
-    job.data && job.data.mode !== 'parts' && (canPickFolder() || ctx.api.mode === 'sample');
+  const folderMode = job.data && job.data.mode !== 'parts' && (canPickFolder() || !ctx.api.routed);
   // A reload or pasted link can land this page in the launchpad's frame, where the browser won't
   // open a folder picker and switching apps would end the transfer.
   if (framed) {

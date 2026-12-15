@@ -319,6 +319,13 @@ committed example; that work is deferred — see the end of this section.
 - **Rollback**: proxy-cache retention plus warmed-up releases keep the
   previous release's artifacts available locally, so reverting a pin
   re-converges without refetching from upstream in the common case.
+- **Staging guard**: the air-gapped Ansible deploy gives every namespace a
+  `staging-guard` NetworkPolicy, keeping pods off the staging node except
+  each Squid, Harbor or Nexus client's own ports. `deploy/` has no air-gapped
+  mode yet, so it has no guard; with one, the guard becomes a Kustomize
+  component every `*-foundation` base includes, with the staging node's
+  addresses as a site variable, and the client policies go in the Keycloak,
+  cert-manager, Open WebUI, JupyterHub, XNAT and Grafana bases.
 
 **Deferred: hard-gap transport.** If a fully disconnected deployment is
 ever committed, the deferred design is: manifest-driven copying with a

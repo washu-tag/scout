@@ -2,30 +2,29 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Meters, Years, modColor } from './charts';
 import type { Ctx } from './ctx';
-import { EMPTY_FILTER, findRequest, hasCriteria } from './filters';
+import { EMPTY_FILTER, applied, findRequest, hasCriteria, toFilter, withoutScan } from './filters';
 import { MEMBER_ROLES, ROLE, fmt, iso } from './format';
 import { ApiError, errorText } from './http';
 import { countsOf, shownProject } from './inactive';
-import type {
-  Api,
-  Dir,
-  Filter,
-  FindRequest,
-  Found,
-  Project,
-  ProjectRole,
-  SessionPage,
-  SessionSort,
-} from './types';
+import type { Api, Dir, Filter, FindRequest, Found, SessionPage, SessionSort } from './types';
 import { COLUMNS, PAGE, SELECT_MAX, SelectAllNote, SessionTable } from './sessiontable';
-import { Failed, Icon, Pager, Skeleton, Tile, projectTotal, usePage, useSlow } from './ui';
+import {
+  Failed,
+  Icon,
+  NotSearched,
+  Pager,
+  Skeleton,
+  Tile,
+  projectTotal,
+  usePage,
+  useSlow,
+} from './ui';
 import { AddToWorklist } from './worklists';
 
 /* Finding sessions across every project. Find starts from nothing and shows results only once a
  filter is set, so every search is a narrow one XNAT can answer quickly. A request in plain words
  becomes ordinary filters, which stay the source of truth: each can be seen, changed or removed. */
 
-type Chip = [label: string, patch: Partial<Filter>];
 type ListKey = 'projects' | 'modalities' | 'roles';
 
 interface Reading {
@@ -84,55 +83,6 @@ function rememberFind(f: Filter, ask?: string) {
     // Storage blocked.
   }
 }
-
-const withoutScan = (f: Filter, v: string): Partial<Filter> => {
-  const scanTerms = f.scanTerms.filter((x) => x !== v);
-  return scanTerms.length > 1 ? { scanTerms } : { scanTerms, scanAll: undefined };
-};
-
-// One line per applied filter, so the request's reading can be checked and undone piece by piece.
-function applied(f: Filter, projects: Project[]) {
-  const name = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
-  const out: Chip[] = [];
-  f.projects.forEach((v) =>
-    out.push([`Project: ${name(v)}`, { projects: f.projects.filter((x) => x !== v) }]),
-  );
-  f.roles.forEach((v) =>
-    out.push([
-      `Your role: ${ROLE[v as ProjectRole].label}`,
-      { roles: f.roles.filter((x) => x !== v) },
-    ]),
-  );
-  f.modalities.forEach((v) => out.push([v, { modalities: f.modalities.filter((x) => x !== v) }]));
-  if (f.yearFrom || f.yearTo)
-    out.push([
-      f.yearFrom === f.yearTo
-        ? `Exam year ${f.yearFrom}`
-        : f.yearFrom && f.yearTo
-          ? `Exam ${f.yearFrom}–${f.yearTo}`
-          : f.yearFrom
-            ? `Exam ${f.yearFrom} or later`
-            : `Exam ${f.yearTo} or earlier`,
-      { yearFrom: null, yearTo: null },
-    ]);
-  if (f.addedWithinDays)
-    out.push([
-      `Added in the last ${fmt.plural(f.addedWithinDays, 'day')}`,
-      { addedWithinDays: null },
-    ]);
-  if (f.accession)
-    out.push([
-      f.accession === 'with' ? 'Has an accession number' : 'No accession number',
-      { accession: null },
-    ]);
-  f.scanTerms.forEach((v) => out.push([`Scan type contains “${v}”`, withoutScan(f, v)]));
-  if (f.scanAll && f.scanTerms.length > 1) out.push(['All scan types', { scanAll: undefined }]);
-  if (f.q?.trim())
-    out.push([`Label, subject or accession contains “${f.q.trim()}”`, { q: undefined }]);
-  return out;
-}
-export const describeFilter = (f: Partial<Filter>, ctx: Ctx) =>
-  applied({ ...EMPTY_FILTER, ...f }, ctx.projects).map(([l]) => l);
 
 /* ---------- the search, kept on the server and paged from there ---------- */
 interface Search {
@@ -313,7 +263,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
   const { route, api, projects } = ctx;
   const firstAsk = route.ask && !route.filter ? route.ask.trim() : '';
   const [f, setF] = useState<Filter>(() => {
-    const saved = { ...EMPTY_FILTER, ...(route.filter || {}) };
+    const saved = toFilter(route.filter);
     return {
       ...saved,
       projects: [...new Set(saved.projects.map((id) => shownProject(id, projects)))],
@@ -429,10 +379,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
   const rows = found.page?.rows || [];
   const total = none ? 0 : (found.search?.total ?? found.page?.total ?? 0);
   const pname = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
-  const examples =
-    api.mode === 'sample'
-      ? ['CT exams from 2025', 'MRI in projects I own', 'MRI with a DWI scan']
-      : ['CT exams from last year', 'Sessions added in the last 30 days', 'MRI with a T1 scan'];
+  const examples = ['CT exams from last year', 'MRI in projects I own', 'MRI with a T1 scan'];
   const allIds = async () => {
     setBusy(true);
     try {
@@ -664,7 +611,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
             </div>
             <div className="recent-finds">
               {finds.map((x) => {
-                const g = { ...EMPTY_FILTER, ...x.filter };
+                const g = toFilter(x.filter);
                 return (
                   <button
                     key={x.at}
@@ -940,6 +887,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
             onSelectAll={selectAll}
           />
           {found.error && <Failed error={found.error} />}
+          <NotSearched types={found.page?.partial} />
           <SessionTable
             ctx={ctx}
             rows={rows}

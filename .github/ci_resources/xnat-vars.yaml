@@ -30,3 +30,5 @@ xnat_role_reconciler_image_repository: docker.io/local/washu-tag/xnat-role-recon
 enable_data_explorer: true
 data_explorer_db_password: ci-data-explorer-db-password
 data_explorer_image_repository: docker.io/local/washu-tag/data-explorer
+# The app signs in through Keycloak behind Traefik's self-signed CI certificate.
+data_explorer_trust_traefik_ca: true
