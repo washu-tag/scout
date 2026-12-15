@@ -705,7 +705,7 @@ export interface Api extends ListStore {
   ): Promise<{ runs: (Run & { project: string })[]; failed: string[]; truncated?: boolean }>;
   /** Every target of these bulk launches XNAT made a workflow for: of the user's own launches, or
    with ``mine`` false, of anyone's in projects the user can read. */
-  launchTargets(launches: string[], mine?: boolean, sessions?: string[]): Promise<LaunchTarget[]>;
+  launchTargets(launches: string[]): Promise<LaunchTarget[]>;
   /** Tells the launchpad of the user's launches that have ended; says how many are still going. */
   notifyRuns(): Promise<{ pending: number; sent: number }>;
   /** The names of a command's wrappers, to label its runs. */

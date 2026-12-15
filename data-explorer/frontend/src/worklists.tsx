@@ -173,7 +173,6 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
   const [tick, setTick] = useState(0);
   const busy = useRef(false);
   const api = ctx.api;
-  const me = ctx.me.username;
   const projectKey =
     w && w.kind === 'process'
       ? [...new Set(w.items.map((i) => projectOf(i, known)).filter(Boolean))].join()
@@ -222,20 +221,10 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
             (i.launchIds || []).length &&
             runState(itemTargets(i, kept.current), m.get(i.id))[2] === 'live',
         );
-        const whose = (mine: boolean) => open.filter((i) => (i.launchedBy === me) === mine);
-        const asked = [whose(true), whose(false)].map((its) => ({
-          launches: [...new Set(its.flatMap((i) => i.launchIds!))],
-          sessions: its.map((i) => i.id),
-        }));
+        const launches = [...new Set(open.flatMap((i) => i.launchIds!))];
         try {
-          const found = await Promise.all(
-            asked.map((a, n) =>
-              a.launches.length
-                ? api.launchTargets(a.launches, n === 0, a.sessions)
-                : Promise.resolve([]),
-            ),
-          );
-          return { asked: open, found: found.flat(), lookup: null };
+          const found = launches.length ? await api.launchTargets(launches) : [];
+          return { asked: open, found, lookup: null };
         } catch (e) {
           return { asked: [], found: [], lookup: e instanceof Error ? e : new Error(String(e)) };
         }
@@ -270,7 +259,7 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
         busy.current = false;
       });
     return () => stop.abort();
-  }, [api, projectKey, wrapperId, tick, lastLaunch, launchKey, me]);
+  }, [api, projectKey, wrapperId, tick, lastLaunch, launchKey]);
   const shown = w && withTargets(w, read);
   const live =
     !!runs && !!shown && shown.items.some((i) => runState(i, runs.get(i.id))[2] === 'live');

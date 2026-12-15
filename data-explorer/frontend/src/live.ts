@@ -324,20 +324,16 @@ export function liveApi(): Api {
     runs: async (project) =>
       (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
     allRuns: (mine) => getJson(`/api/process/runs?${qs({ mine: String(mine) })}`),
-    launchTargets: async (launches, mine = true, sessions) => {
+    launchTargets: async (launches) => {
       const out: LaunchTarget[] = [];
       for (let i = 0; i < launches.length; i += LAUNCHES_MAX)
-        for (let j = 0; j < (sessions?.length ?? 1); j += LOOKUP_MAX) {
-          const body = {
-            launches: launches.slice(i, i + LAUNCHES_MAX),
-            ...(sessions ? { sessions: sessions.slice(j, j + LOOKUP_MAX) } : {}),
-            mine,
-          };
-          out.push(
-            ...(await send<{ targets: LaunchTarget[] }>('POST', '/api/process/launches', body))
-              .targets,
-          );
-        }
+        out.push(
+          ...(
+            await send<{ targets: LaunchTarget[] }>('POST', '/api/process/launches', {
+              launches: launches.slice(i, i + LAUNCHES_MAX),
+            })
+          ).targets,
+        );
       return out;
     },
     notifyRuns: () => send('POST', '/api/process/notify', {}),

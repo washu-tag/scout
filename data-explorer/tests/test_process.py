@@ -663,7 +663,7 @@ def test_commands_are_every_one_xnat_offers_or_the_sites_list(cs):
     assert [c["wrapperId"] for c in found] == [4]
 
 
-def test_runs_carry_their_launch_from_one_search_of_the_projects_workflows(cs):
+def test_runs_carry_their_launch_from_the_listing_of_the_projects_workflows(cs):
     cs.containers["P1"] = [
         {"id": n, "wrapper-id": 4, "workflow-id": w, "inputs": [TARGET]}
         for n, w in ((1, "11"), (2, "12"), (3, None), (4, "../x"), (5, "13"))
@@ -671,11 +671,27 @@ def test_runs_carry_their_launch_from_one_search_of_the_projects_workflows(cs):
     cs.workflows = [
         {"wfid": 11, "externalId": "P1", "jobID": "bulk-a1", "justification": LAUNCHED},
         {"wfid": 12, "externalId": "P1", "jobID": "bulk-a1", "justification": LAUNCHED},
-        {"wfid": 13, "externalId": "P9", "jobID": "bulk-z", "justification": LAUNCHED},
+        {"wfid": 13, "externalId": "P11", "jobID": "bulk-z", "justification": LAUNCHED},
     ]
     found = asyncio.run(process.runs(Settings(), "t", "P1"))
     assert [r["launch"] for r in found] == ["bulk-a1", "bulk-a1", "", "", ""]
-    assert [p for p, _ in asked(cs)] == ["/xapi/projects/P1/containers", "/data/search"]
+    assert [p for p, _ in posted(cs)] == ["/xapi/workflows"]
+    assert posted(cs)[0][1]["filters"]["externalId"] == {
+        "backend": "sql_string",
+        "like": "P1",
+    }
+
+
+def test_runs_show_without_the_batch_launch_plugin_as_launches_of_their_own(cs):
+    cs.containers["P1"] = [
+        {"id": 1, "wrapper-id": 4, "workflow-id": "11", "inputs": [TARGET]}
+    ]
+    cs.workflows = [
+        {"wfid": 11, "externalId": "P1", "jobID": "bulk-a1", "justification": LAUNCHED}
+    ]
+    cs.plugin = False
+    [found] = asyncio.run(process.runs(Settings(), "t", "P1"))
+    assert (found["id"], found["launch"]) == (1, "")
 
 
 LAUNCHED = "Container launch"

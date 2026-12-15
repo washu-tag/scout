@@ -45,7 +45,7 @@ async def session_types(request: Request, user: User) -> list[str]:
     )
 
 
-async def viewer_of(request: Request, user: CurrentUser) -> search.Viewer:
+async def _viewer(request: Request, user: CurrentUser) -> search.Viewer:
     found, types = await asyncio.gather(
         user_projects(request, user), session_types(request, user)
     )
@@ -60,7 +60,7 @@ async def viewer_of(request: Request, user: CurrentUser) -> search.Viewer:
     )
 
 
-AsViewer = Annotated[search.Viewer, Depends(viewer_of)]
+AsViewer = Annotated[search.Viewer, Depends(_viewer)]
 
 
 async def projects_of(viewer: search.Viewer, sessions) -> dict[str, str]:

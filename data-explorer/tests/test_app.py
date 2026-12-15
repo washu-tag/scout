@@ -723,7 +723,10 @@ def test_runs_keep_who_launched_them_the_session_and_status(fake):
         }
         for n, user in ((7, "jsmith"), (8, "alice"))
     ]
-    assert [c[1] for c in fake.calls] == ["/xapi/projects/P1/containers"]
+    assert [c[1] for c in fake.calls] == [
+        "/xapi/projects/P1/containers",
+        "/xapi/workflows",
+    ]
     mine = asyncio.run(process.runs(Settings(), "cara", "P1"))
     assert mine == []
 

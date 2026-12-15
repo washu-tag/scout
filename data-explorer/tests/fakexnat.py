@@ -19,23 +19,22 @@ GROUP_ROLES = {"Owners": "owner", "Members": "member", "Collaborators": "collabo
 ROLE_GROUPS = {role: group for group, role in GROUP_ROLES.items()}
 SUBJECT = "xnat:subjectData"
 PROJECT = "xnat:projectData"
-WORKFLOW = "wrk:workflowData"
 # A session's scan fields in a search, by the key of a scan in FakeXnat.scans: XNAT gives one row
 # per scan when a search names them.
 SCAN_FIELDS = {"ID": "ID", "type": "type", "series_description": "series_description"}
-# Each searchable workflow field, by the key of a workflow in FakeXnat.workflows.
-WORKFLOW_FIELDS = {
-    "WRK_WORKFLOWDATA_ID": "wfid",
-    "ID": "id",
-    "ExternalID": "externalId",
-    "jobID": "jobID",
-    "status": "status",
-    "details": "details",
-    "comments": "comments",
-    "pipeline_name": "pipelineName",
-    "justification": "justification",
-    "launch_time": "launchTime",
-    "meta/insert_user/login": "login",
+# The properties of a workflow in the batch launch plugin's listing, which its filters name.
+LISTED_FIELDS = {
+    "wfid",
+    "id",
+    "externalId",
+    "status",
+    "details",
+    "comments",
+    "pipelineName",
+    "justification",
+    "launchTime",
+    "createUser",
+    "jobId",
 }
 IDENT = {
     "xnat:mrSessionData": "MR_PROJECT_IDENTIFIER",
@@ -126,11 +125,12 @@ class FakeXnat:
         self.configs: dict[tuple[str, str], dict] = {}
         self.refused_targets: dict[str, str] = {}
         self.bulk_launches = 0
-        # Container Service's workflows, keyed as WORKFLOW_FIELDS names; whether searches of
-        # them fail; and whether the batch launch plugin lists them.
+        # Container Service's workflows as the batch launch plugin lists them, with the
+        # launcher's login as `login` and the bulk launch ID as `jobID`; whether the plugin is
+        # there; and whether its listing fails.
         self.workflows: list[dict] = []
-        self.workflows_down = False
         self.plugin = True
+        self.workflows_down = False
         # Projects whose Container Service answers fail, and whether commands' do.
         self.down_projects: set[str] = set()
         self.commands_down = False
@@ -466,12 +466,21 @@ class FakeXnat:
 
     def listed(self, user, body) -> httpx.Response:
         """The batch launch plugin's page of the workflows of the last `days` days the user may
-        see that match its filters, newest first."""
+        see whose fields hold its filters' text, newest first."""
         if not self.plugin:
             return httpx.Response(404, text="not here")
+        if self.workflows_down:
+            return httpx.Response(500, text="<html>Status page</html>")
+        for name in body.get("filters", {}):
+            if name not in LISTED_FIELDS:
+                return httpx.Response(500, text=f"No column corresponding to {name}")
         since = (date.today() - timedelta(days=body["days"])).isoformat()
         rows = [
-            {**w, "createUser": w.get("login", "")}
+            {
+                **{k: v for k, v in w.items() if k not in ("login", "jobID")},
+                "createUser": w.get("login", ""),
+                **({"jobId": w["jobID"]} if w.get("jobID") else {}),
+            }
             for w in sorted(self.workflows, key=lambda w: -int(w["wfid"]))
             if self.reads(user, str(w.get("externalId")))
             and str(w.get("launchTime") or since) >= since
@@ -480,7 +489,7 @@ class FakeXnat:
             w
             for w in rows
             if all(
-                like(f["like"], str(w.get(name) or ""))
+                like(f"%{f['like']}%", str(w.get(name) or ""))
                 for name, f in body.get("filters", {}).items()
             )
         ]
@@ -531,10 +540,6 @@ class FakeXnat:
             items = [{"id": p, **c} for p, c in self.counts.items() if p in listed]
         elif root == SUBJECT:
             items = list(self.visible_subjects(user).values())
-        elif root == WORKFLOW:
-            if self.workflows_down:
-                return httpx.Response(500, text="<html>Status page</html>")
-            items = list(self.workflows)
         elif root in self.users[user].types:
             items = [s for s in self.sessions.values() if s.xsi == root]
             items = [s for s in items if self.visible(user, s)]
@@ -622,11 +627,9 @@ class FakeXnat:
 
     @staticmethod
     def item_id(i) -> str:
-        return i.id if isinstance(i, Session) else str(i.get("wfid") or i["id"])
+        return i.id if isinstance(i, Session) else i["id"]
 
     def value(self, root: str, f: str, i) -> str:
-        if root == WORKFLOW:
-            return str(i.get(WORKFLOW_FIELDS[f.removeprefix(f"{WORKFLOW}/")], "") or "")
         if root == PROJECT:
             return str({"ID": i["id"]}.get(f, i.get(f, "")))
         if root == SUBJECT:
@@ -685,10 +688,7 @@ class FakeXnat:
         return all(results) if method == "AND" else any(results)
 
     def test(self, root, path, op, value, item) -> bool:
-        if root == WORKFLOW:
-            name = WORKFLOW_FIELDS[path.removeprefix(f"{WORKFLOW}/")]
-            got = [str(item.get(name, "") or "")]
-        elif root == SUBJECT:
+        if root == SUBJECT:
             got = {
                 f"{SUBJECT}/project": [item["project"]],
                 f"{SUBJECT}/sharing/share/project": list(item["shares"]),

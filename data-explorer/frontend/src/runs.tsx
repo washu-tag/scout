@@ -131,18 +131,10 @@ export function remember(r: Launched) {
   }
 }
 
-/** The targets of these launches on these sessions (or on any, where they aren't known), read
- again on every ``tick`` while any is asked about; a launch keeps what was read of it last, and a
- read that fails says so. */
-function useLaunchTargets(
-  api: Api,
-  launches: string[],
-  asked: string[],
-  sessions: string[] | undefined,
-  tick: number,
-) {
+/** The targets of these launches, those in ``asked`` read again on every ``tick``; a launch keeps
+ what was read of it last, and a read that fails says so. */
+function useLaunchTargets(api: Api, launches: string[], asked: string[], tick: number) {
   const key = asked.join('\n');
-  const where = sessions?.join('\n');
   const [read, setRead] = useState<{ got: Map<string, LaunchTarget[]>; error: Error | null }>({
     got: new Map(),
     error: null,
@@ -154,7 +146,7 @@ function useLaunchTargets(
     busy.current = true;
     const ls = key.split('\n');
     api
-      .launchTargets(ls, true, where?.split('\n'))
+      .launchTargets(ls)
       .then(
         (targets) =>
           on &&
@@ -175,7 +167,7 @@ function useLaunchTargets(
     return () => {
       on = false;
     };
-  }, [api, key, where, tick]);
+  }, [api, key, tick]);
   return {
     targets: launches.every((l) => read.got.has(l))
       ? launches.flatMap((l) => read.got.get(l)!)
@@ -227,13 +219,7 @@ export function SessionRuns({
   const launched = pending?.expected.launches || [];
   const own = runs.filter((r) => !!r.launch && launched.includes(r.launch));
   const [settled, setSettled] = useState(false);
-  const read = useLaunchTargets(
-    ctx.api,
-    launched,
-    pending && !settled ? launched : [],
-    [session.id],
-    tick,
-  );
+  const read = useLaunchTargets(ctx.api, launched, pending && !settled ? launched : [], tick);
   const where = pending
     ? settle(
         pending.expected,
@@ -496,15 +482,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   // Where each named launch stands, from what it expected where it was made in this tab.
   const [settled, setSettled] = useState('');
   const unsettled = (named || []).filter((l) => !settled.split('\n').includes(l));
-  const read = useLaunchTargets(
-    ctx.api,
-    named || [],
-    unsettled,
-    unsettled.every((l) => made.has(l))
-      ? [...new Set(unsettled.flatMap((l) => Object.keys(made.get(l)!)))]
-      : undefined,
-    tick,
-  );
+  const read = useLaunchTargets(ctx.api, named || [], unsettled, tick);
   const stands = (named || []).map((l) => settleLaunch(l, made.get(l) || null, read.targets));
   const done = (named || []).filter((_, n) => !stands[n].live).join('\n');
   if (named && done !== settled) setSettled(done);

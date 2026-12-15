@@ -715,7 +715,7 @@ describe('a worklist launch XNAT gave up on before a run', () => {
     expect(
       within(screen.getByText(t.label).closest('tr')!).getByText('Starting'),
     ).toBeInTheDocument();
-    expect(api.launchTargets).toHaveBeenCalledWith(['bulk-1'], true, [s.id, t.id]);
+    expect(api.launchTargets).toHaveBeenCalledWith(['bulk-1']);
     expect(
       await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 3000 }),
     ).toBeInTheDocument();
@@ -1021,7 +1021,7 @@ describe("a session's runs", () => {
         },
       ),
     ).toBeInTheDocument();
-    expect(api.launchTargets).toHaveBeenCalledWith(['bulk-new'], true, [s.id]);
+    expect(api.launchTargets).toHaveBeenCalledWith(['bulk-new']);
     expect(screen.queryByText('debug-session: waiting to start.')).not.toBeInTheDocument();
   });
 
@@ -1286,7 +1286,7 @@ describe('the runs page', () => {
       expect(
         await screen.findByText('1 run did not start: No such input', {}, { timeout: 3000 }),
       ).toBeInTheDocument();
-      expect(api.launchTargets).toHaveBeenCalledWith(['bulk-new'], true, undefined);
+      expect(api.launchTargets).toHaveBeenCalledWith(['bulk-new']);
       expect(screen.queryByText('Waiting for XNAT to start the runs…')).not.toBeInTheDocument();
       const asked = allRuns.mock.calls.length;
       await act(() => vi.advanceTimersByTimeAsync(3500));
@@ -1297,7 +1297,7 @@ describe('the runs page', () => {
     }
   });
 
-  it('asks about launches made in this tab on their sessions, and only those not settled', async () => {
+  it('asks about only the launches not settled', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const api = { ...sampleApi(), routed: true };
@@ -1320,14 +1320,11 @@ describe('the runs page', () => {
       expect(
         await screen.findByText('1 run did not start: No such input', {}, { timeout: 3000 }),
       ).toBeInTheDocument();
-      expect(launchTargets).toHaveBeenNthCalledWith(1, ['bulk-a', 'bulk-b'], true, [
-        'XNAT_E1',
-        'XNAT_E2',
-      ]);
+      expect(launchTargets).toHaveBeenNthCalledWith(1, ['bulk-a', 'bulk-b']);
       await act(() => vi.advanceTimersByTimeAsync(3500));
       await waitFor(() => expect(launchTargets.mock.calls.length).toBeGreaterThan(1));
       expect(launchTargets.mock.calls.slice(1)).toEqual(
-        launchTargets.mock.calls.slice(1).map(() => [['bulk-b'], true, ['XNAT_E2']]),
+        launchTargets.mock.calls.slice(1).map(() => [['bulk-b']]),
       );
       expect(screen.getByText('1 run did not start: No such input')).toBeInTheDocument();
     } finally {

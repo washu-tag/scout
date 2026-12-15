@@ -5,9 +5,9 @@ import logging
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
-from .. import notices, process, search, xnat
+from .. import notices, process, xnat
 from ..auth import CurrentUser
-from .deps import AsViewer, Config, Notices, projects_of, viewer_of
+from .deps import AsViewer, Config, Notices, projects_of
 
 # Launches ended this many days ago still get their notice.
 NOTICE_DAYS = 7
@@ -47,51 +47,34 @@ async def inputs(
 
 @router.get("/runs")
 async def runs(
-    request: Request,
     user: CurrentUser,
     settings: Config,
     project: str | None = None,
     mine: bool = True,
 ):
     if project is None:
-        readable = () if mine else (await viewer_of(request, user)).readable
         return await process.all_runs(
-            settings, user.token, xnat.login(user.username), mine, readable
+            settings, user.token, xnat.login(user.username), mine
         )
     return {"runs": await process.runs(settings, user.token, project)}
 
 
 @router.post("/launches")
 async def launches(
-    request: Request,
     user: CurrentUser,
     settings: Config,
-    launch: list[str] = Body([], alias="launches"),
-    sessions: list[str] | None = Body(None, max_length=search.MAX_SESSIONS),
-    mine: bool = Body(True),
+    launch: list[str] = Body([], alias="launches", embed=True),
 ):
-    """Every target of the bulk launches `launches` that XNAT made a workflow for, on `sessions`
-    where those are known: of the caller's own launches, or with `mine` false of anyone's in
-    projects the caller can read."""
+    """Every target of the bulk launches `launches` that XNAT made a workflow for and shows the
+    user."""
     wanted = list(dict.fromkeys(launch))
     if len(wanted) > process.MAX_LAUNCH or not all(
         0 < len(x) <= 200 and x.isprintable() for x in wanted
     ):
         raise HTTPException(400, "Those are not valid launches.")
-    if sessions is not None:
-        sessions = search.session_ids(sessions)
     if not wanted:
         return {"targets": []}
-    scope = (
-        {"login": xnat.login(user.username)}
-        if mine
-        else {"projects": (await viewer_of(request, user)).readable}
-    )
-    return {
-        "targets": await process.launch_targets(
-            settings, user.token, wanted, sessions, **scope
-        )
-    }
+    return {"targets": await process.launch_targets(settings, user.token, wanted)}
 
 
 @router.post("/notify")

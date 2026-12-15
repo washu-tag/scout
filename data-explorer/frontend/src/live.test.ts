@@ -548,11 +548,8 @@ describe("a session's reads", () => {
 });
 
 describe('the targets of launches', () => {
-  it('are asked about 200 launches and 1000 sessions at a time', async () => {
-    const asked: {
-      url: string;
-      body: { launches: string[]; sessions?: string[]; mine: boolean };
-    }[] = [];
+  it('are asked about 200 launches at a time', async () => {
+    const asked: { url: string; body: { launches: string[] } }[] = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init: RequestInit) => {
@@ -560,25 +557,13 @@ describe('the targets of launches', () => {
         return new Response(JSON.stringify({ targets: [] }), { status: 200 });
       }),
     );
-    const launches = Array.from({ length: 250 }, (_, n) => `bulk-o'brien${n}`);
-    const sessions = Array.from({ length: 1500 }, (_, n) => `XNAT_E${n}`);
-    await liveApi().launchTargets(launches, false, sessions);
-    expect(asked).toHaveLength(4);
-    expect(asked.every((a) => a.url === '/api/process/launches')).toBe(true);
-    expect(asked.map((a) => [a.body.launches.length, a.body.sessions!.length])).toEqual([
-      [200, 1000],
-      [200, 500],
-      [50, 1000],
-      [50, 500],
+    const launches = Array.from({ length: 450 }, (_, n) => `bulk-o'brien${n}`);
+    await liveApi().launchTargets(launches);
+    expect(asked.map((a) => [a.url, a.body.launches.length])).toEqual([
+      ['/api/process/launches', 200],
+      ['/api/process/launches', 200],
+      ['/api/process/launches', 50],
     ]);
-    expect(asked[0].body).toMatchObject({
-      mine: false,
-      launches: expect.arrayContaining(["bulk-o'brien0"]),
-    });
-    asked.length = 0;
-    await liveApi().launchTargets(['bulk-1']);
-    expect(asked).toEqual([
-      { url: '/api/process/launches', body: { launches: ['bulk-1'], mine: true } },
-    ]);
+    expect(asked[0].body).toEqual({ launches: launches.slice(0, 200) });
   });
 });

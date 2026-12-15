@@ -114,6 +114,13 @@ describe("a processing worklist item's state", () => {
     expect(whyNotStarted(refused)).toBe('No such input');
   });
 
+  it('is its latest run once its launch is older than the runs XNAT lists', () => {
+    const old = new Date(Date.now() - 91 * 24 * HOUR).toISOString();
+    const it2 = item({ launchedAt: old });
+    expect(runState(it2, [run(1, 'Complete', HOUR)])[0]).toBe('Complete');
+    expect(runState(it2, [])[0]).toBe('Not run');
+  });
+
   it('ends as its targets did where XNAT shows the reader none of the runs', () => {
     const theirs = item({
       launchedBy: 'mlin',
@@ -214,8 +221,7 @@ describe("a processing worklist's runs", () => {
     } as unknown as Ctx;
     const { result } = renderHook(() => useRuns(ctx, w as never, known));
     await waitFor(() => expect(result.current.read.size).toBe(3));
-    expect(launchTargets).toHaveBeenCalledWith(['L2', 'L3'], true, ['E1', 'E2']);
-    expect(launchTargets).toHaveBeenCalledWith(['L4'], false, ['E3']);
+    expect(launchTargets.mock.calls).toEqual([[['L2', 'L3', 'L4']]]);
     const shown = withTargets(w, result.current.read);
     expect(shown.items.map((i) => runState(i, [])[0])).toEqual([
       'Did not start',
