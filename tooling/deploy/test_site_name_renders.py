@@ -24,7 +24,7 @@ needs_flux_and_helm = pytest.mark.skipif(
 )
 
 # Names within the rule that YAML reads as something other than the same string.
-YAML_TYPED = ["false", "0", "null", "0123", "1.0"]
+YAML_TYPED = ["false", "0", "null", "0123", "1.0", "0e2"]
 
 
 def flux_render(flux_file, name, **site):
@@ -63,8 +63,9 @@ def flux_render(flux_file, name, **site):
 
 def helm_render(chart, docs):
     values = next(d for d in docs if d["kind"] == "HelmRelease")["spec"]["values"]
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
-        yaml.safe_dump(values, f)
+    # JSON, so a name such as 0e2 stays a string where YAML would read a number.
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+        json.dump(values, f)
         f.flush()
         out = subprocess.run(
             ["helm", "template", "t", str(REPO / "helm" / chart), "-f", f.name],
