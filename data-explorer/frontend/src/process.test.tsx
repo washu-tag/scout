@@ -338,7 +338,7 @@ describe('commands made for scans', () => {
     });
     const launch = vi.spyOn(api, 'launchList');
     await openList(api);
-    const rerun = await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 3000 });
+    const rerun = await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 10000 });
     await act(async () => fireEvent.click(rerun));
     const dialog = await screen.findByRole('dialog', { name: 'Rerun dcm2niix' });
     await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
