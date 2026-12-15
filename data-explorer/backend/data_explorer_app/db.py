@@ -1,5 +1,6 @@
-"""Data Explorer's Postgres: one connection pool for every record the app keeps, and its schema,
-brought up to date a version at a time when the app starts."""
+"""Data Explorer's Postgres: one connection pool for every record the app keeps, a connection of
+its own for each worklist launch's lock, and its schema, brought up to date a version at a time
+when the app starts."""
 
 from uuid import UUID
 
@@ -105,9 +106,11 @@ CREATE TABLE launches (
     id uuid PRIMARY KEY,
     username text NOT NULL,
     launched_at timestamptz NOT NULL DEFAULT now(),
-    launch_ids text[] NOT NULL
+    projects jsonb NOT NULL,
+    launch_ids text[] NOT NULL DEFAULT '{}'
 );
 CREATE INDEX launches_ids_idx ON launches USING gin (launch_ids);
+CREATE INDEX launches_user_idx ON launches (username, launched_at);
 CREATE TABLE run_notices (
     username text NOT NULL,
     launch text NOT NULL,
@@ -122,17 +125,14 @@ CREATE TABLE run_notices (
 
 class Database:
     def __init__(self, url: str):
+        self.url = url
+        self.kwargs = {
+            "row_factory": dict_row,
+            "connect_timeout": 3,
+            "options": "-c statement_timeout=5000 -c lock_timeout=3000",
+        }
         self.pool = AsyncConnectionPool(
-            url,
-            open=False,
-            min_size=1,
-            max_size=5,
-            timeout=3,
-            kwargs={
-                "row_factory": dict_row,
-                "connect_timeout": 3,
-                "options": "-c statement_timeout=5000 -c lock_timeout=3000",
-            },
+            url, open=False, min_size=1, max_size=5, timeout=3, kwargs=self.kwargs
         )
 
     async def open(self):
@@ -158,6 +158,12 @@ class Database:
 
     def connection(self):
         return self.pool.connection()
+
+    async def own_connection(self) -> psycopg.AsyncConnection:
+        """A connection of its own, outside the pool, for a session that holds one for long."""
+        return await psycopg.AsyncConnection.connect(
+            self.url, autocommit=True, **self.kwargs
+        )
 
 
 def uuid_or_404(value, message: str) -> UUID:

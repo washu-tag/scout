@@ -5,7 +5,9 @@ metadata:
   labels: {{- include "data-explorer.labels" . | nindent 4 }}
 spec:
   replicas: 1
-  # Find's searches and each session's token refresh live in the pod's memory, so two never run.
+  # Find's searches and each session's token refresh live in the pod's memory, and the app settles
+  # any launch left part-sent as it starts, which holds only while no other process can be
+  # mid-launch: one replica, Recreate, one uvicorn process.
   strategy: {type: Recreate}
   selector:
     matchLabels: {{- include "data-explorer.selector" . | nindent 6 }}

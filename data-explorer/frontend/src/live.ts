@@ -1,7 +1,7 @@
 /* Live XNAT, read through the app's backend as the signed-in user. */
 import { foldSession, inactiveParts, xnatProject } from './inactive';
 import { ApiError, getJson, send, uuid } from './http';
-import { readRecent, remoteLists } from './lists';
+import { readRecent, remoteLists, scansBySession } from './lists';
 import type {
   AccessRequest,
   Api,
@@ -360,7 +360,7 @@ export function liveApi(): Api {
         wrapperId,
         root,
         sessions: targets.filter((t) => t.scan === undefined).map((t) => t.session),
-        scans: targets.filter((t) => t.scan !== undefined),
+        scans: scansBySession(targets),
         inputs: inputs || {},
       }),
     downloadUrl: (path, zip) => `/api/download${path}${zip ? '?format=zip' : ''}`,

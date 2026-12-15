@@ -1,6 +1,7 @@
 import asyncio
 import json
 
+import psycopg
 import pytest
 from data_explorer_app import process, xnat
 from data_explorer_app.settings import Settings
@@ -304,21 +305,45 @@ def test_runs_name_the_scan_a_scan_command_ran_on(cs):
 
 def test_the_page_launches_on_scans_it_can_read(cs, as_jsmith):
     client = as_jsmith({"E1": "P1"})
-    body = {"wrapperId": 5, "root": "scan", "scans": [{"session": "E1", "scan": "3"}]}
+    body = {"wrapperId": 5, "root": "scan", "scans": {"E1": ["3"]}}
     response = client.post("/api/process/launch", json=body)
     assert response.json().get("launched") == 1, response.text
     [made] = client.app.state.launches.rows
-    assert (made["username"], made["launchIds"]) == ("jsmith", ["bulk-1"])
+    assert (made["username"], made["projects"]) == (
+        "jsmith",
+        {"P1": {"launch": "bulk-1", "taken": 1}},
+    )
     assert posted(cs) == [
         (
             "/xapi/projects/P1/wrappers/5/root/scan/bulklaunch",
             {"scan": '["/archive/experiments/E1/scans/3"]'},
         )
     ]
-    other = {**body, "scans": [{"session": "E9", "scan": "3"}]}
+    other = {**body, "scans": {"E9": ["3"]}}
     assert client.post("/api/process/launch", json=other).status_code == 404
+    listed = {**body, "scans": [{"session": "E1", "scan": "3"}]}
+    assert client.post("/api/process/launch", json=listed).status_code == 422
     none = {"wrapperId": 5, "root": "scan"}
     assert client.post("/api/process/launch", json=none).status_code == 400
+
+
+def test_a_launch_xnat_took_is_answered_though_it_couldnt_be_recorded(
+    cs, as_jsmith, monkeypatch, caplog
+):
+    from data_explorer_app.delivery import UNRECORDED
+
+    client = as_jsmith({"E1": "P1"})
+
+    async def down(*args):
+        raise psycopg.OperationalError("Postgres is out of reach")
+
+    monkeypatch.setattr(client.app.state.launches, "answer", down)
+    body = {"wrapperId": 5, "root": "scan", "scans": {"E1": ["3"]}}
+    with caplog.at_level("WARNING"):
+        answer = client.post("/api/process/launch", json=body)
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["launched"], answer.json()["unrecorded"]) == (1, UNRECORDED)
+    assert "couldn't record" in caplog.text
 
 
 def a_run(fake, launcher="t", **more):

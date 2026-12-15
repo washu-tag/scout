@@ -322,7 +322,7 @@ export interface Run {
   /** Container Service's ID for the launch that queued it, shared by that launch's runs. */
   launch?: string;
   /** On the Runs page: the launch from Data Explorer its bulk launch was made in, if any. */
-  made?: string;
+  madeIn?: string;
   commandId?: number | null;
   /** The command input it ran on, as session or scan. */
   root?: string;
@@ -373,6 +373,8 @@ export interface Launched {
   scans?: Record<string, LaunchTargets>;
   /** Scans the choice picked whose type XNAT doesn't take the command for, left out. */
   skipped?: number;
+  /** Said where Data Explorer couldn't record a launch whose runs started. */
+  unrecorded?: string;
 }
 
 export interface Filter {
@@ -490,6 +492,14 @@ export interface LaunchTargets {
   refused: Record<string, string>;
 }
 
+/** A launch from Data Explorer as the server keeps it: its bulk launches, the targets XNAT took in
+ each, and whether a project of it is still to answer. */
+export interface FromHere {
+  launchIds: string[];
+  taken: Record<string, number>;
+  pending: boolean;
+}
+
 /** A target of a bulk launch that XNAT made a workflow for: going or ended, as a run's state
  reads, whether its container was made, and, for one that ended without, XNAT's reason. */
 export interface LaunchTarget {
@@ -502,6 +512,12 @@ export interface LaunchTarget {
   outcome: 'complete' | 'cancelled' | 'failed' | null;
   made: boolean;
   reason: string;
+  /** In the Runs page's listing: who launched it and when, its pipeline, and the launch from
+   Data Explorer its bulk launch was made in, if any. */
+  user?: string;
+  at?: string;
+  pipeline?: string;
+  madeIn?: string;
 }
 
 export interface Member {
@@ -696,13 +712,18 @@ export interface Api extends ListStore {
   runs(project: string): Promise<Run[]>;
   /** The user's runs, or every run they may see, in every project, the projects XNAT didn't list,
    and whether XNAT's listing left older runs out. */
-  allRuns(
-    mine: boolean,
-  ): Promise<{ runs: (Run & { project: string })[]; failed: string[]; truncated?: boolean }>;
+  allRuns(mine: boolean): Promise<{
+    runs: (Run & { project: string })[];
+    /** Every workflow of those launches, run or not. */
+    targets?: LaunchTarget[];
+    /** What each launch from Data Explorer among them expects, by its ``madeIn``. */
+    fromHere?: Record<string, FromHere>;
+    failed: string[];
+    truncated?: boolean;
+  }>;
   /** Every target of these bulk launches XNAT made a workflow for: of the user's own launches, or
    with ``mine`` false, of anyone's in projects the user can read. */
   launchTargets(launches: string[], since?: string): Promise<LaunchTarget[]>;
-  /** Tells the launchpad of the user's launches that have ended; says how many are still going. */
   /** Sends the notices of the user's launches that have ended: how many launches are still
    going, how many ended ones weren't sent this time, and how many were. */
   notifyRuns(): Promise<{ going: number; unsent: number; sent: number }>;

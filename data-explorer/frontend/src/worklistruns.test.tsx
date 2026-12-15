@@ -1,9 +1,18 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
-import { runState, scansToRerun, settle, whyNotStarted } from './runmodel';
+import {
+  noWorkflowYet,
+  ownRuns,
+  runState,
+  scansToRerun,
+  settle,
+  settleLaunch,
+  whyNotStarted,
+} from './runmodel';
 import type { LaunchTarget, Run, Worklist, WorklistItem } from './types';
 import { ranAs } from './sample';
+import { launchSummary } from './runs';
 import { useRuns, withTargets } from './worklists';
 
 const HOUR = 60 * 60_000;
@@ -47,6 +56,15 @@ const item = (over: Partial<WorklistItem> = {}) =>
 const scanItem = (launched: string[], over: Partial<WorklistItem> = {}) =>
   item({ launchTargets: { launched, refused: {} }, ...over });
 
+describe('what a launch did, in a sentence', () => {
+  it('says when Data Explorer could not record a launch whose runs started', () => {
+    const said = 'Data Explorer could not record this launch.';
+    expect(launchSummary({ launched: 2, failed: 0, messages: [], unrecorded: said })).toBe(
+      `Launched 2 runs. ${said}`,
+    );
+  });
+});
+
 describe('the one rule for when a launch is done', () => {
   const e = { launches: ['L2'], scans: ['3', '4'], refused: {}, error: null };
   it('waits while a target is going or has no workflow yet, and reads failures alongside', () => {
@@ -60,7 +78,31 @@ describe('the one rule for when a launch is done', () => {
     });
     expect(
       settle({ launches: [], scans: null, refused: {}, error: 'Refused.' }, undefined),
-    ).toEqual({ live: false, notStarted: ['Refused.'], ended: [] });
+    ).toEqual({ live: false, notStarted: ['Refused.'], ended: [], missing: 0 });
+  });
+});
+
+describe('a launch from Data Explorer made elsewhere', () => {
+  it('is going until each bulk launch lists as many targets as XNAT took', () => {
+    const one = target('final', true, '', 'L2');
+    expect(settleLaunch('L2', null, [one], { taken: 2, pending: false }).live).toBe(true);
+    const two = [one, target('final', true, '', 'L2')];
+    expect(settleLaunch('L2', null, two, { taken: 2, pending: false }).live).toBe(false);
+    expect(settleLaunch('L2', null, two, { taken: 2, pending: true }).live).toBe(true);
+  });
+});
+
+describe('a worklist item still starting', () => {
+  it('may be run again only where an expected target has no workflow', () => {
+    expect(noWorkflowYet(item({ targets: [target('live', false)] }))).toBe(false);
+    expect(noWorkflowYet(item({ targets: [target('live', true)] }))).toBe(false);
+    expect(noWorkflowYet(item({ targets: [] }))).toBe(true);
+    expect(noWorkflowYet(item())).toBe(false);
+    expect(
+      settle({ launches: ['L2'], scans: ['3', '4'], refused: {}, error: null }, [
+        target('live', false),
+      ]).missing,
+    ).toBe(1);
   });
 });
 
@@ -112,6 +154,17 @@ describe("a processing worklist item's state", () => {
     const refused = item({ launchId: null, launchError: 'No such input' });
     expect(runState(refused, [run(1, 'Complete', HOUR, 'L1')])[0]).toBe('Did not start');
     expect(whyNotStarted(refused)).toBe('No such input');
+  });
+
+  it('is its own launch once settled, whatever later run of another launch there is', () => {
+    const settled = item({ targets: [target('final', true, '', 'L2', 'E1', 'failed')] });
+    const own = run(1, 'Failed', HOUR, 'L2');
+    const newer = run(2, 'Complete', 500, 'L9');
+    expect(runState(settled, [newer, own])[0]).toBe('Failed');
+    expect(ownRuns(settled, [newer, own])).toEqual([own]);
+    expect(runState(settled, [newer])[0]).toBe('Failed');
+    const idle = item({ launchedBy: null, launchId: null });
+    expect(ownRuns(idle, [newer, own])).toEqual([newer, own]);
   });
 
   it('settles by its launch ID however long ago it was launched', () => {
@@ -186,17 +239,19 @@ describe("a processing worklist's runs", () => {
     expect(result.current.failed).toEqual([]);
   });
 
-  it('look often after a launch while its runs are not settled', async () => {
+  it('ask often about a launch not settled, and read the runs less often meanwhile', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const runs = vi.fn(async () => [run(1, 'Failed', 45_000)]);
+    const launchTargets = vi.fn(async () => []);
     const ctx = {
-      api: { routed: true, runs, launchTargets: async () => [] },
+      api: { routed: true, runs, launchTargets },
       me: { username: 'me' },
     } as unknown as Ctx;
     renderHook(() => useRuns(ctx, process([{ ...item(), project: 'P' }]) as never, known));
-    await waitFor(() => expect(runs).toHaveBeenCalledTimes(1));
-    await act(() => vi.advanceTimersByTimeAsync(3500));
-    expect(runs.mock.calls.length).toBeGreaterThanOrEqual(2);
+    await waitFor(() => expect(launchTargets).toHaveBeenCalledTimes(1));
+    for (let n = 0; n < 3; n++) await act(() => vi.advanceTimersByTimeAsync(3100));
+    expect(launchTargets).toHaveBeenCalledTimes(4);
+    expect(runs.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
   it("ask about the launches not settled, the reader's own and others', and stop once settled", async () => {

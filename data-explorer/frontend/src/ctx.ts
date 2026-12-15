@@ -23,7 +23,8 @@ export interface Ctx {
   toast: (text: string) => void;
   quality: Record<string, string>;
   /** Writes a scan's quality to XNAT; `quiet` skips the toast when it saves. */
-  setQuality: (session: string, scan: string, value: string, quiet?: boolean) => void;
+  /** Sets a scan's quality in XNAT; whether XNAT took it. */
+  setQuality: (session: string, scan: string, value: string, quiet?: boolean) => Promise<boolean>;
   done: Set<string>;
   markDone: (key: string) => void;
   worklists: Worklists;

@@ -79,6 +79,7 @@ def signed_in(request: Request) -> bool:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await app.state.db.open()
+    await app.state.launches.close_all()
     try:
         yield
     finally:

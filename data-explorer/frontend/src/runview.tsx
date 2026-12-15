@@ -153,6 +153,7 @@ export const shortTime = (at: number) => {
     : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 };
 export const COMPLETE_AGAIN = 'Each of these already has a complete run.';
+export const STARTING_AGAIN = 'XNAT has not started these yet; this starts another run.';
 /** Cancels runs one after another: how many XNAT stopped, how many it refused, and why. */
 export async function cancelRuns(ctx: Ctx, list: { project: string; run: Run }[]) {
   let done = 0;

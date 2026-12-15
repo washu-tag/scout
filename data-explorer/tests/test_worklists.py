@@ -9,6 +9,7 @@ from data_explorer_app import notices, process
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.db import MIGRATIONS, UNAVAILABLE, Database
+from data_explorer_app.delivery import UNRECORDED
 from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
 from data_explorer_app.worklists import Worklists
@@ -275,6 +276,75 @@ def test_two_readers_never_claim_the_same_session(db):
 
     picks = asyncio.run(run())
     assert len(set(picks)) == len(picks) == 10
+
+
+def test_launch_locks_leave_the_pool_to_other_requests(db):
+    from contextlib import AsyncExitStack
+    from uuid import uuid4
+
+    async def run():
+        database = Database(db)
+        await database.open()
+        store = Worklists(database)
+        async with AsyncExitStack() as held:
+            for _ in range(database.pool.max_size):
+                await held.enter_async_context(store.launch_lock(str(uuid4())))
+            listed = await store.summaries("alice")
+        await database.close()
+        return listed
+
+    assert asyncio.run(run()) == []
+
+
+def test_starting_settles_a_launch_a_stopped_process_left_unanswered(db):
+    from data_explorer_app.delivery import Launches
+
+    async def seed():
+        database = Database(db)
+        await database.open()
+        store = Launches(database)
+        made = await store.begin("u", ["P1", "P2"])
+        await store.answer(made, "P1", "bulk-1", 1)
+        await database.close()
+
+    asyncio.run(seed())
+    with TestClient(create_app(Settings(session_secret="x" * 32))):
+        pass
+    with psycopg.connect(db) as conn:
+        [(projects,)] = conn.execute("SELECT projects FROM launches").fetchall()
+    assert projects == {
+        "P1": {"launch": "bulk-1", "taken": 1},
+        "P2": {"launch": "", "taken": 0},
+    }
+
+
+def test_a_launch_lock_whose_connection_dropped_lets_the_launch_answer():
+    class Dropped:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def execute(self, sql, params=None):
+            if "unlock" in sql:
+                raise psycopg.OperationalError("server closed the connection")
+
+            class Row:
+                async def fetchone(self):
+                    return {"got": True}
+
+            return Row()
+
+    class Db:
+        async def own_connection(self):
+            return Dropped()
+
+    async def run():
+        async with Worklists(Db()).launch_lock("00000000-0000-0000-0000-000000000001"):
+            return "XNAT's answer"
+
+    assert asyncio.run(run()) == "XNAT's answer"
 
 
 def test_next_rechecks_membership_after_the_visibility_lookup(db):
@@ -938,8 +1008,10 @@ def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
         {"sessions": 1}
     ]
     with psycopg.connect(DATABASE_URL) as conn:
-        made = conn.execute("SELECT username, launch_ids FROM launches").fetchall()
-    assert made == [("bob", ["bulk-1"])]
+        made = conn.execute(
+            "SELECT username, launch_ids, projects FROM launches"
+        ).fetchall()
+    assert made == [("bob", ["bulk-1"], {"P1": {"launch": "bulk-1", "taken": 1}})]
     assert as_user("bob").post(url, json={"sessions": ["E3"]}).status_code == 404
     assert as_user("carol").post(url, json={"sessions": ["E1"]}).status_code == 404
     qc = make(as_user("alice"))
@@ -957,11 +1029,7 @@ def test_a_scan_launch_records_each_sessions_scans_taken_and_refused(as_user, la
     alice = as_user("alice")
     scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
     wid = make(alice, kind="process", command=scan)
-    targets = [
-        {"session": "E1", "scan": "3"},
-        {"session": "E1", "scan": "4"},
-        {"session": "E2", "scan": "3"},
-    ]
+    targets = {"E1": ["3", "4"], "E2": ["3"]}
     body = alice.post(f"/api/worklists/{wid}/launch", json={"scans": targets}).json()
     assert (body["launchIds"], body["refused"]) == ({"E1": "bulk-1"}, {"E2": "no"})
     items = {
@@ -1015,7 +1083,7 @@ def test_a_worklist_launches_with_its_kept_inputs_and_only_a_typed_password(
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
 def test_a_worklist_launches_only_on_scans_its_choice_picks(as_user, launches):
     for sid in ("E1", "E2"):
-        launches.sessions[sid] = Session(sid, "xnat:mrSessionData", "P1", sid, "S", "S")
+        launches.sessions[sid] = Session(sid, "xnat:ctSessionData", "P1", sid, "S", "S")
         launches.scans[sid] = [
             {"ID": "3", "type": "T1", "series_description": "T1 MPRAGE"},
             {"ID": "4", "type": "FLAIR", "series_description": "AX FLAIR"},
@@ -1024,13 +1092,11 @@ def test_a_worklist_launches_only_on_scans_its_choice_picks(as_user, launches):
     scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
     wid = make(alice, kind="process", command={**scan, "scans": "mprage"})
     url = f"/api/worklists/{wid}/launch"
-    picked = [{"session": "E1", "scan": "3"}, {"session": "E2", "scan": "3"}]
+    picked = {"E1": ["3"], "E2": ["3"]}
     assert alice.post(url, json={"scans": picked}).status_code == 200
     rerun = alice.post(
         url,
-        json={
-            "scans": [{"session": "E1", "scan": "3"}, {"session": "E2", "scan": "4"}]
-        },
+        json={"scans": {"E1": ["3"], "E2": ["4"]}},
     ).json()
     assert (rerun["launched"], rerun["failed"]) == (1, 1)
     assert rerun["launchIds"] == {"E1": "bulk-2"}
@@ -1041,11 +1107,14 @@ def test_a_worklist_launches_only_on_scans_its_choice_picks(as_user, launches):
     }
     sent = bulk(launches)[-1][2]["scan"]
     assert json.loads(sent) == ["/archive/experiments/E1/scans/3"]
-    other = alice.post(url, json={"scans": [{"session": "E1", "scan": "4"}]}).json()
+    other = alice.post(url, json={"scans": {"E1": ["4"]}}).json()
     assert (other["launched"], other["refused"]) == (0, {"E1": process.NOT_PICKED})
     assert len(bulk(launches)) == 2
     items = {i["id"]: i for i in alice.get(f"/api/worklists/{wid}").json()["items"]}
     assert items["E1"]["launchError"] == process.NOT_PICKED
+    asked = [c[1] for c in launches.calls]
+    assert not [path for path in asked if path.endswith("/scans")]
+    assert "/data/search" in asked
 
 
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
@@ -1072,7 +1141,7 @@ def test_a_scan_launch_sends_every_scan_at_once_and_ignores_a_batch_group(
     scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
     wid = make(alice, kind="process", command=scan)
     url = f"/api/worklists/{wid}/launch"
-    targets = [{"session": "E1", "scan": str(n)} for n in range(250)]
+    targets = {"E1": [str(n) for n in range(250)]}
     body = alice.post(url, json={"scans": targets, "group": "g1"}).json()
     assert body["launchIds"] == {"E1": "bulk-1"}
     assert len(json.loads(bulk(launches)[0][2]["scan"])) == 250
@@ -1126,12 +1195,16 @@ def test_the_command_cant_change_while_a_launch_waits_on_xnat(
     launch = process.launch
 
     async def slow(*args, **kwargs):
-        change = {"kind": "process", "command": other}
-        try:
-            await store.update("alice", wid, change)
-            during.append(200)
-        except HTTPException as exc:
-            during.append(exc.status_code)
+        for change in (
+            {"kind": "process", "command": other},
+            {"inputs": {"x": "2"}},
+            {"scans": "flair"},
+        ):
+            try:
+                await store.update("alice", wid, change)
+                during.append(200)
+            except HTTPException as exc:
+                during.append(exc.status_code)
         try:
             async with store.launch_lock(wid):
                 during.append(200)
@@ -1143,7 +1216,7 @@ def test_the_command_cant_change_while_a_launch_waits_on_xnat(
     launches.down_projects.add("P1")
     failed = alice.post(f"{url}/launch", json={"sessions": ["E1"]})
     assert failed.status_code == 502
-    assert during == [409, 409]
+    assert during == [409, 409, 409, 409]
     w = alice.get(url).json()
     assert (w["launchedAt"], w["command"]["wrapperId"]) == (None, 4)
     monkeypatch.setattr(process, "launch", launch)
@@ -1153,6 +1226,46 @@ def test_the_command_cant_change_while_a_launch_waits_on_xnat(
     assert alice.post(f"{url}/launch", json={"sessions": ["E1"]}).status_code == 200
     back = alice.patch(url, json={"kind": "process", "command": DEBUG})
     assert back.status_code == 409
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_a_launch_xnat_took_is_answered_though_it_couldnt_be_recorded(
+    as_user, launches, monkeypatch, caplog
+):
+    alice = as_user("alice")
+    wid = make(alice, kind="process", command=DEBUG)
+
+    async def down(*args, **kwargs):
+        raise PoolTimeout("Postgres is out of reach")
+
+    monkeypatch.setattr(alice.app.state.worklists, "launched", down)
+    monkeypatch.setattr(alice.app.state.launches, "answer", down)
+    with caplog.at_level("WARNING"):
+        answer = alice.post(f"/api/worklists/{wid}/launch", json={"sessions": ["E1"]})
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert (body["launched"], body["launchIds"]) == (1, {"E1": "bulk-1"})
+    assert body["unrecorded"] == UNRECORDED and body["launchedAt"] is None
+    assert caplog.text.count("couldn't record") == 1
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_a_launch_xnat_took_nothing_of_answers_503_when_it_couldnt_be_recorded(
+    as_user, launches, monkeypatch
+):
+    launches.sessions["E1"] = Session("E1", "xnat:ctSessionData", "P1", "E1", "S", "S")
+    launches.scans["E1"] = [{"ID": "4", "type": "FLAIR", "series_description": "AX"}]
+    alice = as_user("alice")
+    scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
+    wid = make(alice, kind="process", command={**scan, "scans": "mprage"})
+
+    async def down(*args, **kwargs):
+        raise PoolTimeout("Postgres is out of reach")
+
+    monkeypatch.setattr(alice.app.state.worklists, "launched", down)
+    answer = alice.post(f"/api/worklists/{wid}/launch", json={"scans": {"E1": ["4"]}})
+    assert answer.status_code == 503
+    assert bulk(launches) == []
 
 
 @pytest.mark.parametrize("outage", [PoolTimeout, psycopg.OperationalError])

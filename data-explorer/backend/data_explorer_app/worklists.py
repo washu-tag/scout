@@ -2,6 +2,7 @@
 and every read is narrowed to the sessions the reader's own XNAT access shows, so sharing a
 worklist never shares images. Owners share, assign and change the task; readers work items."""
 
+import contextlib
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -12,7 +13,7 @@ from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
 from . import xnat
-from .db import Database, iso, uuid_or_404
+from .db import OUTAGES, Database, iso, uuid_or_404
 from .process import check_inputs
 from .search import MAX_SESSIONS
 
@@ -383,6 +384,15 @@ class Worklists:
                 return
             if role != "owner":
                 raise HTTPException(403, "Only an owner of this worklist can do that.")
+            if {"kind", "command", "inputs", "scans"} & changes.keys():
+                free = await (
+                    await conn.execute(
+                        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS got",
+                        (str(wid),),
+                    )
+                ).fetchone()
+                if not free["got"]:
+                    raise HTTPException(409, LAUNCHING)
             if "name" in changes:
                 name = _text(changes["name"], 200, "name", empty=False)
                 await conn.execute(
@@ -394,14 +404,6 @@ class Worklists:
                 if kind not in KINDS:
                     raise _bad("That is not a valid task.")
                 command = _command(kind, changes.get("command"))
-                free = await (
-                    await conn.execute(
-                        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS got",
-                        (str(wid),),
-                    )
-                ).fetchone()
-                if not free["got"]:
-                    raise HTTPException(409, LAUNCHING)
                 old = await (
                     await conn.execute(
                         """SELECT kind, command, launched_at IS NOT NULL OR EXISTS (
@@ -468,11 +470,12 @@ class Worklists:
 
     @asynccontextmanager
     async def launch_lock(self, worklist_id: str) -> AsyncIterator[None]:
-        """Holds the worklist's launch lock for one launch, on a connection of its own, so its
-        command can't change and no other launch from it starts meanwhile. Postgres lets it go
-        should the connection drop."""
+        """Holds the worklist's launch lock for one launch, on a connection of its own outside the
+        pool, so its command can't change and no other launch from it starts meanwhile, and the
+        pool stays free for other requests. Postgres lets it go should the connection drop.
+        """
         wid = _id(worklist_id)
-        async with self.connection() as conn:
+        async with await self.db.own_connection() as conn:
             got = await (
                 await conn.execute(
                     "SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS got",
@@ -484,9 +487,12 @@ class Worklists:
             try:
                 yield
             finally:
-                await conn.execute(
-                    "SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (str(wid),)
-                )
+                # A connection that dropped took the lock with it; its answer stands.
+                with contextlib.suppress(*OUTAGES):
+                    await conn.execute(
+                        "SELECT pg_advisory_unlock(hashtextextended(%s, 0))",
+                        (str(wid),),
+                    )
 
     async def launched(
         self,

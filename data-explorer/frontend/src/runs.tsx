@@ -23,15 +23,19 @@ import {
   isLive,
   latestOf,
   launchedAt,
+  ms,
   newestFirst,
   settle,
   settleLaunch,
   toRerun,
   unfinished,
+  type Counted,
   type Expected,
+  type RunPhase,
 } from './runmodel';
 import type {
   Api,
+  FromHere,
   InputValues,
   LaunchTarget,
   Launched,
@@ -52,8 +56,8 @@ import {
   useWaitMs,
 } from './ui';
 
-// How often a page reads runs again: soon while some run is going, else now and then.
-const pollMs = (live: boolean) => (live ? 8000 : 60000);
+// How often a page reads runs again: soon while some run or launch is going, else now and then.
+export const pollMs = (live: boolean) => (live ? 8000 : 60000);
 
 /** How runs' commands are named: by their wrappers' labels, else, once those are in, their
  image. */
@@ -96,14 +100,14 @@ export async function commandOf(ctx: Ctx, r: Run, fallback: string): Promise<Wor
   };
 }
 
-/** The bulk launches XNAT ran a launch in, one per project and batch. */
+/** The bulk launches XNAT ran a launch in, one per project. */
 export const launchesOf = (r: Launched) => [...new Set(Object.values(r.launchIds || {}))];
 
 /** What a launch did, in a sentence. */
 export const launchSummary = (r: Launched) =>
-  `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}${r.skipped ? ` ${fmt.plural(r.skipped, 'scan')} left out: this command doesn't take ${r.skipped === 1 ? 'its' : 'their'} type.` : ''}`;
+  `Launched ${fmt.plural(r.launched, 'run')}${r.failed ? `. ${r.failed} did not start: ${r.messages[0] || 'see XNAT'}` : '.'}${r.skipped ? ` ${fmt.plural(r.skipped, 'scan')} left out: this command doesn't take ${r.skipped === 1 ? 'its' : 'their'} type.` : ''}${r.unrecorded ? ` ${r.unrecorded}` : ''}`;
 
-/** What a launch expected on one session, from its answer over every batch. */
+/** What a launch expected on one session, from its answer. */
 export const expectedIn = (r: Launched, session: string): Expected => ({
   launches: r.launchIds?.[session] ? [r.launchIds[session]] : [],
   scans: r.scans?.[session]?.launched ?? null,
@@ -137,21 +141,17 @@ export function remember(r: Launched) {
   }
 }
 
-/** The targets of these launches, those in ``asked`` read again on every ``tick``, back to when
- the oldest of them was made where that is known (``since``); a launch keeps what was read of it
- last, and a read that fails says so. */
-function useLaunchTargets(
-  api: Api,
-  launches: string[],
-  asked: string[],
-  since: string | undefined,
-  tick: number,
-) {
+/** What XNAT made of the targets of launches: those in ``asked`` are read while there are any,
+ every 3 seconds for 2 minutes, then every 30, never while the last read is out, back to when the
+ oldest of them was made where that is known (``since``). A launch keeps what was read of it last;
+ a read that fails says so, and ``retry`` reads again at once. */
+export function useLaunchTargets(api: Api, asked: string[], since: string | undefined) {
   const key = asked.join('\n');
   const [read, setRead] = useState<{ got: Map<string, LaunchTarget[]>; error: Error | null }>({
     got: new Map(),
     error: null,
   });
+  const [tick, setTick] = useState(0);
   const busy = useRef(false);
   useEffect(() => {
     if (!key) return undefined;
@@ -181,14 +181,12 @@ function useLaunchTargets(
       on = false;
     };
   }, [api, key, since, tick]);
-  return {
-    targets: launches.every((l) => read.got.has(l))
-      ? launches.flatMap((l) => read.got.get(l)!)
-      : undefined,
-    error: read.error,
-    busy,
-  };
+  usePoll(() => setTick((n) => n + 1), useWaitMs(!!key), busy);
+  return { got: read.got, error: read.error, retry: () => setTick((n) => n + 1) };
 }
+/** The targets of these launches, once every one is read. */
+export const targetsOf = (got: Map<string, LaunchTarget[]>, launches: string[]) =>
+  launches.every((l) => got.has(l)) ? launches.flatMap((l) => got.get(l)!) : undefined;
 
 interface Rerun {
   command: WorklistCommand;
@@ -232,26 +230,19 @@ export function SessionRuns({
   const launched = pending?.expected.launches || [];
   const own = runs.filter((r) => !!r.launch && launched.includes(r.launch));
   const [settled, setSettled] = useState(false);
-  const read = useLaunchTargets(
-    ctx.api,
-    launched,
-    pending && !settled ? launched : [],
-    pending?.at,
-    tick,
-  );
+  const read = useLaunchTargets(ctx.api, pending && !settled ? launched : [], pending?.at);
   const where = pending
     ? settle(
         pending.expected,
-        read.targets?.filter((t) => t.session === session.id),
+        targetsOf(read.got, launched)?.filter((t) => t.session === session.id),
       )
     : null;
   if (where && !where.live !== settled) setSettled(!where.live);
   const waiting = !!where?.live && !own.length;
-  const wait = useWaitMs(!!where?.live);
   usePoll(
     () => setTick((n) => n + 1),
-    wait ?? pollMs(runs.some(isLive)),
-    () => got.busy || read.busy.current,
+    pollMs(runs.some(isLive) || !!where?.live),
+    () => got.busy,
   );
   const going = runs.filter(isLive).map((r) => String(r.id));
   const was = useRef<string[]>([]);
@@ -298,7 +289,7 @@ export function SessionRuns({
       {pending && read.error && (
         <Notice kind="warning">
           {`Couldn't read how the launch stands: ${read.error.message} `}
-          <button className="link" onClick={() => setTick((n) => n + 1)}>
+          <button className="link" onClick={read.retry}>
             Try again
           </button>
         </Notice>
@@ -412,60 +403,114 @@ export interface Launch {
   /** XNAT's bulk launches: one per project for a launch from Data Explorer, else one, or none for
    a run without one. */
   launches: string[];
-  wrapperId: number;
   projects: string[];
   user: string;
   from: number;
   runs: Placed[];
+  /** Its targets XNAT made a workflow for, run or not. */
+  targets: LaunchTarget[];
+  /** For a launch from Data Explorer, what it expects, as the server keeps it. */
+  expect?: FromHere;
 }
+const STARTING: [string, Tone, RunPhase] = ['Starting', 'indigo', 'live'];
+const DID_NOT_START: [string, Tone, RunPhase] = ['Did not start', 'rose', 'final'];
+/** Each target of a launch as its state reads: by its run where XNAT shows one, else by its
+ workflow, so one that ended without a run did not start; then any run with no target listed. */
+export function standing(l: Launch): [string, Tone, RunPhase][] {
+  const last = latestOf(l.runs);
+  const ran = new Map(last.flatMap((r) => (r.workflow ? [[r.workflow, r] as const] : [])));
+  const listed = new Set(l.targets.map((t) => t.workflow));
+  const unlisted = Object.entries(l.expect?.taken || {}).flatMap(([x, n]) =>
+    Array<typeof STARTING>(Math.max(0, n - l.targets.filter((t) => t.launch === x).length)).fill(
+      STARTING,
+    ),
+  );
+  return [
+    ...l.targets.map((t) =>
+      ran.has(t.workflow)
+        ? RUN(ran.get(t.workflow))
+        : t.phase === 'final' && !t.made
+          ? DID_NOT_START
+          : RUN(t),
+    ),
+    ...unlisted,
+    ...last.filter((r) => !r.workflow || !listed.has(r.workflow)).map((r) => RUN(r)),
+  ];
+}
+/** What a launch from Data Explorer expects of one of its bulk launches, where the server says. */
+const countedOf = (l: Launch, launch: string): Counted | undefined =>
+  l.expect && { taken: l.expect.taken[launch] ?? 0, pending: l.expect.pending };
+/** Whether a launch is going, by the one settlement rule: a target is, or one it expected has no
+ workflow yet, as this tab or the server knows what it expected. */
+const isGoing = (l: Launch) =>
+  standing(l).some(([, , p]) => p === 'live') ||
+  !!l.expect?.pending ||
+  l.launches.some(
+    (x) =>
+      (made.has(x) || l.expect) &&
+      settleLaunch(x, made.get(x) || null, l.targets, countedOf(l, x)).live,
+  );
 const STATUS: [string, string, (l: Launch) => boolean][] = [
   ['all', 'All', () => true],
-  ['running', 'Running', (l) => l.runs.some(isLive)],
-  ['failed', 'Failed', (l) => latestOf(l.runs).some((r) => RUN(r)[0] === 'Failed')],
+  ['running', 'Running', isGoing],
+  ['failed', 'Failed', (l) => standing(l).some(([k]) => k === 'Failed' || k === DID_NOT_START[0])],
 ];
 
-/** Runs grouped by the launch that queued them: a launch from Data Explorer over all its
- projects, else Container Service's launch ID in a project; a run without one is a launch of its
- own. Newest first. */
-export function launches(runs: Placed[]): Launch[] {
+/** Runs and targets grouped by the launch that queued them: a launch from Data Explorer over all
+ its projects, else Container Service's launch ID in a project; a workflow without one is a launch
+ of its own. Newest first. */
+export function launches(
+  runs: Placed[],
+  targets: LaunchTarget[] = [],
+  fromHere: Record<string, FromHere> = {},
+): Launch[] {
   const m = new Map<string, Launch>();
-  for (const r of runs) {
-    const key = r.made
-      ? `made:${r.made}`
-      : r.launch
-        ? `${r.project}|${r.launch}`
-        : `${r.project}|run:${r.id}`;
+  const add = (
+    one: { madeIn?: string; launch?: string; project: string; user?: string },
+    own: string,
+    at: number,
+  ) => {
+    const key = one.madeIn
+      ? `made:${one.madeIn}`
+      : one.launch
+        ? `${one.project}|${one.launch}`
+        : `${one.project}|${own}`;
     const l = m.get(key) || {
       key,
       launches: [],
-      wrapperId: r.wrapperId,
       projects: [],
-      user: r.user || '',
-      from: launchedAt(r),
+      user: one.user || '',
+      from: at || Infinity,
       runs: [],
+      targets: [],
+      ...(one.madeIn && fromHere[one.madeIn] ? { expect: fromHere[one.madeIn] } : {}),
     };
-    l.runs.push(r);
-    if (r.launch && !l.launches.includes(r.launch)) l.launches.push(r.launch);
-    if (!l.projects.includes(r.project)) l.projects = [...l.projects, r.project].sort();
-    l.from = Math.min(l.from, launchedAt(r) || l.from);
+    if (one.launch && !l.launches.includes(one.launch)) l.launches.push(one.launch);
+    if (!l.projects.includes(one.project)) l.projects = [...l.projects, one.project].sort();
+    l.user ||= one.user || '';
+    l.from = Math.min(l.from, at || l.from);
     m.set(key, l);
-  }
-  return [...m.values()].sort((a, b) => b.from - a.from);
+    return l;
+  };
+  for (const t of targets) add(t, `wf:${t.workflow}`, ms(t.at)).targets.push(t);
+  for (const r of runs)
+    add(r, r.workflow ? `wf:${r.workflow}` : `run:${r.id}`, launchedAt(r)).runs.push(r);
+  return [...m.values()]
+    .map((l) => (l.from === Infinity ? { ...l, from: 0 } : l))
+    .sort((a, b) => b.from - a.from);
 }
 
 const TONES: Tone[] = ['emerald', 'rose', 'amber', 'indigo', 'slate'];
-/** A launch's progress: a bar of its latest runs by state, and how far it is in words. */
-function Progress({ runs }: { runs: Run[] }) {
-  const last = latestOf(runs);
+/** A launch's progress: a bar of its targets by state, and how far it is in words. */
+function Progress({ launch }: { launch: Launch }) {
+  const states = standing(launch);
   const counts = new Map<string, [number, Tone]>();
-  for (const r of last) {
-    const [k, tone] = RUN(r);
-    counts.set(k, [(counts.get(k)?.[0] || 0) + 1, isLive(r) ? 'slate' : tone]);
-  }
+  for (const [k, tone, phase] of states)
+    counts.set(k, [(counts.get(k)?.[0] || 0) + 1, phase === 'live' ? 'slate' : tone]);
   const parts = [...counts].sort((a, b) => TONES.indexOf(a[1][1]) - TONES.indexOf(b[1][1]));
-  const going = last.filter(isLive).length;
-  const words = going
-    ? `${fmt.num(last.length - going)} of ${fmt.num(last.length)}`
+  const live = states.filter(([, , phase]) => phase === 'live').length;
+  const words = live
+    ? `${fmt.num(states.length - live)} of ${fmt.num(states.length)}`
     : parts.map(([k, [n]]) => `${fmt.num(n)} ${k.toLowerCase()}`).join(' · ');
   return (
     <span className="launch-progress">
@@ -494,13 +539,23 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const named = ctx.route.launches;
   const got = useLoad(() => ctx.api.allRuns(mine), [mine], { refresh: tick, keep: true });
   const runs = useMemo(() => got.data?.runs || [], [got.data]);
+  const listed = useMemo(() => got.data?.targets || [], [got.data]);
   const ids = useMemo(
-    () => [...new Set([...runs].sort(newestFirst).map((r) => r.session))].slice(0, 1000),
-    [runs],
+    () =>
+      [
+        ...new Set([
+          ...[...runs].sort(newestFirst).map((r) => r.session),
+          ...listed.map((t) => t.session),
+        ]),
+      ].slice(0, 1000),
+    [runs, listed],
   );
   const known = useSessions(ctx.api, ids);
   const label = useCommandNames(ctx, runs);
-  const all = launches(runs);
+  const titleOf = (l: Launch) =>
+    l.runs[0] ? label(l.runs[0]) : l.targets[0]?.pipeline || 'Command';
+  const fromHere = useMemo(() => got.data?.fromHere || {}, [got.data]);
+  const all = launches(runs, listed, fromHere);
   const groups = all.filter(
     (l) =>
       (STATUS.find(([k]) => k === status) || STATUS[0])[2](l) &&
@@ -512,29 +567,44 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const unsettled = (named || []).filter((l) => !settled.split('\n').includes(l));
   const read = useLaunchTargets(
     ctx.api,
-    named || [],
     unsettled,
     unsettled.every((l) => madeAt.has(l))
       ? unsettled.map((l) => madeAt.get(l)!).sort()[0]
       : undefined,
-    tick,
   );
-  const stands = (named || []).map((l) => settleLaunch(l, made.get(l) || null, read.targets));
+  const targets = targetsOf(read.got, named || []);
+  // A launch made elsewhere that XNAT has no workflow of once read has no runs to wait for, until
+  // the listing of runs shows one.
+  const empty = (named || []).filter(
+    (l) =>
+      !made.has(l) &&
+      !!targets &&
+      !targets.some((t) => t.launch === l) &&
+      !all.some((x) => x.launches.includes(l)),
+  );
+  const counted = (l: string): Counted | undefined => {
+    const here = Object.values(fromHere).find((h) => h.launchIds.includes(l));
+    return here && { taken: here.taken[l] ?? 0, pending: here.pending };
+  };
+  const stands = (named || []).map((l) =>
+    empty.includes(l)
+      ? { live: false, notStarted: [], ended: [], missing: 0 }
+      : settleLaunch(l, made.get(l) || null, targets, counted(l)),
+  );
   const done = (named || []).filter((_, n) => !stands[n].live).join('\n');
   if (named && done !== settled) setSettled(done);
   const notStarted = stands.flatMap((s) => s.notStarted);
   const going = stands.some((s) => s.live);
   const waiting = going && !!named?.some((x) => !all.some((l) => l.launches.includes(x)));
-  const wait = useWaitMs(going);
   usePoll(
     () => setTick((n) => n + 1),
-    wait ?? pollMs(runs.some(isLive)),
-    () => got.busy || read.busy.current,
+    pollMs(runs.some(isLive) || going),
+    () => got.busy,
   );
   const live = going || runs.some(isLive);
   const open =
     groups.find((l) => l.key === picked) || (named || groups.length === 1 ? groups[0] : null);
-  const nameOf = (r: Run) => known.map.get(r.session)?.label || r.session;
+  const nameOf = (r: { session: string }) => known.map.get(r.session)?.label || r.session;
   const projectName = (id: string) => ctx.projects.find((p) => p.id === id)?.name ?? id;
   const rerunLaunch = async (l: Launch) => {
     const failed = toRerun(l.runs, runs);
@@ -651,10 +721,17 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
           {`${fmt.plural(notStarted.length, 'run')} did not start: ${notStarted[0]}`}
         </Notice>
       )}
+      {empty.length > 0 && (
+        <Notice kind="info">
+          {empty.length === 1
+            ? 'No runs found for this launch.'
+            : `No runs found for ${fmt.num(empty.length)} of these launches.`}
+        </Notice>
+      )}
       {read.error && (
         <Notice kind="warning">
           {`Couldn't read how the launches stand: ${read.error.message} `}
-          <button className="link" onClick={() => setTick((n) => n + 1)}>
+          <button className="link" onClick={read.retry}>
             Try again
           </button>
         </Notice>
@@ -700,12 +777,12 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
                           setRun(null);
                         }}
                       >
-                        <b>{label(l.runs[0])}</b>
+                        <b>{titleOf(l)}</b>
                       </button>
                     </td>
                     <td>{l.projects.map(projectName).join(', ')}</td>
                     <td>
-                      <Progress runs={l.runs} />
+                      <Progress launch={l} />
                     </td>
                     <td>{byWho(ctx, l.user)}</td>
                     <td className="num">{shortTime(l.from)}</td>
@@ -719,7 +796,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
               key={open.key}
               ctx={ctx}
               launch={open}
-              label={label(open.runs[0])}
+              label={titleOf(open)}
               rerun={toRerun(open.runs, runs)}
               nameOf={nameOf}
               projectName={projectName}
@@ -778,7 +855,7 @@ function LaunchPanel({
   launch: Launch;
   label: string;
   rerun: Run[];
-  nameOf: (r: Run) => string;
+  nameOf: (r: { session: string }) => string;
   projectName: (id: string) => string;
   run: Run['id'] | null;
   setRun: (id: Run['id'] | null) => void;
@@ -790,7 +867,9 @@ function LaunchPanel({
   busy: boolean;
 }) {
   const going = l.runs.filter(isLive).length;
-  const sessions = new Set(l.runs.map((r) => r.session)).size;
+  const sessions = new Set([...l.runs, ...l.targets].map((r) => r.session)).size;
+  const ran = new Set(l.runs.map((r) => r.workflow));
+  const unrun = l.targets.filter((t) => !ran.has(t.workflow));
   const list = [...l.runs].sort(
     (a, b) =>
       Number(isLive(b)) - Number(isLive(a)) ||
@@ -843,6 +922,22 @@ function LaunchPanel({
                   {k}
                 </Pill>
               </button>
+            </li>
+          );
+        })}
+        {unrun.map((t) => {
+          const [k, tone] = t.phase === 'final' && !t.made ? DID_NOT_START : RUN(t);
+          return (
+            <li key={`wf-${t.workflow}`}>
+              <span className="launch-run">
+                <span className="run-what">
+                  {nameOf(t)}
+                  {t.reason && <span className="muted">{` · ${t.reason}`}</span>}
+                </span>
+                <Pill tone={tone} dot>
+                  {k}
+                </Pill>
+              </span>
             </li>
           );
         })}

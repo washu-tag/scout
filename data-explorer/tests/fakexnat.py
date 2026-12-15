@@ -130,6 +130,8 @@ class FakeXnat:
         # there; and whether its listing fails.
         self.workflows: list[dict] = []
         self.plugin = True
+        # Whether the plugin's listing has each workflow's launch ID (jobId), as since 2026-12.
+        self.job_ids = True
         self.workflows_down = False
         # Projects whose Container Service answers fail, and whether commands' do.
         self.down_projects: set[str] = set()
@@ -471,15 +473,16 @@ class FakeXnat:
             return httpx.Response(404, text="not here")
         if self.workflows_down:
             return httpx.Response(500, text="<html>Status page</html>")
+        known = LISTED_FIELDS if self.job_ids else LISTED_FIELDS - {"jobId"}
         for name in body.get("filters", {}):
-            if name not in LISTED_FIELDS:
+            if name not in known:
                 return httpx.Response(500, text=f"No column corresponding to {name}")
         since = (date.today() - timedelta(days=body["days"])).isoformat()
         rows = [
             {
                 **{k: v for k, v in w.items() if k not in ("login", "jobID")},
                 "createUser": w.get("login", ""),
-                **({"jobId": w["jobID"]} if w.get("jobID") else {}),
+                **({"jobId": w["jobID"]} if w.get("jobID") and self.job_ids else {}),
             }
             for w in sorted(self.workflows, key=lambda w: -int(w["wfid"]))
             if self.reads(user, str(w.get("externalId")))

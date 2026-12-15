@@ -79,7 +79,7 @@ export const rerunScans = (runs: Run[]) => toRerun(runs).flatMap((r) => (r.scan 
 
 export const RERUN = ['Failed', 'Cancelled', 'Did not start'];
 // States of a launch from the worklist that has no run in XNAT yet.
-export const WAITING = ['Starting', 'Did not start', 'Launched'];
+export const WAITING = ['Starting', 'Did not start'];
 /** What a launch went out to run on one session: its bulk launches, the scans XNAT took (null for a
  session command), those it refused, and why it took nothing. */
 export interface Expected {
@@ -89,11 +89,13 @@ export interface Expected {
   error: string | null;
 }
 /** Where a launch stands on a session: going while any target is going or has no workflow yet,
- else settled; why targets didn't start, even while others go; and the targets that ran. */
+ else settled; why targets didn't start, even while others go; the targets that ran; and how many
+ expected targets have no workflow yet, once the targets are read. */
 export interface Settlement {
   live: boolean;
   notStarted: string[];
   ended: LaunchTarget[];
+  missing: number;
 }
 /** The one rule for when a launch is done, from what it expected and the targets XNAT made
  (``undefined`` until read). It is settled once every expected target has ended in a run, ended
@@ -103,7 +105,7 @@ export function settle(e: Expected, targets: LaunchTarget[] | undefined): Settle
     ...Object.values(e.refused),
     ...(e.error && !e.launches.length ? [e.error] : []),
   ];
-  if (!e.launches.length) return { live: false, notStarted: refusals, ended: [] };
+  if (!e.launches.length) return { live: false, notStarted: refusals, ended: [], missing: 0 };
   const ws = (targets || []).filter((t) => e.launches.includes(t.launch));
   const wanted = e.scans ? e.scans.length : 1;
   return {
@@ -113,14 +115,23 @@ export function settle(e: Expected, targets: LaunchTarget[] | undefined): Settle
       ...refusals,
     ],
     ended: ws.filter((t) => t.phase === 'final' && t.made),
+    missing: targets ? Math.max(0, wanted - ws.length) : 0,
   };
 }
+/** What a launch from Data Explorer expects of one of its bulk launches, as the server keeps it:
+ how many targets XNAT took in it, and whether a project of the launch is still to answer. */
+export interface Counted {
+  taken: number;
+  pending: boolean;
+}
 /** Where one bulk launch stands over every session it went to: from what each session expected
- where that is known, else from every target XNAT made, none of which may still be going. */
+ where that is known, else from every target XNAT made, none of which may still be going, and, for
+ a launch from Data Explorer, as many as XNAT took with no project still to answer (``counted``). */
 export function settleLaunch(
   launch: string,
   expected: Record<string, Expected> | null,
   targets: LaunchTarget[] | undefined,
+  counted?: Counted,
 ): Settlement {
   if (expected)
     return Object.entries(expected)
@@ -135,14 +146,19 @@ export function settleLaunch(
           live: a.live || b.live,
           notStarted: [...a.notStarted, ...b.notStarted],
           ended: [...a.ended, ...b.ended],
+          missing: a.missing + b.missing,
         }),
-        { live: false, notStarted: [], ended: [] },
+        { live: false, notStarted: [], ended: [], missing: 0 },
       );
   const ws = targets?.filter((t) => t.launch === launch);
   return {
-    live: !ws || !ws.length || ws.some((t) => t.phase === 'live'),
+    live:
+      !ws ||
+      (counted ? counted.pending || ws.length < counted.taken : !ws.length) ||
+      ws.some((t) => t.phase === 'live'),
     notStarted: (ws || []).filter((t) => t.phase === 'final' && !t.made).map((t) => t.reason),
     ended: (ws || []).filter((t) => t.phase === 'final' && t.made),
+    missing: ws && counted ? Math.max(0, counted.taken - ws.length) : 0,
   };
 }
 
@@ -158,23 +174,30 @@ export const expectedOf = (it: ItemLaunch): Expected => ({
   error: it.launchError ?? null,
 });
 const WORST = ['failed', 'cancelled', 'complete'];
+/** The runs an item's state comes from: those of its last launch from this worklist, by launch ID,
+ or every run of the command on it where it has none. */
+export const ownRuns = (it: ItemLaunch, runs: Run[] | undefined): Run[] =>
+  it.launchedBy ? (runs || []).filter((r) => !!r.launch && r.launch === it.launchId) : runs || [];
 /** A processing item's state. While its last launch from this worklist is going, its going run,
- else starting; once settled, did not start where XNAT refused or gave up on any target, else its
- runs say, or, where XNAT shows the reader none of them, how its targets ended. */
+ else starting; once settled, did not start where XNAT refused or gave up on any target, else the
+ runs of that launch say, or, where XNAT shows the reader none of them, how its targets ended. */
 export function runState(it: ItemLaunch, runs: Run[] | undefined): [string, Tone, RunPhase] {
-  if (!it.launchedBy) return RUN(summary(runs));
+  const own = ownRuns(it, runs);
+  if (!it.launchedBy) return RUN(summary(own));
   const s = settle(expectedOf(it), it.targets);
-  const own = (runs || []).filter((r) => !!r.launch && r.launch === it.launchId);
   if (s.live) {
     const going = own.filter(isLive);
     return going.length ? RUN(summary(going)) : ['Starting', 'indigo', 'live'];
   }
   if (s.notStarted.length) return ['Did not start', 'rose', 'final'];
-  if (own.length || !s.ended.length) return RUN(summary(runs));
+  if (own.length || !s.ended.length) return RUN(summary(own));
   return RUN(
     [...s.ended].sort((a, b) => WORST.indexOf(a.outcome || '') - WORST.indexOf(b.outcome || ''))[0],
   );
 }
+/** Whether a target of an item's last launch has no workflow in XNAT yet, once its targets are
+ read: the one case where it may be run again before it settles. */
+export const noWorkflowYet = (it: ItemLaunch) => settle(expectedOf(it), it.targets).missing > 0;
 /** Why XNAT started nothing, or not everything, of an item's last launch. */
 export const whyNotStarted = (it: ItemLaunch) =>
   settle(expectedOf(it), it.targets).notStarted[0] || '';

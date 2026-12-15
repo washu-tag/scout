@@ -7,7 +7,7 @@ import { fmt } from './format';
 import { annotations } from './dicom';
 import { xnatProject } from './inactive';
 import { RunSheet } from './process';
-import { COMPLETE_AGAIN, cancelRuns, cancelledText, rerunText } from './runview';
+import { COMPLETE_AGAIN, STARTING_AGAIN, cancelledText, cancelRuns, rerunText } from './runview';
 import { pool } from './pool';
 import { launchSummary } from './runs';
 import {
@@ -15,6 +15,8 @@ import {
   WAITING,
   isLive,
   latestOf,
+  noWorkflowYet,
+  ownRuns,
   runState,
   scansToRerun,
   summary,
@@ -151,13 +153,23 @@ function Overview({
     w.kind === 'process' && runMap
       ? w.items.filter((i) => current(i) && stateOf(i)[0] === 'Not run')
       : [];
+  // A scan command reruns a session only where some scan is left to rerun.
   const failed =
     w.kind === 'process' && runMap
-      ? w.items.filter((i) => current(i) && RERUN.includes(stateOf(i)[0]))
+      ? w.items.filter(
+          (i) =>
+            current(i) &&
+            RERUN.includes(stateOf(i)[0]) &&
+            (!onScans || scansToRerun(i, runMap.get(i.id) || []).length > 0),
+        )
       : [];
   const complete =
     w.kind === 'process' && runMap
       ? w.items.filter((i) => current(i) && stateOf(i)[0] === 'Complete')
+      : [];
+  const starting =
+    w.kind === 'process' && runMap
+      ? w.items.filter((i) => current(i) && stateOf(i)[0] === 'Starting' && noWorkflowYet(i))
       : [];
   // A scan command reruns only the scans whose last run did not finish or that did not start.
   const failedScans = (ids: string[]) =>
@@ -472,6 +484,15 @@ function Overview({
                     {`Run on ${fmt.num(notRun.length)} to do`}
                   </button>
                 )}
+                {starting.length > 0 && (
+                  <button
+                    className="btn"
+                    disabled={!w.command || !!launching}
+                    onClick={() => launch(starting, false)}
+                  >
+                    {`Run again on ${fmt.num(starting.length)} starting`}
+                  </button>
+                )}
                 {runs.runs && !notRun.length && !failed.length && complete.length > 0 && (
                   <button
                     className="btn"
@@ -644,7 +665,9 @@ function Overview({
               const s = known.map.get(it.id);
               const gone = goneIds.has(it.id);
               const [l, t] = status(w, it, runMap?.get(it.id));
-              const run = WAITING.includes(l) ? undefined : summary(runMap?.get(it.id));
+              const run = WAITING.includes(l)
+                ? undefined
+                : summary(ownRuns(it, runMap?.get(it.id)));
               const tried = onScans
                 ? fmt.plural(latestOf(runMap?.get(it.id) || []).length, 'scan')
                 : (runMap?.get(it.id)?.length || 0) > 1
@@ -771,9 +794,13 @@ function Overview({
               : `Run ${w.command.label} on ${fmt.plural(launching.sessions.length, 'session')}`
           }
           warn={
-            !launching.rerun && launching.sessions.every((s) => complete.some((i) => i.id === s.id))
-              ? COMPLETE_AGAIN
-              : undefined
+            launching.rerun
+              ? undefined
+              : launching.sessions.every((s) => complete.some((i) => i.id === s.id))
+                ? COMPLETE_AGAIN
+                : launching.sessions.every((s) => starting.some((i) => i.id === s.id))
+                  ? STARTING_AGAIN
+                  : undefined
           }
           canEdit={owner}
           onSave={(patch) => wl.update(patch)}

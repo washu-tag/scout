@@ -11,7 +11,7 @@ import { viewable } from './dicom';
 import { xnatProject } from './inactive';
 import { remember } from './lists';
 import { RunSheet } from './process';
-import { COMPLETE_AGAIN, RunPanel, RunTable, useScanNames } from './runview';
+import { COMPLETE_AGAIN, STARTING_AGAIN, RunPanel, RunTable, useScanNames } from './runview';
 import { launchSummary } from './runs';
 import {
   RERUN,
@@ -19,6 +19,8 @@ import {
   WAITING,
   byScan,
   latestOf,
+  noWorkflowYet,
+  ownRuns,
   runState,
   scansToRerun,
   summary,
@@ -139,7 +141,7 @@ export function Runner({
     );
   const below = !!ctx.route.scan || w.kind !== 'qc';
   const [label, tone] = status(w, item, runs.runs?.get(item.id));
-  const run = WAITING.includes(label) ? undefined : summary(runs.runs?.get(item.id));
+  const run = WAITING.includes(label) ? undefined : summary(ownRuns(item, runs.runs?.get(item.id)));
   const by =
     w.kind === 'process'
       ? run?.user || item.launchedBy
@@ -374,12 +376,34 @@ function QcPanel({
   const value = (s: Scan) =>
     ratings[s.id] || ctx.quality[session.id + '/' + s.id] || s.quality || '';
   const may = maySetQuality(ctx, session);
+  // The scans whose rating XNAT hasn't answered yet: one write a scan at a time, and a verdict
+  // waits for them.
+  const [writing, setWriting] = useState<Set<string>>(() => new Set());
   const rate = (s: Scan, v: string) => {
-    if (readOnly || !may) return;
+    if (readOnly || !may || writing.has(s.id)) return;
+    const before = ratings[s.id];
     setRatings((r) => ({ ...r, [s.id]: v }));
-    ctx.setQuality(session.id, s.id, v, true);
+    setWriting((w) => new Set(w).add(s.id));
+    ctx.setQuality(session.id, s.id, v, true).then((ok) => {
+      setWriting((w) => {
+        const rest = new Set(w);
+        rest.delete(s.id);
+        return rest;
+      });
+      if (!ok)
+        setRatings((r) => {
+          const rest = { ...r };
+          if (before === undefined) delete rest[s.id];
+          else rest[s.id] = before;
+          return rest;
+        });
+    });
   };
   const verdict = (v: 'pass' | 'fail') => {
+    if (writing.size) {
+      ctx.toast('Saving the ratings first. Try again in a moment.');
+      return;
+    }
     const all = Object.fromEntries(list.map((s) => [s.id, value(s)]).filter(([, q]) => q));
     finish({
       state: 'done',
@@ -472,7 +496,7 @@ function QcPanel({
                     <button
                       key={v}
                       role="radio"
-                      disabled={readOnly}
+                      disabled={readOnly || writing.has(cur.id)}
                       aria-checked={value(cur) === v}
                       className={value(cur) === v ? `on q-${t}` : ''}
                       onClick={() => rate(cur, v)}
@@ -711,7 +735,10 @@ function ProcessPanel({
         {w.command &&
           ctx.me.canLaunch &&
           !unknown &&
-          (state === 'Not run' || state === 'Complete' || RERUN.includes(state)) && (
+          (state === 'Not run' ||
+            state === 'Complete' ||
+            (state === 'Starting' && noWorkflowYet(item)) ||
+            (RERUN.includes(state) && (!onScans || failedScans.length > 0))) && (
             <button className="btn sm primary" onClick={() => setLaunching(true)}>
               {state === 'Not run'
                 ? 'Run on this session'
@@ -730,9 +757,7 @@ function ProcessPanel({
               ? `Launched ${since}. Waiting to start.`
               : state === 'Did not start'
                 ? `Launched ${since}, but it didn't start: ${whyNotStarted(item)} `
-                : state === 'Launched'
-                  ? `${nameOf(w, item.launchedBy)} launched it ${since}.`
-                  : 'Not run yet.')}
+                : 'Not run yet.')}
           {!unknown && state === 'Did not start' && (
             <LegacyLink ctx={ctx} path={`/data/experiments/${session.id}?format=html`} cls="link">
               See why in the legacy view
@@ -767,7 +792,13 @@ function ProcessPanel({
           sessions={[session]}
           only={onScans && failedScans.length ? { [session.id]: failedScans } : undefined}
           title={`Run ${w.command.label}`}
-          warn={state === 'Complete' ? COMPLETE_AGAIN : undefined}
+          warn={
+            state === 'Complete'
+              ? COMPLETE_AGAIN
+              : state === 'Starting'
+                ? STARTING_AGAIN
+                : undefined
+          }
           canEdit={w.role === 'owner'}
           onSave={(patch) => wl.update(patch)}
           launchWith={(targets, inputs) => ctx.api.launchList(w.id, targets, inputs)}

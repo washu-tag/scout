@@ -24,6 +24,7 @@ os.environ.setdefault(
 def fresh_listings(monkeypatch):
     """Every test asks XNAT for workflows afresh, not from another test's memo."""
     monkeypatch.setattr(process, "_LISTED", search.Memo(process.LISTING_FRESH))
+    monkeypatch.setattr(process, "_PLUGIN", search.Memo(process.PLUGIN_FRESH))
 
 
 @pytest.fixture
@@ -38,23 +39,45 @@ class MadeLaunches:
     def __init__(self):
         self.rows: list[dict] = []
 
-    async def made(self, username, launch_ids):
-        if not launch_ids:
-            return None
+    async def begin(self, username, projects):
         row = {
             "id": f"made-{len(self.rows) + 1}",
             "username": username,
             "at": datetime.now(UTC),
-            "launchIds": sorted(set(launch_ids)),
+            "projects": dict.fromkeys(projects),
         }
         self.rows.append(row)
         return row["id"]
 
+    async def answer(self, made, project, launch_id, taken):
+        row = next(r for r in self.rows if r["id"] == made)
+        row["projects"][project] = {"launch": launch_id, "taken": taken}
+
+    async def close(self, made):
+        row = next(r for r in self.rows if r["id"] == made)
+        for p, got in row["projects"].items():
+            row["projects"][p] = got or {"launch": "", "taken": 0}
+
+    @staticmethod
+    def shown(row):
+        answered = [a for a in row["projects"].values() if a]
+        return {
+            "id": row["id"],
+            "username": row["username"],
+            "at": row["at"],
+            "launchIds": sorted(a["launch"] for a in answered if a["launch"]),
+            "taken": {a["launch"]: a["taken"] for a in answered if a["launch"]},
+            "pending": len(answered) < len(row["projects"]),
+        }
+
+    async def recent(self, username, days):
+        return [self.shown(r) for r in self.rows if r["username"] == username]
+
     async def of(self, launch_ids):
         return {
-            launch: row
+            launch: self.shown(row)
             for row in self.rows
-            for launch in row["launchIds"]
+            for launch in self.shown(row)["launchIds"]
             if launch in launch_ids
         }
 

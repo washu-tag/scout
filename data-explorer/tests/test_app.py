@@ -646,6 +646,41 @@ def test_a_launch_sends_each_projects_targets_in_one_request(fake):
     assert len(calls) == 2
 
 
+def test_each_projects_launch_is_told_as_soon_as_xnat_answers(fake):
+    import asyncio
+
+    from data_explorer_app import process
+
+    told = []
+
+    class Record:
+        async def start(self, projects):
+            told.append(("start", projects, len(launches(fake))))
+
+        async def answered(self, project, launch, taken):
+            told.append((project, launch, taken, len(launches(fake))))
+
+    fake.users["t"].readable.discard("P3")
+    targets = [("E1", None), ("E3", None), ("E2", None), ("E4", None)]
+    asyncio.run(
+        process.launch(
+            Settings(allow_launch=True),
+            "t",
+            4,
+            "session",
+            targets,
+            {"E1": "P1", "E2": "P2", "E3": "P1", "E4": "P3"},
+            record=Record(),
+        )
+    )
+    assert told == [
+        ("start", ["P1", "P2", "P3"], 0),
+        ("P1", "bulk-1", 2, 1),
+        ("P2", "bulk-2", 1, 2),
+        ("P3", "", 0, 3),
+    ]
+
+
 def test_a_project_refusing_a_launch_keeps_the_other_projects_runs(fake):
     import asyncio
 
@@ -677,6 +712,35 @@ def test_a_project_refusing_a_launch_keeps_the_other_projects_runs(fake):
             )
         )
     assert exc.value.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "allowed, plugin, job_ids, can",
+    [
+        (True, True, True, True),
+        (True, True, False, False),
+        (True, False, True, False),
+        (False, True, True, False),
+    ],
+)
+def test_launching_needs_the_plugins_launch_ids(
+    fake, signed_in, allowed, plugin, job_ids, can
+):
+    fake.plugin, fake.job_ids = plugin, job_ids
+    client = signed_in(allow_launch=allowed)
+    assert client.get("/api/me").json()["canLaunch"] is can
+    asked = [c for c in fake.calls if c[1] == "/xapi/workflows"]
+    assert len(asked) == (1 if allowed else 0)
+    client.get("/api/me")
+    assert len([c for c in fake.calls if c[1] == "/xapi/workflows"]) == len(asked)
+
+
+def test_a_passing_xnat_failure_doesnt_hide_launching(fake, signed_in):
+    client = signed_in(allow_launch=True)
+    fake.workflows_down = True
+    assert client.get("/api/me").json()["canLaunch"] is False
+    fake.workflows_down = False
+    assert client.get("/api/me").json()["canLaunch"] is True
 
 
 def test_the_page_shows_downloads_unless_the_site_hides_them(monkeypatch, signed_in):

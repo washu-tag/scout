@@ -334,9 +334,25 @@ describe('per-view reads', () => {
       {
         method: 'POST',
         url: '/api/worklists/W1/launch',
-        body: { sessions: ['E1'], scans: [{ session: 'E2', scan: '3' }], inputs: { x: '1' } },
+        body: { sessions: ['E1'], scans: { E2: ['3'] }, inputs: { x: '1' } },
       },
     ]);
+  });
+
+  it('sends a launch on scans grouped by session', async () => {
+    const hits = serve({ 'POST /api/process/launch': { launched: 3, failed: 0, messages: [] } });
+    await liveApi().launch(5, 'scan', [
+      { session: 'E1', scan: '3' },
+      { session: 'E1', scan: '4' },
+      { session: 'E2', scan: '3' },
+    ]);
+    expect(hits[0].body).toEqual({
+      wrapperId: 5,
+      root: 'scan',
+      sessions: [],
+      scans: { E1: ['3', '4'], E2: ['3'] },
+      inputs: {},
+    });
   });
 
   it('reads a request in plain words on the server alone', async () => {
