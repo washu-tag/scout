@@ -381,7 +381,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const nameOf = (r: Run) => known.map.get(r.session)?.label || r.session;
   const projectName = (id: string) => ctx.projects.find((p) => p.id === id)?.name ?? id;
   const rerunLaunch = async (l: Launch) => {
-    const failed = toRerun(l, runs);
+    const failed = toRerun(l.runs, runs);
     const sessions = [...new Set(failed.map((r) => r.session))]
       .map((id) => known.map.get(id))
       .filter((s): s is Session => !!s);
@@ -552,7 +552,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
               ctx={ctx}
               launch={open}
               label={label(open.runs[0])}
-              rerun={toRerun(open, runs)}
+              rerun={toRerun(open.runs, runs)}
               nameOf={nameOf}
               projectName={projectName}
               run={run}

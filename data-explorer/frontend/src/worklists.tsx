@@ -33,10 +33,10 @@ import {
   byScan,
   isLive,
   justLaunched,
-  latest,
+  latestOf,
+  rerunScans,
   runState,
   summary,
-  unfinished,
   when,
 } from './runmodel';
 import type {
@@ -1128,21 +1128,14 @@ function Overview({
   // A scan command reruns only the scans whose last run did not finish.
   const failedScans = (ids: string[]) =>
     Object.fromEntries(
-      ids
-        .map((id) => [
-          id,
-          latest(runMap?.get(id))
-            .filter((r) => unfinished(r.status) && r.scan)
-            .map((r) => r.scan!),
-        ])
-        .filter(([, scans]) => scans.length),
+      ids.map((id) => [id, rerunScans(runMap?.get(id) || [])]).filter(([, scans]) => scans.length),
     );
   const running =
     w.kind === 'process' && runMap
       ? w.items.flatMap((i) => {
           const s = known.map.get(i.id);
           return s
-            ? latest(runMap.get(i.id))
+            ? latestOf(runMap.get(i.id) || [])
                 .filter(isLive)
                 .map((run) => ({ project: xnatProject(s), run }))
             : [];
@@ -1600,7 +1593,7 @@ function Overview({
               const [l, t] = status(w, it, runMap?.get(it.id), me);
               const run = WAITING.includes(l) ? undefined : summary(runMap?.get(it.id));
               const tried = onScans
-                ? fmt.plural(latest(runMap?.get(it.id)).length, 'scan')
+                ? fmt.plural(latestOf(runMap?.get(it.id) || []).length, 'scan')
                 : (runMap?.get(it.id)?.length || 0) > 1
                   ? fmt.plural(runMap!.get(it.id)!.length, 'run')
                   : '';
@@ -2427,10 +2420,8 @@ function ProcessPanel({
   const [state] = runState(ctx.me.username, item, all);
   const onScans = w.command?.level === 'scan';
   const scanNames = useScanNames(ctx, session, onScans);
-  const failedScans = latest(all)
-    .filter((r) => unfinished(r.status) && r.scan)
-    .map((r) => r.scan!);
-  const failedRun = latest(all).find((r) => RUN(r.status)[0] === 'Failed')?.id ?? null;
+  const failedScans = rerunScans(all);
+  const failedRun = latestOf(all).find((r) => RUN(r.status)[0] === 'Failed')?.id ?? null;
   const [picked, setPicked] = useState<Run['id'] | null>(failedRun);
   const runStatus = run?.status;
   const prev = useRef(runStatus);

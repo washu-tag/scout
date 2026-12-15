@@ -31,21 +31,10 @@ export const when = (at: number | string | null | undefined) => {
   return isNaN(t) ? '' : new Date(t).toISOString();
 };
 
-/** A session's runs, newest first, as the latest on each thing they ran on: the session itself,
- or each scan. */
-export const latest = (runs: Run[] | undefined): Run[] => {
-  const seen = new Set<string>();
-  return (runs || []).filter((r) => {
-    const key = r.scan ?? '';
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-};
 /** The run that stands for a session's state: one still going, else one that did not finish,
  else the newest. */
 export const summary = (runs: Run[] | undefined): Run | undefined => {
-  const l = latest(runs);
+  const l = latestOf(runs || []);
   return l.find((r) => RUN(r.status)[2] === 'live') || l.find((r) => unfinished(r.status)) || l[0];
 };
 
@@ -67,29 +56,25 @@ export const byScan = (runs: Run[]) =>
 export const newestFirst = (a: Run, b: Run) =>
   launchedAt(b) - launchedAt(a) || (Number(b.id) || 0) - (Number(a.id) || 0);
 
-/** The latest run of each command on each session or scan. */
+const target = (r: Run) => `${r.wrapperId}:${r.session}:${r.scan ?? ''}`;
+/** The latest run of each command on each session or scan, newest first. */
 export const latestOf = <T extends Run>(runs: T[]) => {
   const seen = new Set<string>();
   return [...runs].sort(newestFirst).filter((r) => {
-    const key = `${r.wrapperId}:${r.session}:${r.scan ?? ''}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
+    if (seen.has(target(r))) return false;
+    seen.add(target(r));
     return true;
   });
 };
 
-/** A launch's runs to run again: those that failed or were cancelled, unless a later run of the
- same command on the same session or scan is going or finished. */
-export const toRerun = <T extends Run>(l: { runs: T[] }, all: Run[]) => {
-  const newest = new Map(
-    latestOf(all).map((r) => [`${r.wrapperId}:${r.session}:${r.scan ?? ''}`, r]),
-  );
-  return latestOf(l.runs).filter(
-    (r) =>
-      unfinished(r.status) &&
-      newest.get(`${r.wrapperId}:${r.session}:${r.scan ?? ''}`)?.id === r.id,
-  );
+/** Runs to run again: those that failed or were cancelled, unless a later run of the same command
+ on the same session or scan, among ``all``, is going or finished. */
+export const toRerun = <T extends Run>(runs: T[], all: Run[] = runs) => {
+  const newest = new Map(latestOf(all).map((r) => [target(r), r]));
+  return latestOf(runs).filter((r) => unfinished(r.status) && newest.get(target(r))?.id === r.id);
 };
+/** The scans whose last run to rerun, for a scan command. */
+export const rerunScans = (runs: Run[]) => toRerun(runs).flatMap((r) => (r.scan ? [r.scan] : []));
 
 export const RERUN = ['Failed', 'Cancelled', 'Did not start'];
 // States of a launch from the worklist that has no run in XNAT yet.
