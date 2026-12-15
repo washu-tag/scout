@@ -144,9 +144,13 @@ async def launch_worklist(
                     started,
                 )
             except db.OUTAGES:
+                if not found["launched"]:
+                    raise
                 if not failed:
                     unrecorded(user.username)
                 failed = True
+    if failed and not found["launched"]:
+        raise HTTPException(503, db.UNAVAILABLE)
     answer = {**found, "launchedAt": at, "launchedBy": user.username}
     return {**answer, "unrecorded": UNRECORDED} if failed else answer
 

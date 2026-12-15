@@ -1249,6 +1249,25 @@ def test_a_launch_xnat_took_is_answered_though_it_couldnt_be_recorded(
     assert caplog.text.count("couldn't record") == 1
 
 
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_a_launch_xnat_took_nothing_of_answers_503_when_it_couldnt_be_recorded(
+    as_user, launches, monkeypatch
+):
+    launches.sessions["E1"] = Session("E1", "xnat:ctSessionData", "P1", "E1", "S", "S")
+    launches.scans["E1"] = [{"ID": "4", "type": "FLAIR", "series_description": "AX"}]
+    alice = as_user("alice")
+    scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
+    wid = make(alice, kind="process", command={**scan, "scans": "mprage"})
+
+    async def down(*args, **kwargs):
+        raise PoolTimeout("Postgres is out of reach")
+
+    monkeypatch.setattr(alice.app.state.worklists, "launched", down)
+    answer = alice.post(f"/api/worklists/{wid}/launch", json={"scans": {"E1": ["4"]}})
+    assert answer.status_code == 503
+    assert bulk(launches) == []
+
+
 @pytest.mark.parametrize("outage", [PoolTimeout, psycopg.OperationalError])
 def test_a_database_outage_answers_503_but_spares_what_is_only_recorded(
     as_user, monkeypatch, outage

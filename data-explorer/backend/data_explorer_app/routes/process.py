@@ -6,7 +6,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
-from .. import notices, process, search, xnat
+from .. import db, notices, process, search, xnat
 from ..auth import CurrentUser
 from ..delivery import UNRECORDED, Mine, Recorder
 from .deps import AsViewer, Config, Made, Notices, projects_of
@@ -225,4 +225,6 @@ async def launch(
         )
     finally:
         await record.close()
+    if record.failed and not found["launched"]:
+        raise HTTPException(503, db.UNAVAILABLE)
     return {**found, "unrecorded": UNRECORDED} if record.failed else found
