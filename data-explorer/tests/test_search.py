@@ -782,17 +782,24 @@ def test_a_type_xnat_cannot_search_is_left_out_of_a_view_and_named(fake, caplog)
     assert exc.value.status_code == 502
 
 
-def test_a_check_fails_only_when_a_type_xnat_skipped_could_hold_what_is_missing(
+def test_sessions_a_skipped_type_could_hold_are_looked_up_in_xnats_listing(
     fake, signed_in
 ):
     client = signed_in("alice")
     assert client.get("/api/sessions/E99").status_code == 404
     fake.broken.add(CT)
     assert client.get("/api/sessions/E00").json()["xsiType"] == MR
-    found = client.post("/api/sessions/lookup", json={"ids": ["E00", "E02"]})
-    assert [s["id"] for s in found.json()["sessions"]] == ["E00", "E02"]
+    found = client.post("/api/sessions/lookup", json={"ids": ["E00", "E01", "E99"]})
+    assert [(s["id"], s["xsiType"]) for s in found.json()["sessions"]] == [
+        ("E00", MR),
+        ("E01", CT),
+    ]
+    assert client.get("/api/sessions/E01").json()["xsiType"] == CT
+    assert client.get("/api/sessions/E99").status_code == 404
+    listed = [c[2] for c in fake.calls if c[1] == "/data/experiments"]
+    assert listed and all("E00" not in c["ID"].split(",") for c in listed)
+    fake.listing_down = True
     for asked in (
-        client.get("/api/sessions/E01"),
         client.get("/api/sessions/E99"),
         client.post("/api/sessions/lookup", json={"ids": ["E00", "E01"]}),
     ):

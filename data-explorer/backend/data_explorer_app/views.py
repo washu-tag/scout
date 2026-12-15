@@ -9,7 +9,9 @@ from fastapi import HTTPException
 
 from . import search, xnat
 from .search import (
+    EXTRA_COLUMNS,
     INACTIVE_ID,
+    REST_COLUMNS,
     SUBJECT,
     Filters,
     Searches,
@@ -19,6 +21,8 @@ from .search import (
     contains,
     criterion,
     in_projects,
+    is_session,
+    rest_session,
     session_columns,
     subject_columns,
 )
@@ -26,8 +30,6 @@ from .search import (
 SESSION_FACETS = ("modality", "date")
 FIND_FACETS = ("modality", "project", "date")
 SUBJECT_SORTS = ("label", "inserted")
-REST_COLUMNS = "ID,label,project,date,xsiType,subject_ID,subject_label,insert_date"
-EXTRA_COLUMNS = ",modality,dcmAccessionNumber,session_type"
 # With only these columns, a project's listing names its sessions by their labels there.
 PROJECT_LABEL_COLUMNS = "ID,label,project,subject_label"
 QUICK_PROJECTS, QUICK_SUBJECTS, QUICK_SESSIONS = 8, 10, 10
@@ -269,27 +271,6 @@ async def _merged_subjects(
     }
 
 
-def rest_session(r: dict) -> dict[str, str]:
-    xsi = str(r.get("xsiType") or "")
-    return {
-        "id": str(r.get("ID") or ""),
-        "label": str(r.get("label") or ""),
-        "project": str(r.get("project") or ""),
-        "subjectId": str(r.get("subject_ID") or ""),
-        "subjectLabel": str(r.get("subject_label") or ""),
-        "date": str(r.get("date") or ""),
-        "modality": str(r.get("modality") or search.MODALITY_OF.get(xsi.lower(), "")),
-        "accession": str(r.get("dcmAccessionNumber") or ""),
-        "type": str(r.get("session_type") or ""),
-        "inserted": str(r.get("insert_date") or ""),
-        "xsiType": xsi,
-    }
-
-
-def _is_session(r: dict) -> bool:
-    return str(r.get("xsiType") or "").lower().endswith("sessiondata")
-
-
 async def _listing(viewer: Viewer, path: str, params: dict[str, str]) -> list[dict]:
     try:
         found = await xnat.json_get(viewer.settings, viewer.token, path, params)
@@ -318,7 +299,7 @@ async def _experiments(viewer: Viewer, path: str, params: dict[str, str]) -> lis
         if exc.status_code not in (400, 502):
             raise
         rows = await _listing(viewer, path, {**params, "columns": REST_COLUMNS})
-    return [rest_session(r) for r in rows if _is_session(r)]
+    return [rest_session(r) for r in rows if is_session(r)]
 
 
 async def subject_sessions(viewer: Viewer, project: str, subject: str) -> dict:

@@ -823,6 +823,58 @@ def _facet_name(header: str) -> str:
 # Sessions as the page shows them.
 
 
+REST_COLUMNS = "ID,label,project,date,xsiType,subject_ID,subject_label,insert_date"
+EXTRA_COLUMNS = ",modality,dcmAccessionNumber,session_type"
+# Sessions asked for at once by ID in a REST listing, to keep its address short.
+LISTED_IDS = 100
+
+
+def rest_session(r: dict) -> dict[str, str]:
+    xsi = str(r.get("xsiType") or "")
+    return {
+        "id": str(r.get("ID") or ""),
+        "label": str(r.get("label") or ""),
+        "project": str(r.get("project") or ""),
+        "subjectId": str(r.get("subject_ID") or ""),
+        "subjectLabel": str(r.get("subject_label") or ""),
+        "date": str(r.get("date") or ""),
+        "modality": str(r.get("modality") or MODALITY_OF.get(xsi.lower(), "")),
+        "accession": str(r.get("dcmAccessionNumber") or ""),
+        "type": str(r.get("session_type") or ""),
+        "inserted": str(r.get("insert_date") or ""),
+        "xsiType": xsi,
+    }
+
+
+def is_session(r: dict) -> bool:
+    return str(r.get("xsiType") or "").lower().endswith("sessiondata")
+
+
+async def _listed(viewer: Viewer, ids: list[str]) -> list[dict]:
+    """These sessions as XNAT's REST listing gives them to the user, by ID."""
+    out = []
+    for chunk in _chunks(ids, LISTED_IDS):
+        params = {"ID": ",".join(chunk), "format": "json"}
+        try:
+            found = await xnat.json_get(
+                viewer.settings,
+                viewer.token,
+                "/data/experiments",
+                {**params, "columns": REST_COLUMNS + EXTRA_COLUMNS},
+            )
+        except HTTPException as exc:
+            if exc.status_code not in (400, 502):
+                raise
+            found = await xnat.json_get(
+                viewer.settings,
+                viewer.token,
+                "/data/experiments",
+                {**params, "columns": REST_COLUMNS},
+            )
+        out += [rest_session(r) for r in xnat.result_rows(found) if is_session(r)]
+    return out
+
+
 def session(row: dict, part: Part, project: str | None = None) -> dict[str, str]:
     def value(header: str) -> str:
         key = part.keys.get(header)
@@ -1020,7 +1072,8 @@ async def lookup(viewer: Viewer, ids: list[str]) -> list[dict]:
     """The sessions among `ids` the user can read, in the order asked, each under its own
     project if the user can open it, else under a project it is shared into. One search per
     session type, by an OR of IDs. When a session isn't found and XNAT couldn't search one of
-    the types, whether the user can read it is unknown, so this fails."""
+    the types, the missing ones are read from XNAT's REST listing, and this fails only when
+    that fails too."""
     ids = session_ids(ids)
     if not ids or not viewer.types:
         return []
@@ -1032,9 +1085,13 @@ async def lookup(viewer: Viewer, ids: list[str]) -> list[dict]:
 
     found, skipped = await per_type(viewer.types, one)
     unique = {s["id"]: s for rows in found for s in rows if s["id"] in set(ids)}
+    if skipped and len(unique) < len(ids):
+        try:
+            more = await _listed(viewer, [i for i in ids if i not in unique])
+        except HTTPException:
+            raise HTTPException(502, SEARCH_FAILED) from None
+        unique.update((s["id"], s) for s in more if s["id"] in set(ids))
     sessions = [unique[i] for i in ids if i in unique]
-    if skipped and len(sessions) < len(ids):
-        raise HTTPException(502, SEARCH_FAILED)
     await relabel(viewer, sessions, viewer.readable)
     return sessions
 
