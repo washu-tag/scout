@@ -374,7 +374,7 @@ class Executor:
         if kind is not AccountKind.MANAGED:
             return _LiveAccount(kind, links)
         flags = self._flags(login)
-        users = {u: self.kc.user(u, details=True) for u in sorted(links)}
+        users = {u: self.kc.user(u) for u in sorted(links)}
         progress.keycloak_read = True
         return _LiveAccount(kind, links, flags, users)
 
@@ -418,10 +418,6 @@ class Executor:
         verdict = live_enable_verdict(live.kind, live.flags, users)
         if verdict in (EnableVerdict.NOT_APPROVED, EnableVerdict.NOTHING):
             return base
-        if verdict is EnableVerdict.GUARD_BLOCKS:
-            return replace(
-                base, outcome=Outcome.BLOCKED, blocked=BlockReason.REUSE_GUARD
-            )
         flags = live.flags
         if verdict is EnableVerdict.ENABLE:
             try:
@@ -452,7 +448,7 @@ class Executor:
         self, change: AccountChange, protected: frozenset[str], progress: _Progress
     ) -> AccountResult:
         user, login = change.user, change.login
-        live = self.kc.user(user, details=True, names=True)
+        live = self.kc.user(user, names=True)
         progress.keycloak_read = True
         base = AccountResult(Outcome.DROPPED, keycloak_read=True)
         verdict = live_create_verdict(user, live, login, None, False, False, protected)

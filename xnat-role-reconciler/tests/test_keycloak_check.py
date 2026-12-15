@@ -286,9 +286,7 @@ def group_reads(world) -> list[str]:
 
 def kc_member(world, user: str) -> KcMember:
     u = world.kc.users[user]
-    return KcMember(
-        u.enabled, u.created, *profile_digest(u.first_name, u.last_name, u.email)
-    )
+    return KcMember(u.enabled, *profile_digest(u.first_name, u.last_name, u.email))
 
 
 @pytest.mark.parametrize(

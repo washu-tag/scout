@@ -606,10 +606,10 @@ def unverified(world):
         pytest.param(
             [DISABLED],
             lambda w: setattr(w.xnat.accounts["ann"], "last_modified", 0),
-            result(Outcome.BLOCKED, blocked=BlockReason.REUSE_GUARD, **ENABLED_ANN),
-            LIVE_READ,
+            result(Outcome.APPLIED, enable_confirmed=True, **ENABLED_ANN),
+            [*LIVE_READ, *ENABLE_WRITE],
             NONE,
-            id="guard-blocks",
+            id="enable-whatever-last-modified",
         ),
         pytest.param(
             [Person("ann", groups=(), account="disabled")],

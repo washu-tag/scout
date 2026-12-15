@@ -3302,6 +3302,7 @@ class TestBackgroundShare:
 
 LIVE, DRY, OFF = AccountSyncMode.LIVE, AccountSyncMode.DRY_RUN, AccountSyncMode.OFF
 ANN = Person("ann")
+NEW_ANN = Person("ann", account=None)
 POST = "POST /xapi/users"
 SETTLE = World.settle
 TICK = World.tick
@@ -3544,7 +3545,7 @@ SCENARIOS = [
     pytest.param(
         [Person("ann", login="ann_old")],
         [
-            fault("GET", "authDetails/ann_old/$", 500),
+            fault("GET", "authDetails/ann_old/$", 400),
             lambda w: setattr(w.xnat, "fail_link_save", True),
             SETTLE,
             TICK,
@@ -3569,17 +3570,38 @@ SCENARIOS = [
     ),
     pytest.param(
         [ANN],
+        [SETTLE, leave("ann"), TICK, recreate("ann"), TICK],
+        [put("ann", "enabled", False), put("ann", "enabled", True)],
+        {},
+        id="recreated-user-enabled-again",
+    ),
+    pytest.param(
+        [Person("ann", account=None), Person("bob")],
         [
+            fault("GET", "authDetails/bob/$", 500, times=2),
             SETTLE,
-            leave("ann"),
+            so_far(),
             TICK,
-            recreate("ann"),
             TICK,
-            no_requests_about("ann"),
+            TICK,
         ],
-        [put("ann", "enabled", False)],
-        {("ann", "ann"): "reuse_guard"},
-        id="guard-blocked-no-requests",
+        [POST],
+        {},
+        id="create-waits-for-a-failed-link-read",
+    ),
+    pytest.param(
+        [Person("ann", account=None), Person("bob")],
+        [fault("GET", "authDetails/bob/$", 500, times=20), SETTLE, TICK, TICK],
+        [],
+        {},
+        id="no-create-while-a-link-read-keeps-failing",
+    ),
+    pytest.param(
+        [NEW_ANN, Person("zed", account=None)],
+        [before("GET", "authDetails/ann/$", unlinked("ann")), SETTLE],
+        [POST],
+        {("ann", "ann"): "login_taken"},
+        id="account-without-link-does-not-hold-creates",
     ),
     pytest.param(
         [Person("ann", groups=(SCOUT_USER, SCOUT_ADMIN))],
@@ -3622,27 +3644,6 @@ SCENARIOS = [
         [POST, "PUT /xapi/users/ann/roles/Administrator"],
         {},
         id="grant-a-check-after-the-create",
-    ),
-    pytest.param(
-        [ANN],
-        [
-            SETTLE,
-            leave("ann"),
-            TICK,
-            recreate("ann"),
-            TICK,
-            so_far(
-                put("ann", "enabled", False), blocked={("ann", "ann"): "reuse_guard"}
-            ),
-            by_hand("ann", "enabled", True),
-            TICK,
-            TICK,
-            wait(QUARTER),
-            TICK,
-        ],
-        [put("ann", "enabled", False)],
-        {},
-        id="hand-enable-after-reuse-block-stays-enabled",
     ),
     pytest.param(
         [ANN],
@@ -3779,8 +3780,7 @@ def test_two_workers_overlap(live):
     first = live.worker
     live.settle()
     second = live.new_worker()
-    while second.step() == 0:
-        pass
+    live.step_until(lambda wait: wait != 0, worker=second)
 
     def second_runs_its_create():
         for _ in range(50):
@@ -3922,8 +3922,7 @@ def test_queue_removal_before_disables(world):
     world.xnat.log.clear()
     world.play(leave("d1"), leave("d2"), leave("d3"))
     world.clock.advance(world.tuning.check_interval)
-    while not world.xnat.writes():
-        world.worker.step()
+    world.step_until(lambda _: bool(world.xnat.writes()))
     world.play(leave("adm", SCOUT_ADMIN), TICK)
     assert account_writes(world) == [
         put("d1", "enabled", False),
@@ -3937,15 +3936,15 @@ ADMIN_ANN = Person("ann", groups=(SCOUT_USER, SCOUT_ADMIN), account="disabled")
 GRANT_ANN = "PUT /xapi/users/ann/roles/Administrator"
 
 
-def guard_fails(login):
-    return lambda w: setattr(w.xnat.accounts[login], "last_modified", 0)
-
-
 @pytest.mark.parametrize(
     ("mode", "people", "steps", "writes"),
     [
         pytest.param(
-            LIVE, [ADMIN_ANN], [guard_fails("ann"), SETTLE, TICK], [], id="disabled"
+            LIVE,
+            [ADMIN_ANN],
+            [fault("PUT", "/enabled/true$", 500, times=50), SETTLE, TICK],
+            [put("ann", "enabled", True)] * 2,
+            id="disabled",
         ),
         pytest.param(
             LIVE,
@@ -3982,7 +3981,7 @@ def guard_fails(login):
         pytest.param(
             DRY,
             [ADMIN_ANN],
-            [guard_fails("ann"), SETTLE, TICK],
+            [SETTLE, TICK],
             [GRANT_ANN],
             id="dry-run-grants-as-before",
         ),
@@ -4329,8 +4328,14 @@ def failures(world) -> dict[tuple[str, str], int]:
 
 
 ENABLE_ANN = put("ann", "enabled", True)
-NEW_ANN = Person("ann", account=None)
 DISABLED_ANN = Person("ann", account="disabled")
+UNANSWERED = (
+    ("502", 502),
+    ("503", 503),
+    ("504", 504),
+    ("timeout", httpx.ReadTimeout("slow")),
+    ("connect-error", httpx.ConnectError("refused")),
+)
 
 
 @pytest.mark.parametrize(
@@ -4342,11 +4347,34 @@ DISABLED_ANN = Person("ann", account="disabled")
             ([POST] * 3, {("ann", "ann"): "repeated_failure"}, {}),
             id="create-three-failures",
         ),
+        *(
+            pytest.param(
+                [NEW_ANN],
+                [
+                    fault("POST", "/xapi/users$", answer, times=3),
+                    SETTLE,
+                    TICK,
+                    TICK,
+                    TICK,
+                ],
+                ([POST] * 4, {}, {}),
+                id=f"create-{name}-not-counted",
+            )
+            for name, answer in UNANSWERED
+        ),
         pytest.param(
             [NEW_ANN],
-            [fault("POST", "/xapi/users$", 503, times=5), SETTLE, TICK, TICK, TICK],
+            [
+                fault("POST", "/xapi/users$", 500, times=3),
+                SETTLE,
+                TICK,
+                lambda w: w.worker._link_read_failed("zed", 500),
+                TICK,
+                lambda w: w.worker.copy.set_links("zed", frozenset()),
+                TICK,
+            ],
             ([POST] * 3, {("ann", "ann"): "repeated_failure"}, {}),
-            id="create-unavailable-counted",
+            id="create-count-survives-a-held-check",
         ),
         pytest.param(
             [DISABLED_ANN],
@@ -4450,6 +4478,167 @@ def test_counted_failures(world, people, steps, expected):
     """A create call or an enable failing 3 times within 30 minutes blocks."""
     writes, blocked = play_case(world, people, steps)
     assert (writes, blocked, failures(world)) == expected
+
+
+@pytest.mark.parametrize("answer", [pytest.param(a, id=name) for name, a in UNANSWERED])
+def test_unanswered_create_reaches_the_failed_change_metric(world, answer):
+    """An unanswered create call blocks no one but still feeds the
+    failed-change alert."""
+    steps = [fault("POST", "/xapi/users$", answer, times=3), SETTLE, TICK, TICK, TICK]
+    writes, blocked = play_case(world, [NEW_ANN], steps)
+    failed = world.metric(
+        "account_change_failures_total", action="create", reason="outcome_unknown"
+    )
+    assert (failed, blocked) == (3.0, {})
+
+
+def queued_creates(world) -> list[str]:
+    return [key[2] for key in queued(world, "account") if key[1] == "create"]
+
+
+@pytest.mark.parametrize(
+    ("people", "seeded"),
+    [
+        pytest.param([NEW_ANN], {"ann": 2}, id="keeps-counts-and-logs-nothing"),
+        pytest.param(
+            [Person(f"u{i:02}", account=None) for i in range(50)], {}, id="many-creates"
+        ),
+    ],
+)
+def test_send_time_hold(live, caplog, people, seeded):
+    """A failed link read found at send time drops the queued create calls
+    silently; the next Keycloak check plans them again."""
+    live.people(*people)
+    live.step_until(lambda _: bool(queued_creates(live)))
+    w = live.worker
+    for user, count in seeded.items():
+        w.account_failures[(AccountAction.CREATE, user)] = [live.clock.now()] * count
+    before_failures = dict(w.account_failures)
+    w._link_read_failed("zed", 500)
+    w.streak["xnat"] = 1
+    streak = w.streak.copy()
+    rendered = live.metrics.render()
+    caplog.clear()
+    w.step()
+    assert (
+        account_writes(live),
+        queued_creates(live),
+        w.account_failures,
+        w.streak,
+        live.metrics.render(),
+        [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO],
+    ) == ([], [], before_failures, streak, rendered, [])
+
+
+def first_reads(world, logins) -> dict[str, float]:
+    """The clock at the first auth-link read of each login, with the worker
+    run on the fake clock."""
+    found: dict[str, float] = {}
+    mark = len(world.xnat.log)
+
+    def all_read(wait: float) -> bool:
+        nonlocal mark
+        for _, p in world.xnat.log[mark:]:
+            for login in logins:
+                if p.endswith(f"/authDetails/{login}/"):
+                    found.setdefault(login, world.clock.now())
+        mark = len(world.xnat.log)
+        world.clock.advance(wait)
+        return found.keys() == set(logins)
+
+    world.step_until(all_read, max_steps=3000)
+    return found
+
+
+BOB_OUT = Person("bob", groups=(), account="disabled")
+BOB_FAILS = fault("GET", "authDetails/bob/$", 500, times=50)
+
+
+def bob_holds_administrator(w):
+    w.xnat.accounts["bob"].roles.add("Administrator")
+
+
+@pytest.mark.parametrize(
+    ("mode", "people", "steps", "expected"),
+    [
+        pytest.param(
+            LIVE,
+            [NEW_ANN, BOB_OUT],
+            [BOB_FAILS, SETTLE],
+            {"bob": "check_interval"},
+            id="live-create-held-60s",
+        ),
+        pytest.param(
+            LIVE,
+            [ANN, BOB_OUT],
+            [BOB_FAILS, SETTLE],
+            {"bob": "pending_read_interval"},
+            id="live-nothing-held-900s",
+        ),
+        pytest.param(
+            LIVE,
+            [Person("ann", account=None, profile=False), BOB_OUT],
+            [BOB_FAILS, SETTLE],
+            {"bob": "pending_read_interval"},
+            id="live-only-blocked-user-900s",
+        ),
+        pytest.param(
+            LIVE,
+            [NEW_ANN, Person("zed", account=None), BOB_OUT],
+            [
+                before("GET", "authDetails/ann/$", unlinked("ann")),
+                SETTLE,
+                join("yan"),
+                BOB_FAILS,
+                lambda w: w.worker._link_read_failed("bob", 500),
+                TICK,
+            ],
+            {"ann": "pending_read_interval", "bob": "check_interval"},
+            id="live-re-read-without-failure-900s",
+        ),
+        pytest.param(
+            DRY,
+            [NEW_ANN, BOB_OUT],
+            [BOB_FAILS, SETTLE],
+            {"bob": "pending_read_interval"},
+            id="dry-run-900s",
+        ),
+        pytest.param(
+            OFF,
+            [ANN, BOB_OUT],
+            [BOB_FAILS, SETTLE],
+            {"bob": "pending_read_interval"},
+            id="off-900s",
+        ),
+        pytest.param(
+            OFF,
+            [ANN, BOB_OUT],
+            [bob_holds_administrator, BOB_FAILS, SETTLE],
+            {"bob": "check_interval"},
+            id="holder-60s",
+        ),
+    ],
+)
+def test_link_retry_interval(world, mode, people, steps, expected):
+    """A failed auth-link read is read again after a minute while its login
+    holds a mapped role, or while account sync is live and holds a create
+    call; otherwise after `pending_read_interval`."""
+    world.mode = mode
+    world.people(*people)
+    world.play(*steps)
+    last = {login: world.worker.last_attempt[("links", login)] for login in expected}
+    reads = first_reads(world, list(expected))
+    assert {
+        login: pytest.approx(reads[login] - last[login], abs=1) for login in expected
+    } == {login: getattr(world.tuning, name) for login, name in expected.items()}
+
+
+def test_failing_link_read_counts_toward_reads_failing(live):
+    """While a create call is held, the failing read repeats every Keycloak
+    check, so `read_failures_total{call="links"}` passes the alert's 3.5 an
+    hour."""
+    play_case(live, [NEW_ANN, BOB_OUT], [BOB_FAILS, SETTLE, TICK, TICK, TICK, TICK])
+    assert live.samples("read_failures_total")["call=links"] == 5.0
 
 
 PROFILE = ("Zelda", "Quuxley", "zq@example.org")
@@ -4656,7 +4845,6 @@ def blocked_users(**counts) -> dict[str, float]:
         "no_profile",
         "protected_login",
         "repeated_failure",
-        "reuse_guard",
     )
     return {f"reason={r}": float(counts.get(r, 0)) for r in reasons}
 
