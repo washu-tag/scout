@@ -26,7 +26,12 @@ export default defineConfig({
     ],
   },
   worker: { format: 'es' },
-  build: { outDir: '../backend/data_explorer_app/static', emptyOutDir: true },
+  build: {
+    outDir: '../backend/data_explorer_app/static',
+    emptyOutDir: true,
+    // The CSP takes fonts only from the app, so none may become a data: URL.
+    assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined),
+  },
   server: { proxy: { '/api': 'http://127.0.0.1:8001' } },
   test: {
     projects: [
