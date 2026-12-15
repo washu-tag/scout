@@ -7,11 +7,10 @@
 > (*account sync*), switched off by default. Requirement 10 and the load figures gain the
 > reads and XNAT requests of account sync. While account sync is live, a pending user
 > usually gets an account at a following Keycloak check instead of at a first sign-in, ADR
-> 0049's blocked-user alert replaces the pending-user alert, a reused Keycloak username
-> usually no longer reaches the old account, and the consequences below for a grant to a
-> pending user, for script-only users, and for the accounts of deleted or renamed users
-> no longer hold, apart from XNAT sessions that are already open, which ADR 0049 leaves
-> out of its scope.
+> 0049's blocked-user alert replaces the pending-user alert, and the consequences below
+> for a grant to a pending user, for script-only users, and for the accounts of deleted or
+> renamed users no longer hold, apart from XNAT sessions that are already open, which ADR
+> 0049 leaves out of its scope.
 
 ## Context
 
@@ -240,7 +239,9 @@ holder list it read for that mapping; every change still waits for its live read
 stale list can delay a change but never cause a wrong one. Until a mapping's first holder
 read succeeds, the reconciler changes nothing for that mapping. A failed read of an
 account's auth links is repeated 60 seconds later when the account holds a mapped XNAT
-site role, and 15 minutes later otherwise.
+site role, and 15 minutes later otherwise. (Amended by ADR 0049: while account sync is
+live and an enabled approved Scout user who is not a blocked user has no account, the read
+is repeated 60 seconds later.)
 
 When every request to XNAT, or every request to Keycloak, fails with a connection error,
 a timeout or an answer 502, 503 or 504, XNAT or Keycloak is unavailable: the reconciler
@@ -431,8 +432,9 @@ alerts, each with a runbook entry, fire when:
   reuses a deleted user's username signs in to the old XNAT account (openid plugin
   behavior), and the reconciler grants the old XNAT account each mapped XNAT site role of
   a mapping in which the new user is a counted member. (Amended by ADR 0049: while account
-  sync is live, the old account is disabled about a minute after the deletion and stays
-  disabled, with no XNAT site role granted, apart from the cases ADR 0049 accepts.)
+  sync is live, the old account is disabled about a minute after the deletion, and enabled
+  again, with the mapped XNAT site roles, once the new user is an enabled approved Scout
+  user.)
 - The reconciler never changes a local account that holds a mapped XNAT site role, for
   example one an administrator created before being demoted (section Operations).
 - From outside the cluster, a request with the reconciler's XNAT password reaches XNAT
