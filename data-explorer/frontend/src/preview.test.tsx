@@ -13,7 +13,7 @@ const file = {
 
 function show(text: () => Promise<FileText>) {
   const ctx = {
-    api: { mode: 'live', text, downloadUrl: (path: string) => '/api/download' + path },
+    api: { routed: true, text, downloadUrl: (path: string) => '/api/download' + path },
     me: { showDownloads: true },
     toast: () => {},
   } as unknown as Ctx;

@@ -50,7 +50,7 @@ describe('the download dialog', () => {
   ])('stays %s after the download tab closes', async (status, heading) => {
     vi.stubGlobal('showDirectoryPicker', () => {});
     vi.stubGlobal('open', () => null);
-    const api = { ...sampleApi(), mode: 'live' as const };
+    const api = { ...sampleApi(), routed: true };
     const page = api.projectSessions('PULM_NODULE', { size: 2 });
     await tick(1000);
     const sessions = (await page).rows;

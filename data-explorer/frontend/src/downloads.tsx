@@ -365,10 +365,10 @@ const leftText = (sec: number | null | undefined) =>
       : sec < 5400
         ? `about ${Math.round(sec / 60)} minutes left`
         : `about ${(sec / 3600).toFixed(1)} hours left`;
-// Opens a download where it runs: a new tab or this one, or this page with sample data.
+// Opens a download where it runs: a new tab or this one, or this page where the address can't.
 export const openDownloadTab = (ctx: Ctx, id: string, how: 'tab' | 'here' = 'tab') => {
   const go = { view: 'download', download: id } as const;
-  if (ctx.api.mode === 'sample') ctx.nav(go);
+  if (!ctx.api.routed) ctx.nav(go);
   else if (how === 'here') location.assign(ctx.href(go));
   else window.open(ctx.href(go), '_blank', 'noopener');
 };
@@ -493,7 +493,7 @@ const see = (s: Transfer): Seen => ({
 });
 
 function FolderRun({ ctx, job, sessions, plan, name, report }: RunProps) {
-  const sample = ctx.api.mode === 'sample';
+  const sample = !plan.entries.some((e) => e.url);
   const total = plan.entries.reduce((a, e) => a + e.size, 0);
   const [state, setState] = useState<RunState>('ready');
   const [folder, setFolder] = useState<{
@@ -1149,7 +1149,7 @@ function Finished({ ctx, job, name }: { ctx: Ctx; job: DownloadRecord; name: str
 }
 
 export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
-  const framed = ctx.api.mode === 'live' && window.parent !== window;
+  const framed = ctx.api.routed && window.parent !== window;
   const job = useLoad(async () => {
     const d = await ctx.api.getDownload(id);
     return { ...d, attempt: attempts(await ctx.api.listDownloads()).get(id)?.[0] };
@@ -1190,8 +1190,7 @@ export function DownloadManager({ ctx, id }: { ctx: Ctx; id: string }) {
     // Lists once, when the plan, its sessions and the lock are all in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job.data, looked, mine]);
-  const folderMode =
-    job.data && job.data.mode !== 'parts' && (canPickFolder() || ctx.api.mode === 'sample');
+  const folderMode = job.data && job.data.mode !== 'parts' && (canPickFolder() || !ctx.api.routed);
   // A reload or pasted link can land this page in the launchpad's frame, where the browser won't
   // open a folder picker and switching apps would end the transfer.
   if (framed) {

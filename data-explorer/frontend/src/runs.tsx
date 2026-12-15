@@ -33,8 +33,7 @@ import { Failed, Icon, Loading, Notice, Pill, useLoad, usePoll, useSessions } fr
 /** Whether a launch at this time may still have runs to start. */
 const recent = (at: number) => Date.now() - at < STARTING_MS;
 // How often a page reads runs again: soon while some run, else now and then.
-const pollMs = (mode: string, live: boolean, starting = false) =>
-  mode === 'sample' ? (live ? 1500 : 20000) : starting ? 3000 : live ? 8000 : 60000;
+const pollMs = (live: boolean, starting = false) => (starting ? 3000 : live ? 8000 : 60000);
 
 /** How runs' commands are named: by their wrappers' labels, else, once those are in, their
  image. */
@@ -139,7 +138,7 @@ export function SessionRuns({
     );
   const starting = waiting && !!pending && recent(pending.at);
   const live = starting || runs.some(isLive);
-  usePoll(() => setTick((n) => n + 1), pollMs(ctx.api.mode, live, starting));
+  usePoll(() => setTick((n) => n + 1), pollMs(live, starting));
   const open = runs.find((r) => r.id === picked) || null;
   const again = async (r: Run) => {
     try {
@@ -364,7 +363,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   );
   const waiting = !!since && !!got.data && !groups.length && recent(since);
   const live = waiting || runs.some(isLive);
-  usePoll(() => setTick((n) => n + 1), pollMs(ctx.api.mode, live, waiting));
+  usePoll(() => setTick((n) => n + 1), pollMs(live, waiting));
   const named = ctx.route.launch
     ? groups.find((l) => l.key.endsWith(`|${ctx.route.launch}`))
     : null;

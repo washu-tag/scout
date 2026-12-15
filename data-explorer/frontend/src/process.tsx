@@ -231,7 +231,7 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
         }
         since = r.since;
         setLog({ key, text, cut, done: r.done, tooLarge: r.tooLarge, error: null });
-        if (!r.done) timer = setTimeout(poll, api.mode === 'sample' ? 1000 : 4000);
+        if (!r.done) timer = setTimeout(poll, 4000);
       } catch (e) {
         if (live)
           setLog({

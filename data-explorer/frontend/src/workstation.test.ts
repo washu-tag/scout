@@ -5,8 +5,8 @@ import type { Scan, Session } from './types';
 
 describe('opening XNAT Workstation', () => {
   const session = { id: 'XNAT_E10161', project: 'Dan_Sample_1' } as Session;
-  const ctx = (mode: string) =>
-    ({ api: { mode, xnatUrl: () => 'https://xnat.demo.tag.rcif.io' } }) as unknown as Ctx;
+  const ctx = (xnatUrl = 'https://xnat.demo.tag.rcif.io') =>
+    ({ api: { xnatUrl: () => xnatUrl } }) as unknown as Ctx;
 
   afterEach(() => {
     vi.useRealTimers();
@@ -27,7 +27,7 @@ describe('opening XNAT Workstation', () => {
     vi.useFakeTimers();
     const targets = clickedTargets();
     const show = vi.fn();
-    openWorkstation(ctx('live'), session, undefined, show);
+    openWorkstation(ctx(), session, undefined, show);
     window.dispatchEvent(new Event('blur'));
     vi.advanceTimersByTime(WORKSTATION_FOCUS_MS);
     expect(targets).toEqual(['_top']);
@@ -38,17 +38,17 @@ describe('opening XNAT Workstation', () => {
     vi.useFakeTimers();
     clickedTargets();
     const show = vi.fn();
-    openWorkstation(ctx('live'), session, undefined, show);
+    openWorkstation(ctx(), session, undefined, show);
     vi.advanceTimersByTime(WORKSTATION_FOCUS_MS - 1);
     expect(show).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(show).toHaveBeenCalledOnce();
   });
 
-  it('shows the instructions straight away in sample mode', () => {
+  it('shows the instructions straight away without an XNAT to open', () => {
     const targets = clickedTargets();
     const show = vi.fn();
-    openWorkstation(ctx('sample'), session, undefined, show);
+    openWorkstation(ctx(''), session, undefined, show);
     expect(targets).toEqual([]);
     expect(show).toHaveBeenCalledOnce();
   });

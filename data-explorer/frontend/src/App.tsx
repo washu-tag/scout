@@ -58,9 +58,9 @@ function fromUrl(me: Me): Route {
 }
 
 export default function App({ api, me }: { api: Api; me: Me }) {
-  const live = api.mode === 'live';
+  const routed = api.routed;
   const [route, setRoute] = useState<Route & { k: number }>(() => ({
-    ...(live ? fromUrl(me) : { view: 'home' }),
+    ...(routed ? fromUrl(me) : { view: 'home' }),
     k: 0,
   }));
   const [projects, setProjects] = useState<Project[] | null>(null);
@@ -96,18 +96,18 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   }, [api, projects, route.project]);
   const counts = useLoad(() => api.projectCounts(), []);
   useEffect(() => {
-    if (!live) return;
+    if (!routed) return;
     const f = () => setRoute({ ...fromUrl(me), k: Date.now() });
     window.addEventListener('popstate', f);
     return () => window.removeEventListener('popstate', f);
-  }, [live, me]);
+  }, [routed, me]);
   useEffect(() => {
     const wl = route.view === 'worklist' && worklists.get(route.worklist);
     document.title =
       route.view === 'project'
         ? `${route.project === INACTIVE ? 'Inactive projects' : route.project} · Data Explorer`
         : TITLES[route.view] || (wl ? `${wl.name} · Data Explorer` : 'Data Explorer');
-    if (live && window.parent !== window && me.launchpadUrl)
+    if (routed && window.parent !== window && me.launchpadUrl)
       window.parent.postMessage({ type: 'scout:location', href: location.href }, me.launchpadUrl);
     // Only a new route is announced, not every worklist reload.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -130,7 +130,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       const next = normalize(r);
       setCrumb(null);
       setRoute((prev) => ({ ...next, k: replace ? prev.k : Date.now() }));
-      if (live) {
+      if (routed) {
         const p = toPath(next);
         if (p !== location.pathname + location.search)
           history[replace ? 'replaceState' : 'pushState'](null, '', p);
@@ -138,7 +138,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       const d = document.querySelector('.detail');
       if (d && next.session && !replace) d.scrollTop = 0;
     },
-    [live],
+    [routed],
   );
   const showToast = useCallback((t: string) => {
     setToastText(t);
@@ -156,7 +156,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     [],
   );
 
-  const watchRuns = useRunNotices(api, live && !!me.notices);
+  const watchRuns = useRunNotices(api, !!me.notices);
   const qualityNow = useRef(quality);
   useEffect(() => {
     qualityNow.current = quality;
@@ -166,12 +166,8 @@ export default function App({ api, me }: { api: Api; me: Me }) {
       const key = sid + '/' + scanId;
       const before = qualityNow.current[key];
       setQualityMap((q) => ({ ...q, [key]: v }));
-      if (!live) {
-        if (!quiet) showToast(`Marked scan ${scanId} ${v}.`);
-        return;
-      }
       api.setScanQuality(sid, scanId, v).then(
-        () => quiet || showToast(`Scan ${scanId} marked ${v} in XNAT.`),
+        () => quiet || showToast(`Scan ${scanId} marked ${v}.`),
         (e: unknown) => {
           setQualityMap((q) => {
             const next = { ...q };
@@ -183,7 +179,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
         },
       );
     },
-    [api, live, showToast],
+    [api, showToast],
   );
   const ctx: Ctx = useMemo(
     () => ({
@@ -392,7 +388,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   else if (!projects)
     body = (
       <div className="page">
-        <Loading what={live ? 'your projects from XNAT' : 'projects'} />
+        <Loading what="your projects" />
       </div>
     );
   else if (route.view === 'project') body = <ProjectPage ctx={ctx} />;
@@ -432,7 +428,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     );
 
   // Outside the launchpad's frame a download page is the whole tab, with nothing else to reach.
-  if (live && window.parent === window && route.view === 'download' && route.download)
+  if (routed && window.parent === window && route.view === 'download' && route.download)
     return (
       <div className="shell">
         <div className="app">
@@ -524,7 +520,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
             ))}
           </nav>
           <Pill tone="violet">Early access</Pill>
-          {!live && <Pill tone="amber">Sample data</Pill>}
+          {me.dataLabel && <Pill tone="amber">{me.dataLabel}</Pill>}
           <button className="searchbtn" aria-label="Search" onClick={() => setPalette(true)}>
             <Icon name="search" />
             <span className="grow">Search</span>

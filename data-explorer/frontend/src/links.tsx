@@ -24,7 +24,7 @@ const newTab = (href: string) => clickLink(href, { target: '_blank', rel: 'noope
 // Opens another Scout page inside the launchpad when framed. The launchpad answers `scout:opened`
 // for a page one of its tiles owns and stays silent otherwise; then the page opens in a new tab.
 export function openOut(ctx: Ctx, href: string) {
-  if (ctx.api.mode === 'sample') {
+  if (!ctx.api.xnatUrl()) {
     ctx.toast('Opens the legacy view inside the launchpad.');
     return;
   }
@@ -63,7 +63,7 @@ export function OutLink({
   cls?: string;
 }) {
   const click = (ev: MouseEvent) => {
-    if (ctx.api.mode === 'sample' || (window.parent !== window && ctx.me.launchpadUrl)) {
+    if (!ctx.api.xnatUrl() || (window.parent !== window && ctx.me.launchpadUrl)) {
       ev.preventDefault();
       openOut(ctx, href);
     }
@@ -93,7 +93,7 @@ export const WORKSTATION_FOCUS_MS = 1500;
 // Within the click, so the browser lets the page hand the link to the desktop app. In the
 // top window: inside the launchpad, its frame-src blocks this frame from opening the link.
 export function openWorkstation(ctx: Ctx, s: Session, scan: Scan | undefined, show: () => void) {
-  if (ctx.api.mode !== 'live') {
+  if (!ctx.api.xnatUrl()) {
     show();
     return;
   }
@@ -139,7 +139,7 @@ export function WorkstationModal({
             Get XNAT Workstation
           </a>
           <span className="actions">
-            {ctx.api.mode === 'live' && (
+            {server && (
               <a className="btn" href={workstationHref(ctx, session, scan)} target="_top">
                 Open again
               </a>
@@ -155,20 +155,22 @@ export function WorkstationModal({
         If XNAT Workstation doesn't open this {scan ? 'scan' : 'session'}, open it yourself, then:
       </p>
       <ol className="ws-steps">
-        <li>
-          <span>Sign in to</span>
-          <span className="apipath">
-            <span className="trunc">{server}</span>
-            <button
-              className="btn ghost sm icon"
-              style={{ marginLeft: 'auto', width: '28px' }}
-              aria-label="Copy the XNAT address"
-              onClick={() => copy(server, ctx.toast)}
-            >
-              <Icon name="copy" />
-            </button>
-          </span>
-        </li>
+        {server && (
+          <li>
+            <span>Sign in to</span>
+            <span className="apipath">
+              <span className="trunc">{server}</span>
+              <button
+                className="btn ghost sm icon"
+                style={{ marginLeft: 'auto', width: '28px' }}
+                aria-label="Copy the XNAT address"
+                onClick={() => copy(server, ctx.toast)}
+              >
+                <Icon name="copy" />
+              </button>
+            </span>
+          </li>
+        )}
         <li>
           <span>{scan ? 'Go to this session, then scan ' + scan.id : 'Go to this session'}</span>
           <span className="apipath">

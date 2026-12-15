@@ -35,7 +35,7 @@ const session = {
   modality: 'MR',
 } as Session;
 const api = {
-  mode: 'live',
+  routed: true,
   scans: async () => [t1, seg],
   files: async () => [
     {

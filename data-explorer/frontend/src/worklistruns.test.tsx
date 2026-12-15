@@ -63,7 +63,7 @@ describe("a processing worklist's runs", () => {
     let most = 0;
     const asked: string[] = [];
     const api = {
-      mode: 'live',
+      routed: true,
       runs: async (p: string) => {
         asked.push(p);
         most = Math.max(most, ++going);
@@ -94,7 +94,7 @@ describe("a processing worklist's runs", () => {
       items: [{ ...item('me', 20_000), project: 'P', state: 'todo' }],
     } as unknown as Worklist;
     const known = { map: new Map(), missing: [], loading: false, error: null };
-    const ctx = { api: { mode: 'live', runs }, me: { username: 'me' } } as unknown as Ctx;
+    const ctx = { api: { routed: true, runs }, me: { username: 'me' } } as unknown as Ctx;
     renderHook(() => useRuns(ctx, w as never, known));
     await waitFor(() => expect(runs).toHaveBeenCalledTimes(1));
     await act(() => vi.advanceTimersByTimeAsync(10_000));

@@ -568,7 +568,7 @@ describe('download options', () => {
     });
 
     it('opens as a summary of what was saved, without asking for a folder', async () => {
-      const api = { ...sampleApi(), mode: 'live' as const };
+      const api = { ...sampleApi(), routed: true };
       const id = await finished(api);
       (window as { showDirectoryPicker?: unknown }).showDirectoryPicker = () => {
         throw new Error('The page asked for a folder.');
@@ -614,7 +614,7 @@ describe('download options', () => {
     async (show) => {
       history.pushState(null, '', '/downloads/650ceba8-4545-4713-a8a8-ae607ded38a0');
       try {
-        const api = { ...sampleApi(), mode: 'live' as const };
+        const api = { ...sampleApi(), routed: true };
         const me = { ...(await api.me()), showDownloads: show };
         render(<App api={api} me={me} />);
         expect(
@@ -637,7 +637,7 @@ describe('download options', () => {
       history.replaceState(null, '', '/');
     });
     const open = async (launchpadUrl: string) => {
-      const api = { ...sampleApi(), mode: 'live' as const };
+      const api = { ...sampleApi(), routed: true };
       const [first] = await someSessions(api, 1);
       await api.createDownload({
         sessions: [first.id],
@@ -697,7 +697,7 @@ describe('download options', () => {
 
     it('saves to a folder of its own, and keeps that folder when resumed', async () => {
       (window as { showDirectoryPicker?: unknown }).showDirectoryPicker = () => {};
-      const api = { ...sampleApi(), mode: 'live' as const };
+      const api = { ...sampleApi(), routed: true };
       const me = { ...(await api.me()), showDownloads: true };
       const ids = (await someSessions(api)).map((s) => s.id);
       const scans = await api.scans(ids[0]);
@@ -1597,7 +1597,7 @@ describe('sessions held elsewhere', () => {
   });
 
   it('say so when the address names a session that is gone', async () => {
-    const api = { ...sampleApi(), mode: 'live' as const };
+    const api = { ...sampleApi(), routed: true };
     history.pushState(null, '', `/p/PULM_NODULE/e/${GONE}`);
     try {
       render(<App api={api} me={await api.me()} />);

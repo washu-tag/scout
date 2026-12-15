@@ -23,6 +23,8 @@ export interface Me {
   notices?: boolean;
   /** Subjects that share a label across inactive projects are one subject. */
   mergeInactiveSubjects?: boolean;
+  /** Names data that isn't the site's own, such as sample data, in the top bar. */
+  dataLabel?: string;
 }
 
 export interface Project {
@@ -590,7 +592,8 @@ export interface Archive {
 /* ---------- the API every view reads through ---------- */
 
 export interface Api extends ListStore {
-  mode: 'live' | 'sample';
+  /** The address names what the page shows, so a link or a new tab opens it again. */
+  routed: boolean;
   me(): Promise<Me>;
   /** With ``renew``, read from XNAT now rather than from the server's copy. */
   projects(renew?: boolean): Promise<Project[]>;

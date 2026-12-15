@@ -286,13 +286,13 @@ describe('run logs', () => {
     await act(async () => fireEvent.click(row));
     expect(await within(panel).findByText('one')).toBeInTheDocument();
     await waitFor(() => expect(within(panel).getByText(/^one\s+two\s*$/)).toBeInTheDocument(), {
-      timeout: 3000,
+      timeout: 6000,
     });
     expect(log.mock.calls.map((c) => c.slice(1))).toEqual([
       ['stdout', null],
       ['stdout', 'a'],
     ]);
-  });
+  }, 10000);
 
   it("open a failed run's log at once, and say plainly when XNAT refuses one", async () => {
     const api = sampleApi();
@@ -904,7 +904,7 @@ describe('the runs page', () => {
   it('looks for a new launch often while it waits for its runs', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      const api = { ...sampleApi(), mode: 'live' as const };
+      const api = { ...sampleApi(), routed: true };
       const allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({ runs: [], failed: [] });
       api.allRuns = allRuns;
       window.history.pushState({}, '', `/runs?since=${Date.now()}`);
@@ -997,7 +997,7 @@ describe('the runs page', () => {
   });
 
   it('opens the launch a notice links to', async () => {
-    const api = { ...sampleApi(), mode: 'live' as const };
+    const api = { ...sampleApi(), routed: true };
     await withRuns(api);
     window.history.pushState({}, '', '/runs?launch=j2');
     render(<App api={api} me={await api.me()} />);
@@ -1113,7 +1113,7 @@ describe('the launchpad notice when a launch ends', () => {
 
   it('asks once when the app opens, then again while a launch is going', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const api = { ...sampleApi(), mode: 'live' as const };
+    const api = { ...sampleApi(), routed: true };
     const answers = [
       { pending: 1, sent: 0 },
       { pending: 0, sent: 1 },
@@ -1178,7 +1178,7 @@ describe('the launchpad notice when a launch ends', () => {
   });
 
   it('never asks where the launchpad takes no notices', async () => {
-    const api = { ...sampleApi(), mode: 'live' as const };
+    const api = { ...sampleApi(), routed: true };
     const notifyRuns = vi.fn<Api['notifyRuns']>();
     api.notifyRuns = notifyRuns;
     render(<App api={api} me={{ ...(await api.me()), notices: false }} />);

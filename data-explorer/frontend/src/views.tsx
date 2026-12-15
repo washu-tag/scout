@@ -1122,7 +1122,7 @@ function IncomingDrawer({
             Delete
           </button>
           <span className="actions">
-            {api.mode === 'live' && (
+            {api.xnatUrl() && (
               <OutLink
                 ctx={ctx}
                 href={xnatHref(ctx, '/app/template/XDATScreen_prearchives.vm')}

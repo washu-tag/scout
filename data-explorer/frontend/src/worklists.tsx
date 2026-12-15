@@ -193,7 +193,7 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
   }, [api, projectKey, wrapperId, tick, lastLaunch]);
   const me = ctx.me.username;
   const live = !!runs && !!w && w.items.some((i) => runState(me, i, runs.get(i.id))[2] === 'live');
-  usePoll(() => setTick((n) => n + 1), !live ? null : api.mode === 'sample' ? 2000 : 10000);
+  usePoll(() => setTick((n) => n + 1), live ? 10000 : null);
   return { runs, error, reload: () => setTick((n) => n + 1) };
 }
 export type Runs = ReturnType<typeof useRuns>;
@@ -314,9 +314,7 @@ export function SaveWorklist({
       onClose={onClose}
       foot={
         <>
-          <span className="muted" style={{ fontSize: '13px' }}>
-            {ctx.api.mode === 'sample' && 'Sample data, saved in this browser.'}
-          </span>
+          <span className="muted" style={{ fontSize: '13px' }}></span>
           <span className="actions">
             <button className="btn" onClick={onClose}>
               Cancel
@@ -865,12 +863,9 @@ export function useWorklist(ctx: Ctx, id: string) {
   useEffect(() => {
     load();
   }, [load]);
-  usePoll(
-    () => {
-      if (document.visibilityState === 'visible') load();
-    },
-    api.mode === 'live' ? 15000 : null,
-  );
+  usePoll(() => {
+    if (document.visibilityState === 'visible') load();
+  }, 15000);
   const w = state.id === id ? state.w : null;
   const error = state.id === id ? state.error : null;
   // Every write reloads the worklist and the home cards. A failed write says why and returns null.

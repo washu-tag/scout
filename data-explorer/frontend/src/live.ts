@@ -111,7 +111,7 @@ export function liveApi(): Api {
 
   const api: Api = {
     ...remoteLists(),
-    mode: 'live',
+    routed: true,
     me: () => once('me', async () => (me = await getJson<Me>('/api/me'))),
     projects: (renew) => {
       if (renew) cache.delete('projects');

@@ -257,7 +257,7 @@ export function QualitySelect({ ctx, session, scan }: { ctx: Ctx; session: Sessi
   const q = ctx.quality[sessionId + '/' + scan.id] || scan.quality || '';
   const role = projectRoles(ctx.projects).get(xnatProject(session));
   if (!q) return null;
-  if (ctx.api.mode === 'live' && role !== 'owner' && role !== 'member')
+  if (role !== 'owner' && role !== 'member')
     return (
       <Pill tone={QTONE[q] || 'slate'}>
         <span>{q[0].toUpperCase() + q.slice(1)}</span>

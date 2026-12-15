@@ -379,10 +379,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
   const rows = found.page?.rows || [];
   const total = none ? 0 : (found.search?.total ?? found.page?.total ?? 0);
   const pname = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
-  const examples =
-    api.mode === 'sample'
-      ? ['CT exams from 2025', 'MRI in projects I own', 'MRI with a DWI scan']
-      : ['CT exams from last year', 'Sessions added in the last 30 days', 'MRI with a T1 scan'];
+  const examples = ['CT exams from last year', 'MRI in projects I own', 'MRI with a T1 scan'];
   const allIds = async () => {
     setBusy(true);
     try {

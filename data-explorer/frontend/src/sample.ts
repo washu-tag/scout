@@ -411,10 +411,11 @@ function buildSample(): SampleDb {
     me: {
       username: PEOPLE[0][0],
       name: PEOPLE[0][1],
-      xnatUrl: 'https://xnat.example.org',
+      xnatUrl: '',
       launchpadUrl: '',
       canLaunch: true,
       showDownloads: true,
+      dataLabel: 'Sample data',
     },
     recent: [],
   };
@@ -983,7 +984,7 @@ export function sampleApi(): Api {
   };
   return {
     ...lists,
-    mode: 'sample',
+    routed: false,
     me: () => wait(db.me, 10),
     projects: () =>
       wait(

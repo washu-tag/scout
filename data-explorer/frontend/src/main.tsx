@@ -24,7 +24,7 @@ async function boot() {
   }
   // The download tab runs on its own, outside the launchpad's frame.
   if (
-    api.mode === 'live' &&
+    api.routed &&
     window.parent === window &&
     me.launchpadUrl &&
     !(me.showDownloads && location.pathname.startsWith('/downloads/'))

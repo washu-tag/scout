@@ -17,7 +17,7 @@ describe('the data the app opens with', () => {
   it('is live when the server answers', async () => {
     vi.stubEnv('DEV', false);
     answers(200);
-    expect((await createApi())?.mode).toBe('live');
+    expect((await createApi())?.routed).toBe(true);
   });
 
   it.each([
@@ -33,13 +33,13 @@ describe('the data the app opens with', () => {
   it('is sample data on the dev server without a backend', async () => {
     vi.stubEnv('DEV', true);
     answers(502);
-    expect((await createApi())?.mode).toBe('sample');
+    expect((await createApi())?.routed).toBe(false);
   });
 
   it('is sample data in a build made for it', async () => {
     vi.stubEnv('DEV', false);
     vi.stubEnv('VITE_SAMPLE_DATA', 'true');
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError()));
-    expect((await createApi())?.mode).toBe('sample');
+    expect((await createApi())?.routed).toBe(false);
   });
 });

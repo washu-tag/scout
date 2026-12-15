@@ -242,7 +242,7 @@ export function DownloadModal({
   const ready = chosen.size > 0 && chosenFmts.size > 0;
   const large = estimate > ZIP_LIMIT;
   const folder = canPickFolder();
-  const live = ctx.api.mode === 'live';
+  const live = ctx.api.routed;
   const plan = (): DownloadPlan => ({
     sessions: sessions.map((s) => s.id),
     scanTypes: [...chosen],
@@ -256,7 +256,7 @@ export function DownloadModal({
   const openTab = (mode: 'folder' | 'parts') => {
     const id = ctx.api.downloadId();
     const saving = ctx.api.createDownload({ ...plan(), mode, id });
-    if (ctx.api.mode === 'sample') {
+    if (!ctx.api.routed) {
       saving.then(
         () => {
           onClose();
