@@ -9,7 +9,6 @@ import json
 import re
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Iterable
-from datetime import date, timedelta
 
 from fastapi import HTTPException
 
@@ -33,9 +32,16 @@ MAX_VALUE = 10000
 # Container Service refuses an input value holding any of these.
 ILLEGAL = (";", "&&", "||", "`", "(")
 INPUT_TYPES = {"text", "password", "boolean", "select-one", "select-many"}
+# The batch launch plugin's listing of the workflows a user may see, in every project at once.
+WORKFLOWS_PATH = "/xapi/workflows"
+WORKFLOW_PAGE = 1000
+WORKFLOW_PAGES = 5
 RUN_DAYS = 90
 LAUNCHED = "Container launch"
+# The plugin's text filters take only these characters.
+_LIKE = re.compile(r"^[A-Za-z0-9_.\-/ ]+$")
 _FINAL = re.compile(r"^(complete|failed|killed|died|error)", re.IGNORECASE)
+NEEDS_PLUGIN = "The Runs page needs XNAT's batch launch plugin."
 # Container Service's record of each target of a launch: the session, its project, the bulk
 # launch it was part of (its job ID), its status and why it failed, and its container once made.
 WORKFLOW = "wrk:workflowData"
@@ -387,14 +393,13 @@ async def launch_workflows(
     launches: Iterable[str] | None = None,
     workflows: Iterable[str] | None = None,
     sessions: Iterable[str] | None = None,
-    days: int | None = None,
 ) -> list[dict]:
     """Container Service's workflows, one per target of a launch, read by an XNAT search: the
     ones `login` launched, or the ones in `projects`, and of those only the bulk launches
-    `launches`, the workflows `workflows`, those on `sessions`, or the last `days` days. Results
-    are limited to the caller's launches (`login`) or to projects the caller can read
-    (`projects`). Naming the sessions keeps a search by launch ID quick. The same search by the
-    same user is answered from memory for SEARCH_FRESH seconds."""
+    `launches`, the workflows `workflows`, or those on `sessions`. Results are limited to the
+    caller's launches (`login`) or to projects the caller can read (`projects`). Naming the
+    sessions keeps a search by launch ID quick. The same search by the same user is answered
+    from memory for SEARCH_FRESH seconds."""
     if (login is None) == (projects is None):
         raise ValueError("Give a launcher or projects.")
     allowed = None if projects is None else set(projects)
@@ -411,11 +416,9 @@ async def launch_workflows(
         login,
         None if allowed is None else tuple(sorted(allowed)),
         *asked,
-        days,
     )
     return await _SEARCHED.get(
-        key,
-        lambda: _search_workflows(settings, token, login, allowed, *asked, days),
+        key, lambda: _search_workflows(settings, token, login, allowed, *asked)
     )
 
 
@@ -427,7 +430,6 @@ async def _search_workflows(
     launches: tuple[str, ...] | None,
     workflows: tuple[str, ...] | None,
     sessions: tuple[str, ...] | None,
-    days: int | None,
 ) -> list[dict]:
     scope = (
         search.criterion(f"{WORKFLOW}/meta/insert_user/login", "=", login)
@@ -437,9 +439,6 @@ async def _search_workflows(
         )
     )
     where = [search.criterion(f"{WORKFLOW}/justification", "=", LAUNCHED), scope]
-    if days:
-        since = (date.today() - timedelta(days=days)).isoformat()
-        where.append(search.criterion(f"{WORKFLOW}/launch_time", ">=", since))
     narrowing: list[list[str]] = [[]]
     for field, ids in (
         ("ID", sessions),
@@ -487,6 +486,69 @@ async def _search_workflows(
             ):
                 out[w["workflow"]] = w
     return list(out.values())
+
+
+async def workflows(
+    settings: Settings, token: str, login: str, mine: bool, days: int
+) -> tuple[list[dict], bool]:
+    """The Container Service workflows of the last `days` days the user may see in any project,
+    or only those they launched, newest first, from the batch launch plugin's listing, and
+    whether the listing was cut at WORKFLOW_PAGES pages, so older ones may be left out.
+    """
+    filters = {"justification": {"backend": "sql_string", "like": LAUNCHED}}
+    if mine and _LIKE.match(login):
+        filters["createUser"] = {"backend": "sql_string", "like": login}
+    out = []
+    for page in range(1, WORKFLOW_PAGES + 1):
+        body = {
+            "data_type": "xdat:user",
+            "sortable": True,
+            "days": days,
+            "page": page,
+            "size": WORKFLOW_PAGE,
+            "sort_col": "wfid",
+            "sort_dir": "desc",
+            "filters": filters,
+        }
+        try:
+            found = await xnat.post_json(settings, token, WORKFLOWS_PATH, body)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                raise HTTPException(501, NEEDS_PLUGIN) from None
+            raise
+        rows = (
+            [w for w in found if isinstance(w, dict)] if isinstance(found, list) else []
+        )
+        out += [
+            w
+            for w in rows
+            if w.get("justification") == LAUNCHED
+            and _WORKFLOW.match(str(w.get("wfid") or ""))
+            and (not mine or w.get("createUser") == login)
+        ]
+        if len(rows) < WORKFLOW_PAGE:
+            return out, False
+    return out, True
+
+
+async def _listed(
+    settings: Settings,
+    token: str,
+    login: str,
+    mine: bool,
+    days: int,
+    projects: Iterable[str] = (),
+) -> tuple[list[dict], bool]:
+    """The workflows the plugin lists for the user, of their own launches or of everyone's in
+    `projects`, as launch_workflows gives them, and whether the listing was cut."""
+    flows, cut = await workflows(settings, token, login, mine, days)
+    found = await launch_workflows(
+        settings,
+        token,
+        workflows=[str(w["wfid"]) for w in flows],
+        **({"login": login} if mine else {"projects": projects}),
+    )
+    return found, cut
 
 
 async def runs(
@@ -569,15 +631,11 @@ async def all_runs(
     projects: Iterable[str],
 ) -> dict:
     """The runs of the user's launches of the last RUN_DAYS days, or of everyone's in the
-    projects they can read (`projects`), in every project: the workflows name the launches and
-    their projects, then each project that holds one is read. Lists the projects whose runs XNAT
-    didn't list."""
-    flows = await launch_workflows(
-        settings,
-        token,
-        days=RUN_DAYS,
-        **({"login": login} if mine else {"projects": projects}),
-    )
+    projects they can read (`projects`), in every project: the plugin's listing names the
+    workflows, a search of those gives their launches and projects, then each project that holds
+    one is read. Lists the projects whose runs XNAT didn't list, and says whether the listing was
+    cut."""
+    flows, cut = await _listed(settings, token, login, mine, RUN_DAYS, projects)
     by_project: dict[str, dict[str, str]] = defaultdict(dict)
     for w in flows:
         if xnat.PROJECT_ID.fullmatch(w["project"]):
@@ -597,6 +655,7 @@ async def all_runs(
     return {
         "runs": [r for found in lists if found for r in found],
         "failed": [p for p, found in zip(projects, lists) if found is None],
+        "truncated": cut,
     }
 
 
@@ -686,7 +745,7 @@ async def finished_launches(
     how each run ended come from the projects' runs, as the Runs page shows them; a target
     without a run there counts by its workflow's status. A launch whose project's runs or
     command XNAT failed to give is told of on a later check."""
-    flows = await launch_workflows(settings, token, login=login, days=days)
+    flows, _ = await _listed(settings, token, login, True, days)
     groups: dict[str, list[dict]] = defaultdict(list)
     for w in flows:
         groups[w["launch"] or f"wf-{w['workflow']}"].append(w)

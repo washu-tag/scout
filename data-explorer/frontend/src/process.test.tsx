@@ -1425,6 +1425,26 @@ describe('the runs page', () => {
     expect(await screen.findByText('XNAT could not search your launches.')).toBeInTheDocument();
   });
 
+  it("says when XNAT's listing left older runs out", async () => {
+    const api = sampleApi();
+    api.allRuns = async () => ({ runs: [], failed: [], truncated: true });
+    render(<App api={api} me={await api.me()} />);
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
+    expect(await screen.findByText("Older runs aren't shown.")).toBeInTheDocument();
+  });
+
+  it('says when XNAT lacks the batch launch plugin', async () => {
+    const api = sampleApi();
+    api.allRuns = async () => {
+      throw new ApiError(501, "The Runs page needs XNAT's batch launch plugin.");
+    };
+    render(<App api={api} me={await api.me()} />);
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
+    expect(
+      await screen.findByText("The Runs page needs XNAT's batch launch plugin."),
+    ).toBeInTheDocument();
+  });
+
   it('opens the launch a notice links to', async () => {
     const api = { ...sampleApi(), routed: true };
     await withRuns(api);

@@ -104,7 +104,8 @@ async def notify(
     """Tells the user of each of their launches that has ended since they were last told. A
     user's first check records the launches that had already ended as told, without a notice.
     `pending` counts the launches still going and the notices not sent yet, whether another tab
-    holds them or the launchpad refused them, so the browser keeps checking."""
+    holds them or the launchpad refused them, so the browser keeps checking. Without XNAT's
+    batch launch plugin nothing is pending, so it stops."""
     if not settings.notifications_url:
         return {"pending": 0, "sent": 0}
     first = None
@@ -117,9 +118,14 @@ async def notify(
             return set(keys)
         return await told.told(user.username, keys)
 
-    done, pending = await process.finished_launches(
-        settings, user.token, xnat.login(user.username), NOTICE_DAYS, already
-    )
+    try:
+        done, pending = await process.finished_launches(
+            settings, user.token, xnat.login(user.username), NOTICE_DAYS, already
+        )
+    except HTTPException as exc:
+        if exc.status_code != 501:
+            raise
+        return {"pending": 0, "sent": 0}
     if first is None:
         await told.first_check(user.username)
     sent = 0

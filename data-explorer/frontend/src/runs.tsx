@@ -631,6 +631,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
           {`XNAT did not list the runs in ${got.data.failed.join(', ')}.`}
         </Notice>
       ) : null}
+      {got.data?.truncated && <Notice kind="info">Older runs aren't shown.</Notice>}
       {notStarted.length > 0 && (
         <Notice kind="warning">
           {`${fmt.plural(notStarted.length, 'run')} did not start: ${notStarted[0]}`}

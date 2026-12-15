@@ -9,6 +9,7 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from urllib.parse import parse_qs
 
 import httpx
@@ -125,10 +126,11 @@ class FakeXnat:
         self.configs: dict[tuple[str, str], dict] = {}
         self.refused_targets: dict[str, str] = {}
         self.bulk_launches = 0
-        # Container Service's workflows, keyed as WORKFLOW_FIELDS names, which a search lists
-        # whoever asks; and whether those searches fail.
+        # Container Service's workflows, keyed as WORKFLOW_FIELDS names; whether searches of
+        # them fail; and whether the batch launch plugin lists them.
         self.workflows: list[dict] = []
         self.workflows_down = False
+        self.plugin = True
         # Projects whose Container Service answers fail, and whether commands' do.
         self.down_projects: set[str] = set()
         self.commands_down = False
@@ -195,6 +197,8 @@ class FakeXnat:
         m = re.fullmatch(r"/xapi/archive/download/([^/]+)/zip", path)
         if m:
             return self.zipped(user, m[1])
+        if path == "/xapi/workflows" and method == "POST":
+            return self.listed(user, json.loads(body))
         if path.startswith("/xapi/") and "/access/" not in path:
             return self.container_service(user, method, path, params, body)
         return None
@@ -459,6 +463,29 @@ class FakeXnat:
                 ],
             }
         )
+
+    def listed(self, user, body) -> httpx.Response:
+        """The batch launch plugin's page of the workflows of the last `days` days the user may
+        see that match its filters, newest first."""
+        if not self.plugin:
+            return httpx.Response(404, text="not here")
+        since = (date.today() - timedelta(days=body["days"])).isoformat()
+        rows = [
+            {**w, "createUser": w.get("login", "")}
+            for w in sorted(self.workflows, key=lambda w: -int(w["wfid"]))
+            if self.reads(user, str(w.get("externalId")))
+            and str(w.get("launchTime") or since) >= since
+        ]
+        rows = [
+            w
+            for w in rows
+            if all(
+                like(f["like"], str(w.get(name) or ""))
+                for name, f in body.get("filters", {}).items()
+            )
+        ]
+        size = body["size"]
+        return self.json(rows[(body["page"] - 1) * size : body["page"] * size])
 
     def result(self, rows, **extra) -> httpx.Response:
         return self.json({"ResultSet": {"Result": rows, **extra}})

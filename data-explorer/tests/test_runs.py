@@ -1,16 +1,19 @@
-"""Container Service launches: their targets read from XNAT's workflows by launch ID or
-launcher, runs across projects, and the notice a user gets once a launch of theirs has ended."""
+"""Container Service launches: the user's found from the batch launch plugin's workflow listing,
+their targets read from XNAT's workflows by launch ID, runs across projects, and the notice a
+user gets once a launch of theirs has ended."""
 
 import asyncio
+import json
 import os
 from datetime import date, timedelta
 
+import httpx
 import pytest
 from data_explorer_app import notices, process
 from data_explorer_app.db import Database
 from data_explorer_app.delivery import RunNotices
 from data_explorer_app.settings import Settings
-from fakexnat import FakeXnat, install
+from fakexnat import FakeXnat, install, mock_xnat
 from fakexnat import User as XnatUser
 from fastapi import HTTPException
 
@@ -85,6 +88,11 @@ def searches(fake) -> list[str]:
     ]
 
 
+def listings(fake) -> list[dict]:
+    """What each request for a page of the plugin's listing asked."""
+    return [json.loads(c[3]) for c in fake.calls if c[1] == "/xapi/workflows"]
+
+
 def runs_read(fake) -> list[str]:
     """The projects whose runs were read, in turn."""
     return [c[1].split("/")[3] for c in fake.calls if c[1].endswith("/containers")]
@@ -131,10 +139,6 @@ def test_a_launch_is_read_whole_by_its_launch_id_however_many_are_asked(monkeypa
     )
     assert sorted(int(w["workflow"]) for w in found) == list(range(1, 10))
     assert len(searches(fake)) == 2
-    recent = asyncio.run(
-        process.launch_workflows(Settings(), "t", login="jsmith", days=7)
-    )
-    assert "1" not in {w["workflow"] for w in recent}
 
 
 def test_a_launch_is_read_by_its_sessions_where_they_are_known_and_once_for_a_while(
@@ -229,6 +233,88 @@ def test_launches_answer_for_the_callers_own_or_their_readable_projects(
         assert client.post(url, json=body).status_code in (400, 422)
 
 
+def test_the_runs_page_asks_the_plugin_for_the_users_container_workflows(monkeypatch):
+    fake = xnat_with(monkeypatch, [flow(1)])
+    asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
+    assert listings(fake)[0] == {
+        "data_type": "xdat:user",
+        "sortable": True,
+        "days": 90,
+        "page": 1,
+        "size": process.WORKFLOW_PAGE,
+        "sort_col": "wfid",
+        "sort_dir": "desc",
+        "filters": {
+            "justification": {"backend": "sql_string", "like": "Container launch"},
+            "createUser": {"backend": "sql_string", "like": "jsmith"},
+        },
+    }
+    asyncio.run(process.workflows(Settings(), "t", "jsmith", False, 90))
+    assert "createUser" not in listings(fake)[1]["filters"]
+
+
+def test_only_the_users_own_container_workflows_are_kept(monkeypatch):
+    rows = [
+        {"wfid": 1, "justification": "Container launch", "createUser": "jsmith"},
+        {"wfid": 2, "justification": "Container launch", "createUser": "jsmith2"},
+        {"wfid": 3, "justification": "Upload", "createUser": "jsmith"},
+        {"wfid": "x", "justification": "Container launch", "createUser": "jsmith"},
+    ]
+    mock_xnat(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200, json=rows if json.loads(request.content)["page"] == 1 else []
+        ),
+    )
+    found, cut = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
+    assert ([w["wfid"] for w in found], cut) == ([1], False)
+
+
+def test_the_listing_is_read_page_by_page_until_a_short_page(monkeypatch):
+    monkeypatch.setattr(process, "WORKFLOW_PAGE", 2)
+    fake = xnat_with(monkeypatch, [flow(1), flow(2), flow(3)])
+    found, cut = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
+    assert ([w["wfid"] for w in found], cut) == ([3, 2, 1], False)
+    assert [b["page"] for b in listings(fake)] == [1, 2]
+
+
+def test_a_listing_cut_at_its_last_page_says_so(monkeypatch):
+    monkeypatch.setattr(process, "WORKFLOW_PAGE", 2)
+    monkeypatch.setattr(process, "WORKFLOW_PAGES", 2)
+    xnat_with(monkeypatch, [flow(n) for n in (5, 4, 3, 2, 1)])
+    found, cut = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
+    assert ([w["wfid"] for w in found], cut) == ([5, 4, 3, 2], True)
+    runs = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True, ()))
+    assert runs["truncated"] is True
+
+
+def test_a_launch_the_listings_cut_splits_is_read_whole(monkeypatch):
+    monkeypatch.setattr(process, "WORKFLOW_PAGE", 2)
+    monkeypatch.setattr(process, "WORKFLOW_PAGES", 2)
+    flows = [flow(n, session=f"E{n}", launch="B") for n in (5, 4)] + [
+        flow(n, session=f"E{n}", launch="A", status="Running" if n == 1 else "Complete")
+        for n in (3, 2, 1)
+    ]
+    xnat_with(
+        monkeypatch,
+        flows,
+        {"P1": [container(c, c, session=f"E{c}") for c in (5, 4, 3, 2)]},
+    )
+    done, going = asyncio.run(
+        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told)
+    )
+    assert ([(d["launch"], d["sessions"]) for d in done], going) == ([("B", 2)], 1)
+
+
+@pytest.mark.parametrize("status", [404, 405])
+def test_without_the_batch_launch_plugin_the_runs_page_says_so(monkeypatch, status):
+    mock_xnat(monkeypatch, lambda request: httpx.Response(status))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
+    assert exc.value.status_code == 501
+    assert exc.value.detail == process.NEEDS_PLUGIN
+
+
 def test_runs_are_read_only_in_the_projects_the_workflows_name(monkeypatch):
     fake = xnat_with(
         monkeypatch,
@@ -246,7 +332,9 @@ def test_runs_are_read_only_in_the_projects_the_workflows_name(monkeypatch):
     ]
     assert found["failed"] == []
     assert sorted(runs_read(fake)) == ["P1", "P2"]
-    assert len(searches(fake)) == 1
+    assert len(listings(fake)) == 1
+    [search] = searches(fake)
+    assert "WRK_WORKFLOWDATA_ID" in search and ">11<" in search and ">12<" in search
 
 
 def test_everyones_runs_are_those_of_the_readable_projects(monkeypatch):
@@ -562,6 +650,20 @@ def test_a_users_first_check_tells_nothing_of_launches_that_had_already_ended(no
         ("jsmith", "A"): True,
         ("jsmith", "B"): True,
     }
+
+
+def test_without_the_plugin_nothing_is_pending_and_no_first_check_is_spent(
+    monkeypatch, signed_in
+):
+    async def finished(*args):
+        raise HTTPException(501, process.NEEDS_PLUGIN)
+
+    monkeypatch.setattr(process, "finished_launches", finished)
+    client = signed_in("jsmith", notifications_url="http://launchpad")
+    client.app.state.notices = FakeNotices(checked=())
+    answer = client.post("/api/process/notify", json={})
+    assert (answer.status_code, answer.json()) == (200, {"pending": 0, "sent": 0})
+    assert client.app.state.notices.checked == set()
 
 
 def test_a_first_check_with_nothing_ended_is_still_the_first(monkeypatch, signed_in):

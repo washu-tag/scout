@@ -125,13 +125,16 @@ and namespace use the `data-explorer` id too.
   command's wrappers share a label, and dated by the first entry of their history, which Container
   Service writes when it makes the run. The Runs page (`/runs`, always in the top bar) lists the
   user's runs of the last 90 days, or everyone's in the projects they can read, in every project.
-  An XNAT search of Container Service's workflows names the user's launches of the last 90 days
-  (or everyone's in their readable projects), then `/xapi/projects/{p}/containers` is read only in
-  the projects those name, keeping the runs of those workflows; it never uses Container Service's
-  site-wide listings. Runs are grouped by launch, by the job ID Container Service gives every run
-  of one bulk launch in a project, which the same search gives (a project's or session's runs read
-  it in one search of that project's workflows); a run without one is a launch of its own. The
-  launch picked shows its runs, cancels its running ones and
+  It needs XNAT's batch launch plugin: one `POST /xapi/workflows` lists the user's Container
+  Service workflows of the last 90 days (or everyone's they may see) in every project (the newest
+  5,000; the page says when older ones are left out). An XNAT search of those workflows by ID gives
+  each one's launch and project, limited to the caller's launches or to projects the caller can
+  read, then `/xapi/projects/{p}/containers` is read only in the projects those name, keeping the
+  runs of those workflows; it never uses Container Service's site-wide listings. Without the
+  plugin the page says so, and session and project runs still show. Runs are grouped by launch, by
+  the job ID Container Service gives every run of one bulk launch in a project (a project's or
+  session's runs read it in one search of that project's workflows); a run without one is a
+  launch of its own. The launch picked shows its runs, cancels its running ones and
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
   is going on or finished. A launch from a selection, or a rerun from the Runs page, opens the
   Runs page on exactly that launch, by the bulk launch IDs XNAT answered it with (one per project,
@@ -211,11 +214,13 @@ and namespace use the `data-explorer` id too.
   The notice names the command and counts each run's ending as the Runs page does, from the
   project's runs; a workflow without a run there counts by its own status. Where XNAT fails to
   list the project's runs or to name the command, the notice waits for a later check.
-  These notices are sent only while Data Explorer is open in one of the user's browser tabs. The
-  browser asks: once when the app opens, then every 45 seconds while one of the user's launches is
-  going or one was just launched. The server finds the user's launches of the last 7 days by an
-  XNAT search of their workflows, reads each one that looks ended whole by its launch ID (so one
-  begun earlier counts every target), and records each launch it told them of in Postgres
+  These notices are sent only while Data Explorer is open in one of the user's browser tabs, and
+  need the batch launch plugin; without it the server answers that nothing is pending, so the
+  browser stops asking. The browser asks: once when the app opens, then every 45 seconds while one
+  of the user's launches is going or one was just launched. The server finds the user's launches
+  of the last 7 days from the plugin's listing of their workflows, reads each one that looks ended
+  and wasn't told of yet whole by its launch ID (so one begun earlier, or cut from the listing,
+  counts every target), and records each launch it told them of in Postgres
   (`run_notices`), so several tabs tell them once; a notice that failed, or one a stopped
   server claimed but never sent, is sent again later, and the browser keeps asking, each time
   after twice the wait while what is pending stays the same; one the launchpad refuses (4xx)
