@@ -85,7 +85,7 @@ async def launches(
     RUN_DAYS."""
     wanted = list(dict.fromkeys(launch))
     if len(wanted) > process.LOOKUP_LAUNCHES or not all(
-        0 < len(x) <= 200 and x.isprintable() for x in wanted
+        0 < len(x) <= 200 and x.isprintable() and process.filterable(x) for x in wanted
     ):
         raise HTTPException(400, "Those are not valid launches.")
     if not wanted:

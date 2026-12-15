@@ -438,6 +438,12 @@ async def _lists_launches(settings: Settings, token: str) -> bool:
     return True
 
 
+def filterable(value: str) -> bool:
+    """Whether the plugin's listing can be filtered by this value: it has a character its text
+    filters take."""
+    return bool(_LIKE.search(value))
+
+
 def _user_key(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()[:24]
 
@@ -458,9 +464,11 @@ async def _workflows(
         ("externalId", project),
     ):
         # The plugin matches a part of the value; the rows are kept below only where it is all.
-        part = max(_LIKE.findall(value), key=len) if value else ""
+        part = max(_LIKE.findall(value), key=len, default="") if value else ""
         if part:
             filters[name] = {"backend": "sql_string", "like": part}
+        elif name == "jobId" and value:
+            return [], False
     out = []
     # One launch's listing is read to its end; it holds no more than that launch.
     for page in itertools.count(1) if job else range(1, WORKFLOW_PAGES + 1):

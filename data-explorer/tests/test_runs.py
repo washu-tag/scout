@@ -173,6 +173,7 @@ def test_launches_answer_with_the_targets_of_the_launches_asked(monkeypatch, sig
         {"launches": ["bulk-1"], "since": "yesterday"},
     ):
         assert client.post(url, json=body).status_code in (400, 422)
+    assert client.post(url, json={"launches": ["'+'"]}).status_code == 400
 
 
 def test_a_launch_is_read_back_as_far_as_it_is_old(monkeypatch):
