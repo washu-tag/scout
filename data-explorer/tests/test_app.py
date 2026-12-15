@@ -4,9 +4,40 @@ import pytest
 from data_explorer_app import xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.settings import MIB, Settings
-from fakexnat import LaunchIds, mock_xnat
+from fakexnat import FakeXnat, LaunchIds, Session, install, mock_xnat
+from fakexnat import User as XnatUser
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    """XNAT where `t` owns P1 and P2, jsmith owns P1 and member P2, and cara collaborates on P1,
+    with E1 in P1 and E2 in P2."""
+    return install(
+        monkeypatch,
+        FakeXnat(
+            [
+                Session("E1", "xnat:ctSessionData", "P1", "S1_CT_1", "S1", "S1"),
+                Session("E2", "xnat:mrSessionData", "P2", "S2_MR", "S2", "S2"),
+            ],
+            {
+                "t": XnatUser(
+                    readable={"P1", "P2"}, roles={"P1": "Owners", "P2": "Owners"}
+                ),
+                "jsmith": XnatUser(
+                    readable={"P1", "P2"}, roles={"P1": "Owners", "P2": "Members"}
+                ),
+                "cara": XnatUser(readable={"P1"}, roles={"P1": "Collaborators"}),
+            },
+        ),
+    )
+
+
+def launches(fake) -> list[tuple[str, dict]]:
+    return [
+        (c[1], json.loads(c[3])) for c in fake.calls if c[1].endswith("/bulklaunch")
+    ]
 
 
 @pytest.fixture
@@ -536,43 +567,39 @@ def test_launch_needs_same_origin_json(client, origin):
     assert client.post(url, json=body, headers=origin).status_code == 440
 
 
-def run_launch(monkeypatch, settings, sessions, project_of):
+def run_launch(fake, settings, sessions, project_of, user="t"):
     import asyncio
 
     from data_explorer_app import process
 
-    calls = []
-
-    async def fake_post(settings, token, path, body):
-        calls.append((path, body))
-        return {
-            "successes": [{}] * len(__import__("json").loads(body["session"])),
-            "failures": [],
-        }
-
-    monkeypatch.setattr(xnat, "post_json", fake_post)
     result = asyncio.run(
         process.launch(
-            settings, "t", 4, "session", [(s, None) for s in sessions], project_of
+            settings, user, 4, "session", [(s, None) for s in sessions], project_of
         )
     )
-    return result, calls
+    return result, launches(fake)
 
 
-def test_launch_is_off_unless_allowed(monkeypatch):
+def test_launch_is_off_unless_allowed(fake):
     with pytest.raises(HTTPException) as exc:
-        run_launch(monkeypatch, Settings(), ["E1"], {"E1": "P1"})
+        run_launch(fake, Settings(), ["E1"], {"E1": "P1"})
     assert exc.value.status_code == 403
+    assert fake.calls == []
 
 
-def test_launch_groups_by_the_users_own_projects(monkeypatch):
+def test_launch_groups_by_the_users_own_projects(fake):
     result, calls = run_launch(
-        monkeypatch,
+        fake,
         Settings(allow_launch=True),
         ["E1", "E2", "E3", "E1"],
         {"E1": "P1", "E2": "P2", "E3": "P1"},
     )
-    assert result == {"launched": 3, "failed": 0, "messages": [], "sessions": []}
+    assert result == {
+        "launched": 3,
+        "failed": 0,
+        "messages": [],
+        "sessions": ["E1", "E3", "E2"],
+    }
     assert calls == [
         (
             "/xapi/projects/P1/wrappers/4/root/session/bulklaunch",
@@ -584,21 +611,17 @@ def test_launch_groups_by_the_users_own_projects(monkeypatch):
         ),
     ]
     with pytest.raises(HTTPException) as exc:
-        run_launch(monkeypatch, Settings(allow_launch=True), ["E9"], {"E1": "P1"})
+        run_launch(fake, Settings(allow_launch=True), ["E9"], {"E1": "P1"})
     assert exc.value.status_code == 404
 
 
-def test_a_project_refusing_a_launch_keeps_the_other_projects_runs(monkeypatch):
+def test_a_project_refusing_a_launch_keeps_the_other_projects_runs(fake):
     import asyncio
 
     from data_explorer_app import process
 
-    async def post(settings, token, path, body):
-        if "/projects/P2/" in path:
-            raise HTTPException(403, "XNAT did not allow this request.")
-        return {"successes": [{}, {}], "failures": []}
-
-    monkeypatch.setattr(xnat, "post_json", post)
+    fake.users["t"].readable.discard("P2")
+    del fake.users["t"].roles["P2"]
     targets = [("E1", None), ("E2", None), ("E3", None)]
     project_of = {"E1": "P1", "E2": "P2", "E3": "P1"}
     result = asyncio.run(
@@ -637,24 +660,29 @@ def test_subjects_in_inactive_projects_merge_only_when_the_site_says_so(
     assert signed_in().get("/api/me").json()["mergeInactiveSubjects"] is True
 
 
-def test_runs_keep_who_launched_them_the_session_and_status(monkeypatch):
+def test_runs_keep_who_launched_them_the_session_and_status(fake):
     import asyncio
 
     from data_explorer_app import process
 
-    async def fake_fetch(settings, token, path, query, limit):
-        assert path == "/xapi/projects/P1/containers"
-        run = (
-            b'{"id": %d, "user-id": "%s", "wrapper-id": 4, "status": "Complete",'
-            b' "status-time": 1700000000000, "env": {"XNAT_PASS": "secret"}, "inputs":'
-            b' [{"type": "wrapper-external", "name": "session",'
-            b' "value": "/archive/experiments/E1"}]}'
-        )
-        return b"[" + run % (7, b"jsmith") + b"," + run % (8, b"alice") + b"]", (
-            "application/json"
-        )
-
-    monkeypatch.setattr(xnat, "fetch", fake_fetch)
+    fake.containers["P1"] = [
+        {
+            "id": n,
+            "user-id": user,
+            "wrapper-id": 4,
+            "status": "Complete",
+            "status-time": 1700000000000,
+            "env": {"XNAT_PASS": "secret"},
+            "inputs": [
+                {
+                    "type": "wrapper-external",
+                    "name": "session",
+                    "value": "/archive/experiments/E1",
+                }
+            ],
+        }
+        for n, user in ((7, "jsmith"), (8, "alice"))
+    ]
     assert asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds())) == [
         {
             "id": n,
@@ -676,6 +704,9 @@ def test_runs_keep_who_launched_them_the_session_and_status(monkeypatch):
         }
         for n, user in ((7, "jsmith"), (8, "alice"))
     ]
+    assert [c[1] for c in fake.calls] == ["/xapi/projects/P1/containers"]
+    mine = asyncio.run(process.runs(Settings(), "cara", "P1", LaunchIds()))
+    assert mine == []
 
 
 def test_worklist_writes_need_same_origin(client, origin):
@@ -757,18 +788,12 @@ def test_csp_frames_nothing_and_lets_the_viewer_decode_with_webassembly(client):
     assert "https:" not in csp.replace("https://demo.example.org", "")
 
 
-def test_prepare_names_sessions_from_the_users_index(monkeypatch):
+def test_prepare_names_sessions_from_the_users_index(fake):
     import asyncio
 
     from data_explorer_app import downloads
 
-    sent = {}
-
-    async def fake_post(settings, token, path, body):
-        sent["path"], sent["body"] = path, body
-        return {"id": "jsmith-20261120_101010123", "size": "4096"}
-
-    monkeypatch.setattr(xnat, "post_json", fake_post)
+    fake.files["/data/experiments/E1/scans/1/resources/DICOM/files/1.dcm"] = b"x" * 4096
     index = {"E1": ("P1", "S1", "S1_CT_1", "E1"), "E2": ("P2", "S2", "S2_MR", "E2")}
     body = {
         "sessions": ["E1", "E2", "E1"],
@@ -780,9 +805,9 @@ def test_prepare_names_sessions_from_the_users_index(monkeypatch):
     plan = downloads.check(body, index)
     assert plan["sessions"] == ["E1", "E2"] and plan["layout"] == "project"
     result = asyncio.run(downloads.prepare(Settings(), "t", plan, index))
-    assert result == {"id": "jsmith-20261120_101010123", "size": 4096}
-    assert sent["path"] == "/xapi/archive/downloadwithsize"
-    assert sent["body"] == {
+    assert result == {"id": "t-1", "size": 4096}
+    assert [c[:2] for c in fake.calls] == [("POST", "/xapi/archive/downloadwithsize")]
+    assert fake.catalogs["t-1"][1] == {
         "projectIds": ["P1", "P2"],
         "sessions": ["P1:S1:S1_CT_1:E1", "P2:S2:S2_MR:E2"],
         "scan_types": ["CT CHEST"],
@@ -800,26 +825,30 @@ def test_prepare_names_sessions_from_the_users_index(monkeypatch):
         assert exc.value.status_code == status
 
 
-def test_archive_streams_one_zip_with_a_safe_name(monkeypatch):
+def test_archive_streams_one_zip_with_a_safe_name(fake):
     import asyncio
 
     from data_explorer_app import downloads
 
-    seen = {}
+    fake.catalogs["jsmith-1"] = ("jsmith", {})
 
-    async def fake_stream(settings, token, url, name):
-        seen["url"], seen["name"] = url, name
-        return "streamed"
+    async def fetch(user, catalog, name):
+        response = await downloads.archive(Settings(), user, catalog, name)
+        return response, b"".join([chunk async for chunk in response.body_iterator])
 
-    monkeypatch.setattr(xnat, "stream_zip", fake_stream)
-    assert (
-        asyncio.run(downloads.archive(Settings(), "t", "jsmith-1", "a b.zip"))
-        == "streamed"
+    response, body = asyncio.run(fetch("jsmith", "jsmith-1", "a b.zip"))
+    assert [c[1] for c in fake.calls] == ["/xapi/archive/download/jsmith-1/zip"]
+    assert response.headers["content-disposition"] == (
+        "attachment; filename*=UTF-8''a_b.zip"
     )
-    assert seen == {"url": "/xapi/archive/download/jsmith-1/zip", "name": "a b.zip"}
+    assert response.media_type == "application/zip" and body == b"PKjsmith-1"
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(downloads.archive(Settings(), "t", "../etc", "x.zip"))
+        asyncio.run(fetch("t", "jsmith-1", "x.zip"))
     assert exc.value.status_code == 404
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(downloads.archive(Settings(), "jsmith", "../etc", "x.zip"))
+    assert exc.value.status_code == 404
+    assert len(fake.calls) == 2
 
 
 def test_prepare_needs_same_origin_json(client, origin):
@@ -877,20 +906,18 @@ def fake_xnat(monkeypatch, routes):
 
 
 def test_downloads_name_sessions_from_a_lookup_of_only_those_asked(
-    monkeypatch, signed_in, readable
+    fake, signed_in, readable
 ):
     asked = readable({"jsmith": {"E1": "P1", "E2": "P2"}})
-    sent = []
-
-    async def fake_post(settings, token, path, body):
-        sent.append(body)
-        return {"id": "jsmith-1", "size": 10}
-
-    monkeypatch.setattr(xnat, "post_json", fake_post)
+    fake.files["/data/experiments/E1/resources/R/files/a"] = b"1234"
+    fake.files["/data/experiments/E2/resources/R/files/b"] = b"123456"
     client = signed_in()
     body = {"sessions": ["E1", "E2"], "scanTypes": ["CT"], "formats": ["DICOM"]}
     assert client.post("/api/archive/size", json=body).json() == {"size": 10}
-    assert sent[0]["sessions"] == ["P1:SUBJ_E1:E1_CT:E1", "P2:SUBJ_E2:E2_CT:E2"]
+    assert fake.catalogs["jsmith-1"][1]["sessions"] == [
+        "P1:SUBJ_E1:E1_CT:E1",
+        "P2:SUBJ_E2:E2_CT:E2",
+    ]
     assert asked == [["E1", "E2"]]
     for path in ("/api/archive/size", "/api/archive/prepare"):
         refused = client.post(path, json={**body, "sessions": ["E1", "E3"]})
@@ -901,21 +928,12 @@ def test_downloads_name_sessions_from_a_lookup_of_only_those_asked(
     )
 
 
-def test_a_launch_is_only_for_sessions_the_user_can_read(
-    monkeypatch, signed_in, readable
-):
+def test_a_launch_is_only_for_sessions_the_user_can_read(fake, signed_in, readable):
     readable({"jsmith": {"E1": "P1", "E2": "P2"}})
-    launched = []
-
-    async def fake_post(settings, token, path, body):
-        launched.append(path)
-        return {"successes": [{}], "failures": []}
-
-    monkeypatch.setattr(xnat, "post_json", fake_post)
     client = signed_in(allow_launch=True)
     body = {"wrapperId": 4, "root": "session", "sessions": ["E1", "E2"]}
     assert client.post("/api/process/launch", json=body).json()["launched"] == 2
-    assert sorted(launched) == [
+    assert sorted(path for path, _ in launches(fake)) == [
         "/xapi/projects/P1/wrappers/4/root/session/bulklaunch",
         "/xapi/projects/P2/wrappers/4/root/session/bulklaunch",
     ]
@@ -925,28 +943,24 @@ def test_a_launch_is_only_for_sessions_the_user_can_read(
     assert refused.status_code == 404
 
 
-def test_scan_quality_is_written_to_xnat_as_the_user(monkeypatch, signed_in, readable):
-    readable({"jsmith": {"E1": "P1"}})
-
-    async def rows(settings, token, path, params):
-        assert path == "/data/experiments/E1/scans"
-        return [{"ID": "2", "xsiType": "xnat:ctScanData"}]
-
-    sent = {}
-
-    async def put_fields(settings, token, path, fields):
-        sent.update(path=path, fields=fields, token=token)
-
-    monkeypatch.setattr(xnat, "rows", rows)
-    monkeypatch.setattr(xnat, "put_fields", put_fields)
+def test_scan_quality_is_written_to_xnat_as_the_user(fake, signed_in, readable):
+    readable({"jsmith": {"E1": "P1"}, "cara": {"E1": "P1"}})
+    fake.scans["E1"] = [{"ID": "2", "xsiType": "xnat:ctScanData", "quality": ""}]
     client = signed_in()
     url = "/api/scans/E1/2/quality"
     assert client.put(url, json={"quality": "usable"}).json() == {"quality": "usable"}
-    assert sent == {
-        "path": "/data/experiments/E1/scans/2",
-        "fields": {"xsiType": "xnat:ctScanData", "xnat:ctScanData/quality": "usable"},
-        "token": "jsmith",
-    }
+    [listed, written] = fake.calls
+    assert listed[:2] == ("GET", "/data/experiments/E1/scans")
+    assert (written[0], written[1], written[2], written[4]) == (
+        "PUT",
+        "/data/experiments/E1/scans/2",
+        {"xsiType": "xnat:ctScanData", "xnat:ctScanData/quality": "usable"},
+        "jsmith",
+    )
+    assert fake.scans["E1"][0]["quality"] == "usable"
+    refused = signed_in("cara").put(url, json={"quality": "unusable"})
+    assert refused.status_code == 403
+    assert fake.scans["E1"][0]["quality"] == "usable"
     assert client.put(url, json={"quality": "great"}).status_code == 400
     assert (
         client.put("/api/scans/E9/2/quality", json={"quality": "usable"}).status_code

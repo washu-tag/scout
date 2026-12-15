@@ -12,7 +12,8 @@ from data_explorer_app.db import Database
 from data_explorer_app.delivery import LaunchIds as KeptLaunchIds
 from data_explorer_app.delivery import RunNotices
 from data_explorer_app.settings import Settings
-from fakexnat import LaunchIds, mock_xnat
+from fakexnat import FakeXnat, LaunchIds, install, mock_xnat
+from fakexnat import User as XnatUser
 from fastapi import HTTPException
 
 
@@ -46,45 +47,34 @@ def container(cid, workflow, session="E1", user="jsmith", status="Complete"):
     }
 
 
-def xnat_with(monkeypatch, flows, containers=None, jobs=None, workflows_status=200):
-    """A fake XNAT: the plugin's listing answers `flows` (a list per page), each project lists
-    `containers[project]`, and each workflow's launch ID comes from `jobs`, where None fails
-    the read."""
-    seen = []
-    pages = flows if flows and isinstance(flows[0], list) else [flows]
+def xnat_with(monkeypatch, flows, containers=None, jobs=None):
+    """XNAT as `t`, an owner of P1, P2 and P3, sees it: the batch launch plugin lists `flows`,
+    each project lists `containers[project]`, and each workflow's launch ID comes from `jobs`,
+    where None fails the read."""
+    owner = {p: "Owners" for p in ("P1", "P2", "P3")}
+    fake = install(monkeypatch, FakeXnat([], {"t": XnatUser(set(owner), roles=owner)}))
+    fake.workflows, fake.containers, fake.jobs = flows, containers or {}, jobs or {}
+    return fake
 
-    def handle(request):
-        path = request.url.path
-        if request.method == "POST" and path == "/xapi/workflows":
-            body = json.loads(request.content)
-            seen.append(body)
-            if workflows_status != 200:
-                return httpx.Response(workflows_status)
-            page = body["page"] - 1
-            return httpx.Response(200, json=pages[page] if page < len(pages) else [])
-        if path.startswith("/xapi/projects/") and path.endswith("/containers"):
-            project = path.split("/")[3]
-            seen.append(project)
-            return httpx.Response(200, json=(containers or {}).get(project, []))
-        if path.startswith("/data/workflows/"):
-            wfid = path.rsplit("/", 1)[-1]
-            seen.append(f"workflow {wfid}")
-            job = (jobs or {}).get(wfid, "")
-            if job is None:
-                return httpx.Response(500)
-            return httpx.Response(
-                200, json={"items": [{"data_fields": {"jobID": job}}]}
-            )
-        return httpx.Response(404)
 
-    mock_xnat(monkeypatch, handle)
-    return seen
+def listings(fake) -> list[dict]:
+    """What each request for a page of the plugin's listing asked."""
+    return [json.loads(c[3]) for c in fake.calls if c[1] == "/xapi/workflows"]
+
+
+def runs_read(fake) -> list[str]:
+    """The projects whose runs were read, in turn."""
+    return [c[1].split("/")[3] for c in fake.calls if c[1].endswith("/containers")]
+
+
+def workflow_reads(fake) -> list[str]:
+    return [c[1].rsplit("/", 1)[1] for c in fake.calls if "/workflows/" in c[1]]
 
 
 def test_the_runs_page_asks_the_plugin_for_the_users_container_workflows(monkeypatch):
-    seen = xnat_with(monkeypatch, [flow(1)])
+    fake = xnat_with(monkeypatch, [flow(1)])
     asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
-    assert seen[0] == {
+    assert listings(fake)[0] == {
         "data_type": "xdat:user",
         "sortable": True,
         "days": 90,
@@ -98,18 +88,21 @@ def test_the_runs_page_asks_the_plugin_for_the_users_container_workflows(monkeyp
         },
     }
     asyncio.run(process.workflows(Settings(), "t", "jsmith", False, 90))
-    assert "createUser" not in seen[1]["filters"]
+    assert "createUser" not in listings(fake)[1]["filters"]
 
 
 def test_only_the_users_own_container_workflows_are_kept(monkeypatch):
-    xnat_with(
+    rows = [
+        flow(1),
+        flow(2, user="jsmith2"),
+        flow(3, justification="Upload"),
+        flow("x"),
+    ]
+    mock_xnat(
         monkeypatch,
-        [
-            flow(1),
-            flow(2, user="jsmith2"),
-            flow(3, justification="Upload"),
-            flow("x"),
-        ],
+        lambda request: httpx.Response(
+            200, json=rows if json.loads(request.content)["page"] == 1 else []
+        ),
     )
     found = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
     assert [w["wfid"] for w in found] == [1]
@@ -117,15 +110,15 @@ def test_only_the_users_own_container_workflows_are_kept(monkeypatch):
 
 def test_the_listing_is_read_page_by_page_until_a_short_page(monkeypatch):
     monkeypatch.setattr(process, "WORKFLOW_PAGE", 2)
-    seen = xnat_with(monkeypatch, [[flow(1), flow(2)], [flow(3)]])
+    fake = xnat_with(monkeypatch, [flow(1), flow(2), flow(3)])
     found = asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
     assert [w["wfid"] for w in found] == [1, 2, 3]
-    assert [b["page"] for b in seen] == [1, 2]
+    assert [b["page"] for b in listings(fake)] == [1, 2]
 
 
 @pytest.mark.parametrize("status", [404, 405])
 def test_without_the_batch_launch_plugin_the_runs_page_says_so(monkeypatch, status):
-    xnat_with(monkeypatch, [], workflows_status=status)
+    mock_xnat(monkeypatch, lambda request: httpx.Response(status))
     with pytest.raises(HTTPException) as exc:
         asyncio.run(process.workflows(Settings(), "t", "jsmith", True, 90))
     assert exc.value.status_code == 501
@@ -133,7 +126,7 @@ def test_without_the_batch_launch_plugin_the_runs_page_says_so(monkeypatch, stat
 
 
 def test_runs_are_read_only_in_the_projects_the_workflows_name(monkeypatch):
-    seen = xnat_with(
+    fake = xnat_with(
         monkeypatch,
         [flow(11, "P1"), flow(12, "P2", session="E2")],
         {
@@ -149,7 +142,7 @@ def test_runs_are_read_only_in_the_projects_the_workflows_name(monkeypatch):
         (3, "P2", "job-b"),
     ]
     assert found["failed"] == []
-    assert sorted(p for p in seen if p in ("P1", "P2", "P3")) == ["P1", "P2"]
+    assert sorted(runs_read(fake)) == ["P1", "P2"]
 
 
 def test_a_project_xnat_does_not_list_is_named(monkeypatch):
@@ -202,7 +195,7 @@ def test_a_launch_is_going_until_every_run_of_it_is_placed(monkeypatch):
     flows = [flow(n, session=f"E{n}") for n in (3, 2, 1)] + [
         flow(9, project="P2", session="E9")
     ]
-    seen = xnat_with(monkeypatch, flows, jobs={"1": "A", "2": "A", "3": "A", "9": None})
+    fake = xnat_with(monkeypatch, flows, jobs={"1": "A", "2": "A", "3": "A", "9": None})
     launches = LaunchIds()
 
     def poll():
@@ -216,8 +209,7 @@ def test_a_launch_is_going_until_every_run_of_it_is_placed(monkeypatch):
     assert poll() == ([("A", 3)], 1)
     assert poll() == ([("A", 3), ("wf-9", 1)], 0)
     assert poll() == ([("A", 3), ("wf-9", 1)], 0)
-    reads = [s for s in seen if isinstance(s, str) and s.startswith("workflow")]
-    assert sorted(reads) == ["workflow 1", "workflow 2", "workflow 3", "workflow 9"]
+    assert sorted(workflow_reads(fake)) == ["1", "2", "3", "9"]
 
 
 def test_the_finished_notice_counts_the_runs_and_links_to_the_launch(monkeypatch):
@@ -415,7 +407,7 @@ def test_launch_ids_outlive_the_process_in_postgres(monkeypatch):
     with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
         conn.execute("DROP SCHEMA public CASCADE")
         conn.execute("CREATE SCHEMA public")
-    seen = xnat_with(monkeypatch, [flow(1), flow(2)], jobs={"1": "A", "2": "A"})
+    fake = xnat_with(monkeypatch, [flow(1), flow(2)], jobs={"1": "A", "2": "A"})
 
     async def poll():
         db = Database(DATABASE_URL)
@@ -430,7 +422,4 @@ def test_launch_ids_outlive_the_process_in_postgres(monkeypatch):
     for _ in range(2):
         done, going = asyncio.run(poll())
         assert ([d["launch"] for d in done], going) == (["A"], 0)
-    assert [s for s in seen if str(s).startswith("workflow")] == [
-        "workflow 1",
-        "workflow 2",
-    ]
+    assert workflow_reads(fake) == ["1", "2"]

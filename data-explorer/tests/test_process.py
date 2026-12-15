@@ -1,11 +1,11 @@
 import asyncio
 import json
 
-import httpx
 import pytest
 from data_explorer_app import process, xnat
 from data_explorer_app.settings import Settings
-from fakexnat import LaunchIds, mock_xnat
+from fakexnat import FakeXnat, LaunchIds, install
+from fakexnat import User as XnatUser
 from fastapi import HTTPException
 
 # What Container Service's bulk launcher answers for dev05's debug-session wrapper.
@@ -79,21 +79,37 @@ LAUNCH_UI = {
 }
 
 
-def fake_get(monkeypatch, answer):
-    asked = []
+@pytest.fixture
+def cs(monkeypatch):
+    """Container Service, as `t`, an owner of P1 and P2, jsmith, an owner of P1, and erin, a
+    member of P1, see it."""
+    return install(
+        monkeypatch,
+        FakeXnat(
+            [],
+            {
+                "t": XnatUser(
+                    readable={"P1", "P2"}, roles={"P1": "Owners", "P2": "Owners"}
+                ),
+                "jsmith": XnatUser(readable={"P1"}, roles={"P1": "Owners"}),
+                "erin": XnatUser(readable={"P1"}, roles={"P1": "Members"}),
+            },
+        ),
+    )
 
-    async def fake_fetch(settings, token, path, query, limit):
-        asked.append((path, query))
-        return json.dumps(answer).encode(), "application/json"
 
-    monkeypatch.setattr(xnat, "fetch", fake_fetch)
-    return asked
+def asked(fake) -> list[tuple[str, dict]]:
+    return [(path, params) for _, path, params, *_ in fake.calls]
 
 
-def test_inputs_are_the_commands_own_settings_without_secrets(monkeypatch):
-    asked = fake_get(monkeypatch, LAUNCH_UI)
+def posted(fake) -> list[tuple[str, dict]]:
+    return [(c[1], json.loads(c[3])) for c in fake.calls if c[0] == "POST"]
+
+
+def test_inputs_are_the_commands_own_settings_without_secrets(cs):
+    cs.launch_ui["4"] = LAUNCH_UI
     found = asyncio.run(process.inputs(Settings(), "t", "P1", 4, "session", "E1", None))
-    assert asked == [
+    assert asked(cs) == [
         (
             "/xapi/projects/P1/wrappers/4/bulklaunch",
             {"sampleTarget": "/archive/experiments/E1", "rootElement": "session"},
@@ -128,22 +144,15 @@ def test_inputs_are_the_commands_own_settings_without_secrets(monkeypatch):
         ("P1", 4, "session", "E1/../E2"),
     ],
 )
-def test_inputs_check_every_value_that_goes_into_the_path(monkeypatch, args):
-    asked = fake_get(monkeypatch, LAUNCH_UI)
+def test_inputs_check_every_value_that_goes_into_the_path(cs, args):
+    cs.launch_ui["4"] = LAUNCH_UI
     with pytest.raises(HTTPException) as exc:
         asyncio.run(process.inputs(Settings(), "t", *args))
     assert exc.value.status_code == 400
-    assert asked == []
+    assert cs.calls == []
 
 
-def launch(monkeypatch, chosen, sessions=("E1",)):
-    calls = []
-
-    async def fake_post(settings, token, path, body):
-        calls.append((path, body))
-        return {"successes": [{}], "failures": []}
-
-    monkeypatch.setattr(xnat, "post_json", fake_post)
+def launch(fake, chosen, sessions=("E1",)):
     asyncio.run(
         process.launch(
             Settings(allow_launch=True),
@@ -155,11 +164,11 @@ def launch(monkeypatch, chosen, sessions=("E1",)):
             chosen,
         )
     )
-    return calls
+    return posted(fake)
 
 
-def test_a_launch_sends_the_chosen_inputs_with_every_target(monkeypatch):
-    calls = launch(monkeypatch, {"command": "ls /input", "output-file": "ls.txt"})
+def test_a_launch_sends_the_chosen_inputs_with_every_target(cs):
+    calls = launch(cs, {"command": "ls /input", "output-file": "ls.txt"})
     assert calls == [
         (
             "/xapi/projects/P1/wrappers/4/root/session/bulklaunch",
@@ -186,11 +195,12 @@ def test_a_launch_sends_the_chosen_inputs_with_every_target(monkeypatch):
     ],
 )
 def test_a_launch_refuses_inputs_xnat_would_refuse_or_that_change_the_target(
-    monkeypatch, chosen
+    cs, chosen
 ):
     with pytest.raises(HTTPException) as exc:
-        launch(monkeypatch, chosen)
+        launch(cs, chosen)
     assert exc.value.status_code == 400
+    assert cs.calls == []
 
 
 @pytest.fixture
@@ -205,36 +215,25 @@ def as_jsmith(signed_in, readable):
     return client
 
 
-def test_the_page_reads_inputs_and_launches_with_them(monkeypatch, as_jsmith):
-    asked = fake_get(monkeypatch, LAUNCH_UI)
+def test_the_page_reads_inputs_and_launches_with_them(cs, as_jsmith):
+    cs.launch_ui["4"] = LAUNCH_UI
     client = as_jsmith({"E1": "P1"})
     query = "project=P1&wrapperId=4&root=session&session=E1"
     found = client.get(f"/api/process/inputs?{query}").json()["inputs"]
     assert [i["name"] for i in found] == ["command", "output-file", "token"]
-    assert asked[0][0] == "/xapi/projects/P1/wrappers/4/bulklaunch"
-    sent = []
-
-    async def fake_post(settings, token, path, body):
-        sent.append(body)
-        return {"successes": [{}], "failures": []}
-
-    monkeypatch.setattr(xnat, "post_json", fake_post)
+    assert asked(cs)[0][0] == "/xapi/projects/P1/wrappers/4/bulklaunch"
     body = {"wrapperId": 4, "root": "session", "sessions": ["E1"]}
     response = client.post(
         "/api/process/launch", json={**body, "inputs": {"command": "pwd"}}
     )
     assert response.json()["launched"] == 1
-    assert sent == [{"command": "pwd", "session": '["/archive/experiments/E1"]'}]
+    assert [b for _, b in posted(cs)] == [
+        {"command": "pwd", "session": '["/archive/experiments/E1"]'}
+    ]
+    assert cs.calls[-1][4] == "jsmith"
 
 
-def test_a_scan_command_launches_on_each_scan_in_its_sessions_project(monkeypatch):
-    calls = []
-
-    async def fake_post(settings, token, path, body):
-        calls.append((path, body))
-        return {"successes": [{}] * len(json.loads(body["scan"])), "failures": []}
-
-    monkeypatch.setattr(xnat, "post_json", fake_post)
+def test_a_scan_command_launches_on_each_scan_in_its_sessions_project(cs):
     targets = [("E1", "3"), ("E1", "4"), ("E2", "3"), ("E1", "3")]
     result = asyncio.run(
         process.launch(
@@ -247,7 +246,7 @@ def test_a_scan_command_launches_on_each_scan_in_its_sessions_project(monkeypatc
         )
     )
     assert result["launched"] == 3
-    assert calls == [
+    assert posted(cs) == [
         (
             "/xapi/projects/P1/wrappers/5/root/scan/bulklaunch",
             {
@@ -279,7 +278,7 @@ def test_a_scan_command_launches_on_each_scan_in_its_sessions_project(monkeypatc
         assert exc.value.status_code == 400
 
 
-def test_runs_name_the_scan_a_scan_command_ran_on(monkeypatch):
+def test_runs_name_the_scan_a_scan_command_ran_on(cs):
     def container(n, value):
         return {
             "id": n,
@@ -290,15 +289,12 @@ def test_runs_name_the_scan_a_scan_command_ran_on(monkeypatch):
             "inputs": [{"type": "wrapper-external", "name": "scan", "value": value}],
         }
 
-    fake_get(
-        monkeypatch,
-        [
-            container(1, "/archive/experiments/E1/scans/3"),
-            container(2, "/archive/experiments/E1"),
-            container(3, "/archive/experiments/E1/scans/AX CHEST"),
-            container(4, "/archive/experiments/E1/resources/NIFTI"),
-        ],
-    )
+    cs.containers["P1"] = [
+        container(1, "/archive/experiments/E1/scans/3"),
+        container(2, "/archive/experiments/E1"),
+        container(3, "/archive/experiments/E1/scans/AX CHEST"),
+        container(4, "/archive/experiments/E1/resources/NIFTI"),
+    ]
     found = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
     assert [(r["id"], r["session"], r["scan"]) for r in found] == [
         (1, "E1", "3"),
@@ -306,19 +302,12 @@ def test_runs_name_the_scan_a_scan_command_ran_on(monkeypatch):
     ]
 
 
-def test_the_page_launches_on_scans_it_can_read(monkeypatch, as_jsmith):
+def test_the_page_launches_on_scans_it_can_read(cs, as_jsmith):
     client = as_jsmith({"E1": "P1"})
-    sent = []
-
-    async def fake_post(settings, token, path, body):
-        sent.append((path, body))
-        return {"successes": [{}], "failures": []}
-
-    monkeypatch.setattr(xnat, "post_json", fake_post)
     body = {"wrapperId": 5, "root": "scan", "scans": [{"session": "E1", "scan": "3"}]}
     response = client.post("/api/process/launch", json=body)
     assert response.json().get("launched") == 1, response.text
-    assert sent == [
+    assert posted(cs) == [
         (
             "/xapi/projects/P1/wrappers/5/root/scan/bulklaunch",
             {"scan": '["/archive/experiments/E1/scans/3"]'},
@@ -330,19 +319,19 @@ def test_the_page_launches_on_scans_it_can_read(monkeypatch, as_jsmith):
     assert client.post("/api/process/launch", json=none).status_code == 400
 
 
-def test_a_log_is_read_whole_then_tailed_from_where_xnat_says(monkeypatch):
-    answers = [
+def a_run(fake, launcher="t", **more):
+    fake.containers["P1"] = [
+        {"id": 12, "user-id": launcher, "inputs": [TARGET], **more}
+    ]
+
+
+def test_a_log_is_read_whole_then_tailed_from_where_xnat_says(cs):
+    a_run(cs)
+    cs.logs[("12", "stdout")] = [
         {"content": "hello\n", "fromFile": False, "timestamp": "2026-12-11T15:00:01Z"},
         {"content": "world\n", "fromFile": False, "timestamp": "2026-12-11T15:00:09Z"},
         {"content": "hello\nworld\n", "fromFile": True, "timestamp": "-1"},
     ]
-    asked = []
-
-    async def fake_fetch(settings, token, path, query, limit):
-        asked.append((path, query, limit))
-        return json.dumps(answers[len(asked) - 1]).encode(), "application/json"
-
-    monkeypatch.setattr(xnat, "fetch", fake_fetch)
 
     def read(since=None):
         return asyncio.run(process.log(Settings(), "t", "12", "stdout", since))
@@ -357,54 +346,65 @@ def test_a_log_is_read_whole_then_tailed_from_where_xnat_says(monkeypatch):
     assert read("2026-12-11T15:00:01Z")["text"] == "world\n"
     last = read("2026-12-11T15:00:09Z")
     assert last["done"] and last["whole"] and last["since"] is None
-    assert [a[:2] for a in asked] == [
+    assert asked(cs) == [
         ("/xapi/containers/12/logSince/stdout", {}),
         ("/xapi/containers/12/logSince/stdout", {"since": "2026-12-11T15:00:01Z"}),
         ("/xapi/containers/12/logSince/stdout", {"since": "2026-12-11T15:00:09Z"}),
     ]
-    assert asked[0][2] == 2 * xnat.TEXT_BYTES
 
 
 @pytest.mark.parametrize(
     "args",
     [("1/../2", "stdout", None), ("12", "env", None), ("12", "stdout", "x&y=1")],
 )
-def test_a_log_request_checks_what_goes_into_the_path(monkeypatch, args):
-    asked = fake_get(monkeypatch, {})
+def test_a_log_request_checks_what_goes_into_the_path(cs, args):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(process.log(Settings(), "t", *args))
     assert exc.value.status_code == 400
-    assert asked == []
+    assert cs.calls == []
 
 
-def test_a_large_log_or_a_refusal_says_so_plainly(monkeypatch):
-    async def too_large(settings, token, path, query, limit):
-        raise xnat.TooLarge()
+def log_of(fake, text: str) -> dict:
+    fake.logs[("12", "stderr")] = [
+        {"content": text, "fromFile": True, "timestamp": "-1"}
+    ]
+    return asyncio.run(process.log(Settings(), "t", 12, "stderr", None))
 
-    monkeypatch.setattr(xnat, "fetch", too_large)
-    found = asyncio.run(process.log(Settings(), "t", 12, "stderr", None))
-    assert found["tooLarge"] and found["text"] == ""
 
-    async def refused(settings, token, path, query, limit):
-        raise HTTPException(403, "XNAT did not allow this request.")
+def test_a_log_is_read_whole_up_to_its_cap_however_xnat_escapes_it(cs):
+    a_run(cs)
+    escaped = "\n" * (xnat.TEXT_BYTES - 1000)
+    assert log_of(cs, escaped) == {
+        "text": escaped,
+        "since": None,
+        "done": True,
+        "whole": True,
+        "tooLarge": False,
+    }
 
-    monkeypatch.setattr(xnat, "fetch", refused)
+
+def test_a_large_log_or_a_refusal_says_so_plainly(cs):
+    a_run(cs)
+    for size in (xnat.TEXT_BYTES + 1, 2 * xnat.TEXT_BYTES + 1):
+        found = log_of(cs, "x" * size)
+        assert found["tooLarge"] and found["text"] == ""
+    cs.logs[("12", "stderr")] = [{"content": "secret", "timestamp": "-1"}]
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(process.log(Settings(), "t", 12, "stderr", None))
+        asyncio.run(process.log(Settings(), "erin", 12, "stderr", None))
     assert exc.value.status_code == 403
     assert "launched it" in exc.value.detail
 
 
-def test_a_run_is_cancelled_in_its_project_as_the_user(monkeypatch):
-    posted = []
+def post_paths(fake) -> list[str]:
+    return [path for method, path, *_ in fake.calls if method == "POST"]
 
-    async def fake_post(settings, token, path):
-        posted.append(path)
 
-    monkeypatch.setattr(xnat, "post", fake_post)
+def test_a_run_is_cancelled_in_its_project_as_the_user(cs):
+    a_run(cs, status="Running")
     on = Settings(allow_launch=True)
     asyncio.run(process.kill(on, "t", "P1", 12))
-    assert posted == ["/xapi/projects/P1/containers/12/kill"]
+    assert post_paths(cs) == ["/xapi/projects/P1/containers/12/kill"]
+    assert cs.containers["P1"][0]["status"] == "Failed (Killed)"
     for project, run in (("..", 12), ("P1", "12/../13"), ("P1", "x")):
         with pytest.raises(HTTPException) as exc:
             asyncio.run(process.kill(on, "t", project, run))
@@ -412,29 +412,20 @@ def test_a_run_is_cancelled_in_its_project_as_the_user(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(process.kill(Settings(), "t", "P1", 12))
     assert exc.value.status_code == 403
-    assert posted == ["/xapi/projects/P1/containers/12/kill"]
+    assert post_paths(cs) == ["/xapi/projects/P1/containers/12/kill"]
 
 
-def test_a_refused_cancel_says_who_may(monkeypatch):
-    def respond(request):
-        return httpx.Response(
-            401, text="User cannot terminate this container or service"
-        )
-
-    mock_xnat(monkeypatch, respond)
+def test_a_refused_cancel_says_who_may(cs):
+    a_run(cs, status="Running")
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(process.kill(Settings(allow_launch=True), "t", "P1", 12))
+        asyncio.run(process.kill(Settings(allow_launch=True), "erin", "P1", 12))
     assert exc.value.status_code == 403
     assert "launched it" in exc.value.detail
+    assert cs.containers["P1"][0]["status"] == "Running"
 
 
-def test_a_cancel_needs_a_same_origin_json_post(monkeypatch, as_jsmith):
-    posted = []
-
-    async def fake_post(settings, token, path):
-        posted.append(path)
-
-    monkeypatch.setattr(xnat, "post", fake_post)
+def test_a_cancel_needs_a_same_origin_json_post(cs, as_jsmith):
+    a_run(cs, launcher="jsmith", status="Running")
     client = as_jsmith()
     url = "/api/process/runs/12/kill"
     assert client.post(url, json={"project": "P1"}).json() == {"ok": True}
@@ -443,7 +434,7 @@ def test_a_cancel_needs_a_same_origin_json_post(monkeypatch, as_jsmith):
         == 405
     )
     assert client.get(url).status_code == 404
-    assert posted == ["/xapi/projects/P1/containers/12/kill"]
+    assert post_paths(cs) == ["/xapi/projects/P1/containers/12/kill"]
 
 
 # A run as Container Service gives it to its launcher, already with XNAT_PASS scrubbed.
@@ -498,10 +489,10 @@ CONTAINER = {
 }
 
 
-def test_a_runs_detail_never_carries_its_environment_or_secrets(monkeypatch):
-    asked = fake_get(monkeypatch, CONTAINER)
+def test_a_runs_detail_never_carries_its_environment_or_secrets(cs):
+    cs.containers["P1"] = [CONTAINER]
     found = asyncio.run(process.detail(Settings(), "t", "12"))
-    assert asked == [("/xapi/containers/12", {})]
+    assert asked(cs) == [("/xapi/containers/12", {})]
     assert found["image"] == "busybox:latest" and found["user"] == "jsmith"
     assert found["exitCode"] == "1" and found["redacted"] is False
     assert found["inputs"] == [
@@ -526,32 +517,19 @@ def test_a_runs_detail_never_carries_its_environment_or_secrets(monkeypatch):
         assert secret not in text
 
 
-def test_another_users_run_shows_only_what_xnat_leaves_in(monkeypatch):
-    scrubbed = {
-        **{k: CONTAINER[k] for k in ("id", "status", "status-time", "user-id")},
-        "command-line": "[REDACTED]",
-        "env": {},
-        "inputs": [],
-        "outputs": [],
-        "history": [],
-    }
-    fake_get(monkeypatch, scrubbed)
-    found = asyncio.run(process.detail(Settings(), "t", 12))
+def test_another_users_run_shows_only_what_xnat_leaves_in(cs):
+    cs.containers["P1"] = [CONTAINER]
+    found = asyncio.run(process.detail(Settings(), "erin", 12))
     assert found["redacted"] is True and found["inputs"] == []
+    assert (found["status"], found["user"]) == ("Failed", "jsmith")
+    assert "ls /input" not in json.dumps(found)
     with pytest.raises(HTTPException) as exc:
         asyncio.run(process.detail(Settings(), "t", "12/../env"))
     assert exc.value.status_code == 400
 
 
-def test_a_launch_names_the_sessions_xnat_took(monkeypatch):
-    async def fake_post(settings, token, path, body):
-        paths = json.loads(body["scan"])
-        return {
-            "successes": [{"params": {"scan": p, "command": "ls"}} for p in paths[:2]],
-            "failures": [{"message": "no", "params": {"scan": p}} for p in paths[2:]],
-        }
-
-    monkeypatch.setattr(xnat, "post_json", fake_post)
+def test_a_launch_names_the_sessions_xnat_took(cs):
+    cs.refused_targets["/archive/experiments/E2/scans/3"] = "no"
     result = asyncio.run(
         process.launch(
             Settings(allow_launch=True),
@@ -584,20 +562,15 @@ CONFIG = {
 }
 
 
-def test_project_defaults_change_only_the_inputs_named(monkeypatch):
-    asked = fake_get(monkeypatch, CONFIG)
-    posted = []
-
-    async def fake_post(settings, token, path, body=None, params=None):
-        posted.append((path, body, params))
-
-    monkeypatch.setattr(xnat, "post", fake_post)
+def test_project_defaults_change_only_the_inputs_named(cs):
+    cs.configs[("P1", "4")] = json.loads(json.dumps(CONFIG))
     on = Settings(allow_launch=True)
     asyncio.run(process.save_defaults(on, "t", "P1", 4, {"command": "ls /input"}))
-    assert asked == [("/xapi/projects/P1/wrappers/4/config", {})]
-    [(path, body, params)] = posted
-    assert path == "/xapi/projects/P1/wrappers/4/config"
+    [read, (method, path, params, _, _)] = cs.calls
+    assert read[:3] == ("GET", "/xapi/projects/P1/wrappers/4/config", {})
+    assert (method, path) == ("POST", "/xapi/projects/P1/wrappers/4/config")
     assert params == {"enable": "false"}
+    body = cs.configs[("P1", "4")]
     assert body["inputs"]["command"]["default-value"] == "ls /input"
     assert body["inputs"]["output-file"] == CONFIG["inputs"]["output-file"]
     assert body["outputs"] == CONFIG["outputs"]
@@ -605,17 +578,14 @@ def test_project_defaults_change_only_the_inputs_named(monkeypatch):
         with pytest.raises(HTTPException) as exc:
             asyncio.run(process.save_defaults(on, "t", "P1", 4, values))
         assert exc.value.status_code == 400
-    assert len(posted) == 1
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(process.save_defaults(on, "erin", "P1", 4, {"command": "pwd"}))
+    assert exc.value.status_code == 403 and "owners" in exc.value.detail
+    assert len(post_paths(cs)) == 1
 
 
-def test_defaults_need_a_same_origin_json_put(monkeypatch, as_jsmith):
-    fake_get(monkeypatch, CONFIG)
-    posted = []
-
-    async def fake_post(settings, token, path, body=None, params=None):
-        posted.append(path)
-
-    monkeypatch.setattr(xnat, "post", fake_post)
+def test_defaults_need_a_same_origin_json_put(cs, as_jsmith):
+    cs.configs[("P1", "4")] = json.loads(json.dumps(CONFIG))
     client = as_jsmith()
     url = "/api/process/settings/P1/4/defaults"
     body = {"inputs": {"command": "pwd"}}
@@ -626,7 +596,8 @@ def test_defaults_need_a_same_origin_json_put(monkeypatch, as_jsmith):
         404,
         405,
     )
-    assert posted == ["/xapi/projects/P1/wrappers/4/config"]
+    assert post_paths(cs) == ["/xapi/projects/P1/wrappers/4/config"]
+    assert cs.configs[("P1", "4")]["inputs"]["command"]["default-value"] == "pwd"
 
 
 AVAILABLE = [
@@ -649,8 +620,8 @@ AVAILABLE = [
 ]
 
 
-def test_commands_are_every_one_xnat_offers_or_the_sites_list(monkeypatch):
-    fake_get(monkeypatch, AVAILABLE)
+def test_commands_are_every_one_xnat_offers_or_the_sites_list(cs):
+    cs.available = AVAILABLE
     found = asyncio.run(process.commands(Settings(), "t", "P1", "xnat:ctSessionData"))
     assert [c["wrapperId"] for c in found] == [4, 9]
     assert "enabled" not in found[0]
@@ -662,35 +633,22 @@ def test_commands_are_every_one_xnat_offers_or_the_sites_list(monkeypatch):
     assert [c["wrapperId"] for c in found] == [4]
 
 
-def test_runs_carry_their_launch_from_xnats_workflow_read_once(monkeypatch):
+def test_runs_carry_their_launch_from_xnats_workflow_read_once(cs):
     launches = LaunchIds()
-    asked = []
-    runs = [
+    cs.containers["P1"] = [
         {"id": n, "wrapper-id": 4, "workflow-id": w, "inputs": [TARGET]}
         for n, w in ((1, "11"), (2, "12"), (3, None), (4, "../x"))
     ]
-
-    async def fake_fetch(settings, token, path, query, limit):
-        asked.append(path)
-        if path.startswith("/data/workflows/"):
-            job = {"11": "bulk-a1", "12": "bulk-a1"}.get(path.rsplit("/", 1)[1])
-            fields = {"jobID": job} if job else {}
-            return (
-                json.dumps({"items": [{"data_fields": fields}]}).encode(),
-                "application/json",
-            )
-        return json.dumps(runs).encode(), "application/json"
-
-    monkeypatch.setattr(xnat, "fetch", fake_fetch)
+    cs.jobs = {"11": "bulk-a1", "12": "bulk-a1"}
     found = asyncio.run(process.runs(Settings(), "t", "P1", launches))
     assert [r["launch"] for r in found] == ["bulk-a1", "bulk-a1", "", ""]
-    assert sorted(p for p in asked if p.startswith("/data/workflows/")) == [
+    assert sorted(p for p, _ in asked(cs) if p.startswith("/data/workflows/")) == [
         "/data/workflows/11",
         "/data/workflows/12",
     ]
-    asked.clear()
+    cs.calls.clear()
     asyncio.run(process.runs(Settings(), "t", "P1", launches))
-    assert asked == ["/xapi/projects/P1/containers"]
+    assert [p for p, _ in asked(cs)] == ["/xapi/projects/P1/containers"]
 
 
 TARGET = {
@@ -700,7 +658,7 @@ TARGET = {
 }
 
 
-def test_runs_say_when_and_how_each_was_launched(monkeypatch):
+def test_runs_say_when_and_how_each_was_launched(cs):
     run = {
         "id": 3,
         "command-id": 1,
@@ -725,7 +683,7 @@ def test_runs_say_when_and_how_each_was_launched(monkeypatch):
             },
         ],
     }
-    fake_get(monkeypatch, [run, {**run, "id": 4, "history": []}])
+    cs.containers["P1"] = [run, {**run, "id": 4, "history": []}]
     found = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
     assert found[0] == {
         "id": 3,
@@ -764,30 +722,25 @@ def test_runs_say_when_and_how_each_was_launched(monkeypatch):
         ("", "live", None),
     ],
 )
-def test_each_run_says_whether_it_is_over_and_how_it_ended(
-    monkeypatch, status, phase, outcome
-):
-    fake_get(monkeypatch, [{"id": 1, "status": status, "inputs": [TARGET]}])
+def test_each_run_says_whether_it_is_over_and_how_it_ended(cs, status, phase, outcome):
+    cs.containers["P1"] = [{"id": 1, "status": status, "inputs": [TARGET]}]
     [run] = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
     assert (run["phase"], run["outcome"]) == (phase, outcome)
 
 
-def test_a_commands_wrappers_name_its_runs(monkeypatch):
-    asked = fake_get(
-        monkeypatch,
-        {
-            "id": 1,
-            "name": "debug",
-            "xnat": [
-                {"id": 4, "name": "debug-session", "label": "Debug a session"},
-                {"id": 5, "name": "debug-scan"},
-                {"id": 6, "name": "debug-file-session", "label": "Debug - file"},
-                {"id": 7, "name": "debug-file-scan", "label": "Debug - file"},
-            ],
-        },
-    )
+def test_a_commands_wrappers_name_its_runs(cs):
+    cs.commands["1"] = {
+        "id": 1,
+        "name": "debug",
+        "xnat": [
+            {"id": 4, "name": "debug-session", "label": "Debug a session"},
+            {"id": 5, "name": "debug-scan"},
+            {"id": 6, "name": "debug-file-session", "label": "Debug - file"},
+            {"id": 7, "name": "debug-file-scan", "label": "Debug - file"},
+        ],
+    }
     found = asyncio.run(process.wrappers(Settings(), "t", 1))
-    assert asked == [("/xapi/commands/1", {})]
+    assert asked(cs) == [("/xapi/commands/1", {})]
     assert found == [
         {"wrapperId": 4, "name": "debug-session", "label": "Debug a session"},
         {"wrapperId": 5, "name": "debug-scan", "label": "debug-scan"},
@@ -806,7 +759,7 @@ def test_a_commands_wrappers_name_its_runs(monkeypatch):
         asyncio.run(process.wrappers(Settings(), "t", True))
 
 
-def test_a_runs_launch_time_may_come_as_a_date_string(monkeypatch):
+def test_a_runs_launch_time_may_come_as_a_date_string(cs):
     run = {
         "id": 3,
         "wrapper-id": 4,
@@ -822,12 +775,12 @@ def test_a_runs_launch_time_may_come_as_a_date_string(monkeypatch):
             {"status": "Created", "time-recorded": "2026-12-11T09:00:00.000+0000"},
         ],
     }
-    fake_get(monkeypatch, [run])
+    cs.containers["P1"] = [run]
     [found] = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
     assert found["launched"] == "2026-12-11T09:00:00.000+0000"
 
 
-def test_a_cancelled_run_stays_cancelled_when_kubernetes_reports_it_failed(monkeypatch):
+def test_a_cancelled_run_stays_cancelled_when_kubernetes_reports_it_failed(cs):
     run = {
         "id": 21,
         "wrapper-id": 4,
@@ -847,7 +800,7 @@ def test_a_cancelled_run_stays_cancelled_when_kubernetes_reports_it_failed(monke
         ],
     }
     failed = {**run, "id": 22, "history": run["history"][:1] + run["history"][2:]}
-    fake_get(monkeypatch, [run, failed])
+    cs.containers["P1"] = [run, failed]
     found = asyncio.run(process.runs(Settings(), "t", "P1", LaunchIds()))
     assert [(r["status"], r["backend"]) for r in found] == [
         ("Failed (Killed)", "kubernetes"),

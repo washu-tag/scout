@@ -10,16 +10,18 @@ import pytest
 from data_explorer_app import notices, xnat
 from data_explorer_app.oidc import OidcClient
 from data_explorer_app.settings import Settings
-from fastapi import HTTPException
+from fakexnat import FakeXnat, install
+from fakexnat import User as XnatUser
 
 LAUNCHPAD = "http://launchpad.scout-core.svc.cluster.local:3000"
 SETTINGS = Settings(client_secret="x" * 32, notifications_url=LAUNCHPAD)
-PEOPLE = [
-    {"login": "alice", "GROUP_ID": "P1_owner"},
-    {"login": "jane_wustl.edu", "GROUP_ID": "P1_owner"},
-    {"login": "erin", "GROUP_ID": "P1_owner"},
-    {"login": "bob", "GROUP_ID": "P1_member"},
-]
+# P1's people in XNAT, by XNAT login.
+PEOPLE = {
+    "alice": "Owners",
+    "jane_wustl.edu": "Owners",
+    "erin": "Owners",
+    "bob": "Members",
+}
 # Data Explorer's people directory: Scout usernames, whose XNAT logins the openid plugin makes.
 # erin owns P1 but never opened Data Explorer.
 DIRECTORY = ["alice", "jane@wustl.edu", "bob", "carol"]
@@ -59,11 +61,12 @@ def scout(monkeypatch):
 
 @pytest.fixture
 def people(monkeypatch):
-    async def rows(settings, token, path, params):
-        assert (token, path) == ("carol-for-xnat", "/data/projects/P1/users")
-        return PEOPLE
-
-    monkeypatch.setattr(xnat, "rows", rows)
+    """XNAT, where P1's people are PEOPLE and carol-for-xnat is the person asking."""
+    users = {
+        login: XnatUser(readable={"P1"}, roles={"P1": g}) for login, g in PEOPLE.items()
+    }
+    users["carol-for-xnat"] = XnatUser(readable=set())
+    return install(monkeypatch, FakeXnat([], users))
 
 
 def ask(scout, settings=SETTINGS, name="Carol Chen"):
@@ -83,6 +86,9 @@ def ask(scout, settings=SETTINGS, name="Carol Chen"):
 
 def test_a_request_tells_the_projects_owners_by_their_scout_usernames(scout, people):
     ask(scout)
+    assert [(c[1], c[4]) for c in people.calls] == [
+        ("/data/projects/P1/users", "carol-for-xnat")
+    ]
     [(auth, form)] = scout["keycloak"]
     assert auth == "Basic " + base64.b64encode(b"data-explorer:" + b"x" * 32).decode()
     assert form == {
@@ -133,25 +139,19 @@ def test_a_declined_request_says_so_without_naming_who_declined(scout):
     assert told["collapseKey"] != notices.collapse_key("P1", "carol")
 
 
-def test_nobody_is_told_where_xnat_hides_a_projects_people(scout, monkeypatch, caplog):
-    async def rows(settings, token, path, params):
-        raise HTTPException(403, "XNAT did not allow this request.")
-
-    monkeypatch.setattr(xnat, "rows", rows)
+def test_nobody_is_told_where_xnat_hides_a_projects_people(scout, people, caplog):
+    people.people_hidden = True
     ask(scout)
     assert scout["keycloak"] == scout["launchpad"] == []
     assert "Could not read the owners of P1" in caplog.text
 
 
-def test_notices_are_off_unless_the_launchpad_is_set(scout, monkeypatch):
-    async def rows(settings, token, path, params):
-        raise AssertionError("XNAT is not asked")
-
-    monkeypatch.setattr(xnat, "rows", rows)
+def test_notices_are_off_unless_the_launchpad_is_set(scout, people):
     off = Settings(client_secret="x" * 32)
     ask(scout, settings=off)
     asyncio.run(notices.access_answered(off, scout["oidc"], "P1", "carol", "member"))
     assert scout["keycloak"] == scout["launchpad"] == []
+    assert people.calls == []
 
 
 def test_a_refused_notice_or_token_is_logged_and_the_request_stands(

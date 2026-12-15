@@ -5,13 +5,15 @@ from contextlib import asynccontextmanager
 
 import psycopg
 import pytest
-from data_explorer_app import notices, xnat
+from data_explorer_app import notices
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import User, get_user
 from data_explorer_app.db import MIGRATIONS, UNAVAILABLE, Database
 from data_explorer_app.oidc import SESSION_COOKIE
 from data_explorer_app.settings import Settings
 from data_explorer_app.worklists import Worklists
+from fakexnat import FakeXnat, install
+from fakexnat import User as XnatUser
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from psycopg_pool import PoolTimeout
@@ -517,39 +519,35 @@ def test_download_records_show_progress_to_their_owner(as_user):
 
 @pytest.fixture
 def groups(monkeypatch):
-    held = {"alice": {"owner"}, "bob": {"member"}}
-    calls = []
+    """XNAT's accounts behind the lookups `xnat_access` answers: alice owns P1, bob is a member,
+    and carol, dave, erin and jane_wustl.edu have no role there."""
+    users = {
+        login: XnatUser(readable=set(ACCESS.get(login, {}).values()))
+        for login in ("alice", "bob", "carol", "dave", "erin", "jane_wustl.edu")
+    }
+    users["alice"].roles["P1"] = "Owners"
+    users["bob"].roles["P1"] = "Members"
+    return install(monkeypatch, FakeXnat([], users))
 
-    async def rows(settings, token, path, params):
-        assert path == "/data/projects/P1/users"
-        return [
-            {"login": who, "GROUP_ID": f"P1_{r}"}
-            for who, roles in held.items()
-            for r in roles
-        ]
 
-    async def change(settings, token, method, project, group, login):
-        calls.append((method, group, login))
-        role = group.removeprefix(project + "_")
-        if method == "PUT":
-            held.setdefault(login, set()).add(role)
-        else:
-            held[login].discard(role)
-            if not held[login]:
-                del held[login]
-
-    monkeypatch.setattr(xnat, "rows", rows)
-    monkeypatch.setattr(xnat, "change_member", change)
-    return held, calls
+def changes(fake) -> list[tuple[str, str, str]]:
+    """Each change to a project's groups: the method, the group and the login."""
+    return [
+        (method, *path.rsplit("/", 2)[1:])
+        for method, path, *_ in fake.calls
+        if method in ("PUT", "DELETE") and "/users/" in path
+    ]
 
 
 def test_owners_change_roles_and_a_project_keeps_an_owner(as_user, groups):
-    held, calls = groups
     alice = as_user("alice")
     response = alice.put("/api/projects/P1/members/bob", json={"role": "collaborator"})
     assert response.status_code == 200, response.text
-    assert held["bob"] == {"collaborator"}
-    assert calls == [("PUT", "P1_collaborator", "bob"), ("DELETE", "P1_member", "bob")]
+    assert groups.held("P1")["bob"] == {"collaborator"}
+    assert changes(groups) == [
+        ("PUT", "P1_collaborator", "bob"),
+        ("DELETE", "P1_member", "bob"),
+    ]
     assert (
         alice.put("/api/projects/P1/members/alice", json={"role": "member"}).status_code
         == 409
@@ -560,29 +558,27 @@ def test_owners_change_roles_and_a_project_keeps_an_owner(as_user, groups):
         == 400
     )
     assert alice.delete("/api/projects/P1/members/bob").status_code == 200
-    assert "bob" not in held
+    assert "bob" not in groups.held("P1")
     assert alice.delete("/api/projects/P1/members/bob").status_code == 404
 
 
 def test_only_people_with_an_xnat_account_are_added(as_user, groups):
-    held, calls = groups
     assert (
         as_user("alice")
         .put("/api/projects/P1/members/dave", json={"role": "member"})
         .status_code
         == 409
     )
-    assert calls == []
+    assert changes(groups) == []
     as_user("dave").get("/api/projects")
     response = as_user("alice").put(
         "/api/projects/P1/members/dave", json={"role": "member"}
     )
     assert response.status_code == 200, response.text
-    assert held["dave"] == {"member"}
+    assert groups.held("P1")["dave"] == {"member"}
 
 
 def test_access_requests_wait_for_an_owner(as_user, groups):
-    held, _ = groups
     carol = as_user("carol")
     carol.get("/api/projects")
     asked = carol.post(
@@ -608,7 +604,7 @@ def test_access_requests_wait_for_an_owner(as_user, groups):
         "/api/projects/P1/access/carol", json={"approve": True, "role": "collaborator"}
     )
     assert approved.status_code == 200, approved.text
-    assert held["carol"] == {"collaborator"}
+    assert groups.held("P1")["carol"] == {"collaborator"}
     assert as_user("alice").get("/api/projects/P1/access").json()["requests"] == []
     assert (
         as_user("alice")
@@ -623,7 +619,7 @@ def test_access_requests_wait_for_an_owner(as_user, groups):
         .status_code
         == 200
     )
-    assert held["carol"] == {"collaborator"}
+    assert groups.held("P1")["carol"] == {"collaborator"}
     assert as_user("alice").get("/api/projects/P1/access").json()["requests"] == []
 
 
@@ -634,9 +630,8 @@ def test_owners_are_told_of_a_request_until_one_answers(as_user, groups, monkeyp
         sent.append((method, request))
 
     monkeypatch.setattr(notices, "_send", send)
-    held, _ = groups
-    held["jane_wustl.edu"] = {"owner"}
-    held["erin"] = {"owner"}
+    groups.give("jane_wustl.edu", "P1", "owner")
+    groups.give("erin", "P1", "owner")
     for owner in ("alice", JANE):
         as_user(owner).get("/api/me")
     carol = as_user("carol")
@@ -709,7 +704,6 @@ def test_a_change_of_access_drops_that_persons_cached_projects_and_searches(
 def test_an_email_username_is_added_approved_and_changed_as_its_xnat_login(
     as_user, groups
 ):
-    held, calls = groups
     me = as_user(JANE).get("/api/me").json()
     assert (me["username"], me["xnatLogin"]) == (JANE, "jane_wustl.edu")
     as_user(JANE).get("/api/projects")
@@ -720,6 +714,7 @@ def test_an_email_username_is_added_approved_and_changed_as_its_xnat_login(
     assert [r["username"] for r in waiting] == [JANE]
     approved = alice.post(f"/api/projects/P1/access/{JANE}", json={"approve": True})
     assert approved.status_code == 200, approved.text
+    held = groups.held("P1")
     assert held["jane_wustl.edu"] == {"member"} and JANE not in held
     assert alice.get("/api/projects/P1/access").json()["requests"] == []
 
@@ -729,21 +724,20 @@ def test_an_email_username_is_added_approved_and_changed_as_its_xnat_login(
         "/api/projects/P1/members/jane_wustl.edu", json={"role": "collaborator"}
     )
     assert listed.status_code == 200, listed.text
-    assert held["jane_wustl.edu"] == {"collaborator"}
+    assert groups.held("P1")["jane_wustl.edu"] == {"collaborator"}
     assert alice.delete("/api/projects/P1/members/jane_wustl.edu").status_code == 200
-    assert "jane_wustl.edu" not in held
+    assert "jane_wustl.edu" not in groups.held("P1")
 
-    calls.clear()
+    groups.calls.clear()
     added = as_user("alice").put(
         f"/api/projects/P1/members/{JANE}", json={"role": "member"}
     )
     assert added.status_code == 200, added.text
-    assert calls == [("PUT", "P1_member", "jane_wustl.edu")]
+    assert changes(groups) == [("PUT", "P1_member", "jane_wustl.edu")]
 
 
 def test_a_change_to_an_xnat_login_drops_the_scout_users_caches(as_user, groups):
-    held, _ = groups
-    held["jane_wustl.edu"] = {"member"}
+    groups.give("jane_wustl.edu", "P1", "member")
     as_user(JANE).get("/api/projects")
     state = as_user("alice").app.state
     dropped = []
@@ -813,7 +807,7 @@ def test_a_worklist_launches_only_where_launching_is_on(as_user, launches):
         f"/api/worklists/{wid}/launch", json={"sessions": ["E1"]}
     )
     assert response.status_code == 403
-    assert launches == []
+    assert bulk(launches) == []
     activity = as_user("alice").get(f"/api/worklists/{wid}").json()["activity"]
     assert not [a for a in activity if a["action"] == "launched"]
 
@@ -888,20 +882,19 @@ def test_a_scan_command_keeps_the_scans_it_runs_on(as_user):
 
 
 @pytest.fixture
-def launches(monkeypatch):
-    """XNAT's bulk launches, which take every target but E2."""
-    sent = []
+def launches(groups):
+    """XNAT, whose bulk launches take every target but E2."""
+    groups.refused_targets["/archive/experiments/E2"] = "no"
+    return groups
 
-    async def post(settings, token, path, body):
-        sent.append((token, path, body))
-        targets = json.loads(body["session"])
-        return {
-            "successes": [{"params": {"session": t}} for t in targets if "E2" not in t],
-            "failures": [{"message": "no"} for t in targets if "E2" in t],
-        }
 
-    monkeypatch.setattr(xnat, "post_json", post)
-    return sent
+def bulk(fake) -> list[tuple[str, str, dict]]:
+    """Each bulk launch XNAT was asked for: as whom, where and with what."""
+    return [
+        (user, path, json.loads(body))
+        for method, path, _, body, user in fake.calls
+        if path.endswith("/bulklaunch")
+    ]
 
 
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
@@ -918,7 +911,7 @@ def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
     body = launched.json()
     assert (body["launched"], body["failed"], body["sessions"]) == (1, 1, ["E1"])
     assert body["launchedBy"] == "bob" and body["launchedAt"]
-    assert launches == [
+    assert bulk(launches) == [
         (
             "bob",
             "/xapi/projects/P1/wrappers/4/root/session/bulklaunch",
@@ -942,7 +935,7 @@ def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
         f"/api/worklists/{qc}/launch", json={"sessions": ["E1"]}
     )
     assert refused.status_code == 400
-    assert len(launches) == 1
+    assert len(bulk(launches)) == 1
 
 
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
