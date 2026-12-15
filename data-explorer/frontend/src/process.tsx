@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
 import { OutLink, xnatHref } from './links';
 import { fmt, typesInWords } from './format';
-import { errorText } from './http';
+import { ApiError, errorText } from './http';
 import { projectRoles, xnatProject } from './inactive';
 import { pool } from './pool';
 import { RUN, isLive, launchedAt, when } from './runmodel';
@@ -227,12 +227,17 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
   const [log, setLog] = useState<Shown | null>(null);
   const key = `${run.id}:${file}`;
   const api = ctx.api;
+  const going = useRef(isLive(run));
+  useEffect(() => {
+    going.current = isLive(run);
+  });
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let since: string | null = null;
     let text = '';
     let cut = false;
+    let failed = 0;
     const poll = async () => {
       try {
         const r = await api.runLog(run.id, file, since);
@@ -244,18 +249,22 @@ export function LogView({ ctx, run }: { ctx: Ctx; run: Run }) {
           cut = true;
         }
         since = r.since;
+        failed = 0;
         setLog({ key, text, cut, done: r.done, tooLarge: r.tooLarge, error: null });
         if (!r.done) timer = setTimeout(poll, 4000);
       } catch (e) {
-        if (live)
-          setLog({
-            key,
-            text,
-            cut,
-            done: true,
-            tooLarge: false,
-            error: e instanceof Error ? e : new Error(String(e)),
-          });
+        if (!live) return;
+        // A live run's log is read again, each time after longer, unless XNAT refused it.
+        const again = going.current && !(e instanceof ApiError && e.status < 500);
+        setLog({
+          key,
+          text,
+          cut,
+          done: !again,
+          tooLarge: false,
+          error: e instanceof Error ? e : new Error(String(e)),
+        });
+        if (again) timer = setTimeout(poll, Math.min(4000 * 2 ** failed++, 60_000));
       }
     };
     poll();

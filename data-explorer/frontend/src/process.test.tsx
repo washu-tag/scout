@@ -310,6 +310,22 @@ describe('run logs', () => {
     ]);
   }, 10000);
 
+  it("keep following a live run's log after a read XNAT fails", async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    const log = vi
+      .fn<Api['runLog']>()
+      .mockRejectedValueOnce(new ApiError(502, 'XNAT answered 502.'))
+      .mockResolvedValue({ text: 'back\n', since: null, done: true, whole: true, tooLarge: false });
+    api.runLog = log;
+    const panel = await openSession(api, s, 'Running');
+    const row = await within(panel).findByRole('button', { name: 'Session' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(row));
+    expect(await within(panel).findByText('XNAT answered 502.')).toBeInTheDocument();
+    expect(await within(panel).findByText('back', {}, { timeout: 6000 })).toBeInTheDocument();
+    expect(within(panel).queryByText('XNAT answered 502.')).toBeNull();
+  }, 10000);
+
   it("open a failed run's log at once, and say plainly when XNAT refuses one", async () => {
     const api = sampleApi();
     const [s] = await someSessions(api, 1);

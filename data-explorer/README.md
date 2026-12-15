@@ -146,7 +146,7 @@ and namespace use the `data-explorer` id too.
   same-origin JSON POST, sent with the user's token, off unless `processing.launch=true`. Opening
   a run shows its stdout or stderr from Container Service's `logSince`, which reads a live run's
   log and, once the run is over, the saved file; a live run's log is followed every few seconds
-  from where the last read ended. A run on the Kubernetes backend has one log, stdout and stderr
+  from where the last read ended, and read again, each time after longer, when a read fails. A run on the Kubernetes backend has one log, stdout and stderr
   together, which Container Service gives as stdout, so the page shows that log alone. A log over
   1 MiB is offered as a link to XNAT instead, and of a log it follows the page keeps the last 1
   MiB. Container Service lets a run's launcher, the project's owners and site data admins read its
