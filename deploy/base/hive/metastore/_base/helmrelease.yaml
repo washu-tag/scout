@@ -10,6 +10,8 @@ metadata:
   namespace: '${hive_namespace}'
 spec:
   interval: 30m
+  # Recreate waits on the new pod, and its startup probe allows 10m for a schema upgrade.
+  timeout: 12m
   # Server-side apply keeps the API server's defaulted strategy.rollingUpdate, which
   # the chart's Recreate rejects; the client-side three-way merge drops it.
   upgrade:

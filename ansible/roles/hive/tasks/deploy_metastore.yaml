@@ -30,8 +30,6 @@
     helm_chart_namespace: '{{ hive_namespace }}'
     # The write metastore upgrades the DB schema at start; Helm rollback can't reverse it.
     helm_chart_atomic: false
+    # Recreate waits on the new pod, and its startup probe allows 10m for a schema upgrade.
+    helm_chart_timeout: 12m
     helm_chart_values: "{{ lookup('template', 'values.yaml.j2', template_vars=hive_template_vars | default({})) | from_yaml }}"
-
-- name: Wait for {{ hive_deployment_name }} to be ready
-  command: 'kubectl -n {{ hive_namespace }} wait --for=condition=Available --timeout=300s deployments/{{ hive_deployment_name }}'
-  changed_when: false

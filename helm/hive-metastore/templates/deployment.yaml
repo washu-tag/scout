@@ -87,8 +87,9 @@ spec:
           {{- $kept := list }}
           {{- range $env }}
           {{- if eq .name "SERVICE_OPTS" }}
-          {{- $opts = printf "%s %s" (required "readonly needs env SERVICE_OPTS as a value, not valueFrom" .value) $opts }}
-          {{- else }}
+          {{- if hasKey . "valueFrom" }}{{ fail "readonly needs env SERVICE_OPTS as a value, not valueFrom" }}{{ end }}
+          {{- with .value }}{{ $opts = printf "%s %s" . $opts }}{{ end }}
+          {{- else if ne .name "IS_RESUME" }}
           {{- $kept = append $kept . }}
           {{- end }}
           {{- end }}
