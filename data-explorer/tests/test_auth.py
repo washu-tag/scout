@@ -12,7 +12,6 @@ import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
-from data_explorer_app import xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import TokenVerifier, User
 from data_explorer_app.oidc import (
@@ -26,8 +25,8 @@ from data_explorer_app.oidc import (
     safe_return_path,
 )
 from data_explorer_app.settings import Settings
+from fakexnat import mock_xnat
 from fastapi import HTTPException
-from fastapi.responses import Response
 from fastapi.testclient import TestClient
 
 SETTINGS = Settings(session_secret="s" * 32, client_secret="c" * 32)
@@ -532,11 +531,11 @@ def test_a_session_reaches_xnat_with_a_token_exchanged_for_it(monkeypatch):
     )
     tokens = []
 
-    async def get(settings, token, path, params):
-        tokens.append(token)
-        return Response(b"{}", media_type="application/json")
+    def xnat_answers(request):
+        tokens.append(request.headers["authorization"].removeprefix("Bearer "))
+        return httpx.Response(200, content=b"{}", headers={"content-type": "image/png"})
 
-    monkeypatch.setattr(xnat, "get", get)
+    mock_xnat(monkeypatch, xnat_answers)
     client = signed_in_with(keycloak)
     for _ in range(2):
         assert client.get("/api/sessions/E1/scans/2/thumbnail").status_code == 200
@@ -603,14 +602,14 @@ def test_a_renewed_refresh_token_is_kept_on_a_route_that_answers_itself(monkeypa
     async def exchange_for(access_token, scope, refused):
         return "for-xnat"
 
-    async def get(settings, token, path, params):
-        assert token == "for-xnat"
-        return Response(b"{}", media_type="application/json")
+    def xnat_answers(request):
+        assert request.headers["authorization"] == "Bearer for-xnat"
+        return httpx.Response(200, content=b"{}", headers={"content-type": "image/png"})
 
     monkeypatch.setattr(app.state.oidc, "access_token", access_token)
     monkeypatch.setattr(app.state.oidc, "exchange_for", exchange_for)
     monkeypatch.setattr(app.state.verifier, "verify", lambda t: User("jsmith", t))
-    monkeypatch.setattr(xnat, "get", get)
+    mock_xnat(monkeypatch, xnat_answers)
     client = TestClient(app)
     client.cookies.set(
         SESSION_COOKIE, app.state.cookies.seal({"rt": "old", "name": "J"})

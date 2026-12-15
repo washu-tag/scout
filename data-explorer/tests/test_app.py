@@ -195,21 +195,24 @@ def test_project_roles_come_from_the_accessible_listing(monkeypatch, caplog):
         ],
     }
 
-    async def fake_rows(settings, token, path, params):
+    groups = []
+
+    def handler(request):
+        import httpx
+
+        params = dict(request.url.params)
+        if request.url.path == "/xapi/access/projects":
+            return httpx.Response(200, json=[{"group_id": g} for g in groups])
+        assert request.url.path == "/data/projects"
+        params.pop("format", None)
         if "columns" in params:
             assert "xnat:projectData/active" in params["columns"].split(",")
         if "permissions" in params:
             assert params == {"permissions": "read", "dataType": "xnat:subjectData"}
-        return listings[tuple(params)]
+        rows = listings[tuple(params)]
+        return httpx.Response(200, json={"ResultSet": {"Result": rows}})
 
-    groups = []
-
-    async def fake_json(settings, token, path, query):
-        assert path == "/xapi/access/projects"
-        return [{"group_id": g} for g in groups]
-
-    monkeypatch.setattr(xnat, "rows", fake_rows)
-    monkeypatch.setattr(xnat, "json_get", fake_json)
+    mock_xnat(monkeypatch, handler)
     projects = asyncio.run(index.projects(Settings(), "t"))
     assert {p["id"]: p["role"] for p in projects} == {
         "P1": "owner",
@@ -374,34 +377,39 @@ def test_rest_sessions_fall_back_to_fewer_columns_only_when_xnat_refuses_them(
 ):
     import asyncio
 
+    import httpx
     from data_explorer_app import search, views
 
     asked = []
 
-    async def json_get(settings, token, path, params):
-        asked.append(params["columns"])
-        if "modality" in params["columns"]:
-            raise HTTPException(502, "XNAT answered 400.")
-        return {
-            "ResultSet": {
-                "Result": [
-                    {
-                        "ID": "E1",
-                        "label": "S1",
-                        "project": "P1",
-                        "xsiType": "xnat:ctSessionData",
-                    },
-                    {
-                        "ID": "A1",
-                        "label": "QC",
-                        "project": "P1",
-                        "xsiType": "xnat:qcAssessmentData",
-                    },
-                ]
-            }
-        }
+    def handler(request):
+        columns = request.url.params["columns"]
+        asked.append(columns)
+        if "modality" in columns:
+            return httpx.Response(400, text="Unknown column")
+        return httpx.Response(
+            200,
+            json={
+                "ResultSet": {
+                    "Result": [
+                        {
+                            "ID": "E1",
+                            "label": "S1",
+                            "project": "P1",
+                            "xsiType": "xnat:ctSessionData",
+                        },
+                        {
+                            "ID": "A1",
+                            "label": "QC",
+                            "project": "P1",
+                            "xsiType": "xnat:qcAssessmentData",
+                        },
+                    ]
+                }
+            },
+        )
 
-    monkeypatch.setattr(xnat, "json_get", json_get)
+    mock_xnat(monkeypatch, handler)
     viewer = search.Viewer(Settings(), "u", "t", (), ("P1",))
     found = asyncio.run(views._experiments(viewer, "/data/experiments", {}))
     assert asked == [
