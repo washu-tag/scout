@@ -197,7 +197,10 @@ hand in XNAT is undone.
   while account sync's switch is on, an alert fires when an approval group has been
   missing or unreadable for 5 minutes.
 - Before each enable or disable the reconciler makes a live read of the Keycloak users
-  the account's links name and of the account.
+  the account's links name and of the account. A live read, the read after a change and a
+  create call that XNAT answers with success also update the account's auth links in the
+  in-memory copy and the account's enabled and verified flags that the 15-minute read
+  keeps, so the next Keycloak check plans from them.
 - Account sync's XNAT requests follow ADR 0044's rules: one request at a time, changes of
   a Keycloak check before background reads, and the XNAT back-off.
 - The order of changes is ADR 0044's removals, disables, ADR 0044's grants, enables, then
@@ -213,10 +216,14 @@ hand in XNAT is undone.
 - Every 15 minutes the reconciler reads the enabled and verified flags of every account
   with one request to XNAT's user list (the REST endpoint `GET /xapi/users/profiles`), to
   see changes made in XNAT itself; while account sync is live, this read replaces ADR
-  0044's pending-user read. When the read fails, the flags stay unknown, and account sync
-  changes nothing on their basis until the next read.
+  0044's pending-user read. When the read fails, an account's flags stay unknown, and
+  account sync changes nothing on their basis, until the next 15-minute read or a live
+  read of that account.
 - While account sync is live, the blocked-user alert replaces ADR 0044's pending-user
   alert.
+- An alert fires when 3 of account sync's changes of one kind (create calls, disables or
+  enables) fail within 30 minutes, as ADR 0044 alerts on 3 failed changes to one mapped
+  XNAT site role.
 
 ### Settings
 
@@ -325,15 +332,14 @@ is already open is outside this ADR.
   because XNAT sends an email at each create call, each enable and each change of the
   verified flag (`UsersApi.java:335-341, 574-577, 612-619`), and an email cannot be set
   back (#1148).
-- Scout stops XNAT's inactivity lockout only where account sync's switch is on, because
-  the lockout would disable accounts that account sync keeps enabled; where the switch is
-  off, XNAT's default lockout applies, and a deploy that switches account sync off sets
-  `inactivityBeforeLockout` back to XNAT's default, because the lockout is then the only
-  thing that disables an offboarded user's XNAT account. XNAT 1.10.2.1 has no switch for
-  the lockout, so Scout sets XNAT's site setting `inactivityBeforeLockout` to 50 years,
-  which the lockout never reaches (#1175), in the same deploy that switches account sync
-  on. No deploy-time check enforces the setting, because an XNAT site administrator can
-  change it in XNAT's admin UI; section Scenarios accepts a lockout turned back on.
+- Scout stops XNAT's inactivity lockout only at a site that switches account sync on, because
+  the lockout would disable accounts that account sync keeps enabled. XNAT 1.10.2.1 has
+  no switch for the lockout, so the deploy that switches account sync on sets XNAT's site
+  setting `inactivityBeforeLockout` to 50 years, which the lockout never reaches (#1175).
+  Scout never sets `inactivityBeforeLockout` while the switch is off, so a site that has
+  never switched account sync on keeps XNAT's default or its own value. No deploy-time check enforces the setting, because an
+  XNAT site administrator can change it in XNAT's admin UI; section Scenarios accepts a
+  lockout turned back on, and a lockout that stays stopped after account sync stops.
 
 ## Scenarios
 
@@ -354,7 +360,7 @@ change can add handling if the scenario becomes a problem.
 | XNAT rejects a create call as invalid and saves nothing | Blocked user; retried at the daily refresh or after a change or restart | Handled |
 | XNAT does not answer a create call, or answers with 502–504, for example while XNAT restarts | Tried again at a following Keycloak check, after the XNAT back-off when one is running, with no limit and no blocked user; ADR 0044's alert "XNAT or Keycloak Unreachable" fires when XNAT has been unreachable for 10 minutes; the next attempt's live read finds a finished account, an account without its link (blocked user), or no account (a new create call) | Handled |
 | XNAT answers a create call with a server error other than 502–504 | Tried again at a following Keycloak check after a new live read, and a blocked user after 3 failures within 30 minutes | Handled |
-| One user's create call times out at every attempt while XNAT answers other requests | Tried again at every Keycloak check with no limit; each attempt holds the reconciler's XNAT requests for the length of the request timeout, and no alert fires | Accepted |
+| One user's create call times out at every attempt while XNAT answers other requests | Tried again at every Keycloak check with no limit; each attempt holds the reconciler's XNAT requests for the length of the request timeout, and the alert of section Order and alerts on 3 failed changes within 30 minutes fires | Accepted |
 | Create call times out or the reconciler restarts, and XNAT finished the account | The next live read finds the account by its derived XNAT login and link | Handled |
 | XNAT saves the account but not its link (XNAT saves the two in two steps) | Blocked user; the runbook adds the link once an XNAT site administrator confirms that the account is the user's own, and restarts the reconciler, which otherwise finds the link at the daily refresh | Handled |
 | An account's auth-link read failed once, at the start-up fill or later | No create call for any user until the read, repeated 60 seconds later, succeeds | Handled |
@@ -390,5 +396,6 @@ change can add handling if the scenario becomes a problem.
 | **Settings** | | |
 | Account sync's switch on but account sync not live | Changes logged, not made | Handled |
 | Account sync switched off | Accounts stay as they are; an account that account sync disabled stays disabled, also after its user is approved again, until an XNAT site administrator enables it | Handled |
+| Account sync stops: switched off, `enable_xnat: false`, or a reconciler release from before this ADR | `inactivityBeforeLockout` stays at 50 years, so nothing disables an offboarded user's account until an XNAT site administrator sets the setting back, as the runbook says | Accepted |
 | A site turns XNAT email on | Each create call, enable and change of the verified flag sends an email that cannot be set back | Accepted |
 | A site turns XNAT's inactivity lockout back on | The lockout disables accounts, and account sync enables them again | Accepted |
