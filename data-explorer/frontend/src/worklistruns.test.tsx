@@ -2,8 +2,10 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ctx } from './ctx';
 import {
+  RUN,
   canStartAgain,
   effective,
+  itemRuns,
   noWorkflowYet,
   ownRuns,
   runState,
@@ -13,9 +15,9 @@ import {
   settleLaunch,
   whyNotStarted,
 } from './runmodel';
-import type { LaunchTarget, Run, Worklist, WorklistItem } from './types';
+import type { Api, LaunchTarget, LaunchesRead, Run, Worklist, WorklistItem } from './types';
 import { ranAs } from './sample';
-import { launchSummary } from './runs';
+import { launchSummary, useLaunchTargets } from './runs';
 import { useRuns, withTargets } from './worklists';
 
 const HOUR = 60 * 60_000;
@@ -135,6 +137,58 @@ describe('a target as it stands', () => {
         { ...done, ...ranAs('Running') },
       ])[0],
     ).toBe('Complete');
+  });
+});
+
+describe("an item's targets, each resolved once", () => {
+  const listed = (n: string, phase: 'live' | 'final', outcome: LaunchTarget['outcome'] = null) => ({
+    ...target(phase, true, '', 'L2', 'E1', outcome ?? (phase === 'final' ? 'complete' : null)),
+    workflow: n,
+  });
+  const going = { ...run(1, 'Running', 500, 'L2', '3'), workflow: '7' };
+
+  it('reads failed where a target failed before its run was listed, whatever a stale run says', () => {
+    const ended = scanItem(['3', '4'], {
+      targets: [listed('7', 'final'), listed('8', 'final', 'failed')],
+    });
+    expect(runState(ended, [going])).toEqual(['Failed', 'rose', 'final']);
+    const still = scanItem(['3', '4'], { targets: [listed('7', 'final'), listed('8', 'live')] });
+    expect(runState(still, [going])[2]).toBe('live');
+  });
+
+  it('offers for rerun, and shows as failed, a scan whose workflow failed while its run reads going', () => {
+    const failed = scanItem(['3'], { targets: [listed('7', 'final', 'failed')] });
+    expect(runState(failed, [going])[0]).toBe('Failed');
+    expect(scansToRerun(failed, [going])).toEqual(['3']);
+    expect(itemRuns(failed, [going]).map((r) => RUN(r)[0])).toEqual(['Failed']);
+  });
+});
+
+describe('the targets of launches as asked', () => {
+  afterEach(() => vi.useRealTimers());
+  it('keep the newest answer when more launches are asked while a read is out', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const answers: (() => void)[] = [];
+    const launchTargets = vi.fn(
+      (ls: string[]) =>
+        new Promise<LaunchesRead>((ok) =>
+          answers.push(() =>
+            ok({ targets: ls.map((l) => target('final', true, '', l)), fromHere: {} }),
+          ),
+        ),
+    );
+    const api = { launchTargets } as unknown as Api;
+    const { result, rerender } = renderHook(
+      ({ asked }) => useLaunchTargets(api, asked, undefined),
+      { initialProps: { asked: ['A'] } },
+    );
+    rerender({ asked: ['A', 'B'] });
+    expect(launchTargets).toHaveBeenCalledTimes(2);
+    await act(async () => answers[0]());
+    await act(() => vi.advanceTimersByTimeAsync(3500));
+    expect(launchTargets).toHaveBeenCalledTimes(2);
+    await act(async () => answers[1]());
+    expect([...result.current.got.keys()].sort()).toEqual(['A', 'B']);
   });
 });
 

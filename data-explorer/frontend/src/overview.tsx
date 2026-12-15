@@ -16,6 +16,7 @@ import {
   isLive,
   latestOf,
   canStartAgain,
+  itemRuns,
   ownRuns,
   runState,
   scansToRerun,
@@ -190,7 +191,7 @@ function Overview({
       ? w.items.flatMap((i) => {
           const s = known.map.get(i.id);
           return s
-            ? latestOf(runMap.get(i.id) || [])
+            ? latestOf(itemRuns(i, runMap.get(i.id)))
                 .filter(isLive)
                 .map((run) => ({ project: xnatProject(s), run }))
             : [];
@@ -681,7 +682,7 @@ function Overview({
               const [l, t] = status(w, it, runMap?.get(it.id));
               const run = WAITING.includes(l)
                 ? undefined
-                : summary(ownRuns(it, runMap?.get(it.id)));
+                : summary(ownRuns(it, itemRuns(it, runMap?.get(it.id))));
               const tried = onScans
                 ? fmt.plural(latestOf(runMap?.get(it.id) || []).length, 'scan')
                 : (runMap?.get(it.id)?.length || 0) > 1

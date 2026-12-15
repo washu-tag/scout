@@ -20,6 +20,7 @@ import {
   byScan,
   latestOf,
   canStartAgain,
+  itemRuns,
   ownRuns,
   runState,
   scansToRerun,
@@ -142,7 +143,9 @@ export function Runner({
     );
   const below = !!ctx.route.scan || w.kind !== 'qc';
   const [label, tone] = status(w, item, runs.runs?.get(item.id));
-  const run = WAITING.includes(label) ? undefined : summary(ownRuns(item, runs.runs?.get(item.id)));
+  const run = WAITING.includes(label)
+    ? undefined
+    : summary(ownRuns(item, itemRuns(item, runs.runs?.get(item.id))));
   const by =
     w.kind === 'process'
       ? run?.user || item.launchedBy
@@ -682,6 +685,7 @@ function ProcessPanel({
   } | null>(null);
   const all = runs.runs?.get(session.id) || [];
   const [state] = runState(item, all);
+  const shown = itemRuns(item, all);
   // Why this session's runs aren't known yet: still being read, or XNAT failed to list them.
   const project = xnatProject(session);
   const unknown = !runs.runs
@@ -703,7 +707,7 @@ function ProcessPanel({
           : undefined,
       warn: state === 'Complete' ? COMPLETE_AGAIN : again ? STARTING_AGAIN : undefined,
     });
-  const failedRun = latestOf(all).find((r) => RUN(r)[0] === 'Failed')?.id ?? null;
+  const failedRun = latestOf(shown).find((r) => RUN(r)[0] === 'Failed')?.id ?? null;
   const [picked, setPicked] = useState<Run['id'] | null>(failedRun);
   const runStatus = run?.status;
   const ended = run?.phase === 'final';
@@ -720,7 +724,7 @@ function ProcessPanel({
     runs.reload();
   };
   const since = fmt.rel(item.launchedAt);
-  const open = all.find((r) => r.id === picked) || null;
+  const open = shown.find((r) => r.id === picked) || null;
   const what = (r: Run) =>
     r.scan ? (
       <>
@@ -771,10 +775,10 @@ function ProcessPanel({
           )}
         </p>
       )}
-      {all.length > 0 && (
+      {shown.length > 0 && (
         <RunTable
           ctx={ctx}
-          runs={byScan(all)}
+          runs={byScan(shown)}
           cols={[[onScans ? 'Scan' : 'Run', what]]}
           picked={picked}
           onPick={(r) => setPicked(picked === r.id ? null : r.id)}

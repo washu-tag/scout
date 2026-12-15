@@ -33,7 +33,6 @@ import {
   runsWith,
   settle,
   settleLaunch,
-  targetsWith,
   toRerun,
   unanswered,
   unfinished,
@@ -163,16 +162,19 @@ export function useLaunchTargets(api: Api, asked: string[], since: string | unde
   }>({ got: new Map(), fromHere: {}, error: null });
   const [tick, setTick] = useState(0);
   const busy = useRef(false);
+  // Only the latest read may answer or end the wait, so one asked before the launches changed
+  // can't free a poll that would drop the read still out.
+  const latest = useRef(0);
   useEffect(() => {
-    if (!key) return undefined;
-    let on = true;
+    if (!key) return;
+    const mine = ++latest.current;
     busy.current = true;
     const ls = key.split('\n');
     api
       .launchTargets(ls, since)
       .then(
         ({ targets, fromHere }) =>
-          on &&
+          latest.current === mine &&
           setRead((r) => {
             const got = new Map(r.got);
             for (const l of ls)
@@ -182,14 +184,11 @@ export function useLaunchTargets(api: Api, asked: string[], since: string | unde
               );
             return { got, fromHere: { ...r.fromHere, ...fromHere }, error: null };
           }),
-        (error: Error) => on && setRead((r) => ({ ...r, error })),
+        (error: Error) => latest.current === mine && setRead((r) => ({ ...r, error })),
       )
       .finally(() => {
-        busy.current = false;
+        if (latest.current === mine) busy.current = false;
       });
-    return () => {
-      on = false;
-    };
   }, [api, key, since, tick]);
   usePoll(() => setTick((n) => n + 1), useWaitMs(!!key), busy);
   return {
@@ -232,29 +231,23 @@ export function SessionRuns({
   const [picked, setPicked] = useState<Run['id'] | null>(null);
   const [rerun, setRerun] = useState<Rerun | null>(null);
   const got = useLoad(() => ctx.api.runs(project), [project], { refresh: tick, keep: true });
-  const runs = useMemo(
+  const all = useMemo(
     () => (got.data || []).filter((r) => r.session === session.id).sort(newestFirst),
     [got.data, session.id],
   );
-  const label = useCommandNames(ctx, runs);
+  const label = useCommandNames(ctx, all);
   const scanNames = useScanNames(
     ctx,
     session,
-    runs.some((r) => r.scan),
+    all.some((r) => r.scan),
   );
   const launched = pending?.expected.launches || [];
-  const own = runs.filter((r) => !!r.launch && launched.includes(r.launch));
   const [settled, setSettled] = useState(false);
   const read = useLaunchTargets(ctx.api, pending && !settled ? launched : [], pending?.at);
-  const where = pending
-    ? settle(
-        pending.expected,
-        targetsWith(
-          targetsOf(read.got, launched)?.filter((t) => t.session === session.id),
-          runs,
-        ),
-      )
-    : null;
+  const listed = targetsOf(read.got, launched)?.filter((t) => t.session === session.id);
+  const runs = runsWith(all, listed);
+  const own = runs.filter((r) => !!r.launch && launched.includes(r.launch));
+  const where = pending ? settle(pending.expected, listed, all) : null;
   if (where && !where.live !== settled) setSettled(!where.live);
   const waiting = !!where?.live && !own.length;
   usePoll(
@@ -424,6 +417,7 @@ export interface Launch {
   projects: string[];
   user: string;
   from: number;
+  /** Its runs, each as it stands with its workflow. */
   runs: Placed[];
   /** Its targets XNAT made a workflow for, run or not. */
   targets: LaunchTarget[];
@@ -593,11 +587,9 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   // A target is as the whole read of its launch has it where the page has one, else as listed.
   const whole = asked.flatMap((l) => read.got.get(l) || []);
   const wholeIds = new Set(whole.map((t) => t.workflow));
-  const all = launches(
-    runs,
-    [...whole, ...listed.filter((t) => !wholeIds.has(t.workflow))],
-    fromHere,
-  );
+  const targets = [...whole, ...listed.filter((t) => !wholeIds.has(t.workflow))];
+  const shown = runsWith(runs, targets);
+  const all = launches(shown, targets, fromHere);
   const stands = new Map(all.map((l) => [l.key, stand(l)]));
   const groups = all.filter(
     (l) =>
@@ -634,14 +626,12 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const notStarted = [...new Set(namedStands)].flatMap((s) => s.notStarted);
   const going = namedStands.some((s) => s.live);
   const waiting = going && !!named?.some((x) => !groupOf(x));
-  const live =
-    going ||
-    runs.some(isLive) ||
-    listed.some((t) => t.phase === 'live') ||
-    [...stands.values()].some((s) => s.live);
+  const live = going || [...stands.values()].some((s) => s.live);
+  // The listing is read again while it still shows a run or target going, until it catches up
+  // with what the reads by launch ID say.
   usePoll(
     () => setTick((n) => n + 1),
-    pollMs(live),
+    pollMs(live || runs.some(isLive) || listed.some((t) => t.phase === 'live')),
     () => got.busy,
   );
   const open =
@@ -649,7 +639,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const nameOf = (r: { session: string }) => known.map.get(r.session)?.label || r.session;
   const projectName = (id: string) => ctx.projects.find((p) => p.id === id)?.name ?? id;
   const rerunLaunch = async (l: Launch) => {
-    const failed = toRerun(l.runs, runs);
+    const failed = toRerun(l.runs, shown);
     const sessions = [...new Set(failed.map((r) => r.session))]
       .map((id) => known.map.get(id))
       .filter((s): s is Session => !!s);
@@ -680,7 +670,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
     });
   };
   const cancelLaunch = async (l: Launch) => {
-    const going = runsWith(l.runs, l.targets).filter(isLive);
+    const going = l.runs.filter(isLive);
     if (!confirm(`Cancel ${fmt.plural(going.length, 'run')}?`)) return;
     setCancelling(l.key);
     const done = await cancelRuns(
@@ -839,7 +829,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
               ctx={ctx}
               launch={open}
               label={titleOf(open)}
-              rerun={toRerun(open.runs, runs)}
+              rerun={toRerun(open.runs, shown)}
               nameOf={nameOf}
               projectName={projectName}
               run={run}
@@ -908,12 +898,11 @@ function LaunchPanel({
   onChanged: () => void;
   busy: boolean;
 }) {
-  const runs = runsWith(l.runs, l.targets);
-  const going = runs.filter(isLive).length;
+  const going = l.runs.filter(isLive).length;
   const sessions = new Set([...l.runs, ...l.targets].map((r) => r.session)).size;
   const ran = new Set(l.runs.map((r) => r.workflow));
   const unrun = l.targets.filter((t) => !ran.has(t.workflow));
-  const list = [...runs].sort(
+  const list = [...l.runs].sort(
     (a, b) =>
       Number(isLive(b)) - Number(isLive(a)) ||
       Number(unfinished(b)) - Number(unfinished(a)) ||

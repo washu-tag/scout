@@ -90,7 +90,7 @@ and namespace use the `data-explorer` id too.
   member's launch as starting until it settles, then as its runs ended, read from its targets
   where XNAT hides the runs.
   While waiting on XNAT a page asks about its launches not settled yet every 3 seconds for 2
-  minutes, then every 30, and never while its last read is still out; it reads the runs
+  minutes, then every 30, and never while its last read is still out; only the latest read, after the launches asked change, is kept or ends that wait; it reads the runs
   themselves every 8 seconds while a run or launch is going, else every minute. Each run carries the backend's reading of its status, going or over and how it
   ended, and a status it doesn't know counts as going. Container Service starts runs from a
   queue, and one that fails before it starts (staging) leaves no container, only its XNAT
@@ -168,9 +168,13 @@ and namespace use the `data-explorer` id too.
   ended before a run still shows. Each target has one state: its run's where XNAT shows one,
   else its workflow's, and its workflow's too where the run was read going but the workflow has
   since ended (a workflow ends a few seconds after its run, as it finalizes); one that ended
-  without a run did not start. That one state settles a launch and gives a row's progress and
-  its Running and Failed filters, and settles a worklist item and a launch from a session's Runs
-  tab the same way; a launch from Data Explorer also counts the targets XNAT took that aren't listed
+  without a run did not start. A launch's targets on a session are resolved once into records
+  of that state, with one for each target it expected that has no workflow yet and each XNAT
+  refused, and everything reads them or the runs as they stand: a worklist item's state (its
+  going run, else the worst way its targets ended, so a target known only by its workflow
+  counts), the run tables, waits and polling, and which scans a rerun, a start again or a cancel
+  takes, on a worklist, a session's Runs tab and the Runs page, where that state also settles a
+  launch and gives a row's progress and its Running and Failed filters; a launch from Data Explorer also counts the targets XNAT took that aren't listed
   yet as starting, and is going while one of its projects is still to answer, from what the
   server keeps of it, whichever tab made it, shown only for the projects the reader can read
   (all of them to its launcher). A launch the address names is read whole by its launch ID, with
