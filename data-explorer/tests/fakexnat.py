@@ -19,6 +19,9 @@ ROLE_GROUPS = {role: group for group, role in GROUP_ROLES.items()}
 SUBJECT = "xnat:subjectData"
 PROJECT = "xnat:projectData"
 WORKFLOW = "wrk:workflowData"
+# A session's scan fields in a search, by the key of a scan in FakeXnat.scans: XNAT gives one row
+# per scan when a search names them.
+SCAN_FIELDS = {"ID": "ID", "type": "type", "series_description": "series_description"}
 # Each searchable workflow field, by the key of a workflow in FakeXnat.workflows.
 WORKFLOW_FIELDS = {
     "WRK_WORKFLOWDATA_ID": "wfid",
@@ -521,12 +524,21 @@ class FakeXnat:
                     for scan in getattr(i, "scans", None) or [None]
                 )
             ]
+            per_scan = any("/scans/scan/" in f for f, _ in fields)
             rows = [
                 {
                     "key": self.item_id(i),
-                    **{self.key(root, f): self.value(root, f, i) for f, _ in fields},
+                    **{
+                        self.key(root, f): (
+                            str(scan.get(SCAN_FIELDS[f.rsplit("/", 1)[1]], "") or "")
+                            if "/scans/scan/" in f
+                            else self.value(root, f, i)
+                        )
+                        for f, _ in fields
+                    },
                 }
                 for i in items
+                for scan in (self.scans.get(i.id, []) if per_scan else [{}])
             ]
         except KeyError:
             return httpx.Response(500, text="unknown field")

@@ -477,6 +477,12 @@ export interface WorklistItem {
   targets?: LaunchTarget[];
 }
 
+export interface ScanTypeCount {
+  type: string;
+  sessions: number;
+  scans: number;
+}
+
 export interface LaunchTargets {
   launched: string[];
   refused: Record<string, string>;
@@ -722,6 +728,9 @@ export interface Api extends ListStore {
   text(path: string): Promise<FileText>;
   prepareArchive(plan: DownloadPlan & { part?: boolean }): Promise<Archive>;
   archiveSize?(plan: DownloadPlan): Promise<{ size: number }>;
+  /** Every scan type among these sessions, with how many sessions and scans hold it, and the
+   session types XNAT failed to search. */
+  scanTypes?(ids: string[]): Promise<{ types: ScanTypeCount[]; partial: string[] }>;
   archiveUrl(id: string, name: string): string | null;
   downloadId(): string;
   createDownload(

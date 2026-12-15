@@ -188,8 +188,10 @@ and namespace use the `data-explorer` id too.
   pages in the browser (BroadcastChannel) and holds a Web Lock while open, so they know it is
   alive even when the browser slows a hidden tab's timers. Links to a
   single scan's files aren't logged, so the table is the user's download history, not an audit
-  trail. The download dialog checks every selected session up to 300, and above
-  that asks XNAT for the exact size. `downloads.show=false` hides every download option from the
+  trail. The download dialog checks every selected session up to 300; above
+  that it takes the scan types and their counts from an XNAT search of every session's scans
+  (`POST /api/sessions/scan-types`), sizes from 300 picked at random, and asks XNAT for the exact
+  size. `downloads.show=false` hides every download option from the
   UI; the download routes stay, so it isn't access control.
 - Projects marked inactive in XNAT appear together as one entry, **Inactive projects**, and each
   session keeps its own project for calls to XNAT. Subjects stay apart unless

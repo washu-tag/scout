@@ -32,6 +32,7 @@ import type {
   SubjectPage,
   SubjectQuery,
   LaunchTarget,
+  ScanTypeCount,
 } from './types';
 
 // ROI collections, from XNAT's own viewer.
@@ -370,6 +371,27 @@ export function liveApi(): Api {
     createDownload: (plan) => send('POST', '/api/downloads', plan),
     listDownloads: async () =>
       (await getJson<{ downloads: DownloadRecord[] }>('/api/downloads')).downloads,
+    scanTypes: async (ids) => {
+      const counts = new Map<string, ScanTypeCount>();
+      const partial = new Set<string>();
+      for (let i = 0; i < ids.length; i += LOOKUP_MAX) {
+        const r = await send<{ types: ScanTypeCount[]; partial: string[] }>(
+          'POST',
+          '/api/sessions/scan-types',
+          { ids: ids.slice(i, i + LOOKUP_MAX) },
+        );
+        r.partial.forEach((t) => partial.add(t));
+        for (const t of r.types) {
+          const was = counts.get(t.type);
+          counts.set(t.type, {
+            type: t.type,
+            sessions: (was?.sessions || 0) + t.sessions,
+            scans: (was?.scans || 0) + t.scans,
+          });
+        }
+      }
+      return { types: [...counts.values()], partial: [...partial] };
+    },
     updateDownload: (id, patch) =>
       send('PATCH', `/api/downloads/${enc(id)}`, patch, { quiet: true }),
     archiveSize: (plan) => send('POST', '/api/archive/size', plan),
