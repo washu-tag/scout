@@ -889,12 +889,22 @@ def test_small_query_result_is_the_whole_table():
     assert "Showing" not in out
 
 
-def test_long_query_result_is_cut_at_the_row_cap_with_the_total():
+def test_a_thousand_narrow_rows_fit_whole():
+    out = Tools._format_aggregate(
+        {"columns": ["epic_mrn", "exams"], "rows": _patient_rows(1000)}
+    )
+    assert out.count("\n| M") == 1000
+    assert "Showing" not in out
+
+
+def test_long_query_result_is_cut_at_the_character_budget_with_the_total():
     out = Tools._format_aggregate(
         {"columns": ["epic_mrn", "exams"], "rows": _patient_rows(5000)}
     )
-    assert out.count("\n| M") == _mod._QUERY_MAX_ROWS
-    assert f"Showing {_mod._QUERY_MAX_ROWS} of 5000 rows." in out
+    assert len(out) < _mod._TABLE_MAX_CHARS + 500
+    shown = out.count("\n| M")
+    assert 0 < shown < 5000
+    assert f"Showing {shown} of 5000 rows, in the query's order" in out
 
 
 def test_rows_the_service_cut_are_reported_as_more():
@@ -905,16 +915,18 @@ def test_rows_the_service_cut_are_reported_as_more():
             "truncated": True,
         }
     )
-    assert f"Showing {_mod._QUERY_MAX_ROWS} of more than 1000 rows." in out
+    assert out.count("\n| M") == 1000
+    assert "Showing 1000 of more than 1000 rows," in out
+    assert "count(*) OVER ()" in out
 
 
 def test_wide_query_result_is_cut_at_the_character_budget():
     rows = [{"text": "x" * 1000} for _ in range(150)]
     out = Tools._format_aggregate({"columns": ["text"], "rows": rows})
-    assert len(out) < _mod._QUERY_MAX_CHARS + 300
+    assert len(out) < _mod._TABLE_MAX_CHARS + 500
     shown = out.count("\n| x")
     assert 0 < shown < 150
-    assert f"Showing {shown} of 150 rows." in out
+    assert f"Showing {shown} of 150 rows," in out
 
 
 @pytest.mark.asyncio
@@ -934,5 +946,71 @@ async def test_query_sql_returns_the_cut_table(monkeypatch):
         sql="SELECT epic_mrn, count(*) exams FROM reports_latest GROUP BY 1",
         __oauth_token__="tok",
     )
-    assert out.count("\n| M") == _mod._QUERY_MAX_ROWS
+    assert out.count("\n| M") == 1000
     assert "of more than 1000 rows" in out
+
+
+def _daily_rows(n):
+    return [{"day": f"D{i:05d}", "modality": "CT", "n": 12} for i in range(n)]
+
+
+def test_chart_data_is_cut_at_the_character_budget():
+    plot = {"sql": "SELECT 1", "sql_explanation": "", "rows": _daily_rows(50_000)}
+    text = Tools._render_chart_data(plot)
+    assert len(text) < _mod._TABLE_MAX_CHARS + 1000
+    shown = text.count("\n| D")
+    assert 0 < shown < 50_000
+    assert f"Showing {shown} of 50000 rows" in text
+    assert "call scout_query_sql with an aggregate over its SQL" in text
+    assert "do not call" in text.lower()
+
+
+def test_chart_data_says_when_the_service_cut_it():
+    plot = {"sql": "SELECT 1", "rows": _daily_rows(3), "truncated": True}
+    text = Tools._render_chart_data(plot)
+    assert text.count("\n| D") == 3
+    assert "Showing 3 of more than 3 rows" in text
+
+
+def _report_rows(n, text_len):
+    return [
+        {"primary_report_identifier": f"R{i}", "report_text": "y" * text_len}
+        for i in range(n)
+    ]
+
+
+def test_reports_that_fit_are_returned_as_is():
+    result = {"columns": ["report_text"], "rows": _report_rows(3, 100)}
+    assert _mod._fit_reports(result) == json.dumps(result, default=str, indent=2)
+
+
+def test_one_oversized_report_is_still_returned():
+    result = {"columns": ["report_text"], "rows": _report_rows(1, 200_000)}
+    assert "Showing" not in _mod._fit_reports(result)
+
+
+@pytest.mark.asyncio
+async def test_get_reports_is_cut_at_the_character_budget(monkeypatch):
+    rows = _report_rows(60, 5000)
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "columns": list(rows[0].keys()),
+                "rows": rows,
+                "highlights": [[] for _ in rows],
+            },
+        )
+
+    tool = _tool_with_transport(handler, monkeypatch)
+    out = await tool.scout_get_reports(
+        ids=["M1"], id_column="epic_mrn", __oauth_token__="tok"
+    )
+    body, note = out.rsplit("\n\n", 1)
+    parsed = json.loads(body)
+    kept = len(parsed["rows"])
+    assert 0 < kept < 60
+    assert len(parsed["highlights"]) == kept
+    assert len(out) < _mod._REPORTS_MAX_CHARS + 1000
+    assert note.startswith(f"Showing {kept} of 60 reports.")
