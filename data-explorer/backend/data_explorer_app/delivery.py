@@ -3,6 +3,7 @@ and which launches each user was told had ended, claimed so several tabs or a re
 once."""
 
 from .db import Database
+from .process import FAILED_READS, FAILED_READS_DAYS
 
 # How long a claim on a notice holds without the notice being sent: longer than a send can take.
 CLAIM_SECONDS = 300
@@ -18,21 +19,33 @@ class LaunchIds:
         async with self.db.connection() as conn:
             rows = await (
                 await conn.execute(
-                    "SELECT workflow, launch FROM workflow_launches WHERE workflow = ANY(%s)",
-                    (workflows,),
+                    "SELECT workflow, coalesce(launch, '') AS launch FROM workflow_launches"
+                    " WHERE workflow = ANY(%s) AND (launch IS NOT NULL OR failures >= %s"
+                    " OR first_failed_at < now() - make_interval(days => %s))",
+                    (workflows, FAILED_READS, FAILED_READS_DAYS),
                 )
             ).fetchall()
         return {r["workflow"]: r["launch"] for r in rows}
 
-    async def keep_launch_ids(self, found: dict[str, str]) -> None:
-        """Keeps launch IDs, dropping those read long before any workflow the app still asks
-        about was made."""
+    async def keep_launch_ids(self, found: dict[str, str | None]) -> None:
+        """Keeps launch IDs and counts failed reads, dropping what was read long before any
+        workflow the app still asks about was made."""
+        read = [(w, launch) for w, launch in found.items() if launch is not None]
+        failed = [(w,) for w, launch in found.items() if launch is None]
         async with self.db.connection() as conn, conn.transaction():
             async with conn.cursor() as cur:
                 await cur.executemany(
                     "INSERT INTO workflow_launches (workflow, launch) VALUES (%s, %s)"
-                    " ON CONFLICT (workflow) DO NOTHING",
-                    list(found.items()),
+                    " ON CONFLICT (workflow) DO UPDATE SET launch = EXCLUDED.launch,"
+                    " read_at = now()",
+                    read,
+                )
+                await cur.executemany(
+                    "INSERT INTO workflow_launches (workflow, failures, first_failed_at)"
+                    " VALUES (%s, 1, now()) ON CONFLICT (workflow) DO UPDATE"
+                    " SET failures = workflow_launches.failures + 1, read_at = now()"
+                    " WHERE workflow_launches.launch IS NULL",
+                    failed,
                 )
             await conn.execute(
                 "DELETE FROM workflow_launches WHERE read_at < now() - make_interval(days => %s)",

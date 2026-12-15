@@ -213,9 +213,34 @@ def test_a_launch_is_going_until_every_run_of_it_is_placed(monkeypatch):
     assert poll() == ([], 2)
     assert poll() == ([], 2)
     assert poll() == ([("A", 3)], 1)
-    assert poll() == ([("A", 3), ("wf-9", 1)], 0)
-    assert poll() == ([("A", 3), ("wf-9", 1)], 0)
-    assert sorted(workflow_reads(fake)) == ["1", "2", "3", "9"]
+    polls = [poll() for _ in range(process.FAILED_READS + 1)]
+    assert polls[-1] == ([("A", 3), ("wf-9", 1)], 0)
+    assert all(going == 1 for _, going in polls[:-1])
+    reads = workflow_reads(fake)
+    assert sorted(set(reads)) == ["1", "2", "3", "9"]
+    assert reads.count("9") == process.FAILED_READS
+
+
+def test_a_launch_id_read_that_failed_is_read_again_before_its_notice(monkeypatch):
+    fake = xnat_with(
+        monkeypatch,
+        [flow(2, session="E2"), flow(1, session="E1")],
+        jobs={"1": "A", "2": None},
+    )
+    launches = LaunchIds()
+
+    def poll():
+        done, going = asyncio.run(
+            process.finished_launches(
+                Settings(), "t", "jsmith", 7, launches, nothing_told
+            )
+        )
+        return [(d["launch"], d["sessions"]) for d in done], going
+
+    assert poll() == ([], 1)
+    fake.jobs["2"] = "A"
+    assert poll() == ([("A", 2)], 0)
+    assert workflow_reads(fake) == ["2", "1", "2"]
 
 
 async def nothing_told(launches):
@@ -489,6 +514,41 @@ def test_a_notice_is_claimed_once_until_sent_or_its_claim_runs_out():
     assert out["after sending"] is False
     assert out["after a release of a sent one"] == {"L"}
     assert out["other user"] and out["after a release"]
+
+
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="DATA_EXPLORER_TEST_DATABASE_URL is not set"
+)
+def test_postgres_keeps_launch_ids_and_gives_up_on_a_workflow_it_cant_read():
+    import psycopg
+
+    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
+        conn.execute("DROP SCHEMA public CASCADE")
+        conn.execute("CREATE SCHEMA public")
+
+    async def run():
+        db = Database(DATABASE_URL)
+        await db.open()
+        kept = KeptLaunchIds(db)
+        try:
+            await kept.keep_launch_ids({"1": None, "2": None, "3": None, "4": ""})
+            out = {"after one failure": await kept.launch_ids(["1", "2", "3", "4"])}
+            await kept.keep_launch_ids({"1": "A"})
+            for _ in range(process.FAILED_READS - 1):
+                await kept.keep_launch_ids({"2": None})
+            async with db.connection() as conn:
+                await conn.execute(
+                    "UPDATE workflow_launches SET first_failed_at = now() - interval '25 hours'"
+                    " WHERE workflow = '3'"
+                )
+            out["later"] = await kept.launch_ids(["1", "2", "3", "4"])
+            return out
+        finally:
+            await db.close()
+
+    out = asyncio.run(run())
+    assert out["after one failure"] == {"4": ""}
+    assert out["later"] == {"1": "A", "2": "", "3": "", "4": ""}
 
 
 @pytest.mark.skipif(

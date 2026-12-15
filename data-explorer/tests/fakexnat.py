@@ -756,16 +756,30 @@ class FakeXnat:
 
 
 class LaunchIds:
-    """The launch ID of each XNAT workflow read so far, as the app keeps them in Postgres."""
+    """The launch ID of each XNAT workflow read so far, as the app keeps them in Postgres: a
+    read that failed counts, and a workflow whose reads failed FAILED_READS times has none.
+    """
 
     def __init__(self):
         self.ids: dict[str, str] = {}
+        self.failures: dict[str, int] = {}
 
     async def launch_ids(self, workflows):
-        return {w: self.ids[w] for w in workflows if w in self.ids}
+        from data_explorer_app.process import FAILED_READS
+
+        given_up = {w: "" for w, n in self.failures.items() if n >= FAILED_READS}
+        return {
+            w: {**given_up, **self.ids}[w]
+            for w in workflows
+            if w in {**given_up, **self.ids}
+        }
 
     async def keep_launch_ids(self, found):
-        self.ids.update(found)
+        for workflow, launch in found.items():
+            if launch is None:
+                self.failures[workflow] = self.failures.get(workflow, 0) + 1
+            else:
+                self.ids[workflow] = launch
 
 
 def mock_xnat(monkeypatch, handler) -> None:

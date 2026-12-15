@@ -34,6 +34,10 @@ ILLEGAL = (";", "&&", "||", "`", "(")
 INPUT_TYPES = {"text", "password", "boolean", "select-one", "select-many"}
 # Workflows whose launch IDs are read from XNAT in one call, at most.
 WORKFLOW_READS = 300
+# A workflow whose launch ID XNAT failed to give this many times, or this many days since it first
+# failed, is a launch of its own.
+FAILED_READS = 5
+FAILED_READS_DAYS = 1
 # The batch launch plugin's listing of the workflows a user may see, in every project at once.
 WORKFLOWS_PATH = "/xapi/workflows"
 WORKFLOW_PAGE = 1000
@@ -48,11 +52,12 @@ NEEDS_PLUGIN = "The Runs page needs XNAT's batch launch plugin."
 
 class LaunchIds(Protocol):
     """Each XNAT workflow's launch ID once read, which never changes; '' for a workflow with
-    none or whose read failed."""
+    none, or whose read failed FAILED_READS times or for FAILED_READS_DAYS."""
 
     async def launch_ids(self, workflows: list[str]) -> dict[str, str]: ...
 
-    async def keep_launch_ids(self, found: dict[str, str]) -> None: ...
+    async def keep_launch_ids(self, found: dict[str, str | None]) -> None:
+        """Keeps what reads found: a launch ID, '', or None for a read that failed."""
 
 
 def require_launch(settings: Settings) -> None:
@@ -369,13 +374,14 @@ async def inputs(
     return out
 
 
-async def _job(settings: Settings, token: str, workflow: str) -> str:
+async def _job(settings: Settings, token: str, workflow: str) -> str | None:
+    """A workflow's launch ID, '' when it has none, None when XNAT didn't answer."""
     try:
         found = await xnat.json_get(
             settings, token, f"/data/workflows/{workflow}", {"format": "json"}
         )
     except HTTPException:
-        return ""
+        return None
     items = found.get("items") if isinstance(found, dict) else None
     first = items[0] if isinstance(items, list) and items else None
     fields = first.get("data_fields") if isinstance(first, dict) else None
@@ -386,21 +392,21 @@ async def _jobs(
     settings: Settings, token: str, workflows: list[str], launches: LaunchIds
 ) -> dict[str, str]:
     """The launch ID of each workflow read so far, reading at most WORKFLOW_READS more from
-    XNAT and keeping them; a workflow left out is not read yet. Container Service gives every
-    run of one bulk launch in a project the same one."""
+    XNAT, failed reads again among them, and keeping them; a workflow left out is not read yet.
+    Container Service gives every run of one bulk launch in a project the same one."""
     wanted = list(dict.fromkeys(workflows))
     known = await launches.launch_ids(wanted)
     todo = [w for w in wanted if w not in known][:WORKFLOW_READS]
     gate = asyncio.Semaphore(8)
 
-    async def one(workflow: str) -> tuple[str, str]:
+    async def one(workflow: str) -> tuple[str, str | None]:
         async with gate:
             return workflow, await _job(settings, token, workflow)
 
     found = dict(await asyncio.gather(*map(one, todo)))
     if found:
         await launches.keep_launch_ids(found)
-    return {**known, **found}
+    return {**known, **{w: job for w, job in found.items() if job is not None}}
 
 
 async def runs(

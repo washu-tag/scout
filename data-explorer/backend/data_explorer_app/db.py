@@ -100,7 +100,9 @@ CREATE TABLE access_requests (
 );
 CREATE TABLE workflow_launches (
     workflow text PRIMARY KEY,
-    launch text NOT NULL,
+    launch text,
+    failures integer NOT NULL DEFAULT 0,
+    first_failed_at timestamptz,
     read_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX workflow_launches_read_idx ON workflow_launches (read_at);

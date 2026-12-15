@@ -94,7 +94,9 @@ and namespace use the `data-explorer` id too.
   are grouped by launch, by the job ID Container
   Service gives every run of one bulk launch in a project, read from each run's XNAT workflow
   (`/data/workflows/{id}`) once and kept in Postgres (`workflow_launches`), at most 300 new reads
-  a listing; a run without one, or whose workflow XNAT didn't answer for, is a launch of its own.
+  a listing; a run without one is a launch of its own. A read XNAT fails is tried again on later
+  listings, and a run whose workflow XNAT failed to answer for five times, or for a day, is a
+  launch of its own.
   A launch counts as going while a run of the same command in its project has no launch ID read
   yet, so a large launch is told of once. The launch picked shows its runs, cancels its running ones and
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
