@@ -521,6 +521,33 @@ def test_plan_accounts(facts, copy, expected):
 
 
 @pytest.mark.parametrize(
+    ("facts", "live", "expected"),
+    [
+        pytest.param(
+            ANN,
+            flags(enabled=False),
+            {"enables": [("ann_x", {"ann"})]},
+            id="enable",
+        ),
+        pytest.param(
+            sync_facts([]), flags(), {"disables": [("ann_x", {"ann"})]}, id="disable"
+        ),
+    ],
+)
+def test_plan_after_failed_flags_read_uses_live_read(facts, live, expected):
+    copy = copy_with(
+        links={"ann_x": {"ann"}, "bob_x": {"bob"}},
+        flags={"ann_x": flags(), "bob_x": flags()},
+    )
+    copy.flags_unknown()
+    copy.set_flags("ann_x", live)
+    copy.flags_unknown()
+    assert plan_accounts(facts, copy, PROTECTED, {}, 0) == expect(
+        facts, copy, **expected
+    )
+
+
+@pytest.mark.parametrize(
     ("copy", "expected"),
     [
         pytest.param(copy_with(), True, id="no-failed-read"),

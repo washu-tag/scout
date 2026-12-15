@@ -264,13 +264,23 @@ F, G = flags(), flags(enabled=False)
         ),
         pytest.param(
             [lambda c: c.set_flags("b", G)],
-            (False, {"b": G}, None, None),
+            (False, {"b": G}, None, G),
             id="one-account-before-any-read",
         ),
         pytest.param(
             [lambda c: c.set_all_flags({"a": F}), lambda c: c.flags_unknown()],
             (False, {}, None, None),
             id="read-failed",
+        ),
+        pytest.param(
+            [
+                lambda c: c.set_all_flags({"a": F}),
+                lambda c: c.flags_unknown(),
+                lambda c: c.set_flags("b", G),
+                lambda c: c.flags_unknown(),
+            ],
+            (False, {"b": G}, None, G),
+            id="live-read-kept-through-failed-reads",
         ),
         pytest.param(
             [
