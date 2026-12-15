@@ -8,7 +8,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from .. import notices, process, search, xnat
 from ..auth import CurrentUser
-from ..delivery import UNRECORDED, Recorder
+from ..delivery import UNRECORDED, Mine, Recorder
 from .deps import AsViewer, Config, Made, Notices, projects_of
 
 # Launches ended this many days ago still get their notice.
@@ -121,7 +121,7 @@ async def notify(
             xnat.login(user.username),
             NOTICE_DAYS,
             already,
-            made.of,
+            Mine(made, user.username, NOTICE_DAYS),
         )
     except HTTPException as exc:
         if exc.status_code != 501:

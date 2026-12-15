@@ -462,8 +462,20 @@ async def nothing_told(launches):
     return set()
 
 
-async def nothing_made(launches):
-    return {}
+class Made:
+    """The user's launches from Data Explorer, as the notice check reads them."""
+
+    def __init__(self, found):
+        self.found = found
+
+    async def of(self, launches):
+        return {x: self.found[x] for x in launches if x in self.found}
+
+    async def recent(self):
+        return list({r["id"]: r for r in self.found.values()}.values())
+
+
+nothing_made = Made({})
 
 
 def made_here(*clicks, days_ago=0, pending=False):
@@ -482,10 +494,7 @@ def made_here(*clicks, days_ago=0, pending=False):
         for launch in taken
     }
 
-    async def made(launches):
-        return {launch: found[launch] for launch in launches if launch in found}
-
-    return made
+    return Made(found)
 
 
 def test_a_launch_made_here_is_told_of_once_for_every_project(monkeypatch):
@@ -516,6 +525,30 @@ def test_a_launch_made_here_is_told_of_once_for_every_project(monkeypatch):
             {"complete": 2, "failed": 1},
         ),
     ]
+
+
+def test_a_launch_made_here_with_no_workflow_listed_yet_is_going(monkeypatch):
+    xnat_with(monkeypatch, [flow(1, "P1", "E1", launch="bulk-1")])
+    made = Made(
+        {
+            "bulk-2": {
+                "id": "click-2",
+                "launchIds": ["bulk-2"],
+                "taken": {"bulk-2": 3},
+                "pending": False,
+                "at": datetime.now(UTC),
+            }
+        }
+    )
+    done, going, _ = asyncio.run(
+        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told, made)
+    )
+    assert ([d["launch"] for d in done], going) == (["bulk-1"], 1)
+    unsent = Made({"x": {**made.found["bulk-2"], "launchIds": [], "taken": {}}})
+    done, going, _ = asyncio.run(
+        process.finished_launches(Settings(), "t", "jsmith", 7, nothing_told, unsent)
+    )
+    assert ([d["launch"] for d in done], going) == (["bulk-1"], 0)
 
 
 def test_a_launch_made_here_waits_for_its_projects_still_to_answer(monkeypatch):
@@ -766,7 +799,7 @@ def notify(monkeypatch, signed_in):
 
     async def finished(settings, token, login, days, already, made):
         assert (token, login, days) == ("jsmith", "jsmith", 7)
-        assert await made(["bulk-9"]) == {}
+        assert await made.of(["bulk-9"]) == {}
         sent = await already(["A", "B"])
         return [{"launch": k} for k in ("A", "B") if k not in sent], 1, []
 
@@ -992,10 +1025,12 @@ def test_a_launch_from_here_keeps_its_bulk_launches_who_made_it_and_when():
         await store.answer(third, "P1", "bulk-4", 1)
         await store.close_all()
         closed = await store.of(["bulk-3", "bulk-4"])
+        mine = await store.recent("u", 7)
         await db.close()
-        return first, half, whole, closed
+        return first, half, whole, closed, mine
 
-    first, half, whole, closed = asyncio.run(run())
+    first, half, whole, closed, mine = asyncio.run(run())
+    assert [m["id"] for m in mine] == [first]
     assert (half["bulk-2"]["pending"], half["bulk-2"]["taken"]) == (True, {"bulk-2": 3})
     assert set(whole) == {"bulk-1"}
     found = whole["bulk-1"]

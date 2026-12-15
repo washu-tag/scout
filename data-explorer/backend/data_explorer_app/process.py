@@ -722,14 +722,15 @@ async def finished_launches(
     login: str,
     days: int,
     told: Callable[[list[str]], Awaitable[set[str]]],
-    made: Callable[[list[str]], Awaitable[dict[str, dict]]],
+    made,
 ) -> tuple[list[dict], int, list[str]]:
     """The user's launches of the last `days` days whose every target has ended and that `told`
     doesn't name, each with its bulk launches, command, projects, sessions and outcomes, and how
-    many launches are still going. A launch made from Data Explorer (`made` names it by any of
-    its bulk launches) is all its bulk launches, one per project, and is going while a project
-    is still to answer or until each lists as many workflows as XNAT took targets in it; any
-    other is the targets
+    many launches are still going. A launch made from Data Explorer (`made.of` names it by any
+    of its bulk launches, and `made.recent` gives the user's of the last `days` days, workflows
+    or not) is all its bulk launches, one per project, and is going while a project is still to
+    answer or until each lists as many workflows as XNAT took targets in it; one in which XNAT
+    took no target is never told of. Any other is the targets
     Container Service queued together in one bulk launch, and a workflow without one is a launch
     of its own. Each bulk launch is read whole from the plugin's listing of its launch ID, back to
     the day before it was made where that is known. A launch's runs, its command's name and how
@@ -739,20 +740,28 @@ async def finished_launches(
     flows, _ = await workflows(settings, token, login, True, days)
     rows = list(map(_row, flows))
     ids = sorted({w["launch"] for w in rows if w["launch"]})
-    here = await made(ids) if ids else {}
+    here = await made.of(ids) if ids else {}
     groups: dict[str, list[dict]] = defaultdict(list)
     parts: dict[str, list[str]] = {}
     since: dict[str, datetime] = {}
     taken: dict[str, dict[str, int]] = {}
     pending: set[str] = set()
+
+    def place(launch: dict) -> str:
+        key = launch["id"]
+        parts[key] = sorted(launch["launchIds"])
+        since[key] = launch["at"]
+        taken[key] = launch["taken"]
+        if launch["pending"]:
+            pending.add(key)
+        return key
+
+    for launch in await made.recent():
+        if launch["pending"] or any(launch["taken"].values()):
+            groups[place(launch)]
     for w in rows:
         if w["launch"] in here:
-            key = here[w["launch"]]["id"]
-            parts[key] = sorted(here[w["launch"]]["launchIds"])
-            since[key] = here[w["launch"]]["at"]
-            taken[key] = here[w["launch"]]["taken"]
-            if here[w["launch"]]["pending"]:
-                pending.add(key)
+            key = place(here[w["launch"]])
         else:
             key = w["launch"] or f"wf-{w['workflow']}"
             parts[key] = [w["launch"]] if w["launch"] else []

@@ -70,6 +70,9 @@ class MadeLaunches:
             "pending": len(answered) < len(row["projects"]),
         }
 
+    async def recent(self, username, days):
+        return [self.shown(r) for r in self.rows if r["username"] == username]
+
     async def of(self, launch_ids):
         return {
             launch: self.shown(row)

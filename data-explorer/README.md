@@ -249,7 +249,9 @@ and namespace use the `data-explorer` id too.
   answers that nothing is going or unsent, so the browser stops asking. The browser asks: once
   when the app opens, then every 45 seconds while one of the user's launches is going or one was
   just launched, so a launch is told of within one check of its end however long it ran. The server finds the user's launches
-  of the last 7 days from the plugin's listing of their workflows, reads each one that looks ended
+  of the last 7 days from the plugin's listing of their workflows, and those from Data Explorer
+  from Postgres too, so one whose workflows aren't made yet counts as going (one in which XNAT
+  took no target is never told of), reads each one that looks ended
   and wasn't told of yet whole from the plugin's listing of its `jobId` (so one begun earlier, or
   cut from the listing, counts every target), and records each launch it told them of in Postgres
   (`run_notices`), so several tabs tell them once; a notice that failed, or one a stopped

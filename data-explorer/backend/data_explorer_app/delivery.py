@@ -92,6 +92,18 @@ class Launches:
             "pending": len(answered) < len(row["projects"]),
         }
 
+    async def recent(self, username: str, days: int) -> list[dict]:
+        """The user's launches of the last `days` days, as `of` gives each."""
+        async with self.db.connection() as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT id, username, launched_at, projects FROM launches"
+                    " WHERE username = %s AND launched_at > now() - make_interval(days => %s)",
+                    (username, days),
+                )
+            ).fetchall()
+        return [self._shown(r) for r in rows]
+
     async def of(self, launch_ids: list[str]) -> dict[str, dict]:
         """The launch from Data Explorer each of these bulk launches was made in, where one was:
         its ID, bulk launches, how many targets XNAT took in each, whether a project is still to
@@ -110,6 +122,19 @@ class Launches:
             shown = self._shown(r)
             out.update({x: shown for x in shown["launchIds"] if x in wanted})
         return out
+
+
+class Mine:
+    """One user's launches from Data Explorer of the last `days` days, for the notice check."""
+
+    def __init__(self, launches: Launches, username: str, days: int):
+        self.launches, self.username, self.days = launches, username, days
+
+    async def of(self, launch_ids: list[str]) -> dict[str, dict]:
+        return await self.launches.of(launch_ids)
+
+    async def recent(self) -> list[dict]:
+        return await self.launches.recent(self.username, self.days)
 
 
 # What a launch's answer says when its runs started but Postgres couldn't keep it.
