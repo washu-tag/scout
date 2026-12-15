@@ -28,7 +28,8 @@ import {
 } from './ui';
 import { DownloadModal } from './downloadmodal';
 import { Home, Incoming, Tray } from './views';
-import { WorklistPage, WorklistsButton, useWorklists } from './worklists';
+import { WorklistPage } from './overview';
+import { WorklistsButton, useWorklists } from './worklists';
 
 interface Crumb {
   key: string;
