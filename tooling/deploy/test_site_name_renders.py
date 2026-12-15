@@ -126,3 +126,20 @@ def pages(docs):
 def test_site_name_reaches_the_error_page_as_written(name):
     page = pages(oauth2_proxy(scout_env=name))["error.html"]
     assert f"accepted the {name} Terms of Use" in page
+
+
+def rollout_annotations(**site):
+    release = next(d for d in oauth2_proxy(**site) if d["kind"] == "HelmRelease")
+    return release["spec"]["values"]["podAnnotations"]
+
+
+def test_moving_a_word_between_the_names_rolls_oauth2_proxy():
+    before = rollout_annotations(product_name="A B", scout_env="C")
+    after = rollout_annotations(product_name="A", scout_env="B C")
+    assert before != after
+
+
+@pytest.mark.parametrize("name", YAML_TYPED)
+def test_rollout_annotations_stay_strings(name):
+    annotations = rollout_annotations(product_name=name, scout_env=name)
+    assert all(isinstance(value, str) for value in annotations.values())

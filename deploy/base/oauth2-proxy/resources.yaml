@@ -102,9 +102,9 @@ spec:
       hosts:
         - '${oauth2_proxy_subdomain}.${server_hostname}'
     # oauth2-proxy loads its templates only at startup: the values substituted into
-    # them, so that changing one rolls the pod.
+    # them, so that changing one rolls the pod. The names cannot hold |.
     podAnnotations:
-      scout/templates-inputs: '${scout_docs_url} ${product_name:=XNAT} ${scout_env:=${product_name:=XNAT}}'
+      scout/templates-inputs: '${product_name:=XNAT}|${scout_env:=${product_name:=XNAT}}|${scout_docs_url}'
     # Custom sign-in/error templates + logo, mounted where configFile points
     # (custom_templates_dir / custom_sign_in_logo).
     extraVolumes:
