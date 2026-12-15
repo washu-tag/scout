@@ -476,10 +476,17 @@ def test_a_users_first_check_tells_nothing_of_launches_that_had_already_ended(no
 def test_a_notice_the_launchpad_refused_is_sent_again(notify):
     post, told, delivers, _ = notify
     delivers[0] = False
-    assert post()["sent"] == 0
+    assert post() == {"pending": 3, "sent": 0}
     delivers[0] = True
-    assert post()["sent"] == 2
+    assert post() == {"pending": 1, "sent": 2}
     assert len(told) == 4
+
+
+def test_a_notice_another_tab_is_sending_counts_as_pending(notify):
+    post, told, _, client = notify
+    client.app.state.notices.rows[("jsmith", "A")] = False
+    assert post() == {"pending": 2, "sent": 1}
+    assert told == [("jsmith", "B")]
 
 
 def test_nothing_is_sent_without_notifications(monkeypatch, signed_in):

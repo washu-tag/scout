@@ -200,7 +200,7 @@ and namespace use the `data-explorer` id too.
   going or one was just launched. The server reads the user's workflows of the last 7 days from
   the batch launch plugin as the user, and records each launch it told them of in Postgres
   (`run_notices`), so several tabs tell them once; a notice the launchpad refused, or one a stopped
-  server claimed but never sent, is sent again later. A launch that ends while the app is closed
+  server claimed but never sent, is sent again later, and the browser keeps asking until it is. A launch that ends while the app is closed
   is told of the next time it opens; a user's first check ever records the launches that had
   already ended as told, without a notice.
   Where the listing of the last 7 days holds more than 5,000 workflows, a launch with one among the

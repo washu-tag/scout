@@ -87,7 +87,8 @@ async def notify(
 ):
     """Tells the user of each of their launches that has ended since they were last told. A
     user's first check records the launches that had already ended as told, without a notice.
-    """
+    `pending` counts the launches still going and the notices not sent yet, whether another tab
+    holds them or the launchpad refused them, so the browser keeps checking."""
     if not settings.notifications_url:
         return {"pending": 0, "sent": 0}
     first = await told.first_check(user.username)
@@ -110,6 +111,7 @@ async def notify(
     for launch in done:
         key = launch["launch"]
         if not await told.claim(user.username, key):
+            pending += 1
             continue
         if await notices.runs_finished(
             settings, request.app.state.oidc, user.username, launch
@@ -118,6 +120,7 @@ async def notify(
             sent += 1
         else:
             await told.release(user.username, key)
+            pending += 1
     return {"pending": pending, "sent": sent}
 
 
