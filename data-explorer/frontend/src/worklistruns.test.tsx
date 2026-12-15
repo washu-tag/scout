@@ -6,6 +6,7 @@ import {
   canStartAgain,
   effective,
   itemRuns,
+  listedRecords,
   noWorkflowYet,
   ownRuns,
   runState,
@@ -90,10 +91,11 @@ describe('the one rule for when a launch is done', () => {
 describe('a launch from Data Explorer made elsewhere', () => {
   it('is going until each bulk launch lists as many targets as XNAT took', () => {
     const one = target('final', true, '', 'L2');
-    expect(settleLaunch('L2', null, [one], { taken: 2, pending: false }).live).toBe(true);
+    const listed = (ts: LaunchTarget[]) => listedRecords(ts, []);
+    expect(settleLaunch('L2', null, listed([one]), { taken: 2, pending: false }).live).toBe(true);
     const two = [one, target('final', true, '', 'L2')];
-    expect(settleLaunch('L2', null, two, { taken: 2, pending: false }).live).toBe(false);
-    expect(settleLaunch('L2', null, two, { taken: 2, pending: true }).live).toBe(true);
+    expect(settleLaunch('L2', null, listed(two), { taken: 2, pending: false }).live).toBe(false);
+    expect(settleLaunch('L2', null, listed(two), { taken: 2, pending: true }).live).toBe(true);
   });
 });
 
@@ -156,6 +158,17 @@ describe("an item's targets, each resolved once", () => {
     expect(runState(still, [going])[2]).toBe('live');
   });
 
+  it('counts a run whose workflow the read missed as a target, so no scan is started twice', () => {
+    const half = scanItem(['3', '4'], { targets: [listed('8', 'live')] });
+    const done = [{ ...run(1, 'Complete', 500, 'L2', '3'), workflow: '7' }];
+    expect(noWorkflowYet(half, done)).toBe(false);
+    expect(scansToStart(half, done)).toEqual([]);
+    expect(canStartAgain(half, done, true)).toBe(false);
+    expect(runState(half, done)).toEqual(['Starting', 'indigo', 'live']);
+    const both = scanItem(['3', '4'], { targets: [listed('8', 'final')] });
+    expect(runState(both, done)[0]).toBe('Complete');
+  });
+
   it('offers for rerun, and shows as failed, a scan whose workflow failed while its run reads going', () => {
     const failed = scanItem(['3'], { targets: [listed('7', 'final', 'failed')] });
     expect(runState(failed, [going])[0]).toBe('Failed');
@@ -192,10 +205,38 @@ describe('the targets of launches as asked', () => {
   });
 });
 
+describe('the targets of launches no longer asked', () => {
+  afterEach(() => vi.useRealTimers());
+  it.each([
+    ['answers', true],
+    ['fails', false],
+  ])('ignore a read that %s after the launches asked are cleared', async (_, ok) => {
+    let answer: () => void = () => {};
+    const launchTargets = vi.fn(
+      () =>
+        new Promise<LaunchesRead>((done, no) => {
+          answer = () =>
+            ok
+              ? done({ targets: [target('final', true, '', 'A')], fromHere: {} })
+              : no(new Error('XNAT answered 502.'));
+        }),
+    );
+    const api = { launchTargets } as unknown as Api;
+    const { result, rerender } = renderHook(
+      ({ asked }) => useLaunchTargets(api, asked, undefined),
+      { initialProps: { asked: ['A'] } },
+    );
+    rerender({ asked: [] });
+    await act(async () => answer());
+    expect(result.current.got.has('A')).toBe(false);
+    expect(result.current.error).toBeNull();
+  });
+});
+
 describe('starting a launch again', () => {
   it('starts only the scans with no workflow, where the runs say which scans have one', () => {
-    const half = scanItem(['3', '4'], { targets: [target('live', true)] });
-    const queued = [run(1, 'Queued', 500, 'L2', '3')];
+    const half = scanItem(['3', '4'], { targets: [{ ...target('live', true), workflow: '7' }] });
+    const queued = [{ ...run(1, 'Queued', 500, 'L2', '3'), workflow: '7' }];
     expect(scansToStart(half, queued)).toEqual(['4']);
     expect(canStartAgain(half, queued, true)).toBe(true);
     const unknown = scanItem(['3', '4'], { targets: [target('live', false)] });
@@ -227,8 +268,8 @@ describe("a processing worklist item's state", () => {
   });
 
   it('stays going while a target has no workflow yet, though a run of the launch ended', () => {
-    const it2 = scanItem(['3', '4'], { targets: [target('final', true)] });
-    expect(runState(it2, [run(1, 'Complete', 500, 'L2', '3')])).toEqual([
+    const it2 = scanItem(['3', '4'], { targets: [{ ...target('final', true), workflow: '7' }] });
+    expect(runState(it2, [{ ...run(1, 'Complete', 500, 'L2', '3'), workflow: '7' }])).toEqual([
       'Starting',
       'indigo',
       'live',

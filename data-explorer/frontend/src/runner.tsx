@@ -708,7 +708,13 @@ function ProcessPanel({
       warn: state === 'Complete' ? COMPLETE_AGAIN : again ? STARTING_AGAIN : undefined,
     });
   const failedRun = latestOf(shown).find((r) => RUN(r)[0] === 'Failed')?.id ?? null;
+  // The failed run opens once the runs are read, unless the reader picked one first.
   const [picked, setPicked] = useState<Run['id'] | null>(failedRun);
+  const [chosen, setChosen] = useState(failedRun !== null);
+  if (!chosen && failedRun !== null) {
+    setChosen(true);
+    setPicked(failedRun);
+  }
   const runStatus = run?.status;
   const ended = run?.phase === 'final';
   const prev = useRef(runStatus);
@@ -781,7 +787,10 @@ function ProcessPanel({
           runs={byScan(shown)}
           cols={[[onScans ? 'Scan' : 'Run', what]]}
           picked={picked}
-          onPick={(r) => setPicked(picked === r.id ? null : r.id)}
+          onPick={(r) => {
+            setChosen(true);
+            setPicked(picked === r.id ? null : r.id);
+          }}
           name={(u) => nameOf(w, u) || u}
         />
       )}

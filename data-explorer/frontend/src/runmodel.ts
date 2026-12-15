@@ -94,11 +94,6 @@ export const runAsIs = <T extends Run>(r: T, t: LaunchTarget | undefined): T =>
     : r;
 const byWorkflow = <T extends { workflow?: string }>(xs: T[]) =>
   new Map(xs.flatMap((x) => (x.workflow ? [[x.workflow, x] as const] : [])));
-/** Runs as they stand with their workflows among ``targets``. */
-export const runsWith = <T extends Run>(runs: T[], targets: LaunchTarget[] | undefined) => {
-  const listed = byWorkflow(targets || []);
-  return runs.map((r) => runAsIs(r, r.workflow ? listed.get(r.workflow) : undefined));
-};
 
 /** What a launch went out to run on one session: its bulk launches, the scans XNAT took (null for a
  session command), those it refused, and why it took nothing. */
@@ -108,14 +103,16 @@ export interface Expected {
   refused: Record<string, string>;
   error: string | null;
 }
-/** One target of a launch on a session, resolved once: a workflow XNAT listed or a run it shows,
- or both, with the one state ``effective`` gives them; a target the launch expected that has no
- workflow yet (``missing``); one XNAT refused; or, until the launch's workflows are read, one
- that stands for them (``unread``). Every state, count, wait and action reads these. */
-export interface Resolved extends Ran {
+/** One target of a launch, resolved once: a workflow XNAT listed or a run it shows, or both, with
+ the one state ``effective`` gives them; a target the launch expected that has no workflow or run
+ yet (``missing``); one XNAT refused; or, until the launch's workflows are read, one that stands
+ for them (``unread``). Every state, count, wait, poll and action reads these. */
+export interface Resolved<R extends Run = Run> extends Ran {
   kind: 'target' | 'missing' | 'refused' | 'unread';
+  launch: string;
+  session: string;
   /** Its run, as it stands, where XNAT shows one. */
-  run: Run | null;
+  run: R | null;
   workflow: LaunchTarget | null;
   /** Its scan, for a scan command, where its run or the launch names it. */
   scan: string | null;
@@ -129,6 +126,8 @@ const placeholder = (
   reason = '',
 ): Resolved => ({
   kind,
+  launch: '',
+  session: '',
   run: null,
   workflow: null,
   scan,
@@ -138,10 +137,12 @@ const placeholder = (
   made: false,
   reason,
 });
-const ofRun = (r: Run, t: LaunchTarget | null = null): Resolved => {
+const ofRun = <R extends Run>(r: R, t: LaunchTarget | null = null): Resolved<R> => {
   const { status, phase, outcome } = t ? effective(t, r) : r;
   return {
     kind: 'target',
+    launch: r.launch || '',
+    session: r.session,
     run: t ? runAsIs(r, t) : r,
     workflow: t,
     scan: r.scan ?? null,
@@ -152,8 +153,10 @@ const ofRun = (r: Run, t: LaunchTarget | null = null): Resolved => {
     reason: '',
   };
 };
-const ofWorkflow = (t: LaunchTarget): Resolved => ({
+const ofWorkflow = <R extends Run>(t: LaunchTarget): Resolved<R> => ({
   kind: 'target',
+  launch: t.launch,
+  session: t.session,
   run: null,
   workflow: t,
   scan: null,
@@ -163,29 +166,40 @@ const ofWorkflow = (t: LaunchTarget): Resolved => ({
   made: t.made,
   reason: t.phase === 'final' && !t.made ? t.reason : '',
 });
-/** The targets of a launch on a session, from what it expected, the workflows XNAT listed of it
- (``undefined`` until read) and the runs on the session: each workflow with its run, each run of
- the launch whose workflow isn't listed, each target expected with no workflow yet, and each
- refused. */
-export function resolve(e: Expected, targets: LaunchTarget[] | undefined, runs: Run[]): Resolved[] {
+/** The workflows XNAT listed and the runs it shows, resolved once: each workflow with its run,
+ and each run whose workflow isn't listed, as XNAT's two listings may be read at different
+ moments. */
+export function listedRecords<R extends Run>(targets: LaunchTarget[], runs: R[]): Resolved<R>[] {
+  const ran = byWorkflow(runs);
+  const listed = new Set(targets.map((t) => t.workflow));
+  return [
+    ...targets.map((t) =>
+      ran.has(t.workflow) ? ofRun(ran.get(t.workflow)!, t) : ofWorkflow<R>(t),
+    ),
+    ...runs.filter((r) => !r.workflow || !listed.has(r.workflow)).map((r) => ofRun(r)),
+  ];
+}
+/** A launch's targets on a session: the records of it (``read`` once its workflows are), one for
+ each target it expected that has no workflow or run yet, and one for each XNAT refused. */
+export function expectedAgainst(e: Expected, records: Resolved[], read: boolean): Resolved[] {
   const refused = [
     ...Object.entries(e.refused).map(([scan, why]) => placeholder('refused', scan, why)),
     ...(e.error && !e.launches.length ? [placeholder('refused', null, e.error)] : []),
   ];
   if (!e.launches.length) return refused;
-  const own = runs.filter((r) => !!r.launch && e.launches.includes(r.launch));
-  if (!targets) return [...own.map((r) => ofRun(r)), placeholder('unread'), ...refused];
-  const ws = targets.filter((t) => e.launches.includes(t.launch));
-  const ran = byWorkflow(own);
-  const listed = new Set(ws.map((t) => t.workflow));
+  const own = records.filter((r) => e.launches.includes(r.launch));
+  if (!read) return [...own, placeholder('unread'), ...refused];
   const wanted = e.scans ? e.scans.length : 1;
   return [
-    ...ws.map((t) => (ran.has(t.workflow) ? ofRun(ran.get(t.workflow)!, t) : ofWorkflow(t))),
-    ...own.filter((r) => !r.workflow || !listed.has(r.workflow)).map((r) => ofRun(r)),
-    ...Array.from({ length: Math.max(0, wanted - ws.length) }, () => placeholder('missing')),
+    ...own,
+    ...Array.from({ length: Math.max(0, wanted - own.length) }, () => placeholder('missing')),
     ...refused,
   ];
 }
+/** The targets of a launch on a session, from what it expected, the workflows XNAT listed of it
+ (``undefined`` until read) and the runs on the session. */
+export const resolve = (e: Expected, targets: LaunchTarget[] | undefined, runs: Run[]) =>
+  expectedAgainst(e, listedRecords(targets || [], runs), !!targets);
 /** Where a launch stands on a session: going while any target is going or has no workflow yet,
  else settled; why targets didn't start, even while others go; the targets that ran; and how many
  expected targets have no workflow yet, once the targets are read. */
@@ -230,33 +244,34 @@ export const countedIn = (h: FromHere, launch: string): Counted => ({
   taken: Object.values(h.projects).find((a) => a?.launch === launch)?.taken ?? 0,
   pending: unanswered(h) > 0,
 });
-/** Where one bulk launch stands over every session it went to: from what each session expected
- where that is known, else from every target XNAT made, none of which may still be going, and, for
- a launch from Data Explorer, as many as XNAT took with no project still to answer (``counted``). */
+/** Where one bulk launch stands over every session it went to, from its records: from what each
+ session expected where that is known, else from every target XNAT made, none of which may still
+ be going, and, for a launch from Data Explorer, as many as XNAT took with no project still to
+ answer (``counted``). */
 export function settleLaunch(
   launch: string,
   expected: Record<string, Expected> | null,
-  targets: LaunchTarget[] | undefined,
+  records: Resolved[],
   counted?: Counted,
 ): Settlement {
   if (expected)
     return Object.entries(expected)
       .map(([session, e]) =>
-        settle(
-          e,
-          targets?.filter((t) => t.session === session),
+        settlement(
+          expectedAgainst(
+            e,
+            records.filter((r) => r.session === session),
+            true,
+          ),
         ),
       )
       .reduce(merge, SETTLED);
-  const ws = targets?.filter((t) => t.launch === launch);
+  const ws = records.filter((r) => r.launch === launch);
+  const s = settlement(ws);
   return {
-    live:
-      !ws ||
-      (counted ? counted.pending || ws.length < counted.taken : !ws.length) ||
-      ws.some((t) => t.phase === 'live'),
-    notStarted: (ws || []).filter((t) => t.phase === 'final' && !t.made).map((t) => t.reason),
-    ended: (ws || []).filter((t) => t.phase === 'final' && t.made),
-    missing: ws && counted ? Math.max(0, counted.taken - ws.length) : 0,
+    ...s,
+    live: s.live || (counted ? counted.pending || ws.length < counted.taken : !ws.length),
+    missing: counted ? Math.max(0, counted.taken - ws.length) : 0,
   };
 }
 
@@ -282,10 +297,12 @@ export const resolvedOf = (it: ItemLaunch, runs: Run[] | undefined): Resolved[] 
   it.launchedBy
     ? resolve(expectedOf(it), it.targets, runs || [])
     : latestOf(runs || []).map((r) => ofRun(r));
-/** Every run on an item, each as it stands with its workflow where its last launch listed it: what
- its tables show, and what its reruns and cancels act on. */
+/** Every run on an item, each as its record has it with the workflows of its last launch: what its
+ tables show, and what its reruns and cancels act on. */
+export const runsOf = <R extends Run>(records: Resolved<R>[]) =>
+  records.flatMap((r) => (r.run ? [r.run] : []));
 export const itemRuns = (it: ItemLaunch, runs: Run[] | undefined) =>
-  runsWith(runs || [], it.targets);
+  runsOf(listedRecords(it.targets || [], runs || []));
 const STARTING: [string, Tone, RunPhase] = ['Starting', 'indigo', 'live'];
 /** The state of resolved targets together: while any is going, its run's, else starting; once all
  have ended, did not start where XNAT refused or gave up on any, else the worst way one ended. */

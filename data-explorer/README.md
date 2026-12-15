@@ -90,7 +90,7 @@ and namespace use the `data-explorer` id too.
   member's launch as starting until it settles, then as its runs ended, read from its targets
   where XNAT hides the runs.
   While waiting on XNAT a page asks about its launches not settled yet every 3 seconds for 2
-  minutes, then every 30, and never while its last read is still out; only the latest read, after the launches asked change, is kept or ends that wait; it reads the runs
+  minutes, then every 30, and never while its last read is still out; only the latest read, after the launches asked change or are cleared, is kept or ends that wait; it reads the runs
   themselves every 8 seconds while a run or launch is going, else every minute. Each run carries the backend's reading of its status, going or over and how it
   ended, and a status it doesn't know counts as going. Container Service starts runs from a
   queue, and one that fails before it starts (staging) leaves no container, only its XNAT
@@ -169,8 +169,9 @@ and namespace use the `data-explorer` id too.
   else its workflow's, and its workflow's too where the run was read going but the workflow has
   since ended (a workflow ends a few seconds after its run, as it finalizes); one that ended
   without a run did not start. A launch's targets on a session are resolved once into records
-  of that state, with one for each target it expected that has no workflow yet and each XNAT
-  refused, and everything reads them or the runs as they stand: a worklist item's state (its
+  of that state, one per workflow or run XNAT shows (its workflow and run listings may be read
+  at different moments, so a run whose workflow a read missed is still a target), with one for
+  each target it expected that has neither yet and each XNAT refused, and everything reads them or the runs as they stand: a worklist item's state (its
   going run, else the worst way its targets ended, so a target known only by its workflow
   counts), the run tables, waits and polling, and which scans a rerun, a start again or a cancel
   takes, on a worklist, a session's Runs tab and the Runs page, where that state also settles a
@@ -182,8 +183,8 @@ and namespace use the `data-explorer` id too.
   listed, and so are the other bulk launches the reader can read of the launch from Data
   Explorer it was made in, which its row waits on too, whether the listing has them or not; its row, its filters and the wait on it all read one settlement of it, from that read
   where there is one, else from the listing. Once a named launch settles, the runs are listed again at once, after
-  any listing still out, and the Runs page lists them every 8 seconds while any listed target or
-  run, or any target a launch from Data Explorer expects, is going. The launch picked shows its runs and its targets that did not start, with
+  any listing still out, and the Runs page lists them every 8 seconds while any launch, as its
+  records stand, is going, else every minute. The launch picked shows its runs and its targets that did not start, with
   XNAT's reason, cancels its running ones and
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
   is going on or finished. A launch from a selection clears the selection once it is sent, as a

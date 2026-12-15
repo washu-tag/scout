@@ -14,7 +14,7 @@ import { PickCommand, RunSheet, TOO_LARGE, typeCheck } from './process';
 import { ApiError } from './http';
 import { RUN_NOTICE_MS, remember, useRunNotices } from './runs';
 import { STARTING_AGAIN } from './runview';
-import { ranAs, sampleApi } from './sample';
+import { ranAs, sampleApi as sampleSite } from './sample';
 import type { Api, LaunchTarget, Scan, Session } from './types';
 
 beforeEach(() => {
@@ -22,7 +22,23 @@ beforeEach(() => {
   localStorage.setItem('scout-data-explorer-sample-seeded', '1');
   window.matchMedia ??= (() => ({ matches: false })) as unknown as typeof window.matchMedia;
 });
-afterEach(() => vi.useRealTimers());
+// The sample saves a worklist launch to this browser's storage half a second after it starts, so
+// each test waits for its own launches to save before the next test writes its worklists.
+const launching: Promise<unknown>[] = [];
+const sampleApi = () => {
+  const api = sampleSite();
+  const launchList = api.launchList;
+  api.launchList = (...args: Parameters<Api['launchList']>) => {
+    const sent = launchList(...args);
+    launching.push(sent.catch(() => undefined));
+    return sent;
+  };
+  return api;
+};
+afterEach(async () => {
+  await Promise.all(launching.splice(0));
+  vi.useRealTimers();
+});
 
 const DEBUG = { wrapperId: 4, label: 'debug-session', root: 'session' };
 /** A target of a launch that XNAT gave up on before a run. */
@@ -75,6 +91,23 @@ async function openItem(api: Api, s: Session) {
   await act(async () => fireEvent.click(row));
   return screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
 }
+
+describe('a worklist launch a test made', () => {
+  it('is still saving when that test ends', async () => {
+    const api = sampleApi();
+    const sessions = await someSessions(api, 1);
+    const { id } = await processList(api, sessions);
+    void api.launchList(id, [{ session: sessions[0].id }], {});
+  });
+
+  it("doesn't overwrite the next test's worklists", async () => {
+    const api = sampleApi();
+    const { id } = await processList(api, await someSessions(api, 1));
+    await new Promise((r) => setTimeout(r, 700));
+    const kept = JSON.parse(localStorage.getItem('scout-data-explorer-worklists') || '[]');
+    expect(kept.map((w: { id: string }) => w.id)).toEqual([id]);
+  });
+});
 
 describe('the run sheet', () => {
   it("says why XNAT couldn't say which scans take a command, and asks again", async () => {
@@ -339,15 +372,15 @@ describe('commands made for scans', () => {
     });
     const launch = vi.spyOn(api, 'launchList');
     await openList(api);
-    const rerun = await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 10000 });
+    const rerun = await screen.findByRole('button', { name: 'Rerun 1 failed' }, { timeout: 3000 });
     await act(async () => fireEvent.click(rerun));
     const dialog = await screen.findByRole('dialog', { name: 'Rerun dcm2niix' });
-    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 10000 });
+    await within(dialog).findByRole('button', { name: 'Change' }, { timeout: 3000 });
     await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: /^Run on/ })));
     await waitFor(() =>
       expect(launch).toHaveBeenCalledWith(id, [{ session: t.id, scan: other.id }], {}),
     );
-  }, 20000);
+  });
 
   it.each([
     ['the overview', false],
@@ -624,6 +657,28 @@ describe('run logs', () => {
     expect(
       await within(panel).findByText("XNAT does not let you read this run's log."),
     ).toBeInTheDocument();
+  });
+
+  it("open a failed run's log once the runs are read, though the session opened first", async () => {
+    const api = sampleApi();
+    const [s] = await someSessions(api, 1);
+    await processList(api, [s]);
+    let read: () => void = () => {};
+    api.runs = () =>
+      new Promise((ok) => {
+        read = () =>
+          ok([{ id: 7, session: s.id, wrapperId: 4, at: Date.now(), ...ranAs('Failed') }]);
+      });
+    api.runLog = async () => ({
+      text: 'boom\n',
+      since: null,
+      done: true,
+      whole: true,
+      tooLarge: false,
+    });
+    const panel = await openItem(api, s);
+    await act(async () => read());
+    expect(await within(panel).findByText('boom')).toBeInTheDocument();
   });
 
   it('show one log for a run on Kubernetes, which keeps stdout and stderr together', async () => {
@@ -2155,6 +2210,47 @@ describe('the runs page', () => {
       const asked = launchTargets.mock.calls.length;
       await act(() => vi.advanceTimersByTimeAsync(10_000));
       expect(launchTargets.mock.calls.length).toBe(asked);
+    } finally {
+      window.history.pushState({}, '', '/');
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads the runs now and then once a launch it waits on ended, though a stale run says going', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = { ...sampleApi(), routed: true };
+      const [a] = await someSessions(api, 1);
+      const L = 'bulk-arivera17658000000008';
+      const done: LaunchTarget = {
+        ...gaveUp(L, a.id),
+        workflow: '11',
+        status: 'Complete',
+        outcome: 'complete',
+        made: true,
+        reason: '',
+      };
+      const allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({
+        runs: [{ ...run(1, a, T, 'Running', L), workflow: '11', project: 'PULM_NODULE' }],
+        targets: [done],
+        failed: [],
+      });
+      api.allRuns = allRuns;
+      api.launchTargets = vi.fn<Api['launchTargets']>(async () => ({
+        targets: [done],
+        fromHere: {},
+      }));
+      window.history.pushState({}, '', `/runs?launch=${L}`);
+      render(<App api={api} me={await api.me()} />);
+      const table = await screen.findByRole('table', {}, { timeout: 3000 });
+      await waitFor(() =>
+        expect(within(table).getAllByRole('row')[1]).toHaveTextContent('1 complete'),
+      );
+      await waitFor(() => expect(allRuns.mock.calls.length).toBeGreaterThan(1));
+      const read = allRuns.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(9000));
+      expect(allRuns.mock.calls.length).toBe(read);
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
     } finally {
       window.history.pushState({}, '', '/');
       vi.useRealTimers();
