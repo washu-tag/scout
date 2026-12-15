@@ -20,6 +20,7 @@ import {
   Loading,
   MenuButton,
   Mod,
+  NotSearched,
   Pager,
   Pill,
   RolePill,
@@ -678,6 +679,7 @@ function ProjectOverview({
     );
   return (
     <div className="detail-in ov-page">
+      <NotSearched types={data.partial} />
       <div className="ov-stats">
         <div className="panel stat">
           <span>Sessions</span>

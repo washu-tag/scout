@@ -1031,6 +1031,27 @@ describe('the live site', () => {
     expect(within(found).queryByText('Jane Doe')).toBeNull();
   });
 
+  it('names the session types XNAT could not search, in Find and a project', async () => {
+    server({
+      'POST /api/find': { ...found('t1', [E3]), partial: ['xnat:ctSessionData'] },
+      'GET /api/projects/P1/sessions': {
+        total: 1,
+        page: 1,
+        size: 50,
+        rows: [E3],
+        facets: { modality: [{ value: 'MR', count: 1 }], year: [] },
+        partial: ['xnat:ctSessionData', 'xnat:petSessionData'],
+      },
+    });
+    history.pushState(null, '', '/find?f=' + encodeURIComponent('{"modalities":["MR"]}'));
+    const { unmount } = render(<App api={liveApi()} me={me} />);
+    expect(await screen.findByText('Not searched: CT sessions')).toBeInTheDocument();
+    unmount();
+    history.pushState(null, '', '/p/P1/sessions');
+    render(<App api={liveApi()} me={me} />);
+    expect(await screen.findByText('Not searched: CT and PET sessions')).toBeInTheDocument();
+  });
+
   it('opens a Find for all of its scan types from the address', async () => {
     const calls = server({ 'POST /api/find': found('t1', [E3]) });
     const filter = { scanTerms: ['t1 mprage', 'flair'], scanAll: true };

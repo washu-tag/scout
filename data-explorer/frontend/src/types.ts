@@ -90,6 +90,8 @@ export interface SessionPage {
   size: number;
   rows: Session[];
   facets?: { modality: Facet[]; year: Facet[]; project?: Facet[] };
+  /** The session types XNAT failed to search, whose sessions the page leaves out. */
+  partial?: string[];
 }
 
 export interface Subject {

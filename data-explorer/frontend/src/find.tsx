@@ -8,7 +8,17 @@ import { ApiError, errorText } from './http';
 import { countsOf, shownProject } from './inactive';
 import type { Api, Dir, Filter, FindRequest, Found, SessionPage, SessionSort } from './types';
 import { COLUMNS, PAGE, SELECT_MAX, SelectAllNote, SessionTable } from './sessiontable';
-import { Failed, Icon, Pager, Skeleton, Tile, projectTotal, usePage, useSlow } from './ui';
+import {
+  Failed,
+  Icon,
+  NotSearched,
+  Pager,
+  Skeleton,
+  Tile,
+  projectTotal,
+  usePage,
+  useSlow,
+} from './ui';
 import { AddToWorklist } from './worklists';
 
 /* Finding sessions across every project. Find starts from nothing and shows results only once a
@@ -880,6 +890,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
             onSelectAll={selectAll}
           />
           {found.error && <Failed error={found.error} />}
+          <NotSearched types={found.page?.partial} />
           <SessionTable
             ctx={ctx}
             rows={rows}

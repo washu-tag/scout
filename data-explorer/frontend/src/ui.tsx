@@ -1066,6 +1066,22 @@ export const Failed = ({ error, compact }: { error: unknown; compact?: boolean }
   </Notice>
 );
 
+/** The session types XNAT couldn't search, as "CT and PET sessions". */
+const sessionTypes = (types: string[]) => {
+  const names = types.map((t) => {
+    const n = t.replace(/^[a-z]+:/, '').replace(/SessionData$/, '');
+    return n.length <= 3 ? n.toUpperCase() : n[0].toUpperCase() + n.slice(1);
+  });
+  return `${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]} sessions`;
+};
+
+export const NotSearched = ({ types }: { types?: string[] }) =>
+  types?.length ? (
+    <Notice kind="warning" compact>
+      {`Not searched: ${sessionTypes(types)}`}
+    </Notice>
+  ) : null;
+
 /** What stopped the page, and a way to start it again. */
 export const Broken = ({ error }: { error: unknown }) => (
   <div className="page">

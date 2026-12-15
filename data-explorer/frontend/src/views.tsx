@@ -25,6 +25,7 @@ import {
   Loading,
   Mod,
   Notice,
+  NotSearched,
   Pager,
   PeopleFound,
   Pill,
@@ -498,6 +499,7 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
       </div>
       <SelectAllNote ctx={ctx} rows={rows} total={total} busy={busy} onSelectAll={selectAll} />
       {got.error && <Failed error={got.error} />}
+      <NotSearched types={got.data?.partial} />
       <SessionTable
         ctx={ctx}
         rows={rows}
