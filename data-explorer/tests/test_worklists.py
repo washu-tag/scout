@@ -947,6 +947,38 @@ def test_a_member_launches_from_a_worklist_and_the_launch_is_recorded(
 
 
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_a_scan_launch_records_each_sessions_scans_taken_and_refused(as_user, launches):
+    launches.refused_targets["/archive/experiments/E1/scans/4"] = "not this one"
+    launches.refused_targets["/archive/experiments/E2/scans/3"] = "no"
+    alice = as_user("alice")
+    scan = {"wrapperId": 5, "label": "debug-scan", "root": "scan", "level": "scan"}
+    wid = make(alice, kind="process", command=scan)
+    targets = [
+        {"session": "E1", "scan": "3"},
+        {"session": "E1", "scan": "4"},
+        {"session": "E2", "scan": "3"},
+    ]
+    body = alice.post(f"/api/worklists/{wid}/launch", json={"scans": targets}).json()
+    assert (body["launchIds"], body["refused"]) == ({"E1": "bulk-1"}, {"E2": "no"})
+    items = {
+        i["id"]: (i["launchId"], i["launchError"], i["launchTargets"])
+        for i in alice.get(f"/api/worklists/{wid}").json()["items"]
+    }
+    assert items["E1"] == (
+        "bulk-1",
+        None,
+        {"launched": ["3"], "refused": {"4": "not this one"}},
+    )
+    assert items["E2"] == (None, "no", {"launched": [], "refused": {"3": "no"}})
+    assert items["E3"] == (None, None, None)
+    session = alice.post(
+        f"/api/worklists/{make(alice, kind='process', command=DEBUG)}/launch",
+        json={"sessions": ["E1"]},
+    )
+    assert session.status_code == 200
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
 def test_an_items_latest_launch_replaces_the_one_before(as_user, launches):
     alice = as_user("alice")
     wid = make(alice, kind="process", command=DEBUG)

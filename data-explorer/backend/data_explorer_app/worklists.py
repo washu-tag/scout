@@ -351,6 +351,7 @@ class Worklists:
                     "launchedAt": iso(i["launched_at"]),
                     "launchId": i["launch_id"],
                     "launchError": i["launch_error"],
+                    "launchTargets": i["launch_targets"],
                 }
                 for i in shown
             ],
@@ -461,11 +462,13 @@ class Worklists:
         worklist_id: str,
         launch_ids: dict[str, str],
         refused: dict[str, str],
+        scans: dict[str, dict],
         count: int,
         at: datetime,
     ) -> str | None:
         """Records a member's launch: when it started and who launched each session, with the
-        bulk launch XNAT ran it in, or why XNAT started nothing on it."""
+        bulk launch XNAT ran it in, or why XNAT started nothing on it, and for a scan command the
+        scans XNAT took and refused."""
         wid = _id(worklist_id)
         async with self.connection() as conn, conn.transaction():
             await self._role(conn, wid, username)
@@ -479,9 +482,18 @@ class Worklists:
             async with conn.cursor() as cur:
                 await cur.executemany(
                     "UPDATE items SET launched_by = %s, launched_at = %s, launch_id = %s,"
-                    " launch_error = %s WHERE worklist_id = %s AND session_id = %s",
+                    " launch_error = %s, launch_targets = %s"
+                    " WHERE worklist_id = %s AND session_id = %s",
                     [
-                        (username, at, launch_ids.get(s), refused.get(s), wid, s)
+                        (
+                            username,
+                            at,
+                            launch_ids.get(s),
+                            refused.get(s),
+                            Jsonb(scans[s]) if s in scans else None,
+                            wid,
+                            s,
+                        )
                         for s in {**launch_ids, **refused}
                     ],
                 )

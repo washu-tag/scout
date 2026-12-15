@@ -2,7 +2,7 @@
  the task on every session: scan QC, annotation in XNAT Workstation, or an XNAT container run. Owners share a worklist, assign its sessions and change the task; readers take
  the next session and work it. A worklist holds session references only: everyone sees just the
  sessions their own XNAT access shows. Annotations and runs live in XNAT and are read back. */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Ctx, Worklists } from './ctx';
 import { EMPTY_FILTER, describeFilter } from './filters';
 import { errorText } from './http';
@@ -147,15 +147,15 @@ const normalize = (w: Worklist | LoadedWorklist): LoadedWorklist => ({
 /* ---------- runs from XNAT, for processing worklists ---------- */
 /** A worklist's runs by session, newest first. */
 type RunMap = Map<string, Run[]>;
-/** The worklist with XNAT's reason on each item whose latest launch it gave up on before a run. */
+/** The worklist with, on each item, what XNAT gave up on of its latest launch before a run. */
 export const gaveUp = <W extends { items: WorklistItem[] }>(w: W, gone: Unstarted[]): W => {
   if (!gone.length) return w;
-  const why = new Map(gone.map((g) => [`${g.session} ${g.launch}`, g.reason]));
+  const of = new Map(gone.map((g) => [`${g.session} ${g.launch}`, g]));
   return {
     ...w,
     items: w.items.map((i) => {
-      const reason = why.get(`${i.id} ${i.launchId}`);
-      return reason === undefined ? i : { ...i, launchError: reason };
+      const u = of.get(`${i.id} ${i.launchId}`);
+      return u ? { ...i, unstarted: u } : i;
     }),
   };
 };
@@ -181,7 +181,7 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
       : '';
   const wrapperId = w?.command?.wrapperId;
   const lastLaunch = w?.launchedAt;
-  // The reader's own launches from here, as "session launch" lines.
+  // The reader's own launches from here, which are read again when one changes.
   const mine =
     w && w.kind === 'process'
       ? w.items
@@ -189,6 +189,10 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
           .map((i) => `${i.id} ${i.launchId}`)
           .join('\n')
       : '';
+  const items = useRef(w?.items || []);
+  useEffect(() => {
+    items.current = w?.items || [];
+  });
   useEffect(() => {
     if (!projectKey || wrapperId == null) return undefined;
     const stop = new AbortController();
@@ -203,16 +207,12 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
       { signal: stop.signal },
     )
       .then(async () => {
-        const waiting = mine
-          .split('\n')
-          .filter(Boolean)
-          .map((line) => line.split(' '))
-          .filter(([sid, launch]) => !(m.get(sid) || []).some((r) => r.launch === launch))
-          .map(([, launch]) => launch);
-        const gone = waiting.length
-          ? await api.unstarted([...new Set(waiting)]).catch(() => [])
-          : [];
-        return gone;
+        const waiting = items.current
+          .filter(
+            (i) => i.launchedBy === me && i.launchId && runState(me, i, m.get(i.id))[2] === 'live',
+          )
+          .map((i) => i.launchId!);
+        return waiting.length ? await api.unstarted([...new Set(waiting)]).catch(() => []) : [];
       })
       .then(
         (gone) => {
@@ -227,7 +227,7 @@ export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
         },
       );
     return () => stop.abort();
-  }, [api, projectKey, wrapperId, tick, lastLaunch, mine]);
+  }, [api, projectKey, wrapperId, tick, lastLaunch, mine, me]);
   const shown = w && gaveUp(w, unstarted);
   const live =
     !!runs && !!shown && shown.items.some((i) => runState(me, i, runs.get(i.id))[2] === 'live');

@@ -465,15 +465,13 @@ def test_a_target_container_service_gave_up_on_before_a_run_is_told_with_xnats_r
     found = asyncio.run(
         process.unstarted(Settings(), "t", "jsmith", {"bulk-1"}, LaunchIds())
     )
-    assert found == [{"launch": "bulk-1", "session": "E1", "reason": "No."}]
+    assert found == [{"launch": "bulk-1", "session": "E1", "count": 1, "reason": "No."}]
     assert listings(fake)[0]["days"] == process.RUN_DAYS
     assert listings(fake)[0]["filters"]["createUser"]["like"] == "jsmith"
     assert sorted(workflow_reads(fake)) == ["11", "14"]
 
 
-def test_a_session_did_not_start_once_every_workflow_of_the_launch_on_it_has(
-    monkeypatch,
-):
+def test_each_session_counts_the_workflows_of_the_launch_xnat_gave_up_on(monkeypatch):
     xnat_with(
         monkeypatch,
         [
@@ -493,25 +491,27 @@ def test_a_session_did_not_start_once_every_workflow_of_the_launch_on_it_has(
         process.unstarted(Settings(), "t", "jsmith", {"bulk-1"}, LaunchIds())
     )
     assert found == [
-        {"launch": "bulk-1", "session": "E3", "reason": "Queued too long."},
-        {"launch": "bulk-1", "session": "E4", "reason": "Failed (Staging)"},
-        {"launch": "bulk-1", "session": "E5", "reason": "C."},
+        {"launch": "bulk-1", "session": "E1", "count": 1, "reason": "A."},
+        {"launch": "bulk-1", "session": "E2", "count": 1, "reason": "B."},
+        {"launch": "bulk-1", "session": "E3", "count": 2, "reason": "Queued too long."},
+        {"launch": "bulk-1", "session": "E4", "count": 1, "reason": "Failed (Staging)"},
+        {"launch": "bulk-1", "session": "E5", "count": 1, "reason": "C."},
     ]
 
 
-def test_a_session_with_a_workflow_whose_launch_id_isnt_read_waits(monkeypatch):
+def test_a_workflow_whose_launch_id_isnt_read_is_counted_later(monkeypatch):
     xnat_with(
         monkeypatch,
         [
             flow(31, session="E1", status="Failed (Staging)", details="X."),
-            flow(32, session="E1", status="_Queued"),
+            flow(32, session="E1", status="Failed (Staging)", details="Y."),
         ],
         jobs={"31": "bulk-1", "32": None},
     )
     found = asyncio.run(
         process.unstarted(Settings(), "t", "jsmith", {"bulk-1"}, LaunchIds())
     )
-    assert found == []
+    assert found == [{"launch": "bulk-1", "session": "E1", "count": 1, "reason": "X."}]
 
 
 def test_unstarted_answers_for_the_users_own_launches(monkeypatch, signed_in):

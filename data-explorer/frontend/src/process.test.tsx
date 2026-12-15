@@ -552,7 +552,7 @@ describe('a worklist launch XNAT gave up on before a run', () => {
     localStorage.setItem('scout-data-explorer-worklists', JSON.stringify(lists));
     api = sampleApi();
     api.unstarted = vi.fn(async () => [
-      { launch: 'bulk-1', session: s.id, reason: 'No such input' },
+      { launch: 'bulk-1', session: s.id, count: 1, reason: 'No such input' },
     ]);
     await openList(api);
     const row = (await screen.findByText(s.label, {}, { timeout: 3000 })).closest('tr')!;
@@ -858,7 +858,7 @@ describe("a session's runs", () => {
     api.runs = async () => [];
     api.launch = launchedAs(s, { [s.id]: 'bulk-new' });
     api.unstarted = vi.fn(async () => [
-      { launch: 'bulk-new', session: s.id, reason: 'No such input' },
+      { launch: 'bulk-new', session: s.id, count: 1, reason: 'No such input' },
     ]);
     await launchFromSessionPage(api, s);
     expect(
@@ -1073,7 +1073,7 @@ describe('the runs page', () => {
       const allRuns = vi.fn<Api['allRuns']>().mockResolvedValue({ runs: [], failed: [] });
       api.allRuns = allRuns;
       api.unstarted = vi.fn(async () => [
-        { launch: 'bulk-new', session: 'XNAT_E1', reason: 'No such input' },
+        { launch: 'bulk-new', session: 'XNAT_E1', count: 1, reason: 'No such input' },
       ]);
       window.history.pushState({}, '', '/runs?launch=bulk-new');
       render(<App api={api} me={await api.me()} />);

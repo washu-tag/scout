@@ -10,7 +10,17 @@ import { viewable } from './dicom';
 import { projectRoles, xnatProject } from './inactive';
 import { COMPLETE_AGAIN, RunPanel, RunSheet, RunTable, useScanNames } from './process';
 import { launchSummary } from './runs';
-import { RERUN, RUN, WAITING, byScan, latestOf, rerunScans, runState, summary } from './runmodel';
+import {
+  RERUN,
+  RUN,
+  WAITING,
+  byScan,
+  latestOf,
+  runState,
+  scansToRerun,
+  summary,
+  whyNotStarted,
+} from './runmodel';
 import type { Launched, Run, Scan, Session, Tone } from './types';
 import { Avatar, Failed, Gone, Icon, Loading, Pill, Thumb, Tile, useLoad } from './ui';
 import {
@@ -643,7 +653,7 @@ function ProcessPanel({
   const [state] = runState(ctx.me.username, item, all);
   const onScans = w.command?.level === 'scan';
   const scanNames = useScanNames(ctx, session, onScans);
-  const failedScans = rerunScans(all);
+  const failedScans = scansToRerun(item, all);
   const failedRun = latestOf(all).find((r) => RUN(r)[0] === 'Failed')?.id ?? null;
   const [picked, setPicked] = useState<Run['id'] | null>(failedRun);
   const runStatus = run?.status;
@@ -696,7 +706,7 @@ function ProcessPanel({
           {state === 'Starting'
             ? `Launched ${since}. Waiting to start.`
             : state === 'Did not start'
-              ? `Launched ${since}, but it didn't start: ${item.launchError} `
+              ? `Launched ${since}, but it didn't start: ${whyNotStarted(item)} `
               : state === 'Launched'
                 ? `${nameOf(w, item.launchedBy)} launched it ${since}.`
                 : 'Not run yet.'}

@@ -567,32 +567,29 @@ def _unmade(workflow: dict) -> bool:
 async def unstarted(
     settings: Settings, token: str, login: str, wanted: set[str], launches: LaunchIds
 ) -> list[dict]:
-    """The sessions of the user's launches `wanted` that Container Service gave up on before it
-    made a run, each with its launch and XNAT's reason. Container Service makes a workflow for
-    each target of a bulk launch, carrying the launch ID as its job ID, then stages the run; a
-    staging that fails leaves the workflow failed with the reason in its details, and no run. A
-    session counts once every workflow of the launch on it has so failed and each of them has
-    its launch ID read."""
+    """How many targets of the user's launches `wanted` on each session Container Service gave up
+    on before it made a run, with XNAT's reason. Container Service makes a workflow for each
+    target of a bulk launch, carrying the launch ID as its job ID, then stages the run; a staging
+    that fails leaves the workflow failed with the reason in its details, and no run. A workflow
+    whose launch ID isn't read yet counts once it is."""
     flows = await workflows(settings, token, login, True, RUN_DAYS)
-    failed = {w.get("id") for w in flows if _unmade(w)}
-    near = [w for w in flows if isinstance(w.get("id"), str) and w["id"] in failed]
-    jobs = await _jobs(settings, token, [str(w["wfid"]) for w in near], launches)
-    unread = {w["id"] for w in near if str(w["wfid"]) not in jobs}
+    failed = [w for w in flows if _unmade(w) and isinstance(w.get("id"), str)]
+    jobs = await _jobs(settings, token, [str(w["wfid"]) for w in failed], launches)
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
-    for w in near:
-        if (job := jobs.get(str(w["wfid"]))) in wanted and w["id"] not in unread:
+    for w in failed:
+        if (job := jobs.get(str(w["wfid"]))) in wanted:
             groups[(job, w["id"])].append(w)
     return [
         {
             "launch": launch,
             "session": session,
+            "count": len({str(w["wfid"]) for w in ws}),
             "reason": next(
                 (d for w in ws if (d := _text(w.get("details")))),
                 _text(ws[0].get("status"), 100),
             ),
         }
         for (launch, session), ws in groups.items()
-        if all(_unmade(w) for w in ws)
     ]
 
 
@@ -771,9 +768,21 @@ async def launch(
             )
         by_project[project_of[sid]].append(_target(sid, scan))
     launched, failed, refused = 0, [], []
-    # Each session XNAT took a run for, by its bulk launch, and each it took none for, with why.
+    # Each session XNAT took a run for, by its bulk launch, and each it took none for, with why;
+    # for scan targets, the scans of each session it took and those it refused, with why.
     launch_ids: dict[str, str] = {}
     why: dict[str, str] = {}
+    scans: dict[str, dict] = {}
+
+    def scan_of(m, taken: bool, reason: str = "") -> None:
+        if m.group(2) is None:
+            return
+        entry = scans.setdefault(m.group(1), {"launched": [], "refused": {}})
+        if taken:
+            entry["launched"].append(m.group(2))
+        else:
+            entry["refused"].setdefault(m.group(2), reason)
+
     for project, paths in by_project.items():
         body = {**chosen, root: json.dumps(paths)}
         path = f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}/wrappers/{wrapper_id}"
@@ -786,7 +795,9 @@ async def launch(
             reason = f"{project}: {exc.detail}"[:200]
             failed += [reason] * len(paths)
             for p in paths:
-                why.setdefault(_TARGET.search(p).group(1), reason)
+                m = _TARGET.search(p)
+                why.setdefault(m.group(1), reason)
+                scan_of(m, False, reason)
             continue
         report = report if isinstance(report, dict) else {}
         launch = _text(report.get("bulk-launch-id"), 200)
@@ -796,6 +807,7 @@ async def launch(
             launched += 1
             if m := _TARGET.search(_param(s, root)):
                 launch_ids[m.group(1)] = launch
+                scan_of(m, True)
         for f in report.get("failures") or []:
             if not isinstance(f, dict):
                 continue
@@ -803,6 +815,7 @@ async def launch(
             failed.append(reason)
             if m := _TARGET.search(_param(f, root)):
                 why.setdefault(m.group(1), reason)
+                scan_of(m, False, reason)
     if len(refused) == len(by_project):
         raise refused[0]
     messages = list(dict.fromkeys(failed))[:5]
@@ -813,6 +826,7 @@ async def launch(
         "sessions": list(launch_ids),
         "launchIds": launch_ids,
         "refused": {s: r for s, r in why.items() if s not in launch_ids},
+        "scans": scans,
     }
 
 

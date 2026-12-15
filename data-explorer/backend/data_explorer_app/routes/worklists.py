@@ -106,6 +106,7 @@ async def launch_worklist(
             wid,
             found["launchIds"],
             found["refused"],
+            found["scans"],
             found["launched"],
             started,
         )

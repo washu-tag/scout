@@ -88,7 +88,11 @@ and namespace use the `data-explorer` id too.
   the command for, asking once per type and at most 40 types a launch, and says how many it left
   out. A scan command runs once per scan, on every scan of each session or on those whose type or
   series description holds one of the words the owner keeps on the worklist; rerunning one runs
-  only the scans whose last run failed. Scans whose IDs hold spaces or commas are left out. A
+  only the scans whose last run failed or that did not start. A worklist keeps, for each session,
+  the scans its latest launch took and those XNAT refused, and the session counts as starting
+  until every scan taken has a run carrying the launch ID or XNAT gave up on it before a run; then
+  it did not start where any scan was refused or given up on, and else its runs say. Scans whose
+  IDs hold spaces or commas are left out. A
   worklist runs its command on the sessions not run yet, reruns the ones that failed, were
   cancelled or did not start, and, with a caution that it adds output, runs the complete ones
   again; more than 200 runs go to XNAT 200 at a time, one batch after the other. The Run menu on a

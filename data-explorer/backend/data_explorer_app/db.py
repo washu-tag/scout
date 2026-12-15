@@ -58,6 +58,7 @@ CREATE TABLE items (
     launched_at timestamptz,
     launch_id text,
     launch_error text,
+    launch_targets jsonb,
     PRIMARY KEY (worklist_id, session_id)
 );
 CREATE INDEX items_position_idx ON items (worklist_id, position);

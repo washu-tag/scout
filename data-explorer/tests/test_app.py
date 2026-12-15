@@ -607,6 +607,7 @@ def test_launch_groups_by_the_users_own_projects(fake):
         "sessions": ["E1", "E3", "E2"],
         "launchIds": {"E1": "bulk-1", "E3": "bulk-1", "E2": "bulk-2"},
         "refused": {},
+        "scans": {},
     }
     assert calls == [
         (

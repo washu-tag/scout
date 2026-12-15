@@ -363,6 +363,8 @@ export interface Launched {
    it didn't. */
   launchIds?: Record<string, string>;
   refused?: Record<string, string>;
+  /** For scan targets, each session's scans XNAT took and refused. */
+  scans?: Record<string, LaunchTargets>;
   /** Scans the choice picked whose type XNAT doesn't take the command for, left out. */
   skipped?: number;
 }
@@ -461,16 +463,26 @@ export interface WorklistItem {
   /** On a processing worklist: who last launched the command on it from here, and when. */
   launchedBy?: string | null;
   launchedAt?: string | null;
-  /** That launch's ID in XNAT, which its runs carry as `launch`, or why XNAT started nothing:
-   refused at launch, or, filled in on the page, given up on before a run. */
+  /** That launch's ID in XNAT, which its runs carry as `launch`, or why XNAT started nothing. */
   launchId?: string | null;
   launchError?: string | null;
+  /** For a scan command, the scans of that launch XNAT took and those it refused, with why. */
+  launchTargets?: LaunchTargets | null;
+  /** On the page: the targets of that launch XNAT gave up on before a run. */
+  unstarted?: Unstarted | null;
 }
 
-/** A session of one of the user's launches that XNAT gave up on before it made a run. */
+export interface LaunchTargets {
+  launched: string[];
+  refused: Record<string, string>;
+}
+
+/** How many targets of one of the user's launches on a session XNAT gave up on before it made a
+ run, and why. */
 export interface Unstarted {
   launch: string;
   session: string;
+  count: number;
   reason: string;
 }
 

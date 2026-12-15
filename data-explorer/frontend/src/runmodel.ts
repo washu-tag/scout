@@ -80,19 +80,59 @@ export const rerunScans = (runs: Run[]) => toRerun(runs).flatMap((r) => (r.scan 
 export const RERUN = ['Failed', 'Cancelled', 'Did not start'];
 // States of a launch from the worklist that has no run in XNAT yet.
 export const WAITING = ['Starting', 'Did not start', 'Launched'];
-type ItemLaunch = Pick<WorklistItem, 'launchedBy' | 'launchId' | 'launchError'>;
-/** A processing item's state: from its runs XNAT shows the reader, once one of its last launch
- from this worklist shows up. Until then it did not start where XNAT refused the launch or gave up
- on it before a run; else XNAT starts runs from a queue and shows a member only their own, so the
- launch is starting to its launcher and launched to everyone else. */
+type ItemLaunch = Pick<
+  WorklistItem,
+  'launchedBy' | 'launchId' | 'launchError' | 'launchTargets' | 'unstarted'
+>;
+/** Of an item's last launch from this worklist: how many targets it took (its scans, or the
+ session), how many of them have a run carrying its launch ID, and which scans have none. */
+function launchOf(it: ItemLaunch, runs: Run[] | undefined) {
+  const own = (runs || []).filter((r) => !!it.launchId && r.launch === it.launchId);
+  const scans = it.launchTargets?.launched;
+  const ran = new Set(own.flatMap((r) => (r.scan ? [r.scan] : [])));
+  return {
+    own,
+    wanted: scans ? scans.length : it.launchId ? 1 : 0,
+    ran: scans ? scans.filter((s) => ran.has(s)).length : Math.min(own.length, 1),
+    missing: (scans || []).filter((s) => !ran.has(s)),
+  };
+}
+/** A processing item's state. Until every target its last launch from this worklist took has a run
+ carrying the launch's ID or XNAT gave up on it before a run, the launch is starting to its
+ launcher, as it is to a member XNAT shows a run of it, and launched to everyone else: XNAT starts
+ runs from a queue and shows a member only their own. Then, where XNAT refused or gave up on any of
+ its targets it did not start, else the item's runs say. */
 export function runState(
   me: string,
   it: ItemLaunch,
   runs: Run[] | undefined,
 ): [string, Tone, RunPhase] {
-  if (!it.launchedBy || (runs || []).some((r) => !!it.launchId && r.launch === it.launchId))
-    return RUN(summary(runs));
-  if (it.launchError) return ['Did not start', 'rose', 'final'];
-  if (it.launchedBy !== me) return ['Launched', 'slate', 'final'];
-  return ['Starting', 'indigo', 'live'];
+  if (!it.launchedBy) return RUN(summary(runs));
+  const l = launchOf(it, runs);
+  if (l.ran + (it.unstarted?.count ?? 0) < l.wanted) {
+    const going = l.own.filter(isLive);
+    if (going.length) return RUN(summary(going));
+    return it.launchedBy === me || l.own.length
+      ? ['Starting', 'indigo', 'live']
+      : ['Launched', 'slate', 'final'];
+  }
+  if (
+    l.ran < l.wanted ||
+    Object.keys(it.launchTargets?.refused || {}).length ||
+    (!it.launchId && it.launchError)
+  )
+    return ['Did not start', 'rose', 'final'];
+  return RUN(summary(runs));
 }
+/** Why XNAT started nothing, or not everything, of an item's last launch. */
+export const whyNotStarted = (it: ItemLaunch) =>
+  it.launchError || it.unstarted?.reason || Object.values(it.launchTargets?.refused || {})[0] || '';
+/** The scans of a scan command to run again on an item: those whose last run failed or was
+ cancelled, and those of its last launch that XNAT refused or gave up on before a run. */
+export const scansToRerun = (it: ItemLaunch, runs: Run[]) => {
+  const l = launchOf(it, runs);
+  const gone = l.ran + (it.unstarted?.count ?? 0) >= l.wanted ? l.missing : [];
+  return [
+    ...new Set([...rerunScans(runs), ...gone, ...Object.keys(it.launchTargets?.refused || {})]),
+  ];
+};

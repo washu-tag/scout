@@ -962,6 +962,17 @@ export function sampleApi(): Api {
         sessions: [...new Set(targets.map((t) => t.session))],
         launchIds: Object.fromEntries(targets.map((t) => [t.session, job])),
         refused: {},
+        scans: Object.fromEntries(
+          targets
+            .filter((t) => t.scan)
+            .map((t) => [
+              t.session,
+              {
+                launched: targets.filter((x) => x.session === t.session).map((x) => x.scan!),
+                refused: {},
+              },
+            ]),
+        ),
       },
       500,
     );

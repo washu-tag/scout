@@ -9,7 +9,16 @@ import { xnatProject } from './inactive';
 import { COMPLETE_AGAIN, RunSheet, cancelRuns } from './process';
 import { pool } from './pool';
 import { launchSummary } from './runs';
-import { RERUN, WAITING, isLive, latestOf, rerunScans, runState, summary, when } from './runmodel';
+import {
+  RERUN,
+  WAITING,
+  isLive,
+  latestOf,
+  runState,
+  scansToRerun,
+  summary,
+  when,
+} from './runmodel';
 import type { Activity as ActivityEntry, Launched, QcResult, Session, WorklistKind } from './types';
 import { Avatar, Failed, Icon, Loading, Mod, Notice, Pill, Tile, useSessions } from './ui';
 import {
@@ -148,10 +157,13 @@ function Overview({
     w.kind === 'process' && runMap
       ? w.items.filter((i) => known.map.has(i.id) && stateOf(i)[0] === 'Complete')
       : [];
-  // A scan command reruns only the scans whose last run did not finish.
+  // A scan command reruns only the scans whose last run did not finish or that did not start.
   const failedScans = (ids: string[]) =>
     Object.fromEntries(
-      ids.map((id) => [id, rerunScans(runMap?.get(id) || [])]).filter(([, scans]) => scans.length),
+      w.items
+        .filter((i) => ids.includes(i.id))
+        .map((i) => [i.id, scansToRerun(i, runMap?.get(i.id) || [])])
+        .filter(([, scans]) => scans.length),
     );
   const running =
     w.kind === 'process' && runMap
