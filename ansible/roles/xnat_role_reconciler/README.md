@@ -412,8 +412,9 @@ again. An XNAT site administrator reads the account with
 `GET /xapi/users/authDetails/<login>/` as `admin` (section "Tools for the account sync
 runbook"), finds the failing request in XNAT's log by the `status`, and repairs the
 account as XNAT's log says. When XNAT's log names no cause the administrator can repair,
-report the login, the `status` and XNAT's log lines for the request to Scout's
-maintainers; the create calls stay held until the read succeeds. After the repair,
+report the `status`, the exception class and the time of the failing request to
+Scout's maintainers, without the login, names, emails or other profile data from XNAT's
+log; the create calls stay held until the read succeeds. After the repair,
 `read_failures_total{call="links"}` stops rising. While account sync is live,
 `event=account_created` follows for each waiting user within two minutes (the repeated
 read, then the next Keycloak check). In dry-run the read is repeated 15 minutes after the
