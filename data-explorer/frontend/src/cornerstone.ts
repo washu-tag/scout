@@ -40,7 +40,8 @@ let made = 0;
 
 function start() {
   if (engine) return engine;
-  initCore();
+  // Its fidelity indicator adds a <style> element, which the page's CSP refuses.
+  initCore({ dangerouslyDisableFidelityIndicator: true, debug: {} });
   initLoader({ maxWebWorkers: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) / 2)) });
   imageLoader.registerImageLoader(SAMPLE, (imageId: string) => ({
     promise: (async () => {
