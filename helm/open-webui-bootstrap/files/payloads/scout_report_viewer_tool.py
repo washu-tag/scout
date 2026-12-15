@@ -906,16 +906,16 @@ class Tools:
         rows: list[dict] = agg.get("rows") or []
         if not rows:
             return "Aggregate query returned no rows."
-        return "\n".join(
-            _fit_table(
-                cols,
-                rows,
-                bool(agg.get("truncated")),
-                "To summarise, aggregate further; for the top rows, ORDER BY "
-                "and LIMIT; for a list of reports the user can browse, use "
-                "scout_find_reports.",
-            )
+        lines, _ = _fit_table(
+            cols,
+            rows,
+            bool(agg.get("truncated")),
+            "They're in the query's order, which is arbitrary without ORDER "
+            "BY. To summarise, aggregate further; for the top rows, ORDER BY "
+            "and LIMIT; for a list of reports the user can browse, use "
+            "scout_find_reports.",
         )
+        return "\n".join(lines)
 
     @staticmethod
     def _render_chart_data(plot: dict) -> str:
@@ -930,28 +930,37 @@ class Tools:
             parts.append(explanation)
             parts.append("")
         parts.append(f"SQL:\n```sql\n{sql}\n```")
+        whole = True
         if rows:
             parts.append("")
-            parts.extend(
-                _fit_table(
-                    list(rows[0].keys()),
-                    rows,
-                    bool(plot.get("truncated")),
-                    "To analyse all of the chart's data, call scout_query_sql "
-                    "with an aggregate over its SQL.",
-                )
+            table, whole = _fit_table(
+                list(rows[0].keys()),
+                rows,
+                bool(plot.get("truncated")),
+                "They're in no particular order.",
             )
+            parts.extend(table)
         else:
             parts.append("")
             parts.append("Query returned no rows.")
         parts.append("")
-        parts.append(
-            "This is the data behind the chart the user is already looking at. "
-            "Do not restate it as a table or JSON, and do not call "
-            "scout_chart_sql again unless the user asks for a new or revised "
-            "chart. Reply with your analysis: patterns, outliers, anything "
-            "worth flagging."
-        )
+        if whole:
+            parts.append(
+                "This is the data behind the chart the user is already looking "
+                "at. Do not restate it as a table or JSON, and do not call "
+                "scout_chart_sql again unless the user asks for a new or "
+                "revised chart. Reply with your analysis: patterns, outliers, "
+                "anything worth flagging."
+            )
+        else:
+            parts.append(
+                "This is only part of the data behind the chart the user is "
+                "already looking at, so it can't show totals, extremes or "
+                "trends. Get those with scout_query_sql aggregates over the "
+                "chart's SQL before you describe them. Do not restate these "
+                "rows as a table or JSON, and do not call scout_chart_sql "
+                "again unless the user asks for a new or revised chart."
+            )
         return "\n".join(parts)
 
     @staticmethod
@@ -1235,9 +1244,9 @@ def _md_table(columns: list[str], rows: list[dict]) -> list[str]:
 
 def _fit_table(
     columns: list[str], rows: list[dict], truncated: bool, hint: str
-) -> list[str]:
-    """`_md_table` of the rows that fit in _TABLE_MAX_CHARS. If any are left
-    out, or the service already cut the result, a closing line gives the
+) -> tuple[list[str], bool]:
+    """`_md_table` of the rows that fit in _TABLE_MAX_CHARS, and whether
+    that is the whole result. If not, a line above the table gives the
     total, then `hint`."""
     lines = _md_table(columns, rows)
     size = len(lines[0]) + len(lines[1]) + 2
@@ -1248,25 +1257,26 @@ def _fit_table(
             break
         shown += 1
     if shown == len(rows) and not truncated:
-        return lines
+        return lines, True
     total = f"more than {len(rows)}" if truncated else str(len(rows))
-    note = (
-        f"Showing {shown} of {total} rows, in the query's order, which is "
-        "arbitrary without ORDER BY."
-    )
+    note = f"Showing {shown} of {total} rows. {hint}"
     if truncated:
         note += " For the exact total, use count(*) OVER ()."
-    return lines[: shown + 2] + ["", f"{note} {hint}"]
+    return [note, ""] + lines[: shown + 2], False
 
 
 def _fit_reports(result: dict) -> str:
     """`result` as JSON, keeping the reports that fit in _REPORTS_MAX_CHARS
-    (at least one), with a closing line when any are left out."""
+    (at least one), with a closing line when any are left out. The line's
+    batch size fits even the largest report, so a follow-up read comes back
+    whole."""
     rows: list[dict] = result.get("rows") or []
-    size = len(json.dumps(dict(result, rows=[], highlights=[]), default=str, indent=2))
+    base = len(json.dumps(dict(result, rows=[], highlights=[]), default=str, indent=2))
+    sizes = [len(json.dumps({"rows": [row]}, default=str, indent=2)) for row in rows]
+    size = base
     kept = 0
-    for row in rows:
-        size += len(json.dumps({"rows": [row]}, default=str, indent=2))
+    for row_size in sizes:
+        size += row_size
         if kept and size > _REPORTS_MAX_CHARS:
             break
         kept += 1
@@ -1283,11 +1293,12 @@ def _fit_reports(result: dict) -> str:
         if len(rest) > _REPORTS_MAX_LISTED
         else ""
     )
+    batch = max(1, (_REPORTS_MAX_CHARS - base) // max(sizes))
     return (
         json.dumps(cut, default=str, indent=2)
-        + f"\n\nShowing {kept} of {len(rows)} reports; about {kept} fit in one "
-        f"call. The other {len(rest)}{listed}, by primary_report_identifier: "
-        f"{json.dumps(rest[:_REPORTS_MAX_LISTED])}. Read them {kept} at a time "
+        + f"\n\nShowing {kept} of {len(rows)} reports. The other "
+        f"{len(rest)}{listed}, by primary_report_identifier: "
+        f"{json.dumps(rest[:_REPORTS_MAX_LISTED])}. Read them {batch} at a time "
         'with id_column="primary_report_identifier", and don\'t ask for the '
         "reports above again."
     )

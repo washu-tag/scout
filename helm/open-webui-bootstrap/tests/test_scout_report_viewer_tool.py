@@ -474,6 +474,8 @@ def test_render_chart_data_includes_sql_explanation_and_rows():
     assert "| modality | n |" in text
     assert "CT" in text and "MRI" in text
     assert "do not call" in text.lower()
+    assert "Reply with your analysis" in text
+    assert "Showing" not in text
 
 
 def test_render_chart_data_handles_no_rows():
@@ -904,7 +906,7 @@ def test_long_query_result_is_cut_at_the_character_budget_with_the_total():
     assert len(out) < _mod._TABLE_MAX_CHARS + 500
     shown = out.count("\n| M")
     assert 0 < shown < 5000
-    assert f"Showing {shown} of 5000 rows, in the query's order" in out
+    assert out.startswith(f"Showing {shown} of 5000 rows. They're in the query's order")
 
 
 def test_rows_the_service_cut_are_reported_as_more():
@@ -916,7 +918,7 @@ def test_rows_the_service_cut_are_reported_as_more():
         }
     )
     assert out.count("\n| M") == 1000
-    assert "Showing 1000 of more than 1000 rows," in out
+    assert "Showing 1000 of more than 1000 rows." in out
     assert "count(*) OVER ()" in out
 
 
@@ -926,7 +928,7 @@ def test_wide_query_result_is_cut_at_the_character_budget():
     assert len(out) < _mod._TABLE_MAX_CHARS + 500
     shown = out.count("\n| x")
     assert 0 < shown < 150
-    assert f"Showing {shown} of 150 rows," in out
+    assert f"Showing {shown} of 150 rows." in out
 
 
 @pytest.mark.asyncio
@@ -960,8 +962,10 @@ def test_chart_data_is_cut_at_the_character_budget():
     assert len(text) < _mod._TABLE_MAX_CHARS + 1000
     shown = text.count("\n| D")
     assert 0 < shown < 50_000
-    assert f"Showing {shown} of 50000 rows" in text
-    assert "call scout_query_sql with an aggregate over its SQL" in text
+    assert f"Showing {shown} of 50000 rows. They're in no particular order." in text
+    assert "only part of the data" in text
+    assert "scout_query_sql aggregates over the chart's SQL" in text
+    assert "Reply with your analysis" not in text
     assert "do not call" in text.lower()
 
 
@@ -970,6 +974,7 @@ def test_chart_data_says_when_the_service_cut_it():
     text = Tools._render_chart_data(plot)
     assert text.count("\n| D") == 3
     assert "Showing 3 of more than 3 rows" in text
+    assert "only part of the data" in text
 
 
 def _report_rows(n, text_len, fields=0):
@@ -1017,13 +1022,31 @@ async def test_get_reports_is_cut_at_the_character_budget(monkeypatch):
     assert 0 < kept < 60
     assert len(parsed["highlights"]) == kept
     assert len(body) <= _mod._REPORTS_MAX_CHARS
-    assert note.startswith(f"Showing {kept} of 60 reports; about {kept} fit")
+    assert note.startswith(f"Showing {kept} of 60 reports. The other")
     rest = [r["primary_report_identifier"] for r in rows[kept:]]
     assert (
         f"The other {60 - kept}, by primary_report_identifier: {json.dumps(rest)}"
         in note
     )
     assert f"Read them {kept} at a time" in note
+
+
+def test_the_suggested_batch_of_reports_comes_back_whole():
+    small = _report_rows(30, 2000, fields=55)
+    large = [dict(r, report_text="z" * 9000) for r in _report_rows(30, 0, fields=55)]
+    for i, r in enumerate(large):
+        r["primary_report_identifier"] = f"L{i}"
+    out = _mod._fit_reports({"columns": [], "rows": small + large})
+    body, note = out.rsplit("\n\n", 1)
+    kept = len(json.loads(body)["rows"])
+    batch = int(note.split("Read them ", 1)[1].split(" ", 1)[0])
+    assert 0 < batch < kept
+    rest = (small + large)[kept:]
+    for start in range(0, len(rest), batch):
+        follow_up = _mod._fit_reports(
+            {"columns": [], "rows": rest[start : start + batch]}
+        )
+        assert "Showing" not in follow_up
 
 
 def test_a_long_remainder_lists_only_the_first_ids():
