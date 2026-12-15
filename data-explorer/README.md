@@ -132,10 +132,11 @@ and namespace use the `data-explorer` id too.
   log and, once the run is over, the saved file; a live run's log is followed every few seconds
   from where the last read ended. A run on the Kubernetes backend has one log, stdout and stderr
   together, which Container Service gives as stdout, so the page shows that log alone. A log over
-  1 MiB is offered as a link to XNAT instead, and of a log it follows the page keeps the last 1
-  MiB. Container Service lets a run's launcher, the project's owners and site data admins read its
-  log; anyone else is told so. A running run can be cancelled, one at a time or every running run
-  in a worklist, after a confirmation (`/xapi/projects/{p}/containers/{id}/kill`, also off unless
+  1 MiB is offered as a link to XNAT instead, to `legacy-xnat` holders, and of a log it follows
+  the page keeps the last 1 MiB. Container Service lets a run's launcher, the project's owners and
+  site data admins read its log; anyone else is told so. A running run can be cancelled, one at a
+  time or every running run in a worklist, after a confirmation
+  (`/xapi/projects/{p}/containers/{id}/kill`, also off unless
   `processing.launch=true`); Container Service allows it to the launcher, the project's owners and
   site data admins and answers anyone else 401. A cancelled run shows as Cancelled and is rerun
   with the failed ones: Container Service marks it `Failed (Killed)`, and when the Kubernetes
