@@ -133,6 +133,12 @@ These exceptions expire on January 31, 2027:
   Scout's in-cluster metastore. Remove the exceptions when every site runs a
   Hive 4 metastore and the transformer moves to a Hive 4 client. Three more
   libthrift findings share Spark's libthrift entries, which don't expire.
+- **Hive metastore base:** `hive-metastore` is Apache's
+  `apache/hive:standalone-metastore-4.2.1` with Scout's jars (`opt/hive/auxlib/`)
+  and config added. The exceptions name only jar paths under `opt/hive/lib/` and
+  `opt/hadoop/`, which Apache's build bundles and only a new `apache/hive` tag
+  fixes; Scout's jars and the OS packages have none. The metastore serves Thrift
+  inside the cluster only. Drop each exception when a later tag fixes it.
 - **Notebook pip:** pip 26.2.2 still vendors urllib3 2.7.0. The main environment
   uses urllib3 >=2.8.0. The TLS advisory concerns HTTPS forwarding-proxy settings,
   unlike Scout's HTTPS package-index URL; custom user proxy settings remain a risk.
@@ -304,8 +310,6 @@ vulnerabilities:
 ```
 
 Images without a `.trivyignore.yaml` in their subproject directory run with no suppressions.
-
-`hive-metastore` is Apache's release image with Scout's jars and config added, so its `.trivyignore.rego` gates only what Scout changes: the OS packages, which the Dockerfile upgrades, and the jars under `opt/hive/auxlib/`. The Hive and Hadoop jars under `opt/hive/lib/` and `opt/hadoop/` are Apache's build; their fixes arrive with a new `apache/hive` tag.
 
 ### Suppressing a whole package family (Rego ignore-policy)
 

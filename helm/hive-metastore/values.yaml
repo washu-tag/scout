@@ -6,11 +6,10 @@
 replicaCount: 1
 
 # A start can upgrade the database schema, so the old pod stops before the new one
-# starts instead of serving from a schema that's changing under it.
+# starts instead of serving from a schema that's changing under it. Recreate also keeps
+# Helm's --wait and the Available condition waiting for the new pod.
 strategy:
-  rollingUpdate:
-    maxSurge: 0
-    maxUnavailable: 1
+  type: Recreate
 
 # This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
 image:
