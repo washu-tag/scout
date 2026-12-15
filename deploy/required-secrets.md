@@ -55,7 +55,7 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | --- | --- | --- |
 | `s3-secret` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | hl7log-extractor + hl7-transformer (lake-writer; cloud = IRSA instead) |
 | `postgres-secret` | `DB_PASSWORD` (+ DB coords) | extractor datasource (= the extractor role) |
-| `temporal-db-secret` | `password` | Temporal server + schema Job (= the temporal CNPG role) |
+| `temporal-db-secret` | `password` | Temporal server + schema Job (= the temporal CNPG role; not read under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
 | `temporal-web-oidc` | `client-secret` | Temporal UI OIDC login, both modes (= the realm's `temporal` value in `keycloak-client-secrets`) |
 | `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on the Temporal UI (see scout-core) |
 | `trino-rw-s3` | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | trino-rw (lake-writer; cloud = IRSA instead) |
@@ -172,6 +172,7 @@ defaults to SSE-KMS, each role also needs `kms:Decrypt` (+ `kms:GenerateDataKey`
 | `-opa-bundle-reader` | `${scout_analytics_namespace}` | `opa-trino` | OPA bundle bucket read |
 | `-launchpad` | `${scout_core_namespace}` | `launchpad` | none; `rds-db:connect` for `launchpad_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 | `-superset` | `${scout_analytics_namespace}` | `superset` | none; `rds-db:connect` for `superset_iam`, only under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
+| `-temporal` | `${scout_extractor_namespace}` | `temporal` | none; `rds-db:connect` for `temporal_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 
 `hive-metastore-readonly` does no S3 I/O (no storage authorization listener, SELECT-only DB
 role), so its role needs no S3 grant; it needs the role only under RDS IAM auth.
@@ -227,13 +228,15 @@ flips it as below.
   `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`) in each namespace with
   a flipped client, mounted at `/etc/rds`.
 - **IRSA.** The client's ServiceAccount role needs `rds-db:connect` on
-  `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/R_iam`.
+  `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/R_iam`. The DbiResourceId
+  changes when the instance is restored from a snapshot.
 
 | client | login role | ServiceAccount (namespace) | flip |
 | --- | --- | --- | --- |
 | Keycloak | `keycloak_iam` | `keycloak-opa-bundle-writer` (`${keycloak_namespace}`) | `keycloak-db-secret` key `iam-username: keycloak_iam`, then the CR patch below |
 | Launchpad notices | `launchpad_iam` | `launchpad` (`${scout_core_namespace}`) | `launchpad-db-secret` key `iam-url`, then the HelmRelease patch below |
 | Superset metadata DB | `superset_iam` | `superset` (`${scout_analytics_namespace}`) | `superset-env` key `DB_IAM_USER: superset_iam`, then the `valuesFrom` op below |
+| Temporal | `temporal_iam` | `temporal` (`${scout_extractor_namespace}`) | site var `temporal_db_auth: iam` (below) |
 | Hive metastores | `hive_iam`, `hive_readonly_iam` | `hive-metastore`, `hive-metastore-readonly` (`${hive_namespace}`) | `dbAuth: iam` on both HelmReleases (below) |
 | `hive-db-init` grant Job | `hive_iam` | `hive-db-init` (`${hive_namespace}`) | `hive-db` Kustomization path `./base/hive/db-iam` (below) |
 
@@ -425,6 +428,28 @@ op. Keep `DB_USER`/`DB_PASS` (the owner's password login) until the cutover soak
   A Database a Superset user adds with the same host and user gets none, so it can't log in.
 - The hook sets `SQLALCHEMY_DATABASE_URI`. A site `configOverrides` key that sorts after
   `rds_iam` and sets it too wins, so drop any such override when flipping.
+
+### Temporal
+`temporal_db_auth: iam` (default `password`, which renders as before) moves the Temporal
+server and the chart's schema Job to `temporal_iam` (owner `temporal`) over `verify-full`.
+The server's `passwordCommand` reads a token on each new connection, a native sidecar
+(`rds-iam-token`, the AWS CLI image) refreshes it every 5 minutes, and the schema Job reads
+the same token through a `temporal-sql-tool` wrapper. The chart shares those settings with
+the admintools Deployment, so that pod holds a token too. Native sidecars need Kubernetes
+1.29+. The pods run as the base's `temporal` ServiceAccount (the `-temporal` IRSA role); the
+web UI keeps `default`.
+
+- The CA ConfigMap is `rds-global-bundle` in `${scout_extractor_namespace}`.
+- `postgres_host` must be the instance endpoint, not a CNAME: `verify-full` checks the
+  certificate's RDS hostnames, and the token is signed for that host.
+- The flip is the var alone. On the next upgrade the schema Job (a pre-upgrade hook) connects
+  as `temporal_iam` before any server pod changes, so a missing role or grant fails there,
+  and a missing CA ConfigMap leaves the hook pending until the HelmRelease times out; either
+  way the running pods stay on the password. Every Temporal pod then restarts once for the
+  new ServiceAccount. Rollback is `temporal_db_auth: password`; keep `temporal-db-secret`
+  until the cutover has soaked.
+- Don't add `require_auth` to the stores' `connectAttributes`: IAM auth sends the token as a
+  cleartext password over TLS.
 
 ### Hive
 The hive-metastore image ships the AWS JDBC wrapper, unused until the chart's `dbAuth: iam`.

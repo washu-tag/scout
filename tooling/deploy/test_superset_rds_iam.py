@@ -90,9 +90,17 @@ def own_cparams(module):
     return dict(parse_qsl(urlsplit(module.SQLALCHEMY_DATABASE_URI).query))
 
 
+class FakeDialect:
+    def connect(self, *cargs, **cparams):
+        return cparams
+
+
 def connect(listener, **cparams):
-    listener[2](None, None, [], cparams)
-    return cparams
+    """The params the DBAPI gets. The engine's own dict must come back untouched."""
+    shared = dict(cparams)
+    conn = listener[2](FakeDialect(), None, [], shared)
+    assert shared == cparams
+    return cparams if conn is None else conn
 
 
 def test_registers_do_connect_on_engine_and_passwordless_uri(load):
@@ -208,27 +216,35 @@ class _FakePsycopg2(types.ModuleType):
         raise _DBAPIError("stop at connect")
 
 
-def test_token_reaches_an_engine_built_like_superset_db_upgrade(load, monkeypatch):
+@pytest.fixture
+def dbapi(monkeypatch):
+    fake = _FakePsycopg2()
+    for name, mod in {
+        "psycopg2": fake,
+        "psycopg2.extras": fake.extras,
+        "psycopg2.extensions": fake.extensions,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+    return fake
+
+
+def engine_for(uri, dbapi):
+    return engine_from_config(
+        {"sqlalchemy.url": uri},
+        prefix="sqlalchemy.",
+        poolclass=pool.NullPool,
+        module=dbapi,
+    )
+
+
+def test_token_reaches_an_engine_built_like_superset_db_upgrade(load, dbapi):
     # superset/migrations/env.py builds its own engine from SQLALCHEMY_DATABASE_URI
     # alone; a Database a user adds with the same host and user must get no token.
     module, _, _ = load()
-    dbapi = _FakePsycopg2()
-    for name, mod in {
-        "psycopg2": dbapi,
-        "psycopg2.extras": dbapi.extras,
-        "psycopg2.extensions": dbapi.extensions,
-    }.items():
-        monkeypatch.setitem(sys.modules, name, mod)
     own = module.SQLALCHEMY_DATABASE_URI
     for uri in (own, own.split("?")[0]):
-        engine = engine_from_config(
-            {"sqlalchemy.url": uri},
-            prefix="sqlalchemy.",
-            poolclass=pool.NullPool,
-            module=dbapi,
-        )
         with pytest.raises(exc.DBAPIError):
-            engine.connect()
+            engine_for(uri, dbapi).connect()
     mine, bare = dbapi.calls
     assert (mine["host"], mine["user"]) == ("db.example.internal", "superset_iam")
     assert mine["password"] == "token-for-superset_iam"
@@ -238,3 +254,17 @@ def test_token_reaches_an_engine_built_like_superset_db_upgrade(load, monkeypatc
     )
     assert "scout_rds_iam" not in mine
     assert not {"password", "sslmode", "sslrootcert", "scout_rds_iam"} & set(bare)
+
+
+def test_every_connection_on_one_engine_gets_a_fresh_token(load, dbapi):
+    # A token is valid for 15 minutes, so a pool that grows or reconnects later must
+    # not reuse the first one.
+    module, _, clients = load()
+    engine = engine_for(module.SQLALCHEMY_DATABASE_URI, dbapi)
+    for _ in range(3):
+        with pytest.raises(exc.DBAPIError):
+            engine.connect()
+    assert len(clients[0].calls) == 3
+    for params in dbapi.calls:
+        assert params["password"] == "token-for-superset_iam"
+        assert "scout_rds_iam" not in params

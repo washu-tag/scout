@@ -163,11 +163,13 @@ class QueryRequest(BaseModel):
 class QueryResponse(BaseModel):
     columns: list[str]
     rows: list[dict[str, Any]]
+    truncated: bool = False
 
 
 class QueryFromFileResponse(BaseModel):
     columns: list[str]
     rows: list[dict[str, Any]]
+    truncated: bool = False
     id_column: str
     id_header: str | None = None
     column_inferred: bool
