@@ -4197,6 +4197,28 @@ def test_repeated_profiles_read_failure_warns_once_per_status(live, caplog):
     assert profiles_failures(live) == 5
 
 
+def test_created_account_disabled_while_flags_read_fails(live):
+    """The flags that a successful create call stores are used while the
+    flags read keeps failing (ADR 0049)."""
+    live.people(ANN)
+    live.play(SETTLE, PROFILES_DOWN, wait(QUARTER), join("new"), TICK)
+    assert account_writes(live) == [POST]
+    live.play(leave("new"), TICK, TICK, TICK)
+    assert account_writes(live) == [POST, put("new", "enabled", False)]
+
+
+def test_reapproved_user_enabled_after_live_read_while_flags_read_fails(live):
+    """The flags that a live read stores are used while the flags read keeps
+    failing (ADR 0049)."""
+    live.people(ANN)
+    live.play(SETTLE, PROFILES_DOWN, wait(QUARTER), by_hand("ann", "enabled", False))
+    assert live.worker.copy.flags_read is False
+    stored = live.worker.executor._flags("ann")
+    assert stored.enabled is False
+    live.play(TICK, TICK, TICK)
+    assert account_writes(live) == [put("ann", "enabled", True)]
+
+
 PLANNED_ONCE = [
     "event=account_planned action=disable login=old keycloak_user=old dry_run=true",
     "event=account_planned action=create login=new keycloak_user=new dry_run=true",
