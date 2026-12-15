@@ -168,17 +168,23 @@ const ofWorkflow = <R extends Run>(t: LaunchTarget): Resolved<R> => ({
   made: t.made,
   reason: t.phase === 'final' && !t.made ? t.reason : '',
 });
+/** Each entry once, by its key, the last one listed where XNAT lists it more than once. */
+const once = <T>(xs: T[], key: (x: T) => string) => [
+  ...new Map(xs.map((x) => [key(x), x])).values(),
+];
 /** The workflows XNAT listed and the runs it shows, resolved once: each workflow with its run,
  and each run whose workflow isn't listed, as XNAT's two listings may be read at different
- moments. */
+ moments; each workflow, and each run without one, counted once, as a listing read page by page
+ may repeat one. A run takes the launch of the workflow it names where its own listing missed
+ it. */
 export function listedRecords<R extends Run>(targets: LaunchTarget[], runs: R[]): Resolved<R>[] {
-  const ran = byWorkflow(runs);
-  const listed = new Set(targets.map((t) => t.workflow));
+  const ts = once(targets, (t) => t.workflow);
+  const rs = once(runs, (r) => (r.workflow ? `wf:${r.workflow}` : `run:${r.id}`));
+  const ran = byWorkflow(rs);
+  const listed = new Set(ts.map((t) => t.workflow));
   return [
-    ...targets.map((t) =>
-      ran.has(t.workflow) ? ofRun(ran.get(t.workflow)!, t) : ofWorkflow<R>(t),
-    ),
-    ...runs.filter((r) => !r.workflow || !listed.has(r.workflow)).map((r) => ofRun(r)),
+    ...ts.map((t) => (ran.has(t.workflow) ? ofRun(ran.get(t.workflow)!, t) : ofWorkflow<R>(t))),
+    ...rs.filter((r) => !r.workflow || !listed.has(r.workflow)).map((r) => ofRun(r)),
   ];
 }
 /** A launch's targets on a session: the records of it (``read`` once its workflows are), one for

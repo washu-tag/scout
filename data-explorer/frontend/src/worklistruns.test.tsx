@@ -170,6 +170,24 @@ describe("an item's targets, each resolved once", () => {
     expect(grouped.map((l) => l.runs.length)).toEqual([1]);
   });
 
+  it('counts each workflow and run once, however often XNAT lists it', () => {
+    const twice = scanItem(['3', '4'], { targets: [listed('7', 'final'), listed('7', 'final')] });
+    const done = { ...run(1, 'Complete', 500, 'L2', '3'), workflow: '7' };
+    const bare = run(2, 'Complete', 400, 'L2', '4');
+    expect(noWorkflowYet(twice, [done, done])).toBe(true);
+    expect(itemRuns(twice, [done, done, bare, bare]).map((r) => r.id)).toEqual([1, 2]);
+    expect(runState(twice, [done, done])[2]).toBe('live');
+    const placed = (r: Run) => ({ ...r, project: 'P', session: 'E1' });
+    const [l] = launches(
+      [placed(done), placed(done)],
+      [
+        { ...listed('7', 'final'), project: 'P' },
+        { ...listed('7', 'final'), project: 'P' },
+      ],
+    );
+    expect([l.runs.length, l.records.length]).toEqual([1, 1]);
+  });
+
   it('counts a run whose workflow the read missed as a target, so no scan is started twice', () => {
     const half = scanItem(['3', '4'], { targets: [listed('8', 'live')] });
     const done = [{ ...run(1, 'Complete', 500, 'L2', '3'), workflow: '7' }];
