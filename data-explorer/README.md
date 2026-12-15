@@ -7,21 +7,27 @@ and namespace use the `data-explorer` id too.
 - `frontend/` is the UI: React 19 and TypeScript, built with Vite.
   `npm run build` writes it into `backend/data_explorer_app/static`, which the backend serves; the
   hashed bundles under `assets/` are cached for a year and the page itself on every load.
-- `frontend/src/api.ts` picks one of two sources behind the same `Api`: **live** (XNAT through
-  the backend, `live.ts`) when the backend answers `/api/me`, otherwise **sample** (a synthetic
-  site, `sample.ts`, loaded only then), so the same build runs as the sample-data artifact.
+- `frontend/src/api.ts` gives the pages one `Api`: **live** (XNAT through the backend,
+  `live.ts`), or **sample** (a synthetic site in the browser, `sample.ts` and the `sample*.ts`
+  modules only it loads) on the dev server without a backend or in a build made with
+  `VITE_SAMPLE_DATA=true`, which is how the sample-data artifact is built. Other builds leave the
+  sample site out, and a failed `/api/me` shows the error with Reload. Pages never ask which
+  side they run on; the `Api` and the user say what differs.
 - `backend/data_explorer_app/` is a FastAPI app, one router per area under `routes/`: its own
-  Keycloak sign-in, reads that give the page what it shows of XNAT already shaped (a session's
-  scans, files and DICOM header, a project's people, the prearchive), and an allowlisted GET
-  proxy to XNAT, all sending only the signed-in user's token for XNAT (`xnat-audience`, got by
-  token exchange). No service account. Its writes to XNAT, each as the signed-in user so XNAT
+  Keycloak sign-in, and reads that give the page what it shows of XNAT already shaped (a
+  session's scans, files, thumbnails and DICOM header, a project's people, the prearchive), all
+  sending only the signed-in user's token for XNAT (`xnat-audience`, got by token exchange). The
+  page has no general way to XNAT: every XNAT path the backend reads is on an allowlist. No service account. Its writes to XNAT, each as the signed-in user so XNAT
   decides who may: launching Container Service commands (off unless `processing.launch=true`),
   adding and removing project members, archiving or deleting a session in the prearchive, and
   setting a scan's quality.
-  Downloads stream through the same proxy as attachments, so they need no separate XNAT sign-in.
+  Downloads stream through the backend as attachments, so they need no separate XNAT sign-in.
   The image viewer reads a scan's DICOM files the same way and draws them with Cornerstone3D,
   loaded only when a viewer first shows; it decodes compressed files with WebAssembly in a
-  worker, which is all the page's CSP allows beyond its own scripts.
+  worker, which is all the page's CSP allows beyond its own scripts, styles and fonts (Geist is
+  bundled). A SEG, RTSTRUCT or SR scan shows as its kind and DICOM file count instead of images;
+  the scan it was drawn on is the session's scan whose series its header refers to, else the one
+  XNAT Workstation's scan numbering names.
   A text file of up to 1 MiB (a log, a container's output) also opens in the page as plain text,
   read through the same path checks.
 - Each page reads only what it shows, from XNAT as the signed-in user (`search.py`,
@@ -58,7 +64,11 @@ and namespace use the `data-explorer` id too.
   projects they own. A launch from a worklist is one request to the backend, which checks the
   launcher is a member and can open each session, launches the worklist's command and records
   who launched it on each session XNAT took, so a member sees "Launched" and by whom where XNAT
-  hides the run from them, and isn't offered to launch it again. A launch from the worklist that has no run in XNAT after five minutes shows as
+  hides the run from them, and isn't offered to launch it again. The backend dates a launch before
+  XNAT makes its runs, so a run is the latest launch's when XNAT made it at or after that time;
+  until one is, the session shows as starting. Each run carries the backend's reading of its
+  status, going or over and how it ended, and a status it doesn't know counts as going. A launch
+  from the worklist that has no run in XNAT after five minutes shows as
   "Did not start" and is offered for a rerun: Container Service starts runs from a queue, and one
   that fails before it starts leaves no container, only an entry in the session's history in the
   legacy view. Commands come from asking XNAT what runs on each session type and on each scan
@@ -102,7 +112,8 @@ and namespace use the `data-explorer` id too.
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
   is going on or finished. A launch from a selection opens the Runs page on the user's launches
   since. A project's owners have a Processing tab listing the commands for its latest 20 sessions,
-  what each runs on and when it last ran there, where they set the project's defaults for a
+  what each runs on (its wrapper's contexts, from `/xapi/commands/{id}`) and when it last ran
+  there, where they set the project's defaults for a
   command's inputs (`/xapi/projects/{p}/wrappers/{id}/config`). Container Service keeps one
   configuration per project and replaces it whole, so the page writes back the one it read with
   only those defaults changed, as XNAT's own settings page does, and with `enable=false`, which
@@ -138,7 +149,9 @@ and namespace use the `data-explorer` id too.
   picker to a cross-origin frame): in Chrome or Edge it writes each file to a folder the user
   picks, with progress, retries, and a resume that asks to write to the same folder again (its
   handle is kept in the browser's IndexedDB) and skips files already saved; other browsers get
-  zips of about 2 GB each. Each download started from the download dialog is logged in the
+  zips of about 2 GB each. Each session's files go in a folder named by its label (under its
+  project and subject in that layout); sessions whose folders would share a name on disk each get
+  their ID added, so none overwrites or skips another's files. Each download started from the download dialog is logged in the
   `downloads` table with the user and the sessions, and the browser reports how far it got; the
   Downloads page lists them, and a running download tab reports its progress to the app's other
   pages in the browser (BroadcastChannel) and holds a Web Lock while open, so they know it is
@@ -150,7 +163,7 @@ and namespace use the `data-explorer` id too.
 - Projects marked inactive in XNAT appear together as one entry, **Inactive projects**, and each
   session keeps its own project for calls to XNAT. Subjects stay apart unless
   `inactiveProjects.mergeSubjectsByLabel=true`, for sites where the subject labels in those
-  projects name the patient.
+  projects name the patient; then the backend merges them by label before paging.
 - Asking to join a protected project leaves a request in Postgres, which the project's owners
   answer under People. With `notifications.enabled=true`, on a site with launchpad notices, the
   owners are also told in the launchpad bell (the project ID and the requester's name, never the
@@ -183,8 +196,13 @@ and namespace use the `data-explorer` id too.
 
     cd frontend
     npm ci
-    npm run dev        # sample data at http://127.0.0.1:5173
+    npm run dev        # sample data at http://127.0.0.1:5173 while no backend answers
     npm run lint && npm test && npm run build
+    VITE_SAMPLE_DATA=true npm run build   # the sample-data artifact
+
+`npm test` also runs `e2e/viewer.test.ts`: it builds a small page around the image viewer and opens
+synthetic DICOM files (`e2e/public`: single-frame, multiframe and JPEG Baseline, made by
+`uv run e2e/make-fixtures.py`) in Chrome, or Playwright's Chromium, under the app's CSP.
 
 Scout's CI (`.github/workflows/ci.yaml`) runs the backend tests and the frontend lint, tests and
 build, and pre-commit formats both.
