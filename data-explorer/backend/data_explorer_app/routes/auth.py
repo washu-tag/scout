@@ -13,6 +13,7 @@ from ..auth import CurrentUser, session_cookie
 from ..oidc import (
     LOGIN_COOKIE,
     LOGIN_MAX_AGE,
+    SIGN_IN_STATUS,
     SessionEnded,
     login_cookie_name,
     safe_return_path,
@@ -89,10 +90,11 @@ async def callback(
         LOGIN_MAX_AGE,
     )
 
-    def failed() -> Response:
-        response = PlainTextResponse(
-            "Sign-in could not be completed. Reload Data Explorer and try again.", 400
-        )
+    def failed(
+        status: int = 400,
+        text: str = "Sign-in could not be completed. Reload Data Explorer and try again.",
+    ) -> Response:
+        response = PlainTextResponse(text, status)
         if state:
             _login_cookie(response, settings, state, None)
         return response
@@ -116,10 +118,15 @@ async def callback(
         or not refresh_token
         or not isinstance(id_token, str)
     ):
-        raise HTTPException(502, "Sign-in is temporarily unavailable.")
-    claims = await run_in_threadpool(
-        oidc.validate_id_token, id_token, str(pending["nonce"])
-    )
+        return failed(502, "Sign-in is temporarily unavailable.")
+    try:
+        claims = await run_in_threadpool(
+            oidc.validate_id_token, id_token, str(pending["nonce"])
+        )
+    except HTTPException as exc:
+        if exc.status_code != SIGN_IN_STATUS:
+            raise
+        return failed()
     oidc.remember(refresh_token, tokens)
     response = RedirectResponse(safe_return_path(str(pending.get("rd"))), 303)
     session = {"rt": refresh_token, "name": str(claims.get("name") or "")[:200]}
