@@ -301,6 +301,29 @@ def test_runs_are_read_only_in_the_projects_the_workflows_name(monkeypatch):
     assert not [c for c in fake.calls if c[1] == "/data/search"]
 
 
+def test_the_runs_listing_names_every_workflow_including_those_without_a_run(
+    monkeypatch,
+):
+    xnat_with(
+        monkeypatch,
+        [
+            flow(11, "P1", launch="job-a"),
+            flow(12, "P1", "E2", launch="job-a", status="Failed (Staging)", made=False),
+        ],
+        {"P1": [container(1, 11)]},
+    )
+    found = asyncio.run(process.all_runs(Settings(), "t", "jsmith", True))
+    assert [r["id"] for r in found["runs"]] == [1]
+    assert [
+        (t["workflow"], t["launch"], t["session"], t["phase"], t["made"], t["user"])
+        for t in found["targets"]
+    ] == [
+        ("11", "job-a", "E1", "final", True, "jsmith"),
+        ("12", "job-a", "E2", "final", False, "jsmith"),
+    ]
+    assert found["targets"][1]["reason"] == "Failed (Staging)"
+
+
 def test_everyones_runs_are_those_the_listing_shows(monkeypatch):
     fake = xnat_with(
         monkeypatch,
@@ -882,6 +905,7 @@ def test_runs_name_the_launch_from_here_they_belong_to(monkeypatch, signed_in):
                 {"id": n, "launch": launch, "project": p}
                 for n, (launch, p) in enumerate(runs)
             ],
+            "targets": [{"workflow": "9", "launch": "bulk-1", "project": "P1"}],
             "failed": [],
         }
 
@@ -890,9 +914,10 @@ def test_runs_name_the_launch_from_here_they_belong_to(monkeypatch, signed_in):
     store = client.app.state.launches
     made = asyncio.run(store.add(None, "jane@wustl.edu", "bulk-2", 1))
     asyncio.run(store.add(made, "jane@wustl.edu", "bulk-1", 1))
-    found = client.get("/api/process/runs").json()["runs"]
+    found = client.get("/api/process/runs").json()
     click = store.rows[0]["id"]
-    assert [r.get("made") for r in found] == [click, click, None, None]
+    assert [r.get("madeIn") for r in found["runs"]] == [click, click, None, None]
+    assert [t.get("madeIn") for t in found["targets"]] == [click]
 
 
 def test_all_runs_answer_for_the_users_own_launches_by_default(monkeypatch, signed_in):
@@ -900,11 +925,15 @@ def test_all_runs_answer_for_the_users_own_launches_by_default(monkeypatch, sign
 
     async def all_runs(settings, token, login, mine):
         asked.append((login, mine))
-        return {"runs": [], "failed": []}
+        return {"runs": [], "targets": [], "failed": []}
 
     monkeypatch.setattr(process, "all_runs", all_runs)
     client = signed_in("jane@wustl.edu")
-    assert client.get("/api/process/runs").json() == {"runs": [], "failed": []}
+    assert client.get("/api/process/runs").json() == {
+        "runs": [],
+        "targets": [],
+        "failed": [],
+    }
     client.get("/api/process/runs", params={"mine": "false"})
     assert asked == [("jane_wustl.edu", True), ("jane_wustl.edu", False)]
 

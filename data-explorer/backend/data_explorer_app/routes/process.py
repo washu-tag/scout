@@ -55,18 +55,21 @@ async def runs(
     project: str | None = None,
     mine: bool = True,
 ):
-    """A project's runs, or the user's (or everyone's) in every project, each of those with the
-    launch from Data Explorer its bulk launch was made in (`made`), where it was."""
+    """A project's runs, or the user's (or everyone's) in every project with their workflows as
+    targets, each of those with the launch from Data Explorer its bulk launch was made in
+    (`madeIn`), where it was."""
     if project is not None:
         return {"runs": await process.runs(settings, user.token, project)}
     found = await process.all_runs(
         settings, user.token, xnat.login(user.username), mine
     )
-    ids = sorted({r["launch"] for r in found["runs"] if r["launch"]})
+    ids = sorted(
+        {r["launch"] for r in [*found["runs"], *found["targets"]] if r["launch"]}
+    )
     by = await made.of(ids) if ids else {}
-    for r in found["runs"]:
+    for r in [*found["runs"], *found["targets"]]:
         if r["launch"] in by:
-            r["made"] = by[r["launch"]]["id"]
+            r["madeIn"] = by[r["launch"]]["id"]
     return found
 
 

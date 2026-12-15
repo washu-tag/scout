@@ -23,12 +23,14 @@ import {
   isLive,
   latestOf,
   launchedAt,
+  ms,
   newestFirst,
   settle,
   settleLaunch,
   toRerun,
   unfinished,
   type Expected,
+  type RunPhase,
 } from './runmodel';
 import type {
   Api,
@@ -412,60 +414,92 @@ export interface Launch {
   /** XNAT's bulk launches: one per project for a launch from Data Explorer, else one, or none for
    a run without one. */
   launches: string[];
-  wrapperId: number;
   projects: string[];
   user: string;
   from: number;
   runs: Placed[];
+  /** Its targets XNAT made a workflow for, run or not. */
+  targets: LaunchTarget[];
 }
+const DID_NOT_START: [string, Tone, RunPhase] = ['Did not start', 'rose', 'final'];
+/** Each target of a launch as its state reads: by its run where XNAT shows one, else by its
+ workflow, so one that ended without a run did not start; then any run with no target listed. */
+export function standing(l: Launch): [string, Tone, RunPhase][] {
+  const last = latestOf(l.runs);
+  const ran = new Map(last.flatMap((r) => (r.workflow ? [[r.workflow, r] as const] : [])));
+  const listed = new Set(l.targets.map((t) => t.workflow));
+  return [
+    ...l.targets.map((t) =>
+      ran.has(t.workflow)
+        ? RUN(ran.get(t.workflow))
+        : t.phase === 'final' && !t.made
+          ? DID_NOT_START
+          : RUN(t),
+    ),
+    ...last.filter((r) => !r.workflow || !listed.has(r.workflow)).map((r) => RUN(r)),
+  ];
+}
+/** Whether a launch is going: a target is, or, for one made in this tab, a target it expected has
+ no workflow yet, by the one settlement rule. */
+const isGoing = (l: Launch) =>
+  standing(l).some(([, , p]) => p === 'live') ||
+  l.launches.some((x) => made.has(x) && settleLaunch(x, made.get(x)!, l.targets).live);
 const STATUS: [string, string, (l: Launch) => boolean][] = [
   ['all', 'All', () => true],
-  ['running', 'Running', (l) => l.runs.some(isLive)],
-  ['failed', 'Failed', (l) => latestOf(l.runs).some((r) => RUN(r)[0] === 'Failed')],
+  ['running', 'Running', isGoing],
+  ['failed', 'Failed', (l) => standing(l).some(([k]) => k === 'Failed' || k === DID_NOT_START[0])],
 ];
 
-/** Runs grouped by the launch that queued them: a launch from Data Explorer over all its
- projects, else Container Service's launch ID in a project; a run without one is a launch of its
- own. Newest first. */
-export function launches(runs: Placed[]): Launch[] {
+/** Runs and targets grouped by the launch that queued them: a launch from Data Explorer over all
+ its projects, else Container Service's launch ID in a project; a workflow without one is a launch
+ of its own. Newest first. */
+export function launches(runs: Placed[], targets: LaunchTarget[] = []): Launch[] {
   const m = new Map<string, Launch>();
-  for (const r of runs) {
-    const key = r.made
-      ? `made:${r.made}`
-      : r.launch
-        ? `${r.project}|${r.launch}`
-        : `${r.project}|run:${r.id}`;
+  const add = (
+    one: { madeIn?: string; launch?: string; project: string; user?: string },
+    own: string,
+    at: number,
+  ) => {
+    const key = one.madeIn
+      ? `made:${one.madeIn}`
+      : one.launch
+        ? `${one.project}|${one.launch}`
+        : `${one.project}|${own}`;
     const l = m.get(key) || {
       key,
       launches: [],
-      wrapperId: r.wrapperId,
       projects: [],
-      user: r.user || '',
-      from: launchedAt(r),
+      user: one.user || '',
+      from: at || Infinity,
       runs: [],
+      targets: [],
     };
-    l.runs.push(r);
-    if (r.launch && !l.launches.includes(r.launch)) l.launches.push(r.launch);
-    if (!l.projects.includes(r.project)) l.projects = [...l.projects, r.project].sort();
-    l.from = Math.min(l.from, launchedAt(r) || l.from);
+    if (one.launch && !l.launches.includes(one.launch)) l.launches.push(one.launch);
+    if (!l.projects.includes(one.project)) l.projects = [...l.projects, one.project].sort();
+    l.user ||= one.user || '';
+    l.from = Math.min(l.from, at || l.from);
     m.set(key, l);
-  }
-  return [...m.values()].sort((a, b) => b.from - a.from);
+    return l;
+  };
+  for (const t of targets) add(t, `wf:${t.workflow}`, ms(t.at)).targets.push(t);
+  for (const r of runs)
+    add(r, r.workflow ? `wf:${r.workflow}` : `run:${r.id}`, launchedAt(r)).runs.push(r);
+  return [...m.values()]
+    .map((l) => (l.from === Infinity ? { ...l, from: 0 } : l))
+    .sort((a, b) => b.from - a.from);
 }
 
 const TONES: Tone[] = ['emerald', 'rose', 'amber', 'indigo', 'slate'];
-/** A launch's progress: a bar of its latest runs by state, and how far it is in words. */
-function Progress({ runs }: { runs: Run[] }) {
-  const last = latestOf(runs);
+/** A launch's progress: a bar of its targets by state, and how far it is in words. */
+function Progress({ launch }: { launch: Launch }) {
+  const states = standing(launch);
   const counts = new Map<string, [number, Tone]>();
-  for (const r of last) {
-    const [k, tone] = RUN(r);
-    counts.set(k, [(counts.get(k)?.[0] || 0) + 1, isLive(r) ? 'slate' : tone]);
-  }
+  for (const [k, tone, phase] of states)
+    counts.set(k, [(counts.get(k)?.[0] || 0) + 1, phase === 'live' ? 'slate' : tone]);
   const parts = [...counts].sort((a, b) => TONES.indexOf(a[1][1]) - TONES.indexOf(b[1][1]));
-  const going = last.filter(isLive).length;
-  const words = going
-    ? `${fmt.num(last.length - going)} of ${fmt.num(last.length)}`
+  const live = states.filter(([, , phase]) => phase === 'live').length;
+  const words = live
+    ? `${fmt.num(states.length - live)} of ${fmt.num(states.length)}`
     : parts.map(([k, [n]]) => `${fmt.num(n)} ${k.toLowerCase()}`).join(' · ');
   return (
     <span className="launch-progress">
@@ -494,13 +528,22 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const named = ctx.route.launches;
   const got = useLoad(() => ctx.api.allRuns(mine), [mine], { refresh: tick, keep: true });
   const runs = useMemo(() => got.data?.runs || [], [got.data]);
+  const listed = useMemo(() => got.data?.targets || [], [got.data]);
   const ids = useMemo(
-    () => [...new Set([...runs].sort(newestFirst).map((r) => r.session))].slice(0, 1000),
-    [runs],
+    () =>
+      [
+        ...new Set([
+          ...[...runs].sort(newestFirst).map((r) => r.session),
+          ...listed.map((t) => t.session),
+        ]),
+      ].slice(0, 1000),
+    [runs, listed],
   );
   const known = useSessions(ctx.api, ids);
   const label = useCommandNames(ctx, runs);
-  const all = launches(runs);
+  const titleOf = (l: Launch) =>
+    l.runs[0] ? label(l.runs[0]) : l.targets[0]?.pipeline || 'Command';
+  const all = launches(runs, listed);
   const groups = all.filter(
     (l) =>
       (STATUS.find(([k]) => k === status) || STATUS[0])[2](l) &&
@@ -534,7 +577,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const live = going || runs.some(isLive);
   const open =
     groups.find((l) => l.key === picked) || (named || groups.length === 1 ? groups[0] : null);
-  const nameOf = (r: Run) => known.map.get(r.session)?.label || r.session;
+  const nameOf = (r: { session: string }) => known.map.get(r.session)?.label || r.session;
   const projectName = (id: string) => ctx.projects.find((p) => p.id === id)?.name ?? id;
   const rerunLaunch = async (l: Launch) => {
     const failed = toRerun(l.runs, runs);
@@ -700,12 +743,12 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
                           setRun(null);
                         }}
                       >
-                        <b>{label(l.runs[0])}</b>
+                        <b>{titleOf(l)}</b>
                       </button>
                     </td>
                     <td>{l.projects.map(projectName).join(', ')}</td>
                     <td>
-                      <Progress runs={l.runs} />
+                      <Progress launch={l} />
                     </td>
                     <td>{byWho(ctx, l.user)}</td>
                     <td className="num">{shortTime(l.from)}</td>
@@ -719,7 +762,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
               key={open.key}
               ctx={ctx}
               launch={open}
-              label={label(open.runs[0])}
+              label={titleOf(open)}
               rerun={toRerun(open.runs, runs)}
               nameOf={nameOf}
               projectName={projectName}
@@ -778,7 +821,7 @@ function LaunchPanel({
   launch: Launch;
   label: string;
   rerun: Run[];
-  nameOf: (r: Run) => string;
+  nameOf: (r: { session: string }) => string;
   projectName: (id: string) => string;
   run: Run['id'] | null;
   setRun: (id: Run['id'] | null) => void;
@@ -790,7 +833,9 @@ function LaunchPanel({
   busy: boolean;
 }) {
   const going = l.runs.filter(isLive).length;
-  const sessions = new Set(l.runs.map((r) => r.session)).size;
+  const sessions = new Set([...l.runs, ...l.targets].map((r) => r.session)).size;
+  const ran = new Set(l.runs.map((r) => r.workflow));
+  const unrun = l.targets.filter((t) => !ran.has(t.workflow));
   const list = [...l.runs].sort(
     (a, b) =>
       Number(isLive(b)) - Number(isLive(a)) ||
@@ -843,6 +888,22 @@ function LaunchPanel({
                   {k}
                 </Pill>
               </button>
+            </li>
+          );
+        })}
+        {unrun.map((t) => {
+          const [k, tone] = t.phase === 'final' && !t.made ? DID_NOT_START : RUN(t);
+          return (
+            <li key={`wf-${t.workflow}`}>
+              <span className="launch-run">
+                <span className="run-what">
+                  {nameOf(t)}
+                  {t.reason && <span className="muted">{` · ${t.reason}`}</span>}
+                </span>
+                <Pill tone={tone} dot>
+                  {k}
+                </Pill>
+              </span>
             </li>
           );
         })}

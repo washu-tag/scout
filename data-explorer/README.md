@@ -143,8 +143,12 @@ and namespace use the `data-explorer` id too.
   when, and shows as one row listing its projects. A launch made elsewhere, as in XNAT's
   own pages, shows one row per bulk launch, by the job ID Container Service gives every run of
   one bulk launch in a project (a project's or session's runs read it from the plugin's listing
-  of that project's workflows of the last 90 days); a run without one is a launch of its own. The
-  launch picked shows its runs, cancels its running ones and
+  of that project's workflows of the last 90 days); a run without one is a launch of its own.
+  Rows come from the launches' workflows as well as their runs, so a launch whose targets all
+  ended before a run still shows; a row's progress and its Running and Failed filters count each
+  target by its run where XNAT shows one, else by its workflow, and one that ended without a run
+  did not start. The launch picked shows its runs and its targets that did not start, with
+  XNAT's reason, cancels its running ones and
   reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
   is going on or finished. A launch from a selection clears the selection once it is sent, as a
   download does. A launch from a selection, or a rerun from the Runs page, opens the

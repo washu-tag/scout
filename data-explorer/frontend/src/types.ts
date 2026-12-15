@@ -320,7 +320,7 @@ export interface Run {
   /** Container Service's ID for the launch that queued it, shared by that launch's runs. */
   launch?: string;
   /** On the Runs page: the launch from Data Explorer its bulk launch was made in, if any. */
-  made?: string;
+  madeIn?: string;
   commandId?: number | null;
   /** The command input it ran on, as session or scan. */
   root?: string;
@@ -500,6 +500,12 @@ export interface LaunchTarget {
   outcome: 'complete' | 'cancelled' | 'failed' | null;
   made: boolean;
   reason: string;
+  /** In the Runs page's listing: who launched it and when, its pipeline, and the launch from
+   Data Explorer its bulk launch was made in, if any. */
+  user?: string;
+  at?: string;
+  pipeline?: string;
+  madeIn?: string;
 }
 
 export interface Member {
@@ -694,9 +700,13 @@ export interface Api extends ListStore {
   runs(project: string): Promise<Run[]>;
   /** The user's runs, or every run they may see, in every project, the projects XNAT didn't list,
    and whether XNAT's listing left older runs out. */
-  allRuns(
-    mine: boolean,
-  ): Promise<{ runs: (Run & { project: string })[]; failed: string[]; truncated?: boolean }>;
+  allRuns(mine: boolean): Promise<{
+    runs: (Run & { project: string })[];
+    /** Every workflow of those launches, run or not. */
+    targets?: LaunchTarget[];
+    failed: string[];
+    truncated?: boolean;
+  }>;
   /** Every target of these bulk launches XNAT made a workflow for: of the user's own launches, or
    with ``mine`` false, of anyone's in projects the user can read. */
   launchTargets(launches: string[], since?: string): Promise<LaunchTarget[]>;

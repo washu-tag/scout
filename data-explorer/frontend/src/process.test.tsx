@@ -1194,6 +1194,13 @@ describe('the runs page', () => {
     await within(table).findAllByRole('button', { name: 'debug-session' }, { timeout: 3000 });
     return table;
   }
+  async function openRunsTable(api: Api) {
+    render(<App api={api} me={await api.me()} />);
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
+    const table = await screen.findByRole('table', {}, { timeout: 3000 });
+    await waitFor(() => expect(within(table).getAllByRole('row').length).toBeGreaterThan(1));
+    return table;
+  }
   const openLaunch = async (table: HTMLElement, n: number) => {
     await act(async () =>
       fireEvent.click(within(table).getAllByRole('button', { name: 'debug-session' })[n]),
@@ -1369,8 +1376,8 @@ describe('the runs page', () => {
     const api = { ...sampleApi(), routed: true };
     const [a, b] = await someSessions(api, 2);
     const placed = [
-      { ...run(1, a, T, 'Complete', 'j1'), project: 'PULM_NODULE', made: 'here-1' },
-      { ...run(2, b, T + MIN, 'Failed', 'j2'), project: 'LIRADS', made: 'here-1' },
+      { ...run(1, a, T, 'Complete', 'j1'), project: 'PULM_NODULE', madeIn: 'here-1' },
+      { ...run(2, b, T + MIN, 'Failed', 'j2'), project: 'LIRADS', madeIn: 'here-1' },
       { ...run(3, a, T + 2 * MIN, 'Complete', 'j3'), project: 'PULM_NODULE' },
       { ...run(4, b, T + 3 * MIN, 'Complete', 'j4'), project: 'LIRADS' },
     ];
@@ -1394,6 +1401,52 @@ describe('the runs page', () => {
     } finally {
       window.history.pushState({}, '', '/');
     }
+  });
+
+  it('shows a launch whose every target ended before a run, and counts it failed', async () => {
+    const api = sampleApi();
+    const [a, b] = await someSessions(api, 2);
+    api.allRuns = async () => ({
+      runs: [],
+      targets: [a, b].map((s, n) => ({ ...gaveUp('j5', s.id), workflow: String(n + 1) })),
+      failed: [],
+    });
+    const table = await openRunsTable(api);
+    const [row] = within(table).getAllByRole('row').slice(1);
+    expect(row).toHaveTextContent('2 did not start');
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Failed' })));
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Running' })));
+    expect(screen.queryByText('2 did not start')).not.toBeInTheDocument();
+  });
+
+  it('shows the targets without a run beside the runs of a launch', async () => {
+    const api = sampleApi();
+    const [a, b] = await someSessions(api, 2);
+    const done = { ...run(1, a, T, 'Complete', 'j1'), workflow: '11', project: 'PULM_NODULE' };
+    api.allRuns = async () => ({
+      runs: [done],
+      targets: [
+        {
+          ...gaveUp('j1', a.id),
+          workflow: '11',
+          status: 'Complete',
+          made: true,
+          outcome: 'complete' as const,
+          reason: '',
+        },
+        { ...gaveUp('j1', b.id), workflow: '12' },
+      ],
+      failed: [],
+    });
+    const table = await openRunsTable(api);
+    const [row] = within(table).getAllByRole('row').slice(1);
+    expect(row).toHaveTextContent('1 complete · 1 did not start');
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Failed' })));
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
+    await within(table).findAllByRole('button', { name: 'debug-session' }, { timeout: 3000 });
+    const panel = await openLaunch(table, 0);
+    expect(within(panel).getByText(/No such input/)).toBeInTheDocument();
   });
 
   it("names a launch only once XNAT names its command, not by the command's image", async () => {

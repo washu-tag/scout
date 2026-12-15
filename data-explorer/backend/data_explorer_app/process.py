@@ -483,6 +483,33 @@ def _row(w: dict) -> dict:
         "details": _text(w.get("details"), 2000),
         "container": _text(str(w.get("comments") or ""), 200),
         "pipeline": _text(w.get("pipelineName"), 200),
+        "user": _text(w.get("createUser"), 200),
+        "at": _text(str(w.get("launchTime") or ""), 40),
+    }
+
+
+def _as_target(w: dict) -> dict:
+    """A listed workflow as the page reads a launch's target: its session and project, its status
+    and whether it is going or how it ended, whether its container was made, and, for one that
+    ended without a container, XNAT's reason."""
+    state = phase(w["status"])
+    made = bool(w["container"])
+    return {
+        "launch": w["launch"],
+        "workflow": w["workflow"],
+        "session": w["session"],
+        "project": w["project"],
+        "status": _text(w["status"], 100),
+        **state,
+        "made": made,
+        "reason": (
+            _text(w["details"] or w["status"])
+            if state["phase"] == "final" and not made
+            else ""
+        ),
+        "user": w["user"],
+        "at": w["at"],
+        "pipeline": w["pipeline"],
     }
 
 
@@ -564,12 +591,14 @@ async def runs(
 
 async def all_runs(settings: Settings, token: str, login: str, mine: bool) -> dict:
     """The runs of the user's Container Service workflows, or of every one they may see, in every
-    project: the plugin's listing names the workflows with their launches, then each project
-    that holds one is read. Lists the projects whose runs XNAT didn't list, and says whether the
-    listing was cut."""
+    project, and each of those workflows as a target of its launch, run or not: the plugin's
+    listing names the workflows with their launches, then each project that holds one is read.
+    Lists the projects whose runs XNAT didn't list, and says whether the listing was cut.
+    """
     flows, cut = await workflows(settings, token, login, mine, RUN_DAYS)
+    rows = list(map(_row, flows))
     by_project: dict[str, dict[str, str]] = defaultdict(dict)
-    for w in map(_row, flows):
+    for w in rows:
         if xnat.PROJECT_ID.fullmatch(w["project"]):
             by_project[w["project"]][w["workflow"]] = w["launch"]
     projects = sorted(by_project)
@@ -584,6 +613,7 @@ async def all_runs(settings: Settings, token: str, login: str, mine: bool) -> di
     lists = await asyncio.gather(*(one(p) for p in projects))
     return {
         "runs": [r for found in lists if found for r in found],
+        "targets": sorted(map(_as_target, rows), key=lambda t: int(t["workflow"])),
         "failed": [p for p, found in zip(projects, lists) if found is None],
         "truncated": cut,
     }
@@ -612,29 +642,8 @@ async def launch_targets(
     settings: Settings, token: str, launches: list[str], days: int
 ) -> list[dict]:
     """Every target of these bulk launches of the last `days` days that Container Service made a
-    workflow for: its session and project, its status and whether it is going or how it ended,
-    whether its container was made, and, for one that ended without a container, XNAT's
-    reason."""
-    out = []
-    for w in await _members(settings, token, "", False, launches, days):
-        state = phase(w["status"])
-        made = bool(w["container"])
-        out.append(
-            {
-                "launch": w["launch"],
-                "workflow": w["workflow"],
-                "session": w["session"],
-                "project": w["project"],
-                "status": _text(w["status"], 100),
-                **state,
-                "made": made,
-                "reason": (
-                    _text(w["details"] or w["status"])
-                    if state["phase"] == "final" and not made
-                    else ""
-                ),
-            }
-        )
+    workflow for."""
+    out = map(_as_target, await _members(settings, token, "", False, launches, days))
     return sorted(out, key=lambda t: (t["launch"], int(t["workflow"])))
 
 
