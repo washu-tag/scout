@@ -289,6 +289,7 @@ export function Runner({
               )}
               {w.kind === 'process' && (
                 <ProcessPanel
+                  key={item.id}
                   ctx={ctx}
                   wl={wl}
                   item={item}
