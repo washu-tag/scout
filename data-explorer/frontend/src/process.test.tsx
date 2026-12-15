@@ -894,6 +894,26 @@ describe('the runs page', () => {
     }
   });
 
+  it("names a launch only once XNAT names its command, not by the command's image", async () => {
+    const api = sampleApi();
+    await withRuns(api);
+    api.allRuns = async () => ({
+      runs: [
+        {
+          ...run(1, (await someSessions(api, 1))[0], T, 'Complete', 'j1'),
+          project: 'PULM_NODULE',
+          image: 'busybox:latest',
+        },
+      ],
+      failed: [],
+    });
+    api.commandWrappers = () => new Promise(() => {});
+    render(<App api={api} me={await api.me()} />);
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Runs' })));
+    await screen.findByRole('table', {}, { timeout: 3000 });
+    expect(screen.queryByText('busybox:latest')).not.toBeInTheDocument();
+  });
+
   it('skips sessions a later launch finished', async () => {
     const api = sampleApi();
     await withRuns(api, (_a, b) => [run(5, b, T + 40 * MIN, 'Complete', 'j4')]);

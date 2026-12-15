@@ -36,7 +36,8 @@ const recent = (at: number) => Date.now() - at < STARTING_MS;
 const pollMs = (mode: string, live: boolean, starting = false) =>
   mode === 'sample' ? (live ? 1500 : 20000) : starting ? 3000 : live ? 8000 : 60000;
 
-/** How runs' commands are named: by their wrappers' labels, else their image. */
+/** How runs' commands are named: by their wrappers' labels, else, once those are in, their
+ image. */
 export function useCommandNames(ctx: Ctx, runs: Run[]) {
   const ids = [
     ...new Set(runs.map((r) => r.commandId).filter((x): x is number => typeof x === 'number')),
@@ -47,7 +48,8 @@ export function useCommandNames(ctx: Ctx, runs: Run[]) {
     { keep: true },
   );
   const named = new Map((got.data || []).flat().map((w) => [w.wrapperId, w.label || w.name]));
-  return (r: Run) => named.get(r.wrapperId) || r.image || `Command ${r.wrapperId}`;
+  return (r: Run) =>
+    named.get(r.wrapperId) || (got.loading ? '…' : r.image || `Command ${r.wrapperId}`);
 }
 
 /** The command a run ran, to launch again with the inputs it ran with where XNAT shows them. */
