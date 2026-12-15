@@ -107,6 +107,7 @@ CREATE TABLE run_notices (
     launch text NOT NULL,
     claimed_at timestamptz NOT NULL DEFAULT now(),
     sent_at timestamptz,
+    failures integer NOT NULL DEFAULT 0,
     PRIMARY KEY (username, launch)
 );
 """,

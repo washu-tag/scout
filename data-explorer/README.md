@@ -208,8 +208,10 @@ and namespace use the `data-explorer` id too.
   going or one was just launched. The server finds the user's launches of the last 7 days by an
   XNAT search of their workflows, reads each one that looks ended whole by its launch ID (so one
   begun earlier counts every target), and records each launch it told them of in Postgres
-  (`run_notices`), so several tabs tell them once; a notice the launchpad refused, or one a stopped
-  server claimed but never sent, is sent again later, and the browser keeps asking until it is. A launch that ends while the app is closed
+  (`run_notices`), so several tabs tell them once; a notice that failed, or one a stopped
+  server claimed but never sent, is sent again later, and the browser keeps asking, each time
+  after twice the wait while what is pending stays the same; one the launchpad refuses (4xx)
+  three times is given up and logged once. A launch that ends while the app is closed
   is told of the next time it opens; a user's first check ever records the launches that had
   already ended as told, without a notice.
 - `helm/data-explorer` installs the app with a Keycloak realm fragment, a launchpad catalog chip (Apps

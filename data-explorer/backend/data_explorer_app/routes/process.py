@@ -1,6 +1,8 @@
 """XNAT Container Service as the signed-in user: commands and their inputs, runs, their logs and
 details, launching, cancelling, project defaults, and the notice that a launch has ended."""
 
+import logging
+
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from .. import notices, process, xnat
@@ -10,6 +12,7 @@ from .deps import AsViewer, Config, Notices, projects_of, viewer_of
 # Launches ended this many days ago still get their notice.
 NOTICE_DAYS = 7
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/process")
 
 
@@ -120,13 +123,25 @@ async def notify(
         if not await told.claim(user.username, key):
             pending += 1
             continue
-        if await notices.runs_finished(
+        result = await notices.runs_finished(
             settings, request.app.state.oidc, user.username, launch
-        ):
+        )
+        if result == "sent":
             await told.sent(user.username, key)
             sent += 1
+        elif (
+            result == "refused"
+            and await told.refused(user.username, key) >= notices.REFUSALS
+        ):
+            await told.sent(user.username, key)
+            logger.warning(
+                "The launchpad refused the notice for launch %r %d times; gave up.",
+                key,
+                notices.REFUSALS,
+            )
         else:
-            await told.release(user.username, key)
+            if result == "failed":
+                await told.release(user.username, key)
             pending += 1
     return {"pending": pending, "sent": sent}
 

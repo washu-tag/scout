@@ -74,6 +74,21 @@ class RunNotices:
                 (username, launch),
             )
 
+    async def refused(self, username: str, launch: str) -> int:
+        """Counts a refusal of a claimed notice, which may be claimed again at once, and says how
+        many there have been."""
+        async with self.db.connection() as conn:
+            row = await (
+                await conn.execute(
+                    "UPDATE run_notices SET failures = failures + 1,"
+                    " claimed_at = now() - make_interval(secs => %s)"
+                    " WHERE username = %s AND launch = %s AND sent_at IS NULL"
+                    " RETURNING failures",
+                    (CLAIM_SECONDS + 1, username, launch),
+                )
+            ).fetchone()
+        return row["failures"] if row else 0
+
     async def release(self, username: str, launch: str) -> None:
         async with self.db.connection() as conn:
             await conn.execute(

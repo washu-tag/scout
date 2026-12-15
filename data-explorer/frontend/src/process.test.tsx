@@ -1489,6 +1489,25 @@ describe('the launchpad notice when a launch ends', () => {
     expect(notifyRuns).toHaveBeenCalledTimes(4);
   });
 
+  it('asks less and less often while what is pending stays the same', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const notifyRuns = vi.fn<Api['notifyRuns']>().mockResolvedValue({ pending: 2, sent: 0 });
+    const api = { ...sampleApi(), notifyRuns };
+    renderHook(() => useRunNotices(api, true));
+    await waitFor(() => expect(notifyRuns).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(3);
+    notifyRuns.mockResolvedValue({ pending: 1, sent: 1 });
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS * 4));
+    expect(notifyRuns).toHaveBeenCalledTimes(4);
+    await act(() => vi.advanceTimersByTimeAsync(RUN_NOTICE_MS));
+    expect(notifyRuns).toHaveBeenCalledTimes(5);
+  });
+
   it('stops asking when the server refuses', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const notifyRuns = vi

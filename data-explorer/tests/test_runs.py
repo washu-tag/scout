@@ -382,9 +382,9 @@ def test_the_finished_notice_counts_the_runs_and_links_to_the_launch(monkeypatch
 
     async def send(settings, oidc, method, **request):
         sent.append((method, request["json"]))
-        return True
+        return "sent"
 
-    monkeypatch.setattr(notices, "_send", send)
+    monkeypatch.setattr(notices, "_deliver", send)
     launch = {
         "launch": "job/1",
         "command": "dcm2niix",
@@ -392,7 +392,9 @@ def test_the_finished_notice_counts_the_runs_and_links_to_the_launch(monkeypatch
         "sessions": 12,
         "outcomes": {"complete": 11, "failed": 1},
     }
-    assert asyncio.run(notices.runs_finished(Settings(), None, "jsmith", launch))
+    assert (
+        asyncio.run(notices.runs_finished(Settings(), None, "jsmith", launch)) == "sent"
+    )
     method, body = sent[0]
     assert method == "POST"
     assert body["recipients"] == {"users": ["jsmith"]}
@@ -416,6 +418,14 @@ class FakeNotices:
     def __init__(self, checked=("jsmith",)):
         self.rows = {}
         self.checked = set(checked)
+        self.refusals = {}
+
+    async def refused(self, username, launch):
+        n = self.refusals[(username, launch)] = (
+            self.refusals.get((username, launch), 0) + 1
+        )
+        self.rows.pop((username, launch), None)
+        return n
 
     async def first_check(self, username):
         if username in self.checked:
@@ -460,7 +470,11 @@ def notify(monkeypatch, signed_in):
 
     async def runs_finished(settings, oidc, username, launch):
         told.append((username, launch["launch"]))
-        return delivers[0]
+        return (
+            delivers[0]
+            if isinstance(delivers[0], str)
+            else ("sent" if delivers[0] else "failed")
+        )
 
     monkeypatch.setattr(process, "finished_launches", finished)
     monkeypatch.setattr(notices, "runs_finished", runs_finished)
@@ -511,6 +525,22 @@ def test_a_notice_the_launchpad_refused_is_sent_again(notify):
     delivers[0] = True
     assert post() == {"pending": 1, "sent": 2}
     assert len(told) == 4
+
+
+def test_a_notice_the_launchpad_keeps_refusing_is_given_up_and_logged_once(
+    notify, caplog
+):
+    post, told, delivers, client = notify
+    delivers[0] = "refused"
+    with caplog.at_level("WARNING", logger="data_explorer_app.routes.process"):
+        answers = [post() for _ in range(notices.REFUSALS + 1)]
+    assert [a["pending"] for a in answers] == [3] * (notices.REFUSALS - 1) + [1, 1]
+    assert client.app.state.notices.rows == {
+        ("jsmith", "A"): True,
+        ("jsmith", "B"): True,
+    }
+    assert len(told) == 2 * notices.REFUSALS
+    assert caplog.text.count("gave up") == 2
 
 
 def test_a_notice_another_tab_is_sending_counts_as_pending(notify):
@@ -597,6 +627,10 @@ def test_a_notice_is_claimed_once_until_sent_or_its_claim_runs_out():
             *(store.first_check("w") for _ in range(3))
         )
         out["checked again"] = await store.first_check("w")
+        await store.claim("w", "R")
+        out["refusals"] = [await store.refused("w", "R")]
+        out["claimed after a refusal"] = await store.claim("w", "R")
+        out["refusals"].append(await store.refused("w", "R"))
         await store.mark_told("w", ["L", "M"])
         out["marked"] = await store.told("w", ["L", "M", "N"])
         await db.close()
@@ -613,4 +647,5 @@ def test_a_notice_is_claimed_once_until_sent_or_its_claim_runs_out():
     assert out["other user"] and out["after a release"]
     assert sorted(out["first checks"]) == [False, False, True]
     assert out["checked again"] is False
+    assert out["refusals"] == [1, 2] and out["claimed after a refusal"] is True
     assert out["marked"] == {"L", "M"}
