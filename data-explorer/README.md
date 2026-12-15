@@ -196,7 +196,9 @@ and namespace use the `data-explorer` id too.
   The notice names the command and counts each run's ending as the Runs page does, from the
   project's runs; a workflow without a run there counts by its own status. Where XNAT fails to
   list the project's runs or to name the command, the notice waits for a later check.
-  These notices are sent only while Data Explorer is open in one of the user's browser tabs. The
+  These notices are sent only while Data Explorer is open in one of the user's browser tabs, and
+  need the batch launch plugin; without it the server answers that nothing is pending, so the
+  browser stops asking. The
   browser asks: once when the app opens, then every 45 seconds while one of the user's launches is
   going or one was just launched. The server reads the user's workflows of the last 7 days from
   the batch launch plugin as the user, and records each launch it told them of in Postgres

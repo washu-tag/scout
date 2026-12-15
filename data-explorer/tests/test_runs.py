@@ -490,6 +490,31 @@ def test_a_users_first_check_tells_nothing_of_launches_that_had_already_ended(no
     }
 
 
+def test_without_the_plugin_nothing_is_pending_and_no_first_check_is_spent(
+    monkeypatch, signed_in
+):
+    async def finished(*args):
+        raise HTTPException(501, process.NEEDS_PLUGIN)
+
+    monkeypatch.setattr(process, "finished_launches", finished)
+    client = signed_in("jsmith", notifications_url="http://launchpad")
+    client.app.state.notices = FakeNotices(checked=())
+    answer = client.post("/api/process/notify", json={})
+    assert (answer.status_code, answer.json()) == (200, {"pending": 0, "sent": 0})
+    assert client.app.state.notices.checked == set()
+
+
+def test_a_first_check_with_nothing_ended_is_still_the_first(monkeypatch, signed_in):
+    async def finished(settings, token, login, days, launches, already):
+        return [], 0
+
+    monkeypatch.setattr(process, "finished_launches", finished)
+    client = signed_in("jsmith", notifications_url="http://launchpad")
+    client.app.state.notices = FakeNotices(checked=())
+    client.post("/api/process/notify", json={})
+    assert client.app.state.notices.checked == {"jsmith"}
+
+
 def test_a_notice_the_launchpad_refused_is_sent_again(notify):
     post, told, delivers, _ = notify
     delivers[0] = False
