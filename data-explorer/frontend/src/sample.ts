@@ -1374,7 +1374,7 @@ export function sampleApi(): Api {
           })),
         150,
       ),
-    notifyRuns: () => wait({ pending: 0, sent: 0 }),
+    notifyRuns: () => wait({ going: 0, unsent: 0, sent: 0 }),
     commandWrappers: (commandId) =>
       wait(
         SAMPLE_COMMANDS.filter((c) => COMMAND_OF[c.wrapperId] === commandId).map((c) => ({
