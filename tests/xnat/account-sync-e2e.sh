@@ -530,8 +530,10 @@ scenario_off_again() {
   begin off-again
   local before after event
   before=$(run_flags) || fail "cannot read the run's account flags"
+  grep -qx "$U2 false/true" <<<"$before" || fail "$U2's account is not disabled when off-again starts"
   switch false false
-  wait_checks 2
+  join_group "$U2" scout-user
+  wait_checks 3
   after=$(run_flags) || fail "cannot read the run's account flags"
   [ "$after" = "$before" ] || fail "an account's flags changed after account sync was switched off"
   for event in account_created account_disabled account_enabled account_verified; do
