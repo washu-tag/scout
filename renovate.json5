@@ -58,10 +58,14 @@
       "matchDepNames": ["quay.io/keycloak/keycloak", "apache/superset"],
       "enabled": false
     },
-    // Keycloak pins the wrapper version it tests; it moves with the server bump (note below).
+    // The JDBC wrapper is pinned by hand: Keycloak's is the version it tests and moves with the
+    // server bump (note below); the extractor's, see its build.gradle.
     {
       "matchManagers": ["gradle"],
-      "matchFileNames": ["keycloak/event-listener/build.gradle"],
+      "matchFileNames": [
+        "keycloak/event-listener/build.gradle",
+        "extractor/hl7log-extractor/build.gradle"
+      ],
       "matchPackageNames": ["software.amazon.jdbc:aws-advanced-jdbc-wrapper"],
       "enabled": false
     },
