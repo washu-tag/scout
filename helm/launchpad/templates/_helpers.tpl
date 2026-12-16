@@ -62,6 +62,21 @@ Create the name of the service account to use
 {{- end }}
 
 {{/*
+A map without its null entries at any depth, as JSON.
+*/}}
+{{- define "launchpad.withoutNulls" -}}
+{{- $out := dict }}
+{{- range $key, $value := . }}
+{{- if kindIs "map" $value }}
+{{- $_ := set $out $key (include "launchpad.withoutNulls" $value | fromJson) }}
+{{- else if not (kindIs "invalid" $value) }}
+{{- $_ := set $out $key $value }}
+{{- end }}
+{{- end }}
+{{- toJson $out }}
+{{- end }}
+
+{{/*
 "true" when in-app notices are on (notifications.enabled, a bool or Flux's string), else "".
 */}}
 {{- define "launchpad.notificationsEnabled" -}}

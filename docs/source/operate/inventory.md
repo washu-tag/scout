@@ -986,6 +986,59 @@ two-secret auth scheme. This feature — and report-viewer's browser-facing UI i
 general — only works in on-prem mode today, because report-viewer has no aws-mode
 Ingress yet (ADR 0035).
 
+(launchpad-sections)=
+
+#### Launchpad Sections
+
+The launchpad defines four sections itself: `core` (Clinical), `imaging` (Research),
+`admin` (Admin Tools) and `more` (More). `launchpad_groups` changes any of their
+[group fields](../customize/launchpad-chips.md#groups-defining-a-section), keyed by
+group id. What you set merges over the defaults one field at a time, and `null` removes
+a field. For example, to show `core` as a full-width Core Services section with a link
+to the documentation:
+
+```yaml
+launchpad_groups:
+  core:
+    title: Core Services
+    description: Essential tools for data exploration and analysis
+    maxColumns: null
+    width: null
+    railTitle: null
+    footerLink:
+      text: New to Scout? Check out our documentation
+      url: '{{ scout_docs_url }}'
+```
+
+Then run `make install-launchpad`. `launchpad_imaging_group_title` and
+`launchpad_imaging_group_description` still set the Research section's title and
+description, and win over `launchpad_groups` when they aren't empty, unless
+`launchpad_groups` sets `imaging: null`, which removes the section.
+
+On a GitOps site, set the same map as `catalog.groups` in the `launchpad` HelmRelease's
+values, with a JSON patch in the `launchpad` Flux Kustomization's `patches`. A
+strategic merge patch drops the `null`s.
+
+```yaml
+patches:
+  - target:
+      kind: HelmRelease
+      name: launchpad
+    patch: |
+      - op: add
+        path: /spec/values/catalog/groups
+        value:
+          core:
+            title: Core Services
+            description: Essential tools for data exploration and analysis
+            maxColumns: null
+            width: null
+            railTitle: null
+            footerLink:
+              text: New to Scout? Check out our documentation
+              url: https://washu-scout.readthedocs.io/en/latest
+```
+
 (launchpad-notices)=
 
 #### Launchpad Notices (optional)
