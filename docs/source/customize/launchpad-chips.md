@@ -232,7 +232,9 @@ Chips are grouped on the page into sections called Groups. A chip references a g
 if it references an undefined group the launchpad creates a new one with that id.
 
 The launchpad defines these sections itself, so any chip can join one by its id. The ids
-are stable: a site may rename the Research section, but its id stays `imaging`.
+are stable, but a site can change any other field of these sections, such as a title,
+width or weight ({ref}`Launchpad Sections <launchpad-sections>`). The table shows the
+defaults:
 
 | Group id  | Section       | Weight | For                                                      |
 | --------- | ------------- | ------ | -------------------------------------------------------- |
@@ -271,7 +273,7 @@ groups:
 Several documents may define the same group id (two services can both put chips in
 `research` and both ship the definition). The launchpad's own catalog wins a definition
 conflict, then the lowest `weight`, deterministically; chips from all sources land in
-the group regardless.
+the group regardless. So a ConfigMap can't redefine the launchpad's own sections.
 
 ## Icons and tones
 
