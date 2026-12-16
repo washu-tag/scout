@@ -27,13 +27,11 @@ CREATE TABLE people (
 CREATE TABLE worklists (
     id uuid PRIMARY KEY,
     name text NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('qc', 'annotate', 'process')),
-    command jsonb,
+    kind text NOT NULL CHECK (kind IN ('qc', 'annotate')),
     ask text NOT NULL DEFAULT '',
     filter jsonb NOT NULL DEFAULT '{}',
     created_by text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    launched_at timestamptz
+    created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE members (
     worklist_id uuid NOT NULL REFERENCES worklists ON DELETE CASCADE,
@@ -55,11 +53,6 @@ CREATE TABLE items (
     done_by text,
     done_at timestamptz,
     result jsonb,
-    launched_by text,
-    launched_at timestamptz,
-    launch_id text,
-    launch_error text,
-    launch_targets jsonb,
     PRIMARY KEY (worklist_id, session_id)
 );
 CREATE INDEX items_position_idx ON items (worklist_id, position);
@@ -102,16 +95,31 @@ CREATE TABLE access_requests (
     asked_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project, username)
 );
-CREATE TABLE launches (
+""",
+    # Launching. Every step can run again: preview builds made it in version 1.
+    """
+ALTER TABLE worklists DROP CONSTRAINT IF EXISTS worklists_kind_check;
+ALTER TABLE worklists ADD CONSTRAINT worklists_kind_check
+    CHECK (kind IN ('qc', 'annotate', 'process'));
+ALTER TABLE worklists
+    ADD COLUMN IF NOT EXISTS command jsonb,
+    ADD COLUMN IF NOT EXISTS launched_at timestamptz;
+ALTER TABLE items
+    ADD COLUMN IF NOT EXISTS launched_by text,
+    ADD COLUMN IF NOT EXISTS launched_at timestamptz,
+    ADD COLUMN IF NOT EXISTS launch_id text,
+    ADD COLUMN IF NOT EXISTS launch_error text,
+    ADD COLUMN IF NOT EXISTS launch_targets jsonb;
+CREATE TABLE IF NOT EXISTS launches (
     id uuid PRIMARY KEY,
     username text NOT NULL,
     launched_at timestamptz NOT NULL DEFAULT now(),
     projects jsonb NOT NULL,
     launch_ids text[] NOT NULL DEFAULT '{}'
 );
-CREATE INDEX launches_ids_idx ON launches USING gin (launch_ids);
-CREATE INDEX launches_user_idx ON launches (username, launched_at);
-CREATE TABLE run_notices (
+CREATE INDEX IF NOT EXISTS launches_ids_idx ON launches USING gin (launch_ids);
+CREATE INDEX IF NOT EXISTS launches_user_idx ON launches (username, launched_at);
+CREATE TABLE IF NOT EXISTS run_notices (
     username text NOT NULL,
     launch text NOT NULL,
     claimed_at timestamptz NOT NULL DEFAULT now(),

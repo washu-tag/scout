@@ -865,6 +865,51 @@ def test_the_schema_is_created_once_and_its_version_recorded(db):
     assert versions == [(n,) for n in range(1, len(MIGRATIONS) + 1)]
 
 
+@pytest.mark.parametrize("launches", [False, True], ids=["6.0", "with_launches"])
+def test_a_database_made_without_launching_takes_it_on(db, launches):
+    """A database of version 1 as Data Explorer 6.0 made it, without launching, or as a preview
+    build made it, with launching already in it, gets launching when the app starts."""
+    with psycopg.connect(db, autocommit=True) as conn:
+        conn.execute(MIGRATIONS[0])
+        if launches:
+            conn.execute(MIGRATIONS[1])
+        conn.execute(
+            "CREATE TABLE schema_version (version integer PRIMARY KEY,"
+            " applied_at timestamptz NOT NULL DEFAULT now())"
+        )
+        conn.execute("INSERT INTO schema_version (version) VALUES (1)")
+        conn.execute(
+            "INSERT INTO worklists (id, name, kind, created_by)"
+            " VALUES ('00000000-0000-0000-0000-000000000001', 'QC', 'qc', 'alice')"
+        )
+
+    async def start():
+        database = Database(db)
+        await database.open()
+        await database.close()
+
+    asyncio.run(start())
+    with psycopg.connect(db, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO worklists (id, name, kind, command, created_by, launched_at)"
+            " VALUES ('00000000-0000-0000-0000-000000000002', 'Runs', 'process',"
+            " '{}', 'alice', now())"
+        )
+        conn.execute(
+            "UPDATE items SET launch_id = 'bulk-1', launch_targets = '{}'"
+            " WHERE worklist_id = '00000000-0000-0000-0000-000000000001'"
+        )
+        conn.execute(
+            "INSERT INTO launches (id, username, projects)"
+            " VALUES (gen_random_uuid(), 'alice', '{}')"
+        )
+        conn.execute(
+            "INSERT INTO run_notices (username, launch) VALUES ('alice', 'bulk-1')"
+        )
+        versions = conn.execute("SELECT version FROM schema_version").fetchall()
+    assert versions == [(n,) for n in range(1, len(MIGRATIONS) + 1)]
+
+
 def test_a_worklist_asks_xnat_about_its_own_sessions_only(as_user, xnat_access):
     wid = make(as_user("alice"))
     xnat_access.clear()
