@@ -124,6 +124,10 @@ update_file "ansible/roles/data_explorer/defaults/main.yaml" \
     "^(data_explorer_image_tag:) .+$" \
     "\\1 $DOCKER_TAG" \
     "data_explorer_image_tag"
+update_file "ansible/roles/hive/defaults/main.yaml" \
+    "^(hive_metastore_image_tag:) .+$" \
+    "\\1 $DOCKER_TAG" \
+    "hive_metastore_image_tag"
 
 echo ""
 echo "Python packages..."
@@ -171,6 +175,8 @@ echo "  - VERSION file: xnat-role-reconciler/VERSION"
 
 echo "$DOCKER_TAG" > "data-explorer/VERSION"
 echo "  - VERSION file: data-explorer/VERSION"
+echo "$DOCKER_TAG" > "hive-metastore/VERSION"
+echo "  - VERSION file: hive-metastore/VERSION"
 
 echo "$DOCKER_TAG" > "examples/xnat-explore-poc/VERSION"
 echo "  - VERSION file: examples/xnat-explore-poc/VERSION"

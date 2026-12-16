@@ -14,7 +14,6 @@
 # versions.yaml var (keycloak_config_cli_image, orthanc_image), keep this in sync
 # if that var is ever repointed. See tooling/manifest/resolve_upstream.py.
 docker.io/openpolicyagent/opa opa_image_tag
-docker.io/starburstdata/hive hive_image_tag
 docker.io/adorsys/keycloak-config-cli keycloak_config_cli_image_tag
 docker.io/dcm4che/dcm4chee-arc-psql dcm4chee_arc_version
 docker.io/dcm4che/postgres-dcm4chee dcm4chee_db_version

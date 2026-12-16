@@ -79,3 +79,4 @@
       hive_fullname_override: '{{ hive_metastore_instance_readonly }}'
       hive_metastore_db_user: '{{ hive_readonly_postgres_user }}'
       hive_s3_access_key: '{{ s3_lake_reader }}'
+      hive_readonly: true
