@@ -17,7 +17,10 @@ export interface Me {
   name: string;
   xnatUrl: string;
   launchpadUrl: string;
+  canLaunch: boolean;
   showDownloads: boolean;
+  /** The launchpad's bell takes this app's notices. */
+  notices?: boolean;
   /** Subjects that share a label across inactive projects are one subject. */
   mergeInactiveSubjects?: boolean;
   /** Names data that isn't the site's own, such as sample data, in the top bar. */
@@ -257,6 +260,123 @@ export interface FileGroup {
   files: FileEntry[];
 }
 
+export interface Command {
+  wrapperId: number;
+  /** The command the wrapper belongs to, where XNAT says. */
+  commandId?: number | null;
+  name: string;
+  label: string;
+  description: string;
+  image: string;
+  root: string;
+}
+
+/** One of a command's wrappers: its names and the XNAT types it runs on. */
+export interface CommandWrapper {
+  wrapperId: number;
+  name: string;
+  label: string;
+  contexts?: string[];
+}
+
+/** An input a user may set on a command. A password's value is never read back. */
+export interface CommandInput {
+  name: string;
+  label: string;
+  description: string;
+  type: 'text' | 'password' | 'boolean' | 'select-one' | 'select-many' | 'other';
+  required: boolean;
+  advanced: boolean;
+  options: string[];
+  default: string;
+  hasDefault: boolean;
+}
+
+/** Input values by name, as Container Service takes them. */
+export type InputValues = Record<string, string>;
+
+/** What a command runs on: a session, or one of its scans. */
+export type CommandLevel = 'session' | 'scan';
+/** Where one run goes: a session, or a scan in it. */
+export interface Target {
+  session: string;
+  scan?: string;
+}
+
+export interface Run {
+  id: number | string;
+  session: string;
+  /** Over or not, as the server reads the status; a status it doesn't know is not over. */
+  phase: 'live' | 'final';
+  /** How a run that is over ended. */
+  outcome: 'complete' | 'cancelled' | 'failed' | null;
+  /** The scan a scan command ran on. */
+  scan?: string | null;
+  wrapperId: number;
+  at: number | string;
+  status: string;
+  /** Who launched it. */
+  user?: string;
+  /** When XNAT made it, soon after the launch that queued it. */
+  launched?: number | string | null;
+  /** Container Service's ID for the launch that queued it, shared by that launch's runs. */
+  launch?: string;
+  /** On the Runs page: the launch from Data Explorer its bulk launch was made in, if any. */
+  madeIn?: string;
+  commandId?: number | null;
+  /** The command input it ran on, as session or scan. */
+  root?: string;
+  image?: string;
+  /** Container Service's backend for the run, such as kubernetes. */
+  backend?: string;
+  /** The run's XNAT workflow. */
+  workflow?: string;
+}
+
+/** Part of a run's log: all of it when ``whole``, else what came after the last poll. */
+export interface RunLog {
+  text: string;
+  /** Where to poll from next; null once the run is over. */
+  since: string | null;
+  done: boolean;
+  whole: boolean;
+  tooLarge: boolean;
+}
+export type LogFile = 'stdout' | 'stderr';
+
+/** What a run ran with and made, as XNAT shows it to the reader: to anyone but its launcher and
+    the project's owners, XNAT gives the status alone (``redacted``). */
+export interface RunDetail {
+  id: Run['id'];
+  status: string;
+  at: number | string | null;
+  user: string;
+  image: string;
+  exitCode: string | null;
+  redacted: boolean;
+  inputs: { name: string; value: string }[];
+  outputs: { name: string; label: string; type: string }[];
+  history: { status: string; at: number | string | null; message: string; by: string | null }[];
+}
+
+export interface Launched {
+  launched: number;
+  failed: number;
+  messages: string[];
+  /** The sessions XNAT took a run for. */
+  sessions?: string[];
+  /** The launch ID of the bulk launch that took each session, and why XNAT took none for those
+   it didn't. */
+  launchIds?: Record<string, string>;
+  refused?: Record<string, string>;
+  /** For scan targets, each session's scans XNAT took and refused. */
+  scans?: Record<string, LaunchTargets>;
+  /** Scans the choice picked whose type XNAT doesn't take the command for, left out. */
+  skipped?: number;
+  /** Said where Data Explorer couldn't record a launch whose runs started. */
+  unrecorded?: string;
+}
+
 export interface Filter {
   projects: string[];
   roles: string[];
@@ -291,8 +411,23 @@ export interface Recent {
 
 /* ---------- worklists ---------- */
 
-export type WorklistKind = 'qc' | 'annotate';
+export type WorklistKind = 'qc' | 'annotate' | 'process';
 export type ItemState = 'todo' | 'done' | 'skipped';
+
+export interface WorklistCommand {
+  wrapperId: number;
+  label: string;
+  root: string;
+  name?: string;
+  description?: string;
+  image?: string;
+  level?: CommandLevel;
+  /** Values that differ from the project's defaults. Never a password. */
+  inputs?: InputValues;
+  /** For a scan command: the words a scan's type or series description holds to be run on, comma
+      separated; every scan when empty. */
+  scans?: string;
+}
 
 export interface Counts {
   total: number;
@@ -306,10 +441,12 @@ export interface WorklistSummary {
   id: string;
   name: string;
   kind: WorklistKind;
+  command: WorklistCommand | null;
   role: 'owner' | 'reader';
   createdBy: string;
   createdByName: string;
   created: string;
+  launchedAt: string | null;
   people: number;
   counts: Counts;
 }
@@ -331,12 +468,66 @@ export interface WorklistItem {
   doneBy: string | null;
   doneAt: string | null;
   result: ItemResult;
+  /** On a processing worklist: who last launched the command on it from here, and when. */
+  launchedBy?: string | null;
+  launchedAt?: string | null;
+  /** The bulk launch it went to XNAT in, whose runs carry it as `launch`, or why XNAT started
+   nothing. */
+  launchId?: string | null;
+  launchError?: string | null;
+  /** For a scan command, the scans of that launch XNAT took and those it refused, with why. */
+  launchTargets?: LaunchTargets | null;
+  /** On the page: what XNAT made of that launch's targets on this session, once read. */
+  targets?: LaunchTarget[];
 }
 
 export interface ScanTypeCount {
   type: string;
   sessions: number;
   scans: number;
+}
+
+export interface LaunchTargets {
+  launched: string[];
+  refused: Record<string, string>;
+}
+
+/** A project's answer to a launch from Data Explorer: its bulk launch ('' where XNAT took
+ nothing) and how many targets XNAT took in it. */
+export interface Answer {
+  launch: string;
+  taken: number;
+}
+/** What a launch from Data Explorer expects in each of its projects the reader can read: the
+ project's answer, or null while it is still to answer. */
+export interface FromHere {
+  projects: Record<string, Answer | null>;
+}
+/** Every target of some bulk launches that XNAT made a workflow for, and what each launch from
+ Data Explorer they were made in expects, by its ID. */
+export interface LaunchesRead {
+  targets: LaunchTarget[];
+  fromHere: Record<string, FromHere>;
+}
+
+/** A target of a bulk launch that XNAT made a workflow for: going or ended, as a run's state
+ reads, whether its container was made, and, for one that ended without, XNAT's reason. */
+export interface LaunchTarget {
+  launch: string;
+  workflow: string;
+  session: string;
+  project: string;
+  status: string;
+  phase: 'live' | 'final';
+  outcome: 'complete' | 'cancelled' | 'failed' | null;
+  made: boolean;
+  reason: string;
+  /** In the Runs page's listing: who launched it and when, its pipeline, and the launch from
+   Data Explorer its bulk launch was made in, if any. */
+  user?: string;
+  at?: string;
+  pipeline?: string;
+  madeIn?: string;
 }
 
 export interface Member {
@@ -357,10 +548,12 @@ export interface Worklist {
   id: string;
   name: string;
   kind: WorklistKind;
+  command: WorklistCommand | null;
   ask: string;
   filter: Partial<Filter>;
   createdBy: string;
   created: string;
+  launchedAt: string | null;
   role: 'owner' | 'reader';
   members: Member[];
   hidden: number;
@@ -372,6 +565,7 @@ export interface Worklist {
 export interface NewWorklist {
   name: string;
   kind: WorklistKind;
+  command?: WorklistCommand | null;
   ask?: string;
   filter?: Partial<Filter>;
   items: { session: string; state?: ItemState; result?: ItemResult }[];
@@ -380,6 +574,9 @@ export interface NewWorklist {
 export interface WorklistPatch {
   name?: string;
   kind?: WorklistKind;
+  command?: WorklistCommand | null;
+  inputs?: InputValues;
+  scans?: string;
 }
 
 export interface Person {
@@ -411,7 +608,13 @@ export interface ListStore {
   share(id: string, who: string, role: Member['role']): Promise<unknown>;
   unshare(id: string, who: string): Promise<unknown>;
   findPeople(q: string): Promise<Person[]>;
+  /** Launches a processing worklist's command on some of its sessions or scans, as the reader,
+      and records on each session who launched it and when, with its launch ID in XNAT or why
+      XNAT started nothing on it. */
+  launchList(id: string, targets: Target[], inputs: InputValues): Promise<ListLaunched>;
 }
+
+export type ListLaunched = Launched & { launchedAt: string | null; launchedBy: string };
 
 /* ---------- downloads ---------- */
 
@@ -507,6 +710,48 @@ export interface Api extends ListStore {
   deleteIncoming(row: Prearchived): Promise<unknown>;
   files(session: string): Promise<FileGroup[]>;
   refresh(session: string): void;
+  commands(project: string, xsiType: string): Promise<Command[]>;
+  /** The inputs of a command, with the project's defaults, read for one sample session. */
+  commandInputs(
+    project: string,
+    wrapperId: number,
+    root: string,
+    session: string,
+    scan?: string,
+  ): Promise<CommandInput[]>;
+  runs(project: string): Promise<Run[]>;
+  /** The user's runs, or every run they may see, in every project, the projects XNAT didn't list,
+   and whether XNAT's listing left older runs out. */
+  allRuns(mine: boolean): Promise<{
+    runs: (Run & { project: string })[];
+    /** Every workflow of those launches, run or not. */
+    targets?: LaunchTarget[];
+    /** What each launch from Data Explorer among them expects, by its ``madeIn``. */
+    fromHere?: Record<string, FromHere>;
+    failed: string[];
+    truncated?: boolean;
+  }>;
+  /** Every target of these bulk launches XNAT made a workflow for, of anyone's in projects the
+   user can read, and what each launch from Data Explorer among them expects, found by launch ID
+   whether XNAT lists a workflow of it yet or not. */
+  launchTargets(launches: string[], since?: string): Promise<LaunchesRead>;
+  /** Sends the notices of the user's launches that have ended: how many launches are still
+   going, how many ended ones weren't sent this time, and how many were. */
+  notifyRuns(): Promise<{ going: number; unsent: number; sent: number }>;
+  /** The names of a command's wrappers, to label its runs. */
+  commandWrappers(commandId: number): Promise<CommandWrapper[]>;
+  runDetail(id: Run['id']): Promise<RunDetail>;
+  runLog(id: Run['id'], file: LogFile, since?: string | null): Promise<RunLog>;
+  /** Stops a run; XNAT lets its launcher, the project's owners and site data admins. */
+  kill(project: string, id: Run['id']): Promise<unknown>;
+  /** Sets a project's defaults for a command's inputs; XNAT lets the project's owners. */
+  saveCommandDefaults(project: string, wrapperId: number, inputs: InputValues): Promise<unknown>;
+  launch(
+    wrapperId: number,
+    root: string,
+    targets: Target[],
+    inputs?: InputValues,
+  ): Promise<Launched>;
   annotated?(session: string): void;
   downloadUrl(path: string, zip?: boolean): string | null;
   /** A small file from the Files listing, decoded as UTF-8 text. */

@@ -1,5 +1,6 @@
-"""Data Explorer's Postgres: one connection pool for every record the app keeps, and its schema,
-brought up to date a version at a time when the app starts."""
+"""Data Explorer's Postgres: one connection pool for every record the app keeps, a connection of
+its own for each worklist launch's lock, and its schema, brought up to date a version at a time
+when the app starts."""
 
 from uuid import UUID
 
@@ -95,11 +96,44 @@ CREATE TABLE access_requests (
     PRIMARY KEY (project, username)
 );
 """,
+    # Launching. Every step can run again: preview builds made it in version 1.
+    """
+ALTER TABLE worklists DROP CONSTRAINT IF EXISTS worklists_kind_check;
+ALTER TABLE worklists ADD CONSTRAINT worklists_kind_check
+    CHECK (kind IN ('qc', 'annotate', 'process'));
+ALTER TABLE worklists
+    ADD COLUMN IF NOT EXISTS command jsonb,
+    ADD COLUMN IF NOT EXISTS launched_at timestamptz;
+ALTER TABLE items
+    ADD COLUMN IF NOT EXISTS launched_by text,
+    ADD COLUMN IF NOT EXISTS launched_at timestamptz,
+    ADD COLUMN IF NOT EXISTS launch_id text,
+    ADD COLUMN IF NOT EXISTS launch_error text,
+    ADD COLUMN IF NOT EXISTS launch_targets jsonb;
+CREATE TABLE IF NOT EXISTS launches (
+    id uuid PRIMARY KEY,
+    username text NOT NULL,
+    launched_at timestamptz NOT NULL DEFAULT now(),
+    projects jsonb NOT NULL,
+    launch_ids text[] NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS launches_ids_idx ON launches USING gin (launch_ids);
+CREATE INDEX IF NOT EXISTS launches_user_idx ON launches (username, launched_at);
+CREATE TABLE IF NOT EXISTS run_notices (
+    username text NOT NULL,
+    launch text NOT NULL,
+    claimed_at timestamptz NOT NULL DEFAULT now(),
+    sent_at timestamptz,
+    failures integer NOT NULL DEFAULT 0,
+    PRIMARY KEY (username, launch)
+);
+""",
 )
 
 
 class Database:
     def __init__(self, url: str):
+        self.url = url
         self.kwargs = {
             "row_factory": dict_row,
             "connect_timeout": 3,
@@ -132,6 +166,12 @@ class Database:
 
     def connection(self):
         return self.pool.connection()
+
+    async def own_connection(self) -> psycopg.AsyncConnection:
+        """A connection of its own, outside the pool, for a session that holds one for long."""
+        return await psycopg.AsyncConnection.connect(
+            self.url, autocommit=True, **self.kwargs
+        )
 
 
 def uuid_or_404(value, message: str) -> UUID:

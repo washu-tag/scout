@@ -15,8 +15,12 @@ import type {
   Resource,
   Api,
   Assessor,
+  Command,
+  CommandInput,
   DicomTag,
   Dir,
+  InputValues,
+  LogFile,
   Extras,
   Facet,
   FileGroup,
@@ -28,6 +32,7 @@ import type {
   ProjectPerson,
   ProjectRole,
   Recent,
+  Run,
   Scan,
   Session,
   SessionPage,
@@ -408,6 +413,7 @@ function buildSample(): SampleDb {
       name: PEOPLE[0][1],
       xnatUrl: '',
       launchpadUrl: '',
+      canLaunch: true,
       showDownloads: true,
       dataLabel: 'Sample data',
       // ?legacy=0 shows the app as a user without the legacy-xnat role sees it.
@@ -632,6 +638,48 @@ function buildSample(): SampleDb {
   return db;
 }
 
+const SAMPLE_COMMANDS: Command[] = [
+  {
+    wrapperId: 4,
+    name: 'debug-session',
+    label: 'debug-session',
+    description: 'Run the debug container with a session mounted and create an output resource',
+    image: 'busybox:latest',
+    root: 'session',
+  },
+  {
+    wrapperId: 5,
+    name: 'debug-scan',
+    label: 'debug-scan',
+    description: 'Run the debug container with a scan mounted and create an output resource',
+    image: 'busybox:latest',
+    root: 'scan',
+  },
+  {
+    wrapperId: 9,
+    name: 'dcm2niix-scan',
+    label: 'dcm2niix',
+    description: "Convert a scan's DICOM to NIfTI, with a BIDS sidecar",
+    image: 'xnat/dcm2niix:1.0',
+    root: 'scan',
+  },
+  {
+    wrapperId: 11,
+    name: 'dose-report',
+    label: 'dose-report',
+    description: "Read the radiation dose from a scanner's dose report",
+    image: 'xnat/dose-reader:1.0',
+    root: 'scan',
+  },
+];
+// The types each wrapper runs on, as its contexts; XNAT also matches their children, and every scan
+// type is a child of xnat:imageScanData.
+const CONTEXTS: Record<number, string[]> = {
+  4: ['xnat:imageSessionData'],
+  5: ['xnat:imageScanData'],
+  9: ['xnat:mrScanData', 'xnat:ctScanData', 'xnat:petScanData'],
+  11: ['xnat:srScanData'],
+};
 const SCAN_TYPES: Record<string, string> = {
   MR: 'xnat:mrScanData',
   CT: 'xnat:ctScanData',
@@ -639,9 +687,153 @@ const SCAN_TYPES: Record<string, string> = {
   SR: 'xnat:srScanData',
   OT: 'xnat:otherDicomScanData',
 };
+const KNOWN_SCAN_TYPES = new Set([...Object.values(SCAN_TYPES), 'xnat:scScanData']);
+// The XNAT command each wrapper belongs to.
+const COMMAND_OF: Record<number, number> = { 4: 1, 5: 1, 9: 2, 11: 3 };
+const textInput = (
+  name: string,
+  value: string,
+  more: Partial<CommandInput> = {},
+): CommandInput => ({
+  name,
+  label: name,
+  description: '',
+  type: 'text',
+  required: false,
+  advanced: false,
+  options: [],
+  default: value,
+  hasDefault: !!value,
+  ...more,
+});
+const DEBUG_INPUTS = [
+  textInput('command', 'echo hello world', {
+    required: true,
+    description: 'The shell command the container runs.',
+  }),
+  textInput('output-file', 'out.txt', {
+    description: 'The file in /output that takes its output.',
+  }),
+];
+const SAMPLE_INPUTS: Record<number, CommandInput[]> = {
+  4: DEBUG_INPUTS,
+  5: DEBUG_INPUTS,
+  9: [
+    textInput('bids', 'true', {
+      type: 'boolean',
+      label: 'Write a BIDS sidecar',
+      description: 'A JSON file of the scan parameters next to each image.',
+    }),
+    textInput('compression', 'y', {
+      type: 'select-one',
+      label: 'Compression',
+      options: ['y', 'n', 'i'],
+      description: 'y compresses with gzip, i uses pigz, n leaves it uncompressed.',
+    }),
+    textInput('other-options', '', {
+      label: 'Other options',
+      advanced: true,
+      description: 'More dcm2niix flags, as typed on its command line.',
+    }),
+  ],
+};
+/** A status as the server reads it: over or not, and if over, how it ended. */
+export const ranAs = (status: string): Pick<Run, 'status' | 'phase' | 'outcome'> =>
+  !/^(?:complete|failed|killed|died|error)/i.test(status)
+    ? { status, phase: 'live', outcome: null }
+    : {
+        status,
+        phase: 'final',
+        outcome: /^complete/i.test(status)
+          ? 'complete'
+          : /^(?:killed|failed \(killed\))/i.test(status)
+            ? 'cancelled'
+            : 'failed',
+      };
+
+interface SampleRun {
+  id: number;
+  session: string;
+  scan?: string;
+  wrapperId: number;
+  at: number;
+  inputs: InputValues;
+  killed?: number;
+  /** The launch that queued it, as Container Service's job ID. */
+  job: string;
+}
 export function sampleApi(): Api {
   const db = buildSample();
+  const runs: SampleRun[] = [];
+  // Each project's defaults, by "project:wrapper".
+  const defaults: Record<string, InputValues> = {};
+  const asOwner = (project: string) =>
+    db.projects.find((p) => p.id === project)?.role === 'owner'
+      ? Promise.resolve()
+      : Promise.reject(
+          new ApiError(403, "XNAT lets only the project's owners change its commands."),
+        );
+  // A simulated run: queued a few seconds, running up to 20, then complete (about one in nine fails).
+  const runStatus = (r: SampleRun) => {
+    if (r.killed) return 'Killed';
+    const key = r.session + (r.scan || '');
+    const t = (Date.now() - r.at) / 1000;
+    return t < 4
+      ? 'Created'
+      : t < 12 + (key.charCodeAt(key.length - 2) % 10)
+        ? 'Running'
+        : (key.charCodeAt(key.length - 1) + r.wrapperId + r.id) % 9 === 0
+          ? 'Failed'
+          : 'Complete';
+  };
   const wait = <T>(v: T, ms?: number) => new Promise<T>((ok) => setTimeout(() => ok(v), ms || 120));
+  const projectOf = (session: string) => db.sessions.find((x) => x.id === session)?.project;
+  const runsIn = (project: string): Run[] =>
+    runs
+      .filter((r) => projectOf(r.session) === project)
+      .map((r) => ({
+        id: r.id,
+        session: r.session,
+        scan: r.scan ?? null,
+        wrapperId: r.wrapperId,
+        at: r.killed ?? r.at + Math.min((Date.now() - r.at) / 1000, 24) * 1000,
+        ...ranAs(runStatus(r)),
+        user: db.me.username,
+        launched: r.at,
+        launch: r.job,
+        commandId: COMMAND_OF[r.wrapperId],
+        root: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.root,
+        image: SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!.image,
+      }));
+  // What a simulated run logs so far: a line a second while it runs, and why it failed on stderr.
+  const runLines = (r: SampleRun, file: LogFile) => {
+    const status = runStatus(r);
+    const cmd = SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!;
+    const input = r.scan ? `/input/SCANS/${r.scan}` : '/input';
+    const lines =
+      file === 'stderr'
+        ? status === 'Failed'
+          ? [
+              'Traceback (most recent call last):',
+              '  File "/app/run.py", line 42, in <module>',
+              `RuntimeError: no DICOM files under ${input}`,
+            ]
+          : []
+        : [
+            'hello logging',
+            `${cmd.name}: reading ${input}`,
+            ...Array.from({ length: 10 }, (_, i) => `step ${i + 1} of 10 done`),
+            ...(status === 'Complete'
+              ? [`wrote /output/${r.inputs['output-file'] || 'out.txt'}`]
+              : []),
+          ];
+    const seconds = Math.floor(((r.killed ?? Date.now()) - r.at) / 1000) - 4;
+    return status === 'Running' || status === 'Killed'
+      ? lines.slice(0, Math.max(0, seconds))
+      : status === 'Created'
+        ? []
+        : lines;
+  };
   const folded = foldInactive(db.projects, db.sessions, !!db.me.mergeInactiveSubjects);
   const shown = folded.projects;
   const all = folded.sessions;
@@ -753,11 +945,46 @@ export function sampleApi(): Api {
     if (!list) throw new ApiError(410, 'This search has expired. Run it again.');
     return list;
   };
+  const launch: Api['launch'] = (wrapperId, root, targets, inputs) => {
+    const job = `bulk-${db.me.username}${Date.now()}`;
+    for (const t of targets)
+      runs.push({
+        id: runs.length + 1,
+        ...t,
+        wrapperId,
+        at: Date.now(),
+        inputs: inputs || {},
+        job,
+      });
+    return wait(
+      {
+        launched: targets.length,
+        failed: 0,
+        messages: [],
+        sessions: [...new Set(targets.map((t) => t.session))],
+        launchIds: Object.fromEntries(targets.map((t) => [t.session, job])),
+        refused: {},
+        scans: Object.fromEntries(
+          targets
+            .filter((t) => t.scan)
+            .map((t) => [
+              t.session,
+              {
+                launched: targets.filter((x) => x.session === t.session).map((x) => x.scan!),
+                refused: {},
+              },
+            ]),
+        ),
+      },
+      500,
+    );
+  };
   const thumbs = new Map<string, string>();
   const lists = localLists(
     db.me,
     PEOPLE.map(([username, name]) => ({ username, name })),
     sampleSeed(db),
+    launch,
   );
   const setMember = (pid: string, login: string, role: ProjectRole) => {
     const list = (db.people[pid] = db.people[pid] || []);
@@ -1050,6 +1277,28 @@ export function sampleApi(): Api {
           r.size ?? 0,
           (i) => `scan_${i + 1}_qc.gif`,
         );
+      const made = new Set<string>();
+      for (const r of runs) {
+        const cmd = SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!;
+        const key = `${r.scan ?? ''}:${r.wrapperId}`;
+        if (r.session !== eid || made.has(key) || runStatus(r) !== 'Complete') continue;
+        made.add(key);
+        const base = `/data/experiments/${eid}${r.scan ? `/scans/${r.scan}` : ''}/resources`;
+        if (r.wrapperId === 9)
+          add('scan', r.scan!, 'NIFTI', `${base}/NIFTI`, 2, 6e6, (i) =>
+            i ? `${r.scan}.json` : `${r.scan}.nii.gz`,
+          );
+        else
+          add(
+            r.scan ? 'scan' : 'session',
+            r.scan || '',
+            cmd.name,
+            `${base}/${cmd.name}`,
+            1,
+            2048,
+            () => 'output.txt',
+          );
+      }
       return wait(groups, 150);
     },
     downloadUrl: () => null,
@@ -1066,6 +1315,167 @@ export function sampleApi(): Api {
     recordsZips: () => true,
     archiveUrl: () => null,
     refresh: () => {},
+    commands: (project, xsiType) => {
+      const scan = /ScanData$/.test(xsiType);
+      if (scan && !KNOWN_SCAN_TYPES.has(xsiType))
+        return Promise.reject(new ApiError(502, 'XNAT answered 500.'));
+      const parents = scan ? [xsiType, 'xnat:imageScanData'] : [xsiType, 'xnat:imageSessionData'];
+      return wait(
+        SAMPLE_COMMANDS.filter((c) => CONTEXTS[c.wrapperId].some((t) => parents.includes(t))).map(
+          (c) => ({ ...c, commandId: COMMAND_OF[c.wrapperId] }),
+        ),
+        200,
+      );
+    },
+    commandInputs: (project, wrapperId) => {
+      const set = defaults[`${project}:${wrapperId}`] || {};
+      return wait(
+        (SAMPLE_INPUTS[wrapperId] || []).map((i) =>
+          i.name in set ? { ...i, default: set[i.name], hasDefault: !!set[i.name] } : i,
+        ),
+        250,
+      );
+    },
+    saveCommandDefaults: async (project, wrapperId, inputs) => {
+      await asOwner(project);
+      const key = `${project}:${wrapperId}`;
+      defaults[key] = { ...defaults[key], ...inputs };
+      return wait({ ok: true }, 200);
+    },
+    runs: (project) => wait(runsIn(project), 150),
+    allRuns: (mine) => {
+      const projects = [...new Set(runs.map((r) => projectOf(r.session)))].filter(
+        (p): p is string => !!p,
+      );
+      return wait(
+        {
+          runs: projects
+            .flatMap((p) => runsIn(p).map((r) => ({ ...r, project: p })))
+            .filter((r) => !mine || r.user === db.me.username),
+          failed: [],
+        },
+        150,
+      );
+    },
+    launchTargets: (launches) =>
+      wait(
+        {
+          targets: [...new Set(runs.map((r) => projectOf(r.session)))]
+            .filter((p): p is string => !!p)
+            .flatMap((p) => runsIn(p).map((r) => ({ ...r, project: p })))
+            .filter((r) => !!r.launch && launches.includes(r.launch))
+            .map((r) => ({
+              launch: r.launch!,
+              workflow: String(r.id),
+              session: r.session,
+              project: r.project,
+              status: r.status,
+              phase: r.phase,
+              outcome: r.outcome,
+              made: true,
+              reason: '',
+            })),
+          fromHere: {},
+        },
+        150,
+      ),
+    notifyRuns: () => wait({ going: 0, unsent: 0, sent: 0 }),
+    commandWrappers: (commandId) =>
+      wait(
+        SAMPLE_COMMANDS.filter((c) => COMMAND_OF[c.wrapperId] === commandId).map((c) => ({
+          wrapperId: c.wrapperId,
+          name: c.name,
+          label: c.label,
+          contexts: CONTEXTS[c.wrapperId],
+        })),
+      ),
+    runDetail: (id) => {
+      const r = runs.find((x) => String(x.id) === String(id));
+      if (!r) return Promise.reject(new ApiError(404, 'Not found in XNAT.'));
+      const status = runStatus(r);
+      const cmd = SAMPLE_COMMANDS.find((c) => c.wrapperId === r.wrapperId)!;
+      const key = r.session + (r.scan || '');
+      const target = `/archive/experiments/${r.session}${r.scan ? `/scans/${r.scan}` : ''}`;
+      const step = (s: string, at: number, message = '', by: string | null = null) => ({
+        status: s,
+        at,
+        message,
+        by,
+      });
+      const history = [step('Created', r.at, '', db.me.username)];
+      if (Date.now() - r.at >= 4000 && (!r.killed || r.killed - r.at >= 4000))
+        history.push(step('Running', r.at + 4000));
+      if (r.killed)
+        history.push(step('kill', r.killed, '', db.me.username), step('Killed', r.killed + 800));
+      else if (status === 'Complete' || status === 'Failed')
+        history.push(
+          step(
+            status,
+            r.at + (12 + (key.charCodeAt(key.length - 2) % 10)) * 1000,
+            status === 'Failed' ? 'Container exited with code 1' : '',
+          ),
+        );
+      const defaults = Object.fromEntries(
+        (SAMPLE_INPUTS[r.wrapperId] || []).map((i) => [i.name, i.default]),
+      );
+      const output = r.wrapperId === 9 ? 'NIFTI' : cmd.name;
+      return wait(
+        {
+          id: r.id,
+          status,
+          at: history[history.length - 1].at,
+          user: db.me.username,
+          image: cmd.image,
+          exitCode:
+            ({ Complete: '0', Failed: '1', Killed: '137' } as Record<string, string>)[status] ??
+            null,
+          redacted: false,
+          inputs: [
+            { name: cmd.root, value: target },
+            ...Object.entries({ ...defaults, ...r.inputs }).map(([name, value]) => ({
+              name,
+              value,
+            })),
+          ],
+          outputs: [
+            {
+              name: 'output',
+              label: output,
+              type: 'Resource',
+            },
+          ],
+          history,
+        },
+        150,
+      );
+    },
+    runLog: (id, file, since) => {
+      const r = runs.find((x) => String(x.id) === String(id));
+      if (!r) return Promise.reject(new ApiError(404, 'Not found in XNAT.'));
+      const lines = runLines(r, file);
+      const done = ['Complete', 'Failed', 'Killed'].includes(runStatus(r));
+      const from = since && !done ? Number(since) : 0;
+      return wait(
+        {
+          text: lines
+            .slice(from)
+            .map((l) => l + '\n')
+            .join(''),
+          since: done ? null : String(lines.length),
+          done,
+          whole: !since || done,
+          tooLarge: false,
+        },
+        120,
+      );
+    },
+    kill: (_project, id) => {
+      const r = runs.find((x) => String(x.id) === String(id));
+      if (!r) return Promise.reject(new ApiError(404, 'Not found in XNAT.'));
+      if (['Created', 'Running'].includes(runStatus(r))) r.killed = Date.now();
+      return wait({ ok: true }, 200);
+    },
+    launch,
     annotated: (eid) => {
       const scans = db.scans[eid] || [];
       const on = scans.find((x) => sampleHasImages(x) && !isRoutine(x));
@@ -1130,10 +1540,12 @@ function sampleSeed(db: SampleDb): StoredWorklist | null {
     id: 'sample-shared-qc',
     name: 'Brain MR protocol QA, November',
     kind: 'qc',
+    command: null,
     ask: '',
     filter: { ...EMPTY_FILTER, projects: ['NEURO_QA'] },
     createdBy: 'mlin',
     created: ago(30),
+    launchedAt: null,
     members: [
       { username: 'mlin', name: 'Mei Lin', role: 'owner' },
       { username: me, name: db.me.name, role: 'reader' },

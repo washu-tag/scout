@@ -1,5 +1,5 @@
-/* A session's page: its scans, files and derived data, one scan's page, and the DICOM header of
- a scan. */
+/* A session's page: its scans, files, derived data and runs, one scan's page, and the DICOM
+ header of a scan. */
 import { useEffect, useState } from 'react';
 import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from 'react';
 import type { Ctx } from './ctx';
@@ -18,6 +18,8 @@ import { projectRoles, xnatProject } from './inactive';
 import { LegacyLink, WorkstationModal, openWorkstation } from './links';
 import { pool } from './pool';
 import { remember } from './lists';
+import { RunMenu } from './process';
+import { SessionRuns, launchSummary, pendingOf, type Pending } from './runs';
 import { bySeries, isRoutine } from './scans';
 import type { DicomTag, FileEntry, FileGroup, Scan, Session } from './types';
 import { Failed, Icon, Loading, Mod, Modal, Pill, QTONE, Thumb, Tile, copy, useLoad } from './ui';
@@ -312,7 +314,7 @@ export function useAnnotations(
   return found.map((a) => ({ ...a, source: read.data?.get(a.scan.id) ?? null }));
 }
 
-export type SessionTab = 'scans' | 'files' | 'derived';
+export type SessionTab = 'scans' | 'files' | 'derived' | 'runs';
 
 export function SessionDetail({
   ctx,
@@ -323,15 +325,31 @@ export function SessionDetail({
   session: Session;
   tab?: SessionTab;
 }) {
-  const scans = useLoad(() => ctx.api.scans(session.id), [session.id], { keep: true });
-  const extras = useLoad(() => ctx.api.extras(session.id), [session.id], { keep: true });
-  const files = useLoad(() => ctx.api.files(session.id), [session.id], { keep: true });
+  // Bumped when one of the session's runs ends, which may have added to what it holds.
+  const [rev, setRev] = useState(0);
+  // Once the session's runs have been shown, they stay watched on every tab, so the page reads
+  // the session again when one of them ends.
+  const [watching, setWatching] = useState(false);
+  const scans = useLoad(() => ctx.api.scans(session.id), [session.id], {
+    refresh: rev,
+    keep: true,
+  });
+  const extras = useLoad(() => ctx.api.extras(session.id), [session.id], {
+    refresh: rev,
+    keep: true,
+  });
+  const files = useLoad(() => ctx.api.files(session.id), [session.id], {
+    refresh: rev,
+    keep: true,
+  });
   useEffect(() => remember(session.id), [session.id]);
   const x = extras.data || { assessors: [], resources: [] };
   const [tab, setTab] = useState<SessionTab>(first || 'scans');
+  if (tab === 'runs' && !watching) setWatching(true);
   const [ws, setWs] = useState(false);
   const [header, setHeader] = useState<Scan | null>(null);
   const [adding, setAdding] = useState(false);
+  const [pending, setPending] = useState<Pending | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const list = scans.data || [];
   const shownScan =
@@ -355,6 +373,7 @@ export function SessionDetail({
     ['scans', 'Scans', scans.data?.length],
     ['files', 'Files', files.data ? nFiles : undefined],
     ['derived', 'Derived data', extras.data ? x.assessors.length : undefined],
+    ['runs', 'Runs', undefined],
   ];
   return (
     <div className="detail-in s-detail">
@@ -407,6 +426,17 @@ export function SessionDetail({
               <Icon name="download" />
               Download
             </button>
+          )}
+          {ctx.me.canLaunch && (
+            <RunMenu
+              ctx={ctx}
+              sessions={[session]}
+              onLaunched={(command, r) => {
+                setPending(pendingOf(command.label, session.id, r));
+                setTab('runs');
+                ctx.toast(launchSummary(r));
+              }}
+            />
           )}
           <button
             className="btn primary"
@@ -545,6 +575,23 @@ export function SessionDetail({
         </div>
       )}
       {tab === 'files' && <Files ctx={ctx} session={session} scans={scans.data} files={files} />}
+      {(tab === 'runs' || watching) && (
+        <div hidden={tab !== 'runs'}>
+          <SessionRuns
+            ctx={ctx}
+            session={session}
+            pending={pending}
+            onLaunched={(p, r) => {
+              setPending(p);
+              ctx.toast(launchSummary(r));
+            }}
+            onEnded={() => {
+              ctx.api.refresh(session.id);
+              setRev((n) => n + 1);
+            }}
+          />
+        </div>
+      )}
       {tab === 'derived' && (
         <div className="panel">
           {x.assessors.length ? (

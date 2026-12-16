@@ -8,10 +8,13 @@ import type {
   DownloadPlan,
   DownloadProgress,
   DownloadRecord,
+  InputValues,
+  Launched,
   ListStore,
   Me,
   Member,
   Person,
+  Target,
   Worklist,
   WorklistItem,
   WorklistKind,
@@ -33,7 +36,7 @@ function readLists(): StoredWorklist[] {
   }
 }
 
-const TASKS: readonly string[] = ['qc', 'annotate'] satisfies WorklistKind[];
+const TASKS: readonly string[] = ['qc', 'annotate', 'process'] satisfies WorklistKind[];
 const NOT_A_TASK = 'That is not a valid task.';
 
 /* A download plan for the download tab, kept in this browser, which the tab shares with the page
@@ -105,6 +108,12 @@ export function localLists(
   me: Pick<Me, 'username' | 'name'>,
   directory: Person[],
   seed: StoredWorklist | null,
+  launch: (
+    wrapperId: number,
+    root: string,
+    targets: Target[],
+    inputs: InputValues,
+  ) => Promise<Launched>,
 ): ListStore {
   const now = () => new Date().toISOString();
   const fail = (status: number, message: string): never => {
@@ -171,10 +180,12 @@ export function localLists(
           id: w.id,
           name: w.name,
           kind: w.kind,
+          command: w.command,
           role: roleOf(w),
           createdBy: w.createdBy,
           createdByName: w.members.find((m) => m.username === w.createdBy)?.name || '',
           created: w.created,
+          launchedAt: w.launchedAt,
           people: w.members.length,
           counts: counts(w),
         })),
@@ -201,10 +212,12 @@ export function localLists(
         id,
         name: body.name,
         kind: body.kind,
+        command: body.command || null,
         ask: body.ask || '',
         filter: body.filter || {},
         createdBy: me.username,
         created: now(),
+        launchedAt: null,
         members: [{ username: me.username, name: me.name, role: 'owner' }],
         items,
         activity: [],
@@ -215,18 +228,27 @@ export function localLists(
     },
     updateList: async (id, patch) => {
       const w = get(id);
-      if (['name', 'kind'].some((k) => k in patch)) owner(w);
+      if (['name', 'kind', 'inputs', 'scans'].some((k) => k in patch)) owner(w);
       if (patch.name !== undefined) {
         w.name = patch.name;
         log(w, 'renamed', null, { name: patch.name });
       }
       if (patch.kind !== undefined) {
         if (!TASKS.includes(patch.kind)) fail(400, NOT_A_TASK);
-        const started = w.items.some((i) => i.state !== 'todo' || i.result);
-        if (started && patch.kind !== w.kind)
+        const command = patch.kind === 'process' ? patch.command || null : null;
+        const started = !!w.launchedAt || w.items.some((i) => i.state !== 'todo' || i.result);
+        if (started && (patch.kind !== w.kind || command?.wrapperId !== w.command?.wrapperId))
           fail(409, "Work has started on this worklist, so its task can't change.");
         w.kind = patch.kind;
-        log(w, 'task', null, { kind: w.kind });
+        w.command = command;
+        log(w, 'task', null, { kind: w.kind, command: w.command && w.command.label });
+      }
+      for (const key of ['inputs', 'scans'] as const) {
+        if (patch[key] === undefined) continue;
+        if (w.kind !== 'process' || !w.command)
+          fail(400, 'Only a processing worklist has command inputs.');
+        w.command = { ...w.command!, [key]: patch[key] };
+        log(w, key, null, null);
       }
       return done({ ok: true });
     },
@@ -331,6 +353,30 @@ export function localLists(
       });
       log(w, 'unshared', null, { with: who });
       return done({ ok: true });
+    },
+    launchList: async (id, targets, inputs) => {
+      const w = get(id);
+      if (w.kind !== 'process' || !w.command)
+        fail(400, 'Only a processing worklist launches a command.');
+      const at = now();
+      const r = await launch(w.command!.wrapperId, w.command!.root, targets, inputs);
+      const ids = r.launchIds || {};
+      const refused = r.refused || {};
+      const recorded = Object.keys(ids).length + Object.keys(refused).length > 0;
+      if (recorded) {
+        w.launchedAt = at;
+        for (const i of w.items)
+          if (i.id in ids || i.id in refused) {
+            i.launchedBy = me.username;
+            i.launchedAt = at;
+            i.launchId = ids[i.id] ?? null;
+            i.launchError = i.launchId ? null : (refused[i.id] ?? null);
+            i.launchTargets = r.scans?.[i.id] ?? null;
+          }
+        log(w, 'launched', null, { sessions: r.launched });
+        save();
+      }
+      return later({ ...r, launchedAt: recorded ? at : null, launchedBy: me.username });
     },
     findPeople: async (q) => {
       const s = q.trim().toLowerCase();

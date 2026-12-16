@@ -2606,7 +2606,211 @@ tr.sel td {
   gap: 12px;
   border-color: var(--indigo-line);
 }
-
+.run-log,
+.run-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.run-detail .label {
+  margin-bottom: 4px;
+}
+.run-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin: 0;
+  font-size: 13px;
+}
+.run-facts dt {
+  color: var(--muted);
+}
+.run-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.run-inputs {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+}
+.run-inputs > div {
+  display: contents;
+}
+.run-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.run-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The Run menu and the run sheet. */
+.menu-head {
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line-soft);
+}
+.cmd-choice,
+.sheet-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cmd-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cmd-card > span:not(.cmd-meta) {
+  flex: 1;
+  min-width: 0;
+}
+.cmd-meta {
+  margin-left: auto;
+  padding-left: 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cmd-fixed {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+}
+.sheet-on {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.cmd-about {
+  max-width: 48ch;
+  white-space: normal;
+}
+/* Runs: a table, with the launch or run picked open beside or below it. */
+.runs-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.runs-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.runs-split.open {
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+}
+@media (max-width: 1100px) {
+  .runs-split.open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.launch-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 16px;
+}
+.launch-runs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.launch-runs li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.launch-run {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  font-size: 13.5px;
+  text-align: left;
+  color: var(--ink);
+  cursor: pointer;
+}
+.launch-run:hover,
+.launch-run.on {
+  background: var(--sel);
+}
+.run-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bar);
+}
+.run-panel summary {
+  font-size: 13.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.run-panel details[open] summary {
+  margin-bottom: 10px;
+}
+.row-link {
+  color: var(--ink);
+  text-align: left;
+}
+.launch-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.seg-bar {
+  display: flex;
+  gap: 2px;
+  width: 90px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+.seg-bar i {
+  min-width: 4px;
+}
+.seg-bar i.t-emerald {
+  background: var(--emerald-ink);
+}
+.seg-bar i.t-rose {
+  background: var(--rose-ink);
+}
+.seg-bar i.t-amber {
+  background: var(--amber-ink);
+}
+.seg-bar i.t-indigo {
+  background: var(--indigo-ink);
+}
+.seg-bar i.t-slate {
+  background: var(--muted);
+}
 .live {
   display: inline-flex;
   align-items: center;
@@ -2621,7 +2825,44 @@ tr.sel td {
   border-radius: 999px;
   background: var(--emerald-ink);
 }
-
+/* A command's inputs, in the run sheet. */
+.inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.inp {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 13.5px;
+}
+.inp legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.inp-bool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.inp-about {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.inputs details summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.inputs details .inputs {
+  margin-top: 12px;
+}
 .task-panel h3 {
   display: inline-flex;
   gap: 8px;
@@ -4192,4 +4433,7 @@ button.col[disabled] {
   gap: 8px;
   text-transform: none;
   letter-spacing: 0;
+}
+.head-note {
+  max-width: 34ch;
 }
