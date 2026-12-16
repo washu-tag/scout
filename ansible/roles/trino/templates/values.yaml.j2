@@ -91,6 +91,7 @@ jmx:
   enabled: true
   registryPort: 9080
   serverPort: 9081
+  # Exporter filter and resources mirror deploy/base/trino/_shared-metrics.
   exporter:
     enabled: true
     image: bitnamilegacy/jmx-exporter:{{ trino_jmx_exporter_version }}
@@ -101,6 +102,13 @@ jmx:
       startDelaySeconds: 30
       ssl: false
       lowercaseOutputName: false
+      includeObjectNames:
+        - "java.lang:type=Memory"
+        - "trino.execution:name=QueryManager"
+        - "trino.execution.executor.dedicated:*"
+        - "trino.memory:*"
+        - "io.trino.filesystem.s3:*"
+    resources: {{ trino_jmx_exporter_resources | to_json }}
 
 # Coordinator configuration
 # JVM heap = trino_coordinator_max_heap, pod memory limit = 2x heap for off-heap overhead

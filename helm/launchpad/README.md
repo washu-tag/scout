@@ -31,7 +31,8 @@ In-app notices (ADR 0043) are off unless `notifications.enabled` is set. Then th
 launchpad reads `LAUNCHPAD_DATABASE_URL` from `notifications.database.existingSecret`,
 and a second sidecar, with the catalog sidecar's image and ClusterRole, collects
 ConfigMaps labelled `launchpad.scout.xnat.org/notifications: "true"` into
-`/app/config/notification-senders`. Sender guide:
+`/app/config/notification-senders`. On aws, `notifications.database.rdsIamAuth` logs in with RDS IAM
+auth tokens instead of a password (`deploy/required-secrets.md`). Sender guide:
 `docs/source/customize/launchpad-notifications.md`.
 
 Everything else (`auth.*`, ingress, favicon route, image, probes) is conventional and

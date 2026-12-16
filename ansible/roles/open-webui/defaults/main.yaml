@@ -2,10 +2,9 @@
 # Open WebUI and Ollama role defaults
 # User-configurable settings are in inventory.yaml
 
-# Helm configuration
-open_webui_helm_repo_name: open-webui
-open_webui_helm_repo_url: https://helm.openwebui.com/
-open_webui_helm_chart_name: open-webui
+# Helm configuration. The upstream chart's OCI copy (the same package as
+# helm.openwebui.com, whose index.yaml has been served empty).
+open_webui_chart_oci_ref: oci://ghcr.io/open-webui/helm-charts/open-webui
 open_webui_helm_release_name: open-webui
 
 # Local Helm chart for the post-deploy bootstrap Job (admin user, filter
