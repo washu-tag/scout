@@ -104,8 +104,7 @@ notifications:
 # The platform's name in the brand label, tab titles, rail and dialogs. Empty is XNAT.
 productName: XNAT
 
-# The site's name (e.g. "synthetic"), shown beside productName and in the home
-# page's welcome. Empty shows "local" beside productName and "Welcome to <productName>".
+# The site's name (e.g. "synthetic"), shown beside productName. Empty shows "local".
 scoutEnv: ''
 
 # Name of the institution/organization running this deployment, shown in the

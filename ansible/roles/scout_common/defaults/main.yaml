@@ -39,8 +39,8 @@ scout_docs_latest_url: https://washu-scout.readthedocs.io/en/latest
 product_name: XNAT
 
 # The site's name (e.g. "synthetic"): the label beside product_name on the
-# launchpad, its welcome, and the Terms of Use title. Empty shows "local" in the
-# label and product_name elsewhere.
+# launchpad, and the Terms of Use title. Empty shows "local" in the label and
+# product_name in the title.
 scout_env: ''
 
 # What roles read: product_name and scout_env trimmed, XNAT for an empty

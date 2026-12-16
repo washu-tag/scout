@@ -887,8 +887,8 @@ scout_docs_url: https://washu-scout.readthedocs.io/en/v4.0.0
 
 Users see the platform called XNAT in the launchpad, on the sign-in, Terms of Use
 and sign-in error pages, in account and alert emails, and in report-viewer.
-`product_name` renames it. The Terms of Use title and the launchpad's welcome use
-the site's name, `scout_env`, when it is set. Renaming the platform doesn't ask
+`product_name` renames it. The Terms of Use title uses the site's name,
+`scout_env`, when it is set. Renaming the platform doesn't ask
 users to accept the Terms of Use again.
 
 Both names may hold only ASCII letters, digits, spaces and `. , - ( )`, must start

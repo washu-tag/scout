@@ -12,7 +12,6 @@ export default async function Home() {
       model={await requestModel()}
       productName={productName()}
       environment={process.env.SCOUT_ENV ?? 'local'}
-      siteName={process.env.SCOUT_ENV || productName()}
       showDeveloperCredit={showDeveloperCredit()}
       deployerName={process.env.DEPLOYER_NAME}
     />
