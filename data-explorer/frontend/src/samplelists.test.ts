@@ -11,9 +11,11 @@ const directory = [
 
 beforeEach(() => localStorage.clear());
 
+const noLaunch = async () => ({ launched: 0, failed: 0, messages: [] });
+
 describe('worklists kept in this browser', () => {
   const create = async (sessions = ['E1', 'E2', 'E3']) => {
-    const lists = localLists(me, directory, null);
+    const lists = localLists(me, directory, null, noLaunch);
     const { id } = await lists.createList({
       name: 'QC',
       kind: 'qc',
@@ -32,7 +34,7 @@ describe('worklists kept in this browser', () => {
       people: 1,
       counts: { total: 3, todo: 3 },
     });
-    await expect(localLists(me, directory, null).lists()).resolves.toHaveLength(1);
+    await expect(localLists(me, directory, null, noLaunch).lists()).resolves.toHaveLength(1);
   });
 
   it('hands out the next open session, then the reader’s own', async () => {
@@ -64,7 +66,7 @@ describe('worklists kept in this browser', () => {
       'scout-data-explorer-worklists',
       JSON.stringify([{ id: 'r', name: 'Old', kind: 'review', items: [] }]),
     );
-    const lists = localLists(me, directory, null);
+    const lists = localLists(me, directory, null, noLaunch);
     expect(await lists.lists()).toEqual([]);
     await expect(
       lists.createList({ name: 'R', kind: 'review' as WorklistKind, items: [{ session: 'E1' }] }),
@@ -91,7 +93,12 @@ describe('worklists kept in this browser', () => {
 
   it('hides worklists from people they are not shared with', async () => {
     const { id } = await create();
-    const other = localLists({ username: 'tnguyen', name: 'Tuan Nguyen' }, directory, null);
+    const other = localLists(
+      { username: 'tnguyen', name: 'Tuan Nguyen' },
+      directory,
+      null,
+      noLaunch,
+    );
     expect(await other.lists()).toEqual([]);
     await expect(other.list(id)).rejects.toBeInstanceOf(ApiError);
   });

@@ -1,5 +1,6 @@
-"""Data Explorer's Postgres: one connection pool for every record the app keeps, and its schema,
-brought up to date a version at a time when the app starts."""
+"""Data Explorer's Postgres: one connection pool for every record the app keeps, a connection of
+its own for each worklist launch's lock, and its schema, brought up to date a version at a time
+when the app starts."""
 
 from uuid import UUID
 
@@ -26,11 +27,13 @@ CREATE TABLE people (
 CREATE TABLE worklists (
     id uuid PRIMARY KEY,
     name text NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('qc', 'annotate')),
+    kind text NOT NULL CHECK (kind IN ('qc', 'annotate', 'process')),
+    command jsonb,
     ask text NOT NULL DEFAULT '',
     filter jsonb NOT NULL DEFAULT '{}',
     created_by text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now()
+    created_at timestamptz NOT NULL DEFAULT now(),
+    launched_at timestamptz
 );
 CREATE TABLE members (
     worklist_id uuid NOT NULL REFERENCES worklists ON DELETE CASCADE,
@@ -52,6 +55,11 @@ CREATE TABLE items (
     done_by text,
     done_at timestamptz,
     result jsonb,
+    launched_by text,
+    launched_at timestamptz,
+    launch_id text,
+    launch_error text,
+    launch_targets jsonb,
     PRIMARY KEY (worklist_id, session_id)
 );
 CREATE INDEX items_position_idx ON items (worklist_id, position);
@@ -94,12 +102,30 @@ CREATE TABLE access_requests (
     asked_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project, username)
 );
+CREATE TABLE launches (
+    id uuid PRIMARY KEY,
+    username text NOT NULL,
+    launched_at timestamptz NOT NULL DEFAULT now(),
+    projects jsonb NOT NULL,
+    launch_ids text[] NOT NULL DEFAULT '{}'
+);
+CREATE INDEX launches_ids_idx ON launches USING gin (launch_ids);
+CREATE INDEX launches_user_idx ON launches (username, launched_at);
+CREATE TABLE run_notices (
+    username text NOT NULL,
+    launch text NOT NULL,
+    claimed_at timestamptz NOT NULL DEFAULT now(),
+    sent_at timestamptz,
+    failures integer NOT NULL DEFAULT 0,
+    PRIMARY KEY (username, launch)
+);
 """,
 )
 
 
 class Database:
     def __init__(self, url: str):
+        self.url = url
         self.kwargs = {
             "row_factory": dict_row,
             "connect_timeout": 3,
@@ -132,6 +158,12 @@ class Database:
 
     def connection(self):
         return self.pool.connection()
+
+    async def own_connection(self) -> psycopg.AsyncConnection:
+        """A connection of its own, outside the pool, for a session that holds one for long."""
+        return await psycopg.AsyncConnection.connect(
+            self.url, autocommit=True, **self.kwargs
+        )
 
 
 def uuid_or_404(value, message: str) -> UUID:

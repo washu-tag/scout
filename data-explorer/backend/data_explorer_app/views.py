@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from . import search, xnat
+from . import process, search, xnat
 from .search import (
     EXTRA_COLUMNS,
     INACTIVE_ID,
@@ -680,6 +680,31 @@ async def session_scans(
                     "desc": str(r.get("desc") or "")[:200],
                 }
     return {s: list(scans.values()) for s, scans in out.items()}, list(skipped)
+
+
+async def not_picked(
+    viewer: Viewer, words: str, targets: list[tuple[str, str | None]]
+) -> set[tuple[str, str]]:
+    """The scan targets a worklist's choice of scans doesn't take, read from one search per
+    session type."""
+    asked = sorted({s for s, scan in targets if scan is not None})
+    if not words or not asked:
+        return set()
+    found, skipped = await session_scans(viewer, asked)
+    unread = sorted(set(asked) - found.keys())
+    if skipped and unread:
+        kinds = await search.placed(viewer, unread)
+        if any(k.get("xsiType") in skipped for k in kinds.values()):
+            raise HTTPException(
+                502, "XNAT failed to list the scans of some of these sessions."
+            )
+    taken = {
+        (s, x["id"])
+        for s, scans in found.items()
+        for x in scans
+        if process.picks(words, x)
+    }
+    return {(s, scan) for s, scan in targets if scan is not None} - taken
 
 
 async def scan_types(viewer: Viewer, ids: list[str]) -> dict:

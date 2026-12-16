@@ -2,20 +2,27 @@
 and every read is narrowed to the sessions the reader's own XNAT access shows, so sharing a
 worklist never shares images. Owners share, assign and change the task; readers work items."""
 
+import contextlib
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
 from . import xnat
-from .db import Database, iso, uuid_or_404
+from .db import OUTAGES, Database, iso, uuid_or_404
+from .process import check_inputs
 from .search import MAX_SESSIONS
 
-KINDS = ("qc", "annotate")
+KINDS = ("qc", "annotate", "process")
+# What a processing worklist's command runs on: each session, or scans in each session.
+LEVELS = ("session", "scan")
 ROLES = ("owner", "reader")
 STATES = ("todo", "done", "skipped")
+LAUNCHING = "A launch from this worklist is still starting. Try again in a moment."
 QUALITY = ("usable", "questionable", "unusable")
 MAX_JSON = 16 * 1024
 NOT_SHARED = "This worklist does not exist or is not shared with you."
@@ -47,6 +54,26 @@ def _username(value) -> str:
     if not isinstance(value, str) or not xnat.USERNAME.match(value):
         raise _bad("That is not a valid username.")
     return value
+
+
+def _command(kind: str, command) -> dict | None:
+    if kind != "process":
+        return None
+    if not isinstance(command, dict) or not isinstance(command.get("wrapperId"), int):
+        raise _bad("A processing worklist needs an XNAT command.")
+    out = {"wrapperId": command["wrapperId"]}
+    for key in ("name", "label", "description", "image", "root"):
+        out[key] = _text(command.get(key) or "", 500, "command")
+    level = command.get("level") or "session"
+    if level not in LEVELS:
+        raise _bad("That is not a valid command.")
+    if level != "session":
+        out["level"] = level
+    if command.get("inputs"):
+        out["inputs"] = check_inputs(command["inputs"], out["root"])
+    if command.get("scans"):
+        out["scans"] = _text(command["scans"], 500, "choice of scans")
+    return _json(out, "command")
 
 
 def _result(value) -> dict | None:
@@ -119,8 +146,8 @@ class Worklists:
         async with self.connection() as conn:
             rows = await (
                 await conn.execute(
-                    """SELECT w.id, w.name, w.kind, w.created_by, w.created_at, m.role,
-                          coalesce(pc.name, '') AS created_by_name,
+                    """SELECT w.id, w.name, w.kind, w.command, w.created_by, w.created_at,
+                          w.launched_at, m.role, coalesce(pc.name, '') AS created_by_name,
                           (SELECT count(*) FROM members x WHERE x.worklist_id = w.id) AS people,
                           count(i.session_id) AS total,
                           count(*) FILTER (WHERE i.state = 'todo') AS todo,
@@ -140,10 +167,12 @@ class Worklists:
                 "id": str(r["id"]),
                 "name": r["name"],
                 "kind": r["kind"],
+                "command": r["command"],
                 "role": r["role"],
                 "createdBy": r["created_by"],
                 "createdByName": r["created_by_name"],
                 "created": iso(r["created_at"]),
+                "launchedAt": iso(r["launched_at"]),
                 "people": r["people"],
                 "counts": {
                     k: r[k] for k in ("total", "todo", "done", "skipped", "mine")
@@ -159,6 +188,7 @@ class Worklists:
         kind = body.get("kind")
         if kind not in KINDS:
             raise _bad("That is not a valid task.")
+        command = _command(kind, body.get("command"))
         ask = _text(body.get("ask") or "", 500, "request")
         flt = _json(body.get("filter") or {}, "filter")
         items = body.get("items")
@@ -192,9 +222,17 @@ class Worklists:
         wid = uuid4()
         async with self.connection() as conn, conn.transaction():
             await conn.execute(
-                "INSERT INTO worklists (id, name, kind, ask, filter, created_by)"
-                " VALUES (%s, %s, %s, %s, %s, %s)",
-                (wid, name, kind, ask, Jsonb(flt), username),
+                "INSERT INTO worklists (id, name, kind, command, ask, filter, created_by)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    wid,
+                    name,
+                    kind,
+                    Jsonb(command) if command else None,
+                    ask,
+                    Jsonb(flt),
+                    username,
+                ),
             )
             await conn.execute(
                 "INSERT INTO members (worklist_id, username, role, added_by)"
@@ -293,10 +331,12 @@ class Worklists:
             "id": str(w["id"]),
             "name": w["name"],
             "kind": w["kind"],
+            "command": w["command"],
             "ask": w["ask"],
             "filter": w["filter"],
             "createdBy": w["created_by"],
             "created": iso(w["created_at"]),
+            "launchedAt": iso(w["launched_at"]),
             "role": role,
             "members": [dict(m) for m in members],
             "hidden": len(items) - len(shown),
@@ -310,6 +350,11 @@ class Worklists:
                     "doneBy": i["done_by"],
                     "doneAt": iso(i["done_at"]),
                     "result": i["result"],
+                    "launchedBy": i["launched_by"],
+                    "launchedAt": iso(i["launched_at"]),
+                    "launchId": i["launch_id"],
+                    "launchError": i["launch_error"],
+                    "launchTargets": i["launch_targets"],
                 }
                 for i in shown
             ],
@@ -330,11 +375,24 @@ class Worklists:
         wid = _id(worklist_id)
         async with self.connection() as conn, conn.transaction():
             role = await self._role(conn, wid, username)
-            changes = {k: body[k] for k in ("name", "kind") if k in body}
+            changes = {
+                k: body[k]
+                for k in ("name", "kind", "command", "inputs", "scans")
+                if k in body
+            }
             if not changes:
                 return
             if role != "owner":
                 raise HTTPException(403, "Only an owner of this worklist can do that.")
+            if {"kind", "command", "inputs", "scans"} & changes.keys():
+                free = await (
+                    await conn.execute(
+                        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS got",
+                        (str(wid),),
+                    )
+                ).fetchone()
+                if not free["got"]:
+                    raise HTTPException(409, LAUNCHING)
             if "name" in changes:
                 name = _text(changes["name"], 200, "name", empty=False)
                 await conn.execute(
@@ -345,9 +403,10 @@ class Worklists:
                 kind = changes["kind"]
                 if kind not in KINDS:
                     raise _bad("That is not a valid task.")
+                command = _command(kind, changes.get("command"))
                 old = await (
                     await conn.execute(
-                        """SELECT kind, EXISTS (
+                        """SELECT kind, command, launched_at IS NOT NULL OR EXISTS (
                                SELECT 1 FROM items WHERE worklist_id = w.id
                                AND (state <> 'todo' OR coalesce(result, 'null') <> 'null')
                            ) AS started
@@ -355,15 +414,132 @@ class Worklists:
                         (wid,),
                     )
                 ).fetchone()
-                if old["started"] and old["kind"] != kind:
+                if old["started"] and (old["kind"], old["command"]) != (kind, command):
                     raise HTTPException(
                         409,
                         "Work has started on this worklist, so its task can't change.",
                     )
                 await conn.execute(
-                    "UPDATE worklists SET kind = %s WHERE id = %s", (kind, wid)
+                    "UPDATE worklists SET kind = %s, command = %s WHERE id = %s",
+                    (kind, Jsonb(command) if command else None, wid),
                 )
-                await self._event(conn, wid, username, "task", detail={"kind": kind})
+                await self._event(
+                    conn,
+                    wid,
+                    username,
+                    "task",
+                    detail={"kind": kind, "command": command and command["label"]},
+                )
+            runs_with = {k: changes[k] for k in ("inputs", "scans") if k in changes}
+            if runs_with:
+                row = await (
+                    await conn.execute(
+                        "SELECT command FROM worklists WHERE id = %s AND kind = 'process'"
+                        " FOR UPDATE",
+                        (wid,),
+                    )
+                ).fetchone()
+                if not row or not row["command"]:
+                    raise _bad("Only a processing worklist has command inputs.")
+                command = _command("process", {**row["command"], **runs_with})
+                await conn.execute(
+                    "UPDATE worklists SET command = %s WHERE id = %s",
+                    (Jsonb(command), wid),
+                )
+                for key in runs_with:
+                    await self._event(conn, wid, username, key)
+
+    async def launching(self, username: str, worklist_id: str) -> tuple[dict, set[str]]:
+        """What a member launches from a processing worklist: its command, and its sessions."""
+        wid = _id(worklist_id)
+        async with self.connection() as conn:
+            await self._role(conn, wid, username)
+            w = await (
+                await conn.execute(
+                    "SELECT kind, command FROM worklists WHERE id = %s", (wid,)
+                )
+            ).fetchone()
+            items = await (
+                await conn.execute(
+                    "SELECT session_id FROM items WHERE worklist_id = %s", (wid,)
+                )
+            ).fetchall()
+        if w["kind"] != "process" or not w["command"]:
+            raise _bad("Only a processing worklist launches a command.")
+        return w["command"], {i["session_id"] for i in items}
+
+    @asynccontextmanager
+    async def launch_lock(self, worklist_id: str) -> AsyncIterator[None]:
+        """Holds the worklist's launch lock for one launch, on a connection of its own outside the
+        pool, so its command can't change and no other launch from it starts meanwhile, and the
+        pool stays free for other requests. Postgres lets it go should the connection drop.
+        """
+        wid = _id(worklist_id)
+        async with await self.db.own_connection() as conn:
+            got = await (
+                await conn.execute(
+                    "SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS got",
+                    (str(wid),),
+                )
+            ).fetchone()
+            if not got["got"]:
+                raise HTTPException(409, LAUNCHING)
+            try:
+                yield
+            finally:
+                # A connection that dropped took the lock with it; its answer stands.
+                with contextlib.suppress(*OUTAGES):
+                    await conn.execute(
+                        "SELECT pg_advisory_unlock(hashtextextended(%s, 0))",
+                        (str(wid),),
+                    )
+
+    async def launched(
+        self,
+        username: str,
+        worklist_id: str,
+        launch_ids: dict[str, str],
+        refused: dict[str, str],
+        scans: dict[str, dict],
+        count: int,
+        at: datetime,
+    ) -> str | None:
+        """Records a member's launch: when it started and who launched each session, with the
+        bulk launch XNAT ran it in, or why XNAT started nothing on it, and for a scan command the
+        scans XNAT took and refused."""
+        wid = _id(worklist_id)
+        async with self.connection() as conn, conn.transaction():
+            await self._role(conn, wid, username)
+            row = await (
+                await conn.execute(
+                    "UPDATE worklists SET launched_at = %s WHERE id = %s"
+                    " RETURNING launched_at",
+                    (at, wid),
+                )
+            ).fetchone()
+            rows = [
+                (
+                    username,
+                    at,
+                    launch_ids.get(s),
+                    None if s in launch_ids else refused.get(s),
+                    Jsonb(scans[s]) if s in scans else None,
+                    wid,
+                    s,
+                )
+                for s in {**launch_ids, **refused}
+            ]
+            async with conn.cursor() as cur:
+                await cur.executemany(
+                    "UPDATE items SET launched_by = %s, launched_at = %s, launch_id = %s,"
+                    " launch_error = %s, launch_targets = %s"
+                    " WHERE worklist_id = %s AND session_id = %s",
+                    rows,
+                )
+            await self._event(
+                conn, wid, username, "launched", detail={"sessions": count}
+            )
+        return iso(row["launched_at"])
 
     async def delete(self, username: str, worklist_id: str) -> None:
         wid = _id(worklist_id)

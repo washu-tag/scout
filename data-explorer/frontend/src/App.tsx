@@ -11,6 +11,7 @@ import { fmt } from './format';
 import { errorText } from './http';
 import { INACTIVE } from './inactive';
 import { fromPath, normalize, toPath, type Go, type Route } from './route';
+import { RunsButton, RunsPage, useRunNotices } from './runs';
 import type { Api, Me, Project } from './types';
 import {
   Broken,
@@ -45,6 +46,7 @@ const TITLES: Partial<Record<Route['view'], string>> = {
   find: 'Find sessions · Data Explorer',
   download: 'Download · Data Explorer',
   downloads: 'Downloads · Data Explorer',
+  runs: 'Runs · Data Explorer',
 };
 
 const NO_PROJECTS: Project[] = [];
@@ -155,6 +157,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     [],
   );
 
+  const watchRuns = useRunNotices(api, !!me.notices);
   const [savingQuality, setSavingQuality] = useState<ReadonlySet<string>>(() => new Set());
   const confirmed = useRef<Record<string, string>>({});
   const saving = useRef(new Set<string>());
@@ -195,6 +198,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     () => ({
       api,
       me,
+      watchRuns,
       projects: projects || NO_PROJECTS,
       counts: counts.data ?? (counts.error ? {} : null),
       route,
@@ -215,6 +219,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
     [
       api,
       me,
+      watchRuns,
       projects,
       counts.data,
       counts.error,
@@ -264,6 +269,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
   if (route.view === 'find') crumbs.push({ key: 'find', label: 'Find sessions' });
   if (route.view === 'download') crumbs.push({ key: 'download', label: 'Download' });
   if (route.view === 'downloads') crumbs.push({ key: 'downloads', label: 'Downloads' });
+  if (route.view === 'runs') crumbs.push({ key: 'runs', label: 'Runs' });
   if (worklist)
     crumbs.push({
       key: 'worklist',
@@ -418,6 +424,12 @@ export default function App({ api, me }: { api: Api; me: Me }) {
         <DownloadsPage ctx={ctx} />
       </div>
     );
+  else if (route.view === 'runs')
+    body = (
+      <div className="page">
+        <RunsPage key={route.k} ctx={ctx} />
+      </div>
+    );
   else if (route.view === 'download') body = null;
   else if (route.view === 'worklist') body = <WorklistPage ctx={ctx} />;
   else
@@ -527,6 +539,7 @@ export default function App({ api, me }: { api: Api; me: Me }) {
             <kbd>⌘K</kbd>
           </button>
           {me.showDownloads && <DownloadsButton ctx={ctx} />}
+          <RunsButton ctx={ctx} />
           <WorklistsButton ctx={ctx} />
           <span className="bar-actions" ref={setBarSlot} />
           {projects && route.view !== 'find' && (

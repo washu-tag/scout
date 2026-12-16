@@ -18,8 +18,9 @@ and namespace use the `data-explorer` id too.
   session's scans, files, thumbnails and DICOM header, a project's people, the prearchive), all
   sending only the signed-in user's token for XNAT (`xnat-audience`, got by token exchange). The
   page has no general way to XNAT: every XNAT path the backend reads is on an allowlist. No service account. Its writes to XNAT, each as the signed-in user so XNAT
-  decides who may: adding and removing project members, archiving or deleting a session in the
-  prearchive, and setting a scan's quality.
+  decides who may: launching Container Service commands (off unless `processing.launch=true`),
+  adding and removing project members, archiving or deleting a session in the prearchive, and
+  setting a scan's quality.
   Downloads stream through the backend as attachments, so they need no separate XNAT sign-in.
   Links into XNAT's own pages show only to holders of the realm role `legacy-xnat` (the keycloak
   role's `keycloak_legacy_xnat_groups`): the app's fragment asks for the offered `legacy-xnat`
@@ -67,8 +68,174 @@ and namespace use the `data-explorer` id too.
   the worklist; a scan takes one rating at a time from any control, Scan QC's or the scan
   page's, while every control for it waits, also when the reader leaves and comes back, one XNAT
   refuses gives way to the scan's last rating XNAT took, and a verdict waits until every rating
-  of the session is written and its scans are read), or **Annotate** (opens the session in XNAT Workstation and counts the SEG,
-  RTSTRUCT and SR scans saved there).
+  of the session is written and its scans are read), **Annotate** (opens the session in XNAT Workstation and counts the SEG,
+  RTSTRUCT and SR scans saved there), or **Process** (an XNAT Container Service command run on every session, below).
+- **Processing** runs XNAT Container Service commands as the signed-in user. Run status is read
+  from the containers XNAT shows the user, each with who launched it: their own, and everyone's in
+  projects they own. A launch from a worklist is one request to the backend, which checks the
+  launcher is a member and can open each session, launches the worklist's command (holding the
+  worklist's launch lock meanwhile, so its command, inputs and choice of scans can't change and no
+  second launch from it
+  starts until XNAT answers) and records on each session who launched
+  it, with the bulk launch XNAT ran it in, or XNAT's reason when it took no run for it. One rule says when a
+  launch is done, used by the worklist, the session's Runs tab and the Runs page (`settle` in
+  `runmodel.ts`): it is going while any of its targets is going or an expected target (the scans
+  or session the launch took) has no workflow in XNAT yet, and settled once every expected target
+  has a final run, ended without one, or was refused. Its targets come from
+  `/api/process/launches`, asked only about launches not settled yet, at most 200 a request; a
+  read that fails is said, with a way to try again. A target XNAT gave up on before a run shows as not
+  started beside the ones still going; once settled, a session with one did not start, with
+  XNAT's reason, and is offered for a rerun. Once settled, an item shows how the runs of its own
+  launch ended, picked by launch ID, never a later run of another launch. A member sees another
+  member's launch as starting until it settles, then as its runs ended, read from its targets
+  where XNAT hides the runs.
+  While waiting on XNAT a page asks about its launches not settled yet every 3 seconds for 2
+  minutes, then every 30, and never while its last read is still out; only the latest read, after the launches asked change or are cleared, is kept or ends that wait; it reads the runs
+  themselves every 8 seconds while a run or launch is going, else every minute. Each run carries the backend's reading of its status, going or over and how it
+  ended, and a status it doesn't know counts as going. Container Service starts runs from a
+  queue, and one that fails before it starts (staging) leaves no container, only its XNAT
+  workflow, failed, with the reason in its details and the launch ID as its job ID. The backend
+  reads a launch's targets from those workflows (`/api/process/launches`): one call per launch to
+  the batch launch plugin's listing, filtered by that launch's `jobId`, as the user, read back to
+  a day before the launch where the page knows when it was made (a worklist item's launch, or one
+  made in that tab), else over the last 90 days; each target with its session, status and
+  whether its container was made; a target
+  that ended without a container did not start, with that reason. The same listing for the same
+  user is answered from memory for a few seconds, so several tabs asking at once make one call.
+  Commands come from asking XNAT what runs on each session type and
+  on each scan type, since XNAT lists a command made for scans only for a scan type (and its
+  children); a site can limit them with `processing.commands`, a list of Container Service
+  wrapper or command names.
+  Container Service's own per-project on/off switch doesn't apply here: 3.9 never checks it at
+  launch, only for XNAT's own menus. The scan types are those the scans of up to 20 of the chosen
+  sessions hold, at most 10 per project; where none of a project's sessions could be read, the
+  type that goes with the session type (`xnat:mrScanData` for `xnat:mrSessionData`). A type XNAT
+  doesn't know counts as having no commands. A launch sends only the scans whose type XNAT lists
+  the command for, asking once per type and at most 40 types a launch, and says how many it left
+  out. A scan command runs once per scan, on every scan of each session or on those whose type or
+  series description holds one of the words the owner keeps on the worklist; rerunning one runs
+  only the scans whose last run failed or that did not start, and a session with none left to
+  rerun (a later launch redid them) is left out rather than rerun on every scan. A processing worklist reads
+  its runs project by project; a project XNAT fails to list is named, read again every 10
+  seconds (8 while a run or launch is going), and its sessions aren't offered a launch until it lists them again. A worklist keeps,
+  for each session, the scans its latest launch took and those XNAT refused. Scans whose
+  IDs hold spaces or commas are left out. A
+  worklist runs its command on the sessions not run yet, reruns the ones that failed, were
+  cancelled or did not start, and, with a caution that it adds output, runs the complete ones
+  again, as it does, with a caution that XNAT hasn't started them, the ones still going whose
+  target has no workflow in XNAT yet (not one queued in Container Service, or another member's run
+  the reader can't see; the reader decides, nothing waits on a clock). For a scan command that
+  starts only the scans the launch took with no workflow yet, and only once the runs of that
+  launch name the scan of each workflow it has, since XNAT's workflow listing doesn't name a
+  scan; until a queued workflow has its run, nothing is offered, nor is a scan or session that a run of a launch neither listing names is on, since that run may be the target. The scans a rerun or a start
+  again runs on are fixed when its run sheet opens, and a sheet left with none of a session's
+  scans offers no run, never every scan. A launch sends every target to the backend in one
+  request, up to 1,000 sessions, its scans grouped by session (one too large for the 1 MiB
+  request body is refused, and the run sheet says so), and the backend asks XNAT for one bulk
+  launch per project with all of that project's sessions or scans. The Run menu on a
+  session's page and on a selection lists the commands last launched in the project and those for
+  the sessions, each opening one run sheet that also lists every command with a search. Sessions
+  in projects where the user is a collaborator are skipped, since Container Service accepts their
+  launch but never starts it. A session's Runs tab lists every run on the session that XNAT shows
+  the user, of any command and launcher, newest first; the run picked shows its log, its inputs
+  and history, cancel and Run again, which starts from the inputs the run ran with where XNAT
+  shows them. A launch from the page shows there at once, as starting, until it settles; targets
+  XNAT refused, or gave up on before a run, say why. Once the
+  Runs tab has been shown, the session's runs stay watched on every tab, and when one of them
+  ends the page reads its scans, files and derived data again; the browser
+  keeps those, a project's people and the prearchive for 30 seconds.
+  Runs are named from `/xapi/commands/{id}`, with the wrapper's name added where two of a
+  command's wrappers share a label, and dated by the first entry of their history, which Container
+  Service writes when it makes the run. The Runs page (`/runs`, always in the top bar) lists the
+  user's runs of the last 90 days, or everyone's in the projects they can read, in every project.
+  It needs the batch launch plugin with `jobId` in its workflow listing: one `POST /xapi/workflows`
+  lists the user's Container Service workflows of the last 90 days (or everyone's they may see)
+  in every project (the newest 5,000; the page says when older ones are left out), each with its
+  project and its bulk launch (`jobId`), then `/xapi/projects/{p}/containers` is read only in the
+  projects those name, keeping the runs of those workflows; it never uses Container Service's
+  site-wide listings. The backend reads at most six of these workflow and run listings from XNAT
+  at once, over every request, the notice check's included. Without the plugin the page says so, and session and project runs still
+  show. Runs are grouped by launch. Each launch made from Data Explorer (a Run, a worklist launch
+  or a rerun) is kept in Postgres (`launches`) with the projects it goes to, written before the
+  first bulk launch goes out, then each project's bulk launch ID and how many targets XNAT took
+  in it as XNAT answers (none where XNAT refused the project), who made it and when; a project
+  the request didn't hear from is settled as taking nothing when the request ends, or as the app
+  starts. It shows as one row listing its projects. A launch made elsewhere, as in XNAT's
+  own pages, shows one row per bulk launch, by the job ID Container Service gives every run of
+  one bulk launch in a project (a project's or session's runs read it from the plugin's listing
+  of that project's workflows of the last 90 days); a run without one is a launch of its own.
+  Rows come from the launches' workflows as well as their runs, so a launch whose targets all
+  ended before a run still shows. Each target has one state: its run's where XNAT shows one,
+  else its workflow's, and its workflow's too where the run was read going but the workflow has
+  since ended (a workflow ends a few seconds after its run, as it finalizes); one that ended
+  without a run did not start. A launch's targets on a session are resolved once into records
+  of that state, one per workflow or run XNAT shows, however often its listings repeat one (its workflow and run listings may be read
+  at different moments, so a run whose workflow a read missed is still a target, and a run takes the launch of the workflow it names where its own listing missed it), with one for
+  each target it expected that has neither yet and each XNAT refused, and everything reads them or the runs as they stand: a worklist item's state (its
+  going run, else the worst way its targets ended, so a target known only by its workflow
+  counts), the run tables, waits and polling, and which scans a rerun, a start again or a cancel
+  takes, on a worklist, a session's Runs tab and the Runs page, where that state also settles a
+  launch and gives a row's progress and its Running and Failed filters; a launch from Data Explorer also counts the targets XNAT took that aren't listed
+  yet as starting, and is going while one of its projects is still to answer, from what the
+  server keeps of it, whichever tab made it, shown only for the projects the reader can read
+  (all of them to its launcher). A launch the address names is read whole by its launch ID, with
+  what it expects found by that ID too, so it waits for targets XNAT took before any workflow is
+  listed, and so are the other bulk launches the reader can read of the launch from Data
+  Explorer it was made in, which its row waits on too, whether the listing has them or not; its row, its filters and the wait on it all read one settlement of it, from that read
+  where there is one, else from the listing. Once a named launch settles, the runs are listed again at once, after
+  any listing still out, and the Runs page lists them every 8 seconds while any launch, as its
+  records stand, is going, else every minute. The launch picked shows its runs and its targets that did not start, with
+  XNAT's reason, cancels its running ones and
+  reruns its failed or cancelled ones, leaving out any session or scan a later run of the command
+  is going on or finished. A launch from a selection clears the selection once it is sent, as a
+  download does. A launch from a selection, or a rerun from the Runs page, opens the
+  Runs page on exactly that launch, by the bulk launch IDs XNAT answered it with (one per project,
+  `/runs?launch=...`, as a notice's link names one); it waits while one of them is not settled,
+  judged by what each launch made in that tab expected, else by the targets XNAT made, and names
+  the targets that did not start with XNAT's reason; a launch made elsewhere that XNAT has no
+  workflow of once read says no runs were found and isn't waited for, until the listing of runs
+  shows one of its workflows. A
+  project's owners have a Processing tab listing the commands for its latest 20 sessions, what
+  each runs on (its wrapper's contexts, from `/xapi/commands/{id}`) and when it last ran
+  there, where they set the project's defaults for a
+  command's inputs (`/xapi/projects/{p}/wrappers/{id}/config`). Container Service keeps one
+  configuration per project and replaces it whole, so the page writes back the one it read with
+  only those defaults changed, as XNAT's own settings page does, and with `enable=false`, which
+  leaves the project's on/off switch as it is. XNAT refuses anyone but the project's owners.
+  Before a launch the page reads the command's inputs from Container Service's bulk launcher for
+  one of the sessions and shows the ones a user may set, with that project's defaults. Values that
+  differ from the defaults go with every run, and owners' changes are kept on the worklist for the
+  next launch; a worklist launch takes the values kept on the worklist and only a typed password
+  from the launcher, and runs only on scans the worklist's choice of scans takes: the backend reads
+  the sessions' scans with one search per session type, as the download dialog does, and answers
+  the others as refused, with why, rather than refusing the
+  launch, and a rerun offers only scans the worklist's words take. A password's value is never read back or kept, and a value Container Service would
+  refuse (`;`, `&&`, `||`, a backtick or `(`) is refused before the launch. Launching is a
+  same-origin JSON POST, sent with the user's token, off unless `processing.launch=true`, and it
+  needs the batch launch plugin with `jobId` in its workflow listing: `/api/me` says `canLaunch`
+  only where a probe of that listing answers filtered by `jobId` (kept for ten minutes once XNAT
+  says either way, not after a passing failure), and
+  without it Run is hidden as when launching is off. Opening
+  a run shows its stdout or stderr from Container Service's `logSince`, which reads a live run's
+  log and, once the run is over, the saved file; a live run's log is followed every few seconds
+  from where the last read ended, and read again, each time after longer, when a read fails. A run on the Kubernetes backend has one log, stdout and stderr
+  together, which Container Service gives as stdout, so the page shows that log alone. A log over
+  1 MiB is offered as a link to XNAT instead, to `legacy-xnat` holders, and of a log it follows
+  the page keeps the last 1 MiB. Container Service lets a run's launcher, the project's owners and
+  site data admins read its log; anyone else is told so. A running run can be cancelled, one at a
+  time or every running run in a worklist, after a confirmation
+  (`/xapi/projects/{p}/containers/{id}/kill`, also off unless
+  `processing.launch=true`); Container Service allows it to the launcher, the project's owners and
+  site data admins and answers anyone else 401. A cancelled run shows as Cancelled and is rerun
+  with the failed ones: Container Service marks it `Failed (Killed)`, and when the Kubernetes
+  backend then reports it `Failed`, the `kill` in its history still names it cancelled. A session
+  lists every run on it, not only the latest, and an opened run shows who launched it, its image,
+  exit code, inputs, outputs and status history from `/xapi/containers/{id}`. The backend picks
+  those fields one by one: the environment (`XNAT_USER` with the alias token, `XNAT_PASS`, which
+  Container Service shows as `******`), mounts, command line, labels and secrets are never passed
+  on, nor an input marked sensitive (shown as `*****`) or the raw values sent at launch. To anyone
+  but the launcher and the project's owners Container Service redacts all of it but the status,
+  and the page says so.
 - Downloads: up to about 2 GB, one zip that XNAT builds from a download catalog
   (`/xapi/archive/downloadwithsize`, then `/xapi/archive/download/{id}/zip`). Larger ones open a
   download tab (`/downloads/<id>`, outside the launchpad's frame, since browsers refuse a folder
@@ -102,6 +269,32 @@ and namespace use the `data-explorer` id too.
   were added. The owners are read from XNAT as
   the requester, which XNAT allows unless the site restricts user lists to administrators; there
   no notice is sent.
+- With notices on, the app tells a user in the bell when every run of one of their launches has
+  ended, how many completed, failed or were cancelled, linking to the launch on the Runs page:
+  one notice for each launch from Data Explorer once each bulk launch in it lists a workflow for
+  every target XNAT took and all of them have ended (naming
+  how many projects when there are several), and one for each bulk launch made elsewhere.
+  The notice names the command and counts each run's ending as the Runs page does, from the
+  project's runs; a workflow without a run there counts by its own status. Where XNAT fails to
+  list the project's runs or to name the command, the notice waits for a later check and counts
+  as unsent, not as going.
+  These notices are sent only while Data Explorer is open in one of the user's browser tabs, and
+  need the batch launch plugin with `jobId` in its workflow listing; without the plugin the server
+  answers that nothing is going or unsent, so the browser stops asking. The browser asks: once
+  when the app opens, then every 45 seconds while one of the user's launches is going or one was
+  just launched, so a launch is told of within one check of its end however long it ran. The server finds the user's launches
+  of the last 7 days from the plugin's listing of their workflows, and those from Data Explorer
+  from Postgres too, so one whose workflows aren't made yet counts as going (one in which XNAT
+  took no target is never told of), reads each one that looks ended
+  and wasn't told of yet whole from the plugin's listing of its `jobId` (so one begun earlier, or
+  cut from the listing, counts every target), and records each launch it told them of in Postgres
+  (`run_notices`), so several tabs tell them once; a notice that failed, or one a stopped
+  server claimed but never sent, is sent again later, and the browser keeps asking; with no
+  launch going, each time after twice the wait while the same number stay unsent. One the
+  launchpad refuses (4xx)
+  three times is given up and logged once. A launch that ends while the app is closed
+  is told of the next time it opens; a user's first check ever records as told, without a
+  notice, the launches it found ended once each was read whole.
 - `helm/data-explorer` installs the app with a Keycloak realm fragment, a launchpad catalog chip (Apps
   menu) and a deep-link ingress.
 

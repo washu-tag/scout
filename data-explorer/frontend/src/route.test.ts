@@ -13,6 +13,7 @@ describe('routes', () => {
     '/p/PULM_NODULE/s/XNAT_S00301/e/XNAT_E01041/scan/2',
     '/w/abc',
     '/w/abc/e/XNAT_E01041/scan/3',
+    '/runs',
   ])('reads and writes %s', (path) => {
     expect(toPath(fromPath(path))).toBe(path);
   });
@@ -85,4 +86,21 @@ describe('routes', () => {
   it('sends unknown paths home', () => {
     expect(fromPath('/nowhere')).toEqual({ view: 'home' });
   });
+});
+
+it('keeps the launches the runs page shows in its address, one per project', () => {
+  const path = toPath(normalize({ view: 'runs', launches: ['bulk-alex123', 'bulk-alex124'] }));
+  expect(path).toBe('/runs?launch=bulk-alex123&launch=bulk-alex124');
+  const [pathname, search] = path.split('?');
+  expect(fromPath(pathname, '?' + search)).toEqual({
+    view: 'runs',
+    launches: ['bulk-alex123', 'bulk-alex124'],
+  });
+  expect(fromPath('/runs', '?launch=bulk-alex123').launches).toEqual(['bulk-alex123']);
+  expect(fromPath('/runs', '?launch=a%00b&launch=ok').launches).toEqual(['ok']);
+  expect(fromPath('/runs', "?launch=bulk-o'brien1&launch=a%3Cb").launches).toEqual([
+    "bulk-o'brien1",
+    'a<b',
+  ]);
+  expect(fromPath('/runs', '?since=1765467000000')).toEqual({ view: 'runs' });
 });
