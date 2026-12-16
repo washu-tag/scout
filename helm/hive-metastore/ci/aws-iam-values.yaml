@@ -1,0 +1,10 @@
+# A readonly release on RDS IAM auth in aws mode.
+mode: aws
+readonly: true
+dbAuth: iam
+dbIamUser: hive_readonly_iam
+env:
+  - name: HIVE_METASTORE_JDBC_URL
+    value: jdbc:postgresql://scout.abc123example.us-east-1.rds.amazonaws.com:5432/hive
+  - name: HIVE_METASTORE_USER
+    value: hive_readonly

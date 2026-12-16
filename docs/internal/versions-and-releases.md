@@ -424,6 +424,7 @@ This section documents all files containing version strings. The Release Workflo
 | `ansible/roles/hl7-listener/defaults/main.yaml` | `hl7_listener_image_tag` |
 | `ansible/roles/keycloak_fragment_reconciler/defaults/main.yaml` | `keycloak_fragment_reconciler_image_tag` |
 | `ansible/roles/xnat_role_reconciler/defaults/main.yaml` | `xnat_role_reconciler_image_tag` |
+| `ansible/roles/hive/defaults/main.yaml` | `hive_metastore_image_tag` |
 
 ### Python Packages
 
@@ -475,12 +476,13 @@ This section documents all files containing version strings. The Release Workflo
 | `helm/extractor/hl7-transformer/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 | `helm/extractor/hl7log-extractor/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 | `helm/hl7-listener/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
+| `helm/hive-metastore/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"0.0.0-dev"` |
+| `helm/hive-metastore/values.yaml` | `image.tag` | `''` (falls back to `appVersion`) |
 
 **Charts for External Applications** (do NOT update `appVersion`):
 
 | File | Field | Dev Value | Note |
 |------|-------|-----------|------|
-| `helm/hive-metastore/Chart.yaml` | `version` only | `0.0.0-dev` | `appVersion` tracks Hive version |
 | `helm/open-webui-bootstrap/Chart.yaml` | `version` only | `0.0.0-dev` | `appVersion` is unused — chart orchestrates a Job against the runtime-discovered OWUI image |
 | `helm/scout-dashboards/Chart.yaml` | `version` only | `0.0.0-dev` | `appVersion` is unused — chart orchestrates Superset asset imports |
 | `helm/keycloak-config-cli/Chart.yaml` | `version` only | `0.0.0-dev` | `appVersion` tracks the keycloak-config-cli version |
@@ -493,6 +495,7 @@ This section documents all files containing version strings. The Release Workflo
 |------|-----------|
 | `extractor/hl7-transformer/VERSION` | `latest` |
 | `helm/scout-notebook/VERSION` | `latest` |
+| `hive-metastore/VERSION` | `latest` |
 
 ## Files NOT to Update
 
