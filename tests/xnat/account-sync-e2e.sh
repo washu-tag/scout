@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # account-sync-e2e.sh — check XNAT account sync (ADR 0049) against a deployed
 # XNAT, Keycloak and XNAT role reconciler. Switches account sync with
-# `helm upgrade --reuse-values` and restores the values it found when it exits.
+# `helm upgrade --reuse-values` and rolls the release back to the revision it
+# found when it exits.
 #
 # Usage: account-sync-e2e.sh all | off | dry-run
 #   all      every scenario below in order, in one process
@@ -63,6 +64,7 @@ SWITCHED=false
 START_SYNC=""
 START_DRY_RUN=""
 START_INTERVAL=""
+START_REVISION=""
 RENAMED_GROUP=""
 RUN_START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 SCENARIO_START=$RUN_START
@@ -75,6 +77,9 @@ k() { timeout 120 "${KUBECTL_CMD[@]}" "$@"; }
 helm_upgrade() {
   timeout 300 "${HELM_CMD[@]}" upgrade "$RECONCILER" "$CHART" -n "$NS" --reuse-values --timeout 4m \
     --set "accountSync.enabled=$1,accountSync.dryRun=$2" >/dev/null
+}
+helm_rollback() {
+  timeout 300 "${HELM_CMD[@]}" rollback "$RECONCILER" "$START_REVISION" -n "$NS" --timeout 4m >/dev/null
 }
 
 log() { echo "[$(date -u +%H:%M:%S)] $*"; }
@@ -575,10 +580,13 @@ record_start() {
   START_INTERVAL=$(jq -r --arg n "$READ_INTERVAL_ENV" '.spec.template.spec.containers[0].env[] | select(.name == $n) | .value' <<<"$env")
   [[ "$START_SYNC/$START_DRY_RUN" =~ ^(true|false)/(true|false)$ ]] ||
     fail "the reconciler's Deployment has no account sync settings; deploy this chart first"
+  START_REVISION=$(timeout 120 "${HELM_CMD[@]}" status "$RECONCILER" -n "$NS" -o json | jq -r .version) ||
+    fail "cannot read the revision of release $RECONCILER"
+  [[ "$START_REVISION" =~ ^[0-9]+$ ]] || fail "release $RECONCILER has no revision number"
 }
 
 restore_settings() {
-  helm_upgrade "$START_SYNC" "$START_DRY_RUN" || return 1
+  helm_rollback || return 1
   if [ -n "$START_INTERVAL" ]; then
     k set env "deploy/$RECONCILER" -n "$NS" "$READ_INTERVAL_ENV=$START_INTERVAL" >/dev/null || return 1
   else
@@ -608,7 +616,7 @@ cleanup() {
   rename_group_back || failed+=("rename /$RENAMED_GROUP back to /scout-user")
   if [ "$SWITCHED" = true ]; then
     restore_settings ||
-      failed+=("set accountSync.enabled=$START_SYNC, accountSync.dryRun=$START_DRY_RUN and $READ_INTERVAL_ENV=${START_INTERVAL:-unset}")
+      failed+=("roll release $RECONCILER back to revision $START_REVISION and set $READ_INTERVAL_ENV=${START_INTERVAL:-unset}")
   fi
   for user in "${MADE[@]}"; do
     delete_user "$user" || failed+=("delete Keycloak user $user")
