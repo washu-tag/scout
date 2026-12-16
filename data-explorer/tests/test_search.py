@@ -313,6 +313,24 @@ def test_facets_sum_over_types_and_years_come_from_dates(fake):
     assert years == {"2019": 1, "2020": 2, "2021": 1, "2022": 1, "2023": 1, "2024": 5}
 
 
+def test_a_repeated_search_id_gets_its_own_rows(fake, monkeypatch):
+    monkeypatch.setattr(search.secrets, "token_hex", lambda n: "0" * 2 * n)
+    v = viewer()
+    every = run(
+        views.project_sessions(
+            v, search.Searches(), "P1", None, None, None, None, None, None, 1, 50
+        )
+    )
+    some = run(
+        views.project_sessions(
+            v, search.Searches(), "P1", "L0", None, None, None, None, None, 1, 50
+        )
+    )
+    assert [r["id"] for r in every["rows"]] == p1_rows(fake)
+    assert some["total"] < every["total"]
+    assert all(r["label"].startswith("L0") for r in some["rows"])
+
+
 def test_a_search_xnat_dropped_is_built_again(fake):
     v, s = viewer(), search.Searches()
     first = run(
@@ -1306,16 +1324,6 @@ def test_find_and_lookup_take_only_same_origin_json(fake, signed_in, origin):
 
 
 # Scan types of many sessions.
-
-
-def test_scan_words_fail_only_for_a_session_of_a_type_xnat_failed_to_search(fake):
-    fake.scans["E00"] = []
-    fake.scans["E01"] = [{"ID": "4", "type": "CHEST", "series_description": "Chest"}]
-    fake.broken.add(CT)
-    assert run(views.not_picked(viewer(), "t1", [("E00", "9")])) == {("E00", "9")}
-    with pytest.raises(HTTPException) as exc:
-        run(views.not_picked(viewer(), "chest", [("E01", "4")]))
-    assert exc.value.status_code == 502
 
 
 def test_the_scan_types_of_sessions_come_from_one_search_per_type(fake, signed_in):

@@ -35,6 +35,4 @@ export interface Ctx {
   worklists: Worklists;
   openPalette: () => void;
   openDownload: (ids: string[], scanType?: string) => void;
-  /** After a launch: look for its end, to tell the launchpad. */
-  watchRuns: () => void;
 }

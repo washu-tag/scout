@@ -5,7 +5,6 @@ change."""
 import json
 import re
 import ssl
-from collections.abc import Awaitable
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -108,16 +107,6 @@ def _refused(status: int, body: bytes) -> HTTPException:
     if status in (404, 405):
         return HTTPException(404, "Not found in XNAT.")
     return HTTPException(502, f"XNAT answered {status}.")
-
-
-async def refused_as(call: Awaitable, message: str):
-    """`call`, with XNAT's refusal told in `message`: who may do this."""
-    try:
-        return await call
-    except HTTPException as exc:
-        if exc.status_code == 403:
-            raise HTTPException(403, message) from None
-        raise
 
 
 def no_dot_segments(path: str) -> str:
@@ -274,8 +263,9 @@ async def search(
     settings: Settings, token: str, xml: str, params: dict[str, str]
 ) -> dict:
     """Runs an XML search (xdat:bundle) as the user and returns XNAT's ResultSet. With
-    cache=true XNAT keeps the result as a saved search and answers with its ID."""
-    url = "/data/search?" + urlencode({"format": "json", **params})
+    cache=true XNAT keeps the result as a saved search and answers with its ID. refresh=true
+    stops XNAT answering with the user's earlier saved search of the same bundle ID."""
+    url = "/data/search?" + urlencode({"format": "json", "refresh": "true", **params})
     status, body, _ = await _read(
         settings,
         token,
@@ -313,16 +303,6 @@ async def saved_search(
     return _result_set(body)
 
 
-async def post_answer(
-    settings: Settings, token: str, path: str, body: dict
-) -> tuple[int, bytes]:
-    """POSTs JSON as the user and returns XNAT's status and body as they are, a refusal too."""
-    status, answer, _ = await _read(
-        settings, token, "POST", path, settings.max_json_bytes, json=body
-    )
-    return status, answer
-
-
 async def post_json(settings: Settings, token: str, path: str, body: dict):
     """POSTs JSON as the user and returns XNAT's JSON answer."""
     return _loads(await _write(settings, token, "POST", path, json=body))
@@ -333,20 +313,6 @@ async def put_fields(
 ) -> None:
     """Sets fields on an existing XNAT item as the user, leaving its other fields as they are."""
     await _write(settings, token, "PUT", path, params=fields)
-
-
-async def post(
-    settings: Settings,
-    token: str,
-    path: str,
-    body: dict | None = None,
-    params: dict[str, str] | None = None,
-) -> None:
-    """POSTs as the user, with a JSON body or none, for an action XNAT answers with nothing to
-    read."""
-    await _write(
-        settings, token, "POST", path, ok=(200, 201, 204), json=body, params=params
-    )
 
 
 async def change_member(

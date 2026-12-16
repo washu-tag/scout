@@ -191,26 +191,8 @@ def test_every_notice_fits_the_senders_launchpad_registration(scout, people):
     prefixes = re.search(r"^\s*pathPrefixes: \[(.*)\]$", sender, re.M)[1].split(", ")
     ask(scout)
     asyncio.run(notices.access_answered(SETTINGS, scout["oidc"], "P1", "carol", None))
-    launch = {
-        "launch": "job/1",
-        "launches": ["job/1"],
-        "command": "dcm2niix",
-        "projects": ["P1"],
-        "sessions": 2,
-        "outcomes": {"complete": 2},
-    }
-    for key in ("job/1", "wf-9"):
-        asyncio.run(
-            notices.runs_finished(
-                SETTINGS, scout["oidc"], "carol", {**launch, "launch": key}
-            )
-        )
     sent = [json.loads(r.content) for r in scout["launchpad"] if r.method == "POST"]
-    assert {n["category"] for n in sent} == {
-        notices.CATEGORY,
-        notices.DECISION,
-        notices.RUNS,
-    }
+    assert {n["category"] for n in sent} == {notices.CATEGORY, notices.DECISION}
     for notice in sent:
         assert notice["category"] in categories
         path = urlsplit(notice["link"]).path

@@ -1,15 +1,14 @@
 """An XNAT for tests, behind httpx.MockTransport: XML searches (xdat:bundle) evaluated over
 in-memory sessions as XNAT 1.10 answers them (saved searches, pages, facets, a 500 for a
 dropped search or an unknown column), the REST listings the backend reads, a project's people,
-scans, files and download catalogs, Container Service and the batch launch plugin. Each
-request's bearer token names the user, as the openid plugin maps it to an XNAT login; a token
-for no account is answered 401, and what the user's role in a project doesn't allow, 403."""
+scans, files and download catalogs. Each request's bearer token names the user, as the openid
+plugin maps it to an XNAT login; a token for no account is answered 401, and what the user's
+role in a project doesn't allow, 403."""
 
 import json
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from datetime import date, timedelta
 from urllib.parse import parse_qs
 
 import httpx
@@ -22,20 +21,6 @@ PROJECT = "xnat:projectData"
 # A session's scan fields in a search, by the key of a scan in FakeXnat.scans: XNAT gives one row
 # per scan when a search names them.
 SCAN_FIELDS = {"ID": "ID", "type": "type", "series_description": "series_description"}
-# The properties of a workflow in the batch launch plugin's listing, which its filters name.
-LISTED_FIELDS = {
-    "wfid",
-    "id",
-    "externalId",
-    "status",
-    "details",
-    "comments",
-    "pipelineName",
-    "justification",
-    "launchTime",
-    "createUser",
-    "jobId",
-}
 IDENT = {
     "xnat:mrSessionData": "MR_PROJECT_IDENTIFIER",
     "xnat:ctSessionData": "XNAT_CTSESSIONDATA_PROJECT_IDENTIFIER",
@@ -96,6 +81,8 @@ class FakeXnat:
         self.users = users
         self.counts = counts or {}
         self.saved: dict[str, dict] = {}
+        # The saved search each user's search ID last made.
+        self.by_bundle: dict[tuple[str, str], str] = {}
         # Types XNAT can't search, as when a display document lacks a field asked for.
         self.broken: set[str] = set()
         # How many site-wide listings answer 404 first, as XNAT does right after a restart.
@@ -113,29 +100,6 @@ class FakeXnat:
         # Whether /data/experiments fails.
         self.listing_down = False
         self.catalogs: dict[str, tuple[str, dict]] = {}
-        # Container Service: each project's runs, each run's successive logSince answers by
-        # (run, file), the commands available, each command, each wrapper's bulk launcher
-        # description, each (project, wrapper)'s configuration, the targets a bulk launch
-        # fails, with why, and how many bulk launches there have been.
-        self.containers: dict[str, list[dict]] = {}
-        self.logs: dict[tuple[str, str], list[dict]] = {}
-        self.available: list[dict] = []
-        self.commands: dict[str, dict] = {}
-        self.launch_ui: dict[str, dict] = {}
-        self.configs: dict[tuple[str, str], dict] = {}
-        self.refused_targets: dict[str, str] = {}
-        self.bulk_launches = 0
-        # Container Service's workflows as the batch launch plugin lists them, with the
-        # launcher's login as `login` and the bulk launch ID as `jobID`; whether the plugin is
-        # there; and whether its listing fails, and with what text if one is given.
-        self.workflows: list[dict] = []
-        self.plugin = True
-        # Whether the plugin's listing has each workflow's launch ID (jobId), as since 2026-12.
-        self.job_ids = True
-        self.workflows_down = False
-        # Projects whose Container Service answers fail, and whether commands' do.
-        self.down_projects: set[str] = set()
-        self.commands_down = False
 
     # Requests.
 
@@ -182,7 +146,7 @@ class FakeXnat:
         return httpx.Response(404, text="not here")
 
     def more(self, user, method, path, params, body) -> httpx.Response | None:
-        """A project's people, scans, files, downloads, Container Service and workflows."""
+        """A project's people, scans, files and downloads."""
         m = re.fullmatch(r"/data/projects/([^/]+)/users(?:/([^/]+)/([^/]+))?", path)
         if m and m[2]:
             return self.change_member(user, method, m[1], m[2], m[3])
@@ -199,10 +163,6 @@ class FakeXnat:
         m = re.fullmatch(r"/xapi/archive/download/([^/]+)/zip", path)
         if m:
             return self.zipped(user, m[1])
-        if path == "/xapi/workflows" and method == "POST":
-            return self.listed(user, json.loads(body))
-        if path.startswith("/xapi/") and "/access/" not in path:
-            return self.container_service(user, method, path, params, body)
         return None
 
     @staticmethod
@@ -345,163 +305,6 @@ class FakeXnat:
             headers={"content-type": "application/zip"},
         )
 
-    # Container Service and the batch launch plugin.
-
-    def run(self, run_id: str) -> tuple[str, dict] | None:
-        return next(
-            (
-                (project, c)
-                for project, runs in self.containers.items()
-                for c in runs
-                if str(c.get("id")) == run_id
-            ),
-            None,
-        )
-
-    def sees_run(self, user: str, project: str, c: dict) -> bool:
-        """Container Service shows a run in full to its launcher and the project's owners."""
-        return c.get("user-id") in (None, user) or self.role(user, project) == "owner"
-
-    def container_service(self, user, method, path, params, body) -> httpx.Response:
-        m = re.fullmatch(r"/xapi/projects/([^/]+)/(.+)", path)
-        if m:
-            return self.in_project(user, method, m[1], m[2], params, body)
-        m = re.fullmatch(r"/xapi/containers/([^/]+)(?:/logSince/([^/]+))?", path)
-        if m and (found := self.run(m[1])):
-            project, c = found
-            if self.sees_run(user, project, c):
-                if m[2]:
-                    return self.json(self.logs[(m[1], m[2])].pop(0))
-                return self.json(c)
-            if m[2]:
-                return self.refused()
-            return self.json(
-                {
-                    **{k: c[k] for k in ("id", "status", "status-time", "user-id")},
-                    "command-line": "[REDACTED]",
-                    "env": {},
-                    "inputs": [],
-                    "outputs": [],
-                    "history": [],
-                }
-            )
-        m = re.fullmatch(r"/xapi/commands/([^/]+)", path)
-        if m and self.commands_down:
-            return httpx.Response(502, text="<html>Bad gateway</html>")
-        if m and m[1] in self.commands:
-            return self.json(self.commands[m[1]])
-        return httpx.Response(404, text="not here")
-
-    def in_project(self, user, method, project, rest, params, body) -> httpx.Response:
-        if project in self.down_projects:
-            return httpx.Response(502, text="<html>Bad gateway</html>")
-        if not self.reads(user, project):
-            return self.refused()
-        if rest == "containers":
-            return self.json(
-                [
-                    c
-                    for c in self.containers.get(project, [])
-                    if self.sees_run(user, project, c)
-                ]
-            )
-        m = re.fullmatch(r"containers/([^/]+)/kill", rest)
-        if m:
-            found = self.run(m[1])
-            if not found or found[0] != project:
-                return httpx.Response(404, text="not here")
-            if not self.sees_run(user, project, found[1]):
-                return httpx.Response(
-                    401, text="User cannot terminate this container or service"
-                )
-            found[1]["status"] = "Failed (Killed)"
-            return httpx.Response(200)
-        if rest == "commands/available":
-            return self.json(self.available)
-        m = re.fullmatch(
-            r"wrappers/([^/]+)/(bulklaunch|config|root/([^/]+)/bulklaunch)", rest
-        )
-        if not m:
-            return httpx.Response(404, text="not here")
-        wrapper, what, root = m[1], m[2], m[3]
-        if what == "bulklaunch" and wrapper in self.launch_ui:
-            return self.json(self.launch_ui[wrapper])
-        if what == "config":
-            if self.role(user, project) != "owner":
-                return self.refused()
-            if method == "POST":
-                self.configs[(project, wrapper)] = json.loads(body)
-                return httpx.Response(200)
-            if (project, wrapper) in self.configs:
-                return self.json(self.configs[(project, wrapper)])
-            return httpx.Response(404, text="not here")
-        if not root:
-            return httpx.Response(404, text="not here")
-        sent = json.loads(body)
-        targets = json.loads(sent.pop(root))
-        self.bulk_launches += 1
-        # Container Service makes each run's workflow after it answers, so a success names none.
-        return self.json(
-            {
-                "bulk-launch-id": f"bulk-{self.bulk_launches}",
-                "pipeline-name": f"wrapper-{wrapper}",
-                "successes": [
-                    {
-                        "status": "success",
-                        "workflow-id": "To be assigned",
-                        "params": {**sent, root: t},
-                    }
-                    for t in targets
-                    if t not in self.refused_targets
-                ],
-                "failures": [
-                    {
-                        "status": "failure",
-                        "message": self.refused_targets[t],
-                        "params": {**sent, root: t},
-                    }
-                    for t in targets
-                    if t in self.refused_targets
-                ],
-            }
-        )
-
-    def listed(self, user, body) -> httpx.Response:
-        """The batch launch plugin's page of the workflows of the last `days` days the user may
-        see whose fields hold its filters' text, newest first."""
-        if not self.plugin:
-            return httpx.Response(404, text="not here")
-        if self.workflows_down:
-            down = self.workflows_down
-            return httpx.Response(
-                500, text=down if isinstance(down, str) else "<html>Status page</html>"
-            )
-        known = LISTED_FIELDS if self.job_ids else LISTED_FIELDS - {"jobId"}
-        for name in body.get("filters", {}):
-            if name not in known:
-                return httpx.Response(500, text=f"No column corresponding to {name}")
-        since = (date.today() - timedelta(days=body["days"])).isoformat()
-        rows = [
-            {
-                **{k: v for k, v in w.items() if k not in ("login", "jobID")},
-                "createUser": w.get("login", ""),
-                **({"jobId": w["jobID"]} if w.get("jobID") and self.job_ids else {}),
-            }
-            for w in sorted(self.workflows, key=lambda w: -int(w["wfid"]))
-            if self.reads(user, str(w.get("externalId")))
-            and str(w.get("launchTime") or since) >= since
-        ]
-        rows = [
-            w
-            for w in rows
-            if all(
-                like(f"%{f['like']}%", str(w.get(name) or ""))
-                for name, f in body.get("filters", {}).items()
-            )
-        ]
-        size = body["size"]
-        return self.json(rows[(body["page"] - 1) * size : body["page"] * size])
-
     def result(self, rows, **extra) -> httpx.Response:
         return self.json({"ResultSet": {"Result": rows, **extra}})
 
@@ -530,6 +333,19 @@ class FakeXnat:
     def search(self, user: str, body: str, params: dict) -> httpx.Response:
         tree = ET.fromstring(body)
         bundle_id = tree.get("ID") or ""
+        earlier = self.saved.get(self.by_bundle.get((user, bundle_id), ""))
+        if earlier and params.get("refresh") != "true":
+            # XNAT answers with the user's earlier view of the same search ID.
+            rows, limit = earlier["rows"], int(params.get("limit") or 0)
+            if params.get("cache") != "true":
+                rows = [{k: v for k, v in r.items() if k != "key"} for r in rows]
+                return self.result(rows, Columns=earlier["columns"])
+            return self.result(
+                rows[:limit] if limit else [],
+                Columns=earlier["columns"],
+                ID=self.by_bundle[(user, bundle_id)],
+                totalRecords=str(len(rows)),
+            )
         root = tree.find("xdat:root_element_name", NS).text
         if root in self.broken:
             return httpx.Response(500, text="<html>Status page</html>")
@@ -586,7 +402,13 @@ class FakeXnat:
             return self.result(uncached, Columns=columns, totalRecords=str(len(rows)))
         self.n += 1
         sid = f"_{bundle_id}_{user}_{self.n}"
-        self.saved[sid] = {"user": user, "rows": rows, "keys": set(keys.values())}
+        self.saved[sid] = {
+            "user": user,
+            "rows": rows,
+            "keys": set(keys.values()),
+            "columns": columns,
+        }
+        self.by_bundle[(user, bundle_id)] = sid
         limit = int(params.get("limit") or 0)
         return self.result(
             rows[:limit] if limit else [],

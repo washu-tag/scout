@@ -1,17 +1,13 @@
 /* Worklists: sessions to work through one at a time, alone or shared. Each has a kind that decides
- the task on every session: scan QC, annotation in XNAT Workstation, or an XNAT container run. Owners share a worklist, assign its sessions and change the task; readers take
- the next session and work it. A worklist holds session references only: everyone sees just the
- sessions their own XNAT access shows. Annotations and runs live in XNAT and are read back. */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ the task on every session: scan QC or annotation in XNAT Workstation. Owners share a worklist,
+ assign its sessions and change the task; readers take the next session and work it. A worklist
+ holds session references only: everyone sees just the sessions their own XNAT access shows.
+ Annotations live in XNAT and are read back. */
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Ctx, Worklists } from './ctx';
 import { EMPTY_FILTER, describeFilter } from './filters';
 import { errorText } from './http';
 import { fmt, iso } from './format';
-import { xnatProject } from './inactive';
-import { pool } from './pool';
-import { PickCommand, sameCommand } from './process';
-import { runState, when } from './runmodel';
-import { pollMs, useLaunchTargets } from './runs';
 import type {
   Api,
   Filter,
@@ -19,16 +15,13 @@ import type {
   ItemState,
   Member,
   QcResult,
-  Run,
   Session,
   Tone,
   Worklist,
-  WorklistCommand,
   WorklistItem,
   WorklistKind,
   WorklistPatch,
   WorklistSummary,
-  LaunchTarget,
 } from './types';
 import {
   Avatar,
@@ -69,12 +62,6 @@ export const KINDS: Record<WorklistKind, KindInfo> = {
     tone: 'rose',
     about: 'Annotate in XNAT Workstation.',
   },
-  process: {
-    label: 'Process',
-    icon: 'orchestrator',
-    tone: 'cyan',
-    about: 'Run a container command on every session.',
-  },
 };
 const KIND_LIST = Object.entries(KINDS) as [WorklistKind, KindInfo][];
 export const pname = (ctx: Ctx, id: string) => ctx.projects.find((p) => p.id === id)?.name ?? id;
@@ -87,11 +74,7 @@ export const nameOf = (w: { members: Member[] } | null, username: string | null 
 export const youOr = (ctx: Ctx, w: { members: Member[] }, username: string | null | undefined) =>
   username === ctx.me.username ? 'you' : nameOf(w, username);
 
-export function status(w: LoadedWorklist, it: Item, runs: Run[] | undefined): [string, Tone] {
-  if (w.kind === 'process') {
-    const [l, t] = runState(it, runs);
-    return [l, t];
-  }
+export function status(w: LoadedWorklist, it: Item): [string, Tone] {
   if (it.state === 'skipped') return ['Skipped', 'amber'];
   if (it.state === 'todo') return ['To do', 'slate'];
   if (w.kind === 'qc')
@@ -99,11 +82,8 @@ export function status(w: LoadedWorklist, it: Item, runs: Run[] | undefined): [s
   if (w.kind === 'annotate') return ['Annotated', 'emerald'];
   return ['Done', 'emerald'];
 }
-export function progress(w: LoadedWorklist, runs: RunMap | null) {
-  const done =
-    w.kind === 'process'
-      ? w.items.filter((i) => runState(i, runs?.get(i.id))[2] === 'final').length
-      : w.items.filter((i) => i.state !== 'todo').length;
+export function progress(w: LoadedWorklist) {
+  const done = w.items.filter((i) => i.state !== 'todo').length;
   return {
     done,
     total: w.items.length,
@@ -140,175 +120,31 @@ const normalize = (w: Worklist | LoadedWorklist): LoadedWorklist => ({
   })),
 });
 
-/* ---------- runs from XNAT, for processing worklists ---------- */
-/** A worklist's runs by session, newest first. */
-type RunMap = Map<string, Run[]>;
-/** An item with what XNAT made of its last launch's targets on it, once that launch is read. */
-const itemTargets = <I extends WorklistItem>(i: I, read: Map<string, LaunchTarget[]>): I =>
-  i.launchId && read.has(i.launchId)
-    ? { ...i, targets: read.get(i.launchId)!.filter((t) => t.session === i.id) }
-    : i;
-/** The XNAT project whose runs an item's are among. */
-export const projectOf = (i: WorklistItem, known: Known) => {
-  const s = known.map.get(i.id);
-  return s ? xnatProject(s) : i.project;
-};
-/** The worklist with what XNAT made of each item's last launch, as read so far. */
-export const withTargets = <W extends { items: WorklistItem[] }>(
-  w: W,
-  read: Map<string, LaunchTarget[]>,
-): W => ({ ...w, items: w.items.map((i) => itemTargets(i, read)) });
-/** A processing worklist's runs, read project by project; a project XNAT fails to list is named
- in ``failed``, keeps what was read of it before, and is read again. The targets of every launch
- not settled yet are read too, the reader's own and other members', and kept once settled. */
-export function useRuns(ctx: Ctx, w: LoadedWorklist | null, known: Known) {
-  const [runs, setRuns] = useState<RunMap | null>(null);
-  const [failed, setFailed] = useState<string[]>([]);
-  const [error, setError] = useState<Error | null>(null);
-  const [tick, setTick] = useState(0);
-  const busy = useRef(false);
-  const api = ctx.api;
-  const projectKey =
-    w && w.kind === 'process'
-      ? [...new Set(w.items.map((i) => projectOf(i, known)).filter(Boolean))].join()
-      : '';
-  const wrapperId = w?.command?.wrapperId;
-  const lastLaunch = w?.launchedAt;
-  const last = useRef<RunMap | null>(null);
-  useEffect(() => {
-    last.current = runs;
-  });
-  useEffect(() => {
-    if (!projectKey || wrapperId == null) return undefined;
-    const stop = new AbortController();
-    const m: RunMap = new Map();
-    const projects = projectKey.split(',');
-    const missed: string[] = [];
-    let first: unknown = null;
-    busy.current = true;
-    pool(
-      projects,
-      6,
-      async (p) => {
-        try {
-          for (const r of await api.runs(p))
-            if (r.wrapperId === wrapperId) m.set(r.session, [...(m.get(r.session) || []), r]);
-        } catch (e) {
-          missed.push(p);
-          first ??= e;
-        }
-      },
-      { signal: stop.signal },
-    )
-      .then(() => {
-        if (stop.signal.aborted) return;
-        if (missed.length === projects.length) throw first;
-        if (missed.length)
-          for (const [sid, l] of last.current || []) if (!m.has(sid)) m.set(sid, l);
-        for (const l of m.values()) l.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
-        setRuns(m);
-        setFailed(missed.sort());
-        setError(null);
-      })
-      .catch((e: Error) => {
-        if (stop.signal.aborted) return;
-        setError(e);
-        setFailed(projects.sort());
-      })
-      .finally(() => {
-        busy.current = false;
-      });
-    return () => stop.abort();
-  }, [api, projectKey, wrapperId, tick, lastLaunch]);
-  const [read, setRead] = useState<Map<string, LaunchTarget[]>>(() => new Map());
-  const open = (w?.kind === 'process' ? w.items : []).filter(
-    (i) => !!i.launchId && runState(itemTargets(i, read), runs?.get(i.id))[2] === 'live',
-  );
-  const targets = useLaunchTargets(
-    api,
-    [...new Set(open.map((i) => i.launchId!))],
-    open
-      .map((i) => i.launchedAt)
-      .filter((at): at is string => !!at)
-      .sort((a, b) => Date.parse(a) - Date.parse(b))[0],
-  );
-  if (targets.got !== read) setRead(targets.got);
-  const shown = w && withTargets(w, read);
-  const live =
-    !!runs && !!shown && shown.items.some((i) => runState(i, runs.get(i.id))[2] === 'live');
-  usePoll(
-    () => setTick((n) => n + 1),
-    live ? pollMs(true) : failed.length || error ? 10000 : null,
-    busy,
-  );
-  return {
-    runs,
-    read,
-    failed,
-    error,
-    lookup: targets.error,
-    reload: () => {
-      setTick((n) => n + 1);
-      targets.retry();
-    },
-  };
-}
-export type Runs = ReturnType<typeof useRuns>;
-
 /* ---------- the task for each session ---------- */
 function TaskPicker({
-  ctx,
-  sessions,
   kind,
   setKind,
-  command,
-  setCommand,
 }: {
-  ctx: Ctx;
-  sessions: Session[];
   kind: WorklistKind;
   setKind: (kind: WorklistKind) => void;
-  command: WorklistCommand | null;
-  setCommand: (command: WorklistCommand | null) => void;
 }) {
   return (
-    <>
-      <div>
-        <span className="label">Task for each session</span>
-        <div className="kinds" role="radiogroup" aria-label="Task for each session">
-          {KIND_LIST.filter(([k]) => k !== 'process' || ctx.me.canLaunch || kind === 'process').map(
-            ([k, v]) => (
-              <label key={k} className={`radio-card${kind === k ? ' on' : ''}`}>
-                <input
-                  type="radio"
-                  name="wl-kind"
-                  checked={kind === k}
-                  onChange={() => setKind(k)}
-                />
-                <span>
-                  <b>
-                    <Icon name={v.icon} /> {v.label}
-                  </b>
-                  <span>{v.about}</span>
-                </span>
-              </label>
-            ),
-          )}
-        </div>
+    <div>
+      <span className="label">Task for each session</span>
+      <div className="kinds" role="radiogroup" aria-label="Task for each session">
+        {KIND_LIST.map(([k, v]) => (
+          <label key={k} className={`radio-card${kind === k ? ' on' : ''}`}>
+            <input type="radio" name="wl-kind" checked={kind === k} onChange={() => setKind(k)} />
+            <span>
+              <b>
+                <Icon name={v.icon} /> {v.label}
+              </b>
+              <span>{v.about}</span>
+            </span>
+          </label>
+        ))}
       </div>
-      {kind === 'process' && (
-        <div>
-          <span className="label">Command</span>
-          <PickCommand
-            ctx={ctx}
-            sessions={sessions}
-            command={command}
-            setCommand={setCommand}
-            name="wl-cmd"
-          />
-        </div>
-      )}
-    </>
+    </div>
   );
 }
 
@@ -340,7 +176,6 @@ export function SaveWorklist({
   const dated = `${ctx.me.username}_${iso(new Date()).slice(2).replace(/-/g, '')}`;
   const [name, setName] = useState(ask || dated);
   const [kind, setKind] = useState<WorklistKind>('qc');
-  const [command, setCommand] = useState<WorklistCommand | null>(null);
   const [busy, setBusy] = useState(false);
   const items = (known.loading ? ids : sessions.map((s) => s.id)).slice(0, MAX_ITEMS);
   const save = async () => {
@@ -352,7 +187,6 @@ export function SaveWorklist({
         filter,
         kind,
         items: items.map((id) => ({ session: id })),
-        command: kind === 'process' ? command : null,
       });
       onClose();
       if (onSaved) onSaved();
@@ -363,7 +197,7 @@ export function SaveWorklist({
     }
   };
   const matched = Math.max(total ?? 0, ids.length);
-  const blocked = busy || known.loading || !items.length || (kind === 'process' && !command);
+  const blocked = busy || known.loading || !items.length;
   return (
     <Modal
       title="New worklist"
@@ -398,14 +232,7 @@ export function SaveWorklist({
           />
         </div>
       </div>
-      <TaskPicker
-        ctx={ctx}
-        sessions={sessions.slice(0, MAX_ITEMS)}
-        kind={kind}
-        setKind={setKind}
-        command={command}
-        setCommand={setCommand}
-      />
+      <TaskPicker kind={kind} setKind={setKind} />
       {known.missing.length > 0 && (
         <Notice kind="info" icon="lock" compact>
           {fmt.plural(known.missing.length, 'session')}
@@ -561,35 +388,12 @@ export function AddToWorklist({
   );
 }
 
-export function ChangeTask({
-  ctx,
-  wl,
-  known,
-  onClose,
-}: {
-  ctx: Ctx;
-  wl: OpenWorklist;
-  known: Known;
-  onClose: () => void;
-}) {
-  const w = wl.w;
-  const sessions = useMemo(
-    () => w.items.map((i) => known.map.get(i.id)).filter((s): s is Session => !!s),
-    [w.items, known.map],
-  );
-  const was = w.kind;
+export function ChangeTask({ wl, onClose }: { wl: OpenWorklist; onClose: () => void }) {
+  const was = wl.w.kind;
   const [kind, setKind] = useState<WorklistKind>(was);
-  const [command, setCommand] = useState<WorklistCommand | null>(w.command || null);
-  const unchanged = kind === was && (kind !== 'process' || sameCommand(command, w.command || null));
-  const blocked = unchanged || (kind === 'process' && !command);
+  const blocked = kind === was;
   const save = async () => {
-    if (
-      await wl.update(
-        { kind, command: kind === 'process' ? command : null },
-        `Task changed to ${KINDS[kind].label}.`,
-      )
-    )
-      onClose();
+    if (await wl.update({ kind }, `Task changed to ${KINDS[kind].label}.`)) onClose();
   };
   return (
     <Modal
@@ -610,14 +414,7 @@ export function ChangeTask({
         </>
       }
     >
-      <TaskPicker
-        ctx={ctx}
-        sessions={sessions}
-        kind={kind}
-        setKind={setKind}
-        command={command}
-        setCommand={setCommand}
-      />
+      <TaskPicker kind={kind} setKind={setKind} />
     </Modal>
   );
 }
@@ -775,9 +572,8 @@ export function ShareModal({
 export const WORKLIST_HOW =
   'Select sessions in a project or in Find results, then choose Add to worklist.';
 
-/** Every session is done or skipped. Processing runs live in XNAT, so a processing list never is. */
-const complete = (w: WorklistSummary) =>
-  w.kind !== 'process' && w.counts.total > 0 && w.counts.todo === 0;
+/** Every session is done or skipped. */
+const complete = (w: WorklistSummary) => w.counts.total > 0 && w.counts.todo === 0;
 const CompletePill = () => <Pill tone="emerald">Complete</Pill>;
 
 /** The header's menu of every worklist, the ones past the home page's first nine too. */
@@ -859,30 +655,21 @@ export function WorklistCards({ ctx }: { ctx: Ctx }) {
               <Tile tone={k.tone} icon={k.icon} />
               <span className="card-body" style={{ minWidth: 0, flex: 1 }}>
                 <span className="card-title trunc">{w.name}</span>
-                {w.kind === 'process' ? (
-                  <span className="stats">
-                    <span>{w.command ? w.command.label : 'No command'}</span>
-                    <span>
-                      {w.launchedAt ? 'Launched ' + fmt.rel(when(w.launchedAt)) : 'Not launched'}
-                    </span>
+                <span className="stats" style={{ alignItems: 'center' }}>
+                  <Bar pct={pct} label={`${fin} of ${c.total} done`} />
+                  <span className="num">
+                    {fin}
+                    {' / '}
+                    {fmt.num(c.total)}
                   </span>
-                ) : (
-                  <span className="stats" style={{ alignItems: 'center' }}>
-                    <Bar pct={pct} label={`${fin} of ${c.total} done`} />
-                    <span className="num">
-                      {fin}
-                      {' / '}
-                      {fmt.num(c.total)}
-                    </span>
-                    {c.mine > 0 && (
-                      <Pill tone="indigo">
-                        {c.mine}
-                        {' yours'}
-                      </Pill>
-                    )}
-                    {complete(w) && <CompletePill />}
-                  </span>
-                )}
+                  {c.mine > 0 && (
+                    <Pill tone="indigo">
+                      {c.mine}
+                      {' yours'}
+                    </Pill>
+                  )}
+                  {complete(w) && <CompletePill />}
+                </span>
                 <p>
                   {k.label}
                   {' · '}

@@ -529,8 +529,6 @@ k3s_cluster:
     # Read Find requests with a language model, here Scout's Ollama (enable_chat):
     # data_explorer_llm_url: http://ollama.scout-analytics:11434
     # data_explorer_llm_model: <a model your Ollama serves>
-    # Let users launch and cancel XNAT Container Service commands:
-    # data_explorer_processing_launch: true
 
     #---------------------------------------------------------------------------
     # PostgreSQL

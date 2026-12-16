@@ -36,13 +36,6 @@ data_explorer_llm_url: ''
 data_explorer_llm_model: ''
 data_explorer_llm_api: ollama
 
-# Lets Data Explorer launch and cancel XNAT Container Service commands, and
-# project owners set their projects' defaults for them, as the signed-in user.
-data_explorer_processing_launch: false
-# The commands Data Explorer offers, by Container Service wrapper or command
-# name. Empty offers every command Container Service lists.
-data_explorer_processing_commands: []
-
 # false hides every download option in the app. It isn't access control.
 data_explorer_show_downloads: true
 

@@ -36,9 +36,6 @@ class Settings(BaseSettings):
     download_buffer_bytes: int = Field(default=1024 * MIB, gt=0)
     # Below the chart's tmpSizeLimit, leaving room for each download's segment in use.
     download_spool_bytes: int = Field(default=3 * 1024 * MIB, gt=0)
-    allow_launch: bool = False
-    # Container Service commands Data Explorer offers, by wrapper or command name; empty offers all.
-    processing_commands: list[str] = Field(default_factory=list, max_length=200)
     show_downloads: bool = True
     merge_inactive_subjects: bool = False
     llm_url: str = ""

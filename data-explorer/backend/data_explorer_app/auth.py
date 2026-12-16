@@ -101,6 +101,10 @@ def session_cookie(response: Response, settings: Settings, value: str | None) ->
     )
 
 
+# Set by oauth2-proxy's forwardAuth on every request through the ingress, replacing any sent.
+SCOUT_USER_HEADER = "x-auth-request-preferred-username"
+
+
 def _expired(settings: Settings) -> HTTPException:
     """The sign-in-again answer, which also clears the stale session cookie."""
     cleared = Response()
@@ -122,9 +126,10 @@ def read_session(request: Request) -> dict | None:
 
 async def get_user(request: Request) -> User:
     """The signed-in user, with a current access token minted from the session's refresh token.
-    Only the encrypted session cookie identifies a user; headers never do. A renewed refresh
-    token is left on the request for the app to seal into the cookie on whatever answer goes
-    back."""
+    Only the encrypted session cookie identifies a user; headers never do, though the session
+    ends when oauth2-proxy says Scout has signed in someone else. A renewed refresh token is
+    left on the request for the app to seal into the cookie on whatever answer goes back.
+    """
     state = request.app.state
     session = read_session(request)
     refresh_token = session.get("rt") if session else None
@@ -138,6 +143,9 @@ async def get_user(request: Request) -> User:
         request.state.renewed = state.cookies.seal({**session, "rt": renewed})
     # Verification can fetch keys over the network; keep that off the event loop.
     user = await run_in_threadpool(state.verifier.verify, access_token)
+    scout_user = request.headers.get(SCOUT_USER_HEADER)
+    if scout_user and scout_user != user.username:
+        raise _expired(state.settings)
     xnat_token = await state.oidc.exchange_for(access_token, XNAT_SCOPE, XNAT_REFUSED)
     return User(username=user.username, token=xnat_token, roles=user.roles)
 

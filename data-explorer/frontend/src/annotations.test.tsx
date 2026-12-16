@@ -71,7 +71,7 @@ const api = {
 const ctx = (on?: string) =>
   ({
     api,
-    me: { username: 'me', showDownloads: false, canLaunch: false },
+    me: { username: 'me', showDownloads: false },
     projects: [],
     route: { view: 'project', project: 'P1', subject: 'SUB1', session: 'E1', scan: on, k: 0 },
     nav: vi.fn(),

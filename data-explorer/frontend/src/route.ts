@@ -1,16 +1,8 @@
 import { toFilter } from './filters';
 import type { Filter } from './types';
 
-export type View =
-  | 'home'
-  | 'project'
-  | 'incoming'
-  | 'find'
-  | 'worklist'
-  | 'downloads'
-  | 'download'
-  | 'runs';
-export type ProjectTab = 'sessions' | 'people' | 'incoming' | 'processing';
+export type View = 'home' | 'project' | 'incoming' | 'find' | 'worklist' | 'downloads' | 'download';
+export type ProjectTab = 'sessions' | 'people' | 'incoming';
 
 export interface Route {
   view: View;
@@ -23,8 +15,6 @@ export interface Route {
   filter?: Filter;
   worklist?: string;
   download?: string;
-  /** On the runs page: only these launches, by XNAT's bulk launch IDs, one per project. */
-  launches?: string[];
 }
 
 /** Where a link or menu item goes: a partial route that ``normalize`` completes. */
@@ -51,11 +41,6 @@ export function toPath(r: Route): string {
   if (r.view === 'incoming') return '/incoming';
   if (r.view === 'download') return `/downloads/${enc(r.download!)}`;
   if (r.view === 'downloads') return '/downloads';
-  if (r.view === 'runs') {
-    const q = new URLSearchParams((r.launches || []).map((l) => ['launch', l]));
-    const s = q.toString();
-    return '/runs' + (s ? '?' + s : '');
-  }
   if (r.view === 'find') return '/find' + findQuery(r);
   if (r.view === 'worklist')
     return `/w/${enc(r.worklist!)}${r.session ? '/e/' + enc(r.session) : ''}${r.scan ? '/scan/' + enc(r.scan) : ''}`;
@@ -76,13 +61,6 @@ export function fromPath(path: string, search = ''): Route {
 function readPath(path: string, search: string): Route {
   if (path === '/incoming') return { view: 'incoming' };
   if (path === '/downloads' || path === '/downloads/') return { view: 'downloads' };
-  if (path === '/runs' || path === '/runs/') {
-    const launches = new URLSearchParams(search)
-      .getAll('launch')
-      .filter((l) => l.length <= 200 && /^[^\p{Cc}]+$/u.test(l))
-      .slice(0, 200);
-    return launches.length ? { view: 'runs', launches } : { view: 'runs' };
-  }
   const dl = path.match(/^\/downloads\/([^/]+)\/?$/);
   if (dl) return { view: 'download', download: decodeURIComponent(dl[1]) };
   if (path === '/find') {
@@ -103,7 +81,7 @@ function readPath(path: string, search: string): Route {
   const w = path.match(/^\/w\/([^/]+)(?:\/e\/([^/]+))?(?:\/scan\/([^/]+))?\/?$/);
   if (w) return { view: 'worklist', worklist: d(w[1]), session: d(w[2]), scan: d(w[3]) };
   const m = path.match(
-    /^\/p\/([^/]+)(?:\/(sessions|people|incoming|processing))?(?:\/s\/([^/]+))?(?:\/e\/([^/]+))?(?:\/scan\/([^/]+))?\/?$/,
+    /^\/p\/([^/]+)(?:\/(sessions|people|incoming))?(?:\/s\/([^/]+))?(?:\/e\/([^/]+))?(?:\/scan\/([^/]+))?\/?$/,
   );
   if (!m) return { view: 'home' };
   return {
@@ -125,12 +103,8 @@ export const normalize = (r: Go): Route =>
         ? { view: 'download', download: r.download }
         : r.view === 'downloads'
           ? { view: 'downloads' }
-          : r.view === 'runs'
-            ? r.launches?.length
-              ? { view: 'runs', launches: r.launches }
-              : { view: 'runs' }
-            : r.view === 'find'
-              ? { view: 'find', ask: r.ask, filter: r.filter }
-              : r.view === 'worklist'
-                ? { view: 'worklist', worklist: r.worklist, session: r.session, scan: r.scan }
-                : { view: 'home' };
+          : r.view === 'find'
+            ? { view: 'find', ask: r.ask, filter: r.filter }
+            : r.view === 'worklist'
+              ? { view: 'worklist', worklist: r.worklist, session: r.session, scan: r.scan }
+              : { view: 'home' };

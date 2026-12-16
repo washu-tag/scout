@@ -1,14 +1,7 @@
 /* Worklists kept on the server, and the sessions this browser opened lately. */
 import { iso } from './format';
 import { getJson, send } from './http';
-import type { ListStore, Person, Recent, Target } from './types';
-
-/** A launch's scans, by session, as the backend takes them. */
-export const scansBySession = (targets: Target[]): Record<string, string[]> => {
-  const out: Record<string, string[]> = {};
-  for (const t of targets) if (t.scan !== undefined) (out[t.session] ||= []).push(t.scan);
-  return out;
-};
+import type { ListStore, Person, Recent } from './types';
 
 const RECENT_KEY = 'scout-data-explorer-recent';
 
@@ -55,11 +48,5 @@ export function remoteLists(): ListStore {
     unshare: (id, who) => send('DELETE', `${W}/${enc(id)}/members/${enc(who)}`),
     findPeople: async (q) =>
       (await getJson<{ people: Person[] }>(`/api/people?q=${enc(q)}`)).people,
-    launchList: (id, targets, inputs) =>
-      send('POST', `${W}/${enc(id)}/launch`, {
-        sessions: targets.filter((t) => t.scan === undefined).map((t) => t.session),
-        scans: scansBySession(targets),
-        inputs,
-      }),
   };
 }
