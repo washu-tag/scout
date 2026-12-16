@@ -27,11 +27,10 @@ data:
       {{- range $id := concat (list "core" "imaging" "admin" "more") (keys $groups | sortAlpha) | uniq }}
       {{- with index $groups $id }}
       - id: {{ $id }}
-        {{- $group := omit . "id" }}
+        {{- $group := include "launchpad.withoutNulls" (omit . "id") | fromJson }}
         {{- range $field := concat $fields (keys $group | sortAlpha) | uniq }}
-        {{- $value := index $group $field }}
-        {{- if not (kindIs "invalid" $value) }}
-        {{- dict $field $value | toYaml | nindent 8 }}
+        {{- if hasKey $group $field }}
+        {{- dict $field (index $group $field) | toYaml | nindent 8 }}
         {{- end }}
         {{- end }}
       {{- end }}
