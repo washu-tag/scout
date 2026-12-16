@@ -26,7 +26,7 @@ data:
     groups:
       {{- range $id := concat (list "core" "imaging" "admin" "more") (keys $groups | sortAlpha) | uniq }}
       {{- with index $groups $id }}
-      - id: {{ $id }}
+      - id: {{ toYaml $id }}
         {{- $group := include "launchpad.withoutNulls" (omit . "id") | fromJson }}
         {{- range $field := concat $fields (keys $group | sortAlpha) | uniq }}
         {{- if hasKey $group $field }}
