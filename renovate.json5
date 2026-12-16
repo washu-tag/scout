@@ -62,7 +62,10 @@
     // server bump (note below); the extractor's, see its build.gradle.
     {
       "matchManagers": ["gradle"],
-      "matchFileNames": ["keycloak/event-listener/build.gradle"],
+      "matchFileNames": [
+        "keycloak/event-listener/build.gradle",
+        "extractor/hl7log-extractor/build.gradle"
+      ],
       "matchPackageNames": ["software.amazon.jdbc:aws-advanced-jdbc-wrapper"],
       "enabled": false
     },
