@@ -49,6 +49,8 @@ export interface Chip {
   enabled: boolean;
   // Lowercased usernames: when set, only these users see the chip.
   users?: string[];
+  // Keycloak realm roles: when set, only users holding one of them see the chip.
+  roles?: string[];
   source: string;
 }
 

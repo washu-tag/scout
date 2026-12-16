@@ -296,7 +296,7 @@ function buildSample(): SampleDb {
       id: 'PULM_NODULE',
       name: 'Pulmonary Nodule Cohort',
       description:
-        'Chest CTs with a pulmonary nodule, identified from Scout radiology reports, and the follow-up CTs that came after.',
+        'Chest CTs with a pulmonary nodule, identified from radiology reports, and the follow-up CTs that came after.',
       role: 'owner',
       access: 'private',
       pi: 'M. Lin',
@@ -410,6 +410,8 @@ function buildSample(): SampleDb {
       launchpadUrl: '',
       showDownloads: true,
       dataLabel: 'Sample data',
+      // ?legacy=0 shows the app as a user without the legacy-xnat role sees it.
+      legacyXnat: new URLSearchParams(location.search).get('legacy') !== '0',
     },
     recent: [],
   };

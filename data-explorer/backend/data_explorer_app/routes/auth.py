@@ -9,7 +9,7 @@ from fastapi.responses import PlainTextResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from .. import db, xnat
-from ..auth import CurrentUser, session_cookie
+from ..auth import LEGACY_XNAT_ROLE, CurrentUser, session_cookie
 from ..oidc import (
     LOGIN_COOKIE,
     LOGIN_MAX_AGE,
@@ -150,4 +150,5 @@ async def me(request: Request, user: CurrentUser, settings: Config, people: Dire
         "launchpadUrl": settings.launchpad_url,
         "showDownloads": settings.show_downloads,
         "mergeInactiveSubjects": settings.merge_inactive_subjects,
+        "legacyXnat": LEGACY_XNAT_ROLE in user.roles,
     }

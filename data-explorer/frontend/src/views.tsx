@@ -4,7 +4,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Ctx } from './ctx';
 import { TypeBar, TypeLegend, modColor, splitCounts } from './charts';
-import { OutLink, xnatHref } from './links';
+import { LegacyLink } from './links';
 import { MEMBER_ROLES, ROLE, ROLE_ORDER, fmt, sortedBy } from './format';
 import { errorText } from './http';
 import { countsOf, isInactive, projectRoles } from './inactive';
@@ -703,14 +703,10 @@ function IncomingDrawer({
           </button>
           <span className="actions">
             {api.xnatUrl() && (
-              <OutLink
-                ctx={ctx}
-                href={xnatHref(ctx, '/app/template/XDATScreen_prearchives.vm')}
-                cls="btn"
-              >
+              <LegacyLink ctx={ctx} path="/app/template/XDATScreen_prearchives.vm" cls="btn">
                 <Icon name="external" />
                 Review in legacy view
-              </OutLink>
+              </LegacyLink>
             )}
             <button
               className="btn primary"

@@ -58,6 +58,30 @@ def test_xnat_calls_carry_a_token_exchanged_for_xnat(xnat_calls):
     assert xnat_calls[0][2] == "Bearer xnat-token"
 
 
+def test_the_page_offers_xnat_s_own_pages_only_to_legacy_xnat_holders(xnat_calls):
+    def me(roles):
+        app = create_app(Settings(session_secret="x" * 32, client_secret="c" * 32))
+
+        async def access_token(refresh_token):
+            return "app-token", None
+
+        async def exchange_for(token, scope, refused):
+            return "xnat-token"
+
+        app.state.oidc.access_token = access_token
+        app.state.oidc.exchange_for = exchange_for
+        app.state.verifier.verify = lambda token: User(
+            username="alice", token=token, roles=frozenset(roles)
+        )
+        client = TestClient(app)
+        client.cookies.set(SESSION_COOKIE, app.state.cookies.seal({"rt": "r"}))
+        return client.get("/api/me").json()["legacyXnat"]
+
+    assert me(["legacy-xnat"]) is True
+    assert me([]) is False
+    assert me(["Legacy-XNAT"]) is False
+
+
 @pytest.mark.parametrize(
     "path", ["/data/projects/../users", "/data/projects/./P1/subjects"]
 )

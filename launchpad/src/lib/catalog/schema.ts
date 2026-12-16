@@ -10,10 +10,20 @@ import type { Catalog, Chip, Diagnostic, Group, GroupLayout } from './types';
 // optional fields are additive and stay in their version, except one that
 // narrows who sees a chip: an older launchpad ignores an unknown field and
 // would show the chip to everyone, but skips a document of an unknown version.
-// v1alpha2 adds `users`.
+// v1alpha2 adds `users`; v1alpha3 adds `roles`.
 export const CATALOG_API_VERSION = 'launchpad.scout.xnat.org/v1alpha1';
 export const CATALOG_API_VERSION_V1ALPHA2 = 'launchpad.scout.xnat.org/v1alpha2';
-const CATALOG_API_VERSIONS = [CATALOG_API_VERSION, CATALOG_API_VERSION_V1ALPHA2];
+export const CATALOG_API_VERSION_V1ALPHA3 = 'launchpad.scout.xnat.org/v1alpha3';
+const CATALOG_API_VERSIONS = [
+  CATALOG_API_VERSION,
+  CATALOG_API_VERSION_V1ALPHA2,
+  CATALOG_API_VERSION_V1ALPHA3,
+];
+// The oldest version that knows each field narrowing who sees a chip.
+const VISIBILITY_FIELDS: [string, string][] = [
+  ['users', CATALOG_API_VERSION_V1ALPHA2],
+  ['roles', CATALOG_API_VERSION_V1ALPHA3],
+];
 export const CATALOG_KIND = 'Catalog';
 
 export const TITLE_MAX = 60;
@@ -101,6 +111,7 @@ const chipBase = {
   audience: audienceSchema,
   enabled: z.boolean(),
   users: z.array(z.string().trim().min(1, 'usernames must be non-empty strings').toLowerCase()),
+  roles: z.array(z.string().trim().min(1, 'role names must be non-empty strings')),
 };
 
 const groupBase = {
@@ -172,7 +183,7 @@ const GROUP_FALLBACKS = {
 // Lenient parsing schemas: presentation fields degrade per-field — omitted →
 // default silently, invalid → default with a diagnostic. Identity and
 // destination fields have no fallback, and the visibility fields (audience,
-// enabled, users) fail closed: their failure rejects the whole chip/group rather
+// enabled, users, roles) fail closed: their failure rejects the whole chip/group rather
 // than defaulting it into view (the graded budget of ADR 0034).
 // ---------------------------------------------------------------------------
 
@@ -242,6 +253,7 @@ const chipSchema = z.object({
   audience: chipBase.audience.default(CHIP_FALLBACKS.audience),
   enabled: chipBase.enabled.default(CHIP_FALLBACKS.enabled),
   users: chipBase.users.optional(),
+  roles: chipBase.roles.optional(),
 });
 
 const groupSchema = z.object({
@@ -356,12 +368,18 @@ export function validateDocument(input: unknown, source: string, sourceRank = 0)
   envelope.data.chips.forEach((raw, index) => {
     const fallbackSubject = `chips[${index}]`;
     const subject = isRecord(raw) && typeof raw.id === 'string' ? raw.id : fallbackSubject;
-    // An older launchpad shows a v1alpha1 chip's `users` to everyone.
-    if (isRecord(raw) && 'users' in raw && apiVersion !== CATALOG_API_VERSION_V1ALPHA2) {
+    // An older launchpad shows a chip to everyone when it doesn't know the field narrowing it.
+    const early = VISIBILITY_FIELDS.find(
+      ([field, since]) =>
+        isRecord(raw) &&
+        field in raw &&
+        CATALOG_API_VERSIONS.indexOf(apiVersion) < CATALOG_API_VERSIONS.indexOf(since),
+    );
+    if (early) {
       diagnostics.push({
         source,
         subject,
-        message: `chip skipped: users needs apiVersion ${CATALOG_API_VERSION_V1ALPHA2}`,
+        message: `chip skipped: ${early[0]} needs apiVersion ${early[1]} or later`,
       });
       return;
     }

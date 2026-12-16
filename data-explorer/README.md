@@ -21,6 +21,10 @@ and namespace use the `data-explorer` id too.
   decides who may: adding and removing project members, archiving or deleting a session in the
   prearchive, and setting a scan's quality.
   Downloads stream through the backend as attachments, so they need no separate XNAT sign-in.
+  Links into XNAT's own pages show only to holders of the realm role `legacy-xnat` (the keycloak
+  role's `keycloak_legacy_xnat_groups`): the app's fragment asks for the offered `legacy-xnat`
+  client scope, the sign-in requests it, and the role arrives in the app's own access token.
+  Sample mode shows them unless the address has `?legacy=0`.
   The image viewer reads a scan's DICOM files the same way and draws them with Cornerstone3D,
   loaded only when a viewer first shows; it decodes compressed files with WebAssembly in a
   worker, which is all the page's CSP allows beyond its own scripts, styles and fonts (Geist is

@@ -46,14 +46,32 @@ DOUBLE_QUOTED = (
     "deployer_name",
     "launchpad_imaging_group_description",
     "launchpad_imaging_group_title",
+    "product_name",
+    "scout_env",
 )
 _UNQUOTABLE = re.compile(r'["\\\x00-\x1f\x7f]')
+
+# Keys added after sites wrote their values: an omitted one takes the Ansible default.
+DEFAULTS = {"product_name": "XNAT", "launchpad_show_developer_credit": "true"}
+
+# Names people see, trimmed as scout_common does, with an empty product_name XNAT. Each
+# must be empty or follow ansible/roles/scout_common/tasks/site_names.yaml's rule.
+SITE_NAMES = {"product_name": "XNAT", "scout_env": ""}
+_SITE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .,()-]{0,63}")
 
 
 def unquotable(data: dict) -> list:
     """DOUBLE_QUOTED keys whose value holds a double quote, backslash or control
     character, any of which would break out of the quotes."""
     return sorted(k for k in DOUBLE_QUOTED if _UNQUOTABLE.search(data.get(k, "")))
+
+
+def bad_site_names(data: dict) -> list:
+    """SITE_NAMES keys whose value is neither empty nor ASCII letters, digits, spaces and
+    . , - ( ), starting with a letter or digit, at most 64 characters."""
+    return sorted(
+        k for k in SITE_NAMES if data.get(k) and not _SITE_NAME.fullmatch(data[k])
+    )
 
 
 def load_required(path) -> list:
@@ -148,6 +166,10 @@ def build(values: dict, required: list) -> dict:
     required var straight from the input (stringified, ConfigMap data is strings;
     a list becomes the comma-separated form the charts take).
     """
+    values = {**DEFAULTS, **values}
+    for key, default in SITE_NAMES.items():
+        if key in values:
+            values[key] = str(values[key]).strip() or default
     out = derive(values)
     for key in required:
         if key in out:
@@ -228,6 +250,16 @@ def main(argv=None) -> None:
     if bad:
         sys.stderr.write(
             'may not contain ", \\ or a control character: {}\n'.format(", ".join(bad))
+        )
+        raise SystemExit(1)
+
+    bad = bad_site_names(data)
+    if bad:
+        sys.stderr.write(
+            "{} may hold only ASCII letters, digits, spaces and . , - ( ), must start "
+            "with a letter or digit, and may be at most 64 characters\n".format(
+                ", ".join(bad)
+            )
         )
         raise SystemExit(1)
 

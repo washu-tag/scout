@@ -284,6 +284,9 @@ async def test_unrenewable_session_raises_and_offers_a_sign_in(monkeypatch):
     await _drain_prompts()
     assert caller.types() == ["execute", "confirmation", "execute"]
     assert "window.location.assign" in caller.code()
+    prompt = next(e for e in caller.events if e["type"] == "confirmation")["data"]
+    assert prompt["title"] == "Session ended"
+    assert _SESSION_EXPIRED_MESSAGE.startswith("Your sign-in expired ")
 
 
 @pytest.mark.asyncio

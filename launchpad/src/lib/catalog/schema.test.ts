@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   CATALOG_API_VERSION,
   CATALOG_API_VERSION_V1ALPHA2,
+  CATALOG_API_VERSION_V1ALPHA3,
   CATALOG_KIND,
   parseCatalogText,
   validateDocument,
@@ -382,6 +383,45 @@ describe('validateDocument', () => {
         SOURCE,
       );
       assert.strictEqual(result.chips.length, 0, JSON.stringify(users));
+      assert.match(result.diagnostics[0].message, /chip skipped/);
+    }
+  });
+
+  it('accepts roles and users in a v1alpha3 document', () => {
+    const result = validateDocument(
+      doc({
+        apiVersion: CATALOG_API_VERSION_V1ALPHA3,
+        chips: [chip({ roles: [' legacy-xnat '], users: ['Alice'] })],
+      }),
+      SOURCE,
+    );
+    assert.deepStrictEqual(result.diagnostics, []);
+    assert.deepStrictEqual(result.chips[0].roles, ['legacy-xnat']);
+    assert.deepStrictEqual(result.chips[0].users, ['alice']);
+  });
+
+  it('rejects a chip with roles in a v1alpha1 or v1alpha2 document, keeping its siblings', () => {
+    for (const apiVersion of [CATALOG_API_VERSION, CATALOG_API_VERSION_V1ALPHA2]) {
+      const result = validateDocument(
+        doc({ apiVersion, chips: [chip({ roles: ['legacy-xnat'] }), chip({ id: 'other' })] }),
+        SOURCE,
+      );
+      assert.deepStrictEqual(
+        result.chips.map((c) => c.id),
+        ['other'],
+        apiVersion,
+      );
+      assert.match(result.diagnostics[0].message, /roles needs apiVersion .*v1alpha3/);
+    }
+  });
+
+  it('rejects a chip whose roles is invalid (visibility fails closed)', () => {
+    for (const roles of ['legacy-xnat', [''], ['  '], [42], null]) {
+      const result = validateDocument(
+        doc({ apiVersion: CATALOG_API_VERSION_V1ALPHA3, chips: [chip({ roles })] }),
+        SOURCE,
+      );
+      assert.strictEqual(result.chips.length, 0, JSON.stringify(roles));
       assert.match(result.diagnostics[0].message, /chip skipped/);
     }
   });

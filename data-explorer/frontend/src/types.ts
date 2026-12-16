@@ -22,6 +22,8 @@ export interface Me {
   mergeInactiveSubjects?: boolean;
   /** Names data that isn't the site's own, such as sample data, in the top bar. */
   dataLabel?: string;
+  /** Holds the legacy-xnat role, so sees links to XNAT's own pages. */
+  legacyXnat?: boolean;
 }
 
 export interface Project {

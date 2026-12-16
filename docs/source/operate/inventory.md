@@ -883,6 +883,34 @@ aren't shown features they don't have yet:
 scout_docs_url: https://washu-scout.readthedocs.io/en/v4.0.0
 ```
 
+#### Platform Name and Launchpad Credit
+
+Users see the platform called XNAT in the launchpad, on the sign-in, Terms of Use
+and sign-in error pages, in account and alert emails, and in report-viewer.
+`product_name` renames it. The Terms of Use title uses the site's name,
+`scout_env`, when it is set. Renaming the platform doesn't ask
+users to accept the Terms of Use again.
+
+Both names may hold only ASCII letters, digits, spaces and `. , - ( )`, must start
+with a letter or digit, and may be at most 64 characters; the deploy stops on any
+other name. Leading and trailing spaces are dropped, and an empty `product_name` is
+XNAT.
+
+The launchpad's home page credits Washington University in St. Louis in its footer.
+`launchpad_show_developer_credit: false` hides the credit; `deployer_name` still
+shows as "Deployed by".
+
+```yaml
+# The platform's name (default: XNAT)
+product_name: Example Imaging
+# Show "Developed at Washington University in St. Louis" on the launchpad's home
+# page (default: true)
+launchpad_show_developer_credit: false
+```
+
+Run `make install-auth`, `make install-launchpad`, `make install-report-viewer` and
+`make install-monitor` to apply a new name, and `make install-launchpad` for the credit.
+
 #### Superset Dashboards
 
 Scout ships its Superset dashboards via a separate Helm chart
@@ -1071,7 +1099,8 @@ site-wide:
 
 ```yaml
 # Client scopes a fragment may ask for. trino-audience lets an app query as its user;
-# drop it to stop that. Default: trino-audience, plus xnat-audience with enable_xnat.
+# drop it to stop that. Default: trino-audience, plus xnat-audience and legacy-xnat
+# with enable_xnat.
 keycloak_fragment_reconciler_offered_client_scopes: [trino-audience]
 # App views an app may read as itself, unfiltered: ALL (the default), a list, or [].
 keycloak_fragment_reconciler_offered_app_views: [patient_id_links]
@@ -1310,6 +1339,17 @@ keycloak_site_groups:
 A name is lowercase letters, digits and hyphens, and cannot start with `scout-`. Removing a
 group from the list leaves it in Keycloak; delete it in the Keycloak admin console.
 
+Only members of the groups in `keycloak_legacy_xnat_groups` see XNAT's own pages: the Legacy
+XNAT chip on the launchpad and Data Explorer's links into them. The list defaults to
+`[scout-admin]`. Add a site group, or `scout-user` to show them to everyone; `make install-auth`
+gives those groups the Keycloak realm role `legacy-xnat`. This hides links only: who can sign
+in to XNAT doesn't change. The launchpad reads the role at sign-in, so a user sees a change
+there, including the first deploy of this setting, after they next sign in.
+
+```yaml
+keycloak_legacy_xnat_groups: [scout-admin, data-manager]
+```
+
 The `xnat_role_reconciler` role README has the details and the runbook for its alerts.
 
 Plugins beyond the bundled openid plugin are **additive**: entries in `xnat_plugins` are installed *in addition to* the role's `xnat_plugins_default` (which carries the required openid plugin), so you never repeat or risk dropping it. Each entry names a source (`file`, `url`, `coordinates`, `s3`, or `image`) and optional config files — see the `xnat` role README.
@@ -1325,8 +1365,8 @@ xnat_plugin_s3_secret_access_key: $(echo -n ... | ansible-vault encrypt_string -
 The remaining XNAT variables have sane defaults and only need to be set to override them:
 
 ```yaml
-# The name Scout shows users for this XNAT (default: XNAT Core Services)
-xnat_site_name: XNAT Core Services
+# The name Scout shows users for this XNAT (default: Legacy XNAT)
+xnat_site_name: Legacy XNAT
 
 # The description on XNAT's launchpad chip, which is titled xnat_site_name. The
 # chip sits in the launchpad's Research section, which launchpad_imaging_group_title

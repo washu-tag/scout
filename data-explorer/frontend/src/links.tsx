@@ -4,7 +4,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import type { Ctx } from './ctx';
 import { xnatProject } from './inactive';
 import type { Scan, Session } from './types';
-import { Icon, Modal, copy } from './ui';
+import { Icon, Modal, copy, type MenuAction } from './ui';
 
 /** Follows a link as the user's click would: a file to save, a new tab or the top window. */
 export function clickLink(
@@ -23,7 +23,7 @@ const newTab = (href: string) => clickLink(href, { target: '_blank', rel: 'noope
 
 // Opens another Scout page inside the launchpad when framed. The launchpad answers `scout:opened`
 // for a page one of its tiles owns and stays silent otherwise; then the page opens in a new tab.
-export function openOut(ctx: Ctx, href: string) {
+function openOut(ctx: Ctx, href: string) {
   if (!ctx.api.xnatUrl()) {
     ctx.toast('Opens the legacy view inside the launchpad.');
     return;
@@ -51,17 +51,23 @@ export function openOut(ctx: Ctx, href: string) {
   window.parent.postMessage({ type: 'scout:open', href }, launchpad);
 }
 
-export function OutLink({
+const xnatHref = (ctx: Ctx, path: string) => (ctx.api.xnatUrl() || '') + path;
+const legacyXnat = (ctx: Ctx) => !!ctx.me.legacyXnat;
+
+/** A link to `path` among XNAT's own pages, shown only to holders of the legacy-xnat role. */
+export function LegacyLink({
   ctx,
-  href,
+  path,
   children,
   cls,
 }: {
   ctx: Ctx;
-  href: string;
+  path: string;
   children?: ReactNode;
   cls?: string;
 }) {
+  if (!legacyXnat(ctx)) return null;
+  const href = xnatHref(ctx, path);
   const click = (ev: MouseEvent) => {
     if (!ctx.api.xnatUrl() || (window.parent !== window && ctx.me.launchpadUrl)) {
       ev.preventDefault();
@@ -74,7 +80,19 @@ export function OutLink({
     </a>
   );
 }
-export const xnatHref = (ctx: Ctx, path: string) => (ctx.api.xnatUrl() || '') + path;
+
+/** Menu items that open XNAT's own pages at their `path`, none without the legacy-xnat role. */
+export const legacyItems = (
+  ctx: Ctx,
+  items: (Omit<MenuAction, 'onSelect'> & { path: string })[],
+): MenuAction[] =>
+  legacyXnat(ctx)
+    ? items.map(({ path, ...item }) => ({
+        ...item,
+        onSelect: () => openOut(ctx, xnatHref(ctx, path)),
+      }))
+    : [];
+
 const WORKSTATION_RELEASES = 'https://github.com/NrgXnat/xnat-workstation/releases/latest';
 
 // Opens XNAT Workstation at a session, in versions that handle xnat-workstation:// links.

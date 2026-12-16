@@ -17,7 +17,9 @@ from .oidc import (
 from .settings import Settings
 
 XNAT_SCOPE = "xnat-audience"
-XNAT_REFUSED = "Scout did not allow access to XNAT."
+XNAT_REFUSED = "Sign-in refused access to XNAT."
+# Holders see links to XNAT's own pages.
+LEGACY_XNAT_ROLE = "legacy-xnat"
 
 
 @dataclass(frozen=True)
@@ -25,6 +27,8 @@ class User:
     username: str
     # For XNAT (audience xnat), exchanged from the app's own access token.
     token: str = field(repr=False)
+    # Realm roles in the app's own access token, which the client scopes it signs in with bring.
+    roles: frozenset[str] = frozenset()
 
 
 class TokenVerifier:
@@ -67,7 +71,15 @@ class TokenVerifier:
             or not username
         ):
             raise HTTPException(SIGN_IN_STATUS, SIGN_IN_AGAIN)
-        return User(username=username, token=token)
+        return User(username=username, token=token, roles=_realm_roles(claims))
+
+
+def _realm_roles(claims: dict) -> frozenset[str]:
+    realm = claims.get("realm_access")
+    roles = realm.get("roles") if isinstance(realm, dict) else None
+    if not isinstance(roles, list):
+        return frozenset()
+    return frozenset(r for r in roles if isinstance(r, str))
 
 
 def session_cookie(response: Response, settings: Settings, value: str | None) -> None:
@@ -135,7 +147,7 @@ async def get_user(request: Request) -> User:
     if scout_user and scout_user != user.username:
         raise _expired(state.settings)
     xnat_token = await state.oidc.exchange_for(access_token, XNAT_SCOPE, XNAT_REFUSED)
-    return User(username=user.username, token=xnat_token)
+    return User(username=user.username, token=xnat_token, roles=user.roles)
 
 
 CurrentUser = Annotated[User, Depends(get_user)]

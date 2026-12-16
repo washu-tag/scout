@@ -71,8 +71,9 @@ XNAT site roles (`Administrator`, plugin roles) follow Keycloak groups through t
    `--wait` to cover Hibernate's first-boot DDL.
 6. **Launchpad chip**: the `xnat-launchpad` ConfigMap puts XNAT in the launchpad's
    Research section, titled `xnat_site_name` and described by
-   `xnat_launchpad_description`. Every Scout user sees it, but only users with
-   `xnat-access` can get in.
+   `xnat_launchpad_description`. Only users holding the Keycloak realm role
+   `legacy-xnat` see it (the keycloak role's `keycloak_legacy_xnat_groups`), and only
+   users with `xnat-access` can get in.
 
 ## Database
 

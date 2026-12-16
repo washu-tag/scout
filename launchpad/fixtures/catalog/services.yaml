@@ -22,14 +22,6 @@ chips:
     link: { subdomain: data-explorer }
     group: imaging
     weight: 20
-  - id: xnat
-    title: XNAT Core Services
-    description: Store, organize, and process imaging studies
-    icon: archive
-    tone: rose
-    link: { subdomain: xnat }
-    group: imaging
-    weight: 30
   - id: lake
     title: Lake
     description: Medical data lake storage
@@ -57,3 +49,18 @@ chips:
     group: admin
     weight: 40
     audience: admin
+---
+# XNAT's chip shows only to holders of the legacy-xnat realm role, which needs v1alpha3.
+# Run the dev server with DEV_ROLES=legacy-xnat to see it.
+apiVersion: launchpad.scout.xnat.org/v1alpha3
+kind: Catalog
+chips:
+  - id: xnat
+    title: Legacy XNAT
+    description: Store, organize, and process imaging studies
+    icon: archive
+    tone: rose
+    link: { subdomain: xnat }
+    group: imaging
+    weight: 30
+    roles: [legacy-xnat]

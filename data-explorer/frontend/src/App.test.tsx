@@ -317,6 +317,25 @@ describe('the sample site', () => {
     expect(second).toHaveAttribute('aria-current', 'true');
   });
 
+  it("links to XNAT's own pages only for holders of the legacy-xnat role", async () => {
+    for (const legacyXnat of [true, false]) {
+      const api = { ...sampleApi(), routed: true };
+      const me = { ...(await api.me()), legacyXnat };
+      const [s] = await someSessions(api, 1);
+      history.pushState(null, '', `/p/${s.project}/s/${s.subjectId}/e/${s.id}`);
+      const { unmount } = render(<App api={api} me={me} />);
+      await screen.findByRole('tab', { name: /Scans/ }, { timeout: 3000 });
+      expect(!!screen.queryByRole('link', { name: 'Legacy view' })).toBe(legacyXnat);
+      await act(async () =>
+        fireEvent.click(screen.getByRole('button', { name: 'More for this project' })),
+      );
+      expect(!!screen.queryByRole('menuitem', { name: 'Open in legacy view' })).toBe(legacyXnat);
+      expect(screen.getByRole('menuitem', { name: 'Copy API path' })).toBeInTheDocument();
+      unmount();
+      history.replaceState(null, '', '/');
+    }
+  });
+
   it.each([
     ['owner', true],
     ['member', true],

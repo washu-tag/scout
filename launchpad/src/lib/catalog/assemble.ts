@@ -21,6 +21,8 @@ export interface AssembleOptions {
   origin: Origin;
   isAdmin: boolean;
   username?: string;
+  // The viewer's Keycloak realm roles.
+  roles?: string[];
 }
 
 // Chip authors state a subdomain, never a hostname: links resolve against the
@@ -51,7 +53,7 @@ function titleCaseId(id: string): string {
 }
 
 // Per-request assembly: filter the validated catalog by the viewer's
-// audience and username, resolve links against the request origin, merge and
+// audience, username and roles, resolve links against the request origin, merge and
 // order groups, and pack half-width groups into side-by-side rows. Pure
 // computation over the loader snapshot — no I/O.
 export function assemble(catalog: Catalog, options: AssembleOptions): RenderModel {
@@ -61,6 +63,8 @@ export function assemble(catalog: Catalog, options: AssembleOptions): RenderMode
   const audienceOk = (audience: 'user' | 'admin') => audience === 'user' || isAdmin;
   const usersOk = (users?: string[]) =>
     users === undefined || (username !== undefined && users.includes(username));
+  const held = new Set(options.roles ?? []);
+  const rolesOk = (roles?: string[]) => roles === undefined || roles.some((r) => held.has(r));
 
   // Group definitions merge across documents; the launchpad's own mounted
   // catalog (lowest source rank) wins, then lowest weight, then source name.
@@ -106,7 +110,8 @@ export function assemble(catalog: Catalog, options: AssembleOptions): RenderMode
   }
 
   const visibleChips = catalog.chips.filter(
-    (chip) => chip.enabled && audienceOk(chip.audience) && usersOk(chip.users),
+    (chip) =>
+      chip.enabled && audienceOk(chip.audience) && usersOk(chip.users) && rolesOk(chip.roles),
   );
   const chipIds = new Set(visibleChips.map((chip) => chip.id));
 
