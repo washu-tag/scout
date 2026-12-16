@@ -18,6 +18,7 @@ k3s_cluster:
     launchpad_image_repository: docker.io/local/washu-tag/launchpad
     report_viewer_image_repository: docker.io/local/washu-tag/report-viewer
     keycloak_fragment_reconciler_image_repository: docker.io/local/washu-tag/keycloak-fragment-reconciler
+    hive_metastore_image_repository: docker.io/local/washu-tag/hive-metastore
 
     # Custom image repositories (for k3s-image-import-or-pull)
     superset_image_repository: docker.io/local/washu-tag/superset

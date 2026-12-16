@@ -105,6 +105,16 @@ alone is unsupported. See [Harbor's Helm upgrade guide](https://goharbor.io/docs
 
 Used by: Staging node deployment when `use_staging_node: true`
 
+### hive
+
+Deploys the write and readonly Hive metastores from Scout's `hive-metastore` image.
+
+The write metastore upgrades the `hive` database schema when it starts, and the
+upgrade can't be reversed, so the role disables Helm's atomic failure handling, as
+the Harbor role does. Back up the `hive` database before upgrading Scout to a release
+with a new Hive version. If the upgrade fails, restore that backup with the previous
+release; a Helm rollback alone leaves the old metastore on the new schema.
+
 ### nexus
 
 Deploys Sonatype Nexus Repository CE as a pull-through proxy for conda, PyPI, and Maven packages in air-gapped environments:

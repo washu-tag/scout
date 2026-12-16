@@ -120,6 +120,11 @@ update_file "ansible/roles/xnat_role_reconciler/defaults/main.yaml" \
     "\\1 $DOCKER_TAG" \
     "xnat_role_reconciler_image_tag"
 
+update_file "ansible/roles/hive/defaults/main.yaml" \
+    "^(hive_metastore_image_tag:) .+$" \
+    "\\1 $DOCKER_TAG" \
+    "hive_metastore_image_tag"
+
 echo ""
 echo "Python packages..."
 update_file "extractor/hl7-transformer/pyproject.toml" \
@@ -158,6 +163,9 @@ echo "  - VERSION file: keycloak-fragment-reconciler/VERSION"
 
 echo "$DOCKER_TAG" > "xnat-role-reconciler/VERSION"
 echo "  - VERSION file: xnat-role-reconciler/VERSION"
+
+echo "$DOCKER_TAG" > "hive-metastore/VERSION"
+echo "  - VERSION file: hive-metastore/VERSION"
 
 echo "$DOCKER_TAG" > "examples/xnat-explore-poc/VERSION"
 echo "  - VERSION file: examples/xnat-explore-poc/VERSION"

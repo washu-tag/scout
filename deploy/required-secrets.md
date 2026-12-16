@@ -45,8 +45,8 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 
 | secret | keys | consumed by |
 | --- | --- | --- |
-| `hive-metastore-secret` / `-readonly-secret` | `S3_SECRET_KEY`, `HIVE_METASTORE_PASSWORD` | hive-metastore Deployments (aws: `S3_SECRET_KEY` present but empty) |
-| `superuser-secret` | `username`, `password` | `hive-db-init` grant Job (both modes; aws = the RDS master) |
+| `hive-metastore-secret` / `-readonly-secret` | `S3_SECRET_KEY`, `HIVE_METASTORE_PASSWORD` | hive-metastore Deployments (aws: `S3_SECRET_KEY` present but empty; `HIVE_METASTORE_PASSWORD` unused under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
+| `superuser-secret` | `username`, `password` | `hive-db-init` grant Job (both modes; aws = the RDS master; not read under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
 | `minio-scout-env-configuration` | `config.env` (root creds + region/OIDC) | MinIO `Tenant.configSecret` (in-cluster MinIO only) |
 | `${s3_*}-creds` (lake r/w, loki-writer, opa-bundle r/w) | `CONSOLE_ACCESS_KEY`, `CONSOLE_SECRET_KEY` | `bootstrap-minio-iam` Job (in-cluster MinIO only) |
 
@@ -161,7 +161,9 @@ defaults to SSE-KMS, each role also needs `kms:Decrypt` (+ `kms:GenerateDataKey`
 
 | role suffix | namespace | ServiceAccount | S3 access |
 | --- | --- | --- | --- |
-| `-hive-metastore` | `${hive_namespace}` | `hive-metastore` | lake read/write |
+| `-hive-metastore` | `${hive_namespace}` | `hive-metastore` | lake read/write; `rds-db:connect` for `hive_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
+| `-hive-metastore-readonly` | `${hive_namespace}` | `hive-metastore-readonly` | none; `rds-db:connect` for `hive_readonly_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
+| `-hive-db-init` | `${hive_namespace}` | `hive-db-init` | none; only under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in), `rds-db:connect` for `hive_iam` |
 | `-trino` | `${scout_analytics_namespace}` | `trino` | lake read |
 | `-trino-rw` | `${scout_extractor_namespace}` | `trino-rw` | lake read/write |
 | `-hl7log-extractor` | `${scout_extractor_namespace}` | `hl7log-extractor` | HL7 source read; lake + scratch read/write; `rds-db:connect` for `${postgres_user}_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
@@ -172,8 +174,8 @@ defaults to SSE-KMS, each role also needs `kms:Decrypt` (+ `kms:GenerateDataKey`
 | `-superset` | `${scout_analytics_namespace}` | `superset` | none; `rds-db:connect` for `superset_iam`, only under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 | `-temporal` | `${scout_extractor_namespace}` | `temporal` | none; `rds-db:connect` for `temporal_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 
-`hive-metastore-readonly` carries the writer annotation but does no S3 I/O (no storage
-authorization listener, SELECT-only DB role).
+`hive-metastore-readonly` does no S3 I/O (no storage authorization listener, SELECT-only DB
+role), so its role needs no S3 grant; it needs the role only under RDS IAM auth.
 
 ## Notes for cloud setups
 - Provision the backing values with your IaC; keep them out of git. A typical AWS estate
@@ -235,6 +237,8 @@ flips it as below.
 | Launchpad notices | `launchpad_iam` | `launchpad` (`${scout_core_namespace}`) | `launchpad-db-secret` key `iam-url`, then the HelmRelease patch below |
 | Superset metadata DB | `superset_iam` | `superset` (`${scout_analytics_namespace}`) | `superset-env` key `DB_IAM_USER: superset_iam`, then the `valuesFrom` op below |
 | Temporal | `temporal_iam` | `temporal` (`${scout_extractor_namespace}`) | site var `temporal_db_auth: iam` (below) |
+| Hive metastores | `hive_iam`, `hive_readonly_iam` | `hive-metastore`, `hive-metastore-readonly` (`${hive_namespace}`) | `dbAuth: iam` on both HelmReleases (below) |
+| `hive-db-init` grant Job | `hive_iam` | `hive-db-init` (`${hive_namespace}`) | `hive-db` Kustomization path `./base/hive/db-iam` (below) |
 | hl7log-extractor | `${postgres_user}_iam` | `hl7log-extractor` (`${scout_extractor_namespace}`) | datasource URL and username, [below](#hl7log-extractor-and-hl7-transformer) |
 | hl7-transformer | `hl7_transformer_iam` | `hl7-transformer` (`${scout_extractor_namespace}`) | env `DB_IAM_USER`, [below](#hl7log-extractor-and-hl7-transformer) |
 
@@ -448,6 +452,55 @@ web UI keeps `default`.
   until the cutover has soaked.
 - Don't add `require_auth` to the stores' `connectAttributes`: IAM auth sends the token as a
   cleartext password over TLS.
+
+### Hive
+The hive-metastore image ships the AWS JDBC wrapper, unused until the chart's `dbAuth: iam`.
+That rewrites the base's `HIVE_METASTORE_JDBC_URL` for the wrapper (`wrapperPlugins=iam`,
+`sslmode=verify-full`) and logs in as `dbIamUser`. The wrapper signs tokens with the pod's
+IRSA credentials and reuses each for up to 15 minutes. RDS checks a token only at login, so
+pooled connections outlive it.
+
+`deploy/base/hive/db-iam` runs the same grants as `hive_iam`, acting as the owner `hive`; an
+init container (the AWS CLI image) mints its token into a pgpass file for psql.
+
+**Flip.** Point the `hive-db` Flux Kustomization's `spec.path` at `./base/hive/db-iam`, and
+append to the `hive-metastore` Flux Kustomization's `spec.patches`:
+
+```yaml
+- target: {kind: HelmRelease, name: "^hive-metastore(-readonly)?$"}
+  patch: |
+    - op: add
+      path: /spec/values/dbAuth
+      value: iam
+```
+
+If the CA ConfigMap has another name, add an op setting `/spec/values/rdsCaConfigMap` to it,
+and append to the `hive-db` Flux Kustomization's `spec.patches`:
+
+```yaml
+- target: {kind: Job, name: hive-db-init}
+  patch: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata: {name: hive-db-init}
+    spec:
+      template:
+        spec:
+          volumes: [{name: rds-ca, configMap: {name: <name>}}]
+```
+
+- `hive-metastore` depends on `hive-db`, so the Job logs in as `hive_iam` first. If that
+  fails (role, `rds_iam`, CA), `hive-metastore` doesn't reconcile and the metastores keep
+  their passwords.
+- Each metastore pod stops before its replacement starts, so a replacement that can't log in
+  (its own role's `rds-db:connect`, `hive_readonly_iam`) leaves that metastore down until
+  rollback. To stage, flip `hive-db` first, then `hive-metastore-readonly` alone (name the
+  release in `target`), then both.
+- `postgres_host` must be the instance endpoint, not a CNAME: `verify-full` checks the
+  certificate's RDS hostnames, and the wrapper takes the token's region from it.
+- Rollback is reverting both. Keep the owners' passwords, `HIVE_METASTORE_PASSWORD` and
+  `superuser-secret` until the cutover soaks; then nothing in `${hive_namespace}` reads
+  `superuser-secret`.
 
 ### hl7log-extractor and hl7-transformer
 The hl7log-extractor image ships the AWS Advanced JDBC Wrapper and hl7-transformer a token
