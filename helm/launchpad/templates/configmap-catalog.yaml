@@ -10,8 +10,8 @@
 # Every other chip ships with its owning component as a labelled ConfigMap in
 # that component's namespace — the same schema, discovered by the sidecar.
 {{- $groups := deepCopy .Values.catalog.groups }}
-{{- with .Values.catalog.imaging.title }}{{ $_ := set $groups.imaging "title" . }}{{ end }}
-{{- with .Values.catalog.imaging.description }}{{ $_ := set $groups.imaging "description" . }}{{ end }}
+{{- with .Values.catalog.imaging.title }}{{ $_ := set $groups.imaging "title" (toString .) }}{{ end }}
+{{- with .Values.catalog.imaging.description }}{{ $_ := set $groups.imaging "description" (toString .) }}{{ end }}
 {{- $fields := list "title" "description" "icon" "weight" "layout" "maxColumns" "width" "railTitle" "audience" "footerLink" }}
 apiVersion: v1
 kind: ConfigMap
