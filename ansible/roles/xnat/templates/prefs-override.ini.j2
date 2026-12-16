@@ -16,16 +16,28 @@
 {% set prefs = ([{'notifications': notifications, 'siteConfig': site_config}, xnat_prefs]
                 + (xnat_plugins_all | map(attribute='prefs', default={}) | list))
                | combine(recursive=True) %}
-{# A list is written as a JSON array, as XNAT's own list preferences expect. For a
-   preference that holds one item per line, use a multi-line string (`|`). #}
+{# XNAT's INIConfiguration reads " #" or " ;" as the start of a comment and a leading
+   quote as quoting, so a line with either is quoted. Continuation lines aren't indented
+   because it sees a quote only as a line's first character. #}
+{% macro ini_line(s) -%}
+{%- if s is search('^["\']|\\s[#;]') -%}'{{ s | replace("'", "\\'") }}'
+{%- else -%}{{ s }}
+{%- endif -%}
+{%- endmacro %}
+{# A list or mapping is written as JSON, as XNAT's own list and map preferences expect.
+   For a preference that holds one item per line, use a multi-line string (`|`). #}
 {% macro pref_value(v) -%}
 {%- if v is boolean -%}{{ v | string | lower }}
-{%- elif v is string -%}{{ v.splitlines() | join(' \\\n  ') }}
-{%- elif v is iterable and v is not mapping -%}{{ v | to_json }}
+{%- elif v is string -%}
+{%-   for line in v.splitlines() -%}{{ ' \\\n' if not loop.first else '' }}{{ ini_line(line) }}{%- endfor -%}
+{%- elif v is iterable -%}{{ ini_line(v | to_json) }}
 {%- else -%}{{ v }}
 {%- endif -%}
 {%- endmacro %}
 {% for tool, values in prefs.items() %}
+{% if not loop.first %}
+
+{% endif %}
 [{{ tool }}]
 {% for name, value in values.items() %}
 {{ name }}={{ pref_value(value) }}

@@ -384,9 +384,9 @@ tag that isn't a DICOM keyword.
 
 `xnat_prefs` sets XNAT's own preferences, and a plugin entry's `prefs` sets
 that plugin's. Both map a preference tool ID, such as `siteConfig`, to
-preference names and values. A list is written as a JSON array, as XNAT's own
-list preferences expect. For a preference that holds one item per line, use a
-multi-line string (`|`).
+preference names and values. A list or mapping is written as JSON, as XNAT's
+own list and map preferences expect. For a preference that holds one item per
+line, use a multi-line string (`|`).
 
 ```yaml
 xnat_prefs:
