@@ -137,6 +137,11 @@ action=$(form_action kc-form-login <"$tmp/page") || true
 [ -n "$action" ] || fail "Keycloak's sign-in form has no action"
 read -r code next < <(keycloak "$action" --data-urlencode "username=$user" \
   --data-urlencode "password=$password" --data credentialId=)
+case "$next" in
+  "$KC_URL/realms/$REALM/login-actions/required-action?"*)
+    read -r code next < <(keycloak "$next")
+    ;;
+esac
 if [ "$code" = 200 ] && grep -q 'id="kc-terms-form"' "$tmp/page"; then
   action=$(form_action kc-terms-form <"$tmp/page") || true
   [ -n "$action" ] || fail "Keycloak's terms form has no action"
