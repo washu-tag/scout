@@ -9,6 +9,10 @@
 # the launchpad's own Users console.
 # Every other chip ships with its owning component as a labelled ConfigMap in
 # that component's namespace — the same schema, discovered by the sidecar.
+{{- $groups := deepCopy .Values.catalog.groups }}
+{{- with .Values.catalog.imaging.title }}{{ $_ := set $groups.imaging "title" . }}{{ end }}
+{{- with .Values.catalog.imaging.description }}{{ $_ := set $groups.imaging "description" . }}{{ end }}
+{{- $fields := list "title" "description" "icon" "weight" "layout" "maxColumns" "width" "railTitle" "audience" "footerLink" }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -20,40 +24,18 @@ data:
     apiVersion: launchpad.scout.xnat.org/v1alpha1
     kind: Catalog
     groups:
-      - id: core
-        title: Clinical
-        description: Radiology reports
-        icon: cube
-        weight: 10
-        layout: cards
-        maxColumns: 1
-        width: half
-        railTitle: Clinical
-      - id: imaging
-        title: {{ .Values.catalog.imaging.title | default "Research" | quote }}
-        description: {{ .Values.catalog.imaging.description | default "Imaging studies in research projects" | quote }}
-        icon: photograph
-        weight: 15
-        layout: cards
-        maxColumns: 1
-        width: half
-        railTitle: Research
-      - id: admin
-        title: Admin Tools
-        description: Infrastructure and user management
-        icon: cog
-        weight: 30
-        layout: tiles
-        width: half
-        audience: admin
-      # The default section: chips that omit `group` land here (the schema
-      # defaults group to "more"). Defined so the documented default path
-      # renders a real section instead of a synthesized one with a
-      # diagnostic. Hidden automatically while it has no chips.
-      - id: more
-        title: More
-        weight: 40
-        layout: cards
+      {{- range $id := concat (list "core" "imaging" "admin" "more") (keys $groups | sortAlpha) | uniq }}
+      {{- with index $groups $id }}
+      - id: {{ $id }}
+        {{- $group := omit . "id" }}
+        {{- range $field := concat $fields (keys $group | sortAlpha) | uniq }}
+        {{- $value := index $group $field }}
+        {{- if not (kindIs "invalid" $value) }}
+        {{- dict $field $value | toYaml | nindent 8 }}
+        {{- end }}
+        {{- end }}
+      {{- end }}
+      {{- end }}
     chips:
       - id: analytics
         title: Analytics

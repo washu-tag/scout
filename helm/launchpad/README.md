@@ -4,9 +4,9 @@ Scout's landing page. Beyond the Next.js app itself, this chart wires the runtim
 catalog that fills the page (ADR 0034):
 
 - **`templates/configmap-catalog.yaml`** — the launchpad's *own* chips (the core,
-  imaging, admin and more section definitions, Analytics, Notebooks, Users; the
-  imaging (Research) section's title and description come from `catalog.imaging.*`), mounted
-  directly into the pod at `/app/config/catalog`. The direct mount is the
+  imaging, admin and more section definitions from `catalog.groups`, Analytics,
+  Notebooks, Users), mounted directly into the pod at `/app/config/catalog`. The
+  direct mount is the
   availability floor: the kubelet guarantees it exists, so the core page renders
   even when discovery is broken.
 - **A kiwigrid/k8s-sidecar container** (`catalog.discovery.*` values) — watches
@@ -26,6 +26,29 @@ revalidating on a ~10 s cadence — catalog changes propagate without a pod rest
 To put a service on the page, do not edit this chart: ship a labelled ConfigMap with
 that service. Authoring guide and schema:
 `docs/source/customize/launchpad-chips.md`.
+
+`catalog.groups` holds the launchpad's own sections, keyed by group id, with the group
+fields of that guide. They win over any other document's definition of the same id, so a
+site changes them here, not with a ConfigMap. A site's values merge over the defaults one
+field at a time, and a null removes a field. For example, to show `core` as the
+full-width Core Services section with a documentation link:
+
+```yaml
+catalog:
+  groups:
+    core:
+      title: Core Services
+      description: Essential tools for data exploration and analysis
+      maxColumns: null
+      width: null
+      railTitle: null
+      footerLink:
+        text: New to Scout? Check out our documentation
+        url: https://washu-scout.readthedocs.io/en/latest
+```
+
+`catalog.imaging.title` and `catalog.imaging.description` are older names for
+`catalog.groups.imaging.title` and `description`; a non-empty value there wins.
 
 In-app notices (ADR 0043) are off unless `notifications.enabled` is set. Then the
 launchpad reads `LAUNCHPAD_DATABASE_URL` from `notifications.database.existingSecret`,
