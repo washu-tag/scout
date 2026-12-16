@@ -127,3 +127,25 @@ class TestLogfmt:
         with caplog.at_level(logging.INFO, logger="xnat-role-reconciler"):
             logfmt.event(logging.INFO, "start", version="1")
         assert caplog.messages == ["event=start version=1"]
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        pytest.param("ACCOUNT_SYNC", "true", id="account-sync-switch"),
+        pytest.param("ACCOUNT_SYNC_DRY_RUN", "maybe", id="account-sync-dry-run"),
+        pytest.param("NOT_A_SETTING", "x", id="any-other-name"),
+    ],
+)
+def test_unknown_prefixed_variable_ignored(monkeypatch, name, value):
+    """An image older than a setting starts with the setting's variable set."""
+    monkeypatch.setenv(f"{ENV_PREFIX}{name}", value)
+    assert Settings().model_dump() == Settings.model_construct().model_dump()
+
+
+def test_account_failure_tuning_is_not_a_setting():
+    names = ("account_failures_before_block", "account_failure_window")
+    assert ([getattr(Tuning(), n) for n in names], set(names) & set(HIDDEN)) == (
+        [3, 1800],
+        set(),
+    )

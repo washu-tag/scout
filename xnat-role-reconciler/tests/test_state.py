@@ -1,6 +1,8 @@
 """The in-memory copy and the full-read stages."""
 
-from conftest import copy_with
+import pytest
+
+from conftest import copy_with, flags
 from scout_xnat_role_reconciler.state import (
     FullRead,
     FullReadKind,
@@ -188,3 +190,115 @@ def test_list_retry_stays_at_list_retry_after_many_rounds():
         delay = read.due_at() - now
         now = read.due_at()
     assert delay == 900.0
+
+
+@pytest.mark.parametrize(
+    ("calls", "link_retry", "links_failed"),
+    [
+        pytest.param(
+            [lambda c: c.link_read_failed("a")],
+            {"a"},
+            {"a"},
+            id="link-read-failed-adds-to-both",
+        ),
+        pytest.param(
+            [lambda c: c.read_links_again("a")],
+            {"a"},
+            set(),
+            id="read-links-again-adds-to-retry-only",
+        ),
+        pytest.param(
+            [
+                lambda c: c.link_read_failed("a"),
+                lambda c: c.link_read_failed("b"),
+                lambda c: c.set_links("a", frozenset()),
+            ],
+            {"b"},
+            {"b"},
+            id="set-links-clears-both",
+        ),
+        pytest.param(
+            [
+                lambda c: c.link_read_failed("a"),
+                lambda c: c.link_read_failed("b"),
+                lambda c: c.mark_unreadable("a"),
+            ],
+            {"b"},
+            {"b"},
+            id="mark-unreadable-clears-both",
+        ),
+        pytest.param(
+            [
+                lambda c: c.link_read_failed("a"),
+                lambda c: c.link_read_failed("b"),
+                lambda c: c.read_links_again("c"),
+                lambda c: c.replace_logins(frozenset({"b"})),
+            ],
+            {"b"},
+            {"b"},
+            id="replace-logins-narrows-both",
+        ),
+    ],
+)
+def test_links_failed(calls, link_retry, links_failed):
+    copy = InMemoryCopy()
+    for call in calls:
+        call(copy)
+    assert (copy.link_retry, copy.links_failed) == (link_retry, links_failed)
+
+
+F, G = flags(), flags(enabled=False)
+
+
+@pytest.mark.parametrize(
+    ("calls", "expected"),
+    [
+        pytest.param([], (False, {}, None, None), id="never-read"),
+        pytest.param(
+            [lambda c: c.set_all_flags({"a": F})], (True, {"a": F}, F, None), id="read"
+        ),
+        pytest.param(
+            [lambda c: c.set_all_flags({"a": F}), lambda c: c.set_flags("b", G)],
+            (True, {"a": F, "b": G}, F, G),
+            id="one-account-after-a-read",
+        ),
+        pytest.param(
+            [lambda c: c.set_flags("b", G)],
+            (False, {"b": G}, None, G),
+            id="one-account-before-any-read",
+        ),
+        pytest.param(
+            [lambda c: c.set_all_flags({"a": F}), lambda c: c.flags_unknown()],
+            (False, {}, None, None),
+            id="read-failed",
+        ),
+        pytest.param(
+            [
+                lambda c: c.set_all_flags({"a": F}),
+                lambda c: c.flags_unknown(),
+                lambda c: c.set_flags("b", G),
+                lambda c: c.flags_unknown(),
+            ],
+            (False, {"b": G}, None, G),
+            id="live-read-kept-through-failed-reads",
+        ),
+        pytest.param(
+            [
+                lambda c: c.set_all_flags({"a": F, "b": G}),
+                lambda c: c.replace_logins(frozenset({"b"})),
+            ],
+            (True, {"b": G}, None, G),
+            id="forgotten-login",
+        ),
+    ],
+)
+def test_flags(calls, expected):
+    copy = InMemoryCopy()
+    for call in calls:
+        call(copy)
+    assert (
+        copy.flags_read,
+        copy.flags,
+        copy.known_flags("a"),
+        copy.known_flags("b"),
+    ) == expected

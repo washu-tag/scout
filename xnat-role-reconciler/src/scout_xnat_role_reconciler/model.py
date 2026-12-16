@@ -8,6 +8,21 @@ SCOUT_USER = "/scout-user"
 SCOUT_ADMIN = "/scout-admin"
 # Must equal approved_groups in policy/trino/main.rego, Scout's other approval check.
 APPROVAL_GROUPS = (SCOUT_USER, SCOUT_ADMIN)
+# The single-segment GET routes of XNAT's user REST API: XNAT answers
+# GET /xapi/users/<one of these>/ from another endpoint than the account's.
+XNAT_USER_PATHS = frozenset(
+    {
+        "profiles",
+        "profile",
+        "authProviders",
+        "current",
+        "active",
+        "rolemap",
+        "roles",
+        "projects",
+        "username",
+    }
+)
 
 
 class SkipReason(StrEnum):
@@ -52,6 +67,30 @@ class AccountKind(StrEnum):
     UNKNOWN = "unknown"
 
 
+class AccountSyncMode(StrEnum):
+    OFF = "off"
+    DRY_RUN = "dry_run"
+    LIVE = "live"
+
+
+class AccountAction(StrEnum):
+    DISABLE = "disable"
+    ENABLE = "enable"
+    CREATE = "create"
+
+
+class BlockReason(StrEnum):
+    NO_PROFILE = "no_profile"
+    # Fails VALID_LOGIN, or a fixed-path login.
+    INVALID_LOGIN = "invalid_login"
+    PROTECTED_LOGIN = "protected_login"
+    # Unreadable, unlinked, or linked to another Keycloak user.
+    LOGIN_TAKEN = "login_taken"
+    # A create call answered 4xx other than 409.
+    CREATE_REJECTED = "create_rejected"
+    REPEATED_FAILURE = "repeated_failure"
+
+
 class Outcome(StrEnum):
     APPLIED = "applied"
     DROPPED = "dropped"
@@ -69,6 +108,17 @@ class RoleMapping:
     retire: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class KcMember:
+    """One approval-group member. `digest` is `account_rules.profile_digest`
+    of the names and email, "" when `complete` is False; the values themselves
+    are not kept."""
+
+    enabled: bool
+    complete: bool
+    digest: str
+
+
 @dataclass(frozen=True)
 class UserFacts:
     """What one Keycloak check knows about users.
@@ -83,12 +133,33 @@ class UserFacts:
     disabled: frozenset[str] = frozenset()
     missing: frozenset[str] = frozenset()
     unknown: frozenset[str] = frozenset()
+    # Every member of either approval group by username; account sync only.
+    approval_members: Mapping[str, KcMember] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class LiveUser:
+    """A live read of one Keycloak user. Names and email are read only for a
+    create call, None when not read, and kept out of `repr`."""
+
     enabled: bool
     paths: frozenset[str]
+    first_name: str | None = field(default=None, repr=False)
+    last_name: str | None = field(default=None, repr=False)
+    email: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class AuthRows:
+    keycloak_users: frozenset[str]
+    # XNAT returned at least one auth row of any method.
+    any_row: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AccountFlags:
+    enabled: bool
+    verified: bool
 
 
 @dataclass(frozen=True)
@@ -137,3 +208,44 @@ class MappingPlan:
     pending: Mapping[str, PendingReason] = field(default_factory=dict)
     local_holders: frozenset[str] = frozenset()
     managed_holders: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class AccountChange:
+    """`login` is the account's XNAT login, for a create call the derived one;
+    `user` is the Keycloak username of a create call. `users` names the linked
+    usernames: every one for a disable, the approved ones for an enable."""
+
+    action: AccountAction
+    login: str
+    user: str = ""
+    users: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class Blocked:
+    """CREATE: found before or by a create call; ENABLE: an existing account.
+    `key` is the retry key the block was found under."""
+
+    action: AccountAction
+    reason: BlockReason
+    key: tuple
+
+
+@dataclass(frozen=True, slots=True)
+class AccountPlan:
+    """Blocks are keyed by (Keycloak username, XNAT login). `evaluated` is
+    False when the inputs were not all known, so nothing was planned.
+    `held_creates` are the creates planned while creates are not allowed;
+    `creates` is then empty."""
+
+    disables: tuple[AccountChange, ...] = ()
+    enables: tuple[AccountChange, ...] = ()
+    creates: tuple[AccountChange, ...] = ()
+    blocked: Mapping[tuple[str, str], Blocked] = field(default_factory=dict)
+    evaluated: bool = False
+    held_creates: tuple[AccountChange, ...] = ()
+
+    @property
+    def creates_held(self) -> bool:
+        return bool(self.held_creates)

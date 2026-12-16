@@ -9,6 +9,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from .model import AccountFlags
 from .rules import is_valid_login
 
 
@@ -19,9 +20,13 @@ class InMemoryCopy:
         self.logins: frozenset[str] = frozenset()
         self.unreadable: set[str] = set()
         self.link_retry: set[str] = set()
+        self.links_failed: set[str] = set()
         self.protected_settings: frozenset[str] | None = None
         self.defined_roles: frozenset[str] | None = None
         self.full_read_done = False
+        # Account flags from the last read of every account and live reads since.
+        self.flags: dict[str, AccountFlags] = {}
+        self.flags_read = False
         self._naming: dict[str, set[str]] = {}
         self._linked_since_login_read: set[str] | None = None
 
@@ -33,11 +38,29 @@ class InMemoryCopy:
         self.links[login] = users
         self.unreadable.discard(login)
         self.link_retry.discard(login)
+        self.links_failed.discard(login)
         self.logins |= {login}
         if self._linked_since_login_read is not None:
             self._linked_since_login_read.add(login)
         for user in users:
             self._naming.setdefault(user, set()).add(login)
+
+    def set_all_flags(self, flags: dict[str, AccountFlags]) -> None:
+        self.flags = dict(flags)
+        self.flags_read = True
+
+    def flags_unknown(self) -> None:
+        """Forget the last successful read of every account's flags; keep the
+        flags a live read stored after it (ADR 0049)."""
+        if self.flags_read:
+            self.flags = {}
+        self.flags_read = False
+
+    def set_flags(self, login: str, flags: AccountFlags) -> None:
+        self.flags[login] = flags
+
+    def known_flags(self, login: str) -> AccountFlags | None:
+        return self.flags.get(login)
 
     def unread(self, logins: frozenset[str]) -> frozenset[str]:
         """The logins never read: not recorded, not unreadable, not to retry."""
@@ -45,11 +68,17 @@ class InMemoryCopy:
 
     def link_read_failed(self, login: str) -> None:
         self.link_retry.add(login)
+        self.links_failed.add(login)
+
+    def read_links_again(self, login: str) -> None:
+        """Read again with no failure: no create waits for this read."""
+        self.link_retry.add(login)
 
     def mark_unreadable(self, login: str) -> None:
         self._unindex(login)
         self.links.pop(login, None)
         self.link_retry.discard(login)
+        self.links_failed.discard(login)
         self.unreadable.add(login)
 
     def set_holders(self, role: str, logins: frozenset[str]) -> None:
@@ -79,6 +108,8 @@ class InMemoryCopy:
             del self.links[login]
         self.unreadable &= keep
         self.link_retry &= keep
+        self.links_failed &= keep
+        self.flags = {login: f for login, f in self.flags.items() if login in keep}
         self.logins = keep
 
     def _unindex(self, login: str) -> None:
