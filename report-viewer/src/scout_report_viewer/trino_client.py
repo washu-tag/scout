@@ -219,6 +219,7 @@ def _execute_sync(
     params: list | tuple | None,
     progress_key: str | None = None,
     handle: QueryHandle | None = None,
+    max_rows: int | None = None,
 ) -> tuple[list[str], list[list[Any]]]:
     with _connect(user) as conn:
         cur = conn.cursor(
@@ -241,7 +242,16 @@ def _execute_sync(
             if handle is not None and handle.cancelled:
                 cur.cancel()
                 raise ClientDisconnected
-            rows = cur.fetchall()
+            if max_rows is None:
+                rows = cur.fetchall()
+            else:
+                rows = cur.fetchmany(max_rows)
+                if len(rows) == max_rows:
+                    # Stop the rest of the scan; nothing will read it.
+                    try:
+                        cur.cancel()
+                    except Exception:
+                        log.debug("trino cancel failed (ignored)", exc_info=True)
             columns = [d[0] for d in cur.description] if cur.description else []
             return columns, rows
         finally:
@@ -289,8 +299,12 @@ async def execute(
     params: list | tuple | None = None,
     progress_key: str | None = None,
     handle: QueryHandle | None = None,
+    max_rows: int | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Run `sql` against Trino. `params` is bound positionally (`?`).
+
+    With `max_rows`, at most that many rows are read and the query is
+    cancelled after them.
 
     With `progress_key`, live Trino stats are published there for the
     duration of the query (see `progress`).
@@ -302,7 +316,7 @@ async def execute(
     """
     try:
         columns, raw_rows = await asyncio.to_thread(
-            _execute_sync, sql, user, params, progress_key, handle
+            _execute_sync, sql, user, params, progress_key, handle, max_rows
         )
     finally:
         if progress_key:

@@ -47,7 +47,7 @@ class IngestHl7FilesActivity:
         self.health_file = health_file
         self.on_spark_failure = on_spark_failure
 
-    @activity.defn(name=ACTIVITY_NAME)
+    @activity.defn(name=ACTIVITY_NAME, no_thread_cancel_exception=True)
     def ingest_hl7_files_to_delta_lake(
         self,
         activity_input: IngestHl7FilesToDeltaLakeActivityInput,

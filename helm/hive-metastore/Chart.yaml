@@ -17,6 +17,6 @@ type: application
 # Versions are expected to follow Semantic Versioning (https://semver.org/)
 version: 0.0.0-dev
 
-# Stamped at package time from versions.yaml (hive_image_tag) by .github/scripts/chart-app-version.sh;
+# Stamped at package time with the hive-metastore image's build by .github/scripts/chart-app-version.sh;
 # this placeholder never ships and deliberately does not resolve to an image.
 appVersion: "0.0.0-dev"

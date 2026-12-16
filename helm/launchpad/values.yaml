@@ -51,6 +51,8 @@ notifications:
     # transaction-pooling proxy: replicas tell each other about changes with LISTEN.
     existingSecret: ''
     existingSecretKey: url
+    # aws: log in with RDS IAM auth tokens (deploy/required-secrets.md).
+    rdsIamAuth: false
   discovery:
     # ALL, or a comma-separated namespace list.
     namespace: ALL

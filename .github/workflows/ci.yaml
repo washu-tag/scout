@@ -72,6 +72,7 @@ jobs:
       xnat-explore-poc: ${{ steps.plan.outputs.xnat-explore-poc }}
       keycloak-fragment-reconciler: ${{ steps.plan.outputs.keycloak-fragment-reconciler }}
       xnat-role-reconciler: ${{ steps.plan.outputs.xnat-role-reconciler }}
+      hive-metastore: ${{ steps.plan.outputs.hive-metastore }}
       hl7-transformer-chart: ${{ steps.plan.outputs.hl7-transformer-chart }}
       dcm4chee-chart: ${{ steps.plan.outputs.dcm4chee-chart }}
       hive-metastore-chart: ${{ steps.plan.outputs.hive-metastore-chart }}
@@ -177,13 +178,14 @@ jobs:
               - 'keycloak-fragment-reconciler/**'
             xnat-role-reconciler:
               - 'xnat-role-reconciler/**'
+            hive-metastore:
+              - 'hive-metastore/**'
             hl7-transformer-chart:
               - 'helm/extractor/hl7-transformer/**'
             dcm4chee-chart:
               - 'helm/dcm4chee/**'
             hive-metastore-chart:
               - 'helm/hive-metastore/**'
-              - 'ansible/group_vars/all/versions.yaml'
             hl7-listener-chart:
               - 'helm/hl7-listener/**'
             hl7log-extractor-chart:
@@ -332,6 +334,7 @@ jobs:
       xnat-explore-poc: ${{ matrix.image-name == 'xnat-explore-poc' && steps.build.outputs.artifact-id || '' }}
       keycloak-fragment-reconciler: ${{ matrix.image-name == 'keycloak-fragment-reconciler' && steps.build.outputs.artifact-id || '' }}
       xnat-role-reconciler: ${{ matrix.image-name == 'xnat-role-reconciler' && steps.build.outputs.artifact-id || '' }}
+      hive-metastore: ${{ matrix.image-name == 'hive-metastore' && steps.build.outputs.artifact-id || '' }}
     permissions:
       contents: read
       packages: read
@@ -367,6 +370,8 @@ jobs:
             subproject: keycloak-fragment-reconciler
           - image-name: xnat-role-reconciler
             subproject: xnat-role-reconciler
+          - image-name: hive-metastore
+            subproject: hive-metastore
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 'Build/Cache Image - ${{ matrix.image-name }}'
@@ -1138,6 +1143,13 @@ jobs:
           subproject: extractor/hl7-transformer
           image-name: hl7-transformer
           artifact-required: ${{ needs.changes.outputs['hl7-transformer'] }}
+      - name: 'Push image to k3s - hive-metastore'
+        uses: ./.github/actions/k3s-image-import-or-pull
+        with:
+          artifact-id: ${{ needs.build-and-upload.outputs['hive-metastore'] }}
+          subproject: hive-metastore
+          image-name: hive-metastore
+          artifact-required: ${{ needs.changes.outputs['hive-metastore'] }}
       - name: 'Install helm and helm diff'
         shell: bash
         run: cd ansible && sudo -E /opt/pipx_bin/ansible-playbook -v -i inventory.yaml --diff playbooks/helm.yaml
@@ -1332,8 +1344,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # Pre-import only the images each side deploys (common: keycloak,
-      # keycloak-fragment-reconciler, launchpad; per-side pushes gate on
-      # matrix.side).
+      # keycloak-fragment-reconciler, launchpad, hive-metastore; per-side pushes
+      # gate on matrix.side).
       - name: 'Push image to k3s - keycloak'
         uses: ./.github/actions/k3s-image-import-or-pull
         with:
@@ -1357,6 +1369,13 @@ jobs:
           subproject: launchpad
           image-name: launchpad
           artifact-required: ${{ needs.changes.outputs['launchpad'] }}
+      - name: 'Push image to k3s - hive-metastore'
+        uses: ./.github/actions/k3s-image-import-or-pull
+        with:
+          artifact-id: ${{ needs.build-and-upload.outputs['hive-metastore'] }}
+          subproject: hive-metastore
+          image-name: hive-metastore
+          artifact-required: ${{ needs.changes.outputs['hive-metastore'] }}
       - name: 'Push image to k3s - superset'
         if: matrix.side == 'analytics'
         uses: ./.github/actions/k3s-image-import-or-pull
@@ -1824,6 +1843,7 @@ jobs:
             chart-dir: helm/dcm4chee
             changed: dcm4chee-chart
           - chart-name: hive-metastore
+            image-name: hive-metastore
             chart-dir: helm/hive-metastore
             changed: hive-metastore-chart
           - chart-name: hl7-listener
@@ -2005,6 +2025,12 @@ jobs:
         with:
           artifact-id: ${{ needs.build-and-upload.outputs['xnat-role-reconciler'] }}
           image-name: xnat-role-reconciler
+      - name: 'Push Image - hive-metastore'
+        if: needs.changes.outputs.hive-metastore == 'true'
+        uses: ./.github/actions/docker-push
+        with:
+          artifact-id: ${{ needs.build-and-upload.outputs['hive-metastore'] }}
+          image-name: hive-metastore
 
   haul-guard-canary:
     # publish-haul's sync fails closed by counting hauler's "signature verified for
