@@ -60,8 +60,9 @@ Terms of account sync:
 While account sync is live and XNAT's inactivity lockout disables the account of an
 enabled approved Scout user, account sync enables the account again after its next
 15-minute read of every account's flags. With XNAT email on, XNAT mails inside each
-create call and enable request, so a slow mail server makes these requests
-pass the reconciler's 5-second timeout; the next Keycloak check finds the finished change.
+create call, enable request and change of the verified flag, so a slow mail server
+makes these requests pass the reconciler's 5-second timeout; the next Keycloak check
+finds the finished change.
 A site switches account sync off by setting `xnat_role_reconciler_account_sync: false`;
 accounts then stay as they are (see "Account sync stopped" under Other situations).
 
