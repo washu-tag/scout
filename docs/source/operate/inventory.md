@@ -984,7 +984,8 @@ launchpad_groups:
 
 Then run `make install-launchpad`. `launchpad_imaging_group_title` and
 `launchpad_imaging_group_description` still set the Research section's title and
-description, and win over `launchpad_groups` when they aren't empty.
+description, and win over `launchpad_groups` when they aren't empty, unless
+`launchpad_groups` sets `imaging: null`, which removes the section.
 
 On a GitOps site, set the same map as `catalog.groups` in the `launchpad` HelmRelease's
 values, with a JSON patch in the `launchpad` Flux Kustomization's `patches`. A

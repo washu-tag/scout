@@ -48,7 +48,8 @@ catalog:
 ```
 
 `catalog.imaging.title` and `catalog.imaging.description` are older names for
-`catalog.groups.imaging.title` and `description`; a non-empty value there wins.
+`catalog.groups.imaging.title` and `description`; a non-empty value there wins, unless
+`catalog.groups.imaging` is null, which removes the group.
 
 In-app notices (ADR 0043) are off unless `notifications.enabled` is set. Then the
 launchpad reads `LAUNCHPAD_DATABASE_URL` from `notifications.database.existingSecret`,

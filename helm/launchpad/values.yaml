@@ -72,7 +72,8 @@ catalog:
       weight: 40
       layout: cards
   # Earlier names for groups.imaging.title and groups.imaging.description. A
-  # non-empty value here wins over groups.imaging.
+  # non-empty value here wins over groups.imaging, unless groups.imaging is null,
+  # which removes the group.
   imaging:
     title: ''
     description: ''
