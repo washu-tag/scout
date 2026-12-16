@@ -57,8 +57,9 @@ XNAT site roles (`Administrator`, plugin roles) follow Keycloak groups through t
 2. **Secrets** (`create_secrets.yaml`): all Secrets are created by Ansible and
    referenced by name in the templated values — the chart owns no Secrets. This
    includes the first-boot `xnat-prefs-init`, the every-boot `xnat-prefs-override`
-   (which pins the session timeout to the Scout SSO lifetime, and holds any
-   [DICOM file name](#dicom-file-names) settings), the database
+   (which pins the session timeout to the Scout SSO lifetime and the
+   [mail](#mail) settings, and holds any [DICOM file name](#dicom-file-names)
+   settings and other [preferences](#preferences) from inventory), the database
    credentials, per-plugin config Secrets, and any Pattern-A jar Secrets.
 3. **Database** (`postgres.yaml`): XNAT's own CNPG cluster, outside the Helm
    release. See [Database](#database).
@@ -162,6 +163,9 @@ Each plugin entry:
       entry: keycloak
       properties:
         some.key: value
+  prefs:                        # optional; see "Preferences"
+    my-plugin:                  # the plugin's preference tool ID
+      somePreference: value
 ```
 
 ### Plugin delivery
@@ -284,16 +288,32 @@ runbook (`docs/internal/xnat-develop-testing.md`) for how to inspect delivery.
 
 ## Mail
 
-XNAT routes outbound mail through Scout's shared relay (MailHog in dev,
-`xnat_smtp_host`/`_port` for an org relay) — the same pattern as Keycloak and
-Grafana. The chart's bundled bokysan/postfix subchart is disabled
-(`mail.enabled: false` in `values.yaml.j2`), so no per-XNAT mail server runs.
+XNAT's outbound email is off by default (`xnat_smtp_enabled: false`). Inside
+Scout, what it sends is redundant or handled elsewhere:
 
-> SMTP is configured in the `[notifications]` section of `prefs-init.ini` with
-> flat keys (`smtpHostname`, `smtpPort`, `smtpProtocol`, `smtpEnabled`, …), per
-> XNAT's `NotificationsPreferences` — not a `smtpServer` map in `[siteConfig]`.
-> `prefs-init.ini` only seeds preferences on **first boot**; afterward change
-> them via the admin UI / config service.
+- Account welcome emails, and new-user emails to XNAT administrators: Scout's
+  approval emails already tell administrators about a new user, and the user
+  about their approval.
+- Error emails: Scout alerts its operators through Grafana.
+- Project access-request and invitation emails from XNAT's own interface, and
+  plugin emails: Scout's in-app notifications (ADR 0043) are its channel for
+  notices to users.
+
+`smtpEnabled` is in `prefs-override.ini`, so XNAT applies it on every restart
+and an existing site follows the variable on its next deploy. With
+`xnat_smtp_enabled: true`, XNAT sends through Scout's shared relay (MailHog in
+dev, `xnat_smtp_host`/`_port` for an org relay), the same pattern as Keycloak and
+Grafana. The host and port are in `prefs-override.ini` too, so a site that turns
+mail on later, or changes relay, gets them without a reinstall. XNAT sends from
+`xnat_admin_email`, so set a real address. The chart's bundled bokysan/postfix
+subchart is disabled (`mail.enabled: false` in `values.yaml.j2`), so no per-XNAT
+mail server runs.
+
+> SMTP is configured in the `[notifications]` section with flat keys
+> (`smtpEnabled`, `smtpHostname`, `smtpPort`, …), per XNAT's
+> `NotificationsPreferences`, not a `smtpServer` map in `[siteConfig]`. The role
+> sets only those three; set others, such as SMTP authentication, with
+> [`xnat_prefs`](#preferences).
 
 ## DICOM receivers
 
@@ -361,14 +381,49 @@ unsetting a variable later keeps the last value rather than restoring XNAT's
 default. The role doesn't check the template; XNAT fails to start if it names a
 tag that isn't a DICOM keyword.
 
+## Preferences
+
+`xnat_prefs` sets XNAT's own preferences, and a plugin entry's `prefs` sets
+that plugin's. Both map a preference tool ID, such as `siteConfig`, to
+preference names and values. A list or mapping is written as JSON, as XNAT's
+own list and map preferences expect. For a preference that holds one item per
+line, use a multi-line string (`|`).
+
+```yaml
+xnat_prefs:
+  siteConfig:
+    userRegistration: false
+```
+
+They go in `prefs-override.ini`, so XNAT applies them on every restart and
+reverts a change made in XNAT's UI. They win over the preferences the role sets
+itself. Removing one later keeps the last value XNAT applied.
+
+## Environment variables
+
+`xnat_extra_env` adds environment variables to the XNAT container, as
+Kubernetes env entries. A `valueFrom` names a Secret or ConfigMap in XNAT's
+namespace. For example, the time zone XNAT and its plugins use for local
+times:
+
+```yaml
+xnat_extra_env:
+  - name: TZ
+    value: America/Chicago
+```
+
+XNAT stores times without a zone, so changing `TZ` on a running site shifts the
+times it shows for everything stored before the change.
+
 ## Key variables
 
 See `defaults/main.yaml`. Commonly set in inventory: `enable_xnat`,
 `keycloak_xnat_client_secret`, `xnat_postgres_password`, `xnat_admin_password`,
 `xnat_site_name`, `xnat_launchpad_description`, `xnat_site_id`, `xnat_admin_email`,
-`xnat_smtp_host`, `xnat_plugins`, `xnat_dicom_scp_receivers`,
-`xnat_site_anon_script_file`, and the `xnat_postgres_*` sizing variables. Chart and
-image versions are pinned in `group_vars/all/versions.yaml`.
+`xnat_smtp_host`, `xnat_plugins`, `xnat_prefs`, `xnat_extra_env`,
+`xnat_dicom_scp_receivers`, `xnat_site_anon_script_file`, and the `xnat_postgres_*`
+sizing variables. Chart and image versions are pinned in
+`group_vars/all/versions.yaml`.
 
 Startup and readiness use the unauthenticated `/xapi/siteConfig/buildInfo`
 endpoint; liveness checks the TCP listener.
