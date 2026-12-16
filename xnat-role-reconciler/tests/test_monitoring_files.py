@@ -261,3 +261,23 @@ def test_alerts_and_dashboard_filter_by_the_charts_container_name():
     assert len(filtered) == 3
     for path_name, name in filtered:
         assert name in containers, (path_name, name)
+
+
+ACCOUNT_SYNC_EVENTS = (
+    "account_created",
+    "account_disabled",
+    "account_enabled",
+    "account_verified",
+    "account_blocked",
+    "account_planned",
+    "account_change_failed",
+    "account_change_dropped",
+    "approval_group_unavailable",
+    "profiles_read_failed",
+)
+
+
+@pytest.mark.parametrize("name", ACCOUNT_SYNC_EVENTS)
+def test_dashboard_log_panel_shows_account_sync_events(name):
+    (listed,) = re.findall(r"event=\(([^)]*)\)", DASHBOARD.read_text())
+    assert name in listed.split("|")
