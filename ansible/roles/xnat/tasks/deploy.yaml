@@ -74,11 +74,19 @@
       - _sender.client_secret | default('') | length > 0
       - _sender.secret_env | default('') is match('^[A-Za-z_][A-Za-z0-9_]*$')
       - _sender.display_name | default('') | length > 0
-      - _sender.categories | default([]) | length > 0
+      - _sender.categories | default('') is sequence
+      - _sender.categories | default('') is not string
+      - _sender.categories | default('') is not mapping
+      - _sender.categories | default('') | length > 0
+      - _sender.path_prefixes | default(['/']) is sequence
+      - _sender.path_prefixes | default(['/']) is not string
+      - _sender.path_prefixes | default(['/']) is not mapping
+      - _sender.path_prefixes | default(['/']) | length > 0
     fail_msg: >-
       Each xnat_notice_senders entry needs a lowercase client_id (a-z, 0-9, '-')
-      of at most 54 characters, a client_secret, the secret_env variable XNAT gets it in, a display_name
-      and categories.
+      of at most 54 characters, a client_secret, the secret_env variable XNAT
+      gets it in, a display_name, and categories as a list. path_prefixes, if
+      set, is a list too.
     quiet: true
   loop: '{{ range(xnat_notice_senders | length) | list }}'
   loop_control:
