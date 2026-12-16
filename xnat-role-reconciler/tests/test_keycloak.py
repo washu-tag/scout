@@ -283,8 +283,13 @@ ANN_DIGEST = profile_digest("Ann", "Lee", "a@x.org")[1]
         ),
         pytest.param(
             {k: v for k, v in FULL_ROW.items() if k != "lastName"},
-            KcMember(True, False, ""),
+            KcMember(True, True, profile_digest("Ann", None, "a@x.org")[1]),
             id="last-name-missing",
+        ),
+        pytest.param(
+            {k: v for k, v in FULL_ROW.items() if k != "email"},
+            KcMember(True, False, ""),
+            id="email-missing",
         ),
         pytest.param(
             {**FULL_ROW, "email": ["a@x.org"]},

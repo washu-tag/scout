@@ -291,8 +291,9 @@ Keycloak data or the account's flags change, at the daily refresh, and after a r
 Only an XNAT site administrator (an XNAT account with `Administrator`) sends the requests
 below, as that account or as `admin` (section "Tools for the account sync runbook").
 
-- `no_profile`: the Keycloak user has no first name, last name or email. The user or a
-  Keycloak admin fills in all three; the next Keycloak check sends the create call.
+- `no_profile`: the Keycloak user has no email. The user or a Keycloak admin fills it in;
+  the next Keycloak check sends the create call. A missing first or last name does not
+  block a user: the create call sends the Keycloak username in its place.
 - `invalid_login`: XNAT's login rule refuses the derived XNAT login, or the login is one
   of the nine names that XNAT's user REST API serves from a fixed path (`profiles`,
   `profile`, `authProviders`, `current`, `active`, `rolemap`, `roles`, `projects`,

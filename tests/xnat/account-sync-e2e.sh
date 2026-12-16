@@ -54,6 +54,7 @@ U1="u1-$SUFFIX@example.org"
 U2="u2-$SUFFIX"
 U3="u3-$SUFFIX"
 U4="u4-$SUFFIX"
+U5="u5-$SUFFIX"
 NAME_TAG=$(tr 0-9 g-p <<<"$SUFFIX")
 MADE=()
 PROFILE_VALUES=()
@@ -175,18 +176,20 @@ kc() {
 kc_user_id() { kc GET "/users?username=$(jq -rn --arg u "$1" '$u|@uri')&exact=true" | jq -r '.[0].id // empty'; }
 kc_group_id() { kc GET "/groups?search=$1&exact=true" | jq -r --arg g "$1" '.[] | select(.name == $g) | .id'; }
 
-# make_user <username> <group> [no-last-name]: a Keycloak user with a password,
-# names and email, in one top-level group.
+# make_user <username> <group> [no-last-name|no-email]: a Keycloak user with a
+# password, names and email, in one top-level group.
 make_user() {
   local body user_id group_id first="Sync$NAME_TAG" last="Test$NAME_TAG" email="${1//@/-}@example.test"
   body=$(jq -nc --arg u "$1" --arg p "$PASSWORD" --arg n "${3:-}" --arg f "$first" --arg l "$last" --arg e "$email" '
-    {username: $u, enabled: true, emailVerified: true, firstName: $f, email: $e,
+    {username: $u, enabled: true, emailVerified: true, firstName: $f,
      credentials: [{type: "password", value: $p, temporary: false}]}
-    + (if $n == "no-last-name" then {} else {lastName: $l} end)')
+    + (if $n == "no-last-name" then {} else {lastName: $l} end)
+    + (if $n == "no-email" then {} else {email: $e} end)')
   kc POST /users "$body" >/dev/null
   MADE+=("$1")
-  PROFILE_VALUES+=("$first" "$email")
+  PROFILE_VALUES+=("$first")
   [ "${3:-}" = no-last-name ] || PROFILE_VALUES+=("$last")
+  [ "${3:-}" = no-email ] || PROFILE_VALUES+=("$email")
   user_id=$(kc_user_id "$1")
   group_id=$(kc_group_id "$2")
   [ -n "$user_id" ] || fail "Keycloak user $1 not found after creating it"
@@ -450,8 +453,13 @@ scenario_live_reuse() {
 scenario_live_no_profile() {
   begin live-no-profile
   make_user "$U3" scout-user no-last-name
-  wait_for "event=account_blocked reason=no_profile for $U3" \
-    logged account_blocked "keycloak_user=$U3" reason=no_profile
+  wait_for "$U3 has an enabled, verified, linked XNAT account" linked_account "$U3"
+  [ "$(account_field "$(derived_login "$U3")" lastName)" = "$U3" ] ||
+    fail "the XNAT account of $U3 does not have the Keycloak username as its last name"
+  log "ok: $U3 without a last name got the Keycloak username as its last name"
+  make_user "$U5" scout-user no-email
+  wait_for "event=account_blocked reason=no_profile for $U5" \
+    logged account_blocked "keycloak_user=$U5" reason=no_profile
 }
 
 scenario_live_signin_first() {

@@ -114,9 +114,11 @@ def test_live_approval(users, expected):
     ("values", "complete"),
     [
         pytest.param(("Ann", "Lee", "a@x.org"), True, id="complete"),
-        pytest.param((None, "Lee", "a@x.org"), False, id="first-name-missing"),
-        pytest.param(("Ann", 5, "a@x.org"), False, id="last-name-not-text"),
+        pytest.param((None, "Lee", "a@x.org"), True, id="first-name-missing"),
+        pytest.param(("Ann", 5, "a@x.org"), True, id="last-name-not-text"),
+        pytest.param(("", " ", "a@x.org"), True, id="names-blank"),
         pytest.param(("Ann", "Lee", "  "), False, id="email-blank"),
+        pytest.param(("Ann", "Lee", None), False, id="email-missing"),
         pytest.param(("Ann\ud800", "Lee", "a@x.org"), True, id="lone-surrogate"),
     ],
 )
@@ -136,6 +138,7 @@ def test_profile_digest(values, complete):
         pytest.param((" Ann", "Lee", "a@x.org"), False, id="not-stripped"),
         pytest.param(("AnnL", "ee", "a@x.org"), False, id="values-kept-apart"),
         pytest.param(("Ann", "Lee", "b@x.org"), False, id="email-changed"),
+        pytest.param(("Ann", None, "a@x.org"), False, id="last-name-removed"),
     ],
 )
 def test_profile_digest_compares(other, same):
@@ -782,12 +785,21 @@ ROWS_OTHER = AuthRows(frozenset({"bob"}), True)
         ),
         pytest.param(
             "ann",
-            live_user(names=("Ann", "", "a@x.org")),
+            live_user(names=("Ann", "Lee", "")),
             None,
             False,
             False,
             BlockReason.NO_PROFILE,
-            id="no-profile",
+            id="no-email",
+        ),
+        pytest.param(
+            "ann",
+            live_user(names=("", "", "a@x.org")),
+            None,
+            False,
+            False,
+            CreateVerdict.CREATE,
+            id="no-names-created",
         ),
         pytest.param(
             "ann",
