@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Scout's metastore settings, from the HIVE_METASTORE_* variables the hive-metastore
+  chart sets. The entrypoint passes this file through envsubst, which leaves
+  ${env.NAME} alone: Hadoop resolves it when Hive reads the setting, so the password
+  and JDBC URL never land in a file and need no XML escaping.
+-->
+<configuration>
+  <property>
+    <name>javax.jdo.option.ConnectionURL</name>
+    <value>${env.HIVE_METASTORE_JDBC_URL}</value>
+  </property>
+  <property>
+    <name>javax.jdo.option.ConnectionDriverName</name>
+    <value>${env.HIVE_METASTORE_DRIVER:-org.postgresql.Driver}</value>
+  </property>
+  <property>
+    <name>javax.jdo.option.ConnectionUserName</name>
+    <value>${env.HIVE_METASTORE_USER}</value>
+  </property>
+  <property>
+    <name>javax.jdo.option.ConnectionPassword</name>
+    <value>${env.HIVE_METASTORE_PASSWORD:-}</value>
+  </property>
+  <property>
+    <name>metastore.warehouse.dir</name>
+    <value>${env.HIVE_METASTORE_WAREHOUSE_DIR}</value>
+  </property>
+  <property>
+    <name>metastore.users.in.admin.role</name>
+    <value>${env.HIVE_METASTORE_USERS_IN_ADMIN_ROLE:-}</value>
+  </property>
+  <!-- s3:// locations use S3A too; here because aws mode replaces core-site. -->
+  <property>
+    <name>fs.s3.impl</name>
+    <value>org.apache.hadoop.fs.s3a.S3AFileSystem</value>
+  </property>
+  <!-- Hive 3 table types: don't turn a client's managed table into an external one. -->
+  <property>
+    <name>metastore.metadata.transformer.class</name>
+    <value> </value>
+  </property>
+  <!-- Scout has no Hive ACID tables to compact. -->
+  <property>
+    <name>metastore.compactor.initiator.on</name>
+    <value>false</value>
+  </property>
+  <property>
+    <name>metastore.compactor.cleaner.on</name>
+    <value>false</value>
+  </property>
+  <!-- Hive's default list without HiveProtoEventsCleanerTask, which cleans HiveServer2
+       event logs and needs YARN classes the image lacks; it fails the whole list. -->
+  <property>
+    <name>metastore.task.threads.always</name>
+    <value>org.apache.hadoop.hive.metastore.events.EventCleanerTask,org.apache.hadoop.hive.metastore.RuntimeStatsCleanerTask,org.apache.hadoop.hive.metastore.metrics.AcidMetricService,org.apache.hadoop.hive.metastore.metrics.AcidMetricLogger,org.apache.hadoop.hive.metastore.ScheduledQueryExecutionsMaintTask,org.apache.hadoop.hive.metastore.ReplicationMetricsMaintTask</value>
+  </property>
+</configuration>
