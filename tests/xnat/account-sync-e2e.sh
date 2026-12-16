@@ -214,7 +214,7 @@ leave_approval_groups() {
 
 delete_user() {
   local user_id
-  user_id=$(kc_user_id "$1")
+  user_id=$(kc_user_id "$1") || return 1
   [ -z "$user_id" ] || kc DELETE "/users/$user_id" >/dev/null
 }
 
@@ -611,7 +611,7 @@ cleanup() {
       failed+=("set accountSync.enabled=$START_SYNC, accountSync.dryRun=$START_DRY_RUN and $READ_INTERVAL_ENV=${START_INTERVAL:-unset}")
   fi
   for user in "${MADE[@]}"; do
-    [ -z "$(kc_user_id "$user")" ] || delete_user "$user" || failed+=("delete Keycloak user $user")
+    delete_user "$user" || failed+=("delete Keycloak user $user")
     disable_run_account "$(derived_login "$user")" ||
       failed+=("disable XNAT account $(derived_login "$user")")
   done
