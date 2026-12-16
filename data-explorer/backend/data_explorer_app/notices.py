@@ -1,8 +1,8 @@
 """Notices in the launchpad bell (ADR 0043), sent as the app's own Keycloak client. When someone
 asks to join a project, its owners are told; once one of them answers, that notice is withdrawn
-and the person who asked is told the answer. A notice names the project by its ID and the person
-by their name; the request's note stays on the People tab, where only the project's owners see
-it."""
+and the person who asked is told the answer. Someone an owner adds without asking is told too. A
+notice names the project by its ID and the person by their name; the request's note stays on the
+People tab, where only the project's owners see it."""
 
 import hashlib
 import logging
@@ -12,7 +12,7 @@ from urllib.parse import quote
 import httpx
 from fastapi import HTTPException
 
-from . import members
+from . import db, members, xnat
 from .oidc import OidcClient, SessionEnded
 from .settings import Settings
 
@@ -129,7 +129,32 @@ async def access_answered(
         "DELETE",
         params={"collapseKey": collapse_key(project, username)},
     )
-    answer = {
+    await _send(settings, oidc, "POST", json=_decision(project, username, role))
+
+
+async def added(
+    settings: Settings,
+    oidc: OidcClient,
+    project: str,
+    login: str,
+    role: str,
+    people: Directory,
+) -> None:
+    """Tells someone an owner added to the project, by the Scout usernames Data Explorer has
+    seen sign in under their XNAT login."""
+    if not settings.notifications_url:
+        return
+    try:
+        usernames = await people.usernames({xnat.login(login)})
+    except db.OUTAGES:
+        log.warning("Could not look up whom to tell of an addition to %s", project)
+        return
+    for username in usernames:
+        await _send(settings, oidc, "POST", json=_decision(project, username, role))
+
+
+def _decision(project: str, username: str, role: str | None) -> dict:
+    decision = {
         "recipients": {"users": [username]},
         "category": DECISION,
         "title": (
@@ -141,5 +166,5 @@ async def access_answered(
         "collapseKey": collapse_key(project, username, "answer"),
     }
     if role:
-        answer["detail"] = f"You were added as a {role}."
-    await _send(settings, oidc, "POST", json=answer)
+        decision["detail"] = f"You were added as a {role}."
+    return decision

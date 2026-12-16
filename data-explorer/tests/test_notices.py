@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from psycopg_pool import PoolTimeout
 from data_explorer_app import notices, xnat
 from data_explorer_app.oidc import OidcClient
 from data_explorer_app.settings import Settings
@@ -139,6 +140,32 @@ def test_a_declined_request_says_so_without_naming_who_declined(scout):
     assert told["collapseKey"] != notices.collapse_key("P1", "carol")
 
 
+def test_someone_an_owner_adds_is_told_by_their_scout_username(scout):
+    for login in ("jane_wustl.edu", "erin"):
+        asyncio.run(
+            notices.added(SETTINGS, scout["oidc"], "P1", login, "member", Directory())
+        )
+    [told] = scout["launchpad"]
+    assert json.loads(told.content) == {
+        "recipients": {"users": ["jane@wustl.edu"]},
+        "category": "access-decision",
+        "title": "You can now open P1",
+        "detail": "You were added as a member.",
+        "link": "/p/P1",
+        "collapseKey": notices.collapse_key("P1", "jane@wustl.edu", "answer"),
+    }
+
+
+def test_an_addition_is_logged_when_the_people_directory_is_down(scout, caplog):
+    class Down:
+        async def usernames(self, logins):
+            raise PoolTimeout("no connection")
+
+    asyncio.run(notices.added(SETTINGS, scout["oidc"], "P1", "bob", "member", Down()))
+    assert scout["keycloak"] == scout["launchpad"] == []
+    assert "Could not look up whom to tell of an addition to P1" in caplog.text
+
+
 def test_nobody_is_told_where_xnat_hides_a_projects_people(scout, people, caplog):
     people.people_hidden = True
     ask(scout)
@@ -150,6 +177,7 @@ def test_notices_are_off_unless_the_launchpad_is_set(scout, people):
     off = Settings(client_secret="x" * 32)
     ask(scout, settings=off)
     asyncio.run(notices.access_answered(off, scout["oidc"], "P1", "carol", "member"))
+    asyncio.run(notices.added(off, scout["oidc"], "P1", "bob", "member", Directory()))
     assert scout["keycloak"] == scout["launchpad"] == []
     assert people.calls == []
 
@@ -191,6 +219,9 @@ def test_every_notice_fits_the_senders_launchpad_registration(scout, people):
     prefixes = re.search(r"^\s*pathPrefixes: \[(.*)\]$", sender, re.M)[1].split(", ")
     ask(scout)
     asyncio.run(notices.access_answered(SETTINGS, scout["oidc"], "P1", "carol", None))
+    asyncio.run(
+        notices.added(SETTINGS, scout["oidc"], "P1", "bob", "member", Directory())
+    )
     sent = [json.loads(r.content) for r in scout["launchpad"] if r.method == "POST"]
     assert {n["category"] for n in sent} == {notices.CATEGORY, notices.DECISION}
     for notice in sent:
