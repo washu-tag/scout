@@ -13,8 +13,8 @@ from fastapi.testclient import TestClient
 @pytest.fixture
 def fake(monkeypatch):
     """XNAT where `t` owns P1 and P2, jsmith owns P1 and member P2, and cara collaborates on P1,
-    with E1 in P1 and E2 in P2, offering the debug-session command."""
-    fake = install(
+    with E1 in P1 and E2 in P2."""
+    return install(
         monkeypatch,
         FakeXnat(
             [
@@ -32,14 +32,6 @@ def fake(monkeypatch):
             },
         ),
     )
-    fake.offer(4, "debug-session")
-    return fake
-
-
-def launches(fake) -> list[tuple[str, dict]]:
-    return [
-        (c[1], json.loads(c[3])) for c in fake.calls if c[1].endswith("/bulklaunch")
-    ]
 
 
 @pytest.fixture
@@ -338,7 +330,6 @@ def test_an_xnat_answer_over_the_size_cap_is_refused(monkeypatch, call):
 WRITES = {
     "post_json": lambda s: xnat.post_json(s, "t", "/xapi/archive/downloadwithsize", {}),
     "put_fields": lambda s: xnat.put_fields(s, "t", "/data/experiments/E1/scans/2", {}),
-    "post": lambda s: xnat.post(s, "t", "/xapi/projects/P1/containers/12/kill"),
     "change_member": lambda s: xnat.change_member(
         s, "t", "PUT", "P1", "P1_member", "bob"
     ),
@@ -566,214 +557,6 @@ def test_xnat_reads_take_no_scan_type_filter():
             )
 
 
-def test_launch_needs_same_origin_json(client, origin):
-    url = "/api/process/launch"
-    body = {"wrapperId": 4, "root": "session", "sessions": ["E1"]}
-    assert client.post(url, json=body).status_code == 405
-    evil = {"origin": "https://evil.example"}
-    assert client.post(url, json=body, headers=evil).status_code == 405
-    assert (
-        client.post(
-            url,
-            content="wrapperId=4",
-            headers={**origin, "content-type": "application/x-www-form-urlencoded"},
-        ).status_code
-        == 405
-    )
-    assert client.post(url, json=body, headers=origin).status_code == 440
-
-
-def run_launch(fake, settings, sessions, project_of, user="t"):
-    import asyncio
-
-    from data_explorer_app import process
-
-    result = asyncio.run(
-        process.launch(
-            settings, user, 4, "session", [(s, None) for s in sessions], project_of
-        )
-    )
-    return result, launches(fake)
-
-
-def test_launch_is_off_unless_allowed(fake):
-    with pytest.raises(HTTPException) as exc:
-        run_launch(fake, Settings(), ["E1"], {"E1": "P1"})
-    assert exc.value.status_code == 403
-    assert fake.calls == []
-
-
-def test_launch_groups_by_the_users_own_projects(fake):
-    result, calls = run_launch(
-        fake,
-        Settings(allow_launch=True),
-        ["E1", "E2", "E3", "E1"],
-        {"E1": "P1", "E2": "P2", "E3": "P1"},
-    )
-    assert result == {
-        "launched": 3,
-        "failed": 0,
-        "messages": [],
-        "sessions": ["E1", "E3", "E2"],
-        "launchIds": {"E1": "bulk-1", "E3": "bulk-1", "E2": "bulk-2"},
-        "refused": {},
-        "scans": {},
-    }
-    assert calls == [
-        (
-            "/xapi/projects/P1/wrappers/4/root/session/bulklaunch",
-            {"session": '["/archive/experiments/E1", "/archive/experiments/E3"]'},
-        ),
-        (
-            "/xapi/projects/P2/wrappers/4/root/session/bulklaunch",
-            {"session": '["/archive/experiments/E2"]'},
-        ),
-    ]
-    with pytest.raises(HTTPException) as exc:
-        run_launch(fake, Settings(allow_launch=True), ["E9"], {"E1": "P1"})
-    assert exc.value.status_code == 404
-
-
-def test_a_launch_sends_each_projects_targets_in_one_request(fake):
-    sessions = [f"E{n}" for n in range(350)] + ["F1"]
-    project_of = {s: "P1" for s in sessions} | {"F1": "P2"}
-    result, calls = run_launch(fake, Settings(allow_launch=True), sessions, project_of)
-    assert result["launched"] == 351
-    assert [len(json.loads(body["session"])) for _, body in calls] == [350, 1]
-    assert set(result["launchIds"].values()) == {"bulk-1", "bulk-2"}
-    many = [f"E{n}" for n in range(1001)]
-    with pytest.raises(HTTPException) as exc:
-        run_launch(fake, Settings(allow_launch=True), many, {s: "P1" for s in many})
-    assert exc.value.status_code == 400
-    assert len(calls) == 2
-
-
-def test_each_projects_launch_is_told_as_soon_as_xnat_answers(fake):
-    import asyncio
-
-    from data_explorer_app import process
-
-    told = []
-
-    class Record:
-        async def start(self, projects):
-            told.append(("start", projects, len(launches(fake))))
-
-        async def answered(self, project, launch, taken):
-            told.append((project, launch, taken, len(launches(fake))))
-
-    fake.users["t"].readable.discard("P3")
-    targets = [("E1", None), ("E3", None), ("E2", None), ("E4", None)]
-    asyncio.run(
-        process.launch(
-            Settings(allow_launch=True),
-            "t",
-            4,
-            "session",
-            targets,
-            {"E1": "P1", "E2": "P2", "E3": "P1", "E4": "P3"},
-            record=Record(),
-        )
-    )
-    assert told == [
-        ("start", ["P1", "P2", "P3"], 0),
-        ("P1", "bulk-1", 2, 1),
-        ("P2", "bulk-2", 1, 2),
-        ("P3", "", 0, 2),
-    ]
-
-
-def test_a_project_refusing_a_launch_keeps_the_other_projects_runs(fake):
-    import asyncio
-
-    from data_explorer_app import process
-
-    fake.users["t"].readable.discard("P2")
-    del fake.users["t"].roles["P2"]
-    targets = [("E1", None), ("E2", None), ("E3", None)]
-    project_of = {"E1": "P1", "E2": "P2", "E3": "P1"}
-    result = asyncio.run(
-        process.launch(
-            Settings(allow_launch=True), "t", 4, "session", targets, project_of
-        )
-    )
-    assert result["launched"] == 2
-    assert result["failed"] == 1
-    assert result["messages"] == ["P2: XNAT did not allow this request."]
-    assert result["launchIds"] == {"E1": "bulk-1", "E3": "bulk-1"}
-    assert result["refused"] == {"E2": "P2: XNAT did not allow this request."}
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(
-            process.launch(
-                Settings(allow_launch=True),
-                "t",
-                4,
-                "session",
-                [("E2", None)],
-                project_of,
-            )
-        )
-    assert exc.value.status_code == 403
-
-
-@pytest.mark.parametrize(
-    "allowed, plugin, job_ids, can",
-    [
-        (True, True, True, True),
-        (True, True, False, False),
-        (True, False, True, False),
-        (False, True, True, False),
-    ],
-)
-def test_launching_needs_the_plugins_launch_ids(
-    fake, signed_in, allowed, plugin, job_ids, can
-):
-    fake.plugin, fake.job_ids = plugin, job_ids
-    client = signed_in(allow_launch=allowed)
-    assert client.get("/api/me").json()["canLaunch"] is can
-    asked = [c for c in fake.calls if c[1] == "/xapi/workflows"]
-    assert len(asked) == (1 if allowed else 0)
-    client.get("/api/me")
-    assert len([c for c in fake.calls if c[1] == "/xapi/workflows"]) == len(asked)
-
-
-def test_a_passing_xnat_failure_doesnt_hide_launching(fake, signed_in):
-    client = signed_in(allow_launch=True)
-    fake.workflows_down = True
-    assert client.get("/api/me").json()["canLaunch"] is False
-    fake.workflows_down = False
-    assert client.get("/api/me").json()["canLaunch"] is True
-
-
-def test_a_passing_failure_that_names_the_jobid_column_isnt_kept(fake, signed_in):
-    client = signed_in(allow_launch=True)
-    fake.workflows_down = "Temporary database outage while reading column jobId"
-    assert client.get("/api/me").json()["canLaunch"] is False
-    fake.workflows_down = False
-    assert client.get("/api/me").json()["canLaunch"] is True
-
-
-@pytest.mark.parametrize(
-    "answer, kept",
-    [
-        ("No column corresponding to jobId", True),
-        ("SortOrFilterException: No column corresponding to jobid", True),
-        ("SortOrFilterException: Filtering on column jobId is not allowed", True),
-        ("Filtering on column wfid is not allowed", False),
-        ("No column corresponding to jobIdentity", False),
-        ("Column jobId could not be read: connection reset", False),
-    ],
-)
-def test_only_xnats_unknown_jobid_filter_answer_is_kept_as_no(
-    fake, signed_in, answer, kept
-):
-    client = signed_in(allow_launch=True)
-    fake.workflows_down = answer
-    assert client.get("/api/me").json()["canLaunch"] is False
-    fake.workflows_down = False
-    assert client.get("/api/me").json()["canLaunch"] is not kept
-
-
 def test_the_page_shows_downloads_unless_the_site_hides_them(monkeypatch, signed_in):
     assert signed_in().get("/api/me").json()["showDownloads"] is True
     monkeypatch.setenv("DATA_EXPLORER_SHOW_DOWNLOADS", "false")
@@ -786,58 +569,6 @@ def test_subjects_in_inactive_projects_merge_only_when_the_site_says_so(
     assert signed_in().get("/api/me").json()["mergeInactiveSubjects"] is False
     monkeypatch.setenv("DATA_EXPLORER_MERGE_INACTIVE_SUBJECTS", "true")
     assert signed_in().get("/api/me").json()["mergeInactiveSubjects"] is True
-
-
-def test_runs_keep_who_launched_them_the_session_and_status(fake):
-    import asyncio
-
-    from data_explorer_app import process
-
-    fake.containers["P1"] = [
-        {
-            "id": n,
-            "user-id": user,
-            "wrapper-id": 4,
-            "status": "Complete",
-            "status-time": 1700000000000,
-            "env": {"XNAT_PASS": "secret"},
-            "inputs": [
-                {
-                    "type": "wrapper-external",
-                    "name": "session",
-                    "value": "/archive/experiments/E1",
-                }
-            ],
-        }
-        for n, user in ((7, "jsmith"), (8, "alice"))
-    ]
-    assert asyncio.run(process.runs(Settings(), "t", "P1")) == [
-        {
-            "id": n,
-            "session": "E1",
-            "scan": None,
-            "wrapperId": 4,
-            "commandId": None,
-            "root": "session",
-            "image": "",
-            "status": "Complete",
-            "phase": "final",
-            "outcome": "complete",
-            "at": 1700000000000,
-            "launched": None,
-            "launch": "",
-            "workflow": "",
-            "user": user,
-            "backend": "",
-        }
-        for n, user in ((7, "jsmith"), (8, "alice"))
-    ]
-    assert [c[1] for c in fake.calls] == [
-        "/xapi/projects/P1/containers",
-        "/xapi/workflows",
-    ]
-    mine = asyncio.run(process.runs(Settings(), "cara", "P1"))
-    assert mine == []
 
 
 def test_worklist_writes_need_same_origin(client, origin):
@@ -1046,21 +777,6 @@ def test_downloads_name_sessions_from_a_lookup_of_only_those_asked(
         client.post("/api/archive/size", json={**body, "sessions": "E1"}).status_code
         == 400
     )
-
-
-def test_a_launch_is_only_for_sessions_the_user_can_read(fake, signed_in, readable):
-    readable({"jsmith": {"E1": "P1", "E2": "P2"}})
-    client = signed_in(allow_launch=True)
-    body = {"wrapperId": 4, "root": "session", "sessions": ["E1", "E2"]}
-    assert client.post("/api/process/launch", json=body).json()["launched"] == 2
-    assert sorted(path for path, _ in launches(fake)) == [
-        "/xapi/projects/P1/wrappers/4/root/session/bulklaunch",
-        "/xapi/projects/P2/wrappers/4/root/session/bulklaunch",
-    ]
-    refused = client.post(
-        "/api/process/launch", json={**body, "sessions": ["E1", "E9"]}
-    )
-    assert refused.status_code == 404
 
 
 def test_scan_quality_is_written_to_xnat_as_the_user(fake, signed_in, readable):

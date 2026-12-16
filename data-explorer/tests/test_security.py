@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from data_explorer_app import members, process, search, spool, worklists, xnat
+from data_explorer_app import members, search, spool, worklists, xnat
 from data_explorer_app.app import create_app
 from data_explorer_app.auth import XNAT_SCOPE, User
 from data_explorer_app.oidc import LOGIN_COOKIE, SESSION_COOKIE, OidcClient
@@ -73,12 +73,6 @@ def test_an_encoded_dot_segment_never_reaches_xnat(xnat_calls, signed_in):
     assert xnat_calls == []
 
 
-def test_processing_takes_a_project_id_not_a_dot_segment():
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(process.runs(Settings(), "t", ".."))
-    assert exc.value.status_code == 400
-
-
 @pytest.mark.parametrize("project", ["A.B", "P" * 65, "P 1", ""])
 def test_a_project_id_xnat_could_not_have_is_refused_everywhere(project):
     with pytest.raises(HTTPException) as exc:
@@ -88,9 +82,6 @@ def test_a_project_id_xnat_could_not_have_is_refused_everywhere(project):
     with pytest.raises(HTTPException) as exc:
         viewer.project_scope(project)
     assert exc.value.status_code == 404
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(process.runs(Settings(), "t", project))
-    assert exc.value.status_code == 400
 
 
 def test_a_project_id_xnat_could_have_is_taken_everywhere():
@@ -382,7 +373,6 @@ def test_every_write_route_takes_only_same_origin_json(signed_in):
         "downloads",
         "incoming",
         "members",
-        "process",
         "worklists",
     )
     writes = [
@@ -392,7 +382,7 @@ def test_every_write_route_takes_only_same_origin_json(signed_in):
         if route.path.startswith("/api/")
         for method in route.methods - {"GET", "HEAD"}
     ]
-    assert len(writes) > 25
+    assert len(writes) > 20
     for method, path in writes:
         for headers in (
             {"origin": "https://evil.example"},

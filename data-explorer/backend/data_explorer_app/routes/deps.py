@@ -7,7 +7,6 @@ from fastapi import Depends, Request
 
 from .. import projects, search
 from ..auth import CurrentUser, User, read_session
-from ..delivery import Launches, RunNotices
 from ..downloadlog import DownloadLog
 from ..people import AccessRequests, People
 from ..settings import Settings
@@ -95,14 +94,6 @@ def _requests(request: Request) -> AccessRequests:
     return request.app.state.requests
 
 
-def _notices(request: Request) -> RunNotices:
-    return request.app.state.notices
-
-
-def _launches(request: Request) -> Launches:
-    return request.app.state.launches
-
-
 def _download_log(request: Request) -> DownloadLog:
     return request.app.state.download_log
 
@@ -110,6 +101,4 @@ def _download_log(request: Request) -> DownloadLog:
 Lists = Annotated[Worklists, Depends(_worklists)]
 Directory = Annotated[People, Depends(_people)]
 Requests = Annotated[AccessRequests, Depends(_requests)]
-Notices = Annotated[RunNotices, Depends(_notices)]
-Made = Annotated[Launches, Depends(_launches)]
 Downloads = Annotated[DownloadLog, Depends(_download_log)]

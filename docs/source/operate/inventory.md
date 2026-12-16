@@ -1368,7 +1368,7 @@ enable_data_explorer: true
 data_explorer_db_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
 ```
 
-The `data_explorer` role README lists the other settings: a language model for Find, and launching XNAT Container Service commands.
+The `data_explorer` role README lists the other settings, such as a language model for Find.
 
 ### Namespace Customization
 

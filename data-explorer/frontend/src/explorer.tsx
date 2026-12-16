@@ -9,7 +9,6 @@ import { fmt, parseDate, sortedBy } from './format';
 import { errorText } from './http';
 import { isInactive, shownProject } from './inactive';
 import { openOut, xnatHref } from './links';
-import { ProcessingTab } from './processingtab';
 import type { Go, ProjectTab } from './route';
 import { ScanView, SessionDetail } from './session';
 import type { Api, Project, Session, Subject } from './types';
@@ -89,7 +88,6 @@ export function ProjectPage({ ctx }: { ctx: Ctx }) {
           <Incoming ctx={ctx} project={project} />
         </div>
       )}
-      {tab === 'processing' && <ProcessingTab ctx={ctx} project={project} />}
     </div>
   );
 }
@@ -116,7 +114,6 @@ function ProjectBar({
       : ([
           ['people', 'People'],
           ['incoming', 'Incoming'],
-          ...(ctx.me.canLaunch && project.role === 'owner' ? [['processing', 'Processing']] : []),
         ] as [ProjectTab, string][])),
   ];
   const legacy = xnatHref(ctx, `/data/projects/${project.id}?format=html`);

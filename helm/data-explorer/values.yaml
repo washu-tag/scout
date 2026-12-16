@@ -27,14 +27,6 @@ llm:
   apiKeySecret:
     name: ''
     key: ''
-# Data Explorer can launch and cancel XNAT Container Service commands, and project owners can
-# set their projects' defaults for them, as the signed-in user. Off unless a site turns it on.
-processing:
-  launch: false
-  # The commands Data Explorer offers, by Container Service wrapper or command name. Empty offers
-  # every command Container Service lists for a session or scan. Container Service's own
-  # per-project on/off switch doesn't apply here.
-  commands: []
 # false hides every download option from the app's pages: the Download buttons, the file links,
 # and the Downloads page and its top-bar button. It isn't access control: the app's download
 # routes stay, and users can still get data through XNAT, its viewer, notebooks or scripts.
@@ -57,8 +49,7 @@ trustedCa:
   secretName: ''
   key: ca.crt
 # Tells a project's owners in the launchpad bell when someone asks to join the project, then
-# withdraws the notice once one of them answers and tells the person who asked. Tells a user when
-# every run of one of their processing launches has ended. Only for a site
+# withdraws the notice once one of them answers and tells the person who asked. Only for a site
 # with launchpad notices on: the fragment gives the client a service account that may send, and
 # the app registers as a sender.
 notifications:

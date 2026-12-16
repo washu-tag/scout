@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import PlainTextResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
-from .. import db, process, xnat
+from .. import db, xnat
 from ..auth import CurrentUser, session_cookie
 from ..oidc import (
     LOGIN_COOKIE,
@@ -148,9 +148,6 @@ async def me(request: Request, user: CurrentUser, settings: Config, people: Dire
         "name": name,
         "xnatUrl": settings.xnat_url,
         "launchpadUrl": settings.launchpad_url,
-        "canLaunch": settings.allow_launch
-        and await process.lists_launches(settings, user.token),
         "showDownloads": settings.show_downloads,
-        "notices": bool(settings.notifications_url),
         "mergeInactiveSubjects": settings.merge_inactive_subjects,
     }

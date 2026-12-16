@@ -43,8 +43,6 @@ import {
 } from './ui';
 import { COLUMNS, PAGE, SELECT_MAX, SelectAllNote, SessionTable } from './sessiontable';
 import { AddToWorklist, WorklistCards } from './worklists';
-import { RunMenu } from './process';
-import { launchSummary, launchesOf, remember } from './runs';
 
 /* ---------- home ---------- */
 type ProjectCol = 'name' | 'size' | 'role';
@@ -859,19 +857,6 @@ export function Tray({ ctx }: { ctx: Ctx }) {
               <Icon name="download" />
               <span className="tl">Download</span>
             </button>
-          )}
-          {ctx.me.canLaunch && (
-            <RunMenu
-              ctx={ctx}
-              cls="btn sm"
-              sessions={ids.map((id) => known.map.get(id)).filter((s): s is Session => !!s)}
-              onLaunched={(_c, r) => {
-                ctx.toast(launchSummary(r));
-                remember(r);
-                ctx.toggleSel(ids, false);
-                ctx.nav({ view: 'runs', launches: launchesOf(r) });
-              }}
-            />
           )}
           <button className="btn sm primary" onClick={() => setAdding(true)}>
             <Icon name="plus" />

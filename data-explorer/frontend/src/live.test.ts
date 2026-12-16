@@ -315,46 +315,6 @@ describe('per-view reads', () => {
     expect(read()).toBe(2);
   });
 
-  it("launches a worklist's command from the worklist, which records the launch", async () => {
-    const hits = serve({
-      'POST /api/worklists/W1/launch': {
-        launched: 2,
-        failed: 0,
-        messages: [],
-        sessions: ['E1', 'E2'],
-        launchedAt: '2026-12-14T10:00:00+00:00',
-        launchedBy: 'u',
-      },
-    });
-    const r = await liveApi().launchList('W1', [{ session: 'E1' }, { session: 'E2', scan: '3' }], {
-      x: '1',
-    });
-    expect(r.launchedAt).toBe('2026-12-14T10:00:00+00:00');
-    expect(hits).toEqual([
-      {
-        method: 'POST',
-        url: '/api/worklists/W1/launch',
-        body: { sessions: ['E1'], scans: { E2: ['3'] }, inputs: { x: '1' } },
-      },
-    ]);
-  });
-
-  it('sends a launch on scans grouped by session', async () => {
-    const hits = serve({ 'POST /api/process/launch': { launched: 3, failed: 0, messages: [] } });
-    await liveApi().launch(5, 'scan', [
-      { session: 'E1', scan: '3' },
-      { session: 'E1', scan: '4' },
-      { session: 'E2', scan: '3' },
-    ]);
-    expect(hits[0].body).toEqual({
-      wrapperId: 5,
-      root: 'scan',
-      sessions: [],
-      scans: { E1: ['3', '4'], E2: ['3'] },
-      inputs: {},
-    });
-  });
-
   it('reads a request in plain words on the server alone', async () => {
     serve({
       'GET /api/projects': projects,
@@ -560,35 +520,5 @@ describe("a session's reads", () => {
     ])
       expect(calls.filter((c) => c.split('?')[0] === u).length).toBeGreaterThanOrEqual(2);
     expect(calls.filter((c) => c === '/api/incoming')).toHaveLength(2);
-  });
-});
-
-describe('the targets of launches', () => {
-  it('are asked about 200 launches at a time', async () => {
-    const asked: { url: string; body: { launches: string[] } }[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init: RequestInit) => {
-        const body = JSON.parse(String(init.body));
-        asked.push({ url, body });
-        const fromHere = { [`m${asked.length}`]: { projects: { P1: null } } };
-        return new Response(JSON.stringify({ targets: [], fromHere }), { status: 200 });
-      }),
-    );
-    const launches = Array.from({ length: 450 }, (_, n) => `bulk-o'brien${n}`);
-    expect(Object.keys((await liveApi().launchTargets(launches)).fromHere)).toEqual([
-      'm1',
-      'm2',
-      'm3',
-    ]);
-    expect(asked.map((a) => [a.url, a.body.launches.length])).toEqual([
-      ['/api/process/launches', 200],
-      ['/api/process/launches', 200],
-      ['/api/process/launches', 50],
-    ]);
-    expect(asked[0].body).toEqual({ launches: launches.slice(0, 200) });
-    asked.length = 0;
-    await liveApi().launchTargets(['bulk-1'], '2026-01-02T03:04:05.000Z');
-    expect(asked[0].body).toEqual({ launches: ['bulk-1'], since: '2026-01-02T03:04:05.000Z' });
   });
 });

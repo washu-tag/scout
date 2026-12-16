@@ -4,7 +4,7 @@ import App from './App';
 import { fmt } from './format';
 import { ApiError } from './http';
 import { FRESH_MS, liveApi } from './live';
-import { ranAs, sampleApi } from './sample';
+import { sampleApi } from './sample';
 import type { Api, Me, Session } from './types';
 
 beforeEach(() => {
@@ -232,24 +232,17 @@ describe('the sample site', () => {
         { ...items[1], state: 'skipped' },
       ],
     });
-    await api.createList({
-      name: 'Finished runs',
-      kind: 'process',
-      items: items.map((i) => ({ ...i, state: 'done' })),
-    });
     render(<App api={api} me={me} />);
     const section = (await screen.findByText('Finished review', {}, { timeout: 3000 })).closest(
       'section',
     )!;
     const cards = within(section).getAllByRole('button');
     expect(cards.map((c) => c.querySelector('.card-title')!.textContent)).toEqual([
-      'Finished runs',
       'Open review',
       'Finished review',
     ]);
-    expect(within(cards[2]).getByText('Complete')).toBeInTheDocument();
+    expect(within(cards[1]).getByText('Complete')).toBeInTheDocument();
     expect(within(cards[0]).queryByText('Complete')).not.toBeInTheDocument();
-    expect(within(cards[1]).queryByText('Complete')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Worklists' }));
     const done = await screen.findByRole('menuitem', { name: /^Finished review/ });
@@ -293,31 +286,6 @@ describe('the sample site', () => {
     await act(async () => fireEvent.click(card));
     await screen.findByRole('heading', { name: 'Solo review' });
     expect(screen.queryByRole('button', { name: 'Find matching sessions' }) !== null).toBe(shown);
-  });
-
-  it.each([
-    ['Complete', false],
-    ['Killed', false],
-    ['Running', true],
-  ])('offers to cancel a run only until it ends (%s)', async (status, shown) => {
-    const api = sampleApi();
-    const me = await api.me();
-    const [s] = await someSessions(api, 1);
-    await api.createList({
-      name: 'Debug runs',
-      kind: 'process',
-      command: { wrapperId: 7, label: 'Debug', root: 'session' },
-      items: [{ session: s.id }],
-    });
-    api.runs = async () => [
-      { id: 1, session: s.id, wrapperId: 7, at: Date.now(), ...ranAs(status) },
-    ];
-    await openInWorklist(api, me, 'Debug runs', s.label);
-    const card = await screen.findByRole('region', { name: 'Processing' }, { timeout: 3000 });
-    const row = await within(card).findByRole('button', { name: 'Session' }, { timeout: 3000 });
-    await act(async () => fireEvent.click(row));
-    await within(card).findByText('Inputs and history');
-    expect(within(card).queryByRole('button', { name: 'Cancel' }) !== null).toBe(shown);
   });
 
   it('shows scan QC one scan at a time, and opens its page with O', async () => {
@@ -709,7 +677,7 @@ describe('download options', () => {
     fireEvent.click((await within(sessions).findAllByRole('checkbox', {}, { timeout: 3000 }))[0]);
     expect(
       within(screen.getByRole('region', { name: 'Selected sessions' })).queryAllByRole('button'),
-    ).toHaveLength(show ? 4 : 3);
+    ).toHaveLength(show ? 3 : 2);
     await act(async () => fireEvent.click(within(sessions).getAllByRole('option')[0]));
     await screen.findByRole('list', { name: 'Scans' }, { timeout: 3000 });
     expect(downloads().length > 0).toBe(show);
@@ -1037,7 +1005,6 @@ describe('the live site', () => {
     name: 'U',
     xnatUrl: '',
     launchpadUrl: '',
-    canLaunch: false,
     showDownloads: false,
   };
   const row = (id: string, subjectId: string, subjectLabel: string, date: string): Session => ({

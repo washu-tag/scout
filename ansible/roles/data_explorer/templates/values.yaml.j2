@@ -42,10 +42,6 @@ llm:
   model: '{{ data_explorer_llm_model }}'
   api: '{{ data_explorer_llm_api }}'
 
-processing:
-  launch: {{ data_explorer_processing_launch | bool | to_json }}
-  commands: {{ data_explorer_processing_commands | to_json }}
-
 downloads:
   show: {{ data_explorer_show_downloads | bool | to_json }}
 

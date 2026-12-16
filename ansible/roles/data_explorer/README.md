@@ -25,10 +25,6 @@ The defaults in `defaults/main.yaml` describe each one:
 
 - `data_explorer_llm_url`, `data_explorer_llm_model`, `data_explorer_llm_api`: the language model
   that reads Find requests. Without one, Find reads them by keyword matching.
-- `data_explorer_processing_launch`: let Data Explorer launch and cancel XNAT Container Service
-  commands, and project owners set their defaults.
-- `data_explorer_processing_commands`: the Container Service commands Data Explorer offers, by
-  wrapper or command name; empty offers every command Container Service lists.
 - `data_explorer_max_json_bytes`: the largest single XNAT answer the app reads, such as a page of
   a search or a project list; 24 MiB by default.
 - `data_explorer_trust_traefik_ca`: trust the certificate Traefik serves for the app's calls to
@@ -37,15 +33,8 @@ The defaults in `defaults/main.yaml` describe each one:
   `data_explorer_resources`.
 
 With `enable_notifications`, the app tells a project's owners in the launchpad bell when someone
-asks to join the project, tells that person when an owner approves or declines, and tells a user
-when every run of one of their processing launches has ended. That last notice is sent only while
-the user has Data Explorer open in a browser. Turning notices on or off takes
-`make install-data-explorer` as well as `make install-launchpad`.
-
-Launching, the Runs page, a processing worklist's launches and the processing notices need the
-batch launch plugin with `jobId` in its workflow listing (`/xapi/workflows`). Without it, Run is
-hidden as when `data_explorer_processing_launch` is off, the Runs page says it needs the plugin,
-no processing notices are sent, and a session's and a project's runs still show.
+asks to join the project, and tells that person when an owner approves or declines. Turning
+notices on or off takes `make install-data-explorer` as well as `make install-launchpad`.
 
 ## Removing it
 

@@ -1,14 +1,11 @@
 /* Live XNAT, read through the app's backend as the signed-in user. */
 import { foldSession, inactiveParts, xnatProject } from './inactive';
 import { ApiError, getJson, send, uuid } from './http';
-import { readRecent, remoteLists, scansBySession } from './lists';
+import { readRecent, remoteLists } from './lists';
 import type {
   AccessRequest,
   Api,
   Assessor,
-  Command,
-  CommandInput,
-  CommandWrapper,
   DicomTag,
   DownloadRecord,
   FileGroup,
@@ -22,16 +19,12 @@ import type {
   ProjectPerson,
   Quick,
   Resource,
-  Run,
-  RunDetail,
-  RunLog,
   Scan,
   Session,
   SessionPage,
   SessionQuery,
   SubjectPage,
   SubjectQuery,
-  LaunchesRead,
   ScanTypeCount,
 } from './types';
 
@@ -43,8 +36,6 @@ export const FRESH_MS = 30_000;
 const MAX_PAGE = 100;
 /** The most sessions one lookup asks about. */
 export const LOOKUP_MAX = 1000;
-/** The most launches one ask about their targets names. */
-export const LAUNCHES_MAX = 200;
 
 export function liveApi(): Api {
   const cache = new Map<string, Promise<unknown>>();
@@ -302,66 +293,6 @@ export function liveApi(): Api {
       for (const k of ['files:', 'extras:', 'scans:']) cache.delete(k + eid);
       for (const k of ['res:', 'images:', 'dicom:']) forget(`${k}${eid}:`);
     },
-    commands: (project, xsiType) =>
-      once(
-        `cmd:${project}:${xsiType}`,
-        async () =>
-          (
-            await getJson<{ commands: Command[] }>(
-              `/api/process/commands?${qs({ project, xsiType })}`,
-            )
-          ).commands,
-      ),
-    commandInputs: (project, wrapperId, root, session, scan) =>
-      fresh(`inputs:${project}:${wrapperId}:${session}:${scan ?? ''}`, async () => {
-        const q = { project, wrapperId: String(wrapperId), root, session };
-        return (
-          await getJson<{ inputs: CommandInput[] }>(
-            `/api/process/inputs?${qs(scan === undefined ? q : { ...q, scan })}`,
-          )
-        ).inputs;
-      }),
-    runs: async (project) =>
-      (await getJson<{ runs: Run[] }>(`/api/process/runs?${qs({ project })}`)).runs,
-    allRuns: (mine) => getJson(`/api/process/runs?${qs({ mine: String(mine) })}`),
-    launchTargets: async (launches, since) => {
-      const out: LaunchesRead = { targets: [], fromHere: {} };
-      for (let i = 0; i < launches.length; i += LAUNCHES_MAX) {
-        const got = await send<LaunchesRead>('POST', '/api/process/launches', {
-          launches: launches.slice(i, i + LAUNCHES_MAX),
-          ...(since ? { since } : {}),
-        });
-        out.targets.push(...got.targets);
-        Object.assign(out.fromHere, got.fromHere);
-      }
-      return out;
-    },
-    notifyRuns: () => send('POST', '/api/process/notify', {}),
-    commandWrappers: (commandId) =>
-      once(
-        `wrappers:${commandId}`,
-        async () =>
-          (await getJson<{ wrappers: CommandWrapper[] }>(`/api/process/commands/${commandId}`))
-            .wrappers,
-      ),
-    runDetail: (id) => getJson<RunDetail>(`/api/process/runs/${enc(String(id))}`),
-    runLog: (id, file, since) =>
-      getJson<RunLog>(
-        `/api/process/runs/${enc(String(id))}/log/${file}${since ? `?${qs({ since })}` : ''}`,
-      ),
-    kill: (project, id) => send('POST', `/api/process/runs/${enc(String(id))}/kill`, { project }),
-    saveCommandDefaults: async (project, wrapperId, inputs) => {
-      await send('PUT', `/api/process/settings/${enc(project)}/${wrapperId}/defaults`, { inputs });
-      forget(`inputs:${project}:`);
-    },
-    launch: (wrapperId, root, targets, inputs) =>
-      send('POST', '/api/process/launch', {
-        wrapperId,
-        root,
-        sessions: targets.filter((t) => t.scan === undefined).map((t) => t.session),
-        scans: scansBySession(targets),
-        inputs: inputs || {},
-      }),
     downloadUrl: (path, zip) => `/api/download${path}${zip ? '?format=zip' : ''}`,
     text: (path) => getJson<FileText>(`/api/text${path}`),
     prepareArchive: (body) => send('POST', '/api/archive/prepare', body),

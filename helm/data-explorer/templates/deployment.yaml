@@ -5,9 +5,8 @@ metadata:
   labels: {{- include "data-explorer.labels" . | nindent 4 }}
 spec:
   replicas: 1
-  # Find's searches and each session's token refresh live in the pod's memory, and the app settles
-  # any launch left part-sent as it starts, which holds only while no other process can be
-  # mid-launch: one replica, Recreate, one uvicorn process.
+  # Find's searches and each session's token refresh live in the pod's memory: one replica,
+  # Recreate, one uvicorn process.
   strategy: {type: Recreate}
   selector:
     matchLabels: {{- include "data-explorer.selector" . | nindent 6 }}
@@ -48,12 +47,6 @@ spec:
             - {name: DATA_EXPLORER_MAX_JSON_BYTES, value: {{ .Values.maxJsonBytes | int64 | quote }}}
             - {name: DATA_EXPLORER_FRAME_ANCESTORS, value: {{ printf "https://%s" .Values.domain | quote }}}
             - {name: DATA_EXPLORER_LAUNCHPAD_URL, value: {{ printf "https://%s" .Values.domain | quote }}}
-            {{- if .Values.processing.launch }}
-            - {name: DATA_EXPLORER_ALLOW_LAUNCH, value: "true"}
-            {{- end }}
-            {{- with .Values.processing.commands }}
-            - {name: DATA_EXPLORER_PROCESSING_COMMANDS, value: {{ toJson . | quote }}}
-            {{- end }}
             {{- if not .Values.downloads.show }}
             - {name: DATA_EXPLORER_SHOW_DOWNLOADS, value: "false"}
             {{- end }}

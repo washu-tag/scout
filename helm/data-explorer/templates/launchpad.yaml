@@ -36,6 +36,6 @@ data:
     clientId: {{ .Values.client.id }}
     link:
       subdomain: {{ .Values.subdomain }}
-      pathPrefixes: [/p/, /runs]
-    categories: [access-request, access-decision, processing-finished]
+      pathPrefixes: [/p/]
+    categories: [access-request, access-decision]
 {{- end }}
