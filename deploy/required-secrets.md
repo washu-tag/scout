@@ -505,8 +505,9 @@ and append to the `hive-db` Flux Kustomization's `spec.patches`:
 ### hl7log-extractor and hl7-transformer
 The hl7log-extractor image ships the AWS Advanced JDBC Wrapper and hl7-transformer a token
 mode, both unused until the site patches below. Both clients connect to
-`${ingest_postgres_table_name}`. Flip only on images and an extractor chart that include them:
-older ones take the flip without error and keep the password login.
+`${ingest_postgres_table_name}`. Stage the extractor only on an image that includes the wrapper:
+an earlier one can't load its driver and fails at startup. Flip only on images and an extractor
+chart that include them: older ones take the flip without error and keep the password login.
 
 - **Logins.** The extractor's `${postgres_user}_iam` acts as the owner `${postgres_user}`:
   Flyway migrations and materialized-view refreshes need the owner. The transformer's
