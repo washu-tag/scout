@@ -32,3 +32,6 @@ data_explorer_db_password: ci-data-explorer-db-password
 data_explorer_image_repository: docker.io/local/washu-tag/data-explorer
 # The app signs in through Keycloak behind Traefik's self-signed CI certificate.
 data_explorer_trust_traefik_ca: true
+# XNAT checks the app's bearer tokens against Keycloak's keys. Its JVM doesn't trust
+# Traefik's self-signed CI certificate, so it fetches them in-cluster, as Trino does.
+keycloak_oidc_certs_url: '{{ keycloak_internal_url }}/realms/{{ keycloak_realm_name }}/protocol/openid-connect/certs'
