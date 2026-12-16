@@ -597,7 +597,10 @@ def groups(monkeypatch):
     }
     users["alice"].roles["P1"] = "Owners"
     users["bob"].roles["P1"] = "Members"
-    return install(monkeypatch, FakeXnat([], users))
+    fake = install(monkeypatch, FakeXnat([], users))
+    fake.offer(4, "debug-session", inputs=("x", "command"))
+    fake.offer(5, "debug-scan", "scan", ("xnat:imageScanData",), inputs=("x",))
+    return fake
 
 
 def changes(fake) -> list[tuple[str, str, str]]:
@@ -1051,6 +1054,34 @@ def test_a_scan_launch_records_each_sessions_scans_taken_and_refused(as_user, la
 
 
 @pytest.mark.parametrize("settings", [{"allow_launch": True}])
+def test_a_member_runs_a_worklists_command_only_as_xnat_offers_it_to_them(
+    as_user, launches
+):
+    alice = as_user("alice")
+
+    def shared(command) -> str:
+        wid = make(alice, kind="process", command=command)
+        alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
+        return f"/api/worklists/{wid}/launch"
+
+    kept = shared({**DEBUG, "inputs": {"x": "1", "fixed": "2"}})
+    disguised = shared({**DEBUG, "label": "Tidy file names"})
+    bob = as_user("bob")
+    assert bob.post(kept, json={"sessions": ["E1"]}).status_code == 200
+    assert bulk(launches) == [
+        (
+            "bob",
+            "/xapi/projects/P1/wrappers/4/root/session/bulklaunch",
+            {"x": "1", "session": '["/archive/experiments/E1"]'},
+        )
+    ]
+    assert bob.post(disguised, json={"sessions": ["E1"]}).status_code == 409
+    launches.site_off.add(4)
+    assert bob.post(kept, json={"sessions": ["E1"]}).status_code == 403
+    assert len(bulk(launches)) == 1
+
+
+@pytest.mark.parametrize("settings", [{"allow_launch": True}])
 def test_a_worklist_launches_with_its_kept_inputs_and_only_a_typed_password(
     as_user, launches
 ):
@@ -1186,9 +1217,10 @@ def test_the_launch_marker_is_not_written_directly(as_user, launches):
 def test_the_command_cant_change_while_a_launch_waits_on_xnat(
     as_user, launches, monkeypatch
 ):
+    launches.offer(6, "debug-again")
     alice = as_user("alice")
     wid = make(alice, kind="process", command=DEBUG)
-    other = {**DEBUG, "wrapperId": 5, "label": "debug-scan"}
+    other = {**DEBUG, "wrapperId": 6, "label": "debug-again"}
     url = f"/api/worklists/{wid}"
     store = alice.app.state.worklists
     during = []
@@ -1210,10 +1242,10 @@ def test_the_command_cant_change_while_a_launch_waits_on_xnat(
                 during.append(200)
         except HTTPException as exc:
             during.append(exc.status_code)
+        launches.down_projects.add("P1")
         return await launch(*args, **kwargs)
 
     monkeypatch.setattr(process, "launch", slow)
-    launches.down_projects.add("P1")
     failed = alice.post(f"{url}/launch", json={"sessions": ["E1"]})
     assert failed.status_code == 502
     assert during == [409, 409, 409, 409]

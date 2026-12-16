@@ -115,6 +115,7 @@ async def launch_worklist(
                     placed,
                     chosen,
                     record,
+                    stored=command,
                 )
                 if targets
                 else {

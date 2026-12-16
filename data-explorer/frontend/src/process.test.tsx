@@ -777,15 +777,19 @@ describe('cancelling', () => {
     expect(await within(panel).findByText('Cancelled', {}, { timeout: 3000 })).toBeInTheDocument();
   });
 
-  it('stops every running run in a worklist and says what XNAT refused', async () => {
+  it("stops only the worklist's own running runs and says what XNAT refused", async () => {
     const api = sampleApi();
     const sessions = await someSessions(api, 3);
-    await processList(api, sessions);
-    await api.launch(
-      4,
-      'session',
+    const { id } = await processList(api, sessions);
+    await api.launchList(
+      id,
       sessions.map((s) => ({ session: s.id })),
+      {},
     );
+    const project = sessions[0].project;
+    const before = new Set((await api.runs(project)).map((r) => r.id));
+    await api.launch(4, 'session', [{ session: sessions[0].id }]);
+    const outside = (await api.runs(project)).find((r) => !before.has(r.id))!;
     api.kill = vi
       .fn<Api['kill']>()
       .mockResolvedValueOnce({ ok: true })
@@ -805,6 +809,7 @@ describe('cancelling', () => {
       ),
     ).toBeInTheDocument();
     expect(api.kill).toHaveBeenCalledTimes(3);
+    expect(api.kill).not.toHaveBeenCalledWith(project, outside.id);
     ask.mockRestore();
   });
 });

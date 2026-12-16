@@ -313,6 +313,24 @@ def test_facets_sum_over_types_and_years_come_from_dates(fake):
     assert years == {"2019": 1, "2020": 2, "2021": 1, "2022": 1, "2023": 1, "2024": 5}
 
 
+def test_a_repeated_search_id_gets_its_own_rows(fake, monkeypatch):
+    monkeypatch.setattr(search.secrets, "token_hex", lambda n: "0" * 2 * n)
+    v = viewer()
+    every = run(
+        views.project_sessions(
+            v, search.Searches(), "P1", None, None, None, None, None, None, 1, 50
+        )
+    )
+    some = run(
+        views.project_sessions(
+            v, search.Searches(), "P1", "L0", None, None, None, None, None, 1, 50
+        )
+    )
+    assert [r["id"] for r in every["rows"]] == p1_rows(fake)
+    assert some["total"] < every["total"]
+    assert all(r["label"].startswith("L0") for r in some["rows"])
+
+
 def test_a_search_xnat_dropped_is_built_again(fake):
     v, s = viewer(), search.Searches()
     first = run(

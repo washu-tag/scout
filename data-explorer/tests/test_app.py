@@ -13,8 +13,8 @@ from fastapi.testclient import TestClient
 @pytest.fixture
 def fake(monkeypatch):
     """XNAT where `t` owns P1 and P2, jsmith owns P1 and member P2, and cara collaborates on P1,
-    with E1 in P1 and E2 in P2."""
-    return install(
+    with E1 in P1 and E2 in P2, offering the debug-session command."""
+    fake = install(
         monkeypatch,
         FakeXnat(
             [
@@ -32,6 +32,8 @@ def fake(monkeypatch):
             },
         ),
     )
+    fake.offer(4, "debug-session")
+    return fake
 
 
 def launches(fake) -> list[tuple[str, dict]]:
@@ -677,7 +679,7 @@ def test_each_projects_launch_is_told_as_soon_as_xnat_answers(fake):
         ("start", ["P1", "P2", "P3"], 0),
         ("P1", "bulk-1", 2, 1),
         ("P2", "bulk-2", 1, 2),
-        ("P3", "", 0, 3),
+        ("P3", "", 0, 2),
     ]
 
 

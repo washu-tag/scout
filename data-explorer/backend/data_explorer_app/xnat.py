@@ -274,8 +274,9 @@ async def search(
     settings: Settings, token: str, xml: str, params: dict[str, str]
 ) -> dict:
     """Runs an XML search (xdat:bundle) as the user and returns XNAT's ResultSet. With
-    cache=true XNAT keeps the result as a saved search and answers with its ID."""
-    url = "/data/search?" + urlencode({"format": "json", **params})
+    cache=true XNAT keeps the result as a saved search and answers with its ID. refresh=true
+    stops XNAT answering with the user's earlier saved search of the same bundle ID."""
+    url = "/data/search?" + urlencode({"format": "json", "refresh": "true", **params})
     status, body, _ = await _read(
         settings,
         token,

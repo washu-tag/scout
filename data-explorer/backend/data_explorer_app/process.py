@@ -286,18 +286,36 @@ async def log(
     }
 
 
+async def _site_enabled(settings: Settings, token: str, xsi_type: str) -> set[int]:
+    """The wrappers for a kind of session or scan that XNAT has on site-wide."""
+    found = await xnat.json_get(
+        settings, token, "/xapi/commands/available/site", {"xsiType": xsi_type}
+    )
+    return {
+        c["wrapper-id"]
+        for c in (found if isinstance(found, list) else [])
+        if isinstance(c, dict)
+        and _whole(c.get("wrapper-id")) is not None
+        and c.get("enabled") is True
+    }
+
+
 async def commands(
     settings: Settings, token: str, project: str, xsi_type: str
 ) -> list[dict]:
-    """The commands XNAT offers for a kind of session or scan in a project, limited to the site's
-    list where it has one."""
+    """The commands XNAT offers the user for a kind of session or scan in a project and has on
+    site-wide, limited to the site's list where it has one. XNAT's per-project switch is left
+    aside: Container Service doesn't check it at launch."""
     project = _check(project, xnat.PROJECT_ID, "project")
     xsi_type = _check(xsi_type, xnat.XSI_TYPE, "session type")
-    found = await xnat.json_get(
-        settings,
-        token,
-        f"/xapi/projects/{project}/commands/available",
-        {"xsiType": xsi_type},
+    found, enabled = await asyncio.gather(
+        xnat.json_get(
+            settings,
+            token,
+            f"/xapi/projects/{project}/commands/available",
+            {"xsiType": xsi_type},
+        ),
+        _site_enabled(settings, token, xsi_type),
     )
     site = {n.lower() for n in settings.processing_commands}
     return [
@@ -315,6 +333,7 @@ async def commands(
         for c in found
         if isinstance(found, list)
         and isinstance(c, dict)
+        and c.get("wrapper-id") in enabled
         and (
             not site
             or str(c.get("wrapper-name") or "").lower() in site
@@ -325,6 +344,44 @@ async def commands(
 
 def _text(value, limit: int = 500) -> str:
     return value[:limit] if isinstance(value, str) else ""
+
+
+async def _contexts(settings: Settings, token: str, wrapper_id: int) -> list[str]:
+    """The XNAT types a wrapper runs on, from the commands XNAT shows the user."""
+    found = await xnat.json_get(settings, token, "/xapi/commands", {})
+    for c in found if isinstance(found, list) else []:
+        for w in (c.get("xnat") if isinstance(c, dict) else None) or []:
+            if isinstance(w, dict) and w.get("id") == wrapper_id:
+                return [
+                    x
+                    for x in w.get("contexts") or []
+                    if isinstance(x, str) and xnat.XSI_TYPE.match(x)
+                ][:20]
+    raise HTTPException(404, "XNAT has no such command.")
+
+
+async def offered(
+    settings: Settings, token: str, wrapper_id: int, projects: Iterable[str]
+) -> dict[str, dict | HTTPException]:
+    """A wrapper's command in each of these projects as `commands` gives it, asked for the types
+    the wrapper runs on, or why the user can't run it there."""
+    wrapper_id = _wrapper(wrapper_id)
+    contexts = await _contexts(settings, token, wrapper_id)
+
+    async def one(project: str) -> dict | HTTPException:
+        try:
+            for xsi_type in contexts:
+                for c in await commands(settings, token, project, xsi_type):
+                    if c["wrapperId"] == wrapper_id:
+                        return c
+        except HTTPException as exc:
+            return exc
+        return HTTPException(
+            403, "XNAT doesn't offer you this command, or it is turned off."
+        )
+
+    projects = list(dict.fromkeys(projects))
+    return dict(zip(projects, await asyncio.gather(*(one(p) for p in projects))))
 
 
 async def inputs(
@@ -905,12 +962,16 @@ async def launch(
     project_of: dict[str, str],
     chosen: dict | None = None,
     record=None,
+    stored: dict | None = None,
 ) -> dict:
     """Launches one wrapper on each target, a session or one of its scans, one bulk launch per
-    project, with the same input values for every run. Sessions are placed in projects from a
-    lookup as the user, never from the request. `record` is told the projects before the first
-    bulk launch goes out (`start`), then each project's bulk launch and how many targets XNAT
-    took in it as soon as XNAT answers (`answered`; '' and 0 where it refused the project).
+    project, with the same input values for every run; a project where XNAT doesn't offer the user
+    its command is refused like one XNAT refuses. Sessions are placed in projects from a lookup as
+    the user, never from the request. A worklist's `stored` command must still label the wrapper
+    as XNAT does.
+    `record` is told the projects before the first bulk launch goes out (`start`), then each
+    project's bulk launch and how many targets XNAT took in it as soon as XNAT answers
+    (`answered`; '' and 0 where it refused the project).
     """
     require_launch(settings)
     wrapper_id = _wrapper(wrapper_id)
@@ -928,6 +989,18 @@ async def launch(
                 f"{_check(sid, xnat.XNAT_ID, 'session')} is not in your XNAT projects.",
             )
         by_project[project_of[sid]].append(_target(sid, scan))
+    allowed = await offered(settings, token, wrapper_id, by_project)
+    for command in allowed.values():
+        if isinstance(command, HTTPException):
+            continue
+        if command["root"] != root:
+            raise HTTPException(400, "That is not what the command runs on.")
+        if stored is not None and stored.get("label") != command["label"]:
+            raise HTTPException(
+                409,
+                "XNAT labels this worklist's command differently now. "
+                "Its owner can choose the command again.",
+            )
     if record:
         await record.start(sorted(by_project))
     launched, failed, refused = 0, [], []
@@ -950,6 +1023,8 @@ async def launch(
         body = {**chosen, root: json.dumps(paths)}
         path = f"/xapi/projects/{_check(project, xnat.PROJECT_ID, 'project')}/wrappers/{wrapper_id}"
         try:
+            if isinstance(allowed[project], HTTPException):
+                raise allowed[project]
             report = await xnat.post_json(
                 settings, token, f"{path}/root/{root}/bulklaunch", body
             )
@@ -1007,17 +1082,21 @@ async def kept_inputs(
     target: tuple[str, str | None],
     given: dict | None,
 ) -> dict[str, str]:
-    """A worklist launch's input values: those its owners keep on the worklist, and of the rest
-    only what the launcher types, a password, which is never kept. Container Service's bulk
-    launcher says which inputs are passwords, read for one target."""
-    kept = dict(command.get("inputs") or {})
-    extra = {k: v for k, v in (given or {}).items() if k not in kept}
-    if extra:
-        found = await inputs(
-            settings, token, project, command["wrapperId"], command["root"], *target
-        )
-        secret = {i["name"] for i in found if i["type"] == "password"}
-        kept.update((k, v) for k, v in extra.items() if k in secret)
+    """A worklist launch's input values: those its owners keep on the worklist that the launcher
+    may set, and the passwords the launcher types, which are never kept. Container Service's bulk
+    launcher says which inputs the launcher may set and which are passwords, read for one
+    target."""
+    found = await inputs(
+        settings, token, project, command["wrapperId"], command["root"], *target
+    )
+    settable = {i["name"] for i in found}
+    secret = {i["name"] for i in found if i["type"] == "password"}
+    kept = {
+        k: v
+        for k, v in (command.get("inputs") or {}).items()
+        if k in settable and k not in secret
+    }
+    kept.update((k, v) for k, v in (given or {}).items() if k in secret)
     return kept
 
 

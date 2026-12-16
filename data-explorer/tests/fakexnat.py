@@ -96,6 +96,8 @@ class FakeXnat:
         self.users = users
         self.counts = counts or {}
         self.saved: dict[str, dict] = {}
+        # The saved search each user's search ID last made.
+        self.by_bundle: dict[tuple[str, str], str] = {}
         # Types XNAT can't search, as when a display document lacks a field asked for.
         self.broken: set[str] = set()
         # How many site-wide listings answer 404 first, as XNAT does right after a restart.
@@ -119,8 +121,12 @@ class FakeXnat:
         # fails, with why, and how many bulk launches there have been.
         self.containers: dict[str, list[dict]] = {}
         self.logs: dict[tuple[str, str], list[dict]] = {}
+        # An available command may carry, for the fake alone, the projects (`_projects`) and
+        # XNAT types (`_types`) it is offered for; without them it is offered everywhere.
         self.available: list[dict] = []
         self.commands: dict[str, dict] = {}
+        # Wrappers XNAT has off site-wide.
+        self.site_off: set[int] = set()
         self.launch_ui: dict[str, dict] = {}
         self.configs: dict[tuple[str, str], dict] = {}
         self.refused_targets: dict[str, str] = {}
@@ -358,6 +364,64 @@ class FakeXnat:
             None,
         )
 
+    def offered(self, project: str | None, xsi_type: str | None) -> list[dict]:
+        """The available commands for a type, in a project or site-wide, as XNAT lists them."""
+        return [
+            {k: v for k, v in c.items() if not k.startswith("_")}
+            for c in self.available
+            if (project is None or project in c.get("_projects", {project}))
+            and xsi_type in c.get("_types", [xsi_type])
+        ]
+
+    def offer(
+        self,
+        wrapper_id: int,
+        name: str,
+        root: str = "session",
+        contexts=("xnat:imageSessionData",),
+        inputs=(),
+        projects=None,
+        label: str | None = None,
+    ) -> None:
+        """Installs a command of one wrapper, offered for its types in these projects (every one
+        when None), with these text inputs."""
+        command_id = 100 + wrapper_id
+        self.available.append(
+            {
+                "wrapper-id": wrapper_id,
+                "command-id": command_id,
+                "wrapper-name": name,
+                "wrapper-label": label,
+                "command-name": name,
+                "image-name": "busybox:latest",
+                "root-element-name": root,
+                "enabled": False,
+                "_types": list(contexts),
+                **({"_projects": set(projects)} if projects is not None else {}),
+            }
+        )
+        self.commands[str(command_id)] = {
+            "id": command_id,
+            "name": name,
+            "xnat": [
+                {
+                    "id": wrapper_id,
+                    "name": name,
+                    "label": label,
+                    "contexts": list(contexts),
+                }
+            ],
+        }
+        self.launch_ui[str(wrapper_id)] = {
+            "input-config": [
+                {"name": root, "input-type": "derived", "user-settable": True}
+            ]
+            + [
+                {"name": i, "input-type": "text", "user-settable": True} for i in inputs
+            ],
+            "input-values": [],
+        }
+
     def sees_run(self, user: str, project: str, c: dict) -> bool:
         """Container Service shows a run in full to its launcher and the project's owners."""
         return c.get("user-id") in (None, user) or self.role(user, project) == "owner"
@@ -384,6 +448,15 @@ class FakeXnat:
                     "outputs": [],
                     "history": [],
                 }
+            )
+        if path == "/xapi/commands":
+            return self.json(list(self.commands.values()))
+        if path == "/xapi/commands/available/site":
+            return self.json(
+                [
+                    {**c, "enabled": c["wrapper-id"] not in self.site_off}
+                    for c in self.offered(None, params.get("xsiType"))
+                ]
             )
         m = re.fullmatch(r"/xapi/commands/([^/]+)", path)
         if m and self.commands_down:
@@ -417,7 +490,7 @@ class FakeXnat:
             found[1]["status"] = "Failed (Killed)"
             return httpx.Response(200)
         if rest == "commands/available":
-            return self.json(self.available)
+            return self.json(self.offered(project, params.get("xsiType")))
         m = re.fullmatch(
             r"wrappers/([^/]+)/(bulklaunch|config|root/([^/]+)/bulklaunch)", rest
         )
@@ -530,6 +603,19 @@ class FakeXnat:
     def search(self, user: str, body: str, params: dict) -> httpx.Response:
         tree = ET.fromstring(body)
         bundle_id = tree.get("ID") or ""
+        earlier = self.saved.get(self.by_bundle.get((user, bundle_id), ""))
+        if earlier and params.get("refresh") != "true":
+            # XNAT answers with the user's earlier view of the same search ID.
+            rows, limit = earlier["rows"], int(params.get("limit") or 0)
+            if params.get("cache") != "true":
+                rows = [{k: v for k, v in r.items() if k != "key"} for r in rows]
+                return self.result(rows, Columns=earlier["columns"])
+            return self.result(
+                rows[:limit] if limit else [],
+                Columns=earlier["columns"],
+                ID=self.by_bundle[(user, bundle_id)],
+                totalRecords=str(len(rows)),
+            )
         root = tree.find("xdat:root_element_name", NS).text
         if root in self.broken:
             return httpx.Response(500, text="<html>Status page</html>")
@@ -586,7 +672,13 @@ class FakeXnat:
             return self.result(uncached, Columns=columns, totalRecords=str(len(rows)))
         self.n += 1
         sid = f"_{bundle_id}_{user}_{self.n}"
-        self.saved[sid] = {"user": user, "rows": rows, "keys": set(keys.values())}
+        self.saved[sid] = {
+            "user": user,
+            "rows": rows,
+            "keys": set(keys.values()),
+            "columns": columns,
+        }
+        self.by_bundle[(user, bundle_id)] = sid
         limit = int(params.get("limit") or 0)
         return self.result(
             rows[:limit] if limit else [],

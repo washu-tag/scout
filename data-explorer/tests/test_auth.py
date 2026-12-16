@@ -561,6 +561,34 @@ def test_an_ended_session_answers_440_and_clears_its_cookie():
     assert "Max-Age=0" in set_cookie(response, SESSION_COOKIE)
 
 
+@pytest.mark.parametrize(
+    "signed_in, status", [("jsmith", 200), (None, 200), ("adoe", SIGN_IN_STATUS)]
+)
+def test_a_session_ends_when_scout_has_signed_in_someone_else(
+    monkeypatch, signed_in, status
+):
+    keycloak = Keycloak(
+        **{
+            REFRESH: {"access_token": access(), "expires_in": 300},
+            EXCHANGE: {"access_token": "for-xnat", "expires_in": 300},
+        }
+    )
+    mock_xnat(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200, content=b"{}", headers={"content-type": "image/png"}
+        ),
+    )
+    headers = {"x-auth-request-preferred-username": signed_in} if signed_in else {}
+    response = signed_in_with(keycloak).get(
+        "/api/sessions/E1/scans/2/thumbnail", headers=headers
+    )
+    assert response.status_code == status
+    if status == SIGN_IN_STATUS:
+        assert "Max-Age=0" in set_cookie(response, SESSION_COOKIE)
+        assert [f["grant_type"] for f in keycloak.forms] == [REFRESH]
+
+
 def test_keycloak_refusing_the_app_keeps_the_session():
     keycloak = Keycloak(**{REFRESH: refused(400, "invalid_client")})
     response = signed_in_with(keycloak).get("/api/sessions/E1/scans/2/thumbnail")

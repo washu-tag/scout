@@ -190,8 +190,8 @@ function Overview({
     w.kind === 'process' && runMap
       ? w.items.flatMap((i) => {
           const s = known.map.get(i.id);
-          return s
-            ? latestOf(itemRuns(i, runMap.get(i.id)))
+          return s && i.launchedBy
+            ? latestOf(ownRuns(i, itemRuns(i, runMap.get(i.id))))
                 .filter(isLive)
                 .map((run) => ({ project: xnatProject(s), run }))
             : [];

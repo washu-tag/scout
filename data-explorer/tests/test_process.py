@@ -83,8 +83,8 @@ LAUNCH_UI = {
 @pytest.fixture
 def cs(monkeypatch):
     """Container Service, as `t`, an owner of P1 and P2, jsmith, an owner of P1, and erin, a
-    member of P1, see it."""
-    return install(
+    member of P1, see it, offering a session command and a scan command."""
+    fake = install(
         monkeypatch,
         FakeXnat(
             [],
@@ -97,6 +97,9 @@ def cs(monkeypatch):
             },
         ),
     )
+    fake.offer(4, "debug-session", inputs=("command", "output-file"))
+    fake.offer(5, "debug-scan", "scan", ("xnat:imageScanData",))
+    return fake
 
 
 def asked(fake) -> list[tuple[str, dict]]:
@@ -688,6 +691,56 @@ def test_commands_are_every_one_xnat_offers_or_the_sites_list(cs):
     site = Settings(processing_commands=["debug-session"])
     found = asyncio.run(process.commands(site, "t", "P1", "xnat:ctSessionData"))
     assert [c["wrapperId"] for c in found] == [4]
+
+
+@pytest.mark.parametrize(
+    "settings, off",
+    [
+        (Settings(allow_launch=True), {4}),
+        (Settings(allow_launch=True, processing_commands=["dcm2niix"]), set()),
+    ],
+    ids=["off_site_wide", "off_the_sites_list"],
+)
+def test_a_command_the_site_leaves_out_is_neither_offered_nor_launched(
+    cs, settings, off
+):
+    cs.site_off |= off
+    found = asyncio.run(process.commands(settings, "t", "P1", "xnat:imageSessionData"))
+    assert found == []
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            process.launch(settings, "t", 4, "session", [("E1", None)], {"E1": "P1"})
+        )
+    assert exc.value.status_code == 403
+    assert posted(cs) == []
+
+
+def test_a_launch_goes_only_to_projects_where_xnat_offers_the_command(cs):
+    cs.available = [c for c in cs.available if c["wrapper-id"] != 4]
+    cs.offer(4, "debug-session", projects={"P2"})
+    result = asyncio.run(
+        process.launch(
+            Settings(allow_launch=True),
+            "t",
+            4,
+            "session",
+            [("E1", None), ("E2", None)],
+            {"E1": "P1", "E2": "P2"},
+        )
+    )
+    assert result["refused"] == {
+        "E1": "P1: XNAT doesn't offer you this command, or it is turned off."
+    }
+    assert [p for p, _ in posted(cs)] == [
+        "/xapi/projects/P2/wrappers/4/root/session/bulklaunch"
+    ]
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            process.launch(
+                Settings(allow_launch=True), "t", 4, "scan", [("E2", "3")], {"E2": "P2"}
+            )
+        )
+    assert exc.value.status_code == 400
 
 
 def test_runs_carry_their_launch_from_the_listing_of_the_projects_workflows(cs):
