@@ -241,6 +241,10 @@ extraConfig:
 {% endfor %}
 {% endif %}
 
+{% if xnat_extra_env | length %}
+extraEnv: {{ xnat_extra_env | to_json }}
+{% endif %}
+
 {# --- extraVolumes: prefs-init/-override + file-config Secrets. Plugin jar Secrets
      and the installer's CA are declared on the plugins/pluginInstaller values above,
      so the chart mounts those itself. --#}
