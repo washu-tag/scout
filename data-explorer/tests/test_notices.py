@@ -156,14 +156,26 @@ def test_someone_an_owner_adds_is_told_by_their_scout_username(scout):
     }
 
 
-def test_an_addition_is_logged_when_the_people_directory_is_down(scout, caplog):
+def test_nobody_is_told_while_the_people_directory_is_down(scout, people, caplog):
     class Down:
         async def usernames(self, logins):
             raise PoolTimeout("no connection")
 
+    asyncio.run(
+        notices.access_requested(
+            SETTINGS,
+            scout["oidc"],
+            "carol-for-xnat",
+            "P1",
+            "carol",
+            "Carol Chen",
+            "collaborator",
+            Down(),
+        )
+    )
     asyncio.run(notices.added(SETTINGS, scout["oidc"], "P1", "bob", "member", Down()))
     assert scout["keycloak"] == scout["launchpad"] == []
-    assert "Could not look up whom to tell of an addition to P1" in caplog.text
+    assert caplog.text.count("Could not look up whom to tell about P1") == 2
 
 
 def test_nobody_is_told_where_xnat_hides_a_projects_people(scout, people, caplog):

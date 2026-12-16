@@ -92,8 +92,8 @@ async def access_requested(
             exc.status_code,
         )
         return
-    owners = sorted(
-        await people.usernames({who for who, roles in held.items() if "owner" in roles})
+    owners = await _usernames(
+        people, {who for who, roles in held.items() if "owner" in roles}, project
     )
     if not owners:
         return
@@ -144,13 +144,17 @@ async def added(
     seen sign in under their XNAT login."""
     if not settings.notifications_url:
         return
-    try:
-        usernames = await people.usernames({xnat.login(login)})
-    except db.OUTAGES:
-        log.warning("Could not look up whom to tell of an addition to %s", project)
-        return
-    for username in usernames:
+    for username in await _usernames(people, {xnat.login(login)}, project):
         await _send(settings, oidc, "POST", json=_decision(project, username, role))
+
+
+async def _usernames(people: Directory, logins: set[str], project: str) -> list[str]:
+    """The Scout usernames of `logins`, or none while Data Explorer's database is down."""
+    try:
+        return sorted(await people.usernames(logins))
+    except db.OUTAGES:
+        log.warning("Could not look up whom to tell about %s", project)
+        return []
 
 
 def _decision(project: str, username: str, role: str | None) -> dict:
