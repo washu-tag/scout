@@ -139,9 +139,11 @@ the managed accounts' enabled state.
   the account is the user's, and nothing is created. Otherwise, unless the user is a
   blocked user, the reconciler sends a create call with the derived XNAT login, the user's
   names and email, no password, the enabled and verified flags set, and a Keycloak auth
-  link to the user's Keycloak username.
-- The user is a blocked user, and no create call is sent, when the user has no first name,
-  last name or email; the derived XNAT login is not a valid XNAT login, is a protected
+  link to the user's Keycloak username. For a missing first or last name the create call
+  sends the Keycloak username, because XNAT's user REST API rejects a blank name (#1203
+  tracks requiring both names in Scout's realm profile).
+- The user is a blocked user, and no create call is sent, when the user has no email; the
+  derived XNAT login is not a valid XNAT login, is a protected
   account's, or is a *fixed-path login* (a login equal to a fixed path name of XNAT's
   user REST API, such as `current` or `profile`, whose account the REST endpoint
   `GET /xapi/users/{login}` cannot return); or an unreadable account, an account with no
@@ -343,7 +345,8 @@ change can add handling if the scenario becomes a problem.
 | **Creating** | | |
 | User approved in Keycloak | Account created in about a minute | Handled |
 | Users approved before account sync was switched on | Accounts created over the following minutes to hours, one XNAT request at a time | Handled |
-| User has no first name, last name or email, for example after a Keycloak sign-in through GitHub whose GitHub profile has a one-word name or none | Blocked user | Accepted |
+| User has no first or last name, for example after a Keycloak sign-in through GitHub whose GitHub profile has a one-word name or none | Account created with the Keycloak username as the missing name, which account sync never replaces | Accepted |
+| User has no email | Blocked user | Accepted |
 | Derived XNAT login not valid, a fixed-path login, or a protected account's | Blocked user | Handled |
 | Derived XNAT login held by an account linked to a different Keycloak username, an account with no Keycloak auth link, an account linked through another sign-in provider, or an unreadable account | Blocked user; the other account is not changed | Handled |
 | An unlinked account `JDoe` against a derived `jdoe` | XNAT compares XNAT logins case-sensitively, so a second account `jdoe` is created, as the openid plugin creates at a first sign-in today | Accepted |
