@@ -39,7 +39,7 @@ _MAX_TURNS_TRACKED = 64
 # turn key -> {"embeds": [(kind, url)], "lock": asyncio.Lock()}, LRU by write.
 _TURN_EMBEDS: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _SESSION_EXPIRED_MESSAGE = (
-    "Your Scout sign-in expired and could not be renewed automatically. "
+    "Your sign-in expired and could not be renewed automatically. "
     "Sign in again, then regenerate this response."
 )
 _RENEW_EVENT_TIMEOUT = 20
@@ -1110,7 +1110,7 @@ class _Auth:
             {
                 "type": "confirmation",
                 "data": {
-                    "title": "Scout session ended",
+                    "title": "Session ended",
                     "message": (
                         "Your sign-in expired. Sign in again to keep working "
                         "- this chat is saved."

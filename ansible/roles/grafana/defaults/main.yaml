@@ -26,7 +26,7 @@ grafana_smtp_host: '' # Include the port in the value
 grafana_smtp_user: ''
 grafana_smtp_password: ''
 grafana_smtp_from_address: ''
-grafana_smtp_from_name: 'Scout'
+grafana_smtp_from_name: '{{ scout_product_name }}'
 grafana_smtp_skip_verify: false
 grafana_email_recipients: ['']
 slack_token: ''

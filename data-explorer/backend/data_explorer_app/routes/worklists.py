@@ -1,0 +1,118 @@
+"""Shared worklists: made from Find results, shared with other Data Explorer users, assigned and
+worked through."""
+
+from fastapi import APIRouter, Body, Query
+
+from .. import search
+from ..auth import CurrentUser
+from .deps import AsViewer, Directory, Lists, projects_of, visibility
+
+router = APIRouter(prefix="/api")
+
+
+@router.get("/people")
+async def people(
+    user: CurrentUser,
+    directory: Directory,
+    q: str = Query(min_length=1, max_length=100),
+):
+    return {"people": await directory.search(q)}
+
+
+@router.get("/worklists")
+async def list_worklists(user: CurrentUser, lists: Lists):
+    return {"worklists": await lists.summaries(user.username)}
+
+
+@router.post("/worklists")
+async def create_worklist(
+    user: CurrentUser, viewer: AsViewer, lists: Lists, body: dict = Body()
+):
+    items = body.get("items")
+    asked = (
+        [i.get("session") for i in items if isinstance(i, dict)]
+        if isinstance(items, list) and len(items) <= search.MAX_SESSIONS
+        else []
+    )
+    wid = await lists.create(user.username, body, await projects_of(viewer, asked))
+    return {"id": wid}
+
+
+@router.post("/worklists/{wid}/items")
+async def add_items(
+    wid: str,
+    user: CurrentUser,
+    viewer: AsViewer,
+    lists: Lists,
+    sessions: list[str] = Body(embed=True),
+):
+    asked = sessions if len(sessions) <= search.MAX_SESSIONS else []
+    n = await lists.add_items(
+        user.username, wid, sessions, await projects_of(viewer, asked)
+    )
+    return {"added": n}
+
+
+@router.get("/worklists/{wid}")
+async def get_worklist(wid: str, user: CurrentUser, viewer: AsViewer, lists: Lists):
+    return await lists.detail(user.username, wid, visibility(viewer))
+
+
+@router.patch("/worklists/{wid}")
+async def update_worklist(
+    wid: str, user: CurrentUser, lists: Lists, body: dict = Body()
+):
+    await lists.update(user.username, wid, body)
+    return {"ok": True}
+
+
+@router.delete("/worklists/{wid}")
+async def delete_worklist(wid: str, user: CurrentUser, lists: Lists):
+    await lists.delete(user.username, wid)
+    return {"ok": True}
+
+
+@router.put("/worklists/{wid}/members/{who}")
+async def share_worklist(
+    wid: str, who: str, user: CurrentUser, lists: Lists, role: str = Body(embed=True)
+):
+    await lists.share(user.username, wid, who, role)
+    return {"ok": True}
+
+
+@router.delete("/worklists/{wid}/members/{who}")
+async def unshare_worklist(wid: str, who: str, user: CurrentUser, lists: Lists):
+    await lists.unshare(user.username, wid, who)
+    return {"ok": True}
+
+
+@router.post("/worklists/{wid}/assign")
+async def assign_items(
+    wid: str, user: CurrentUser, viewer: AsViewer, lists: Lists, body: dict = Body()
+):
+    n = await lists.assign(user.username, wid, body, visibility(viewer))
+    return {"assigned": n}
+
+
+@router.put("/worklists/{wid}/items/{session}")
+async def set_item(
+    wid: str,
+    session: str,
+    user: CurrentUser,
+    viewer: AsViewer,
+    lists: Lists,
+    body: dict = Body(),
+):
+    return await lists.set_item(user.username, wid, session, body, visibility(viewer))
+
+
+@router.post("/worklists/{wid}/next")
+async def take_next(
+    wid: str,
+    user: CurrentUser,
+    viewer: AsViewer,
+    lists: Lists,
+    after: str | None = Body(None, embed=True),
+):
+    found = await lists.take_next(user.username, wid, visibility(viewer), after)
+    return {"session": found}

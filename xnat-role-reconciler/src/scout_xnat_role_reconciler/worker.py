@@ -925,6 +925,10 @@ class Worker:
                 if i.account is None or i.account.action is not AccountAction.CREATE
             ]
             return False
+        if change.action is AccountAction.CREATE and self.copy.logins_naming(
+            change.user
+        ):
+            return False
         if not self._settings_read() and not self._read_protected(account=change):
             return True
         try:

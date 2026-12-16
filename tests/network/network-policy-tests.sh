@@ -11,6 +11,8 @@
 #   - xnat-role-reconciler (xnat): holds an XNAT Administrator credential, so
 #                   it may reach only Keycloak and XNAT, and only Prometheus's
 #                   namespace may reach its metrics port.
+#   - data-explorer (data-explorer): only Traefik may reach it, so every
+#                   request passes oauth2-proxy at the ingress.
 #   - staging-guard (every Scout namespace, air-gapped): pods may reach
 #                   anything but the staging node, which is a stand-in address
 #                   in CI (STAGING_IP), with STAGING_CONTROL_IP unguarded.
@@ -50,6 +52,9 @@ OPA_PATH=/health
 REPORT_VIEWER_HOST=report-viewer.scout-analytics
 REPORT_VIEWER_PORT=8000
 REPORT_VIEWER_PATH=/healthz
+DATA_EXPLORER_HOST=data-explorer.data-explorer
+DATA_EXPLORER_PORT=8001
+DATA_EXPLORER_PATH=/healthz
 TRINO_HOST=trino.scout-analytics
 TRINO_PATH=/v1/info
 TRINO_CLIENT_LABEL='trino.scout.xnat.org/client=true'
@@ -86,6 +91,8 @@ EGRESS_SETTLE_SECONDS=15
 #   xnat-role-reconciler — needs XNAT, Keycloak, oauth2-proxy, the running
 #                       reconciler and a scout-monitoring namespace, so it runs
 #                       only when --include names it. smoke-test-xnat.
+#   data-explorer-ingress — needs Data Explorer and XNAT, so it runs only when
+#                       --include names it. smoke-test-xnat.
 #   staging-guard     — needs the guard deployed and HTTP servers on STAGING_IP and
 #                       STAGING_CONTROL_IP ports STAGING_HTTPS_PORT, 3128, 3129 and 3131, so it
 #                       runs only when --include names it.
@@ -105,8 +112,8 @@ Usage: $(basename "$0") [--include <groups>]
   --include <groups>   Comma-separated test groups to run (default: all).
                        Available: trino-rw, opa-trino, report-viewer-ingress,
                        trino-https, trino-apps; xnat-role-reconciler,
-                       staging-guard and staging-guard-jupyter only when
-                       named.
+                       data-explorer-ingress, staging-guard and
+                       staging-guard-jupyter only when named.
 
 Examples:
   $(basename "$0")
@@ -234,6 +241,12 @@ fi
 if include_group "trino-apps"; then
   queue_test trino-apps-labelled   scout-extractor 200 "$TRINO_CLIENT_LABEL" "$TRINO_HOST" 8443 "$TRINO_PATH" https
   queue_test trino-apps-unlabelled scout-extractor 000 ''                    "$TRINO_HOST" 8443 "$TRINO_PATH" https
+fi
+
+if [[ ",$INCLUDE_GROUPS," == *",data-explorer-ingress,"* ]]; then
+  queue_test de-from-xnat           xnat            000 ''                             "$DATA_EXPLORER_HOST" "$DATA_EXPLORER_PORT" "$DATA_EXPLORER_PATH"
+  queue_test de-from-own-namespace  data-explorer   000 ''                             "$DATA_EXPLORER_HOST" "$DATA_EXPLORER_PORT" "$DATA_EXPLORER_PATH"
+  queue_test de-from-traefik        kube-system     200 'app.kubernetes.io/name=traefik' "$DATA_EXPLORER_HOST" "$DATA_EXPLORER_PORT" "$DATA_EXPLORER_PATH"
 fi
 
 # xnat-role-reconciler: egress only to Keycloak and XNAT; ingress only from

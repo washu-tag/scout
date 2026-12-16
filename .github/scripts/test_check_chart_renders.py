@@ -89,29 +89,48 @@ def test_charts_with_ci_values_are_found_but_not_subcharts(tmp_path):
 
 
 RECONCILER = realm_check.RECONCILER
+LEGACY = realm_check.LEGACY
 OFF = {
+    "roles": {"realm": [{"name": "scout-admin"}, {"name": "scout-user"}]},
     "groups": [
-        {"name": "scout-admin", "clientRoles": {"grafana": ["grafana-admin"]}},
-        {"name": "scout-user", "clientRoles": {}},
+        {
+            "name": "scout-admin",
+            "realmRoles": ["scout-admin"],
+            "clientRoles": {"grafana": ["grafana-admin"]},
+        },
+        {"name": "scout-user", "realmRoles": ["scout-user"], "clientRoles": {}},
     ],
-    "clients": [{"clientId": "base"}],
+    "clients": [
+        {"clientId": "base"},
+        {"clientId": "launchpad", "defaultClientScopes": ["roles"]},
+    ],
     "users": [],
     "clientScopeMappings": {"realm-management": []},
 }
 ON = {
+    "roles": {
+        "realm": [{"name": "scout-admin"}, {"name": "scout-user"}, {"name": LEGACY}]
+    },
     "groups": [
         {
             "name": "scout-admin",
+            "realmRoles": ["scout-admin", LEGACY],
             "clientRoles": {"grafana": ["grafana-admin"], "xnat": ["xnat-access"]},
         },
-        {"name": "scout-user", "clientRoles": {"xnat": ["xnat-access"]}},
+        {
+            "name": "scout-user",
+            "realmRoles": ["scout-user"],
+            "clientRoles": {"xnat": ["xnat-access"]},
+        },
     ],
     "clients": [
         {"clientId": "base"},
         {"clientId": "xnat"},
         {"clientId": "xnat-tools"},
         {"clientId": RECONCILER, **realm_check.RECONCILER_CLIENT},
+        {"clientId": "launchpad", "defaultClientScopes": ["roles", LEGACY]},
     ],
+    "scopeMappings": [{"clientScope": LEGACY, "roles": [LEGACY]}],
     "users": [
         {
             "serviceAccountClientId": RECONCILER,
@@ -121,6 +140,17 @@ ON = {
     "clientScopeMappings": {
         "realm-management": [{"client": RECONCILER, "roles": ["view-users"]}]
     },
+}
+
+
+# legacy-xnat for scout-admin and one site group, as ci/legacy-xnat-groups-values.yaml asks.
+GROUPS = {
+    "groups": [
+        {"name": "scout-admin", "realmRoles": ["scout-admin", LEGACY]},
+        {"name": "scout-user", "realmRoles": ["scout-user"]},
+        {"name": "data-manager", "realmRoles": [LEGACY]},
+        {"name": "xnat-form-manager", "realmRoles": []},
+    ]
 }
 
 
@@ -292,8 +322,38 @@ def test_realm_fails_without_a_realm_configmap(monkeypatch):
         realm_check.realm("off-string")
 
 
+def test_expected_realms_have_no_legacy_xnat_problems():
+    assert realm_check.legacy_problems(realms(), GROUPS) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            lambda r: r["scopeMappings"].append(
+                {"clientScope": "xnat-audience", "roles": [LEGACY]}
+            ),
+            "into its own scope only",
+        ),
+        (
+            lambda r: r["clients"][4]["defaultClientScopes"].remove(LEGACY),
+            "launchpad must link",
+        ),
+        (
+            lambda r: r["groups"][1]["realmRoles"].append(LEGACY),
+            "must go to exactly",
+        ),
+    ],
+    ids=["mapped-into-xnat-audience", "launchpad-without-scope", "role-to-everyone"],
+)
+def test_legacy_xnat_problems_are_reported(change, expected):
+    found = realm_check.legacy_problems(realms(on=edited(change)), GROUPS)
+    assert any(expected in problem for problem in found)
+
+
 def test_realm_main_passes_on_the_expected_realms(monkeypatch, capsys):
-    monkeypatch.setattr(realm_check, "realm", lambda case: realms()[case])
+    cases = {**realms(), "groups": GROUPS}
+    monkeypatch.setattr(realm_check, "realm", lambda case, values=None: cases[case])
     assert realm_check.main() == 0
     assert "ok" in capsys.readouterr().out
 

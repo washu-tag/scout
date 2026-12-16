@@ -113,6 +113,9 @@ actions:
     namespace: ALL
     ttlSeconds: 30
 
+# The platform's name in the page's title and text. Empty is XNAT.
+productName: XNAT
+
 # Env vars injected as REPORT_VIEWER_* - see scout_report_viewer.config.Settings.
 # Populated by the Ansible role's values.yaml.j2 in production.
 env: {}

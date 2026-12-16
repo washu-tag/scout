@@ -4577,6 +4577,22 @@ def test_send_time_hold(live, caplog, people, seeded):
     ) == ([], [], before_failures, streak, rendered, [])
 
 
+def test_send_time_create_dropped_when_another_login_names_the_user(live, caplog):
+    """A link that a background read records after the plan stops the create
+    call at send time."""
+    live.people(NEW_ANN)
+    live.step_until(lambda _: bool(queued_creates(live)))
+    w = live.worker
+    w.copy.set_links("ann_other", frozenset({"ann"}))
+    caplog.clear()
+    w.step()
+    assert (
+        account_writes(live),
+        queued_creates(live),
+        [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO],
+    ) == ([], [], [])
+
+
 def first_reads(world, logins) -> dict[str, float]:
     """The clock at the first auth-link read of each login, with the worker
     run on the fake clock."""

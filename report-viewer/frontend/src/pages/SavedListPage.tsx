@@ -108,7 +108,7 @@ export default function SavedListPage() {
         ))}
         {failures.length === 0 && (
           <p style={{ color: 'var(--rv-muted)' }}>
-            Nothing saved yet. Searches and charts you create in Scout Chat will show up here.
+            Nothing saved yet. Searches and charts you create in Chat will show up here.
           </p>
         )}
       </div>

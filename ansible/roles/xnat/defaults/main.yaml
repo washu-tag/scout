@@ -43,7 +43,7 @@ xnat_volume_sizes:
 
 # --- Display name ----------------------------------------------------------
 # The name Scout shows users for this XNAT. Unlike xnat_site_id, it may contain
-# spaces. Blank shows "XNAT Core Services".
+# spaces. Blank shows "Legacy XNAT".
 xnat_site_name: ''
 # The description on XNAT's launchpad chip, whose title is xnat_site_name.
 xnat_launchpad_description: Store, organize, and process imaging studies
@@ -72,10 +72,11 @@ xnat_enabled_providers:
   - keycloak
 
 # --- Outbound mail --------------------------------------------------------
-# XNAT sends through Scout's shared relay (no per-XNAT postfix). The chart's
+# Off by default; see the README's Mail section. Applied on every restart. When
+# on, XNAT sends through Scout's shared relay (no per-XNAT postfix). The chart's
 # bundled Postfix subchart is disabled via mail.enabled: false in values.yaml.j2.
 # Defaults to in-cluster MailHog; point at your org relay for prod.
-xnat_smtp_enabled: true
+xnat_smtp_enabled: false
 xnat_smtp_host: mailhog-service.mailhog
 xnat_smtp_port: '1025'
 
@@ -114,6 +115,11 @@ xnat_site_anon_enabled: null
 xnat_dicom_file_name_template: null
 xnat_use_sop_instance_uid_to_identify_dicom: null
 
+# --- Preferences ------------------------------------------------------------
+# XNAT's own preferences, by tool ID, written to prefs-override.ini (see the
+# README). A plugin's preferences go in its xnat_plugins entry instead.
+xnat_prefs: {}
+
 # --- Postgres -------------------------------------------------------------
 # XNAT's own CNPG cluster, separate from Scout's shared one. Sized for dev;
 # size prod in inventory. Each XNAT replica opens up to 40 connections.
@@ -143,6 +149,11 @@ xnat_helm_timeout: 20m
 
 # --- Extra xnat-conf.properties entries (merged with plugin extraConfig) ---
 xnat_extra_config: {}
+
+# --- Extra environment variables for the xnat container --------------------
+# Kubernetes env entries (name, with value or valueFrom); see the README.
+xnat_extra_env: []
+
 # --- Plugins --------------------------------------------------------------
 # xnat_plugins_default, xnat_plugins_all, and xnat_coordinate_repo_urls live in
 # scout_common/defaults (shared with the staging Nexus role, which derives its
