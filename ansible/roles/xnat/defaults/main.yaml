@@ -72,10 +72,11 @@ xnat_enabled_providers:
   - keycloak
 
 # --- Outbound mail --------------------------------------------------------
-# XNAT sends through Scout's shared relay (no per-XNAT postfix). The chart's
+# Off by default; see the README's Mail section. Applied on every restart. When
+# on, XNAT sends through Scout's shared relay (no per-XNAT postfix). The chart's
 # bundled Postfix subchart is disabled via mail.enabled: false in values.yaml.j2.
 # Defaults to in-cluster MailHog; point at your org relay for prod.
-xnat_smtp_enabled: true
+xnat_smtp_enabled: false
 xnat_smtp_host: mailhog-service.mailhog
 xnat_smtp_port: '1025'
 
