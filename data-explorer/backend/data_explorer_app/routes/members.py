@@ -39,8 +39,9 @@ async def _set_role(
     project: str,
     login: str,
     role: str,
-) -> None:
-    """`login` is a Scout username or the XNAT login of a project member."""
+) -> bool:
+    """`login` is a Scout username or the XNAT login of a project member. Whether the person
+    was added, rather than given a new role."""
     account = xnat.login(login)
     current = await members.roles(settings, user.token, project)
     if account not in current and not await people.knows_xnat(login):
@@ -50,6 +51,7 @@ async def _set_role(
         )
     await members.set_role(settings, user.token, project, account, role, current)
     _access_changed(request, user.username, login)
+    return account not in current
 
 
 @router.get("/people")
@@ -65,10 +67,20 @@ async def set_member(
     user: CurrentUser,
     settings: Config,
     people: Directory,
+    background: BackgroundTasks,
     body: dict = Body(),
 ):
     members.check(project, login, body.get("role"))
-    await _set_role(request, settings, people, user, project, login, body["role"])
+    if await _set_role(request, settings, people, user, project, login, body["role"]):
+        background.add_task(
+            notices.added,
+            settings,
+            request.app.state.oidc,
+            project,
+            login,
+            body["role"],
+            people,
+        )
     return {"role": body["role"]}
 
 

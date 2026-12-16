@@ -671,6 +671,30 @@ def test_owners_are_told_of_a_request_until_one_answers(as_user, groups, monkeyp
     )
 
 
+def test_someone_an_owner_adds_is_told_and_a_new_role_tells_nobody(
+    as_user, groups, monkeypatch
+):
+    sent = []
+
+    async def send(settings, oidc, method, **request):
+        sent.append((method, request))
+
+    monkeypatch.setattr(notices, "_send", send)
+    as_user("carol").get("/api/projects")
+    alice = as_user("alice")
+    alice.app.state.settings.notifications_url = "http://launchpad"
+    for login, role in [
+        ("carol", "member"),
+        ("carol", "collaborator"),
+        ("bob", "owner"),
+    ]:
+        response = alice.put(f"/api/projects/P1/members/{login}", json={"role": role})
+        assert response.status_code == 200, response.text
+    assert [(m, r["json"]["recipients"], r["json"]["title"]) for m, r in sent] == [
+        ("POST", {"users": ["carol"]}, "You can now open P1")
+    ]
+
+
 def test_a_change_of_access_drops_that_persons_cached_projects_and_searches(
     as_user, groups
 ):

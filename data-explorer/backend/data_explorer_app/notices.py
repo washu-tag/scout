@@ -1,8 +1,8 @@
 """Notices in the launchpad bell (ADR 0043), sent as the app's own Keycloak client. When someone
 asks to join a project, its owners are told; once one of them answers, that notice is withdrawn
-and the person who asked is told the answer. A notice names the project by its ID and the person
-by their name; the request's note stays on the People tab, where only the project's owners see
-it."""
+and the person who asked is told the answer. Someone an owner adds without asking is told too. A
+notice names the project by its ID and the person by their name; the request's note stays on the
+People tab, where only the project's owners see it."""
 
 import hashlib
 import logging
@@ -12,7 +12,7 @@ from urllib.parse import quote
 import httpx
 from fastapi import HTTPException
 
-from . import members
+from . import db, members, xnat
 from .oidc import OidcClient, SessionEnded
 from .settings import Settings
 
@@ -92,8 +92,8 @@ async def access_requested(
             exc.status_code,
         )
         return
-    owners = sorted(
-        await people.usernames({who for who, roles in held.items() if "owner" in roles})
+    owners = await _usernames(
+        people, {who for who, roles in held.items() if "owner" in roles}, project
     )
     if not owners:
         return
@@ -129,7 +129,36 @@ async def access_answered(
         "DELETE",
         params={"collapseKey": collapse_key(project, username)},
     )
-    answer = {
+    await _send(settings, oidc, "POST", json=_decision(project, username, role))
+
+
+async def added(
+    settings: Settings,
+    oidc: OidcClient,
+    project: str,
+    login: str,
+    role: str,
+    people: Directory,
+) -> None:
+    """Tells someone an owner added to the project, by the Scout usernames Data Explorer has
+    seen sign in under their XNAT login."""
+    if not settings.notifications_url:
+        return
+    for username in await _usernames(people, {xnat.login(login)}, project):
+        await _send(settings, oidc, "POST", json=_decision(project, username, role))
+
+
+async def _usernames(people: Directory, logins: set[str], project: str) -> list[str]:
+    """The Scout usernames of `logins`, or none while Data Explorer's database is down."""
+    try:
+        return sorted(await people.usernames(logins))
+    except db.OUTAGES:
+        log.warning("Could not look up whom to tell about %s", project)
+        return []
+
+
+def _decision(project: str, username: str, role: str | None) -> dict:
+    decision = {
         "recipients": {"users": [username]},
         "category": DECISION,
         "title": (
@@ -141,5 +170,5 @@ async def access_answered(
         "collapseKey": collapse_key(project, username, "answer"),
     }
     if role:
-        answer["detail"] = f"You were added as a {role}."
-    await _send(settings, oidc, "POST", json=answer)
+        decision["detail"] = f"You were added as a {role}."
+    return decision
