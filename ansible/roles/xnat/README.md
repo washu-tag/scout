@@ -414,12 +414,43 @@ xnat_extra_env:
 XNAT stores times without a zone, so changing `TZ` on a running site shifts the
 times it shows for everything stored before the change.
 
+## Launchpad notices from plugins
+
+A plugin that puts notices in the launchpad's Activity bell (ADR 0043) sends them
+as its own Keycloak client. Each `xnat_notice_senders` entry creates that client,
+whose service account can only send notices, registers it with the launchpad, and
+gives XNAT the client's secret in an environment variable. A `client_id` has at
+most 54 characters:
+
+```yaml
+xnat_notice_senders:
+  - client_id: xnat-my-plugin
+    client_secret: <vault-encrypted>
+    secret_env: MY_PLUGIN_LAUNCHPAD_CLIENT_SECRET
+    display_name: My Plugin
+    subdomain: xnat           # optional; the default
+    path_prefixes: [/]        # optional; the default
+    categories: [job-finished]
+```
+
+`display_name`, `subdomain`, `path_prefixes` and `categories` are the
+registration's fields in
+[Send Notices to the Scout Launchpad](../../../docs/source/customize/launchpad-notifications.md).
+The plugin's own [preferences](#preferences) tell it where to send: the launchpad
+at `http://launchpad.{{ launchpad_namespace }}.svc.cluster.local:3000`, and
+Keycloak's token endpoint at `{{ keycloak_oidc_token_url }}`. Inventory can use
+both as written.
+
+The launchpad shows notices only with `enable_notifications`. Removing an entry
+leaves its client and registration in place; deleting its `<client_id>-notices`
+ConfigMap stops its notices.
+
 ## Key variables
 
 See `defaults/main.yaml`. Commonly set in inventory: `enable_xnat`,
 `keycloak_xnat_client_secret`, `xnat_postgres_password`, `xnat_admin_password`,
 `xnat_site_name`, `xnat_launchpad_description`, `xnat_site_id`, `xnat_admin_email`,
-`xnat_smtp_host`, `xnat_plugins`, `xnat_prefs`, `xnat_extra_env`,
+`xnat_smtp_host`, `xnat_plugins`, `xnat_prefs`, `xnat_extra_env`, `xnat_notice_senders`,
 `xnat_dicom_scp_receivers`, `xnat_site_anon_script_file`, and the `xnat_postgres_*`
 sizing variables. Chart and image versions are pinned in
 `group_vars/all/versions.yaml`.
