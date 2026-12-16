@@ -24,6 +24,11 @@ deployer_name: ''
 launchpad_imaging_group_title: ''
 launchpad_imaging_group_description: ''
 
+# The launchpad's own sections, keyed by group id (core, imaging, admin, more), merged
+# one field at a time over the chart's catalog.groups; a null removes a field. A
+# non-empty launchpad_imaging_group_* wins over the imaging title or description here.
+launchpad_groups: {}
+
 # On envs where Traefik serves a self-signed cert (CI), the launchpad's server
 # needs to trust it to reach Keycloak over HTTPS. Off on envs with public certs.
 launchpad_trust_traefik_ca: false
