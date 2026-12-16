@@ -19,6 +19,7 @@ import {
   isCurrentChip,
   isHeadingLink,
   openRequest,
+  railBlocks,
   railSections,
   recentApps,
   shellApp,
@@ -143,7 +144,7 @@ function RailLabel({
         {icon}
       </span>
       <span
-        className={`line-clamp-2 w-full break-words text-center text-[11px] font-medium leading-tight max-sm:flex-1 max-sm:text-left max-sm:text-sm ${
+        className={`line-clamp-3 w-full break-words text-center text-[11px] font-medium leading-tight max-sm:flex-1 max-sm:text-left max-sm:text-sm ${
           active ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'
         }`}
       >
@@ -231,11 +232,33 @@ export default function ShellClient({
   // The most recently used apps keep their frames, so switching back resumes them;
   // older ones are unloaded to bound memory. Frames are only appended or removed,
   // never moved, since moving an iframe reloads it.
-  const [opened, setOpened] = useState<{ chip: RenderChip; src: string }[]>(
-    active && activeSrc ? [{ chip: active, src: activeSrc }] : [],
+  const [opened, setOpened] = useState<{ chip: RenderChip; src: string; load: number }[]>(
+    active && activeSrc ? [{ chip: active, src: activeSrc, load: 0 }] : [],
   );
   const [recent, setRecent] = useState<string[]>(active ? [active.id] : []);
   const [loaded, setLoaded] = useState<string[]>([]);
+  // A kept frame sent to another page is replaced, not navigated: navigating it would show its
+  // old page until the new one loads and add a step to the tab's history, so Back would return
+  // to that old page instead of the app the person came from.
+  const reopen = useCallback((id: string, src: string) => {
+    setOpened((current) =>
+      current.map((entry) =>
+        entry.chip.id === id ? { ...entry, src, load: entry.load + 1 } : entry,
+      ),
+    );
+    setLoaded((ids) => ids.filter((other) => other !== id));
+  }, []);
+  // Keys go to the app that's showing as soon as it's ready, not to the page around it, unless
+  // the person is typing or choosing in the launchpad itself.
+  const activeId = active?.id;
+  const activeReady = !!activeId && loaded.includes(activeId);
+  useEffect(() => {
+    if (!activeId || !activeReady) return;
+    const typing = document.activeElement?.closest(
+      'input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]',
+    );
+    if (!typing) frames.current.get(activeId)?.focus();
+  }, [activeId, activeReady]);
   if (active && activeSrc && recent[recent.length - 1] !== active.id) {
     const keep = recentApps(recent, active.id, MAX_OPEN_APPS);
     const kept = opened.filter((entry) => keep.includes(entry.chip.id));
@@ -243,7 +266,7 @@ export default function ShellClient({
     setOpened(
       kept.some((entry) => entry.chip.id === active.id)
         ? kept
-        : [...kept, { chip: active, src: activeSrc }],
+        : [...kept, { chip: active, src: activeSrc, load: 0 }],
     );
     setLoaded((ids) => ids.filter((id) => keep.includes(id)));
   }
@@ -390,17 +413,12 @@ export default function ShellClient({
       const request = openRequest(sections, new URL(window.location.href), origin, target);
       if (!request) return false;
       const { chip, address, href } = request;
-      // React won't reload a frame whose src is unchanged, wherever the user has since gone.
-      const frame = frames.current.get(chip.id);
-      if (frame?.getAttribute('src') === href) frame.src = href;
       setLocations((current) => ({ ...current, [chip.id]: address }));
-      setOpened((current) =>
-        current.map((entry) => (entry.chip.id === chip.id ? { ...entry, src: href } : entry)),
-      );
+      reopen(chip.id, href);
       router.push(address);
       return true;
     },
-    [sections, router],
+    [sections, router, reopen],
   );
 
   // Apps report their own address with a `scout:location` message, and where a
@@ -442,8 +460,7 @@ export default function ShellClient({
 
   // Going to a heading link's own address takes its frame back to the link's page, wherever
   // the person had gone in it since. Decided while rendering, so the spinner covers the frame
-  // before the page it had left is ever shown; the reload itself waits for the effect.
-  const [reloading, setReloading] = useState<string | null>(null);
+  // before the page it had left is ever shown.
   const [arrivedAt, setArrivedAt] = useState(pathname);
   const arrived = pathname !== arrivedAt;
   if (arrived) setArrivedAt(pathname);
@@ -451,21 +468,8 @@ export default function ShellClient({
     arrived && active && headingLink && pathname === shellPath(active.id) ? active : null;
   if (strayed && locations[strayed.id] && locations[strayed.id] !== shellPath(strayed.id)) {
     setLocations((current) => ({ ...current, [strayed.id]: shellPath(strayed.id) }));
-    setOpened((current) =>
-      current.map((entry) =>
-        entry.chip.id === strayed.id ? { ...entry, src: strayed.href } : entry,
-      ),
-    );
-    setLoaded((ids) => ids.filter((id) => id !== strayed.id));
-    setReloading(strayed.id);
+    reopen(strayed.id, strayed.href);
   }
-  useEffect(() => {
-    if (!reloading) return;
-    const frame = frames.current.get(reloading);
-    const chip = appFor(reloading);
-    if (frame && chip && frame.getAttribute('src') === chip.href) frame.src = chip.href;
-    setReloading(null);
-  }, [reloading, appFor]);
 
   const activeLocation = active ? locations[active.id] : undefined;
   useEffect(() => {
@@ -624,6 +628,20 @@ export default function ShellClient({
   const sectionChip = (section: ShellSection) =>
     railChip(section.chips[0], currentChip([section], pathname) !== undefined);
 
+  const listedChips = (section: ShellSection) =>
+    section.chips.length === 1 ? sectionChip(section) : section.chips.map((chip) => railChip(chip));
+
+  // Under the block's rule on the rail; in the phone drawer, a rule follows the label instead.
+  const railHeading = (section: ShellSection) =>
+    section.railTitle && (
+      <p
+        aria-hidden="true"
+        className="w-full px-1 pt-2 pb-1 text-center text-[10px] font-semibold leading-tight tracking-[0.06em] text-slate-500 dark:text-slate-400 max-sm:flex max-sm:items-center max-sm:gap-2.5 max-sm:px-2 max-sm:pt-0 max-sm:pb-1 max-sm:text-left max-sm:text-[13px] max-sm:tracking-normal max-sm:text-slate-600 dark:max-sm:text-slate-400 max-sm:after:h-px max-sm:after:flex-1 max-sm:after:bg-slate-300 max-sm:after:content-[''] dark:max-sm:after:bg-slate-700"
+      >
+        {section.railTitle}
+      </p>
+    );
+
   const groupButton = (section: ShellSection) => {
     const current = currentChip(menuBlocks(section), pathname);
     const isOpen = menu?.id === section.id;
@@ -709,27 +727,43 @@ export default function ShellClient({
           </Link>
 
           {primary && (
-            <div className="flex w-full flex-col items-center gap-1 border-t border-slate-200 pt-2 dark:border-slate-800 max-sm:border-t-0 max-sm:pt-0">
-              {primary.chips.length === 1
-                ? sectionChip(primary)
-                : primary.chips.map((chip) => railChip(chip))}
+            <div
+              role={primary.railTitle ? 'group' : undefined}
+              aria-label={primary.railTitle}
+              className={`flex w-full flex-col items-center gap-1 border-t pt-2 max-sm:border-t-0 max-sm:pt-0 ${
+                primary.railTitle
+                  ? 'border-slate-300 dark:border-slate-700'
+                  : 'border-slate-200 dark:border-slate-800'
+              }`}
+            >
+              {railHeading(primary)}
+              {listedChips(primary)}
             </div>
           )}
 
-          {[rest, admin].map(
-            (block, index) =>
-              block.length > 0 && (
-                <div
-                  key={index}
-                  className="flex w-full flex-col items-center gap-1 border-t border-slate-200 pt-2 dark:border-slate-800"
-                >
-                  {block.map((section) =>
-                    section.chips.length === 1 && !section.nested
-                      ? sectionChip(section)
-                      : groupButton(section),
-                  )}
-                </div>
-              ),
+          {[...railBlocks(rest), ...railBlocks(admin)].map((block) =>
+            'listed' in block ? (
+              <div
+                key={block.listed.id}
+                role="group"
+                aria-label={block.listed.railTitle}
+                className="flex w-full flex-col items-center gap-1 border-t border-slate-300 pt-2 dark:border-slate-700 max-sm:border-t-0 max-sm:pt-4"
+              >
+                {railHeading(block.listed)}
+                {listedChips(block.listed)}
+              </div>
+            ) : (
+              <div
+                key={block.entries[0].id}
+                className="flex w-full flex-col items-center gap-1 border-t border-slate-200 pt-2 dark:border-slate-800"
+              >
+                {block.entries.map((section) =>
+                  section.chips.length === 1 && !section.nested
+                    ? sectionChip(section)
+                    : groupButton(section),
+                )}
+              </div>
+            ),
           )}
 
           <div className="mt-auto flex w-full flex-col items-center gap-1 border-t border-slate-200 pt-2 dark:border-slate-800">
@@ -897,9 +931,9 @@ export default function ShellClient({
       )}
 
       <main className="relative flex-1 overflow-hidden">
-        {opened.map(({ chip, src }) => (
+        {opened.map(({ chip, src, load }) => (
           <iframe
-            key={chip.id}
+            key={`${chip.id}:${load}`}
             ref={(element) => {
               if (element) frames.current.set(chip.id, element);
               else frames.current.delete(chip.id);

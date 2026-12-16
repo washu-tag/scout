@@ -958,6 +958,59 @@ two-secret auth scheme. This feature — and report-viewer's browser-facing UI i
 general — only works in on-prem mode today, because report-viewer has no aws-mode
 Ingress yet (ADR 0035).
 
+(launchpad-sections)=
+
+#### Launchpad Sections
+
+The launchpad defines four sections itself: `core` (Clinical), `imaging` (Research),
+`admin` (Admin Tools) and `more` (More). `launchpad_groups` changes any of their
+[group fields](../customize/launchpad-chips.md#groups-defining-a-section), keyed by
+group id. What you set merges over the defaults one field at a time, and `null` removes
+a field. For example, to show `core` as a full-width Core Services section with a link
+to the documentation:
+
+```yaml
+launchpad_groups:
+  core:
+    title: Core Services
+    description: Essential tools for data exploration and analysis
+    maxColumns: null
+    width: null
+    railTitle: null
+    footerLink:
+      text: New to Scout? Check out our documentation
+      url: '{{ scout_docs_url }}'
+```
+
+Then run `make install-launchpad`. `launchpad_imaging_group_title` and
+`launchpad_imaging_group_description` still set the Research section's title and
+description, and win over `launchpad_groups` when they aren't empty, unless
+`launchpad_groups` sets `imaging: null`, which removes the section.
+
+On a GitOps site, set the same map as `catalog.groups` in the `launchpad` HelmRelease's
+values, with a JSON patch in the `launchpad` Flux Kustomization's `patches`. A
+strategic merge patch drops the `null`s.
+
+```yaml
+patches:
+  - target:
+      kind: HelmRelease
+      name: launchpad
+    patch: |
+      - op: add
+        path: /spec/values/catalog/groups
+        value:
+          core:
+            title: Core Services
+            description: Essential tools for data exploration and analysis
+            maxColumns: null
+            width: null
+            railTitle: null
+            footerLink:
+              text: New to Scout? Check out our documentation
+              url: https://washu-scout.readthedocs.io/en/latest
+```
+
 (launchpad-notices)=
 
 #### Launchpad Notices (optional)
@@ -1276,7 +1329,7 @@ The remaining XNAT variables have sane defaults and only need to be set to overr
 xnat_site_name: XNAT Core Services
 
 # The description on XNAT's launchpad chip, which is titled xnat_site_name. The
-# chip sits in the launchpad's Imaging section, which launchpad_imaging_group_title
+# chip sits in the launchpad's Research section, which launchpad_imaging_group_title
 # and launchpad_imaging_group_description rename.
 xnat_launchpad_description: Store, organize, and process imaging studies
 
@@ -1306,6 +1359,17 @@ xnat_smtp_port: '1025'
 ```
 
 `xnat_namespace` is independent of the six consolidated `scout_*_namespace` variables — XNAT runs in its own namespace.
+
+#### Data Explorer (optional)
+
+Data Explorer browses XNAT projects, subjects, sessions and scans, finds sessions, and works through them in worklists. It is gated by `enable_data_explorer` (default `false`), needs `enable_xnat`, and is deployed with `make install-data-explorer` (or as part of `make all`). Shared worklists live in a database on the platform Postgres, which needs a password:
+
+```yaml
+enable_data_explorer: true
+data_explorer_db_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+```
+
+The `data_explorer` role README lists the other settings, such as a language model for Find.
 
 ### Namespace Customization
 

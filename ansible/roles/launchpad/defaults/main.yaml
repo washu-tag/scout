@@ -18,11 +18,17 @@ scout_env: ''
 # line. Empty hides the line and only the "Powered by Scout" credit shows.
 deployer_name: ''
 
-# Title and description of the launchpad's Imaging section, which holds XNAT's
-# chip. Empty keeps the chart's "Imaging" and "Imaging platforms and data
-# retrieval".
+# Title and description of the launchpad's research section (group id `imaging`),
+# which holds XNAT's chip. Empty keeps the chart's "Research" and "Imaging
+# studies in research projects".
 launchpad_imaging_group_title: ''
 launchpad_imaging_group_description: ''
+
+# The launchpad's own sections, keyed by group id (core, imaging, admin, more), merged
+# one field at a time over the chart's catalog.groups; a null removes a field. A
+# non-empty launchpad_imaging_group_* wins over the imaging title or description here,
+# unless imaging is null, which removes the group.
+launchpad_groups: {}
 
 # On envs where Traefik serves a self-signed cert (CI), the launchpad's server
 # needs to trust it to reach Keycloak over HTTPS. Off on envs with public certs.

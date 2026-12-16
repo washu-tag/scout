@@ -63,6 +63,8 @@ export interface Group {
   width: GroupWidth;
   audience: Audience;
   railMenu?: string;
+  // When set, the rail lists the group's chips one by one under this label.
+  railTitle?: string;
   footerLink?: FooterLink;
   source: string;
   // Lower ranks win when two documents define the same group id. The mounted
@@ -121,6 +123,7 @@ export interface RenderGroup {
   width: GroupWidth;
   audience: Audience;
   railMenu?: string;
+  railTitle?: string;
   chips: RenderChip[];
   footerLink?: RenderFooterLink;
 }

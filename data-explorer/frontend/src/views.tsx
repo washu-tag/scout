@@ -1,0 +1,870 @@
+/* Data Explorer home, the project tables (sessions, incoming) and the selection tray; a project's
+ people are in people.tsx. */
+import { Fragment, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { Ctx } from './ctx';
+import { TypeBar, TypeLegend, modColor, splitCounts } from './charts';
+import { OutLink, xnatHref } from './links';
+import { MEMBER_ROLES, ROLE, ROLE_ORDER, fmt, sortedBy } from './format';
+import { errorText } from './http';
+import { countsOf, isInactive, projectRoles } from './inactive';
+import type {
+  Dir,
+  Prearchived,
+  Project,
+  ProjectRole,
+  Session,
+  SessionQuery,
+  SessionSort,
+} from './types';
+import {
+  Drawer,
+  Failed,
+  Icon,
+  Loading,
+  Mod,
+  Notice,
+  NotSearched,
+  Pager,
+  Pill,
+  RolePill,
+  SessionThumb,
+  Skeleton,
+  projectTile,
+  projectTotal,
+  StatusPill,
+  SortTh,
+  Tile,
+  useDebounced,
+  useLoad,
+  usePage,
+  useSessions,
+  useSlow,
+} from './ui';
+import { COLUMNS, PAGE, SELECT_MAX, SelectAllNote, SessionTable } from './sessiontable';
+import { AddToWorklist, WorklistCards } from './worklists';
+
+/* ---------- home ---------- */
+type ProjectCol = 'name' | 'size' | 'role';
+const roleRank = (r: ProjectRole) => {
+  const i = ROLE_ORDER.indexOf(r);
+  return i < 0 ? ROLE_ORDER.length : i;
+};
+
+export function Home({ ctx, bar }: { ctx: Ctx; bar: HTMLElement | null }) {
+  const { api, nav, projects: all } = ctx;
+  const [q, setQ] = useState('');
+  const [role, setRole] = useState('all');
+  const [sort, setSort] = useState<[ProjectCol, Dir]>(['name', 'asc']);
+  const [more, setMore] = useState(false);
+  const prearc = useLoad(() => api.prearchive(), []);
+  const recentIds = api
+    .recent()
+    .map((r) => r.id)
+    .slice(0, 6);
+  const recent = useSessions(api, recentIds);
+  const opened = new Map(api.recent().map((r) => [r.id, r.at]));
+  const picks = recentIds
+    .map((id) => recent.map.get(id))
+    .filter((s): s is Session => !!s)
+    .slice(0, 3);
+  const counts = ctx.counts;
+  const projects = useMemo(() => {
+    const size = (p: Project) => projectTotal(p, counts) ?? -1;
+    const s = q.trim().toLowerCase();
+    const [c, dir] = sort;
+    const d = dir === 'asc' ? 1 : -1;
+    const list = all.filter(
+      (p) =>
+        (role === 'all' || p.role === role) &&
+        (!s ||
+          p.id.toLowerCase().includes(s) ||
+          p.name.toLowerCase().includes(s) ||
+          (p.description || '').toLowerCase().includes(s) ||
+          (p.pi || '').toLowerCase().includes(s)),
+    );
+    const byName = sortedBy(list, (p) => p.name, 1);
+    if (c === 'name') return d > 0 ? byName : byName.reverse();
+    const key = (p: Project) => (c === 'size' ? size(p) : roleRank(p.role));
+    return [...byName].sort((a, b) => (key(a) - key(b)) * (c === 'size' ? d : -d));
+  }, [all, q, role, sort, counts]);
+  const tally = all.reduce<Record<string, number>>(
+    (m, p) => ((m[p.role] = (m[p.role] || 0) + 1), m),
+    {},
+  );
+  const roles = projectRoles(all);
+  const waiting = (prearc.data || []).filter((x) =>
+    ['owner', 'member'].includes(roles.get(x.project) ?? ''),
+  );
+  const attention = waiting.filter((x) => x.status === 'CONFLICT' || x.status === 'ERROR').length;
+  const shown = more ? projects : projects.slice(0, 40);
+  const sessionsTotal = ctx.counts
+    ? all.reduce((a, p) => a + (p.role === 'none' ? 0 : projectTotal(p, ctx.counts) || 0), 0)
+    : null;
+  return (
+    <div className="wrap">
+      {bar &&
+        createPortal(
+          <>
+            <button
+              className="btn"
+              aria-label={waiting.length ? `Incoming, ${waiting.length} waiting` : 'Incoming'}
+              onClick={() => nav({ view: 'incoming' })}
+            >
+              <Icon name="inbox" />
+              <span className="tl">Incoming</span>
+              {waiting.length > 0 && <span className="count">{waiting.length}</span>}
+            </button>
+          </>,
+          bar,
+        )}
+      {(picks.length > 0 || recent.missing.length > 0) && (
+        <section className="sec">
+          <div className="sec-h">
+            <div>
+              <h2>Recent sessions</h2>
+            </div>
+          </div>
+          {picks.length > 0 && (
+            <div className="grid3">
+              {picks.map((s) => {
+                const p = all.find((x) => x.id === s.project);
+                return (
+                  <button
+                    key={s.id}
+                    className="card resume"
+                    onClick={() => nav({ project: s.project, subject: s.subjectId, session: s.id })}
+                  >
+                    <SessionThumb api={api} sessionId={s.id} />
+                    <span className="card-body">
+                      <span className="card-title trunc">{s.label}</span>
+                      <p className="trunc">
+                        {p ? p.name : s.project}
+                        {' · '}
+                        {fmt.date(s.date)}
+                      </p>
+                      <span className="stats">
+                        <Mod m={s.modality} />
+                        <span>
+                          {'Opened '}
+                          {fmt.rel(opened.get(s.id))}
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {recent.missing.length > 0 && (
+            <p className="muted gone">
+              <Icon name="lock" />
+              {fmt.plural(recent.missing.length, 'session')}
+              {' you opened recently '}
+              {recent.missing.length === 1 ? 'is' : 'are'}
+              {' no longer visible to you: '}
+              <span className="mono">{recent.missing.join(', ')}</span>
+            </p>
+          )}
+        </section>
+      )}
+      <WorklistCards ctx={ctx} />
+      {waiting.length > 0 && (
+        <button
+          className="card t-amber"
+          style={{ alignItems: 'center' }}
+          onClick={() => nav({ view: 'incoming' })}
+        >
+          <Tile tone="amber" icon="inbox" />
+          <span className="card-body">
+            <span className="card-title">
+              {fmt.plural(waiting.length, 'session')}
+              {' waiting in Incoming'}
+            </span>
+            <p>
+              {attention
+                ? `${attention} need${attention === 1 ? 's' : ''} a decision before archiving. `
+                : ''}
+            </p>
+          </span>
+          <span className="link">
+            Review
+            <Icon name="arrow" />
+          </span>
+        </button>
+      )}
+      <section className="sec">
+        <div className="sec-h">
+          <div>
+            <h2>Projects</h2>
+            <span className="sub">
+              {fmt.num(all.length)}
+              {' you can see'}
+              {sessionsTotal ? ` · ${fmt.plural(sessionsTotal, 'session')} you can open` : ''}
+            </span>
+          </div>
+          <TypeLegend />
+        </div>
+        <div className="p-row">
+          <div className="seg" role="tablist" aria-label="Your role">
+            {[['all', 'All'], ...MEMBER_ROLES.map((r) => [r, ROLE[r].label])].map(([k, l]) => (
+              <button
+                key={k}
+                role="tab"
+                aria-selected={role === k}
+                className={role === k ? 'on' : ''}
+                onClick={() => setRole(k)}
+              >
+                {l}
+                {k !== 'all' && (
+                  <>
+                    {' '}
+                    <span className="num" style={{ opacity: 0.7 }}>
+                      {tally[k] || 0}
+                    </span>
+                  </>
+                )}
+              </button>
+            ))}
+          </div>
+          <div className="field" style={{ width: '280px', maxWidth: '100%' }}>
+            <Icon name="search" />
+            <input
+              id="proj-q"
+              aria-label="Filter projects"
+              placeholder="Filter by name, ID, PI…"
+              value={q}
+              onChange={(ev) => setQ(ev.target.value)}
+            />
+          </div>
+        </div>
+        <div className="tbl">
+          <table className="projects">
+            <thead>
+              <tr>
+                <SortTh col="name" sort={sort} setSort={setSort}>
+                  Project
+                </SortTh>
+                <SortTh col="role" sort={sort} setSort={setSort} first="desc">
+                  Your role
+                </SortTh>
+                <SortTh col="size" sort={sort} setSort={setSort} first="desc" cls="p-size">
+                  Sessions by type
+                </SortTh>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((p) => {
+                const c = countsOf(p, ctx.counts);
+                return (
+                  <tr key={p.id} className="click" onClick={() => nav({ project: p.id })}>
+                    <td style={{ whiteSpace: 'normal', minWidth: '280px' }}>
+                      <div className="who">
+                        <Tile {...projectTile(p)} size={36} />
+                        <div style={{ minWidth: 0 }}>
+                          <a
+                            href={ctx.href({ project: p.id })}
+                            onClick={(ev) => {
+                              ev.preventDefault();
+                            }}
+                            style={{
+                              fontWeight: 600,
+                              color: 'var(--ink)',
+                              textDecoration: 'none',
+                            }}
+                          >
+                            {p.name}
+                          </a>
+                          {isInactive(p) ? (
+                            <>
+                              {' '}
+                              <Pill tone="cyan">{fmt.plural(p.parts?.length, 'project')}</Pill>
+                            </>
+                          ) : (
+                            p.name !== p.id && (
+                              <>
+                                {' '}
+                                <span className="mono muted">{p.id}</span>
+                              </>
+                            )
+                          )}
+                          <div className="muted p-desc">
+                            {p.pi && <span className="p-pi">{`PI ${p.pi}`}</span>}
+                            {p.description}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      {isInactive(p) ? (
+                        <span className="muted">—</span>
+                      ) : (
+                        <RolePill role={p.role} />
+                      )}
+                    </td>
+                    <td className="p-size" onClick={(ev) => c && ev.stopPropagation()}>
+                      {c ? (
+                        <span className="p-bar">
+                          <TypeBar counts={c} />
+                          <span className="num">{fmt.num(splitCounts(c).total)}</span>
+                        </span>
+                      ) : ctx.counts ? (
+                        <span className="muted">—</span>
+                      ) : (
+                        <span className="p-bar" aria-hidden="true">
+                          <span className="skel tbar-skel" />
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {!projects.length && <p className="muted">No project matches.</p>}
+        {!more && projects.length > 40 && (
+          <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setMore(true)}>
+            {'Show all '}
+            {fmt.num(projects.length)}
+            {' projects'}
+          </button>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/* ---------- sessions table ---------- */
+const yearsAgo = (n: number) => {
+  const t = new Date();
+  t.setFullYear(t.getFullYear() - n);
+  return t.toISOString().slice(0, 10);
+};
+const DATES: [string, string, () => string][] = [
+  ['all', 'Any time', () => ''],
+  ['1y', 'Last year', () => yearsAgo(1)],
+  ['3y', 'Last 3 years', () => yearsAgo(3)],
+];
+
+/** "Reading N sessions from XNAT…", for a first page that is slow to come. */
+export function Reading({ ctx, project }: { ctx: Ctx; project: Project }) {
+  const n = projectTotal(project, ctx.counts);
+  return (
+    <p className="reading" role="status">
+      <span className="spin sm" aria-hidden="true" />
+      {n ? `Reading ${fmt.plural(n, 'session')} from XNAT…` : 'Reading these sessions from XNAT…'}
+    </p>
+  );
+}
+
+export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) {
+  const { api } = ctx;
+  const [text, setText] = useState('');
+  const q = useDebounced(text.trim(), 400);
+  const [mods, setMods] = useState<string[]>([]);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [sort, setSort] = useState<[SessionSort, Dir]>(['date', 'desc']);
+  const filters = { q, modality: mods, from, to };
+  const [page, setPage] = usePage(JSON.stringify([filters, sort]));
+  const query: SessionQuery = { ...filters, sort: sort[0], dir: sort[1], page, size: PAGE };
+  const got = useLoad(
+    () => api.projectSessions(project.id, query),
+    [project.id, JSON.stringify(query)],
+    { keep: true },
+  );
+  const base = useLoad(
+    () =>
+      api.projectSessions(project.id, {
+        q,
+        from,
+        to,
+        sort: 'date',
+        dir: 'desc',
+        page: 1,
+        size: PAGE,
+      }),
+    [project.id, q, from, to],
+    { keep: true },
+  );
+  const slow = useSlow(got.data ? null : `sessions:${project.id}`);
+  const [busy, setBusy] = useState(false);
+  const data = got.data;
+  const rows = data?.rows || [];
+  const total = data?.total ?? 0;
+  const counts = new Map((base.data?.facets?.modality || []).map((f) => [f.value, f.count]));
+  const chips = [...new Set([...counts.keys(), ...mods])];
+  const since =
+    DATES.find(([k, , f]) => k !== 'all' && from === f() && !to)?.[0] || (from || to ? '' : 'all');
+  const toggleMod = (m: string) =>
+    setMods(mods.includes(m) ? mods.filter((x) => x !== m) : [...mods, m]);
+  const selectAll = async () => {
+    setBusy(true);
+    try {
+      const want = Math.min(total, SELECT_MAX);
+      const got = await api.projectSessionIds(project.id, query, want);
+      ctx.toggleSel(got, true);
+      ctx.toast(
+        total > SELECT_MAX
+          ? `Selected the first ${fmt.num(SELECT_MAX)} of ${fmt.num(total)} sessions.`
+          : `Selected all ${fmt.plural(want, 'session')}.`,
+      );
+    } catch (e) {
+      ctx.toast(errorText(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="wrap" style={{ gap: '16px', paddingTop: '20px' }}>
+      <div className="p-row">
+        <div className="chips" role="group" aria-label="Modality">
+          <span className="muted" style={{ fontSize: '13px' }}>
+            Modality
+          </span>
+          <button
+            className={`chip${mods.length ? '' : ' on'}`}
+            aria-pressed={!mods.length}
+            onClick={() => setMods([])}
+          >
+            All
+            {base.data && <span className="n num">{fmt.num(base.data.total)}</span>}
+          </button>
+          {chips.map((m) => (
+            <button
+              key={m}
+              className={`chip${mods.includes(m) ? ' on' : ''}`}
+              aria-pressed={mods.includes(m)}
+              onClick={() => toggleMod(m)}
+            >
+              <i className="chip-dot" style={{ background: modColor(m) }} aria-hidden="true" />
+              {m}
+              <span className="n num">{fmt.num(counts.get(m) || 0)}</span>
+            </button>
+          ))}
+        </div>
+        <div className="field" style={{ width: '300px', maxWidth: '100%' }}>
+          <Icon name="search" />
+          <input
+            id="sess-q"
+            aria-label="Filter sessions"
+            placeholder="Session, subject or accession"
+            value={text}
+            onChange={(ev) => setText(ev.target.value)}
+          />
+        </div>
+      </div>
+      <div className="chips" role="group" aria-label="Exam date">
+        <span className="muted" style={{ fontSize: '13px' }}>
+          Exam date
+        </span>
+        {DATES.map(([k, l, f]) => (
+          <button
+            key={k}
+            className={`chip${since === k ? ' on' : ''}`}
+            aria-pressed={since === k}
+            onClick={() => {
+              setFrom(f());
+              setTo('');
+            }}
+          >
+            {l}
+          </button>
+        ))}
+        <label className="date-in">
+          <span className="muted">From</span>
+          <input
+            type="date"
+            aria-label="Exam date from"
+            value={from}
+            max={to || undefined}
+            onChange={(ev) => setFrom(ev.target.value)}
+          />
+        </label>
+        <label className="date-in">
+          <span className="muted">to</span>
+          <input
+            type="date"
+            aria-label="Exam date to"
+            value={to}
+            min={from || undefined}
+            onChange={(ev) => setTo(ev.target.value)}
+          />
+        </label>
+      </div>
+      <SelectAllNote ctx={ctx} rows={rows} total={total} busy={busy} onSelectAll={selectAll} />
+      {got.error && <Failed error={got.error} />}
+      <NotSearched types={got.data?.partial} />
+      <SessionTable
+        ctx={ctx}
+        rows={rows}
+        columns={[
+          {
+            head: 'Session',
+            sort: 'label',
+            cell: (r) => <td style={{ fontWeight: 600 }}>{r.label}</td>,
+          },
+          { head: 'Subject', sort: 'subject', cell: (r) => <td>{r.subjectLabel}</td> },
+          ...(isInactive(project)
+            ? [
+                {
+                  head: 'Project',
+                  cell: (r: Session) => <td className="mono muted">{r.xnatProject}</td>,
+                },
+              ]
+            : []),
+          COLUMNS.date,
+          COLUMNS.modality,
+          COLUMNS.accession,
+          { head: 'Exam', cell: (r) => <td className="muted">{r.type || '—'}</td> },
+          COLUMNS.added,
+        ]}
+        sort={sort}
+        setSort={setSort}
+        onOpen={(r) => ctx.nav({ project: project.id, subject: r.subjectId, session: r.id })}
+        busy={got.loading && !!data}
+      >
+        {!data &&
+          !got.error &&
+          (slow ? (
+            <Reading ctx={ctx} project={project} />
+          ) : (
+            <Skeleton rows={8} label="Loading sessions" />
+          ))}
+        {data && !rows.length && (
+          <div className="empty">
+            <span>
+              {q || mods.length || from || to
+                ? 'No session matches these filters.'
+                : 'No sessions in this project yet.'}
+            </span>
+          </div>
+        )}
+      </SessionTable>
+      {data && <Pager page={data.page} size={data.size || PAGE} total={total} onPage={setPage} />}
+    </div>
+  );
+}
+
+/* ---------- incoming (prearchive) ---------- */
+// The prearchive states XNAT can archive from; it's still at work on a session in the others.
+const ARCHIVABLE = new Set(['READY', 'CONFLICT', 'ERROR']);
+export function Incoming({ ctx, project }: { ctx: Ctx; project?: Project }) {
+  const data = useLoad(() => ctx.api.prearchive(), []);
+  const [open, setOpen] = useState<Prearchived | null>(null);
+  const rows = (data.data || []).filter(
+    (x) =>
+      (!project || x.project === project.id) && !ctx.done.has(x.project + x.timestamp + x.name),
+  );
+  const done = (msg: string, row: Prearchived) => {
+    ctx.markDone(row.project + row.timestamp + row.name);
+    ctx.toast(msg);
+    const i = rows.indexOf(row);
+    setOpen(rows[i + 1] || rows[i - 1] || null);
+  };
+  return (
+    <div
+      className={project ? 'wrap' : ''}
+      style={project ? { gap: '16px', paddingTop: '20px' } : { display: 'contents' }}
+    >
+      {data.loading && <Loading what="incoming sessions" />}
+      {data.error && <Failed error={data.error} />}
+      {data.data &&
+        (rows.length ? (
+          <div className="tbl">
+            <table>
+              <thead>
+                <tr>
+                  <th>Session</th>
+                  {!project && <th>Project</th>}
+                  <th>Subject</th>
+                  <th>Received</th>
+                  <th>Status</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr
+                    key={r.project + r.timestamp + r.name}
+                    className="click"
+                    onClick={() => setOpen(r)}
+                  >
+                    <td style={{ fontWeight: 600 }}>{r.name}</td>
+                    {!project && <td>{r.project}</td>}
+                    <td>{r.subject || <span className="muted">Not matched</span>}</td>
+                    <td className="muted">{fmt.rel(r.uploaded)}</td>
+                    <td>
+                      <StatusPill status={r.status} />
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <span className="link">Review</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="panel empty">
+            <Tile tone="emerald" icon="inbox" />
+            <span>Nothing waiting.</span>
+          </div>
+        ))}
+      {open && <IncomingDrawer ctx={ctx} row={open} onClose={() => setOpen(null)} onDone={done} />}
+    </div>
+  );
+}
+
+// A subject label never holds "+", so this choice can't collide with one.
+const NEW_SUBJECT = '+new';
+const SUBJECT_LABEL = /^[A-Za-z0-9_-]{1,64}$/;
+
+function IncomingDrawer({
+  ctx,
+  row,
+  onClose,
+  onDone,
+}: {
+  ctx: Ctx;
+  row: Prearchived;
+  onClose: () => void;
+  onDone: (msg: string, row: Prearchived) => void;
+}) {
+  const api = ctx.api;
+  const key = [row.project, row.timestamp, row.name];
+  const flagged = row.status === 'CONFLICT' || row.status === 'ERROR';
+  const reason = useLoad(
+    () => (flagged || !!row.message ? api.incomingReason(row) : Promise.resolve('')),
+    key,
+  );
+  const [find, setFind] = useState('');
+  const typed = useDebounced(find.trim(), 400);
+  const subjects = useLoad(
+    () =>
+      row.status === 'ERROR'
+        ? api.projectSubjects(row.project, { q: typed, sort: 'label', dir: 'asc', size: 100 })
+        : Promise.resolve(null),
+    [row.project, row.status, typed],
+    { keep: true },
+  );
+  const [subject, setSubject] = useState('');
+  const [label, setLabel] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [keyFor, setKeyFor] = useState(key.join('/'));
+  if (keyFor !== key.join('/')) {
+    setKeyFor(key.join('/'));
+    setSubject('');
+    setLabel('');
+  }
+  const chosen = subject === NEW_SUBJECT ? label.trim() : subject;
+  const run = async (work: () => Promise<unknown>, msg: string) => {
+    setBusy(true);
+    try {
+      await work();
+      onDone(msg, row);
+    } catch (e) {
+      ctx.toast(errorText(e));
+    }
+    setBusy(false);
+  };
+  const merge = row.status === 'CONFLICT';
+  const archive = () =>
+    run(
+      () => api.archiveIncoming(row, { merge, subject: chosen || undefined }),
+      `Archived ${row.name} into ${row.project}${chosen ? ' under ' + chosen : ''}.`,
+    );
+  const remove = () => {
+    if (confirm(`Delete ${row.name} and its images from Incoming?`))
+      run(() => api.deleteIncoming(row), `Deleted ${row.name}.`);
+  };
+  const tone = row.status === 'ERROR' ? 'rose' : row.status === 'CONFLICT' ? 'amber' : 'indigo';
+  return (
+    <Drawer
+      label={row.name}
+      onClose={onClose}
+      head={
+        <>
+          <Tile tone="amber" icon="inbox" />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h2 style={{ margin: 0, fontSize: '16px', wordBreak: 'break-all' }}>{row.name}</h2>
+            <p className="muted" style={{ margin: '4px 0 0', fontSize: '13px' }}>
+              {row.project}
+              {' · received '}
+              {fmt.rel(row.uploaded)}
+            </p>
+          </div>
+        </>
+      }
+      foot={
+        <>
+          <button className="btn danger" disabled={busy} onClick={remove}>
+            Delete
+          </button>
+          <span className="actions">
+            {api.xnatUrl() && (
+              <OutLink
+                ctx={ctx}
+                href={xnatHref(ctx, '/app/template/XDATScreen_prearchives.vm')}
+                cls="btn"
+              >
+                <Icon name="external" />
+                Review in legacy view
+              </OutLink>
+            )}
+            <button
+              className="btn primary"
+              disabled={
+                busy ||
+                !ARCHIVABLE.has(row.status) ||
+                (subject === NEW_SUBJECT && !SUBJECT_LABEL.test(chosen))
+              }
+              onClick={archive}
+            >
+              {busy ? 'Working…' : merge ? 'Archive and merge' : 'Archive'}
+            </button>
+          </span>
+        </>
+      }
+    >
+      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+        <StatusPill status={row.status} />
+      </div>
+      {!!reason.data && (
+        <Notice kind={tone === 'rose' ? 'error' : tone === 'amber' ? 'warning' : 'info'}>
+          <span style={{ whiteSpace: 'pre-wrap' }}>{reason.data}</span>
+        </Notice>
+      )}
+      {reason.error && <Failed error={reason.error} />}
+      <dl className="kv">
+        <dt>Project</dt>
+        <dd>{row.project}</dd>
+        <dt>Subject</dt>
+        <dd>{row.subject || 'Not matched'}</dd>
+        <dt>Exam date</dt>
+        <dd>{fmt.date(row.scanDate)}</dd>
+        <dt>Received</dt>
+        <dd>{row.uploaded}</dd>
+        {row.scans != null && (
+          <>
+            <dt>Scans</dt>
+            <dd>{row.scans}</dd>
+          </>
+        )}
+      </dl>
+      {row.status === 'ERROR' && (
+        <div>
+          <label className="label" htmlFor="pre-subj">
+            Archive under
+          </label>
+          <div className="field" style={{ marginBottom: '8px' }}>
+            <Icon name="search" />
+            <input
+              aria-label="Search the project's subjects"
+              placeholder="Search the project's subjects"
+              value={find}
+              onChange={(ev) => setFind(ev.target.value)}
+            />
+          </div>
+          <select
+            id="pre-subj"
+            className="btn"
+            style={{ width: '100%', justifyContent: 'flex-start' }}
+            value={subject}
+            onChange={(ev) => setSubject(ev.target.value)}
+          >
+            <option value="">
+              {row.subject ? `${row.subject}, as received` : 'The subject in its headers'}
+            </option>
+            {(subjects.data?.rows || []).map((s) => (
+              <option key={s.id} value={s.label}>
+                {s.label}
+              </option>
+            ))}
+            {subject &&
+              subject !== NEW_SUBJECT &&
+              !subjects.data?.rows.some((s) => s.label === subject) && (
+                <option value={subject}>{subject}</option>
+              )}
+            <option value={NEW_SUBJECT}>New subject…</option>
+          </select>
+          {subject === NEW_SUBJECT && (
+            <div className="field" style={{ marginTop: '8px' }}>
+              <label className="sr" htmlFor="pre-new">
+                New subject label
+              </label>
+              <input
+                id="pre-new"
+                autoFocus
+                maxLength={64}
+                placeholder="Label: letters, digits, - and _"
+                value={label}
+                onChange={(ev) => setLabel(ev.target.value)}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </Drawer>
+  );
+}
+
+/* ---------- selection ---------- */
+export function Tray({ ctx }: { ctx: Ctx }) {
+  const n = ctx.sel.size;
+  const [adding, setAdding] = useState(false);
+  const ids = useMemo(() => [...ctx.sel], [ctx.sel]);
+  const known = useSessions(ctx.api, ids);
+  if (!n) return null;
+  const projects = new Set([...known.map.values()].map((s) => s.project));
+  const gone = known.missing;
+  return (
+    <Fragment>
+      <div className="tray" role="region" aria-label="Selected sessions">
+        <span>
+          <b className="num">{fmt.plural(n, 'session')}</b>{' '}
+          <span className="muted">
+            selected{projects.size > 1 ? ` across ${projects.size} projects` : ''}
+          </span>
+          {gone.length > 0 && (
+            <span className="tray-gone">
+              {' · '}
+              {fmt.num(gone.length)}
+              {' no longer visible '}
+              <button className="link" onClick={() => ctx.toggleSel(gone, false)}>
+                Remove
+              </button>
+            </span>
+          )}
+        </span>
+        <span className="actions">
+          <button
+            className="btn sm"
+            onClick={() => ctx.toggleSel([...ctx.sel], false)}
+            aria-label="Clear the selection"
+          >
+            <span className="tl">Clear</span>
+            <span className="ti">
+              <Icon name="x" />
+            </span>
+          </button>
+          {ctx.me.showDownloads && (
+            <button
+              className="btn sm"
+              onClick={() => ctx.openDownload([...ctx.sel])}
+              aria-label="Download"
+            >
+              <Icon name="download" />
+              <span className="tl">Download</span>
+            </button>
+          )}
+          <button className="btn sm primary" onClick={() => setAdding(true)}>
+            <Icon name="plus" />
+            Add to worklist
+          </button>
+        </span>
+      </div>
+      {adding && <AddToWorklist ctx={ctx} ids={[...ctx.sel]} onClose={() => setAdding(false)} />}
+    </Fragment>
+  );
+}

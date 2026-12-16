@@ -39,8 +39,8 @@ XNAT site roles (`Administrator`, plugin roles) follow Keycloak groups through t
 > scripts, sign in through the realm's public `xnat-tools` client and call XNAT this way.
 > Their tokens name XNAT twice in `aud`, as `xnat` and as `https://xnat.<server_hostname>`,
 > so a desktop tool can check that a token is for this XNAT before it sends it. The plugin
-> checks the `xnat` audience and the `xnat-access` role, and refuses a token for a user
-> with no XNAT account. Only the `scout-user` group
+> checks the `xnat` audience and the `xnat-access` role, and creates the user's XNAT
+> account on their first request, as browser sign-in does. Only the `scout-user` group
 > grants `xnat-access`, and it also grants the edge's `oauth2-proxy-user`, so a
 > bearer request meets at least the edge's bar. The same route also serves the public
 > `/.well-known/oauth-protected-resource` document, from which the Workstation learns
@@ -70,7 +70,7 @@ XNAT site roles (`Administrator`, plugin roles) follow Keycloak groups through t
 5. **Helm install** via the shared `deploy_helm_chart` wrapper, with a 20-minute
    `--wait` to cover Hibernate's first-boot DDL.
 6. **Launchpad chip**: the `xnat-launchpad` ConfigMap puts XNAT in the launchpad's
-   Imaging section, titled `xnat_site_name` and described by
+   Research section, titled `xnat_site_name` and described by
    `xnat_launchpad_description`. Every Scout user sees it, but only users with
    `xnat-access` can get in.
 

@@ -32,9 +32,48 @@ catalog:
       limits:
         memory: 128Mi
     sizeLimit: 10Mi
-  # The Imaging section (group id `imaging`), where XNAT and other imaging
-  # services put their chips. Sites may rename it; the id is fixed. Empty
-  # values fall back to "Imaging" and "Imaging platforms and data retrieval".
+  # The launchpad's own sections, keyed by group id, with the group fields of
+  # docs/source/customize/launchpad-chips.md. They win over every other catalog
+  # document's definition of the same id. A site's values merge over these one
+  # field at a time, and a null removes a field.
+  groups:
+    core:
+      title: Clinical
+      description: Radiology reports
+      icon: cube
+      weight: 10
+      layout: cards
+      maxColumns: 1
+      width: half
+      railTitle: Clinical
+    # Where XNAT and other research imaging services put their chips.
+    imaging:
+      title: Research
+      description: Imaging studies in research projects
+      icon: photograph
+      weight: 15
+      layout: cards
+      maxColumns: 1
+      width: half
+      railTitle: Research
+    admin:
+      title: Admin Tools
+      description: Infrastructure and user management
+      icon: cog
+      weight: 30
+      layout: tiles
+      width: half
+      audience: admin
+    # The default section, for chips that name no group: defined so they land in
+    # a real section rather than one synthesized with a diagnostic. Hidden while
+    # it has no chips.
+    more:
+      title: More
+      weight: 40
+      layout: cards
+  # Earlier names for groups.imaging.title and groups.imaging.description. A
+  # non-empty value here wins over groups.imaging, unless groups.imaging is null,
+  # which removes the group.
   imaging:
     title: ''
     description: ''
