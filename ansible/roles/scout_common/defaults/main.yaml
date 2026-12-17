@@ -33,20 +33,21 @@ open_webui_database: openwebui
 # if the links in those files change.
 scout_docs_latest_url: https://washu-scout.readthedocs.io/en/latest
 
-# The platform's name in the launchpad, sign-in, Terms of Use, emails, the sign-in
-# error page and report-viewer. Empty is XNAT. tasks/site_names.yaml checks this and
-# scout_env: ASCII letters, digits, spaces and . , - ( ) only.
+# The platform's name, beside scout_env on the launchpad's home page. Empty is XNAT.
+# tasks/site_names.yaml checks this and scout_env: ASCII letters, digits, spaces and
+# . , - ( ) only.
 product_name: XNAT
 
-# The site's name (e.g. "synthetic"): the label beside product_name on the
-# launchpad, and the Terms of Use title. Empty shows "local" in the label and
-# product_name in the title.
+# The site's name: what users see on the launchpad, the sign-in, Terms of Use and
+# sign-in error pages, in account and alert emails, and in report-viewer. Empty
+# shows product_name there, and "local" beside it on the launchpad's home page.
 scout_env: ''
 
 # What roles read: product_name and scout_env trimmed, XNAT for an empty
-# product_name. Set product_name and scout_env, not these.
+# product_name, and the name users see. Set product_name and scout_env, not these.
 scout_product_name: "{{ product_name | trim or 'XNAT' }}"
 scout_site_name: '{{ scout_env | trim }}'
+scout_display_name: '{{ scout_site_name or scout_product_name }}'
 
 # Base URL for Scout user documentation links surfaced in deployed services
 # (Launchpad, OAuth2 Proxy error page, JupyterHub spawn page, quickstart
