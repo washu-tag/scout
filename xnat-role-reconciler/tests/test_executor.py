@@ -884,6 +884,27 @@ def test_create(world, people, setup, expected, requests, error):
 
 
 @pytest.mark.parametrize(
+    ("first", "last", "names"),
+    [
+        pytest.param("", "", ("ann", "ann"), id="no-names"),
+        pytest.param("Ann", " ", ("Ann", "ann"), id="blank-last-name"),
+        pytest.param("", "Lee", ("ann", "Lee"), id="no-first-name"),
+        pytest.param(" Ann ", "Lee", ("Ann", "Lee"), id="names-stripped"),
+    ],
+)
+def test_create_sends_the_username_for_a_missing_name(world, first, last, names):
+    def blank(w):
+        kc_user = w.kc.users["ann"]
+        kc_user.first_name, kc_user.last_name = first, last
+
+    _, found, _ = run_item(world, CREATE, [NEW], blank)
+    assert (found, world.xnat.accounts["ann"].names) == (
+        CREATED,
+        (*names, "ann@example.org"),
+    )
+
+
+@pytest.mark.parametrize(
     ("user", "reason"),
     [
         pytest.param("1ann", BlockReason.INVALID_LOGIN, id="invalid-login"),

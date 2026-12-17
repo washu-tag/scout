@@ -74,11 +74,12 @@ def live_approved(user: str, users: Mapping[str, LiveUser | None]) -> bool:
 
 
 def profile_digest(first: object, last: object, email: object) -> tuple[bool, str]:
-    """Whether first name, last name and email are all non-blank text, and a
-    keyed digest of the three as sent; (False, "") otherwise."""
-    values = (first, last, email)
-    if not all(isinstance(v, str) and v.strip() for v in values):
+    """Whether the email is non-blank text, and a keyed digest of the names and
+    email as sent; (False, "") otherwise. A blank name is sent as the Keycloak
+    username."""
+    if not (isinstance(email, str) and email.strip()):
         return False, ""
+    values = tuple(v if isinstance(v, str) else "" for v in (first, last, email))
     message = "\0".join(values).encode("utf-8", "surrogatepass")
     return True, hmac.new(_DIGEST_KEY, message, hashlib.sha256).hexdigest()
 

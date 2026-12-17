@@ -467,8 +467,8 @@ class Executor:
             self.xnat.create(
                 login,
                 user,
-                live.first_name.strip(),
-                live.last_name.strip(),
+                live.first_name.strip() or user,
+                live.last_name.strip() or user,
                 live.email.strip(),
             )
         except RequestFailed as exc:
