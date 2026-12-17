@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scout-xnat-role-reconciler"
-version = "0.0.dev0"
+version = "6.0.0"
 description = "Keeps XNAT site roles in step with Keycloak groups"
 requires-python = ">=3.12"
 dependencies = [
