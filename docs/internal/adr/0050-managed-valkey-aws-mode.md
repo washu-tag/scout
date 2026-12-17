@@ -23,8 +23,9 @@ The reasons ADR 0036 gave for moving postgres off-cluster in aws apply equally t
 - **Blast radius.** Valkey lives in the cluster it serves, so a namespace deletion, a node recycle, or a
   cutover revert takes it down with the apps. The data is ephemeral, so the cost is an outage rather than
   data loss.
-- **No HA.** ADR 0013 accepted a single instance because the data is ephemeral. A Valkey restart still
-  logs every user out and stalls Superset's async queries until it returns.
+- **No HA.** ADR 0013 accepted a single instance because the data is ephemeral. A single instance has no
+  failover, so a node failure or node maintenance stalls Superset's async queries until Valkey is
+  rescheduled.
 
 Valkey is also simpler to move than postgres was: there is no data to migrate (ADR 0013).
 
@@ -41,7 +42,8 @@ endpoint for each instance, because the cache split came after ADR 0011.
 On-prem runs the two Valkey releases as today. On aws there is no in-cluster Valkey. Consumers use two
 ElastiCache node-based replication groups (Valkey engine, cluster mode disabled) that match the two
 releases and their eviction policies. Valkey becomes a mode-provided gate, as `postgres-ready` is: the
-releases on-prem, an inert marker on aws.
+releases on-prem, an inert marker on aws. The cluster-vars in Decision 2 ship in an earlier release than
+the aws gate, so a site can move to ElastiCache while the in-cluster releases still run.
 
 **2. Consumers find Valkey through cluster-vars.**
 
@@ -62,14 +64,18 @@ As with RDS, the site provisions the caches. Scout only consumes their endpoints
 ## Consequences
 
 - **aws runs one more managed service**: RDS and ElastiCache.
-- **aws gains HA.** The main cache can run a replica with automatic failover. The query cache can stay a
-  single node, since losing it only means a cold cache.
-- **No AOF on aws.** ElastiCache does not offer Valkey's append-only file, so durability comes from
-  replication. This is acceptable for the same reason ADR 0013 accepted a single instance: the data is
-  ephemeral.
-- **Cutover is a host flip.** An aws site drains Superset's Celery workers and points the cluster-vars at
-  ElastiCache. Users log in again once, and the query caches start cold. Rollback is flipping the vars
-  back.
+- **aws gains HA.** The main cache can run a replica with automatic failover, so node failure and
+  maintenance no longer stall Superset. The query cache can stay a single node, since losing it only means
+  a cold cache.
+- **No AOF on aws.** ElastiCache does not offer Valkey's append-only file. The replica takes over AOF's
+  job of keeping queued Celery work across the loss of a node. Replication is asynchronous, so writes made
+  just before a failover can be lost. This is acceptable for the same reason ADR 0013 accepted a single
+  instance: the data is ephemeral.
+- **Cutover spans two releases.** On a release that has the cluster-vars but still runs the in-cluster
+  releases, an aws site drains Superset's Celery workers and points the cluster-vars at ElastiCache. The
+  query caches start cold. Until the next upgrade, rollback is flipping the vars back. Upgrading to the
+  release with the aws gate then removes the in-cluster releases. After that, rollback means pinning the
+  previous `scout-config` release, which brings the in-cluster Valkey back empty.
 - **on-prem is unchanged at runtime.** It sets the new cluster-vars to the in-cluster values.
 - **Valkey dashboards are empty on aws.** The exporters go away with the in-cluster releases. Wiring in
   ElastiCache's CloudWatch metrics is a follow-up under ADR 0038.
