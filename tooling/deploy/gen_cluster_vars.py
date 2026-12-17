@@ -18,7 +18,8 @@ tasks/deploy.yaml, NOT the stale defaults); postgres_parameters.* /
 postgres_resources_default.* / hl7log_extractor_resources_default.* flattenings;
 and the string composites (hive_metastore_endpoint[_readonly], delta_lake_path,
 scratch_path, hl7_path, keycloak_realm_url, keycloak_internal_url,
-trino_rw_endpoint_host).
+trino_rw_endpoint_host), plus the Valkey endpoint defaults (valkey_host,
+valkey_cache_host, valkey_scheme).
 
 Fail closed: emitted ``data`` key set must equal ``deploy/required-vars.txt``
 EXACTLY; any missing/extra key exits non-zero. Dependency-free (stdlib only).
@@ -157,6 +158,20 @@ def derive(values: dict) -> dict:
     out["trino_rw_endpoint_host"] = "{}.{}".format(
         values["trino_rw_release_name"], values["trino_rw_namespace"]
     )
+
+    # Valkey endpoints (ADR 0050): the in-cluster Services over plain redis unless the
+    # site points them elsewhere (ElastiCache primary endpoints over rediss in aws mode).
+    # Release names mirror scout_common's valkey_helm_release_name /
+    # valkey_cache_helm_release_name.
+    out["valkey_host"] = str(
+        values.get("valkey_host", "valkey.{}".format(values["valkey_namespace"]))
+    )
+    out["valkey_cache_host"] = str(
+        values.get(
+            "valkey_cache_host", "valkey-cache.{}".format(values["valkey_namespace"])
+        )
+    )
+    out["valkey_scheme"] = str(values.get("valkey_scheme", "redis"))
 
     return out
 

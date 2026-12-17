@@ -9,7 +9,9 @@
 # os.getenv keys: DB_HOST/PORT/USER/PASS/NAME, REDIS_*, SUPERSET_SECRET_KEY,
 # KEYCLOAK_SUPERSET_CLIENT_SECRET (user OAuth), KEYCLOAK_SUPERSET_SVC_CLIENT_SECRET
 # (Trino svc token), KEYCLOAK_TOKEN_URL, KEYCLOAK_SUPERSET_SVC_CLIENT_ID, TRINO_CA_CERT,
-# VALKEY_CACHE_PASSWORD (query caches on valkey-cache).
+# VALKEY_CACHE_PASSWORD (query caches on ${valkey_cache_host}). REDIS_HOST/REDIS_PROTO
+# locate the shared Valkey (${valkey_host} over ${valkey_scheme} on-prem; the site's
+# ElastiCache endpoint over rediss in aws mode, ADR 0050).
 # Other fixed-name refs (seeded by CI/site, never in git): superuser-secret (CNPG
 # basic-auth, used by DB Job); superset-valkey-auth (REDIS_PASSWORD,
 # VALKEY_CACHE_PASSWORD; dashboards Job);
@@ -352,7 +354,8 @@ spec:
         }
       valkey_cache: |
         # Query caches go to the evictable cache Valkey; the Celery queue stays on the
-        # shared instance, whose keys must never be evicted.
+        # shared instance, whose keys must never be evicted. Over rediss (ElastiCache
+        # in aws mode, ADR 0050) the client verifies the server certificate.
         import os
         from urllib.parse import quote
 
@@ -360,11 +363,29 @@ spec:
             "CACHE_TYPE": "RedisCache",
             "CACHE_DEFAULT_TIMEOUT": 300,
             "CACHE_KEY_PREFIX": "superset_",
-            "CACHE_REDIS_URL": "redis://superset:{}@valkey-cache.${valkey_namespace}:6379/0".format(
-                quote(os.environ.get("VALKEY_CACHE_PASSWORD", ""), safe="")
+            "CACHE_REDIS_URL": "${valkey_scheme}://superset:{}@${valkey_cache_host}:6379/0{}".format(
+                quote(os.environ.get("VALKEY_CACHE_PASSWORD", ""), safe=""),
+                "?ssl_cert_reqs=required" if "${valkey_scheme}" == "rediss" else "",
             ),
         }
         DATA_CACHE_CONFIG = CACHE_CONFIG
+      valkey_tls: |
+        # TLS to the shared Valkey when superset-env's REDIS_PROTO is rediss (ElastiCache
+        # in aws mode, ADR 0050). The chart's supersetNode.connections.redis_ssl switch is
+        # fixed at render time, so the Celery broker/results URLs and RESULTS_BACKEND get
+        # their certificate check here, from the same env the chart builds them from.
+        if env("REDIS_PROTO") == "rediss":
+            CELERY_REDIS_URL = f"{CELERY_REDIS_URL}?ssl_cert_reqs=required"
+            CeleryConfig.broker_url = CELERY_REDIS_URL
+            CeleryConfig.result_backend = CELERY_REDIS_URL
+            RESULTS_BACKEND = RedisCache(
+                host=env("REDIS_HOST"),
+                password=env("REDIS_PASSWORD"),
+                port=env("REDIS_PORT"),
+                key_prefix="superset_results",
+                ssl=True,
+                ssl_cert_reqs="required",
+            )
       statsd_logging: |
         from superset.stats_logger import StatsdStatsLogger
         STATS_LOGGER = StatsdStatsLogger(

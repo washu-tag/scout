@@ -185,6 +185,23 @@ role), so its role needs no S3 grant; it needs the role only under RDS IAM auth.
   var, and the DB credential Secrets are materialized from RDS (same fixed names) instead of
   the operator. Temporal runs on Postgres (no Cassandra/Elasticsearch), so its history +
   visibility databases live in RDS too.
+- **Valkey can be managed in aws (ADR 0050).** Consumers reach Valkey through the
+  `${valkey_host}` (shared instance) and `${valkey_cache_host}` (query cache) site vars over
+  `${valkey_scheme}`; the defaults are the in-cluster Services over `redis`. A site moving to
+  ElastiCache provides two node-based replication groups, Valkey engine, cluster mode
+  disabled, with in-transit encryption on:
+  - shared: `maxmemory-policy noeviction` (it holds Superset's Celery queue);
+  - query cache: `maxmemory-policy allkeys-lru`;
+  - port 6379 reachable from the cluster's nodes or pods;
+  - a `VALKEY` RBAC user group per replication group that mirrors the in-cluster ACL users
+    (`default` on the shared one; `default`, `superset` and `report-viewer` on the query
+    cache), with the passwords the Secrets above already carry.
+
+  It then sets the two host vars to the replication groups' primary endpoints and
+  `${valkey_scheme}` to `rediss`, and `superset-env` to `REDIS_HOST` = the shared primary
+  endpoint and `REDIS_PROTO` = `rediss`. Superset verifies the server certificate on every
+  Valkey connection. Clients the site configures itself (such as Open WebUI's `REDIS_URL`)
+  use the same `rediss://` endpoints.
 - **Launchpad notices (`enable_notifications`).** Off by default, and nothing reads
   `launchpad-db-secret` until a site turns them on. An aws site that does creates a
   `launchpad` role owning a `launchpad` database in RDS, as it does the other app
