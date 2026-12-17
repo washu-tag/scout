@@ -249,6 +249,7 @@ the ADR itself before changing anything it covers.
 - **0046** Trino for Pluggable Apps — labelled app pods reach Trino from any namespace and query as their signed-in user or as an `AppPrincipal` limited to the app views it names, and every service account keeps its `service-account-` prefix as its Trino identity. Read before changing Trino's NetworkPolicy or user mapping, letting an app or service account read data, or adding an app view
 - **0047** Scout knowledge — chat and notebook agents load one markdown directory of core rules plus task skills, and a site adds or replaces files. Read before changing the chat system prompt, adding a skill, or changing how notebook agents get Scout context
 - **0048** site groups — a site declares its own Keycloak groups in inventory, and admins add and remove their members in the launchpad user console. Read before adding a group that grants access, or changing which groups the user console can manage
+- **0050** managed Valkey in aws — aws mode uses the site's ElastiCache instead of in-cluster Valkey, and consumers find Valkey through cluster-vars. Read before connecting a service to Valkey or changing how Valkey is deployed
 
 For 0030/0031 start with `docs/internal/adr/0030-0031-tldr.md`; the phased migration plan
 is `docs/internal/gitops-implementation-plan.md`.
