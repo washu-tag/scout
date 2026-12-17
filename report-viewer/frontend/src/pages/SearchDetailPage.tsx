@@ -94,9 +94,11 @@ const COLUMNS_CONFIG: Array<{
 
 type Row = Record<string, unknown>;
 
-// The height toggle resizes the embedding iframe, so it means nothing in a
-// standalone tab.
+// The expander enlarges the embedding iframe, so it means nothing in a
+// standalone tab. It goes full screen where the frames allow it, as Scout's
+// chat does, and otherwise grows the iframe's height.
 const embedded = window.parent !== window;
+const canFullscreen = document.fullscreenEnabled;
 
 // Non-ActionsToolbar siblings in the toolbar row: pagination cluster,
 // Filters, Columns, and (if embedded) the expander button.
@@ -246,6 +248,20 @@ export default function SearchDetailPage() {
   }, []);
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(INITIAL_VISIBILITY);
   const [iframeExpanded, setIframeExpanded] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    const onChange = () => setFullscreen(document.fullscreenElement !== null);
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+  const enlarged = canFullscreen ? fullscreen : iframeExpanded;
+  const expanderLabel = canFullscreen
+    ? fullscreen
+      ? 'Exit full screen'
+      : 'Full screen'
+    : iframeExpanded
+      ? 'Shrink viewer back to compact size'
+      : 'Grow viewer for more room';
   const [review, setReview] = useState<{ id: string; at: number } | null>(null);
   const appliedFiltersKey = useMemo(() => JSON.stringify(appliedFilters), [appliedFilters]);
 
@@ -1261,16 +1277,17 @@ export default function SearchDetailPage() {
                 ref={expanderRef}
                 type="button"
                 onClick={() => {
+                  if (canFullscreen) {
+                    if (document.fullscreenElement) void document.exitFullscreen();
+                    else void document.documentElement.requestFullscreen();
+                    return;
+                  }
                   const next = !iframeExpanded;
                   setIframeExpanded(next);
                   setIframeHeight(next ? HEIGHT_EXPANDED : HEIGHT_COMPACT);
                 }}
-                title={
-                  iframeExpanded
-                    ? 'Shrink viewer back to compact size'
-                    : 'Grow viewer for more room'
-                }
-                aria-label={iframeExpanded ? 'Contract viewer' : 'Expand viewer'}
+                title={expanderLabel}
+                aria-label={expanderLabel}
                 className="scout-toolbar-btn"
                 style={{
                   ...paginationBtn,
@@ -1280,7 +1297,7 @@ export default function SearchDetailPage() {
                   flexShrink: 0,
                 }}
               >
-                {iframeExpanded ? <ContractIcon /> : <ExpandIcon />}
+                {enlarged ? <ContractIcon /> : <ExpandIcon />}
               </button>
             )}
           </div>

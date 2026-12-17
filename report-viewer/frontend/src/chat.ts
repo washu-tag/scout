@@ -20,6 +20,8 @@ export function chatUrl(chatId: string): string {
 // per-click confirmation dialog.
 export function submitChatPrompt(text: string): void {
   if (window.parent === window || !_chatOrigin) return;
+  // A full-screen viewer hides the composer this fills.
+  if (document.fullscreenElement) void document.exitFullscreen();
   window.parent.postMessage({ type: 'input:prompt', text }, _chatOrigin);
 }
 
