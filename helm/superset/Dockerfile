@@ -11,6 +11,8 @@ RUN apt-get update && apt-get install -y \
     pkg-config \
     zip \
     ca-certificates \
+    && apt-get install -y --no-install-recommends --only-upgrade \
+        login passwd libc6 libc-bin libc6-dev libc-dev-bin libzstd1 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /tmp/* /var/tmp/*
 
