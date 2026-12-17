@@ -73,11 +73,15 @@ const along = (id: string) => {
   return general?.instanceNumber ?? null;
 };
 
-/** Images in slice order once their headers are read; null when some can't be placed. */
+/**
+ * Images in slice order once their headers are read, running the way the first image to the last
+ * did as they loaded; null when some can't be placed.
+ */
 function sorted(ids: string[]) {
   const keyed = ids.map((id) => [id, along(id)] as const);
   if (keyed.some(([, k]) => k == null)) return null;
-  return keyed.sort((a, b) => a[1]! - b[1]!).map(([id]) => id);
+  const order = [...keyed].sort((a, b) => a[1]! - b[1]!).map(([id]) => id);
+  return keyed[0][1]! > keyed[keyed.length - 1][1]! ? order.reverse() : order;
 }
 
 export async function open(
