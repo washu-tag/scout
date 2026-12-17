@@ -1350,6 +1350,34 @@ there, including the first deploy of this setting, after they next sign in.
 keycloak_legacy_xnat_groups: [scout-admin, data-manager]
 ```
 
+The reconciler can also create, disable and enable XNAT accounts so that an XNAT account
+is enabled only while its user is enabled in Keycloak and a direct member of `/scout-user`
+or `/scout-admin` (account sync, ADR 0049). Account sync is off by default. When it is on,
+the reconciler creates an XNAT account for each such user who has none, disables the
+account of a user who leaves both groups or is disabled in Keycloak, and enables the
+account again when the user meets both conditions again, even if an XNAT administrator
+disabled the account by hand. Account sync can disable the XNAT account of any user who
+signs in through Keycloak, so switch it on in this order:
+
+1. In XNAT's database, set every NULL in the column `enabled` of the table `xdat_user` to 1
+   (the command is in the role README, section "Tools for the account sync runbook").
+   XNAT's sign-in treats an account with a NULL as enabled, but account sync never
+   disables that account.
+2. Set the two settings below and run `make install-xnat`. The deploy stops unless
+   `xnat_plugins_all` has exactly one Keycloak provider with `openid.keycloak.usernamePattern`
+   `[preferred_username]`. The reconciler then logs each account change it would make
+   (`event=account_planned`) and makes none:
+
+   ```yaml
+   xnat_role_reconciler_account_sync: true
+   xnat_role_reconciler_account_sync_dry_run: true
+   ```
+
+3. When the dry-run plan is complete (the role README, section A17, says how to tell),
+   review the planned changes on the Grafana dashboard "XNAT role sync" or in the
+   reconciler's log, then set `xnat_role_reconciler_account_sync_dry_run: false` and run
+   `make install-xnat` again.
+
 The `xnat_role_reconciler` role README has the details and the runbook for its alerts.
 
 Plugins beyond the bundled openid plugin are **additive**: entries in `xnat_plugins` are installed *in addition to* the role's `xnat_plugins_default` (which carries the required openid plugin), so you never repeat or risk dropping it. Each entry names a source (`file`, `url`, `coordinates`, `s3`, or `image`) and optional config files — see the `xnat` role README.
