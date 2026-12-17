@@ -228,6 +228,8 @@ Chat: [Opens a new search in the viewer, narrowed to CTA studies]
 
 ### Specify Date Ranges
 
+Report lists and report text searches run faster over a date range. If you don't give one, chat asks which range to search. All years works too, but can take several minutes.
+
 ```
 How many reports from January 2024 to December 2024?
 Show me the number of X-rays in the last 6 months
