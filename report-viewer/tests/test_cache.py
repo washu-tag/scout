@@ -415,7 +415,6 @@ def test_rows_and_accessions_repeat_without_trino(
         client, auth_headers, fake_trino, "SELECT * FROM reports_latest WHERE 1=1"
     )
 
-    fake_trino(_columns(), _rows())
     first = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
     assert first.status_code == 200, first.text
     client.portal.call(cache.wait_pending)
@@ -440,10 +439,30 @@ def test_rows_and_accessions_repeat_without_trino(
     assert second.json() == first.json() == {"search_id": sid, "accessions": ["A1"]}
 
 
+def test_create_loads_the_cohort_once_for_the_viewer(
+    client, auth_headers, fake_trino, env
+):
+    rows = [{**_rows()[0], "primary_report_identifier": f"r{i}"} for i in range(12)]
+    fake_trino(_columns(), rows)
+    created = client.post(
+        "/api/searches", json={"sql": _SQL_SCORED}, headers=auth_headers
+    )
+    assert created.status_code == 201, created.text
+    ((sql, _),) = fake_trino.calls
+    assert sql.endswith(f"LIMIT {settings.max_cohort_rows + 1}")
+    assert len(created.json()["sample"]) == 10
+
+    r = client.get(f"/api/searches/{created.json()['id']}/rows", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert len(fake_trino.calls) == 1, "the viewer reads what creation loaded"
+    assert len(r.json()["rows"]) == 12
+
+
 def test_rows_skip_caching_after_a_transient_rewrite_failure(
     client, auth_headers, fake_trino, env
 ):
     sid = _create(client, auth_headers, fake_trino, _SQL_SCORED)
+    env.valkey.data.clear()
     fake_trino.error("EXCEEDED_TIME_LIMIT", "INSUFFICIENT_RESOURCES")
     fake_trino(_columns(), _rows())
     r = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
@@ -456,6 +475,7 @@ def test_rows_cache_the_fallback_when_trino_rejects_the_rewrite(
     client, auth_headers, fake_trino, env
 ):
     sid = _create(client, auth_headers, fake_trino, _SQL_SCORED)
+    env.valkey.data.clear()
     fake_trino.error("COLUMN_NOT_FOUND", "USER_ERROR")
     fake_trino(_columns(), _rows())
     r = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
@@ -504,21 +524,21 @@ def test_identical_sql_is_cached_per_user(
 ):
     _same_permissions(monkeypatch)
     sql = "SELECT * FROM reports_latest WHERE 1=1"
-    mine = _create(client, auth_headers, fake_trino, sql)
-    mine_again = _create(client, auth_headers, fake_trino, sql)
-    theirs = _create(client, other_auth_headers, fake_trino, sql)
-
-    fake_trino(_columns(), _rows())
-    client.get(f"/api/searches/{mine}/rows", headers=auth_headers)
-    client.portal.call(cache.wait_pending)
+    _create(client, auth_headers, fake_trino, sql)
     calls = len(fake_trino.calls)
 
-    again = client.get(f"/api/searches/{mine_again}/rows", headers=auth_headers)
+    mine_again = client.post("/api/searches", json={"sql": sql}, headers=auth_headers)
+    again = client.get(
+        f"/api/searches/{mine_again.json()['id']}/rows", headers=auth_headers
+    )
     assert len(fake_trino.calls) == calls, "the same user's identical SQL hits"
     assert _row_modalities(again) == ["CT"] * 3
 
     fake_trino(_columns(), [{**r, "modality": "MR"} for r in _rows()])
-    r = client.get(f"/api/searches/{theirs}/rows", headers=other_auth_headers)
+    theirs = client.post("/api/searches", json={"sql": sql}, headers=other_auth_headers)
+    r = client.get(
+        f"/api/searches/{theirs.json()['id']}/rows", headers=other_auth_headers
+    )
     assert len(fake_trino.calls) == calls + 1, "another user's runs its own query"
     assert _row_modalities(r) == ["MR"] * 3
 
@@ -570,6 +590,7 @@ def test_action_click_reads_the_pages_cohort(
 ):
     headers = _bearer_headers(keypair[0])
     sid = _create_search(client, headers, fake_trino)
+    env.valkey.data.clear()
     fake_trino(["primary_report_identifier", "accession_number"], _COHORT)
     assert client.get(f"/api/searches/{sid}/rows", headers=headers).status_code == 200
     client.portal.call(cache.wait_pending)
@@ -588,6 +609,7 @@ def test_action_click_on_a_miss_runs_the_pages_query(
 ):
     headers = _bearer_headers(keypair[0])
     sid = _create_search(client, headers, fake_trino)
+    env.valkey.data.clear()
     fake_trino(["primary_report_identifier", "accession_number"], _COHORT)
     _body, sent = _invoke(client, headers, sid)
     client.portal.call(cache.wait_pending)

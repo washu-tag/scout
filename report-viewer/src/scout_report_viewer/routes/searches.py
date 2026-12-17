@@ -184,11 +184,14 @@ async def create_search(
     user: User = Depends(get_current_user),
     store: SearchStore = Depends(get_store),
 ) -> CreateSearchResponse:
-    """Save a SQL query as a search. No row materialization - fetches a
-    small sample for the LLM. Per-row evidence rides along on that sample:
-    the query is rewritten to project its own match evidence, so no extra
-    read. An empty `sample` means an empty cohort; `GET /rows` reports the
-    real total.
+    """Save a SQL query as a search and return a small sample for the LLM.
+    Per-row evidence rides along on that sample: the query is rewritten to
+    project its own match evidence, so no extra read. An empty `sample` means
+    an empty cohort; `GET /rows` reports the real total.
+
+    With the cache on, the whole cohort is loaded here and cached for the
+    viewer's `GET /rows`, so a search that has to scan every row to find its
+    first ones (an ORDER BY) scans once, not twice.
 
     Refinement: when the LLM wants to narrow a search, it writes a new
     `POST /searches` call with the original conditions plus the new
@@ -196,25 +199,40 @@ async def create_search(
     substitution, no parent reference required.
     """
     sql = _wrap_sql(body.sql)
+    search_id = new_search_id()
 
-    # Sample query doubles as SQL validation: errors surface here before
-    # we persist anything. The LIMIT lives outside the saved sql so the
-    # LLM's own LIMIT is respected on later /rows reads.
-    scored_sql, _ = with_evidence(sql)
-    limit = f" s LIMIT {_LLM_SAMPLE_ROWS}"
+    async def run_sample(query: str) -> tuple[list[str], list[dict[str, Any]]]:
+        with metrics.time_trino("create_sample_query"):
+            # safe: LLM-authored SQL wrapped as subquery, OPA is the AuthZ boundary
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+            return await trino_client.execute(query, user=user.sub)
+
+    # The sample query doubles as SQL validation: errors surface here before
+    # we persist anything.
     try:
-
-        async def run_sample(query: str) -> tuple[list[str], list[dict[str, Any]]]:
-            with metrics.time_trino("create_sample_query"):
-                # safe: LLM-authored SQL wrapped as subquery, OPA is the AuthZ boundary
-                # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-                return await trino_client.execute(query, user=user.sub)
-
-        columns, sample_rows, _, _ = await _run_with_fallback(
-            run_sample,
-            f"SELECT s.* FROM ({scored_sql}){limit}",
-            f"SELECT s.* FROM ({sql}){limit}",
-        )
+        if cache.enabled():
+            found = await cache.lookup(
+                "rows", user.sub, sql, None, settings.max_cohort_rows, item_id=search_id
+            )
+            if found.value is not None:
+                columns = found.value["columns"]
+                rows = cache.unpack_rows(columns, found.value["rows"])
+            else:
+                columns, rows, _, write = await _load_cohort(run_sample, sql, found)
+                # The viewer asks for these rows as soon as the search returns.
+                if write is not None:
+                    await asyncio.gather(write, return_exceptions=True)
+            sample_rows = rows[:_LLM_SAMPLE_ROWS]
+        else:
+            # The LIMIT lives outside the saved sql so the LLM's own LIMIT is
+            # respected on later /rows reads.
+            scored_sql, _ = with_evidence(sql)
+            limit = f" s LIMIT {_LLM_SAMPLE_ROWS}"
+            columns, sample_rows, _, _ = await _run_with_fallback(
+                run_sample,
+                f"SELECT s.* FROM ({scored_sql}){limit}",
+                f"SELECT s.* FROM ({sql}){limit}",
+            )
     except Exception as exc:
         log.exception("trino sample query failed")
         raise HTTPException(
@@ -244,7 +262,6 @@ async def create_search(
             }
         )
 
-    search_id = new_search_id()
     stored = await store.insert_search(
         search_id=search_id,
         sql=sql,
@@ -736,12 +753,6 @@ async def _cohort(
         cached = found.value
         rows = cache.unpack_rows(cached["columns"], cached["rows"])
         return cached["columns"], rows, cached["truncated"]
-    # Derived per read, not stored, so the saved search stays a verbatim record
-    # of what the model wrote. Falls back to the original sql for any shape it
-    # cannot rewrite.
-    scored_sql, _ = with_evidence(source_sql)
-    # Fetch cap+1 so we can flag truncation without a separate COUNT.
-    limit = f" s LIMIT {cap + 1}"
     token = progress.valid_token(progress_id)
     progress_key = _progress_key(search_id, user.sub, token) if token else None
 
@@ -764,25 +775,45 @@ async def _cohort(
             )
 
     try:
-        columns, rows, _, rewrite_error = await _run_with_fallback(
-            run,
-            f"SELECT s.* FROM ({scored_sql}){limit}",
-            f"SELECT s.* FROM ({source_sql}){limit}",
-        )
+        columns, rows, truncated, _ = await _load_cohort(run, source_sql, found)
     except trino_client.ClientDisconnected:
         raise HTTPException(status_code=499, detail="client disconnected")
     except Exception as exc:
         raise _rows_query_error(exc, "rows")
+    return columns, rows, truncated
+
+
+async def _load_cohort(
+    run: Callable[[str], Awaitable[tuple[list[str], list[dict[str, Any]]]]],
+    source_sql: str,
+    found: cache.Lookup,
+) -> tuple[list[str], list[dict[str, Any]], bool, asyncio.Task | None]:
+    """Run a search's cohort query and cache it under `found`: columns, rows
+    without report bodies, whether it was truncated at the cap, and the cache
+    write."""
+    cap = settings.max_cohort_rows
+    # Derived per read, not stored, so the saved search stays a verbatim record
+    # of what the model wrote. Falls back to the original sql for any shape it
+    # cannot rewrite.
+    scored_sql, _ = with_evidence(source_sql)
+    # Fetch cap+1 so we can flag truncation without a separate COUNT.
+    limit = f" s LIMIT {cap + 1}"
+    columns, rows, _, rewrite_error = await _run_with_fallback(
+        run,
+        f"SELECT s.* FROM ({scored_sql}){limit}",
+        f"SELECT s.* FROM ({source_sql}){limit}",
+    )
     truncated = len(rows) > cap
     if truncated:
         rows = rows[:cap]
     metrics.RESULT_ROWS.labels(op="rows_query").observe(len(rows))
     lean_columns = [c for c in columns if c not in _HEAVY_COLS]
     lean_rows = [{k: v for k, v in r.items() if k not in _HEAVY_COLS} for r in rows]
+    write = None
     # A transient failure of the rewrite must not hide the evidence for the whole
     # TTL; only a rewrite Trino rejects as invalid is worth remembering.
     if rewrite_error is None or trino_client.is_user_error(rewrite_error):
-        cache.remember(
+        write = cache.remember(
             found,
             {
                 "columns": lean_columns,
@@ -790,7 +821,7 @@ async def _cohort(
                 "truncated": truncated,
             },
         )
-    return lean_columns, lean_rows, truncated
+    return lean_columns, lean_rows, truncated, write
 
 
 @router.get("/{search_id}/rows", response_model=RowsResponse)

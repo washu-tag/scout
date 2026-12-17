@@ -510,16 +510,17 @@ async def _get(op: str, key: str) -> Any | None:
     return value
 
 
-def remember(found: Lookup, value: Any) -> None:
+def remember(found: Lookup, value: Any) -> asyncio.Task | None:
     """Store `value` under the lookup's key, unless the user bundle was too new
     when the query started for every OPA replica to have had it, or the user's
-    fingerprint has changed by the time the result is written."""
+    fingerprint has changed by the time the result is written. Returns the
+    write, for a caller whose next request must find it."""
     if found.digest is None and found.known is None:
-        return
+        return None
     if not found.settled:
         metrics.CACHE_WRITES.labels(op=found.op, result="unsettled").inc()
-        return
-    _spawn(_put_late(found, value))
+        return None
+    return _spawn(_put_late(found, value))
 
 
 async def _put_late(found: Lookup, value: Any) -> None:

@@ -67,6 +67,16 @@ def test_create_search_happy_path(client, auth_headers, fake_trino):
     assert body["view_url"].endswith(f"/spa/searches/{body['id']}")
 
 
+def test_create_search_without_the_cache_reads_only_a_sample(
+    client, auth_headers, fake_trino
+):
+    fake_trino(_sample_columns(), _sample_rows())
+    r = client.post("/api/searches", json={"sql": _SQL_HAPPY}, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    ((sql, _),) = fake_trino.calls
+    assert sql.endswith("LIMIT 10")
+
+
 def test_create_search_empty_result_is_201(client, auth_headers, fake_trino):
     fake_trino(_sample_columns(), [])
     r = client.post(
