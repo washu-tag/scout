@@ -29,8 +29,8 @@ the secret analog of `required-vars.txt`. Namespaces below are the base's logica
 | `keycloak-admin-secret` | `username`, `password` | Keycloak bootstrap admin + config-cli |
 | `keycloak-client-secrets` | `oauth2_proxy`, `superset`, `superset_svc`, `jupyterhub`, `grafana`, `temporal`, `launchpad_client`, `minio`, `open_webui`, `report_viewer_svc`, `fragment_reconciler_svc`; `github_client_id`/`github_client_secret` (when `github.enabled`); `microsoft_client_id`/`microsoft_client_secret`/`microsoft_tenant_id` (when `microsoft.enabled`); `xnat` and `xnat_role_reconciler_svc` (when `enableXnat`) | config-cli realm import (`envFrom`; keys are the `$(env:...)` var-substitution names). `fragment_reconciler_svc` is also read pod-side by the fragment reconciler, which is the one key with a second consumer |
 | `keycloak-client-secrets-site` | any keys a site IdP document names (`deploy/README.md`) | config-cli realm import, **optional**. Read before `keycloak-client-secrets`, which wins on a name clash, so don't reuse its key names |
-| `valkey-auth` | `password`, `password-file` | Valkey chart + exporter |
-| `valkey-cache-auth` | `password`, `password-file`, `report-viewer-password`, `superset-password` | cache Valkey chart + exporter (`password`/`password-file` for the default ACL user, one key per other ACL user) |
+| `valkey-auth` | `password`, `password-file` | on-prem only: Valkey chart + exporter |
+| `valkey-cache-auth` | `password`, `password-file`, `report-viewer-password`, `superset-password` | on-prem only: cache Valkey chart + exporter (`password`/`password-file` for the default ACL user, one key per other ACL user) |
 | `launchpad-keycloak-secret` | `client-secret` | launchpad OIDC login (pod-side; = the realm's `launchpad_client` value, not that key) |
 | `launchpad-nextauth-secret` | `secret` | launchpad next-auth session signing (generate-once) |
 | `launchpad-db-secret` | `url` | launchpad notices database, read only while `enable_notifications` is `"true"` (ADR 0043; plus `iam-url` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)). A `postgresql://` URL that reaches Postgres directly, not a transaction pooler; on-prem it is `postgresql://launchpad:<launchpad_postgres_password>@${postgres_host}:${db_port}/launchpad?sslmode=no-verify` |
@@ -185,11 +185,17 @@ role), so its role needs no S3 grant; it needs the role only under RDS IAM auth.
   var, and the DB credential Secrets are materialized from RDS (same fixed names) instead of
   the operator. Temporal runs on Postgres (no Cassandra/Elasticsearch), so its history +
   visibility databases live in RDS too.
-- **Valkey can be managed in aws (ADR 0050).** Consumers reach Valkey through the
-  `${valkey_host}` (shared instance) and `${valkey_cache_host}` (query cache) site vars over
-  `${valkey_scheme}`; the defaults are the in-cluster Services over `redis`. A site moving to
-  ElastiCache provides two node-based replication groups, Valkey engine, cluster mode
-  disabled, with in-transit encryption on:
+- **Valkey is managed in aws (ADR 0050).** aws mode runs no in-cluster Valkey (the
+  `valkey` Kustomization is an inert marker there), so `valkey-auth` and
+  `valkey-cache-auth` are on-prem only. **An aws site upgrading from a release that ran
+  in-cluster Valkey must move its consumers, `superset-env` included, to ElastiCache
+  first**: the upgrade prunes the in-cluster releases, and consumers still pointed at them
+  lose Valkey. Consumers
+  reach Valkey through the `${valkey_host}` (shared instance) and `${valkey_cache_host}`
+  (query cache) site vars over `${valkey_scheme}`. Their defaults are the on-prem
+  in-cluster Services over `redis`, so an aws site always sets them. It provides two
+  node-based ElastiCache replication groups, Valkey engine, cluster mode disabled, with
+  in-transit encryption on:
   - shared: `maxmemory-policy noeviction` (it holds Superset's Celery queue);
   - query cache: `maxmemory-policy allkeys-lru`;
   - port 6379 reachable from the cluster's nodes or pods;
@@ -202,8 +208,8 @@ role), so its role needs no S3 grant; it needs the role only under RDS IAM auth.
   endpoint and `REDIS_PROTO` = `rediss`. In aws mode nothing reads `${valkey_host}`:
   Superset's shared connection (its Celery broker and results) moves only through the
   site's `superset-env`. Update that Secret first, then restart Superset once it has
-  refreshed, since Superset reads it only at startup; a stale Secret leaves Celery on the
-  in-cluster Valkey without any error. Superset checks the server's certificate and hostname
+  refreshed, since Superset reads it only at startup; a stale Secret points Celery at the
+  in-cluster Valkey, which aws mode no longer runs. Superset checks the server's certificate and hostname
   on every Valkey connection. Clients the site configures itself (such as Open WebUI's
   `REDIS_URL`) use the same `rediss://` endpoints, with `?ssl_check_hostname=true` for
   redis-py clients.

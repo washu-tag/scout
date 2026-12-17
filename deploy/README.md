@@ -102,8 +102,9 @@ and the `scout-config` source, because Flux substitutes only from its own namesp
 The `scout-config` OCIRepository must select its `application/gzip` layer with
 `layerSelector.operation: copy`, preserving the packaged tarball. Flux's default
 extract/rearchive behavior filters media files, including the OAuth2 Proxy logo.
-Both site roots carry `postBuild.substituteFrom: cluster-vars`, which resolves the one `${var}` in
-the Flux files themselves (keycloak-operator's `targetNamespace`), and both are siblings
+Both site roots carry `postBuild.substituteFrom: cluster-vars`, which resolves the `${var}`s in
+the Flux files themselves (keycloak-operator's `targetNamespace` and valkey's per-mode
+`path`), and both are siblings
 of the site Kustomization rather than its children: with `wait`, a parent that applies a
 child that dependsOn it deadlocks.
 

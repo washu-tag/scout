@@ -152,8 +152,13 @@ def test_actual_flux_render_selects_exact_leg(graph, tmp_path, leg_name):
     shutil.copytree(legs.REPO / "deploy", source)
     rendered = {}
     for index, root in enumerate(yaml.safe_load_all(leg["roots"].read_text())):
-        # Dry-run skips substituteFrom API reads; this is the graph's only var.
-        root["spec"]["postBuild"]["substitute"] = {"keycloak_namespace": "scout-core"}
+        # Dry-run skips substituteFrom API reads; these are the Flux files' only vars
+        # (keycloak-operator's targetNamespace, valkey's per-mode path). The legs are
+        # on-prem.
+        root["spec"]["postBuild"]["substitute"] = {
+            "keycloak_namespace": "scout-core",
+            "service_mode": "on-prem",
+        }
         root_file = tmp_path / ("root-" + str(index) + ".yaml")
         root_file.write_text(yaml.safe_dump(root))
         result = subprocess.run(
