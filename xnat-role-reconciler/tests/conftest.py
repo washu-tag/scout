@@ -34,6 +34,7 @@ from scout_xnat_role_reconciler.model import (
     SCOUT_ADMIN,
     SCOUT_USER,
     AccountFlags,
+    AccountSyncMode,
     Change,
     KcMember,
     LiveUser,
@@ -41,6 +42,7 @@ from scout_xnat_role_reconciler.model import (
     RoleMapping,
     UserFacts,
 )
+from scout_xnat_role_reconciler.rules import derived_login
 from scout_xnat_role_reconciler.state import InMemoryCopy
 from scout_xnat_role_reconciler.tuning import Tuning
 from scout_xnat_role_reconciler.worker import Worker
@@ -148,6 +150,33 @@ def sync_facts(
         disabled=frozenset(u for u in seen if not rows[u].enabled),
         approval_members={u: rows[u] for u in seen},
     )
+
+
+@dataclass(frozen=True)
+class Person:
+    """A Keycloak user and the XNAT account at `login` (default: the derived
+    login) linked to it. `account`: "enabled", "disabled", "unverified",
+    "no-row" (saved without any auth row), or None (no account). Without
+    `profile` the user has no names or email."""
+
+    user: str
+    login: str | None = None
+    groups: tuple[str, ...] = (SCOUT_USER,)
+    account: str | None = "enabled"
+    profile: bool = True
+
+    @property
+    def xnat_login(self) -> str:
+        return self.login or derived_login(self.user)
+
+
+def events(caplog, name: str) -> list[str]:
+    """The log lines of one event."""
+    return [
+        m
+        for m in caplog.messages
+        if m == f"event={name}" or m.startswith(f"event={name} ")
+    ]
 
 
 def remove(login: str, m: RoleMapping = ADMIN, reason=None) -> Change:
@@ -291,6 +320,7 @@ class FakeXnat:
         self.clock = clock
         self.requests = [] if requests is None else requests
         self.writers = Writers()
+        self.fail_link_save = False
         self.body = b""
         self.unexpected: list[str] = []
         self.read_timeouts: dict[str, float | None] = {}
@@ -565,7 +595,7 @@ class FakeXnat:
         )
         self.accounts[login] = account
         link = ("openid", "keycloak", auth["authUser"])
-        if any(link in a.links for a in self.accounts.values()):
+        if self.fail_link_save or any(link in a.links for a in self.accounts.values()):
             return httpx.Response(500, text="Error occurred creating user")
         account.links.append(link)
         return httpx.Response(201, json=self._profile(login))
@@ -769,6 +799,7 @@ class World:
     dry_run: bool = False
     _worker: Worker | None = None
     metrics: Metrics | None = None
+    mode: AccountSyncMode = AccountSyncMode.OFF
 
     def xnat_client(self) -> Xnat:
         path = self.tmp / "xnat-password"
@@ -800,25 +831,43 @@ class World:
         if self._worker is None:
             if self.xnat.defined is None:
                 self.xnat.defined = CORE_ROLES | {m.role for m in self.mappings}
-            self.metrics = Metrics([m.role for m in self.mappings])
-            self._worker = Worker(
-                self.mappings,
-                self.dry_run,
-                self.xnat_client(),
-                self.kc_client(),
-                self.tuning,
-                self.clock,
-                self.metrics,
-            )
+            self._worker = self.new_worker()
         return self._worker
+
+    def new_worker(self) -> Worker:
+        """A worker on both fakes; `metrics` becomes the new worker's."""
+        self.metrics = Metrics(
+            [m.role for m in self.mappings],
+            account_sync=self.mode is not AccountSyncMode.OFF,
+        )
+        return Worker(
+            self.mappings,
+            self.dry_run,
+            self.xnat_client(),
+            self.kc_client(),
+            self.tuning,
+            self.clock,
+            self.metrics,
+            self.mode,
+        )
 
     def settle(self, max_steps: int = 500) -> None:
         """Run steps until nothing is due before the next Keycloak check."""
+        self.step_until(lambda wait: wait > 0, max_steps=max_steps)
+
+    def step_until(
+        self,
+        predicate: Callable[[float], bool],
+        worker: Worker | None = None,
+        max_steps: int = 500,
+    ) -> None:
+        """Step `worker` (default the World's) until `predicate` is true of a
+        step's return value."""
+        worker = worker or self.worker
         for _ in range(max_steps):
-            wait = self.worker.step()
-            if wait > 0:
+            if predicate(worker.step()):
                 return
-        raise AssertionError("worker did not settle")
+        raise AssertionError("condition not reached")
 
     def tick(self, seconds: float | None = None) -> None:
         """Advance to the next Keycloak check and settle."""
@@ -828,6 +877,43 @@ class World:
     def later(self, seconds: float = 1) -> None:
         """Move the clock on."""
         self.clock.advance(seconds)
+
+    def people(self, *persons: Person) -> None:
+        """The Keycloak users, then a second later their XNAT accounts."""
+        for person in persons:
+            self.kc.add_user(person.user, *person.groups)
+            if not person.profile:
+                kc_user = self.kc.users[person.user]
+                kc_user.first_name = kc_user.last_name = kc_user.email = ""
+        self.later()
+        for person in persons:
+            if person.account is None:
+                continue
+            account = self.xnat.add(person.xnat_login, user=person.user)
+            if person.account == "no-row":
+                account.links.clear()
+                account.local_row = False
+            account.enabled = person.account != "disabled"
+            account.verified = person.account != "unverified"
+
+    def play(self, *steps: Callable[[World], None]) -> None:
+        """A scripted run: each step changes a fake or calls `World.tick`."""
+        for step in steps:
+            step(self)
+
+    def samples(self, name: str) -> dict[str, float]:
+        """One metric family as {"label=value,...": value}."""
+        found: dict[str, float] = {}
+        for line in self.metrics.render().decode().splitlines():
+            series, _, value = line.rpartition(" ")
+            metric_name, _, label_text = series.partition("{")
+            if line.startswith("#") or metric_name != (
+                f"scout_xnat_role_reconciler_{name}"
+            ):
+                continue
+            labels = sorted(re.findall(r'(\w+)="([^"]*)"', label_text))
+            found[",".join(f"{k}={v}" for k, v in labels)] = float(value)
+        return found
 
     def metric(self, name: str, **labels: str) -> float | None:
         text = self.metrics.render().decode()
@@ -858,17 +944,21 @@ def expect_requests(world: World, *lines: str) -> None:
     world.requests.clear()
 
 
-@pytest.fixture
-def world(tmp_path) -> Iterator[World]:
+def make_world(path: object) -> World:
     clock, requests = FakeClock(), []
-    world = World(
+    return World(
         FakeXnat(clock, requests),
         FakeKeycloak(clock, requests),
         clock,
         Tuning(xnat_request_delay=0.1),
-        tmp_path,
+        path,
         requests,
     )
+
+
+@pytest.fixture
+def world(tmp_path) -> Iterator[World]:
+    world = make_world(tmp_path)
     yield world
     no_unexpected_calls(world)
 

@@ -98,6 +98,8 @@ class Outcome(StrEnum):
     NOT_CONFIRMED = "not_confirmed"
     # XNAT accepted the write, but the read that confirms it failed.
     SENT = "sent"
+    # Account sync only: the item found a block.
+    BLOCKED = "blocked"
 
 
 @dataclass(frozen=True)
@@ -220,6 +222,11 @@ class AccountChange:
     login: str
     user: str = ""
     users: frozenset[str] = frozenset()
+
+    @property
+    def subject(self) -> str:
+        """The Keycloak username of a create call, else the XNAT login."""
+        return self.user if self.action is AccountAction.CREATE else self.login
 
 
 @dataclass(frozen=True, slots=True)
