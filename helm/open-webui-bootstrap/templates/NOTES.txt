@@ -10,6 +10,7 @@ The Job runs as a Helm post-install/post-upgrade hook and:
        - TASK_MODEL_EXTERNAL={{ .Values.persistentConfig.task_model_external_id }}
        - ENABLE_TAGS_GENERATION={{ .Values.persistentConfig.enable_tags_generation }}
        - ENABLE_FOLLOW_UP_GENERATION={{ .Values.persistentConfig.enable_follow_up_generation }}
+       - DEFAULT_INTERFACE_SETTINGS={{ .Values.persistentConfig.default_interface_settings | toJson }}
   4. Reconciles {{ len .Values.filterFunctions }} filter function(s) and {{ len .Values.scoutModels }} Scout model(s).
 
 Watch progress:

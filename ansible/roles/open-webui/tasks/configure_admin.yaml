@@ -76,6 +76,7 @@
         enable_tags_generation: '{{ open_webui_enable_tags_generation | bool }}'
         enable_follow_up_generation: '{{ open_webui_enable_follow_up_generation | bool }}'
         jwt_expires_in: '{{ keycloak_token_lifespan }}s'
+        default_interface_settings: '{{ open_webui_default_interface_settings }}'
       knowledge:
         configMap: scout-knowledge
         checksum: '{{ scout_knowledge_checksum }}'
