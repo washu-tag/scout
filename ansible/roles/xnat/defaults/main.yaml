@@ -154,6 +154,11 @@ xnat_extra_config: {}
 # Kubernetes env entries (name, with value or valueFrom); see the README.
 xnat_extra_env: []
 
+# --- Launchpad notices from plugins ---------------------------------------
+# Plugins that send launchpad notices, each as its own Keycloak client; see the
+# README.
+xnat_notice_senders: []
+
 # --- Plugins --------------------------------------------------------------
 # xnat_plugins_default, xnat_plugins_all, and xnat_coordinate_repo_urls live in
 # scout_common/defaults (shared with the staging Nexus role, which derives its

@@ -241,8 +241,12 @@ extraConfig:
 {% endfor %}
 {% endif %}
 
-{% if xnat_extra_env | length %}
-extraEnv: {{ xnat_extra_env | to_json }}
+{% set extra_env = xnat_extra_env | list %}
+{% for sender in xnat_notice_senders %}
+{%   set _ = extra_env.append({'name': sender.secret_env, 'valueFrom': {'secretKeyRef': {'name': sender.client_id ~ '-keycloak', 'key': 'client-secret'}}}) %}
+{% endfor %}
+{% if extra_env | length %}
+extraEnv: {{ extra_env | to_json }}
 {% endif %}
 
 {# --- extraVolumes: prefs-init/-override + file-config Secrets. Plugin jar Secrets

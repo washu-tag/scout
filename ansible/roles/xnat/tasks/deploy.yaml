@@ -64,6 +64,34 @@
       volume, and init-container names. Offending values: {{ _bad_names }}
     quiet: true
 
+# Looped by index so a failure never prints an entry's client_secret.
+- name: Validate the launchpad notice senders
+  vars:
+    _sender: '{{ xnat_notice_senders[item] }}'
+  ansible.builtin.assert:
+    that:
+      - _sender.client_id | default('') is match('^[a-z0-9]([a-z0-9-]{0,52}[a-z0-9])?$')
+      - _sender.client_secret | default('') | length > 0
+      - _sender.secret_env | default('') is match('^[A-Za-z_][A-Za-z0-9_]*$')
+      - _sender.display_name | default('') | length > 0
+      - _sender.categories | default('') is sequence
+      - _sender.categories | default('') is not string
+      - _sender.categories | default('') is not mapping
+      - _sender.categories | default('') | length > 0
+      - _sender.path_prefixes | default(['/']) is sequence
+      - _sender.path_prefixes | default(['/']) is not string
+      - _sender.path_prefixes | default(['/']) is not mapping
+      - _sender.path_prefixes | default(['/']) | length > 0
+    fail_msg: >-
+      Each xnat_notice_senders entry needs a lowercase client_id (a-z, 0-9, '-')
+      of at most 54 characters, a client_secret, the secret_env variable XNAT
+      gets it in, a display_name, and categories as a list. path_prefixes, if
+      set, is a list too.
+    quiet: true
+  loop: '{{ range(xnat_notice_senders | length) | list }}'
+  loop_control:
+    label: '{{ xnat_notice_senders[item].client_id | default(item) }}'
+
 - name: Locate the site-wide anonymization script
   when: xnat_site_anon_script_file | default('', true) | length > 0
   ansible.builtin.set_fact:
@@ -166,6 +194,10 @@
 
 - name: Create Kubernetes Secrets
   ansible.builtin.include_tasks: create_secrets.yaml
+
+- name: Register plugins as launchpad notice senders
+  ansible.builtin.include_tasks: notice_senders.yaml
+  when: xnat_notice_senders | length > 0
 
 - name: Deploy the XNAT Postgres cluster
   ansible.builtin.include_tasks: postgres.yaml
