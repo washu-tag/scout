@@ -97,19 +97,7 @@ def realm(**site):
     raise AssertionError("no realm in the render")
 
 
-@needs_flux_and_helm
-@pytest.mark.parametrize("name", YAML_TYPED)
-def test_site_name_reaches_the_charts_as_written(name):
-    assert launchpad_env(scout_env=name)["SCOUT_ENV"] == name
-    terms = realm(scout_env=name)["messageBundles"]["en"]["termsTitle"]
-    assert terms == f"{name} Terms of Use"
-
-
-@needs_flux_and_helm
-@pytest.mark.parametrize("name", YAML_TYPED)
-def test_product_name_reaches_the_charts_as_written(name):
-    assert launchpad_env(product_name=name)["PRODUCT_NAME"] == name
-    rendered = realm(product_name=name)
+def assert_realm_names(rendered, name):
     assert rendered["displayName"] == name
     profile = rendered["userProfile"]
     assert (
@@ -119,6 +107,22 @@ def test_product_name_reaches_the_charts_as_written(name):
     username = next(a for a in profile["attributes"] if a["name"] == "username")
     reserved = username["validations"]["pattern"]["error-message"]
     assert reserved == f"This username is reserved for {name}'s services."
+
+
+@needs_flux_and_helm
+@pytest.mark.parametrize("name", YAML_TYPED)
+def test_site_name_reaches_the_charts_as_written(name):
+    assert launchpad_env(scout_env=name)["SCOUT_ENV"] == name
+    rendered = realm(product_name="Example Imaging", scout_env=name)
+    assert rendered["messageBundles"]["en"]["termsTitle"] == f"{name} Terms of Use"
+    assert_realm_names(rendered, name)
+
+
+@needs_flux_and_helm
+@pytest.mark.parametrize("name", YAML_TYPED)
+def test_product_name_reaches_the_charts_as_written(name):
+    assert launchpad_env(product_name=name)["PRODUCT_NAME"] == name
+    assert_realm_names(realm(product_name=name, scout_env=""), name)
 
 
 def oauth2_proxy(**site):
@@ -161,23 +165,22 @@ def test_rollout_annotations_stay_strings(name):
 
 
 @needs_flux_and_helm
-def test_sign_in_page_names_the_platform():
-    page = pages(oauth2_proxy(product_name="Example Imaging"))["sign_in.html"]
-    assert "<title>Sign In | Example Imaging</title>" in page
-    assert "<h2>Welcome to Example Imaging</h2>" in page
+@pytest.mark.parametrize(
+    "site, shown", [("Example Site", "Example Site"), ("", "Example Imaging")]
+)
+def test_sign_in_page_names_the_site_else_the_platform(site, shown):
+    page = pages(oauth2_proxy(product_name="Example Imaging", scout_env=site))
+    assert f"<title>Sign In | {shown}</title>" in page["sign_in.html"]
+    assert f"<h2>Welcome to {shown}</h2>" in page["sign_in.html"]
+    assert f"Your {shown} account isn&rsquo;t active yet" in page["error.html"]
 
 
 @pytest.mark.parametrize("page", ["error.html", "sign_in.html"])
 def test_oauth2_proxy_pages_match_the_ansible_role(page):
     """The GitOps copy is the role's file with Flux placeholders where the role's deploy
-    task fills in the docs URL, the platform's name and the Terms of Use title."""
+    task fills in the docs URL and the site's name."""
     role = (REPO / "ansible" / "roles" / "oauth2-proxy" / "files" / page).read_text()
-    expected = (
-        role.replace(
-            "https://washu-scout.readthedocs.io/en/latest", "${scout_docs_url}"
-        )
-        .replace("XNAT Terms of Use", "\0 Terms of Use")
-        .replace("XNAT", "${product_name:=XNAT}")
-        .replace("\0", "${scout_env:=${product_name:=XNAT}}")
-    )
+    expected = role.replace(
+        "https://washu-scout.readthedocs.io/en/latest", "${scout_docs_url}"
+    ).replace("XNAT", "${scout_env:=${product_name:=XNAT}}")
     assert (DEPLOY / "base" / "oauth2-proxy" / page).read_text() == expected

@@ -189,7 +189,7 @@ function sortRows(list: Row[], col: SortCol, dir: SortDir): Row[] {
 type Confirm = null | 'promote' | 'demote' | 'offboard';
 
 interface DrawerProps {
-  productName: string;
+  siteName: string;
   user: Row;
   schema: AttrSchema[];
   groups: ManagedGroup[];
@@ -248,7 +248,7 @@ async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
 }
 
 function UserDrawer({
-  productName,
+  siteName,
   user,
   schema,
   groups,
@@ -515,7 +515,7 @@ function UserDrawer({
         {/* Footer: confirm prompt, or the primary save/approve action */}
         {confirm ? (
           <ConfirmFooter
-            productName={productName}
+            siteName={siteName}
             confirm={confirm}
             display={display}
             error={error}
@@ -585,7 +585,7 @@ function UserDrawer({
 
 // Confirm prompt shown in the drawer footer for the privileged actions.
 function ConfirmFooter({
-  productName,
+  siteName,
   confirm,
   display,
   error,
@@ -593,7 +593,7 @@ function ConfirmFooter({
   onCancel,
   onConfirm,
 }: {
-  productName: string;
+  siteName: string;
   confirm: Exclude<Confirm, null>;
   display: string;
   error: string | null;
@@ -603,17 +603,17 @@ function ConfirmFooter({
 }) {
   const copy = {
     promote: {
-      text: `Promote ${display} to admin? This grants full Keycloak realm-admin, not just ${productName} admin.`,
+      text: `Promote ${display} to admin? This grants full Keycloak realm-admin, not just ${siteName} admin.`,
       label: 'Promote',
       danger: false,
     },
     demote: {
-      text: `Remove ${display}'s admin role? They keep their ${productName} access.`,
+      text: `Remove ${display}'s admin role? They keep their ${siteName} access.`,
       label: 'Demote',
       danger: false,
     },
     offboard: {
-      text: `Remove all of ${display}'s ${productName} access? They return to the Pending list.`,
+      text: `Remove all of ${display}'s ${siteName} access? They return to the Pending list.`,
       label: 'Remove access',
       danger: true,
     },
@@ -772,7 +772,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'admin', label: 'Admins' },
 ];
 
-export default function UsersClient({ productName }: { productName: string }) {
+export default function UsersClient({ siteName }: { siteName: string }) {
   const { data: session, status } = useSession();
   const [schema, setSchema] = useState<AttrSchema[]>([]);
   const [groups, setGroups] = useState<ManagedGroup[]>([]);
@@ -1098,7 +1098,7 @@ export default function UsersClient({ productName }: { productName: string }) {
 
       {selected && (
         <UserDrawer
-          productName={productName}
+          siteName={siteName}
           user={selected}
           schema={schema}
           groups={groups}

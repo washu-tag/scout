@@ -113,7 +113,7 @@ actions:
     namespace: ALL
     ttlSeconds: 30
 
-# The platform's name in the page's title and text. Empty is XNAT.
+# The name users know the site by, in the page's title and text. Empty is XNAT.
 productName: XNAT
 
 # Env vars injected as REPORT_VIEWER_* - see scout_report_viewer.config.Settings.

@@ -84,7 +84,7 @@ The platform's name, XNAT when productName is empty.
 {{- end }}
 
 {{/*
-The site's name for titles, the platform's name when siteName is empty.
+The name users see: the site's, or the platform's when siteName is empty.
 */}}
 {{- define "keycloak-config-cli.siteName" -}}
 {{- include "keycloak-config-cli.checkedName" (list .Values.siteName "siteName") | default (include "keycloak-config-cli.productName" .) -}}

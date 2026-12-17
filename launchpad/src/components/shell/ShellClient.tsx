@@ -36,8 +36,7 @@ interface ShellClientProps {
   sections: ShellSection[];
   origin: Origin;
   unframed: string[];
-  productName: string;
-  environment: string;
+  siteName: string;
   docsUrl: string;
   notices: boolean;
   children: React.ReactNode;
@@ -90,7 +89,7 @@ function claimArrivalSignIn(): boolean {
   }
 }
 
-function SessionEnded({ productName, onSignIn }: { productName: string; onSignIn: () => void }) {
+function SessionEnded({ siteName, onSignIn }: { siteName: string; onSignIn: () => void }) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4 backdrop-blur-[1px]"
@@ -103,7 +102,7 @@ function SessionEnded({ productName, onSignIn }: { productName: string; onSignIn
           id="session-ended-title"
           className="text-lg font-semibold text-slate-900 dark:text-slate-100"
         >
-          Your {productName} session ended
+          Your {siteName} session ended
         </h2>
         <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
           Sign in again to keep working. Open apps reload afterwards.
@@ -165,8 +164,7 @@ export default function ShellClient({
   sections,
   origin,
   unframed,
-  productName,
-  environment,
+  siteName,
   docsUrl,
   notices,
   children,
@@ -688,8 +686,8 @@ export default function ShellClient({
           </button>
           <Link
             href="/"
-            title={`${productName} home`}
-            aria-label={`${productName} home`}
+            title={`${siteName} home`}
+            aria-label={`${siteName} home`}
             aria-current={pathname === '/' ? 'page' : undefined}
             onClick={closeMenus}
             className="flex h-11 min-w-0 items-center gap-2 rounded-lg px-1 no-underline hover:opacity-80 transition-opacity"
@@ -698,23 +696,21 @@ export default function ShellClient({
             <img src="/scout.svg" alt="" className="h-8 w-8 block dark:hidden" />
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/scout-dark.svg" alt="" className="h-8 w-8 hidden dark:block" />
-            <span className="truncate text-xs text-slate-400 dark:text-slate-500">
-              {environment}
-            </span>
+            <span className="truncate text-xs text-slate-400 dark:text-slate-500">{siteName}</span>
           </Link>
         </div>
         <nav
           id="scout-nav"
           ref={navRef}
-          aria-label={productName}
+          aria-label={siteName}
           className={`flex h-full w-[72px] flex-col items-center gap-1 overflow-y-auto border-r [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-slate-200 bg-white py-3 dark:border-slate-800 dark:bg-slate-900 max-sm:fixed max-sm:top-12 max-sm:bottom-0 max-sm:left-0 max-sm:z-30 max-sm:h-auto max-sm:w-72 max-sm:items-stretch max-sm:px-3 max-sm:shadow-xl ${
             drawerOpen ? '' : 'max-sm:hidden'
           }`}
         >
           <Link
             href="/"
-            title={`${productName} home`}
-            aria-label={`${productName} home`}
+            title={`${siteName} home`}
+            aria-label={`${siteName} home`}
             aria-current={pathname === '/' ? 'page' : undefined}
             onClick={closeMenus}
             className="mb-2 flex flex-col items-center gap-1 rounded-md no-underline hover:opacity-80 transition-opacity max-sm:hidden"
@@ -724,7 +720,7 @@ export default function ShellClient({
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/scout-dark.svg" alt="" className="h-9 w-9 hidden dark:block" />
             <span className="line-clamp-2 w-16 px-1 text-center text-[10px] leading-tight text-slate-400 dark:text-slate-500">
-              {environment}
+              {siteName}
             </span>
           </Link>
 
@@ -966,7 +962,7 @@ export default function ShellClient({
         )}
         <div className={`h-full overflow-y-auto ${appId ? 'hidden' : ''}`}>{children}</div>
       </main>
-      {ended && <SessionEnded productName={productName} onSignIn={signInAgain} />}
+      {ended && <SessionEnded siteName={siteName} onSignIn={signInAgain} />}
     </div>
   );
 }

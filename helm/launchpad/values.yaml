@@ -103,10 +103,11 @@ notifications:
   # keeps the launchpad's default, 60.
   rateLimit: ''
 
-# The platform's name in the brand label, tab titles, rail and dialogs. Empty is XNAT.
+# The platform's name, beside scoutEnv on the home page. Empty is XNAT.
 productName: XNAT
 
-# The site's name (e.g. "synthetic"), shown beside productName. Empty shows "local".
+# The site's name, on the home page and rail and in tab titles and dialogs. Empty shows
+# productName, and "local" beside it on the home page.
 scoutEnv: ''
 
 # Name of the institution/organization running this deployment, shown in the

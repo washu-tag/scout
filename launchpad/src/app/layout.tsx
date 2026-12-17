@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
 import AuthSessionProvider from '@/components/SessionProvider';
-import { productName } from '@/lib/site';
+import { siteName } from '@/lib/site';
 
 const geistSans = Geist({
   variable: '--font-geist-sans',
@@ -19,7 +19,7 @@ export const dynamic = 'force-dynamic';
 
 export function generateMetadata(): Metadata {
   return {
-    title: productName(),
+    title: siteName(),
     description:
       "A clinical insights platform brought to you by the Mallinckrodt Institute of Radiology's Translational AI Group (TAG) at Washington University.",
     icons: {

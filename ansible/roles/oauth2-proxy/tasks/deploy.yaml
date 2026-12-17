@@ -9,8 +9,8 @@
       delegate_to: localhost
 
     # The html files are Go templates rendered by oauth2-proxy, so they can't
-    # go through Jinja; rewrite their docs links to scout_docs_url, XNAT to
-    # scout_product_name and the Terms of Use title to the site's name instead.
+    # go through Jinja; rewrite their docs links to scout_docs_url and XNAT to
+    # scout_display_name instead.
     - name: Create ConfigMap for OAuth2 Proxy templates
       delegate_to: localhost
       no_log: true
@@ -24,7 +24,7 @@
             namespace: {{ oauth2_proxy_namespace }}
           data:
             '{{ item.path | basename }}': |-
-              {{ lookup("file", item.path) | replace(scout_docs_latest_url, scout_docs_url) | replace("XNAT", scout_product_name) | replace(scout_product_name ~ " Terms of Use", (scout_site_name or scout_product_name) ~ " Terms of Use") | indent(4) }}
+              {{ lookup("file", item.path) | replace(scout_docs_latest_url, scout_docs_url) | replace("XNAT", scout_display_name) | indent(4) }}
         kubeconfig: '{{ local_kubeconfig_yaml }}'
       register: oauth2_proxy_templates_configmap
       loop: '{{ oauth2_proxy_templates.files }}'
