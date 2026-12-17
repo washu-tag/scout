@@ -74,14 +74,16 @@ const along = (id: string) => {
 };
 
 /**
- * Images in slice order once their headers are read, running the way the first image to the last
- * did as they loaded; null when some can't be placed.
+ * Images in slice order once their headers are read, running the way most of them ran as they
+ * loaded, and smallest first when they don't lean either way; null when some can't be placed.
+ * Images at one position keep their loading order.
  */
 function sorted(ids: string[]) {
   const keyed = ids.map((id) => [id, along(id)] as const);
   if (keyed.some(([, k]) => k == null)) return null;
-  const order = [...keyed].sort((a, b) => a[1]! - b[1]!).map(([id]) => id);
-  return keyed[0][1]! > keyed[keyed.length - 1][1]! ? order.reverse() : order;
+  const trend = keyed.slice(1).reduce((s, [, k], i) => s + Math.sign(k! - keyed[i][1]!), 0);
+  const dir = trend < 0 ? -1 : 1;
+  return [...keyed].sort((a, b) => dir * (a[1]! - b[1]!)).map(([id]) => id);
 }
 
 export async function open(

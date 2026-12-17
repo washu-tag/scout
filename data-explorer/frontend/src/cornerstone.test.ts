@@ -132,5 +132,23 @@ describe('the Cornerstone viewer', async () => {
         [0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10].map((i) => `wadouri:/a/${i}.dcm`),
       );
     });
+
+    it('keeps images at one position in their loading order', async () => {
+      const at = [5, 5, 4, 4, 3, 3, 2, 2, 1, 1, 0];
+      cs.plane.at = (id) => at[file(id)];
+      await open(document.createElement('div'), { urls }, () => {});
+      await loaded();
+      expect(cs.vp.stacks).toHaveLength(1);
+    });
+
+    it('takes the direction from most of the series, not a stray image at one end', async () => {
+      const at = [10, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+      cs.plane.at = (id) => at[file(id)];
+      await open(document.createElement('div'), { urls }, () => {});
+      await loaded();
+      expect(cs.vp.stacks.at(-1)).toEqual(
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0].map((i) => `wadouri:/a/${i}.dcm`),
+      );
+    });
   });
 });
