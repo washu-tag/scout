@@ -37,9 +37,9 @@ stringData:
   DB_USER: superset
   DB_PASS: ${sq}${superset_postgres_password}${sq}
   DB_NAME: superset
-  REDIS_HOST: ${sq}${valkey_host}${sq}
+  REDIS_HOST: ${sq}${valkey_host:=valkey.${valkey_namespace}}${sq}
   REDIS_PORT: '6379'
-  REDIS_PROTO: ${sq}${valkey_scheme}${sq}
+  REDIS_PROTO: ${sq}${valkey_scheme:=redis}${sq}
   REDIS_PASSWORD: ${sq}${valkey_password}${sq}
   VALKEY_CACHE_PASSWORD: ${sq}${valkey_cache_superset_password}${sq}
   REDIS_DB: '0'

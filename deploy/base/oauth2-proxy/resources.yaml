@@ -5,7 +5,7 @@
 # so they live in the on-prem ingress edge (base/edge-on-prem, ADR 0035), not here --
 # an aws cluster has no Traefik CRDs to apply them against and uses ALB-native OIDC.
 # provider = keycloak-oidc (${keycloak_realm_url}); sessions in shared Valkey
-# (${valkey_host}), hence dependsOn valkey + keycloak-realm (needs the OIDC
+# (${valkey_namespace}), hence dependsOn valkey + keycloak-realm (needs the OIDC
 # clients from the realm import, not just Keycloak up).
 #
 # Fixed-name credential refs, rendered by the on-prem secrets-ready gate
@@ -85,7 +85,7 @@ spec:
         # Emit X-Auth-Request-Preferred-Username so forwardAuth forwards it upstream.
         set_xauthrequest = true
     # Redis-backed sessions in shared Valkey; password via fixed-name
-    # oauth2-proxy-redis Secret, standalone client to ${valkey_host}.
+    # oauth2-proxy-redis Secret, standalone client to the shared Valkey.
     sessionStorage:
       type: redis
       redis:
@@ -93,7 +93,7 @@ spec:
         passwordKey: redis-password
         clientType: standalone
         standalone:
-          connectionUrl: '${valkey_scheme}://${valkey_host}:6379'
+          connectionUrl: '${valkey_scheme:=redis}://${valkey_host:=valkey.${valkey_namespace}}:6379'
     ingress:
       enabled: true
       className: traefik
