@@ -130,17 +130,57 @@ class TestLogfmt:
 
 
 @pytest.mark.parametrize(
-    ("name", "value"),
+    ("name", "value", "changed"),
     [
-        pytest.param("ACCOUNT_SYNC", "true", id="account-sync-switch"),
-        pytest.param("ACCOUNT_SYNC_DRY_RUN", "maybe", id="account-sync-dry-run"),
-        pytest.param("NOT_A_SETTING", "x", id="any-other-name"),
+        pytest.param(
+            "ACCOUNT_SYNC", "true", {"account_sync": True}, id="account-sync-switch"
+        ),
+        pytest.param(
+            "ACCOUNT_SYNC_DRY_RUN",
+            "true",
+            {"account_sync_dry_run": True},
+            id="account-sync-dry-run",
+        ),
+        pytest.param("NOT_A_SETTING", "x", {}, id="any-other-name"),
     ],
 )
-def test_unknown_prefixed_variable_ignored(monkeypatch, name, value):
-    """An image older than a setting starts with the setting's variable set."""
+def test_unknown_prefixed_variable_ignored(monkeypatch, name, value, changed):
+    """An image older than a setting starts with the setting's variable set;
+    this image reads the account sync variables."""
     monkeypatch.setenv(f"{ENV_PREFIX}{name}", value)
-    assert Settings().model_dump() == Settings.model_construct().model_dump()
+    assert Settings().model_dump() == {
+        **Settings.model_construct().model_dump(),
+        **changed,
+    }
+
+
+@pytest.mark.parametrize(
+    ("variables", "expected"),
+    [
+        pytest.param({}, (False, False), id="both-off-by-default"),
+        pytest.param({"ACCOUNT_SYNC": " TRUE "}, (True, False), id="switch-on"),
+        pytest.param(
+            {"ACCOUNT_SYNC": "true", "ACCOUNT_SYNC_DRY_RUN": "true"},
+            (True, True),
+            id="switch-and-dry-run-on",
+        ),
+        pytest.param({"ACCOUNT_SYNC": "yes"}, "ACCOUNT_SYNC", id="switch-loose-value"),
+        pytest.param(
+            {"ACCOUNT_SYNC_DRY_RUN": "maybe"},
+            "ACCOUNT_SYNC_DRY_RUN",
+            id="dry-run-loose-value",
+        ),
+    ],
+)
+def test_account_sync_settings(monkeypatch, variables, expected):
+    for name, value in variables.items():
+        monkeypatch.setenv(f"{ENV_PREFIX}{name}", value)
+    if isinstance(expected, str):
+        with pytest.raises(SystemExit, match=f"{ENV_PREFIX}{expected}:"):
+            Settings()
+        return
+    s = Settings()
+    assert (s.account_sync, s.account_sync_dry_run) == expected
 
 
 def test_account_failure_tuning_is_not_a_setting():
