@@ -67,7 +67,10 @@
 
   function tell(frame, answer) {
     if (frame.contentWindow) {
-      frame.contentWindow.postMessage(Object.assign({ type: 'scout:viewer-fill' }, answer), viewerOrigin);
+      frame.contentWindow.postMessage(
+        Object.assign({ type: 'scout:viewer-fill' }, answer),
+        viewerOrigin,
+      );
     }
   }
 
@@ -104,12 +107,19 @@
     return true;
   }
 
-  window.addEventListener('message', function (e) {
-    var data = e.data;
-    if (e.origin !== viewerOrigin || !data || data.type !== 'scout:viewer-fill') return;
-    var frame = Array.prototype.find.call(document.querySelectorAll('iframe'), function (f) {
-      return f.contentWindow === e.source;
+  function frameOf(source) {
+    return Array.prototype.find.call(document.querySelectorAll('iframe'), function (f) {
+      return f.contentWindow === source;
     });
+  }
+
+  window.addEventListener('message', function (e) {
+    if (e.origin !== viewerOrigin) {
+      return;
+    }
+    var data = e.data;
+    if (!data || data.type !== 'scout:viewer-fill') return;
+    var frame = frameOf(e.source);
     if (!frame) return;
     var answer = { id: data.id };
     if (data.fill === true) {
