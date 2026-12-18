@@ -216,8 +216,8 @@ The AI understands the Scout [data schema](../reference/dataschema.md). Referenc
 Scout Chat maintains conversation context:
 
 ```
-User: How many patients have "pulmonary embolism" in the impression?
-Chat: There are 1,234 unique patients with pulmonary embolism mentioned.
+User: How many patients have "pulmonary embolism" in the impression since 2020?
+Chat: There are 1,234 unique patients with pulmonary embolism mentioned since 2020.
 
 User: What's the age distribution?
 Chat: [Shows breakdown by age group]
@@ -228,7 +228,7 @@ Chat: [Opens a new search in the viewer, narrowed to CTA studies]
 
 ### Specify Date Ranges
 
-Report lists and report text searches run faster over a date range. If you don't give one, chat asks which range to search. All years works too, but can take several minutes.
+Report lists and report text searches run faster over a date range. If you don't give one, chat asks which range to search and uses your answer for the rest of the conversation. All years works too, but can take several minutes. Searches for an uploaded list, named patients, or named reports don't need a range.
 
 ```
 How many reports from January 2024 to December 2024?
