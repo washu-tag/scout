@@ -34,9 +34,9 @@ and namespace use the `data-explorer` id too.
   The viewer takes a scan's images in the instance order XNAT recorded in the scan's catalog,
   or by file name where it recorded none, and once all have loaded puts them in slice order,
   unless a position holds more than one image.
-  The viewer fetches the image it opens on, and on a scan's page or in a worklist the 50 either
-  side of it. Once someone moves through the series, it fetches the rest of a series of up to
-  1,000 images, and the 50 either side of the one shown in a longer one: XNAT parses a scan's
+  The viewer fetches the image it opens on, then the rest of a series of up to 1,000 images, or
+  the 50 either side of the one shown in a longer one: on a scan's page or in a worklist straight
+  away, and on a session's page once someone moves through the series. XNAT parses a scan's
   whole catalog for each file it serves, so a long series costs it far more per image.
   A text file of up to 1 MiB (a log, a container's output) also opens in the page as plain text,
   read through the same path checks.

@@ -16,6 +16,7 @@ import type { ImageSource } from './types';
 export interface ViewState {
   index: number;
   count: number;
+  loaded: number;
   loading: boolean;
   width: number;
   center: number;
@@ -120,6 +121,7 @@ export async function open(
   const vp = re.getViewport(viewportId) as Types.IStackViewport;
   let closed = false;
   let fetching = 0;
+  let loaded = 0;
   const report = () => {
     if (closed) return;
     const range = vp.getProperties().voiRange;
@@ -129,6 +131,7 @@ export async function open(
     onState({
       index: vp.getCurrentImageIdIndex(),
       count: ids.length,
+      loaded,
       loading: fetching > 0,
       width: Math.round(wl.windowWidth),
       center: Math.round(wl.windowCenter),
@@ -173,11 +176,13 @@ export async function open(
     throw error;
   }
   vp.render();
+  loaded = 1;
   report();
   const opening = vp.getProperties().voiRange;
   let target = vp.getCurrentImageIdIndex();
   const requested = new Set([ids[target]]);
-  let reach = preload ? NEAR : 0;
+  const most = ids.length <= WHOLE ? ids.length : NEAR;
+  let reach = preload ? most : 0;
   const next = () => {
     for (let d = 0; d <= reach; d++)
       for (const id of [ids[target + d], ids[target - d]]) if (id && !requested.has(id)) return id;
@@ -191,6 +196,8 @@ export async function open(
     for (let id = next(); id && !closed; id = next()) {
       requested.add(id);
       await imageLoader.loadAndCacheImage(id).catch(() => null);
+      loaded++;
+      report();
     }
     fetching--;
     if (closed) return;
@@ -216,7 +223,7 @@ export async function open(
     if (closed) return;
     target = Math.max(0, Math.min(ids.length - 1, index));
     void vp.setImageIdIndex(target);
-    reach = ids.length <= WHOLE ? ids.length : NEAR;
+    reach = most;
     fill();
   };
   fill();

@@ -22,7 +22,7 @@ vi.mock('./cornerstone', () => ({
     calls.source.push(source);
     calls.options.push(options);
     report = onState;
-    onState({ index: 4, count: 10, loading: true, width: 1500, center: -600, zoom: 1 });
+    onState({ index: 4, count: 10, loaded: 3, loading: true, width: 1500, center: -600, zoom: 1 });
     // Moves as Cornerstone would, without reporting the new image, as when keys repeat fast.
     let at = 4;
     const go = (i: number) => calls.at.push((at = Math.max(0, Math.min(9, i))));
@@ -58,10 +58,12 @@ describe('the image viewer', () => {
     render(<ImageViewer ctx={ctx} session={session} scan={scan()} />);
     expect(await screen.findByText('5 / 10')).toBeInTheDocument();
     expect(screen.getByText('W 1500 · L -600 · 1.0×')).toBeInTheDocument();
-    expect(screen.getByText('Loading…')).toBeInTheDocument();
+    expect(screen.getByText('Loading 3 / 10')).toBeInTheDocument();
     expect(calls.source).toEqual([{ urls: ['/api/download/a/1.dcm'] }]);
     expect(screen.getByRole('button', { name: 'Lung' })).toHaveAttribute('aria-pressed', 'true');
-    act(() => report({ index: 4, count: 10, loading: false, width: 400, center: 40, zoom: 2 }));
+    act(() =>
+      report({ index: 4, count: 10, loaded: 6, loading: false, width: 400, center: 40, zoom: 2 }),
+    );
     expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
     expect(screen.getByText('W 400 · L 40 · 2.0×')).toBeInTheDocument();
   });

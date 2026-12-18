@@ -125,7 +125,19 @@ describe('the Cornerstone viewer', async () => {
       expect(loading).not.toContain(true);
     });
 
-    it('preloads the 50 images either side of the one it opens on when asked to', async () => {
+    it('preloads a whole series of up to 1,000 images when asked to, counting them as they load', async () => {
+      const states: { loaded: number; loading: boolean }[] = [];
+      await open(document.createElement('div'), { urls: series(1000) }, (s) => states.push(s), {
+        preload: true,
+      });
+      await loaded();
+      expect(fetched().slice(0, 3)).toEqual([500, 501, 499]);
+      expect(byPlace()).toEqual(range(0, 999));
+      expect(states.map((s) => s.loaded)).toContain(500);
+      expect(states.at(-1)).toMatchObject({ loaded: 1000, loading: false });
+    });
+
+    it('preloads only the 50 images either side of the one it opens on in a longer series', async () => {
       await open(document.createElement('div'), { urls: series(1201) }, () => {}, {
         preload: true,
       });

@@ -9,7 +9,8 @@ type Status = 'loading' | 'ready' | 'none' | 'failed';
 
 /**
  * A scan's images: scroll through the slices, window/level, zoom and pan. It loads the image it
- * opens on, with `preload` the images near it too, and more of the series once someone moves.
+ * opens on, then the rest of the series, or of a long one the images near the one shown: with
+ * `preload` straight away, and otherwise once someone moves.
  */
 export function ImageViewer(props: {
   ctx: Ctx;
@@ -169,7 +170,14 @@ function Stage({
               {' / '}
               {count}
             </span>
-            {view.loading && <span className="ov bl">Loading…</span>}
+            {view.loading && (
+              <span className="ov bl num">
+                {'Loading '}
+                {view.loaded}
+                {' / '}
+                {count}
+              </span>
+            )}
             <span className="ov br">{scan.modality || session.modality}</span>
           </>
         )}
