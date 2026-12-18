@@ -20,9 +20,48 @@ export function chatUrl(chatId: string): string {
 // per-click confirmation dialog.
 export function submitChatPrompt(text: string): void {
   if (window.parent === window || !_chatOrigin) return;
-  // A full-screen viewer hides the composer this fills.
+  // An enlarged viewer hides the composer this fills.
   if (document.fullscreenElement) void document.exitFullscreen();
+  if (_filled) void requestViewerFill(false);
   window.parent.postMessage({ type: 'input:prompt', text }, _chatOrigin);
+}
+
+// Chat's page script (open-webui files/viewer-fill.js) answers whether this
+// viewer now covers chat's page; no answer means it can't.
+const FILL_ANSWER_MS = 300;
+let _filled = false;
+const _fillListeners = new Set<(filled: boolean) => void>();
+
+export function isViewerFilled(): boolean {
+  return _filled;
+}
+
+export function onViewerFillChange(listener: (filled: boolean) => void): () => void {
+  _fillListeners.add(listener);
+  return () => {
+    _fillListeners.delete(listener);
+  };
+}
+
+export function requestViewerFill(fill: boolean): Promise<boolean> {
+  const origin = _chatOrigin;
+  if (window.parent === window || !origin) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const done = (filled: boolean) => {
+      clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      _filled = filled;
+      _fillListeners.forEach((l) => l(filled));
+      resolve(filled);
+    };
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== window.parent || e.origin !== origin) return;
+      if (e.data?.type === 'scout:viewer-fill') done(e.data.fill === true);
+    };
+    const timer = setTimeout(() => done(false), FILL_ANSWER_MS);
+    window.addEventListener('message', onMessage);
+    window.parent.postMessage({ type: 'scout:viewer-fill', fill }, origin);
+  });
 }
 
 export function buildFilterPrompt(searchId: string, filters: FilterState): string | null {

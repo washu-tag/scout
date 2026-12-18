@@ -2,3 +2,19 @@
 .max-w-\[58rem\] {
   max-width: max(58rem, 75%);
 }
+
+/* The report viewer covering the page (files/viewer-fill.js). Each element around it is raised too, since an iframe can't rise above the stacking contexts it sits in. */
+iframe[data-scout-fill] {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  z-index: 2147483647 !important;
+}
+
+[data-scout-fill-path] {
+  z-index: 2147483647 !important;
+}
