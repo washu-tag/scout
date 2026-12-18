@@ -278,7 +278,9 @@ def scan_events(paths) -> tuple[set[str], set[tuple[str, str]]]:
     `States.report` and `States.report_each`, the names `change_event`
     returns, and `event=<name>` in a direct `log` call. The second set holds
     (file, argument source) of each name argument that is neither a string
-    literal nor a call to `change_event`."""
+    literal nor a call to `change_event`, and of each argument of another
+    call that holds `event=` anywhere but the start of a leading string
+    literal."""
     names: set[str] = set()
     unread: set[tuple[str, str]] = set()
     for path in paths:
@@ -293,11 +295,12 @@ def scan_events(paths) -> tuple[set[str], set[tuple[str, str]]]:
             called = getattr(func, "attr", getattr(func, "id", None))
             position = NAME_POSITION.get(called)
             if position is None:
-                first = node.args[:1]
-                matched = [
-                    LOGGED_EVENT.match(str(getattr(a, "value", ""))) for a in first
-                ]
-                names |= {m.group(1) for m in matched if m}
+                for index, arg in enumerate(node.args):
+                    match = LOGGED_EVENT.match(str(getattr(arg, "value", "")))
+                    if match and index == 0:
+                        names.add(match.group(1))
+                    elif "event=" in ast.unparse(arg):
+                        unread.add((path.name, ast.unparse(arg)))
                 continue
             keyword = [k.value for k in node.keywords if k.arg == "name"]
             for arg in node.args[position : position + 1] or keyword:
@@ -328,10 +331,18 @@ def test_event_scan_reports_a_name_it_cannot_read(tmp_path):
         "event(logging.INFO, chosen)\n"
         "states.report(key, 1, logging.INFO, name=f'{kind}_failed')\n"
         "event(logging.INFO, change_event(action))\n"
+        "log.exception('event=direct')\n"
+        "log.warning(f'event=slow {kind}')\n"
+        "log.log(logging.WARNING, 'event=late')\n"
     )
     assert scan_events([source]) == (
-        {"known"},
-        {("module.py", "chosen"), ("module.py", "f'{kind}_failed'")},
+        {"known", "direct"},
+        {
+            ("module.py", "chosen"),
+            ("module.py", "f'{kind}_failed'"),
+            ("module.py", "f'event=slow {kind}'"),
+            ("module.py", "'event=late'"),
+        },
     )
 
 
