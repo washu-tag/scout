@@ -181,6 +181,7 @@ async def list_searches(
 )
 async def create_search(
     body: CreateSearchRequest,
+    request: Request,
     user: User = Depends(get_current_user),
     store: SearchStore = Depends(get_store),
 ) -> CreateSearchResponse:
@@ -202,10 +203,16 @@ async def create_search(
     search_id = new_search_id()
 
     async def run_sample(query: str) -> tuple[list[str], list[dict[str, Any]]]:
+        # A fresh handle per attempt; a retry cannot reuse a cancelled one.
+        handle = trino_client.QueryHandle()
         with metrics.time_trino("create_sample_query"):
             # safe: LLM-authored SQL wrapped as subquery, OPA is the AuthZ boundary
-            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-            return await trino_client.execute(query, user=user.sub)
+            return await trino_client.cancel_on_disconnect(
+                request.receive,
+                # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+                trino_client.execute(query, user=user.sub, handle=handle),
+                handle,
+            )
 
     # The sample query doubles as SQL validation: errors surface here before
     # we persist anything.
@@ -237,6 +244,8 @@ async def create_search(
                 f"SELECT s.* FROM ({scored_sql}){limit}",
                 f"SELECT s.* FROM ({sql}){limit}",
             )
+    except trino_client.ClientDisconnected:
+        raise HTTPException(status_code=499, detail="client disconnected")
     except Exception as exc:
         log.exception("trino sample query failed")
         raise HTTPException(

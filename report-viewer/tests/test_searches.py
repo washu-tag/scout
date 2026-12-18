@@ -107,6 +107,27 @@ def test_create_search_missing_primary_report_identifier_is_400(
     assert "primary_report_identifier" in r.text
 
 
+def test_create_search_cancels_its_query_when_the_caller_goes_away(
+    client, auth_headers, fake_trino, monkeypatch
+):
+    from scout_report_viewer import trino_client
+
+    handles = []
+
+    async def disconnected(receive, work, handle):
+        work.close()
+        handles.append(handle)
+        raise trino_client.ClientDisconnected
+
+    monkeypatch.setattr(trino_client, "cancel_on_disconnect", disconnected)
+    r = client.post("/api/searches", json={"sql": _SQL_HAPPY}, headers=auth_headers)
+
+    assert r.status_code == 499
+    assert len(handles) == 1, "a disconnect does not retry without evidence"
+    assert isinstance(handles[0], trino_client.QueryHandle)
+    assert client.get("/api/searches", headers=auth_headers).json() == []
+
+
 def test_create_search_missing_accession_number_is_400(
     client, auth_headers, fake_trino
 ):

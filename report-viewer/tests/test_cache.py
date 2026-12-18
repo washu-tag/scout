@@ -485,6 +485,26 @@ def test_create_runs_its_query_even_when_the_same_search_is_cached(
     assert [row["primary_report_identifier"] for row in r.json()["rows"]] == ["r-new"]
 
 
+def test_create_cancels_its_query_when_the_caller_goes_away(
+    client, auth_headers, fake_trino, env, monkeypatch
+):
+    handles = []
+
+    async def disconnected(receive, work, handle):
+        work.close()
+        handles.append(handle)
+        raise trino_client.ClientDisconnected
+
+    monkeypatch.setattr(trino_client, "cancel_on_disconnect", disconnected)
+    r = client.post("/api/searches", json={"sql": _SQL_SCORED}, headers=auth_headers)
+
+    assert r.status_code == 499
+    assert len(handles) == 1, "a disconnect does not retry without evidence"
+    assert isinstance(handles[0], trino_client.QueryHandle)
+    assert env.valkey.data == {}, "nothing is cached"
+    assert client.get("/api/searches", headers=auth_headers).json() == []
+
+
 def test_rows_skip_caching_after_a_transient_rewrite_failure(
     client, auth_headers, fake_trino, env
 ):
