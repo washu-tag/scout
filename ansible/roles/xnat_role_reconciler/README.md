@@ -196,7 +196,10 @@ Check the pod's events and last log lines, the two Secrets and the image; see A1
 ### A10 XNAT reads failing
 
 XNAT answered more than three reads in one hour with an error or an incomplete list. The
-metric `read_failures_total` names the `call`:
+metric `read_failures_total` names the `call`. A read that XNAT did not answer (a connection
+error, a timeout or status 502-504) is not counted when the two or more XNAT requests
+(reads or writes) sent right before the read also went unanswered: that failure starts
+or continues the back-off, and A2 covers the outage.
 
 - `holders`: `event=holder_read_failed`, or `event=full_read_list_failed step=holders`
   during a start-up fill or daily refresh. The reconciler plans from the last holder

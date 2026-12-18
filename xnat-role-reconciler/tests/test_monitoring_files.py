@@ -1,5 +1,6 @@
 """The Grafana alerts, the dashboard and the runbook name only what exists."""
 
+import ast
 import re
 from pathlib import Path
 
@@ -263,21 +264,79 @@ def test_alerts_and_dashboard_filter_by_the_charts_container_name():
         assert name in containers, (path_name, name)
 
 
-ACCOUNT_SYNC_EVENTS = (
-    "account_created",
-    "account_disabled",
-    "account_enabled",
-    "account_verified",
-    "account_blocked",
-    "account_planned",
-    "account_change_failed",
-    "account_change_dropped",
-    "approval_group_unavailable",
-    "profiles_read_failed",
-)
+NOT_ON_DASHBOARD = ("start", "shutdown")
+NAME_POSITION = {"event": 1, "report": 3, "report_each": 3}
+LOGGED_EVENT = re.compile(r"^event=(\w+)")
 
 
-@pytest.mark.parametrize("name", ACCOUNT_SYNC_EVENTS)
-def test_dashboard_log_panel_shows_account_sync_events(name):
+# The name argument that `States.report` and `States.report_each` forward.
+FORWARDED_NAMES = {("report.py", "name")}
+
+
+def scan_events(paths) -> tuple[set[str], set[tuple[str, str]]]:
+    """Event names the files log: the name argument of `event`,
+    `States.report` and `States.report_each`, the names `change_event`
+    returns, and `event=<name>` in a direct `log` call. The second set holds
+    (file, argument source) of each name argument that is neither a string
+    literal nor a call to `change_event`."""
+    names: set[str] = set()
+    unread: set[tuple[str, str]] = set()
+    for path in paths:
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.FunctionDef) and node.name == "change_event":
+                names |= {
+                    c.value for c in ast.walk(node) if isinstance(c, ast.Constant)
+                }
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            called = getattr(func, "attr", getattr(func, "id", None))
+            position = NAME_POSITION.get(called)
+            if position is None:
+                first = node.args[:1]
+                matched = [
+                    LOGGED_EVENT.match(str(getattr(a, "value", ""))) for a in first
+                ]
+                names |= {m.group(1) for m in matched if m}
+                continue
+            keyword = [k.value for k in node.keywords if k.arg == "name"]
+            for arg in node.args[position : position + 1] or keyword:
+                if isinstance(arg, ast.Constant):
+                    names.add(arg.value)
+                elif getattr(arg, "func", None) is None or (
+                    getattr(arg.func, "id", None) != "change_event"
+                ):
+                    unread.add((path.name, ast.unparse(arg)))
+    return names, unread
+
+
+def logged_events() -> set[str]:
+    names, unread = scan_events(SOURCE.glob("*.py"))
+    assert unread == FORWARDED_NAMES
+    return names
+
+
+def test_event_scan_finds_each_call_shape():
+    shapes = {"role_granted", "step_error", "account_verified", "backoff"}
+    assert shapes | set(NOT_ON_DASHBOARD) <= logged_events()
+
+
+def test_event_scan_reports_a_name_it_cannot_read(tmp_path):
+    source = tmp_path / "module.py"
+    source.write_text(
+        "event(logging.INFO, 'known')\n"
+        "event(logging.INFO, chosen)\n"
+        "states.report(key, 1, logging.INFO, name=f'{kind}_failed')\n"
+        "event(logging.INFO, change_event(action))\n"
+    )
+    assert scan_events([source]) == (
+        {"known"},
+        {("module.py", "chosen"), ("module.py", "f'{kind}_failed'")},
+    )
+
+
+def test_dashboard_log_panel_lists_every_event_the_code_logs():
     (listed,) = re.findall(r"event=\(([^)]*)\)", DASHBOARD.read_text())
-    assert name in listed.split("|")
+    names = listed.split("|")
+    assert len(names) == len(set(names))
+    assert set(names) == logged_events() - set(NOT_ON_DASHBOARD)

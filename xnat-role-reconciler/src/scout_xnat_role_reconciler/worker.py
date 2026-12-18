@@ -593,41 +593,45 @@ class Worker:
             self._succeeded(XNAT)
         except Unavailable as exc:
             if exc.service == XNAT:
-                self._read_unavailable(item, exc.status)
+                self._read_unavailable(item, exc.status, self._counted(exc))
             self._unavailable(exc)
         except (SigninRejected, SigninFailed) as exc:
             self._signin_wait(exc)
 
-    def _read_unavailable(self, item: Item | StepKind, status: int) -> None:
-        """Record an XNAT read that timed out or got 502-504 as a failed read."""
+    def _read_unavailable(
+        self, item: Item | StepKind, status: int, count: bool
+    ) -> None:
+        """Record an XNAT read that timed out or got 502-504 as a failed read;
+        `count` is whether `read_failures_total` counts it."""
         if isinstance(item, StepKind):
             read = self.full_read
             assert read is not None
             step = read.queue[0]
             if step.kind is StepKind.LINKS:
-                self._link_read_failed(step.name, status)
+                self._link_read_failed(step.name, status, count)
                 read.done(self.copy)
                 self._try_complete()
             else:
                 if step.kind is StepKind.ROLES:
                     self._roles_tried()
-                self._list_step_failed(read, step.kind, status)
+                self._list_step_failed(read, step.kind, status, count)
         elif item.change is not None or item.account is not None:
             return
         elif item.login:
-            self._link_read_failed(item.login, status)
+            self._link_read_failed(item.login, status, count)
         elif item.role:
             self._holder_read_failed(
-                item.role, status, self.awaiting.pop(item.role, None)
+                item.role, status, self.awaiting.pop(item.role, None), count
             )
         elif item.key == ROLES_READ:
-            self._roles_read_failed(status)
+            self._roles_read_failed(status, count)
         elif item.key == SETTINGS_READ:
             return
         elif item.key == PROFILES_READ:
-            self._profiles_read_failed(status)
+            self._profiles_read_failed(status, count)
         else:
-            self.metrics.read_failures.labels("logins").inc()
+            if count:
+                self.metrics.read_failures.labels("logins").inc()
             event(logging.WARNING, "login_list_failed", status=status)
 
     def _run_item(self, item: Item) -> bool:
@@ -663,12 +667,17 @@ class Worker:
             self._enqueue_links(login, Order.REMOVAL_WORK)
 
     def _holder_read_failed(
-        self, role: str, status: int, check: MappingCheck | None = None
+        self,
+        role: str,
+        status: int,
+        check: MappingCheck | None = None,
+        count: bool = True,
     ) -> None:
         """Plan from the last holder list read; before any, change nothing."""
         if check is not None and role in self.holders_ok:
             self._enqueue_plan(check)
-        self.metrics.read_failures.labels("holders").inc()
+        if count:
+            self.metrics.read_failures.labels("holders").inc()
         self.states.report(
             ("holder_read", role),
             status,
@@ -745,10 +754,11 @@ class Worker:
         self.states.current.pop(("link_read_failed", login), None)
         return True
 
-    def _link_read_failed(self, login: str, status: int) -> None:
+    def _link_read_failed(self, login: str, status: int, count: bool = True) -> None:
         self.copy.link_read_failed(login)
         self.last_attempt[("links", login)] = self.clock.now()
-        self.metrics.read_failures.labels("links").inc()
+        if count:
+            self.metrics.read_failures.labels("links").inc()
         self.states.report(
             ("link_read_failed", login),
             status,
@@ -766,8 +776,9 @@ class Worker:
         if not result.ok:
             self._roles_read_failed(result.status)
 
-    def _roles_read_failed(self, status: int) -> None:
-        self.metrics.read_failures.labels("roles").inc()
+    def _roles_read_failed(self, status: int, count: bool = True) -> None:
+        if count:
+            self.metrics.read_failures.labels("roles").inc()
         event(logging.WARNING, "roles_read_failed", status=status)
 
     def _pending_read(self) -> None:
@@ -820,9 +831,10 @@ class Worker:
         self.copy.flags_unknown()
         self.next_profiles_read = self.clock.now() + self.tuning.check_interval
 
-    def _profiles_read_failed(self, status: int) -> None:
+    def _profiles_read_failed(self, status: int, count: bool = True) -> None:
         self._profiles_unknown()
-        self.metrics.read_failures.labels("profiles").inc()
+        if count:
+            self.metrics.read_failures.labels("profiles").inc()
         self.states.report(
             ("profiles_read_failed",),
             status,
@@ -915,9 +927,10 @@ class Worker:
             del self.account_failures[(action, subject)]
 
     def _account_change(self, change: AccountChange) -> bool:
-        """Apply one account item; return whether it went to XNAT. While an
-        auth-link read has failed, every queued create item is dropped
-        unreported; the next Keycloak check plans them again as held."""
+        """Apply one account item; return whether it sent XNAT a request.
+        While an auth-link read has failed, every queued create item is
+        dropped unreported; the next Keycloak check plans them again as
+        held."""
         if change.action is AccountAction.CREATE and not creates_allowed(self.copy):
             self.queue = [
                 i
@@ -929,7 +942,8 @@ class Worker:
             change.user
         ):
             return False
-        if not self._settings_read() and not self._read_protected(account=change):
+        reads_settings = not self._settings_read()
+        if reads_settings and not self._read_protected(account=change):
             return True
         try:
             result = self.executor.apply_account(change, self._protected())
@@ -949,7 +963,7 @@ class Worker:
             result.error, (RequestFailed, BadResponse)
         ):
             raise result.error
-        return True
+        return reads_settings or result.xnat_sent
 
     def _account_result(self, change: AccountChange, result: AccountResult) -> None:
         """Record what one account item found, then report it."""
@@ -1062,7 +1076,7 @@ class Worker:
         try:
             result = self.executor.protected()
         except Exception as exc:
-            if isinstance(exc, Unavailable):
+            if isinstance(exc, Unavailable) and self._counted(exc):
                 self.metrics.read_failures.labels("settings").inc()
             self._drop_changes()
             raise
@@ -1149,8 +1163,11 @@ class Worker:
             for check in self.result.checks:
                 self._plan(check)
 
-    def _list_step_failed(self, read: FullRead, kind: StepKind, status: int) -> None:
-        self.metrics.read_failures.labels(STEP_READS[kind]).inc()
+    def _list_step_failed(
+        self, read: FullRead, kind: StepKind, status: int, count: bool = True
+    ) -> None:
+        if count:
+            self.metrics.read_failures.labels(STEP_READS[kind]).inc()
         read.list_failed(
             self.clock.now(),
             self.tuning.check_interval,
@@ -1200,6 +1217,11 @@ class Worker:
         if wait.delay is not None:
             event(logging.INFO, "backoff_end", service=service)
         self.waits[service] = Wait()
+
+    def _counted(self, exc: Unavailable) -> bool:
+        """A failure that starts or continues the back-off is not counted as
+        a failed read: the back-off gauge reports the outage."""
+        return self.streak[exc.service] + 1 < FAILURES_BEFORE_BACKOFF
 
     def _unavailable(self, exc: Unavailable) -> None:
         service = exc.service
