@@ -5,6 +5,7 @@ may read."""
 import asyncio
 import html
 import re
+import xml.etree.ElementTree as ElementTree
 from urllib.parse import quote, unquote
 
 from fastapi import HTTPException
@@ -23,6 +24,7 @@ _KIND_RANK = {"scan": 0, "session": 1, "reconstruction": 2, "assessor": 3}
 # Files in a DICOM resource that aren't images.
 _NOT_IMAGES = re.compile(r"\.(?:xml|txt|json|gif|png|jpe?g)$", re.IGNORECASE)
 _LEADING_NUMBER = re.compile(r"^\s*[-+]?(\d+(\.\d*)?|\.\d+)")
+_CATALOG_ENTRY = "{http://nrg.wustl.edu/catalog}entry"
 
 
 def _session(session: str) -> str:
@@ -53,6 +55,26 @@ def _leading(value: str) -> float:
 
 def _natural(name: str) -> list:
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
+
+
+def _in_instance_order(catalog: bytes) -> list[str] | None:
+    """A resource catalog's files in the instance order XNAT recorded as it archived them, the
+    rest after them by name; None unless every entry names its file by a path inside the
+    resource."""
+    try:
+        root = ElementTree.fromstring(catalog)
+    except ElementTree.ParseError:
+        return None
+    entries = [
+        (e.get("URI") or "", e.get("instanceNumber")) for e in root.iter(_CATALOG_ENTRY)
+    ]
+    if not entries or any(not u or u.startswith("/") or "://" in u for u, _ in entries):
+        return None
+    numbered = {u: int(n) for u, n in entries if n and n.lstrip("-").isdigit()}
+    return sorted(
+        (u for u, _ in entries),
+        key=lambda u: (u not in numbered, numbered.get(u, 0), _natural(u)),
+    )
 
 
 async def scans(settings: Settings, token: str, session: str) -> list[dict]:
@@ -101,8 +123,8 @@ async def scan_resources(
 
 
 async def images(settings: Settings, token: str, session: str, scan: str) -> list[str]:
-    """Where the page downloads a scan's DICOM images from, in instance order as their names
-    sort, or none without a DICOM resource."""
+    """Where the page downloads a scan's DICOM images from, in the instance order XNAT recorded
+    in the resource's catalog or else by name; none without a DICOM resource."""
     path = f"/data/experiments/{_session(session)}/scans/{_scan(scan)}/resources"
     resources = [_resource(x) for x in await xnat.rows(settings, token, path, {})]
     dicom = next((r for r in resources if r["label"] == "DICOM"), None) or next(
@@ -115,13 +137,19 @@ async def images(settings: Settings, token: str, session: str, scan: str) -> lis
     )
     if not dicom or not re.fullmatch(xnat.LABEL, dicom["label"]):
         return []
-    base = f"{path}/{dicom['label']}/files"
-    names = [
-        uri[uri.index("/files/") + 7 :]
-        for f in await xnat.rows(settings, token, base, {})
-        if "/files/" in (uri := str(f.get("URI") or ""))
-    ]
-    shown = sorted((n for n in names if not _NOT_IMAGES.search(n)), key=_natural)
+    base = f"{path}/{dicom['label']}"
+    catalog, _ = await xnat.fetch(
+        settings, token, base, {"format": "xml"}, settings.max_json_bytes
+    )
+    names = _in_instance_order(catalog)
+    if names is None:
+        listed = [
+            unquote(uri[uri.index("/files/") + 7 :])
+            for f in await xnat.rows(settings, token, f"{base}/files", {})
+            if "/files/" in (uri := str(f.get("URI") or ""))
+        ]
+        names = sorted(listed, key=_natural)
+    shown = [quote(n) for n in names if not _NOT_IMAGES.search(n)]
     url = "/api/download" + quote(
         f"/data/experiments/{session}/scans/{scan}/resources/{dicom['label']}/files",
         safe="/",

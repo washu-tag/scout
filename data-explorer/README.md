@@ -31,6 +31,9 @@ and namespace use the `data-explorer` id too.
   bundled). A SEG, RTSTRUCT or SR scan shows as its kind and DICOM file count instead of images;
   the scan it was drawn on is the session's scan whose series its header refers to, and is left
   unknown where the header can't be read or names none.
+  The viewer takes a scan's images in the instance order XNAT recorded in the scan's catalog,
+  or by file name where it recorded none, and once all have loaded puts them in slice order,
+  unless a position holds more than one image.
   The viewer fetches the image it opens on, and on a scan's page or in a worklist the 50 either
   side of it. Once someone moves through the series, it fetches the rest of a series of up to
   1,000 images, and the 50 either side of the one shown in a longer one: XNAT parses a scan's

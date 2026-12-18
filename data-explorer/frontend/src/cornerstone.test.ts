@@ -197,8 +197,8 @@ describe('the Cornerstone viewer', async () => {
       );
     });
 
-    it('keeps images at one position in their loading order', async () => {
-      const at = [5, 5, 4, 4, 3, 3, 2, 2, 1, 1, 0];
+    it('keeps the loading order of a series with more than one image at a position', async () => {
+      const at = [5, 4, 3, 2, 1, 0, 5, 4, 3, 2, 1];
       cs.plane.at = (id) => at[file(id)];
       await browse();
       await loaded();
