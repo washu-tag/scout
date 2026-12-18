@@ -36,6 +36,8 @@ export interface Viewer {
 
 const SAMPLE = 'sample';
 const PREFETCH = 6;
+// Millimetres along the slice normal.
+const SAME_POSITION = 0.01;
 const samples = new Map<string, (i: number) => ArrayBuffer>();
 let engine: RenderingEngine | null = null;
 let made = 0;
@@ -75,12 +77,15 @@ const along = (id: string) => {
 
 /**
  * Images in slice order once their headers are read, running the way most of them ran as they
- * loaded, and smallest first when they don't lean either way; null when some can't be placed.
- * Images at one position keep their loading order.
+ * loaded, and smallest first when they don't lean either way; null when some can't be placed,
+ * or when the series holds more than one image at a position, as repeated acquisitions and
+ * multi-echo or diffusion series do, so it keeps the order it loaded in.
  */
 function sorted(ids: string[]) {
   const keyed = ids.map((id) => [id, along(id)] as const);
   if (keyed.some(([, k]) => k == null)) return null;
+  const at = keyed.map(([, k]) => k!).sort((a, b) => a - b);
+  if (at.some((k, i) => i > 0 && k - at[i - 1] < SAME_POSITION)) return null;
   const trend = keyed.slice(1).reduce((s, [, k], i) => s + Math.sign(k! - keyed[i][1]!), 0);
   const dir = trend < 0 ? -1 : 1;
   return [...keyed].sort((a, b) => dir * (a[1]! - b[1]!)).map(([id]) => id);

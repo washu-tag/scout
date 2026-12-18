@@ -31,6 +31,9 @@ and namespace use the `data-explorer` id too.
   bundled). A SEG, RTSTRUCT or SR scan shows as its kind and DICOM file count instead of images;
   the scan it was drawn on is the session's scan whose series its header refers to, and is left
   unknown where the header can't be read or names none.
+  The viewer takes a scan's images in the instance order XNAT recorded in the scan's catalog,
+  or by file name where it recorded none, and once all have loaded puts them in slice order,
+  unless a position holds more than one image.
   A text file of up to 1 MiB (a log, a container's output) also opens in the page as plain text,
   read through the same path checks.
 - Each page reads only what it shows, from XNAT as the signed-in user (`search.py`,
