@@ -65,9 +65,6 @@ persistentConfig:
   enable_follow_up_generation: null
   # OWUI's session JWT lifetime, e.g. '28800s'. Empty = skip.
   jwt_expires_in: ''
-  # Merged into OWUI's default interface settings, e.g. {widescreenMode: true}.
-  # A user's own choice still wins. Empty = skip.
-  default_interface_settings: {}
 
 # OWUI Functions (filter / pipe / action). Each entry mirrors the inventory
 # shape: id, name, description, source_file (a filename in files/payloads/),
