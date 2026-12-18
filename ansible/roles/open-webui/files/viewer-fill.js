@@ -1,20 +1,46 @@
-// Lets the report viewer embedded in a chat message cover this page and go back
-// ({type: 'scout:viewer-fill', fill}). It answers whether the viewer now covers
-// the page, so where this page's layout prevents it, the viewer can fall back to
-// full screen. Only the viewer's own frame can ask, and only for itself.
+// Lets the report viewer embedded in a chat message cover this page and go back.
+// A viewer sends {type: 'scout:viewer-fill', id, fill}: fill true or false to
+// change it, or no fill to ask whether this page can (canFill). Each answer
+// carries the request's id and whether the viewer now covers the page; a viewer
+// that loses the page to another is told so. Only report-viewer's own frames can
+// ask, and only about themselves. A frame that loads a new page is let go.
 (function () {
   var viewerOrigin = 'https://report-viewer.${server_hostname}';
   var filled = null;
+  var marked = [];
   var observer = null;
+  var styled = false;
 
-  function restore() {
-    if (observer) observer.disconnect();
-    observer = null;
-    filled = null;
-    document.querySelectorAll('[data-scout-fill], [data-scout-fill-path]').forEach(function (n) {
+  function addStyle() {
+    if (styled) return;
+    styled = true;
+    var style = document.createElement('style');
+    // An iframe can't rise above the stacking contexts it sits in, so each
+    // element around it is raised too.
+    style.textContent =
+      'iframe[data-scout-fill] { position: fixed !important; inset: 0 !important;' +
+      ' width: 100% !important; height: 100% !important; max-width: none !important;' +
+      ' margin: 0 !important; border-radius: 0 !important; z-index: 2147483647 !important; }' +
+      ' [data-scout-fill-path] { z-index: 2147483647 !important; }';
+    document.head.appendChild(style);
+  }
+
+  function mark(frame) {
+    addStyle();
+    frame.setAttribute('data-scout-fill', '');
+    marked.push(frame);
+    for (var n = frame.parentElement; n && n !== document.documentElement; n = n.parentElement) {
+      n.setAttribute('data-scout-fill-path', '');
+      marked.push(n);
+    }
+  }
+
+  function unmark() {
+    marked.forEach(function (n) {
       n.removeAttribute('data-scout-fill');
       n.removeAttribute('data-scout-fill-path');
     });
+    marked = [];
   }
 
   function covers(frame) {
@@ -31,33 +57,71 @@
     return true;
   }
 
-  function fill(frame) {
-    restore();
-    frame.setAttribute('data-scout-fill', '');
-    for (var n = frame.parentElement; n && n !== document.documentElement; n = n.parentElement) {
-      n.setAttribute('data-scout-fill-path', '');
+  // Marked and unmarked in one task, so nothing is painted in between.
+  function canCover(frame) {
+    mark(frame);
+    var ok = covers(frame);
+    unmark();
+    return ok;
+  }
+
+  function tell(frame, answer) {
+    if (frame.contentWindow) {
+      frame.contentWindow.postMessage(Object.assign({ type: 'scout:viewer-fill' }, answer), viewerOrigin);
     }
+  }
+
+  function onLoad() {
+    release();
+  }
+
+  function release() {
+    if (observer) observer.disconnect();
+    observer = null;
+    if (filled) filled.removeEventListener('load', onLoad);
+    filled = null;
+    unmark();
+  }
+
+  function fill(frame) {
+    if (filled === frame) return true;
+    if (filled) {
+      var previous = filled;
+      release();
+      tell(previous, { fill: false });
+    }
+    mark(frame);
     if (!covers(frame)) {
-      restore();
+      unmark();
       return false;
     }
     filled = frame;
+    frame.addEventListener('load', onLoad);
     observer = new MutationObserver(function () {
-      if (filled && !filled.isConnected) restore();
+      if (filled && !filled.isConnected) release();
     });
     observer.observe(document.body, { childList: true, subtree: true });
     return true;
   }
 
   window.addEventListener('message', function (e) {
-    if (e.origin !== viewerOrigin || !e.data || e.data.type !== 'scout:viewer-fill') return;
+    var data = e.data;
+    if (e.origin !== viewerOrigin || !data || data.type !== 'scout:viewer-fill') return;
     var frame = Array.prototype.find.call(document.querySelectorAll('iframe'), function (f) {
       return f.contentWindow === e.source;
     });
     if (!frame) return;
-    var now = false;
-    if (e.data.fill === true) now = fill(frame);
-    else if (filled === frame) restore();
-    e.source.postMessage({ type: 'scout:viewer-fill', fill: now }, e.origin);
+    var answer = { id: data.id };
+    if (data.fill === true) {
+      answer.fill = fill(frame);
+      if (!answer.fill) answer.canFill = false;
+    } else if (data.fill === false) {
+      if (filled === frame) release();
+      answer.fill = false;
+    } else {
+      answer.fill = filled === frame;
+      answer.canFill = filled !== null || canCover(frame);
+    }
+    e.source.postMessage(Object.assign({ type: 'scout:viewer-fill' }, answer), e.origin);
   });
 })();

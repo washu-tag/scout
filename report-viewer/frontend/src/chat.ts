@@ -4,6 +4,7 @@ let _chatOrigin = '';
 
 export function setChatOrigin(origin: string): void {
   _chatOrigin = origin;
+  startViewerFill();
 }
 
 export function chatOrigin(): string {
@@ -22,46 +23,68 @@ export function submitChatPrompt(text: string): void {
   if (window.parent === window || !_chatOrigin) return;
   // An enlarged viewer hides the composer this fills.
   if (document.fullscreenElement) void document.exitFullscreen();
-  if (_filled) void requestViewerFill(false);
+  if (_fill.filled) void requestViewerFill(false);
   window.parent.postMessage({ type: 'input:prompt', text }, _chatOrigin);
 }
 
-// Chat's page script (open-webui files/viewer-fill.js) answers whether this
-// viewer now covers chat's page; no answer means it can't.
-const FILL_ANSWER_MS = 300;
-let _filled = false;
-const _fillListeners = new Set<(filled: boolean) => void>();
+// Chat's page script (open-webui files/viewer-fill.js) can cover chat's page
+// with this viewer. Asked once on load whether it can; its answers, and its
+// word when another viewer takes over, set the state here.
+export type ViewerFill = { canFill: boolean; filled: boolean; pending: boolean };
+let _fill: ViewerFill = { canFill: false, filled: false, pending: false };
+let _nextFillId = 0;
+const _fillAnswers = new Map<number, (filled: boolean) => void>();
+const _fillListeners = new Set<(fill: ViewerFill) => void>();
 
-export function isViewerFilled(): boolean {
-  return _filled;
+function updateFill(next: Partial<ViewerFill>): void {
+  _fill = { ..._fill, ...next };
+  _fillListeners.forEach((l) => l(_fill));
 }
 
-export function onViewerFillChange(listener: (filled: boolean) => void): () => void {
+function onFillMessage(e: MessageEvent): void {
+  if (e.source !== window.parent || e.origin !== _chatOrigin) return;
+  const data = e.data;
+  if (data?.type !== 'scout:viewer-fill') return;
+  const answer = _fillAnswers.get(data.id);
+  _fillAnswers.delete(data.id);
+  updateFill({
+    filled: data.fill === true,
+    ...(typeof data.canFill === 'boolean' ? { canFill: data.canFill } : {}),
+    pending: _fillAnswers.size > 0,
+  });
+  answer?.(data.fill === true);
+}
+
+function askChatToFill(fill?: boolean): Promise<boolean> {
+  const id = ++_nextFillId;
+  return new Promise((resolve) => {
+    _fillAnswers.set(id, resolve);
+    window.parent.postMessage({ type: 'scout:viewer-fill', id, fill }, _chatOrigin);
+  });
+}
+
+function startViewerFill(): void {
+  if (window.parent === window || !_chatOrigin) return;
+  window.addEventListener('message', onFillMessage);
+  void askChatToFill();
+}
+
+export function viewerFill(): ViewerFill {
+  return _fill;
+}
+
+export function onViewerFillChange(listener: (fill: ViewerFill) => void): () => void {
   _fillListeners.add(listener);
   return () => {
     _fillListeners.delete(listener);
   };
 }
 
+// Resolves with whether the viewer now covers chat's page.
 export function requestViewerFill(fill: boolean): Promise<boolean> {
-  const origin = _chatOrigin;
-  if (window.parent === window || !origin) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const done = (filled: boolean) => {
-      clearTimeout(timer);
-      window.removeEventListener('message', onMessage);
-      _filled = filled;
-      _fillListeners.forEach((l) => l(filled));
-      resolve(filled);
-    };
-    const onMessage = (e: MessageEvent) => {
-      if (e.source !== window.parent || e.origin !== origin) return;
-      if (e.data?.type === 'scout:viewer-fill') done(e.data.fill === true);
-    };
-    const timer = setTimeout(() => done(false), FILL_ANSWER_MS);
-    window.addEventListener('message', onMessage);
-    window.parent.postMessage({ type: 'scout:viewer-fill', fill }, origin);
-  });
+  if (!_fill.canFill) return Promise.resolve(false);
+  updateFill({ pending: true });
+  return askChatToFill(fill);
 }
 
 export function buildFilterPrompt(searchId: string, filters: FilterState): string | null {

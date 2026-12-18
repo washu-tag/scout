@@ -32,7 +32,7 @@ import {
   type FilterState,
 } from '../api/client';
 import { HEIGHT_COMPACT, HEIGHT_EXPANDED, setHeight as setIframeHeight } from '../iframeHeight';
-import { buildFilterPrompt, isViewerFilled, onViewerFillChange, requestViewerFill } from '../chat';
+import { buildFilterPrompt, onViewerFillChange, requestViewerFill, viewerFill } from '../chat';
 import { useChatPrompt } from '../ChatPrompt';
 import { LoadingSpinner, QueryProgressInline, useLoadingProgress } from '../QueryProgress';
 import { EvidenceFilterChips } from './searchDetail/EvidenceFilterChips';
@@ -255,9 +255,9 @@ export default function SearchDetailPage() {
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
-  const [filled, setFilled] = useState(isViewerFilled);
-  useEffect(() => onViewerFillChange(setFilled), []);
-  const enlarged = filled || fullscreen || iframeExpanded;
+  const [fill, setFill] = useState(viewerFill);
+  useEffect(() => onViewerFillChange(setFill), []);
+  const enlarged = fill.filled || fullscreen || iframeExpanded;
   const expanderLabel = fullscreen
     ? 'Exit full screen'
     : enlarged
@@ -1277,15 +1277,22 @@ export default function SearchDetailPage() {
               <button
                 ref={expanderRef}
                 type="button"
+                disabled={fill.pending}
                 onClick={async () => {
                   if (document.fullscreenElement) return void document.exitFullscreen();
-                  if (filled) return void requestViewerFill(false);
+                  if (fill.filled) return void requestViewerFill(false);
                   if (iframeExpanded) {
                     setIframeExpanded(false);
                     return setIframeHeight(HEIGHT_COMPACT);
                   }
                   if (await requestViewerFill(true)) return;
-                  if (canFullscreen) return void document.documentElement.requestFullscreen();
+                  if (canFullscreen) {
+                    try {
+                      return await document.documentElement.requestFullscreen();
+                    } catch {
+                      // Refused: grow the iframe instead.
+                    }
+                  }
                   setIframeExpanded(true);
                   setIframeHeight(HEIGHT_EXPANDED);
                 }}
