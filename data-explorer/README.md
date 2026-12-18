@@ -15,7 +15,8 @@ and namespace use the `data-explorer` id too.
   side they run on; the `Api` and the user say what differs.
 - `backend/data_explorer_app/` is a FastAPI app, one router per area under `routes/`: its own
   Keycloak sign-in, and reads that give the page what it shows of XNAT already shaped (a
-  session's scans, files, thumbnails and DICOM header, a project's people, the prearchive), all
+  session's scans, files, thumbnails, snapshots and DICOM header, a project's people, the
+  prearchive), all
   sending only the signed-in user's token for XNAT (`xnat-audience`, got by token exchange). The
   page has no general way to XNAT: every XNAT path the backend reads is on an allowlist. No service account. Its writes to XNAT, each as the signed-in user so XNAT
   decides who may: adding and removing project members, archiving or deleting a session in the
@@ -26,7 +27,7 @@ and namespace use the `data-explorer` id too.
   client scope, the sign-in requests it, and the role arrives in the app's own access token.
   Sample mode shows them unless the address has `?legacy=0`.
   The image viewer reads a scan's DICOM files the same way and draws them with Cornerstone3D,
-  loaded only when a viewer first shows; it decodes compressed files with WebAssembly in a
+  loaded only when a viewer first draws one; it decodes compressed files with WebAssembly in a
   worker, which is all the page's CSP allows beyond its own scripts, styles and fonts (Geist is
   bundled). A SEG, RTSTRUCT or SR scan shows as its kind and DICOM file count instead of images;
   the scan it was drawn on is the session's scan whose series its header refers to, and is left
@@ -34,10 +35,13 @@ and namespace use the `data-explorer` id too.
   The viewer takes a scan's images in the instance order XNAT recorded in the scan's catalog,
   or by file name where it recorded none, and once all have loaded puts them in slice order,
   unless a position holds more than one image.
-  The viewer fetches the image it opens on, then the rest of a series of up to 1,000 images, or
-  the 50 either side of the one shown in a longer one: on a scan's page or in a worklist straight
-  away, and on a session's page once someone moves through the series. XNAT parses a scan's
-  whole catalog for each file it serves, so a long series costs it far more per image.
+  On a scan's page or in a worklist, the viewer fetches the image it opens on straight away, then
+  the rest of a series of up to 1,000 images, or the 50 either side of the one shown in a longer
+  one. On a session's page it shows XNAT's snapshot of the scan's middle image, which XNAT renders
+  on the first request and keeps in the scan's SNAPSHOTS resource; it fetches the image shown
+  once someone moves, windows or zooms, and the rest once someone moves through the series. XNAT
+  parses a scan's whole catalog for each file it serves, so a long series costs it far more per
+  image.
   A text file of up to 1 MiB (a log, a container's output) also opens in the page as plain text,
   read through the same path checks.
 - Each page reads only what it shows, from XNAT as the signed-in user (`search.py`,

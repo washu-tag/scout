@@ -1088,6 +1088,7 @@ export function sampleApi(): Api {
       }
       return thumbs.get(key)!;
     },
+    snapshot: () => null,
     recent: () => {
       const r = readRecent();
       return r.length ? r : db.recent;

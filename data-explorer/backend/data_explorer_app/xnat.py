@@ -36,7 +36,7 @@ ALLOWED_PATHS = [
         r"^/data/prearchive/projects$",
         rf"^/data/prearchive/projects/{ID}/{ID}/{ID}/logs$",
         r"^/data/services/dicomdump$",
-        rf"^/xapi/experiments/{ID}/scan/{LABEL}/thumbnail$",
+        rf"^/xapi/experiments/{ID}/scan/{LABEL}/(thumbnail|snapshot)$",
     )
 ]
 ALLOWED_PARAMS = {

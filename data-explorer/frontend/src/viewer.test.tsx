@@ -42,8 +42,11 @@ vi.mock('./cornerstone', () => ({
 const session = { id: 'E1', label: 'S1_CT1', modality: 'CT' } as Session;
 const scan = (over: Partial<Scan> = {}): Scan =>
   ({ id: '2', desc: 'AXIAL CHEST', type: 'CHEST', modality: 'CT', frames: 10, ...over }) as Scan;
-const ctxWith = (images: (s: string, sc: Scan) => Promise<ImageSource | null>) =>
-  ({ api: { images } }) as unknown as Ctx;
+const ctxWith = (
+  images: (s: string, sc: Scan) => Promise<ImageSource | null>,
+  snapshot: (s: string, sc: Scan) => string | null = () => null,
+) => ({ api: { images, snapshot } }) as unknown as Ctx;
+const ten = Array.from({ length: 10 }, (_, i) => `/a/${i}.dcm`);
 
 describe('the image viewer', () => {
   beforeEach(() => {
@@ -68,12 +71,73 @@ describe('the image viewer', () => {
     expect(screen.getByText('W 400 · L 40 · 2.0×')).toBeInTheDocument();
   });
 
-  it('preloads images only where it is told to', async () => {
-    const ctx = ctxWith(async () => ({ urls: ['/a.dcm'] }));
+  it('preloads images only where it is told to, and asks for a snapshot only where it does not', async () => {
+    const snapshot = vi.fn<(s: string, sc: Scan) => string | null>(() => null);
+    const ctx = ctxWith(async () => ({ urls: ['/a.dcm'] }), snapshot);
     render(<ImageViewer ctx={ctx} session={session} scan={scan()} />);
     render(<ImageViewer ctx={ctx} session={session} scan={scan({ id: '3' })} preload />);
     await screen.findByLabelText('Image 5 of 10, scan 3');
     expect(calls.options).toEqual([{ preload: undefined }, { preload: true }]);
+    expect(snapshot.mock.calls.map(([, s]) => s.id)).toEqual(['2']);
+  });
+
+  it("shows XNAT's snapshot of a scan until someone moves, then loads its images", async () => {
+    const { container } = render(
+      <ImageViewer
+        ctx={ctxWith(
+          async () => ({ urls: ten }),
+          () => '/snap.gif',
+        )}
+        session={session}
+        scan={scan()}
+      />,
+    );
+    const snap = container.querySelector('img.stage-snap')!;
+    expect(snap).toHaveAttribute('src', '/snap.gif');
+    fireEvent.load(snap);
+    const stage = await screen.findByLabelText('Image 6 of 10, scan 2');
+    expect(screen.getByText('6 / 10')).toBeInTheDocument();
+    expect(screen.queryByText(/^W /)).not.toBeInTheDocument();
+    expect(calls.source).toEqual([]);
+    fireEvent.keyDown(stage, { key: 'ArrowDown' });
+    expect(await screen.findByText('W 1500 · L -600 · 1.0×')).toBeInTheDocument();
+    expect(calls.source).toEqual([{ urls: ten }]);
+    expect(calls.at).toEqual([5]);
+    expect(container.querySelector('img.stage-snap')).toBeNull();
+  });
+
+  it('loads the images when someone picks a window on the snapshot, and applies it', async () => {
+    const { container } = render(
+      <ImageViewer
+        ctx={ctxWith(
+          async () => ({ urls: ten }),
+          () => '/snap.gif',
+        )}
+        session={session}
+        scan={scan()}
+      />,
+    );
+    fireEvent.load(container.querySelector('img.stage-snap')!);
+    fireEvent.click(await screen.findByRole('button', { name: 'Bone' }));
+    expect(await screen.findByText('W 1500 · L -600 · 1.0×')).toBeInTheDocument();
+    expect(calls.preset).toEqual([[1800, 400]]);
+    expect(calls.at).toEqual([]);
+  });
+
+  it('loads the images straight away where XNAT has no snapshot', async () => {
+    const { container } = render(
+      <ImageViewer
+        ctx={ctxWith(
+          async () => ({ urls: ten }),
+          () => '/snap.gif',
+        )}
+        session={session}
+        scan={scan()}
+      />,
+    );
+    fireEvent.error(container.querySelector('img.stage-snap')!);
+    expect(await screen.findByText('5 / 10')).toBeInTheDocument();
+    expect(calls.source).toEqual([{ urls: ten }]);
   });
 
   it('moves through the slices with the keys and the wheel, and applies a window', async () => {

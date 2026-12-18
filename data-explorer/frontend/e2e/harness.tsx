@@ -5,7 +5,9 @@ import { ImageViewer } from '../src/viewer';
 import '../src/style.css';
 
 const name = new URLSearchParams(location.search).get('fixture') ?? '';
-const ctx = { api: { images: async () => ({ urls: [`/${name}.dcm`] }) } } as unknown as Ctx;
+const ctx = {
+  api: { images: async () => ({ urls: [`/${name}.dcm`] }), snapshot: () => null },
+} as unknown as Ctx;
 const session = { id: 'E1', label: 'Synthetic', modality: 'OT' } as Session;
 const scan = { id: name, desc: name, type: name, modality: 'OT' } as Scan;
 

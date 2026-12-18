@@ -180,7 +180,10 @@ def test_an_oversized_body_is_refused(signed_in):
     assert response.status_code == 413
 
 
-def test_a_scan_thumbnail_is_read_as_the_user_and_not_cached(monkeypatch, signed_in):
+@pytest.mark.parametrize("picture", ["thumbnail", "snapshot"])
+def test_a_scan_picture_is_read_as_the_user_and_not_cached(
+    monkeypatch, signed_in, picture
+):
     asked = []
 
     async def fetch(settings, token, path, query, limit):
@@ -189,12 +192,12 @@ def test_a_scan_thumbnail_is_read_as_the_user_and_not_cached(monkeypatch, signed
 
     monkeypatch.setattr(xnat, "fetch", fetch)
     client = signed_in("alice")
-    response = client.get("/api/sessions/E1/scans/AXIAL%20CHEST,2/thumbnail")
+    response = client.get(f"/api/sessions/E1/scans/AXIAL%20CHEST,2/{picture}")
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/png"
     assert response.headers["cache-control"] == "no-store"
-    assert asked == ["/xapi/experiments/E1/scan/AXIAL CHEST,2/thumbnail"]
-    assert client.get("/api/sessions/E1/scans/..%2Fx/thumbnail").status_code == 404
+    assert asked == [f"/xapi/experiments/E1/scan/AXIAL CHEST,2/{picture}"]
+    assert client.get(f"/api/sessions/E1/scans/..%2Fx/{picture}").status_code == 404
     assert len(asked) == 1
 
 
