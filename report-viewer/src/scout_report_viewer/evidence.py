@@ -4,11 +4,14 @@ Parses the saved SQL, finds the `REGEXP_LIKE` predicates testing a report-body
 column, and splices `ev_source` / `ev_positive_span` /
 `ev_negative_span` onto its SELECT list.
 
-Appended to the original SELECT rather than wrapped in a CTE: the model
-projects only display columns, so the body columns are in scope here and
-nowhere else. Spliced by token offset rather than regenerated from the AST, so
-everything from FROM onward survives byte for byte and the rewrite cannot
-change which rows come back.
+The model projects only display columns, so the body columns are in scope in
+the original SELECT and nowhere else. Each pattern is tested once there, in a
+helper column; an outer SELECT builds the evidence columns from the helpers and
+passes the original columns through by name. A SELECT the outer one cannot name
+(`*`, an unaliased expression) gets the evidence columns on the original SELECT
+instead, testing each pattern wherever it is read. Spliced by token offset rather
+than regenerated from the AST, so everything from FROM onward survives byte for
+byte and the rewrite cannot change which rows come back.
 
 Every failure path returns the original SQL.
 """
@@ -17,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import sqlglot
@@ -407,10 +411,6 @@ def _lit(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _matches(leaf: TextLeaf) -> str:
-    return f"REGEXP_LIKE({leaf.tested}, {_lit(leaf.pattern)})"
-
-
 def _guard_parts(plan: EvidencePlan, leaf: TextLeaf) -> list[str]:
     """The blank-section conditions the query conjoins with `leaf`.
 
@@ -425,31 +425,141 @@ def _guard_parts(plan: EvidencePlan, leaf: TextLeaf) -> list[str]:
     return [rendered[0]] if len(rendered) == 1 else ["(" + " OR ".join(rendered) + ")"]
 
 
-def _fires(plan: EvidencePlan, veto: TextLeaf) -> str:
-    return "(" + " AND ".join([_matches(veto), *_guard_parts(plan, veto)]) + ")"
+def _has_code(plan: EvidencePlan) -> str:
+    return " OR ".join(f"({t})" for t in plan.dx_tests) or "false"
 
 
-def _admitted(plan: EvidencePlan, pos: TextLeaf) -> str:
-    parts = [_matches(pos)]
-    parts.extend(f"NOT {_matches(v)}" for v in plan.veto_for.get(pos, ()))
-    parts.extend(_guard_parts(plan, pos))
+def _matched_codes(plan: EvidencePlan) -> str | None:
+    if not plan.dx_lambdas:
+        return None
+    matched = " || ".join(f"FILTER(diagnoses, {lam})" for lam in plan.dx_lambdas)
+    return f"ARRAY_DISTINCT({matched})" if len(plan.dx_lambdas) > 1 else matched
+
+
+@dataclass(frozen=True)
+class _Reader:
+    """How the evidence columns read a pattern, a guard and the code axis."""
+
+    match: Callable[[TextLeaf], str]
+    #: must not be true when `match` is NULL, as `NOT REGEXP_LIKE` is not
+    miss: Callable[[TextLeaf], str]
+    span: Callable[[TextLeaf], str]
+    guard: Callable[[str], str]
+    has_code: str
+    codes: str | None
+
+
+def _inline_reader(plan: EvidencePlan) -> _Reader:
+    def match(leaf: TextLeaf) -> str:
+        return f"REGEXP_LIKE({leaf.tested}, {_lit(leaf.pattern)})"
+
+    return _Reader(
+        match=match,
+        miss=lambda leaf: f"NOT {match(leaf)}",
+        span=lambda leaf: f"REGEXP_EXTRACT({leaf.tested}, {_lit(leaf.pattern)})",
+        guard=lambda guard: guard,
+        has_code=_has_code(plan),
+        codes=_matched_codes(plan),
+    )
+
+
+# Prefix of the helper columns, and the alias of the query that holds them.
+_HELPER = "_ev"
+
+
+def _never_null(tested: str) -> bool:
+    node = sqlglot.parse_one(tested, dialect=DIALECT)
+    return isinstance(node, exp.Coalesce) and any(
+        isinstance(arg, exp.Literal) for arg in node.expressions
+    )
+
+
+def _shared_reader(plan: EvidencePlan) -> tuple[str, _Reader]:
+    """Helper columns that test each pattern once, and a reader over them."""
+    names: dict[tuple[str, str], str] = {}
+    needed_under: dict[str, list[str | None]] = {}
+
+    def register(leaf: TextLeaf, read_for: TextLeaf) -> None:
+        key = (leaf.tested, leaf.pattern)
+        name = names.setdefault(key, f"{_HELPER}_m{len(names)}")
+        guard = _guard_parts(plan, read_for)
+        needed_under.setdefault(name, []).append(guard[0] if guard else None)
+
+    for pos in plan.positives:
+        register(pos, pos)
+        for veto in plan.veto_for.get(pos, ()):
+            register(veto, pos)
+    for veto in plan.vetoes:
+        register(veto, veto)
+
+    guards: dict[str, str] = {}
+    for leaf in (*plan.positives, *plan.vetoes):
+        for guard in _guard_parts(plan, leaf):
+            guards.setdefault(guard, f"{_HELPER}_g{len(guards)}")
+
+    nullable: dict[str, str] = {}
+    for leaf in (*plan.vetoes, *(v for vs in plan.veto_for.values() for v in vs)):
+        if not _never_null(leaf.tested):
+            nullable.setdefault(leaf.tested, f"{_HELPER}_s{len(nullable)}")
+
+    columns = []
+    for (tested, pattern), name in names.items():
+        extract = f"REGEXP_EXTRACT({tested}, {_lit(pattern)})"
+        under = list(dict.fromkeys(needed_under[name]))
+        # Every read is guarded, so a report no guard admits skips the scan.
+        if None not in under:
+            when = under[0] if len(under) == 1 else " OR ".join(f"({g})" for g in under)
+            extract = f"CASE WHEN {when} THEN {extract} END"
+        columns.append(f"{extract} AS {name}")
+    columns += [f"{guard} AS {name}" for guard, name in guards.items()]
+    columns += [f"{tested} IS NOT NULL AS {name}" for tested, name in nullable.items()]
+    codes = _matched_codes(plan)
+    if plan.dx_tests:
+        columns.append(f"{_has_code(plan)} AS {_HELPER}_code")
+    if codes:
+        columns.append(f"{codes} AS {_HELPER}_dx")
+
+    def helper(leaf: TextLeaf) -> str:
+        return names[(leaf.tested, leaf.pattern)]
+
+    def miss(leaf: TextLeaf) -> str:
+        if leaf.tested in nullable:
+            return f"({helper(leaf)} IS NULL AND {nullable[leaf.tested]})"
+        return f"{helper(leaf)} IS NULL"
+
+    reader = _Reader(
+        match=lambda leaf: f"{helper(leaf)} IS NOT NULL",
+        miss=miss,
+        span=helper,
+        guard=lambda guard: guards[guard],
+        has_code=f"{_HELPER}_code" if plan.dx_tests else "false",
+        codes=f"{_HELPER}_dx" if codes else None,
+    )
+    return "".join(f"  , {c}\n" for c in columns), reader
+
+
+def _fires(plan: EvidencePlan, veto: TextLeaf, read: _Reader) -> str:
+    guard = [read.guard(g) for g in _guard_parts(plan, veto)]
+    return "(" + " AND ".join([read.match(veto), *guard]) + ")"
+
+
+def _admitted(plan: EvidencePlan, pos: TextLeaf, read: _Reader) -> str:
+    parts = [read.match(pos)]
+    parts.extend(read.miss(v) for v in plan.veto_for.get(pos, ()))
+    parts.extend(read.guard(g) for g in _guard_parts(plan, pos))
     return "(" + " AND ".join(parts) + ")"
 
 
-def build_evidence_columns(plan: EvidencePlan) -> str:
-    admitted = [f"({_admitted(plan, p)})" for p in plan.positives]
+def build_evidence_columns(plan: EvidencePlan, read: _Reader) -> str:
+    admitted = [f"({_admitted(plan, p, read)})" for p in plan.positives]
     any_text = " OR ".join(admitted)
-
-    if plan.dx_tests:
-        has_code = " OR ".join(f"({t})" for t in plan.dx_tests)
-    else:
-        has_code = "false"
-    if plan.dx_lambdas:
-        matched = " || ".join(f"FILTER(diagnoses, {lam})" for lam in plan.dx_lambdas)
-        matched = f"ARRAY_DISTINCT({matched})" if len(plan.dx_lambdas) > 1 else matched
-        dx_codes = f"ARRAY_JOIN(TRANSFORM({matched}, x -> x.diagnosis_code), ', ')"
+    has_code = read.has_code
+    if read.codes:
+        dx_codes = f"ARRAY_JOIN(TRANSFORM({read.codes}, x -> x.diagnosis_code), ', ')"
         # A code can be admitted by its text, so the code alone is not why.
-        dx_text = f"ARRAY_JOIN(TRANSFORM({matched}, x -> x.diagnosis_code_text), '; ')"
+        dx_text = (
+            f"ARRAY_JOIN(TRANSFORM({read.codes}, x -> x.diagnosis_code_text), '; ')"
+        )
     else:
         dx_codes = "CAST(NULL AS VARCHAR)"
         dx_text = "CAST(NULL AS VARCHAR)"
@@ -467,7 +577,7 @@ def build_evidence_columns(plan: EvidencePlan) -> str:
 
     if plan.positives:
         include_arms = "\n    ".join(
-            f"WHEN {_admitted(plan, p)} THEN REGEXP_EXTRACT({p.tested}, {_lit(p.pattern)})"
+            f"WHEN {_admitted(plan, p, read)} THEN {read.span(p)}"
             for p in plan.positives
         )
         include = f"CASE\n    {include_arms}\n    ELSE NULL\n  END"
@@ -475,8 +585,7 @@ def build_evidence_columns(plan: EvidencePlan) -> str:
         include = "CAST(NULL AS VARCHAR)"
     if plan.vetoes:
         exclude_arms = "\n    ".join(
-            f"WHEN {_fires(plan, v)} THEN REGEXP_EXTRACT({v.tested}, {_lit(v.pattern)})"
-            for v in plan.vetoes
+            f"WHEN {_fires(plan, v, read)} THEN {read.span(v)}" for v in plan.vetoes
         )
         exclude = f"CASE\n    {exclude_arms}\n    ELSE NULL\n  END"
     else:
@@ -512,13 +621,48 @@ def _outer_from_offset(sql: str) -> int | None:
     return None
 
 
+def _passed_through(select: exp.Expression) -> list[str] | None:
+    """The original columns as the outer SELECT reads them, or None if it can't."""
+    if not isinstance(select, exp.Select):
+        return None
+    names = []
+    for e in select.expressions:
+        if isinstance(e, exp.Alias):
+            ident = e.args.get("alias")
+        elif isinstance(e, exp.Column) and not isinstance(e.this, exp.Star):
+            ident = e.this
+        else:
+            return None
+        if not isinstance(ident, exp.Identifier):
+            return None
+        names.append(ident)
+    lowered = [ident.name.lower() for ident in names]
+    if len(set(lowered)) != len(lowered) or any(n.startswith(_HELPER) for n in lowered):
+        return None
+    table = exp.to_identifier(_HELPER)
+    return [
+        exp.Column(this=ident.copy(), table=table.copy()).sql(dialect=DIALECT)
+        for ident in names
+    ]
+
+
 def rewrite(sql: str, plan: EvidencePlan) -> str | None:
     try:
         offset = _outer_from_offset(sql)
         if offset is None:
             return None
-        head, tail = sql[:offset], sql[offset:]
-        out = f"{head.rstrip()}\n{build_evidence_columns(plan)}{tail}"
+        head, tail = sql[:offset].rstrip(), sql[offset:]
+        columns = _passed_through(sqlglot.parse_one(sql, dialect=DIALECT))
+        if columns is None:
+            evidence = build_evidence_columns(plan, _inline_reader(plan))
+            out = f"{head}\n{evidence}{tail}"
+        else:
+            helpers, read = _shared_reader(plan)
+            out = (
+                f"SELECT {', '.join(columns)}\n"
+                f"{build_evidence_columns(plan, read)}"
+                f"FROM (\n{head}\n{helpers}{tail.rstrip().rstrip(';')}\n) {_HELPER}"
+            )
         # Re-parse so a splice landing in the wrong place fails here, not at Trino.
         sqlglot.parse_one(out, dialect=DIALECT)
         return out

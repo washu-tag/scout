@@ -401,7 +401,7 @@ def test_search_meta_exposes_the_executed_sql() -> None:
     assert _meta_from_row(row).executed_sql == ""
     executed = _meta_from_row(row, with_executed=True).executed_sql
     assert "ev_positive_span" in executed
-    assert executed.endswith(row["sql"][row["sql"].index("FROM reports_latest") :])
+    assert row["sql"][row["sql"].index("FROM reports_latest") :] in executed
 
 
 def test_search_meta_executed_sql_is_empty_when_nothing_to_explain() -> None:
