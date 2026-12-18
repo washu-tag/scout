@@ -326,22 +326,22 @@ open_webui_hide_base_models: true
 # Each prompt that lists reports or searches their text names a date range, so
 # it runs without chat's date-range question.
 open_webui_scout_default_suggestion_prompts:
-  - title: ['Pulmonary nodule cohort', 'Chest CT, latest year']
-    content: 'Find chest CTs showing a pulmonary nodule in the latest year of reports.'
+  - title: ['Pulmonary nodule cohort', 'Chest CT, last 12 months']
+    content: 'Find chest CTs showing a pulmonary nodule in the last 12 months.'
   - title: ['Turnaround time', 'Order to final report']
-    content: 'What was the typical turnaround time from order to final report in the latest year of reports, by modality?'
+    content: 'What was the typical turnaround time from order to final report in the last 12 months, by modality?'
   - title: ['Exam volume trends', 'Monthly, last five years']
-    content: 'How has monthly exam volume changed over the last five years of reports, by modality?'
+    content: 'How has monthly exam volume changed over the last five years, by modality?'
   - title: ['Report addendum rate', 'Quality signal']
-    content: 'How often were reports amended with an addendum in the latest year of reports, by modality?'
+    content: 'How often were reports amended with an addendum in the last 12 months, by modality?'
   - title: ['Pediatric CT', 'Patients under 18']
-    content: 'How many pediatric CT exams have we done each year over the last five years of reports?'
-  - title: ['Ischemic vs hemorrhagic stroke', 'Latest year']
-    content: 'In the latest year of reports, how many mention ischemic stroke versus hemorrhagic stroke?'
+    content: 'How many pediatric CT exams have we done each year over the last five years?'
+  - title: ['Ischemic vs hemorrhagic stroke', 'Last 12 months']
+    content: 'In the last 12 months, how many reports mention ischemic stroke versus hemorrhagic stroke?'
   - title: ['Long-term neuroimaging', 'Patients with multi-year history']
     content: 'How many patients have brain MRI reports spanning more than five years?'
   - title: ['Dementia progression imaging', 'Repeat brain MRI']
-    content: 'How many patients had more than one brain MRI mentioning dementia in the last five years of reports?'
+    content: 'How many patients had more than one brain MRI mentioning dementia in the last five years?'
 
 # Default profile image (avatar): the bootstrap chart embeds
 # helm/open-webui-bootstrap/files/payloads/scout-avatar-256.png.b64 as a data
