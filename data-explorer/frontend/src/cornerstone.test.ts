@@ -137,12 +137,18 @@ describe('the Cornerstone viewer', async () => {
       expect(states.at(-1)).toMatchObject({ loaded: 1000, loading: false });
     });
 
-    it('preloads only the 50 images either side of the one it opens on in a longer series', async () => {
+    it('preloads only the images near the one it opens on in a longer series, fewer the longer it is', async () => {
       await open(document.createElement('div'), { urls: series(1201) }, () => {}, {
         preload: true,
       });
       await loaded();
-      expect(byPlace()).toEqual(range(550, 650));
+      expect(byPlace()).toEqual(range(184, 1016));
+      cs.load.mockClear();
+      await open(document.createElement('div'), { urls: series(10000) }, () => {}, {
+        preload: true,
+      });
+      await loaded();
+      expect(byPlace()).toEqual(range(4950, 5050));
     });
 
     it('loads a whole series of up to 1,000 images once someone moves, nearest first', async () => {
@@ -158,15 +164,15 @@ describe('the Cornerstone viewer', async () => {
       expect(loading.at(-1)).toBe(false);
     });
 
-    it('loads only the 50 either side of the one shown in a longer series', async () => {
+    it('loads only the images near the one shown in a longer series, and follows a move', async () => {
       const v = await open(document.createElement('div'), { urls: series(1001) }, () => {});
       v.go(900);
       await loaded();
-      expect(byPlace()).toEqual([500, ...range(850, 950)]);
+      expect(byPlace()).toEqual(range(401, 1000));
       cs.load.mockClear();
-      v.go(990);
+      v.go(100);
       await loaded();
-      expect(byPlace()).toEqual(range(951, 1000));
+      expect(byPlace()).toEqual(range(0, 400));
     });
   });
 

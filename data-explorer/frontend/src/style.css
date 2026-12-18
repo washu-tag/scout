@@ -983,6 +983,7 @@ kbd {
   }
 }
 .pane {
+  position: relative;
   min-height: 0;
   overflow-y: auto;
   display: flex;
@@ -1132,6 +1133,7 @@ kbd {
   margin: 0;
 }
 .detail {
+  position: relative;
   min-height: 0;
   min-width: 0;
   overflow-y: auto;

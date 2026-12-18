@@ -140,6 +140,50 @@ describe('the image viewer', () => {
     expect(calls.source).toEqual([{ urls: ten }]);
   });
 
+  it('leaves the wheel to the page over the snapshot, and loads the images on a click', async () => {
+    const { container } = render(
+      <ImageViewer
+        ctx={ctxWith(
+          async () => ({ urls: ten }),
+          () => '/snap.gif',
+        )}
+        session={session}
+        scan={scan()}
+      />,
+    );
+    fireEvent.load(container.querySelector('img.stage-snap')!);
+    const stage = await screen.findByLabelText('Image 6 of 10, scan 2');
+    expect(screen.getByText('Click to scroll images')).toBeInTheDocument();
+    expect(fireEvent.wheel(stage, { deltaY: 40 })).toBe(true);
+    expect(calls.source).toEqual([]);
+    fireEvent.pointerDown(stage);
+    expect(await screen.findByText('W 1500 · L -600 · 1.0×')).toBeInTheDocument();
+    expect(calls.at).toEqual([]);
+    expect(screen.queryByText('Click to scroll images')).not.toBeInTheDocument();
+    expect(fireEvent.wheel(stage, { deltaY: 40 })).toBe(false);
+    expect(calls.at).toEqual([5]);
+  });
+
+  it('goes to the last image from the snapshot of a single file, which it counts only once open', async () => {
+    const { container } = render(
+      <ImageViewer
+        ctx={ctxWith(
+          async () => ({ urls: ['/a.dcm'] }),
+          () => '/snap.gif',
+        )}
+        session={session}
+        scan={scan()}
+      />,
+    );
+    fireEvent.load(container.querySelector('img.stage-snap')!);
+    await screen.findByText('Click to scroll images');
+    await act(async () => {});
+    expect(screen.queryByText(/ \/ /)).not.toBeInTheDocument();
+    fireEvent.keyDown(screen.getByLabelText('Scan 2'), { key: 'End' });
+    expect(await screen.findByText('W 1500 · L -600 · 1.0×')).toBeInTheDocument();
+    expect(calls.at).toEqual([9]);
+  });
+
   it('moves through the slices with the keys and the wheel, and applies a window', async () => {
     const ctx = ctxWith(async () => ({ urls: ['/a.dcm'] }));
     render(<ImageViewer ctx={ctx} session={session} scan={scan()} />);

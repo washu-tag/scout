@@ -10,8 +10,9 @@ type Status = 'loading' | 'ready' | 'none' | 'failed';
 /**
  * A scan's images: scroll through the slices, window/level, zoom and pan. With `preload` it loads
  * the image it opens on, then the rest of the series, or of a long one the images near the one
- * shown. Without it, it shows XNAT's snapshot of the scan until someone moves, windows or zooms,
- * then loads the image shown, and the rest once someone moves.
+ * shown. Without it, it shows XNAT's snapshot of the scan, leaving the wheel to the page, until
+ * someone clicks it, presses a key or uses its controls; then it loads the image shown, and the
+ * rest once someone moves.
  */
 export function ImageViewer(props: {
   ctx: Ctx;
@@ -50,7 +51,8 @@ function Stage({
   const [view, setView] = useState<ViewState | null>(null);
   const [status, setStatus] = useState<Status>(viewable(scan) ? 'loading' : 'none');
   const listed = !source ? 0 : 'urls' in source ? source.urls.length : source.count;
-  const count = view ? view.count : listed;
+  // A single file may hold many frames, which only the viewer counts.
+  const count = view ? view.count : listed > 1 ? listed : 0;
   const index = view ? view.index : Math.floor(count / 2);
   const preview = status === 'loading' && !!snapshot && shown;
   const shows = (status === 'ready' && !!view) || preview;
@@ -117,7 +119,7 @@ function Stage({
     const el = stage.current;
     if (!el) return undefined;
     const wheel = (ev: WheelEvent) => {
-      if (!viewer.current && status !== 'loading') return;
+      if (!viewer.current && (!started || status !== 'loading')) return;
       ev.preventDefault();
       const by = ev.deltaY > 0 ? 1 : -1;
       act((v) => v.step(by));
@@ -178,7 +180,7 @@ function Stage({
             PageDown: (v) => v.step(10),
             PageUp: (v) => v.step(-10),
             Home: (v) => v.go(0),
-            End: (v) => v.go(count - 1),
+            End: (v) => v.go(Infinity),
             '+': (v) => v.zoomBy(1.25),
             '=': (v) => v.zoomBy(1.25),
             '-': (v) => v.zoomBy(0.8),
@@ -222,16 +224,18 @@ function Stage({
                 {count}
               </span>
             )}
-            {view
-              ? view.loading && (
-                  <span className="ov bl num">
-                    {'Loading '}
-                    {view.loaded}
-                    {' / '}
-                    {count}
-                  </span>
-                )
-              : started && <span className="ov bl">Loading…</span>}
+            {view ? (
+              view.loading && (
+                <span className="ov bl num">
+                  {'Loading '}
+                  {view.loaded}
+                  {' / '}
+                  {count}
+                </span>
+              )
+            ) : (
+              <span className="ov bl">{started ? 'Loading…' : 'Click to scroll images'}</span>
+            )}
             <span className="ov br">{scan.modality || session.modality}</span>
           </>
         )}

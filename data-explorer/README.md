@@ -36,12 +36,14 @@ and namespace use the `data-explorer` id too.
   or by file name where it recorded none, and once all have loaded puts them in slice order,
   unless a position holds more than one image.
   On a scan's page or in a worklist, the viewer fetches the image it opens on straight away, then
-  the rest of a series of up to 1,000 images, or the 50 either side of the one shown in a longer
-  one. On a session's page it shows XNAT's snapshot of the scan's middle image, which XNAT renders
-  on the first request and keeps in the scan's SNAPSHOTS resource; it fetches the image shown
-  once someone moves, windows or zooms, and the rest once someone moves through the series. XNAT
-  parses a scan's whole catalog for each file it serves, so a long series costs it far more per
-  image.
+  the rest of a series of up to 1,000 images. XNAT parses a scan's whole catalog for each file it
+  serves, so each image of a series costs it about in proportion to the series' length: in a
+  longer series the viewer fetches only the images either side of the one shown, as many as keep
+  the images fetched times the series' length at 1,000,000 (499 either side in a series of 1,001,
+  50 in one of 10,000). On a session's page it shows XNAT's snapshot of the scan's middle image,
+  which XNAT renders on the first request and keeps in the scan's SNAPSHOTS resource, and leaves
+  the wheel to the page; it fetches the image shown once someone clicks the viewer, presses a key
+  or uses its controls, and the rest once someone moves through the series.
   A text file of up to 1 MiB (a log, a container's output) also opens in the page as plain text,
   read through the same path checks.
 - Each page reads only what it shows, from XNAT as the signed-in user (`search.py`,

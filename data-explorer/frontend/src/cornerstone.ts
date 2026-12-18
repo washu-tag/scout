@@ -37,9 +37,9 @@ export interface Viewer {
 
 const SAMPLE = 'sample';
 const PREFETCH = 6;
-const NEAR = 50;
-// XNAT parses a scan's whole catalog for each file it serves, so loading all of a longer series
-// costs it far more than its size suggests.
+// XNAT parses a scan's whole catalog for each file it serves, so each image costs it about in
+// proportion to the series' length. A series longer than this loads only the images near the one
+// shown, fewer the longer it is, at about the cost of a whole series this long.
 const WHOLE = 1000;
 // Millimetres along the slice normal.
 const SAME_POSITION = 0.01;
@@ -181,7 +181,7 @@ export async function open(
   const opening = vp.getProperties().voiRange;
   let target = vp.getCurrentImageIdIndex();
   const requested = new Set([ids[target]]);
-  const most = ids.length <= WHOLE ? ids.length : NEAR;
+  const most = ids.length <= WHOLE ? ids.length : Math.floor((WHOLE * WHOLE) / (2 * ids.length));
   let reach = preload ? most : 0;
   const next = () => {
     for (let d = 0; d <= reach; d++)
