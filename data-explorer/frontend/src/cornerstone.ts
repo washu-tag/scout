@@ -16,7 +16,7 @@ import type { ImageSource } from './types';
 export interface ViewState {
   index: number;
   count: number;
-  loaded: number;
+  loading: boolean;
   width: number;
   center: number;
   zoom: number;
@@ -36,6 +36,10 @@ export interface Viewer {
 
 const SAMPLE = 'sample';
 const PREFETCH = 6;
+const NEAR = 50;
+// XNAT parses a scan's whole catalog for each file it serves, so loading all of a longer series
+// costs it far more than its size suggests.
+const WHOLE = 1000;
 const samples = new Map<string, (i: number) => ArrayBuffer>();
 let engine: RenderingEngine | null = null;
 let made = 0;
@@ -90,6 +94,7 @@ export async function open(
   element: HTMLDivElement,
   source: ImageSource,
   onState: (s: ViewState) => void,
+  { preload = false } = {},
 ): Promise<Viewer> {
   const re = start();
   const viewportId = `viewer-${++made}`;
@@ -109,7 +114,7 @@ export async function open(
   });
   const vp = re.getViewport(viewportId) as Types.IStackViewport;
   let closed = false;
-  let loaded = 0;
+  let fetching = 0;
   const report = () => {
     if (closed) return;
     const range = vp.getProperties().voiRange;
@@ -119,7 +124,7 @@ export async function open(
     onState({
       index: vp.getCurrentImageIdIndex(),
       count: ids.length,
-      loaded,
+      loading: fetching > 0,
       width: Math.round(wl.windowWidth),
       center: Math.round(wl.windowCenter),
       zoom: vp.getZoom(),
@@ -163,34 +168,29 @@ export async function open(
     throw error;
   }
   vp.render();
-  loaded = 1;
   report();
   const opening = vp.getProperties().voiRange;
   let target = vp.getCurrentImageIdIndex();
-  const go = (index: number) => {
-    if (closed) return;
-    target = Math.max(0, Math.min(ids.length - 1, index));
-    void vp.setImageIdIndex(target);
+  const requested = new Set([ids[target]]);
+  let reach = preload ? NEAR : 0;
+  const next = () => {
+    for (let d = 0; d <= reach; d++)
+      for (const id of [ids[target + d], ids[target - d]]) if (id && !requested.has(id)) return id;
+    return undefined;
   };
 
-  // The rest of the series outward from the middle, then into slice order.
-  void (async () => {
-    const mid = vp.getCurrentImageIdIndex();
-    const queue = ids
-      .map((id, i) => [id, Math.abs(i - mid)] as const)
-      .sort((a, b) => a[1] - b[1])
-      .map(([id]) => id)
-      .slice(1);
-    const next = async (): Promise<void> => {
-      const id = queue.shift();
-      if (!id || closed) return;
+  // Images nearest the one shown first; once every image has loaded, the series in slice order.
+  const prefetch = async () => {
+    fetching++;
+    report();
+    for (let id = next(); id && !closed; id = next()) {
+      requested.add(id);
       await imageLoader.loadAndCacheImage(id).catch(() => null);
-      loaded++;
-      report();
-      return next();
-    };
-    await Promise.all(Array.from({ length: PREFETCH }, next));
+    }
+    fetching--;
     if (closed) return;
+    report();
+    if (fetching || requested.size < ids.length) return;
     const order = sorted(ids);
     if (order && order.some((id, i) => id !== ids[i])) {
       target = order.indexOf(ids[target]);
@@ -203,7 +203,18 @@ export async function open(
       vp.render();
       report();
     }
-  })();
+  };
+  const fill = () => {
+    while (fetching < PREFETCH && next()) void prefetch();
+  };
+  const go = (index: number) => {
+    if (closed) return;
+    target = Math.max(0, Math.min(ids.length - 1, index));
+    void vp.setImageIdIndex(target);
+    reach = ids.length <= WHOLE ? ids.length : NEAR;
+    fill();
+  };
+  fill();
 
   return {
     go,

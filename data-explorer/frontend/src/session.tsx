@@ -968,7 +968,7 @@ export function ScanView({ ctx, session }: { ctx: Ctx; session: Session }) {
               </span>
             </div>
           ) : (
-            <ImageViewer ctx={ctx} session={session} scan={scan} />
+            <ImageViewer ctx={ctx} session={session} scan={scan} preload />
           )}
         </div>
         <aside className="sv-side" aria-label="Scan details">

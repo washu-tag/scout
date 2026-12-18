@@ -7,12 +7,16 @@ import { Icon } from './ui';
 
 type Status = 'loading' | 'ready' | 'none' | 'failed';
 
-/** A scan's images: scroll through the slices, window/level, zoom and pan. */
+/**
+ * A scan's images: scroll through the slices, window/level, zoom and pan. It loads the image it
+ * opens on, with `preload` the images near it too, and more of the series once someone moves.
+ */
 export function ImageViewer(props: {
   ctx: Ctx;
   session: Session;
   scan: Scan;
   onScanPage?: () => void;
+  preload?: boolean;
 }) {
   return <Stage key={`${props.session.id}/${props.scan.id}`} {...props} />;
 }
@@ -22,11 +26,13 @@ function Stage({
   session,
   scan,
   onScanPage,
+  preload,
 }: {
   ctx: Ctx;
   session: Session;
   scan: Scan;
   onScanPage?: () => void;
+  preload?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer | null>(null);
@@ -47,9 +53,14 @@ function Stage({
       if (!source) return setStatus('none');
       const cs = await import('./cornerstone');
       if (gone) return;
-      opened = await cs.open(el, source, (s) => {
-        if (!gone) setView(s);
-      });
+      opened = await cs.open(
+        el,
+        source,
+        (s) => {
+          if (!gone) setView(s);
+        },
+        { preload },
+      );
       if (gone) return opened.destroy();
       viewer.current = opened;
       setStatus('ready');
@@ -61,7 +72,7 @@ function Stage({
       viewer.current = null;
       if (opened) opened.destroy();
     };
-  }, [ctx.api, session.id, scan]);
+  }, [ctx.api, session.id, scan, preload]);
 
   const go = (i: number) => viewer.current && viewer.current.go(i);
   useEffect(() => {
@@ -158,14 +169,7 @@ function Stage({
               {' / '}
               {count}
             </span>
-            {view.loaded < count && (
-              <span className="ov bl num">
-                {'Loading '}
-                {view.loaded}
-                {' / '}
-                {count}
-              </span>
-            )}
+            {view.loading && <span className="ov bl">Loading…</span>}
             <span className="ov br">{scan.modality || session.modality}</span>
           </>
         )}

@@ -9,13 +9,20 @@ const calls = vi.hoisted(() => ({
   at: [] as number[],
   preset: [] as number[][],
   source: [] as unknown[],
+  options: [] as unknown[],
 }));
 let report: (s: ViewState) => void = () => {};
 vi.mock('./cornerstone', () => ({
-  open: async (_el: HTMLElement, source: unknown, onState: (s: ViewState) => void) => {
+  open: async (
+    _el: HTMLElement,
+    source: unknown,
+    onState: (s: ViewState) => void,
+    options: unknown,
+  ) => {
     calls.source.push(source);
+    calls.options.push(options);
     report = onState;
-    onState({ index: 4, count: 10, loaded: 3, width: 1500, center: -600, zoom: 1 });
+    onState({ index: 4, count: 10, loading: true, width: 1500, center: -600, zoom: 1 });
     // Moves as Cornerstone would, without reporting the new image, as when keys repeat fast.
     let at = 4;
     const go = (i: number) => calls.at.push((at = Math.max(0, Math.min(9, i))));
@@ -43,6 +50,7 @@ describe('the image viewer', () => {
     calls.at.length = 0;
     calls.preset.length = 0;
     calls.source.length = 0;
+    calls.options.length = 0;
   });
 
   it("shows a scan's DICOM with its slice, window and zoom, and loads the rest", async () => {
@@ -50,12 +58,20 @@ describe('the image viewer', () => {
     render(<ImageViewer ctx={ctx} session={session} scan={scan()} />);
     expect(await screen.findByText('5 / 10')).toBeInTheDocument();
     expect(screen.getByText('W 1500 · L -600 · 1.0×')).toBeInTheDocument();
-    expect(screen.getByText('Loading 3 / 10')).toBeInTheDocument();
+    expect(screen.getByText('Loading…')).toBeInTheDocument();
     expect(calls.source).toEqual([{ urls: ['/api/download/a/1.dcm'] }]);
     expect(screen.getByRole('button', { name: 'Lung' })).toHaveAttribute('aria-pressed', 'true');
-    act(() => report({ index: 4, count: 10, loaded: 10, width: 400, center: 40, zoom: 2 }));
+    act(() => report({ index: 4, count: 10, loading: false, width: 400, center: 40, zoom: 2 }));
     expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
     expect(screen.getByText('W 400 · L 40 · 2.0×')).toBeInTheDocument();
+  });
+
+  it('preloads images only where it is told to', async () => {
+    const ctx = ctxWith(async () => ({ urls: ['/a.dcm'] }));
+    render(<ImageViewer ctx={ctx} session={session} scan={scan()} />);
+    render(<ImageViewer ctx={ctx} session={session} scan={scan({ id: '3' })} preload />);
+    await screen.findByLabelText('Image 5 of 10, scan 3');
+    expect(calls.options).toEqual([{ preload: undefined }, { preload: true }]);
   });
 
   it('moves through the slices with the keys and the wheel, and applies a window', async () => {
