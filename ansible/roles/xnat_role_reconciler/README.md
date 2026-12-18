@@ -198,8 +198,11 @@ Check the pod's events and last log lines, the two Secrets and the image; see A1
 XNAT answered more than three reads in one hour with an error or an incomplete list. The
 metric `read_failures_total` names the `call`. A read that XNAT did not answer (a connection
 error, a timeout or status 502-504) is not counted when the two or more XNAT requests
-(reads or writes) sent right before the read also went unanswered: that failure starts
-or continues the back-off, and A2 covers the outage. The reconciler keeps the count of
+(reads or writes) sent right before the read also went unanswered: that read starts or
+continues the back-off, and the alert of A2 fires after 10 minutes of back-off. An XNAT
+outage that ends before those 10 minutes adds at most two to the metric
+`read_failures_total` and fires neither the alert of A10 nor the alert of A2; the log events
+`event=backoff` and `event=backoff_end` record the outage. The reconciler keeps the count of
 unanswered requests in memory, so a reconciler restart during an XNAT outage counts up to
 two more reads; when the log shows `event=backoff` in the same hour, see A2.
 
