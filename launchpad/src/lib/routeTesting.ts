@@ -1,4 +1,5 @@
 // Import this file before any other `next` module: Next.js picks its AsyncLocalStorage at module load.
+// Next.js internals below: an upgrade of `next` can break this file, never the route under test.
 import 'next/dist/server/node-environment-baseline';
 import { encode, type JWT } from 'next-auth/jwt';
 import type { NextRequest } from 'next/server';
@@ -9,7 +10,6 @@ import {
 import { workUnitAsyncStorage } from 'next/dist/server/app-render/work-unit-async-storage.external';
 import { createRequestStoreForAPI } from 'next/dist/server/async-storage/request-store';
 
-// Next.js internals: an upgrade of `next` can break this file, never the route under test.
 export function inNextRequestScope<T>(req: NextRequest, run: () => Promise<T>): Promise<T> {
   const workStore = {
     route: req.nextUrl.pathname,
