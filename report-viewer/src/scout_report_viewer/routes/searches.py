@@ -211,17 +211,21 @@ async def create_search(
     # we persist anything.
     try:
         if cache.enabled():
+            # Always run: a cached result of the same SQL may predate rows that
+            # match it now (a time-relative filter, say).
             found = await cache.lookup(
-                "rows", user.sub, sql, None, settings.max_cohort_rows, item_id=search_id
+                "rows",
+                user.sub,
+                sql,
+                None,
+                settings.max_cohort_rows,
+                item_id=search_id,
+                fresh=True,
             )
-            if found.value is not None:
-                columns = found.value["columns"]
-                rows = cache.unpack_rows(columns, found.value["rows"])
-            else:
-                columns, rows, _, write = await _load_cohort(run_sample, sql, found)
-                # The viewer asks for these rows as soon as the search returns.
-                if write is not None:
-                    await asyncio.gather(write, return_exceptions=True)
+            columns, rows, _, write = await _load_cohort(run_sample, sql, found)
+            # The viewer asks for these rows as soon as the search returns.
+            if write is not None:
+                await asyncio.gather(write, return_exceptions=True)
             sample_rows = rows[:_LLM_SAMPLE_ROWS]
         else:
             # The LIMIT lives outside the saved sql so the LLM's own LIMIT is

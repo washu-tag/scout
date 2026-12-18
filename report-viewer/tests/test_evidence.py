@@ -879,3 +879,15 @@ def test_columns_the_outer_select_cannot_name_keep_evidence_inline(
     assert out.endswith(sql[sql.index("FROM reports_latest") :])
     assert ") _ev" not in out
     assert "REGEXP_EXTRACT(r.report_text, '(?is)stroke')" in out
+
+
+def test_a_name_like_a_helpers_anywhere_keeps_evidence_inline() -> None:
+    sql = (
+        "WITH r AS (SELECT primary_report_identifier, report_text, 1 AS _ev_m0 "
+        "FROM reports_latest) SELECT primary_report_identifier FROM r "
+        "WHERE REGEXP_LIKE(report_text, '(?is)stroke|nodule') ORDER BY _ev_m0 LIMIT 1"
+    )
+    out, has_evidence = with_evidence(sql)
+    assert has_evidence is True
+    assert ") _ev" not in out
+    assert out.endswith("ORDER BY _ev_m0 LIMIT 1")

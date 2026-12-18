@@ -625,6 +625,10 @@ def _passed_through(select: exp.Expression) -> list[str] | None:
     """The original columns as the outer SELECT reads them, or None if it can't."""
     if not isinstance(select, exp.Select):
         return None
+    # A name the query already uses would be read as the helper's, or the other
+    # way round (an ORDER BY on an input column of the same name).
+    if any(i.name.lower().startswith(_HELPER) for i in select.find_all(exp.Identifier)):
+        return None
     names = []
     for e in select.expressions:
         if isinstance(e, exp.Alias):
@@ -637,7 +641,7 @@ def _passed_through(select: exp.Expression) -> list[str] | None:
             return None
         names.append(ident)
     lowered = [ident.name.lower() for ident in names]
-    if len(set(lowered)) != len(lowered) or any(n.startswith(_HELPER) for n in lowered):
+    if len(set(lowered)) != len(lowered):
         return None
     table = exp.to_identifier(_HELPER)
     return [

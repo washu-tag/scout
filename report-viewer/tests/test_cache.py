@@ -63,6 +63,9 @@ class _Env:
     def data_version(self, user: str, sql: str) -> str | None:
         return self.version
 
+    async def learn_tables(self, user: str, sql: str) -> None:
+        pass
+
 
 @pytest.fixture
 def env(monkeypatch) -> _Env:
@@ -74,6 +77,7 @@ def env(monkeypatch) -> _Env:
     monkeypatch.setattr(cache, "_valkey", e.valkey)
     monkeypatch.setattr(cache, "_fingerprint", e.fingerprint)
     monkeypatch.setattr(cache, "_data_version", e.data_version)
+    monkeypatch.setattr(cache, "_learn_tables", e.learn_tables)
     return e
 
 
@@ -458,6 +462,29 @@ def test_create_loads_the_cohort_once_for_the_viewer(
     assert len(r.json()["rows"]) == 12
 
 
+def test_create_runs_its_query_even_when_the_same_search_is_cached(
+    client, auth_headers, fake_trino, env
+):
+    fake_trino(_columns(), _rows())
+    first = client.post(
+        "/api/searches", json={"sql": _SQL_SCORED}, headers=auth_headers
+    )
+    later = [{**_rows()[0], "primary_report_identifier": "r-new"}]
+    fake_trino(_columns(), later)
+    second = client.post(
+        "/api/searches", json={"sql": _SQL_SCORED}, headers=auth_headers
+    )
+    assert first.status_code == second.status_code == 201
+    assert len(fake_trino.calls) == 2
+    assert [r["primary_report_identifier"] for r in second.json()["sample"]] == [
+        "r-new"
+    ]
+
+    r = client.get(f"/api/searches/{second.json()['id']}/rows", headers=auth_headers)
+    assert len(fake_trino.calls) == 2, "the viewer reads what the second search loaded"
+    assert [row["primary_report_identifier"] for row in r.json()["rows"]] == ["r-new"]
+
+
 def test_rows_skip_caching_after_a_transient_rewrite_failure(
     client, auth_headers, fake_trino, env
 ):
@@ -524,23 +551,20 @@ def test_identical_sql_is_cached_per_user(
 ):
     _same_permissions(monkeypatch)
     sql = "SELECT * FROM reports_latest WHERE 1=1"
-    _create(client, auth_headers, fake_trino, sql)
+    mine = _create(client, auth_headers, fake_trino, sql)
     calls = len(fake_trino.calls)
-
-    mine_again = client.post("/api/searches", json={"sql": sql}, headers=auth_headers)
-    again = client.get(
-        f"/api/searches/{mine_again.json()['id']}/rows", headers=auth_headers
-    )
-    assert len(fake_trino.calls) == calls, "the same user's identical SQL hits"
-    assert _row_modalities(again) == ["CT"] * 3
 
     fake_trino(_columns(), [{**r, "modality": "MR"} for r in _rows()])
     theirs = client.post("/api/searches", json={"sql": sql}, headers=other_auth_headers)
+    assert len(fake_trino.calls) == calls + 1, "another user's runs its own query"
     r = client.get(
         f"/api/searches/{theirs.json()['id']}/rows", headers=other_auth_headers
     )
-    assert len(fake_trino.calls) == calls + 1, "another user's runs its own query"
     assert _row_modalities(r) == ["MR"] * 3
+
+    again = client.get(f"/api/searches/{mine}/rows", headers=auth_headers)
+    assert len(fake_trino.calls) == calls + 1, "each user's rows stay cached for them"
+    assert _row_modalities(again) == ["CT"] * 3
 
 
 def test_identical_chart_sql_is_cached_per_user(
@@ -665,6 +689,24 @@ def test_first_run_is_cached_when_its_tables_versions_are_known(live, delta):
     assert cold.digest is None and cold.value is None
     assert warm.value == [1]
     assert not any("$history" in c for c in delta.calls)
+
+
+def test_a_fresh_lookup_learns_the_tables_first_and_reads_nothing(live, delta):
+    delta.inputs[_VIEW_SQL] = _VIEW_INPUTS
+    _known(delta, reports_latest=2, reports_report_patient_mapping=4)
+
+    async def go():
+        fresh = await cache.lookup("rows", "alice", _VIEW_SQL, 10, fresh=True)
+        assert fresh.digest is not None, "the key is known before the query runs"
+        assert not cache._resolving, "nothing left for the write to wait on"
+        await cache.remember(fresh, [1])
+        again = await cache.lookup("rows", "alice", _VIEW_SQL, 10, fresh=True)
+        return again, await cache.lookup("rows", "alice", _VIEW_SQL, 10)
+
+    again, cached = asyncio.run(go())
+    assert again.value is None
+    assert cached.value == [1]
+    assert sum(c.startswith("EXPLAIN") for c in delta.calls) == 1
 
 
 def test_first_run_not_stored_when_a_tables_version_was_unknown(live, delta):

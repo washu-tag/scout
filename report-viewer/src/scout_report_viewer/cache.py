@@ -233,6 +233,20 @@ def _data_version(user: str, sql: str) -> str | None:
     return _version_of(tables, _trusted_versions(now))
 
 
+async def _learn_tables(user: str, sql: str) -> None:
+    """Resolve `sql`'s input tables now, unless they're known or a recent
+    attempt failed; joins a resolution already under way."""
+    tables, resolved_at = _tables.get(sql, (None, -math.inf))
+    if tables is not None:
+        return
+    task = _resolving.get(sql)
+    if task is None:
+        if time.monotonic() - resolved_at <= settings.cache_version_refresh_seconds:
+            return
+        task = _resolving[sql] = _spawn(_resolve_tables(user, sql))
+    await asyncio.wait([task])
+
+
 def _trusted_versions(now: float) -> dict[_Table, str]:
     max_age = 3 * settings.cache_version_refresh_seconds
     return {
@@ -441,15 +455,21 @@ def _decode(blob: bytes) -> Any:
 
 
 async def lookup(
-    op: str, user: str, sql: str, *parts: Any, item_id: str = ""
+    op: str, user: str, sql: str, *parts: Any, item_id: str = "", fresh: bool = False
 ) -> Lookup:
     """Find a cached result for this user's `sql`; `parts` covers anything else
     the result depends on. Call just before running the query: whether a result
     may be stored depends on the user bundle's age at this point. A hit is
-    logged with `item_id`, since it never reaches Trino or OPA's decision log."""
+    logged with `item_id`, since it never reaches Trino or OPA's decision log.
+
+    `fresh` is for a caller that runs the query whatever is cached and must
+    store its result before answering: nothing is read, and the query's input
+    tables are learned first, so the result's key is known before it runs."""
     found = Lookup(op=op, user=user, sql=sql, parts=parts)
     if enabled():
         fingerprint = await _fingerprint(user)
+        if fresh:
+            await _learn_tables(user, sql)
         version = _data_version(user, sql)
         if fingerprint is None:
             metrics.CACHE_LOOKUPS.labels(op=op, result="unavailable").inc()
@@ -464,7 +484,8 @@ async def lookup(
             metrics.CACHE_LOOKUPS.labels(op=op, result="cold").inc()
         else:
             found.digest = _digest(user, found.fingerprint, version, sql, *parts)
-            found.value = await _get(op, found.key)
+            if not fresh:
+                found.value = await _get(op, found.key)
             if found.value is not None:
                 # No SQL or uploaded IDs: either can carry patient identifiers.
                 log.info(
