@@ -1,8 +1,9 @@
 nameOverride: ''
 namespaceOverride: ''
 podAnnotations:
-  # Rolls the pod when the launchpad frame-location script changes (subPath mount).
+  # Roll the pod when a file mounted by subPath changes.
   checksum/frame-location: '{{ frame_location_checksum }}'
+  checksum/custom-css: '{{ lookup('ansible.builtin.file', 'custom.css') | hash('sha256') }}'
 
 readinessProbe:
   httpGet:
@@ -157,8 +158,15 @@ extraResources:
                     port:
                       name: http
 {% endfor %}
-  # loader.js is the launchpad frame-location script at a fixed URL with no
-  # Cache-Control, so browsers would keep running an old copy for days.
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: open-webui-custom-css
+      namespace: {{ chatbot_namespace }}
+    data:
+      custom.css: {{ lookup('ansible.builtin.file', 'custom.css') | to_json }}
+  # loader.js (the launchpad frame-location script) and custom.css are at fixed
+  # URLs with no Cache-Control, so browsers would keep an old copy for days.
   - apiVersion: traefik.io/v1alpha1
     kind: Middleware
     metadata:
@@ -184,13 +192,15 @@ extraResources:
         - host: chat.{{ server_hostname }}
           http:
             paths:
-              - path: /static/loader.js
+{% for path in ['/static/loader.js', '/static/custom.css'] %}
+              - path: {{ path }}
                 pathType: Exact
                 backend:
                   service:
                     name: {{ open_webui_helm_release_name }}
                     port:
                       name: http
+{% endfor %}
 
 persistence:
   enabled: true
@@ -410,6 +420,9 @@ volumes:
   - name: frame-location
     configMap:
       name: open-webui-frame-location
+  - name: custom-css
+    configMap:
+      name: open-webui-custom-css
 {% if open_webui_trust_traefik_ca | bool %}
   - name: trusted-ca
     secret:
@@ -421,10 +434,14 @@ volumes:
 
 volumeMounts:
   container:
-    # Open WebUI copies build/static/loader.js into the static files it serves.
+    # Open WebUI copies build/static/ into the static files it serves.
     - name: frame-location
       mountPath: /app/build/static/loader.js
       subPath: loader.js
+      readOnly: true
+    - name: custom-css
+      mountPath: /app/build/static/custom.css
+      subPath: custom.css
       readOnly: true
 {% if open_webui_trust_traefik_ca | bool %}
     - name: trusted-ca

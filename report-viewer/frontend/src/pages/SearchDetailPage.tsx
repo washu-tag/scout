@@ -32,7 +32,7 @@ import {
   type FilterState,
 } from '../api/client';
 import { HEIGHT_COMPACT, HEIGHT_EXPANDED, setHeight as setIframeHeight } from '../iframeHeight';
-import { buildFilterPrompt } from '../chat';
+import { buildFilterPrompt, onViewerFillChange, requestViewerFill, viewerFill } from '../chat';
 import { useChatPrompt } from '../ChatPrompt';
 import { LoadingSpinner, QueryProgressInline, useLoadingProgress } from '../QueryProgress';
 import { EvidenceFilterChips } from './searchDetail/EvidenceFilterChips';
@@ -95,8 +95,9 @@ const COLUMNS_CONFIG: Array<{
 type Row = Record<string, unknown>;
 
 // The expander enlarges the embedding iframe, so it means nothing in a
-// standalone tab. It goes full screen where the frames allow it, as Scout's
-// chat does, and otherwise grows the iframe's height.
+// standalone tab. It asks chat to cover its page with the viewer; where chat
+// can't, it goes full screen if the frames allow it, and otherwise grows the
+// iframe's height.
 const embedded = window.parent !== window;
 const canFullscreen = document.fullscreenEnabled;
 
@@ -254,14 +255,14 @@ export default function SearchDetailPage() {
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
-  const enlarged = canFullscreen ? fullscreen : iframeExpanded;
-  const expanderLabel = canFullscreen
-    ? fullscreen
-      ? 'Exit full screen'
-      : 'Full screen'
-    : iframeExpanded
-      ? 'Shrink viewer back to compact size'
-      : 'Grow viewer for more room';
+  const [fill, setFill] = useState(viewerFill);
+  useEffect(() => onViewerFillChange(setFill), []);
+  const enlarged = fill.filled || fullscreen || iframeExpanded;
+  const expanderLabel = fullscreen
+    ? 'Exit full screen'
+    : enlarged
+      ? 'Shrink viewer'
+      : 'Enlarge viewer';
   const [review, setReview] = useState<{ id: string; at: number } | null>(null);
   const appliedFiltersKey = useMemo(() => JSON.stringify(appliedFilters), [appliedFilters]);
 
@@ -1276,15 +1277,24 @@ export default function SearchDetailPage() {
               <button
                 ref={expanderRef}
                 type="button"
-                onClick={() => {
-                  if (canFullscreen) {
-                    if (document.fullscreenElement) void document.exitFullscreen();
-                    else void document.documentElement.requestFullscreen();
-                    return;
+                disabled={fill.pending}
+                onClick={async () => {
+                  if (document.fullscreenElement) return void document.exitFullscreen();
+                  if (fill.filled) return void requestViewerFill(false);
+                  if (iframeExpanded) {
+                    setIframeExpanded(false);
+                    return setIframeHeight(HEIGHT_COMPACT);
                   }
-                  const next = !iframeExpanded;
-                  setIframeExpanded(next);
-                  setIframeHeight(next ? HEIGHT_EXPANDED : HEIGHT_COMPACT);
+                  if (await requestViewerFill(true)) return;
+                  if (canFullscreen) {
+                    try {
+                      return await document.documentElement.requestFullscreen();
+                    } catch {
+                      // Refused: grow the iframe instead.
+                    }
+                  }
+                  setIframeExpanded(true);
+                  setIframeHeight(HEIGHT_EXPANDED);
                 }}
                 title={expanderLabel}
                 aria-label={expanderLabel}

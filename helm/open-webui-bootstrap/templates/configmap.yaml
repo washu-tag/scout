@@ -24,7 +24,6 @@ data:
         "enable_tags_generation" .Values.persistentConfig.enable_tags_generation
         "enable_follow_up_generation" .Values.persistentConfig.enable_follow_up_generation
         "jwt_expires_in" (.Values.persistentConfig.jwt_expires_in | default "")
-        "default_interface_settings" (.Values.persistentConfig.default_interface_settings | default dict)
     | toJson }}
 
   # Filter function payloads — bootstrap.py inlines each entry's content_file

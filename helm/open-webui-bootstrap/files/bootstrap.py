@@ -12,11 +12,11 @@ Phases:
 2. Signin or signup. Mint an admin JWT against OWUI's in-cluster Service.
    Falls through to /signup on a truly empty DB (gated by ENABLE_INITIAL_ADMIN_SIGNUP).
 3. PersistentConfig re-push. Tool servers (full overwrite); DEFAULT_MODELS
-   + TASK_MODEL + JWT_EXPIRES_IN + DEFAULT_INTERFACE_SETTINGS (GET-merge-POST
-   to preserve siblings). RAG template is not pushed — Scout Explorer models
-   inject no RAG context (native function calling skips knowledge; capability
-   file_context: false skips attachments). Also force-disables chat sharing
-   (chat.share) platform-wide (issue #506).
+   + TASK_MODEL + JWT_EXPIRES_IN (GET-merge-POST to preserve siblings). RAG
+   template is not pushed — Scout Explorer models inject no RAG context
+   (native function calling skips knowledge; capability file_context: false
+   skips attachments). Also force-disables chat sharing (chat.share)
+   platform-wide (issue #506).
 4. Filter functions, then 5. event functions. Both seed via
    /api/v1/functions: idempotent GET-create-or-update, set valves, toggle.
 6. Prune functions not in the seeded set (config-authoritative).
@@ -296,20 +296,6 @@ def push_persistent_config(token):
             token,
         )
         print(f'  jwt_expires_in: {cfg["jwt_expires_in"]}')
-
-    # Keys merged into the defaults, so others set in the admin UI stay.
-    if cfg.get("default_interface_settings"):
-        current = json.loads(
-            http_or_raise("GET", "/api/v1/auths/admin/config", token=token)
-        )
-        current["DEFAULT_INTERFACE_SETTINGS"] = {
-            **(current.get("DEFAULT_INTERFACE_SETTINGS") or {}),
-            **cfg["default_interface_settings"],
-        }
-        http_or_raise("POST", "/api/v1/auths/admin/config", current, token)
-        print(
-            f'  default_interface_settings: {json.dumps(cfg["default_interface_settings"])}'
-        )
 
     # Force chat sharing off (issue #506). An OWUI shared chat re-runs its
     # report-viewer search live under the *recipient's* identity, but searches
