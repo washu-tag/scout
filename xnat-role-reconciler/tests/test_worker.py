@@ -34,8 +34,9 @@ from scout_xnat_role_reconciler.model import (
     Outcome,
 )
 from scout_xnat_role_reconciler.report import States, report_account_change
-from scout_xnat_role_reconciler.state import FullReadKind, StepKind
+from scout_xnat_role_reconciler.state import FullReadKind, Step, StepKind
 from scout_xnat_role_reconciler.worker import Item, Order, Wait
+from test_monitoring_files import ALERT_DIR, THRESHOLD
 
 
 @pytest.fixture
@@ -2278,6 +2279,94 @@ class TestOutages:
         assert "Administrator" not in realm.xnat.roles_of("ann_x")
         assert len(events(caplog, "backoff")) == 1
         assert len(events(caplog, "backoff_end")) == 1
+
+    @pytest.mark.parametrize(
+        ("mode", "dry_run", "removal"),
+        [
+            (AccountSyncMode.OFF, False, False),
+            (AccountSyncMode.OFF, True, False),
+            (AccountSyncMode.OFF, False, True),
+            (AccountSyncMode.LIVE, False, False),
+        ],
+        ids=["role-sync", "dry-run-mapping", "removal-queued", "account-sync-live"],
+    )
+    def test_outage_reads_stay_under_the_reads_failing_threshold(
+        self, realm, caplog, mode, dry_run, removal
+    ):
+        """An hour of XNAT scaled down, then an hour of XNAT answering."""
+        (threshold,) = THRESHOLD.findall(
+            (ALERT_DIR / "xnat-role-reconciler-read-failing-alert.json.j2").read_text()
+        )
+        realm.mode, realm.mappings = mode, (mapping(dry_run=dry_run),)
+        started(realm)
+        if removal:
+            realm.kc.leave("ann", SCOUT_ADMIN)
+        before = sum(realm.samples("read_failures_total").values())
+        for method in ("GET", "PUT", "POST", "DELETE"):
+            realm.xnat.faults.add(method, "", httpx.ConnectError("down"), times=10**6)
+        run_for(realm, 3600)
+        during = sum(realm.samples("read_failures_total").values()) - before
+        realm.xnat.faults.rules.clear()
+        run_for(realm, 3600)
+        after = sum(realm.samples("read_failures_total").values()) - before - during
+        assert (during, after, len(events(caplog, "backoff_end"))) == (2, 0, 1)
+        assert during < float(threshold)
+
+    def test_settings_read_unavailable_during_the_backoff_is_not_counted(self, realm):
+        """The first failed read of a queued removal is counted; the reads
+        while XNAT is in the back-off are not."""
+        started(realm)
+        realm.kc.leave("ann", SCOUT_ADMIN)
+        realm.xnat.faults.add("GET", "", httpx.ConnectError("down"), times=10**6)
+        realm.tick()
+        first = realm.metric("read_failures_total", call="settings")
+        while not realm.metric("backoff", service="xnat"):
+            realm.tick()
+        counted = realm.metric("read_failures_total", call="settings")
+        for _ in range(3):
+            realm.tick()
+        assert (
+            first,
+            realm.metric("read_failures_total", call="settings"),
+            realm.metric("backoff", service="xnat"),
+        ) == (1.0, counted, 1.0)
+
+    @pytest.mark.parametrize("streak", [0, 2], ids=["first-failure", "backoff-start"])
+    @pytest.mark.parametrize(
+        ("item", "call"),
+        [
+            (Item(Order.PENDING, ("pending",)), "logins"),
+            (Item(Order.PENDING, worker_module.ROLES_READ), "roles"),
+            (Item(Order.PENDING, worker_module.PROFILES_READ), "profiles"),
+            (Item(Order.PENDING, ("links", "bob_x"), login="bob_x"), "links"),
+            (Step(StepKind.ROLES), "roles"),
+            (Step(StepKind.LINKS, "bob_x"), "links"),
+        ],
+        ids=[
+            "login-list",
+            "defined-roles",
+            "profiles",
+            "link-read",
+            "full-read-roles-step",
+            "full-read-links-step",
+        ],
+    )
+    def test_unavailable_read_counted_only_before_the_backoff(
+        self, realm, item, call, streak
+    ):
+        """A `Step` runs as the start-up fill's first step."""
+        realm.mode = AccountSyncMode.LIVE
+        worker = realm.worker
+        realm.xnat.faults.add("GET", "", httpx.ConnectError("down"), times=10**6)
+        worker.streak["xnat"] = streak
+        if isinstance(item, Step):
+            worker.full_read.queue.appendleft(item)
+            item = item.kind
+        worker._run_one(item)
+        assert (
+            realm.metric("read_failures_total", call=call),
+            worker.streak["xnat"],
+        ) == ({0: 1.0, 2: 0.0}[streak], streak + 1)
 
 
 PRIV = mapping("/privileged", "Privileged")
@@ -4539,6 +4628,24 @@ def test_unanswered_create_reaches_the_failed_change_metric(world, answer):
     assert (failed, blocked) == (3.0, {})
 
 
+def test_refused_credentials_after_a_confirmed_enable_report_the_enable(live, caplog):
+    play_case(
+        live,
+        [DISABLED_ANN],
+        [unverified("ann"), fault("PUT", "/verified/true$", 401, times=2), SETTLE],
+    )
+    assert (
+        live.metric(
+            "account_change_failures_total", action="enable", reason="outcome_unknown"
+        ),
+        live.metric("account_changes_total", action="enable"),
+        len(events(caplog, "account_enabled")),
+        events(caplog, "account_change_failed"),
+        len(events(caplog, "xnat_signin_rejected")),
+        live.metric("credentials_rejected", service="xnat"),
+    ) == (0.0, 1.0, 1, [], 1, 1.0)
+
+
 def queued_creates(world) -> list[str]:
     return [key[2] for key in queued(world, "account") if key[1] == "create"]
 
@@ -4702,6 +4809,69 @@ def test_failing_link_read_counts_toward_reads_failing(live):
     hour."""
     play_case(live, [NEW_ANN, BOB_OUT], [BOB_FAILS, SETTLE, TICK, TICK, TICK, TICK])
     assert live.samples("read_failures_total")["call=links"] == 5.0
+
+
+def test_one_read_that_keeps_timing_out_is_still_counted(live):
+    """Each timed-out read follows requests XNAT answered, so no back-off
+    starts and every failure is counted."""
+    times_out = fault("GET", "authDetails/bob/$", httpx.ReadTimeout("slow"), times=50)
+    play_case(live, [NEW_ANN, BOB_OUT], [times_out, SETTLE, TICK, TICK, TICK, TICK])
+    assert live.samples("read_failures_total")["call=links"] == 5.0
+
+
+UNAPPROVED_CREATE = AccountChange(AccountAction.CREATE, "ann", user="ann")
+
+
+def stops_after_keycloak(world):
+    """A create item whose user left the approval groups after planning; its
+    live read of Keycloak finds the user not approved."""
+    world.people(Person("ann", groups=(), account=None))
+    world.settle()
+    return worker_module.account_item(UNAPPROVED_CREATE)
+
+
+def test_create_stopped_after_keycloak_keeps_the_xnat_failure_streak(live):
+    item = stops_after_keycloak(live)
+    worker = live.worker
+    worker.protected_read = True
+    worker.streak["xnat"] = 2
+    mark = len(live.xnat.log)
+    worker._run_one(item)
+    sent, streak = live.xnat.log[mark:], worker.streak["xnat"]
+    live.xnat.faults.add("GET", "", httpx.ConnectError("down"))
+    worker._run_one(Item(Order.PENDING, ("pending",)))
+    assert (sent, streak, live.metric("backoff", service="xnat")) == ([], 2, 0)
+    worker._publish()
+    assert live.metric("backoff", service="xnat") == 1
+
+
+def test_create_stopped_after_keycloak_logs_no_backoff_end(live, caplog):
+    item = stops_after_keycloak(live)
+    worker = live.worker
+    worker.protected_read = True
+    worker.streak["xnat"] = 3
+    worker.waits["xnat"] = Wait(live.clock.now() - 1, live.tuning.check_interval)
+    worker._run_one(item)
+    ended = events(caplog, "backoff_end")
+    worker._run_one(Item(Order.PENDING, ("pending",)))
+    assert (ended, events(caplog, "backoff_end")) == (
+        [],
+        ["event=backoff_end service=xnat"],
+    )
+
+
+def test_account_item_after_a_settings_read_counts_as_sent(live):
+    item = stops_after_keycloak(live)
+    worker = live.worker
+    worker.protected_read = False
+    worker.streak["xnat"] = 2
+    mark = len(live.xnat.log)
+    worker._run_one(item)
+    assert (
+        all("siteConfig" in path for _, path in live.xnat.log[mark:]),
+        len(live.xnat.log) > mark,
+        worker.streak["xnat"],
+    ) == (True, True, 0)
 
 
 PROFILE = ("Zelda", "Quuxley", "zq@example.org")

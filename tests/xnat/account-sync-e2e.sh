@@ -4,24 +4,29 @@
 # `helm upgrade --reuse-values` and rolls the release back to the revision it
 # found when it exits.
 #
-# Usage: account-sync-e2e.sh all | off | dry-run
+# Usage: account-sync-e2e.sh all | off | dry-run | live
 #   all      every scenario below in order, in one process
 #   off      account sync off (the default deploy): U1 gets no XNAT account;
 #            then reconciler-smoke.sh on passes
 #   dry-run  account sync and its own dry-run on: U1's create call is planned
 #            and logged, nothing is created
-#   The scenarios live-create, live-offboard, live-hand-change, live-reuse,
-#   live-no-profile, live-signin-first, live-group-missing and off-again run
-#   only within `all`: they need a browser sign-in (tests/auth, after
-#   `npm ci`), and live account sync changes the XNAT accounts of every
-#   Keycloak user of the Scout, not only the run's users.
+#   live     the scenarios live-create (without the browser sign-in) and
+#            live-offboard: creates for the run's users U1 and U2, then one
+#            disable and one enable of U1's account; live account sync also
+#            creates an account for every other approved Keycloak user. Needs
+#            ALLOW_LIVE=true and no browser
+#   The scenarios live-hand-change, live-reuse, live-no-profile,
+#   live-signin-first, live-group-missing and off-again, and the sign-in
+#   check of live-create, run only within `all`: the sign-in needs a browser
+#   (tests/auth, after `npm ci`). Live account sync changes the XNAT accounts
+#   of every Keycloak user of the Scout, not only the run's users.
 #
 # Settings (environment):
 #   KC_URL, KC_ADMIN_PASSWORD, XNAT_ADMIN_PASSWORD, KUBECTL, XNAT_NAMESPACE,
 #   WAIT_SECONDS          as in reconciler-smoke.sh
 #   HELM                  helm command (default: helm)
 #   CHART                 the reconciler's chart (default: helm/xnat-role-reconciler)
-#   ALLOW_LIVE            true to run `all`: live account sync creates,
+#   ALLOW_LIVE            true to run `all` or `live`: live account sync creates,
 #                         disables and enables the XNAT accounts of every user;
 #                         only on a Scout nobody else uses
 #   ALLOW_GROUP_RENAME    true to run live-group-missing, which renames
@@ -32,8 +37,10 @@
 #
 # Every Keycloak user the script makes has a random suffix and is deleted on
 # exit; XNAT cannot delete an account, so the script disables the run's XNAT
-# accounts instead, and the account of AUTHORIZED_USER_USERNAME when the run
-# created it. Output names only the run's own users.
+# accounts instead. In mode `all` only, the script also disables the account of
+# AUTHORIZED_USER_USERNAME when the run created it; in mode `live`, accounts
+# made for users other than the run's stay enabled. Output names only the
+# run's own users.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -390,6 +397,11 @@ scenario_live_create() {
   make_user "$U2" scout-user
   wait_for "$U1 has an enabled, verified, linked XNAT account" linked_account "$U1"
   wait_for "$U2 has an enabled, verified, linked XNAT account" linked_account "$U2"
+}
+
+# check_one_account_after_signin: U1's browser sign-in through the openid
+# plugin finds the account that live-create made and makes no second one.
+check_one_account_after_signin() {
   sign_in "$U1"
   [ "$(xnat_logins_starting "$(derived_login "$U1")")" = 1 ] || fail "$U1 has more than one XNAT account"
   log "ok: one XNAT account for $U1 after the sign-in"
@@ -646,6 +658,7 @@ case "${1:-}" in
     scenario_off
     scenario_dry_run
     scenario_live_create
+    check_one_account_after_signin
     scenario_live_offboard
     scenario_live_hand_change
     scenario_live_reuse
@@ -667,6 +680,16 @@ case "${1:-}" in
     scenario_dry_run
     check_log_private
     ;;
-  *) echo "usage: $0 all | off | dry-run" >&2; exit 2 ;;
+  live)
+    [ "${ALLOW_LIVE:-}" = true ] ||
+      fail "set ALLOW_LIVE=true to run live: live account sync changes the XNAT accounts of every user"
+    record_start
+    trap cleanup EXIT
+    ensure_u1
+    scenario_live_create
+    scenario_live_offboard
+    check_log_private
+    ;;
+  *) echo "usage: $0 all | off | dry-run | live" >&2; exit 2 ;;
 esac
 log "PASS: account-sync-e2e.sh $1"

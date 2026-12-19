@@ -8,8 +8,10 @@ import pytest
 
 from conftest import ADMIN, FORMS, OWN, Person, check, grant, mapping, remove
 from scout_xnat_role_reconciler.errors import (
+    AccessRefused,
     BadResponse,
     RequestFailed,
+    SigninFailed,
     SigninRejected,
     Unavailable,
 )
@@ -325,6 +327,11 @@ def recorded(copy: InMemoryCopy) -> tuple:
     return dict(copy.links), sorted(copy.flags), sorted(copy.unreadable)
 
 
+def with_xnat_sent(expected: AccountResult, requests: list[str]) -> AccountResult:
+    """An item sent XNAT a request when its request list names one."""
+    return replace(expected, xnat_sent=any(not r.startswith("KC ") for r in requests))
+
+
 def run_item(world, change, people, setup):
     world.people(*people)
     setup(world)
@@ -452,7 +459,11 @@ DISABLE_WRITE = ["PUT /xapi/users/ann/enabled/false", "GET /xapi/users/ann/"]
 )
 def test_disable(world, people, setup, expected, requests, error):
     ex, found, error_type = run_item(world, DISABLE, people, setup)
-    assert (found, sent(world), error_type) == (expected, requests, error)
+    assert (found, sent(world), error_type) == (
+        with_xnat_sent(expected, requests),
+        requests,
+        error,
+    )
 
 
 def test_disable_records_the_reads(world):
@@ -579,6 +590,41 @@ def unverified(world):
             id="verify-unanswered-after-enable",
         ),
         pytest.param(
+            [DISABLED],
+            lambda w: (
+                unverified(w),
+                w.xnat.faults.add("PUT", "/verified/true$", 401, 2),
+            ),
+            result(Outcome.APPLIED, enable_confirmed=True, **ENABLED_ANN),
+            [*LIVE_READ, *ENABLE_WRITE, *[VERIFY_WRITE[0]] * 2],
+            SigninRejected,
+            id="verify-credentials-refused-after-enable",
+        ),
+        pytest.param(
+            [DISABLED],
+            lambda w: (unverified(w), w.xnat.faults.add("PUT", "/verified/true$", 403)),
+            result(Outcome.APPLIED, enable_confirmed=True, **ENABLED_ANN),
+            [*LIVE_READ, *ENABLE_WRITE, VERIFY_WRITE[0]],
+            AccessRefused,
+            id="verify-access-refused-after-enable",
+        ),
+        pytest.param(
+            [DISABLED],
+            lambda w: (
+                unverified(w),
+                w.xnat.faults.add("PUT", "/verified/true$", 401),
+                before(
+                    "PUT",
+                    "/verified/true$",
+                    lambda w: w.xnat.faults.add("GET", "/buildInfo$", 500),
+                )(w),
+            ),
+            result(Outcome.APPLIED, enable_confirmed=True, **ENABLED_ANN),
+            [*LIVE_READ, *ENABLE_WRITE, VERIFY_WRITE[0]],
+            SigninFailed,
+            id="verify-signin-failed-after-enable",
+        ),
+        pytest.param(
             [Person("ann", account="unverified")],
             put_ignored,
             result(Outcome.NOT_CONFIRMED, counted=True, **ENABLED_ANN),
@@ -639,20 +685,29 @@ def unverified(world):
 )
 def test_enable(world, people, setup, expected, requests, error):
     ex, found, error_type = run_item(world, ENABLE, people, setup)
-    assert (found, sent(world), error_type) == (expected, requests, error)
+    assert (found, sent(world), error_type) == (
+        with_xnat_sent(expected, requests),
+        requests,
+        error,
+    )
 
 
-def test_unanswered_verify_only_propagates(world):
+@pytest.mark.parametrize(
+    ("answer", "times", "error"),
+    [(503, 1, Unavailable), (401, 2, SigninRejected)],
+    ids=["unanswered", "credentials-refused"],
+)
+def test_failed_verify_only_propagates(world, answer, times, error):
     """Without a confirmed enable there is nothing to report first."""
     world.people(Person("ann", account="unverified"))
-    world.xnat.faults.add("PUT", "/verified/true$", 503)
+    world.xnat.faults.add("PUT", "/verified/true$", answer, times)
     ex = Executor(world.xnat_client(), world.kc_client(), InMemoryCopy())
-    with pytest.raises(Unavailable):
+    with pytest.raises(error):
         ex.apply_account(ENABLE, PROTECTED)
 
 
 NEW = Person("ann", account=None)
-CREATED = result(Outcome.APPLIED)
+CREATED = result(Outcome.APPLIED, xnat_sent=True)
 
 
 def account_without_row(world, login="ann"):
@@ -880,7 +935,11 @@ def kc_names(first="Ann", last="Lee", email="ann@example.org"):
 )
 def test_create(world, people, setup, expected, requests, error):
     ex, found, error_type = run_item(world, CREATE, people, setup)
-    assert (found, sent(world), error_type) == (expected, requests, error)
+    assert (found, sent(world), error_type) == (
+        with_xnat_sent(expected, requests),
+        requests,
+        error,
+    )
 
 
 @pytest.mark.parametrize(
@@ -959,28 +1018,36 @@ def test_create_records_the_reads(world, setup, expected):
             DISABLE,
             [OFFBOARDED],
             fault("xnat", "GET", "authDetails/ann/$", 500),
-            AccountResult(Outcome.FAILED, failure="xnat_refused", status=500),
+            AccountResult(
+                Outcome.FAILED, failure="xnat_refused", status=500, xnat_sent=True
+            ),
             id="xnat-refused",
         ),
         pytest.param(
             DISABLE,
             [OFFBOARDED],
             fault("xnat", "GET", "/xapi/users/ann/$", 200),
-            AccountResult(Outcome.FAILED, failure="bad_response", status=200),
+            AccountResult(
+                Outcome.FAILED, failure="bad_response", status=200, xnat_sent=True
+            ),
             id="xnat-bad-response",
         ),
         pytest.param(
             ENABLE,
             [DISABLED],
             fault("kc", "GET", "/users$", 500),
-            AccountResult(Outcome.FAILED, failure="keycloak_failed", status=500),
+            AccountResult(
+                Outcome.FAILED, failure="keycloak_failed", status=500, xnat_sent=True
+            ),
             id="keycloak-refused",
         ),
         pytest.param(
             ENABLE,
             [DISABLED],
             fault("kc", "GET", "/groups$", 200),
-            AccountResult(Outcome.FAILED, failure="keycloak_failed", status=200),
+            AccountResult(
+                Outcome.FAILED, failure="keycloak_failed", status=200, xnat_sent=True
+            ),
             id="keycloak-bad-response",
         ),
         pytest.param(
@@ -994,7 +1061,8 @@ def test_create_records_the_reads(world, setup, expected):
 )
 def test_live_read_failure(world, change, people, setup, expected):
     """A failed live read fails only the item, is never counted, and keeps
-    `keycloak_read` False until Keycloak answered."""
+    `keycloak_read` False until Keycloak answered; `xnat_sent` is True once
+    the item sent XNAT a request."""
     _, found, error_type = run_item(world, change, people, setup)
     assert (found, error_type) == (expected, NONE)
 

@@ -1780,6 +1780,12 @@ jobs:
         env:
           HELM: sudo -E helm
         run: bash tests/xnat/account-sync-e2e.sh dry-run
+      - name: 'XNAT account sync: live'
+        shell: bash
+        env:
+          HELM: sudo -E helm
+          ALLOW_LIVE: 'true'
+        run: bash tests/xnat/account-sync-e2e.sh live
       # Only Prometheus's namespace may reach the reconciler's metrics port; this job
       # deploys no Prometheus, so the namespace is created empty for the allowed case.
       - name: 'NetworkPolicy tests'

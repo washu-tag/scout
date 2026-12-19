@@ -118,7 +118,8 @@ class AccountResult:
     `keycloak_users`: every Keycloak user the account's links name. `counted`
     marks a failure toward the repeated-failure block. `retry_links` names a
     login whose auth links to read again. `keycloak_read` is True once
-    Keycloak answered every request of the live read."""
+    Keycloak answered every request of the live read; `xnat_sent` once the
+    item sent XNAT a request."""
 
     outcome: Outcome
     blocked: BlockReason | None = None
@@ -132,6 +133,7 @@ class AccountResult:
     enable_confirmed: bool = False
     verify_confirmed: bool = False
     keycloak_read: bool = False
+    xnat_sent: bool = False
     error: ReconcilerError | None = None
 
 
@@ -145,6 +147,7 @@ class _Sent(Exception):
 @dataclass
 class _Progress:
     keycloak_read: bool = False
+    xnat_sent: bool = False
 
 
 @dataclass(frozen=True)
@@ -336,16 +339,17 @@ class Executor:
             AccountAction.CREATE: self._create,
         }
         try:
-            return items[change.action](change, protected, progress)
+            found = items[change.action](change, protected, progress)
         except _Sent as sent:
-            return sent.result
+            found = sent.result
         except (RequestFailed, BadResponse) as exc:
-            return AccountResult(
+            found = AccountResult(
                 Outcome.FAILED,
                 failure=failure_reason(exc),
                 status=exc.status,
                 keycloak_read=progress.keycloak_read,
             )
+        return replace(found, xnat_sent=progress.xnat_sent)
 
     def _flags(self, login: str) -> AccountFlags:
         flags = self.xnat.account(login)
@@ -368,6 +372,7 @@ class Executor:
     ) -> _LiveAccount:
         """Disable and enable items record every auth-link answer, no row
         included: the copy held links for the account."""
+        progress.xnat_sent = True
         links = self.xnat.auth_rows(login).keycloak_users
         self.copy.set_links(login, links)
         kind = account_kind(login, links, protected)
@@ -434,11 +439,15 @@ class Executor:
             self.xnat.set_verified(login, True)
         except RequestFailed as exc:
             return _refused(base, exc)
-        except (Unavailable, SigninRejected, SigninFailed) as exc:
+        except Unavailable as exc:
             if not base.enable_confirmed:
                 raise
             unknown = replace(base, outcome=Outcome.FAILED, failure=OUTCOME_UNKNOWN)
             return replace(unknown, status=exc.status, error=exc)
+        except (SigninRejected, SigninFailed) as exc:
+            if not base.enable_confirmed:
+                raise
+            return replace(base, outcome=Outcome.APPLIED, error=exc)
         flags = self._confirming(base, "set_verified", lambda: self._flags(login))
         if not flags.verified:
             return replace(base, outcome=Outcome.NOT_CONFIRMED, counted=True)
@@ -453,6 +462,7 @@ class Executor:
         base = AccountResult(Outcome.DROPPED, keycloak_read=True)
         verdict = live_create_verdict(user, live, login, None, False, False, protected)
         if verdict is CreateVerdict.CREATE:
+            progress.xnat_sent = True
             rows, exists, unreadable, retry = self._create_live_read(login)
             base = replace(base, retry_links=retry)
             verdict = live_create_verdict(
