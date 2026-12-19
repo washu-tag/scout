@@ -1587,7 +1587,7 @@ jobs:
           set -euo pipefail
           export KEYCLOAK_ADMIN_PASSWORD=$(yq '.k3s_cluster.vars.keycloak_bootstrap_admin_password' ../../ansible/inventory.yaml)
           npm ci
-          specs=(authorization.spec.ts)
+          specs=(authorization.spec.ts browser-restart.spec.ts)
           if [ "$SIDE" = analytics ]; then specs+=(owui-iframe-seed.spec.ts); fi
           npx playwright test "${specs[@]}"
       - name: 'Auth playwright report'
