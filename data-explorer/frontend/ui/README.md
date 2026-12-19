@@ -16,6 +16,12 @@ The fonts are the app's to load: Geist and Geist Mono.
 
 Data Explorer imports it by relative path, `../ui/base.css`.
 
+## Releases
+
+Each Scout release attaches the package to its GitHub Release as
+`washu-tag-scout-ui-X.Y.Z.tgz`. An app outside this repository installs it by that URL. The
+`0.0.0` in `package.json` is a placeholder that the release replaces when it packs the package.
+
 ## Class names
 
 The class names in `base.css` are shared, so a rename is a breaking change for the apps that load

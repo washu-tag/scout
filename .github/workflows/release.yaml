@@ -489,6 +489,18 @@ jobs:
           python3 tooling/deploy/xnat_frame_location_jar.py "$jar"
           gh release upload "v$VERSION" "$jar" --repo "$REPO" --clobber
 
+      - name: Attach the shared stylesheet package
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          VERSION: ${{ inputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd data-explorer/frontend/ui
+          npm pkg set version="$VERSION"
+          npm pack --pack-destination "$RUNNER_TEMP"
+          gh release upload "v$VERSION" "$RUNNER_TEMP/washu-tag-scout-ui-$VERSION.tgz" --repo "$REPO" --clobber
+
       - name: Clear the release PR's pending label
         env:
           GH_TOKEN: ${{ steps.app_token.outputs.token }}
