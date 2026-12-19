@@ -64,7 +64,7 @@ On a failed item: <skip it, list it in `failures.txt`, exit 0 / fail the contain
 ## Build, test, install
 
 ```bash
-./build.sh <repo/name:tag>
+bash build.sh <repo/name:tag>
 ```
 
 <The local test command and the data it used. The install and enable steps, or "see

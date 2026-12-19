@@ -315,7 +315,7 @@ For TRIDENT, bake weights with `templates/trident_fetch_weights.py` as
 
 ```bash
 uv run <skill-dir>/scripts/check_command.py command.json     # fix every ERROR
-./build.sh <repo/name:tag> [--secret id=hf_token,env=HF_TOKEN]  # builds, checks the label
+bash build.sh <repo/name:tag> [--secret id=hf_token,env=HF_TOKEN]  # builds, checks the label
 docker run --rm --entrypoint '' <repo/name:tag> python -c "import <each top-level import>"  # imports resolve
 uv run <skill-dir>/scripts/check_command.py command.json --docker <repo/name:tag> \
     --mount <input-mount>=./sample --mount <output-mount>=./out \
@@ -337,7 +337,7 @@ tar czf <name>-build.tar.gz <build-dir-name>
 
 Tell the builder to download the archive from JupyterLab's file browser (right-click >
 Download), unpack it on the Docker machine (`tar xzf <name>-build.tar.gz`), and run
-`build.sh`, the import check, and the printed `docker run` line there, from the build
+`bash build.sh`, the import check, and the printed `docker run` line there, from the build
 directory, with sample data at the relative `--mount` paths. Then delete the
 archive from the notebook server. The archive holds only the build directory; working
 files and sample data stay out of it.
