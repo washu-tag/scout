@@ -115,11 +115,7 @@ function stateLine(p: QueryProgress | null): string {
 
 function detailLine(p: QueryProgress | null, waitedSeconds: number): string {
   const parts: string[] = [];
-  // Trino saturates at 100 against a denominator that is still filling in, then
-  // freezes there once the scan ends.
-  if (p?.state === 'RUNNING' && p.progressPercentage != null) {
-    parts.push(`${Math.min(99, Math.round(p.progressPercentage))}%`);
-  }
+  // No percentage: Trino's reaches 100 while it is still finding splits to scan.
   // Input counters, so a plan that reads a table twice reports twice its rows.
   const rows = p?.processedRows ? `${compactNumber(p.processedRows)} rows` : null;
   const bytes = p?.processedBytes ? compactBytes(p.processedBytes) : null;

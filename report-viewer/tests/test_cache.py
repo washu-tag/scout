@@ -63,6 +63,9 @@ class _Env:
     def data_version(self, user: str, sql: str) -> str | None:
         return self.version
 
+    async def learn_tables(self, user: str, sql: str) -> None:
+        pass
+
 
 @pytest.fixture
 def env(monkeypatch) -> _Env:
@@ -74,6 +77,7 @@ def env(monkeypatch) -> _Env:
     monkeypatch.setattr(cache, "_valkey", e.valkey)
     monkeypatch.setattr(cache, "_fingerprint", e.fingerprint)
     monkeypatch.setattr(cache, "_data_version", e.data_version)
+    monkeypatch.setattr(cache, "_learn_tables", e.learn_tables)
     return e
 
 
@@ -415,7 +419,6 @@ def test_rows_and_accessions_repeat_without_trino(
         client, auth_headers, fake_trino, "SELECT * FROM reports_latest WHERE 1=1"
     )
 
-    fake_trino(_columns(), _rows())
     first = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
     assert first.status_code == 200, first.text
     client.portal.call(cache.wait_pending)
@@ -440,10 +443,73 @@ def test_rows_and_accessions_repeat_without_trino(
     assert second.json() == first.json() == {"search_id": sid, "accessions": ["A1"]}
 
 
+def test_create_loads_the_cohort_once_for_the_viewer(
+    client, auth_headers, fake_trino, env
+):
+    rows = [{**_rows()[0], "primary_report_identifier": f"r{i}"} for i in range(12)]
+    fake_trino(_columns(), rows)
+    created = client.post(
+        "/api/searches", json={"sql": _SQL_SCORED}, headers=auth_headers
+    )
+    assert created.status_code == 201, created.text
+    ((sql, _),) = fake_trino.calls
+    assert sql.endswith(f"LIMIT {settings.max_cohort_rows + 1}")
+    assert len(created.json()["sample"]) == 10
+
+    r = client.get(f"/api/searches/{created.json()['id']}/rows", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert len(fake_trino.calls) == 1, "the viewer reads what creation loaded"
+    assert len(r.json()["rows"]) == 12
+
+
+def test_create_runs_its_query_even_when_the_same_search_is_cached(
+    client, auth_headers, fake_trino, env
+):
+    fake_trino(_columns(), _rows())
+    first = client.post(
+        "/api/searches", json={"sql": _SQL_SCORED}, headers=auth_headers
+    )
+    later = [{**_rows()[0], "primary_report_identifier": "r-new"}]
+    fake_trino(_columns(), later)
+    second = client.post(
+        "/api/searches", json={"sql": _SQL_SCORED}, headers=auth_headers
+    )
+    assert first.status_code == second.status_code == 201
+    assert len(fake_trino.calls) == 2
+    assert [r["primary_report_identifier"] for r in second.json()["sample"]] == [
+        "r-new"
+    ]
+
+    r = client.get(f"/api/searches/{second.json()['id']}/rows", headers=auth_headers)
+    assert len(fake_trino.calls) == 2, "the viewer reads what the second search loaded"
+    assert [row["primary_report_identifier"] for row in r.json()["rows"]] == ["r-new"]
+
+
+def test_create_cancels_its_query_when_the_caller_goes_away(
+    client, auth_headers, fake_trino, env, monkeypatch
+):
+    handles = []
+
+    async def disconnected(receive, work, handle):
+        work.close()
+        handles.append(handle)
+        raise trino_client.ClientDisconnected
+
+    monkeypatch.setattr(trino_client, "cancel_on_disconnect", disconnected)
+    r = client.post("/api/searches", json={"sql": _SQL_SCORED}, headers=auth_headers)
+
+    assert r.status_code == 499
+    assert len(handles) == 1, "a disconnect does not retry without evidence"
+    assert isinstance(handles[0], trino_client.QueryHandle)
+    assert env.valkey.data == {}, "nothing is cached"
+    assert client.get("/api/searches", headers=auth_headers).json() == []
+
+
 def test_rows_skip_caching_after_a_transient_rewrite_failure(
     client, auth_headers, fake_trino, env
 ):
     sid = _create(client, auth_headers, fake_trino, _SQL_SCORED)
+    env.valkey.data.clear()
     fake_trino.error("EXCEEDED_TIME_LIMIT", "INSUFFICIENT_RESOURCES")
     fake_trino(_columns(), _rows())
     r = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
@@ -456,6 +522,7 @@ def test_rows_cache_the_fallback_when_trino_rejects_the_rewrite(
     client, auth_headers, fake_trino, env
 ):
     sid = _create(client, auth_headers, fake_trino, _SQL_SCORED)
+    env.valkey.data.clear()
     fake_trino.error("COLUMN_NOT_FOUND", "USER_ERROR")
     fake_trino(_columns(), _rows())
     r = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
@@ -505,22 +572,19 @@ def test_identical_sql_is_cached_per_user(
     _same_permissions(monkeypatch)
     sql = "SELECT * FROM reports_latest WHERE 1=1"
     mine = _create(client, auth_headers, fake_trino, sql)
-    mine_again = _create(client, auth_headers, fake_trino, sql)
-    theirs = _create(client, other_auth_headers, fake_trino, sql)
-
-    fake_trino(_columns(), _rows())
-    client.get(f"/api/searches/{mine}/rows", headers=auth_headers)
-    client.portal.call(cache.wait_pending)
     calls = len(fake_trino.calls)
 
-    again = client.get(f"/api/searches/{mine_again}/rows", headers=auth_headers)
-    assert len(fake_trino.calls) == calls, "the same user's identical SQL hits"
-    assert _row_modalities(again) == ["CT"] * 3
-
     fake_trino(_columns(), [{**r, "modality": "MR"} for r in _rows()])
-    r = client.get(f"/api/searches/{theirs}/rows", headers=other_auth_headers)
+    theirs = client.post("/api/searches", json={"sql": sql}, headers=other_auth_headers)
     assert len(fake_trino.calls) == calls + 1, "another user's runs its own query"
+    r = client.get(
+        f"/api/searches/{theirs.json()['id']}/rows", headers=other_auth_headers
+    )
     assert _row_modalities(r) == ["MR"] * 3
+
+    again = client.get(f"/api/searches/{mine}/rows", headers=auth_headers)
+    assert len(fake_trino.calls) == calls + 1, "each user's rows stay cached for them"
+    assert _row_modalities(again) == ["CT"] * 3
 
 
 def test_identical_chart_sql_is_cached_per_user(
@@ -570,6 +634,7 @@ def test_action_click_reads_the_pages_cohort(
 ):
     headers = _bearer_headers(keypair[0])
     sid = _create_search(client, headers, fake_trino)
+    env.valkey.data.clear()
     fake_trino(["primary_report_identifier", "accession_number"], _COHORT)
     assert client.get(f"/api/searches/{sid}/rows", headers=headers).status_code == 200
     client.portal.call(cache.wait_pending)
@@ -588,6 +653,7 @@ def test_action_click_on_a_miss_runs_the_pages_query(
 ):
     headers = _bearer_headers(keypair[0])
     sid = _create_search(client, headers, fake_trino)
+    env.valkey.data.clear()
     fake_trino(["primary_report_identifier", "accession_number"], _COHORT)
     _body, sent = _invoke(client, headers, sid)
     client.portal.call(cache.wait_pending)
@@ -643,6 +709,24 @@ def test_first_run_is_cached_when_its_tables_versions_are_known(live, delta):
     assert cold.digest is None and cold.value is None
     assert warm.value == [1]
     assert not any("$history" in c for c in delta.calls)
+
+
+def test_a_fresh_lookup_learns_the_tables_first_and_reads_nothing(live, delta):
+    delta.inputs[_VIEW_SQL] = _VIEW_INPUTS
+    _known(delta, reports_latest=2, reports_report_patient_mapping=4)
+
+    async def go():
+        fresh = await cache.lookup("rows", "alice", _VIEW_SQL, 10, fresh=True)
+        assert fresh.digest is not None, "the key is known before the query runs"
+        assert not cache._resolving, "nothing left for the write to wait on"
+        await cache.remember(fresh, [1])
+        again = await cache.lookup("rows", "alice", _VIEW_SQL, 10, fresh=True)
+        return again, await cache.lookup("rows", "alice", _VIEW_SQL, 10)
+
+    again, cached = asyncio.run(go())
+    assert again.value is None
+    assert cached.value == [1]
+    assert sum(c.startswith("EXPLAIN") for c in delta.calls) == 1
 
 
 def test_first_run_not_stored_when_a_tables_version_was_unknown(live, delta):

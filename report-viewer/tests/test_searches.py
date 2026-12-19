@@ -67,6 +67,16 @@ def test_create_search_happy_path(client, auth_headers, fake_trino):
     assert body["view_url"].endswith(f"/spa/searches/{body['id']}")
 
 
+def test_create_search_without_the_cache_reads_only_a_sample(
+    client, auth_headers, fake_trino
+):
+    fake_trino(_sample_columns(), _sample_rows())
+    r = client.post("/api/searches", json={"sql": _SQL_HAPPY}, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    ((sql, _),) = fake_trino.calls
+    assert sql.endswith("LIMIT 10")
+
+
 def test_create_search_empty_result_is_201(client, auth_headers, fake_trino):
     fake_trino(_sample_columns(), [])
     r = client.post(
@@ -95,6 +105,27 @@ def test_create_search_missing_primary_report_identifier_is_400(
     )
     assert r.status_code == 400
     assert "primary_report_identifier" in r.text
+
+
+def test_create_search_cancels_its_query_when_the_caller_goes_away(
+    client, auth_headers, fake_trino, monkeypatch
+):
+    from scout_report_viewer import trino_client
+
+    handles = []
+
+    async def disconnected(receive, work, handle):
+        work.close()
+        handles.append(handle)
+        raise trino_client.ClientDisconnected
+
+    monkeypatch.setattr(trino_client, "cancel_on_disconnect", disconnected)
+    r = client.post("/api/searches", json={"sql": _SQL_HAPPY}, headers=auth_headers)
+
+    assert r.status_code == 499
+    assert len(handles) == 1, "a disconnect does not retry without evidence"
+    assert isinstance(handles[0], trino_client.QueryHandle)
+    assert client.get("/api/searches", headers=auth_headers).json() == []
 
 
 def test_create_search_missing_accession_number_is_400(
@@ -391,7 +422,7 @@ def test_search_meta_exposes_the_executed_sql() -> None:
     assert _meta_from_row(row).executed_sql == ""
     executed = _meta_from_row(row, with_executed=True).executed_sql
     assert "ev_positive_span" in executed
-    assert executed.endswith(row["sql"][row["sql"].index("FROM reports_latest") :])
+    assert row["sql"][row["sql"].index("FROM reports_latest") :] in executed
 
 
 def test_search_meta_executed_sql_is_empty_when_nothing_to_explain() -> None:
