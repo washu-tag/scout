@@ -87,6 +87,11 @@
     traefik_ca_secret_name: open-webui-trusted-ca
     traefik_ca_secret_namespace: '{{ chatbot_namespace }}'
 
+# Open WebUI loads one script, so the report viewer's fill script rides along.
+- name: Read the report viewer's fill script
+  ansible.builtin.set_fact:
+    _open_webui_viewer_fill: "{{ lookup('ansible.builtin.file', 'viewer-fill.js') }}"
+
 - name: Publish launchpad frame-location script
   ansible.builtin.include_role:
     name: scout_common
@@ -95,6 +100,7 @@
     frame_location_configmap: open-webui-frame-location
     frame_location_namespace: '{{ chatbot_namespace }}'
     frame_location_files: { loader.js: frame-location.js }
+    frame_location_append: { loader.js: '{{ _open_webui_viewer_fill }}' }
 
 - name: Let Open WebUI reach Squid's model gateway port
   ansible.builtin.include_role:
