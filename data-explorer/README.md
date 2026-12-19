@@ -58,7 +58,9 @@ and namespace use the `data-explorer` id too.
   when that fails too. Text typed into a
   search is held to letters, digits, spaces and `. _ - / + : #`; an underscore matches any one
   character, as XNAT can't escape it. Project counts come from one search for the whole site,
-  kept for five minutes, and each user sees only their own projects' counts.
+  kept for five minutes, and each user sees only their own projects' counts. A project's own
+  page counts from the newest read of the project's sessions search instead, so its header,
+  overview and Sessions tab agree while sessions are being added.
 - **Find** searches every session the user can open, once at least one filter is set. A
   request in plain words goes to the site's language model (an Ollama or OpenAI-style API),
   which only picks among the user's own projects and modalities, and returns ordinary facet

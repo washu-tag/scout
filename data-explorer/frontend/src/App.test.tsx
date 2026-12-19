@@ -1216,6 +1216,182 @@ describe('the live site', () => {
     noFullListing(calls);
   });
 
+  it("shows one count of a project's sessions across its page, the newest the server read", async () => {
+    // What the server's search holds as the project fills, and when it was built.
+    const reads = [
+      [5, 1000],
+      [7, 2000],
+      [6, 1500],
+    ];
+    let phase = 0;
+    const read = ([total, asOf]: number[]) => ({
+      total,
+      page: 1,
+      size: 50,
+      rows: [E3],
+      asOf,
+      facets: {
+        modality: [{ value: 'MR', count: total }],
+        year: [{ value: '2026', count: total }],
+      },
+    });
+    server({
+      'GET /api/projects/P1/sessions': (_: unknown, url: string) =>
+        new URL(url, 'http://x').searchParams.get('modality')
+          ? read([2, 9000])
+          : read(reads[phase]),
+    });
+    const api = liveApi();
+    const sessions = api.projectSessions;
+    api.projectSessions = (pid, q) =>
+      phase === 2
+        ? new Promise((r) => setTimeout(r, 1500)).then(() => sessions(pid, q))
+        : sessions(pid, q);
+    history.pushState(null, '', '/p/P1');
+    render(<App api={api} me={me} />);
+    const header = () => screen.getByText(/ sessions?$/, { selector: '.p-meta span' });
+    const box = () =>
+      screen.getByText('Sessions', { selector: '.stat > span' }).parentElement?.querySelector('b');
+    expect(await screen.findByText('5', { selector: '.stat b' })).toBeInTheDocument();
+    expect(header()).toHaveTextContent('5 sessions');
+
+    const now = Date.now();
+    try {
+      phase = 1;
+      vi.spyOn(Date, 'now').mockReturnValue(now + FRESH_MS + 1);
+      await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Sessions' })));
+      expect(await screen.findByText('7 sessions', { selector: '.pager-n' })).toBeInTheDocument();
+      expect(header()).toHaveTextContent('7 sessions');
+      const modality = screen.getByRole('group', { name: 'Modality' });
+      expect(within(modality).getByRole('button', { name: /^All/ })).toHaveTextContent('All7');
+      expect(within(modality).getByRole('button', { name: /^MR/ })).toHaveTextContent('MR7');
+
+      await act(async () => fireEvent.click(within(modality).getByRole('button', { name: /^MR/ })));
+      expect(await screen.findByText('2 sessions', { selector: '.pager-n' })).toBeInTheDocument();
+      expect(header()).toHaveTextContent('7 sessions');
+
+      phase = 2;
+      vi.spyOn(Date, 'now').mockReturnValue(now + 2 * (FRESH_MS + 1));
+      await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Browse' })));
+      expect(
+        await screen.findByText('Reading 7 sessions from XNAT…', {}, { timeout: 1400 }),
+      ).toBeVisible();
+      await screen.findByRole('region', { name: 'Latest exams' }, { timeout: 3000 });
+      expect(box()).toHaveTextContent(/^7$/);
+      expect(header()).toHaveTextContent('7 sessions');
+      expect(
+        within(screen.getByRole('list', { name: 'Sessions by modality' })).getByRole('listitem'),
+      ).toHaveTextContent('MR7100%');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("doesn't count a filtered view as the whole project while a filter clears", async () => {
+    // Each filtered view has a search of its own, which may have been built later. Only a read
+    // of every session holds Alpha's, so its row shows once that read has come back.
+    const read = (total: number, asOf: number, rows = [E3]) => ({
+      total,
+      page: 1,
+      size: 50,
+      rows,
+      asOf,
+      facets: { modality: [{ value: 'MR', count: total }], year: [] },
+    });
+    server({
+      'GET /api/projects/P1/sessions': (_: unknown, url: string) => {
+        const p = new URL(url, 'http://x').searchParams;
+        return p.get('modality')
+          ? read(2, 9000)
+          : p.get('q')
+            ? read(1, 9000)
+            : read(40, 1000, [E3, E1]);
+      },
+    });
+    const alpha = () => screen.queryByRole('row', { name: /Alpha/ });
+    let slow = false;
+    const api = liveApi();
+    const sessions = api.projectSessions;
+    api.projectSessions = (pid, q) =>
+      slow && !q.q && !q.modality?.length
+        ? new Promise((r) => setTimeout(r, 1500)).then(() => sessions(pid, q))
+        : sessions(pid, q);
+    history.pushState(null, '', '/p/P1/sessions');
+    render(<App api={api} me={me} />);
+    const pager = () => screen.getByText(/ sessions?$/, { selector: '.pager-n' });
+    const header = () => screen.getByText(/ sessions?$/, { selector: '.p-meta span' });
+    const modality = () => screen.getByRole('group', { name: 'Modality' });
+    const all = () => within(modality()).getByRole('button', { name: /^All/ });
+    expect(await screen.findByText('40 sessions', { selector: '.pager-n' })).toBeInTheDocument();
+
+    await act(async () => fireEvent.click(within(modality()).getByRole('button', { name: /^MR/ })));
+    expect(await screen.findByText('2 sessions', { selector: '.pager-n' })).toBeInTheDocument();
+    expect(alpha()).toBeNull();
+    slow = true;
+    await act(async () => fireEvent.click(all()));
+    expect(alpha()).toBeNull();
+    expect(pager()).toHaveTextContent('40 sessions');
+    expect(header()).toHaveTextContent('40 sessions');
+    await waitFor(() => expect(alpha()).not.toBeNull(), { timeout: 3000 });
+    expect(pager()).toHaveTextContent('40 sessions');
+    expect(header()).toHaveTextContent('40 sessions');
+
+    slow = false;
+    fireEvent.change(screen.getByLabelText('Filter sessions'), { target: { value: 'Beta' } });
+    expect(
+      await screen.findByText('1 session', { selector: '.pager-n' }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(all()).toHaveTextContent('All1');
+    expect(alpha()).toBeNull();
+    slow = true;
+    fireEvent.change(screen.getByLabelText('Filter sessions'), { target: { value: '' } });
+    await act(async () => new Promise((r) => setTimeout(r, 600)));
+    expect(alpha()).toBeNull();
+    expect(all()).toHaveTextContent('All40');
+    expect(pager()).toHaveTextContent('40 sessions');
+    expect(header()).toHaveTextContent('40 sessions');
+    await waitFor(() => expect(alpha()).not.toBeNull(), { timeout: 3000 });
+    expect(all()).toHaveTextContent('All40');
+    expect(pager()).toHaveTextContent('40 sessions');
+  });
+
+  it.each([
+    ['were built at the same time', 1000],
+    ['say nothing of when they were built', undefined],
+  ])('shows the same read everywhere on a project page when two reads %s', async (_, asOf) => {
+    let phase = 0;
+    server({
+      'GET /api/projects/P1/sessions': () => ({
+        total: phase ? 7 : 5,
+        page: 1,
+        size: 50,
+        rows: [E3],
+        ...(asOf === undefined ? {} : { asOf }),
+        facets: { modality: [{ value: 'MR', count: phase ? 7 : 5 }], year: [] },
+      }),
+    });
+    history.pushState(null, '', '/p/P1');
+    render(<App api={liveApi()} me={me} />);
+    expect(await screen.findByText('5', { selector: '.stat b' })).toBeInTheDocument();
+    const now = Date.now();
+    try {
+      phase = 1;
+      vi.spyOn(Date, 'now').mockReturnValue(now + FRESH_MS + 1);
+      await act(async () => fireEvent.click(screen.getByRole('tab', { name: 'Sessions' })));
+      expect(await screen.findByText('7 sessions', { selector: '.pager-n' })).toBeInTheDocument();
+      expect(screen.getByText(/ sessions?$/, { selector: '.p-meta span' })).toHaveTextContent(
+        '7 sessions',
+      );
+      expect(
+        within(screen.getByRole('group', { name: 'Modality' })).getByRole('button', {
+          name: /^All/,
+        }),
+      ).toHaveTextContent('All7');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("opens another project's subjects at their first page", async () => {
     const pageOf = (url: string) => +(new URL(url, 'http://x').searchParams.get('page') || 1);
     server({

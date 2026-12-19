@@ -16,7 +16,7 @@ import time
 from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 from xml.sax.saxutils import escape
 
@@ -411,6 +411,8 @@ class Saved:
     # The session types XNAT couldn't search when the parts were built.
     skipped: tuple[str, ...] = ()
     built_at: float = 0.0
+    # When the parts were built, by the wall clock, so a page can tell the newer of two reads.
+    built_on: float = 0.0
     used_at: float = 0.0
     facets: dict[str, list] = field(default_factory=dict)
     # Each type's offset at the start of a page, per (sort, order, size): {page: offsets}.
@@ -609,9 +611,20 @@ async def opened(
     return saved
 
 
+_last_built_on = 0.0
+
+
+def _built_on() -> float:
+    """The wall clock, but never at or before the last build's time, should the clock go back."""
+    global _last_built_on
+    _last_built_on = max(datetime.now(UTC).timestamp(), _last_built_on + 0.001)
+    return _last_built_on
+
+
 async def rebuild(saved: Saved) -> None:
     saved.parts, saved.skipped = await saved.build()
     saved.built_at = time.monotonic()
+    saved.built_on = _built_on()
     saved.facets, saved.marks, saved.shared = {}, {}, None
     saved.generation += 1
 

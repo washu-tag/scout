@@ -121,21 +121,33 @@ async def project_sessions(
     saved = await _project_searches(
         viewer, searches, project, q, modality, start, end, number == 1
     )
-    rows, found = await asyncio.gather(
-        search.page(viewer, saved, sort, desc, number, size),
-        search.facets(viewer, saved, SESSION_FACETS),
-    )
+    # A read that finds XNAT dropped the search builds it again, so the rows and the facets
+    # are read again if that happened partway, to come from the same build.
+    for _ in range(3):
+        generation = saved.generation
+        rows, found = await asyncio.gather(
+            search.page(viewer, saved, sort, desc, number, size),
+            search.facets(viewer, saved, SESSION_FACETS),
+        )
+        if saved.generation == generation:
+            break
+    else:
+        raise HTTPException(
+            503, "XNAT rebuilt this search while it was being read; try again."
+        )
+    total, partial, as_of = saved.total, list(saved.skipped), saved.built_on * 1000
     labelled = None if project == INACTIVE_ID else project
     sessions = _rows_of(rows, labelled)
     if labelled is None:
         await search.relabel(viewer, sessions, viewer.inactive)
     return {
-        "total": saved.total,
+        "total": total,
         "page": number,
         "size": size,
         "rows": sessions,
         "facets": found,
-        "partial": list(saved.skipped),
+        "partial": partial,
+        "asOf": as_of,
     }
 
 

@@ -381,6 +381,111 @@ def test_opening_a_view_a_minute_on_shows_new_sessions_and_paging_reuses_it(
     assert "E50" in [r["id"] for r in first["rows"]]
 
 
+def test_a_project_sessions_page_says_when_its_search_was_built(fake, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(search, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    s = search.Searches()
+
+    def page(n):
+        return run(
+            views.project_sessions(
+                viewer(), s, "P1", None, None, None, None, None, None, n, 5
+            )
+        )
+
+    first = page(1)
+    assert first["asOf"] > 0
+    clock[0] += 30
+    assert page(2)["asOf"] == first["asOf"]
+    clock[0] += 31
+    assert page(1)["asOf"] > first["asOf"]
+
+
+def test_a_project_sessions_page_comes_from_one_build_of_its_search(fake):
+    s = search.Searches()
+
+    def page(n):
+        return run(
+            views.project_sessions(
+                viewer(), s, "P1", None, None, None, None, None, None, n, 5
+            )
+        )
+
+    def mr(result):
+        return next(
+            f["count"] for f in result["facets"]["modality"] if f["value"] == "MR"
+        )
+
+    first = page(1)
+    fake.sessions["E50"] = Session(
+        id="E50",
+        xsi=MR,
+        project="P1",
+        label="L50",
+        subject="S0",
+        subject_label="SUBJ0",
+        date="2026-12-01",
+        modality="MR",
+    )
+    fake.saved.clear()
+    again = page(2)
+    assert again["total"] == first["total"] + 1
+    assert mr(again) == mr(first) + 1
+    assert again["asOf"] > first["asOf"]
+
+
+def test_a_project_sessions_page_is_refused_when_every_read_meets_a_new_build(
+    fake, monkeypatch
+):
+    read_page = search.page
+
+    async def dropped_first(*args, **kwargs):
+        fake.saved.clear()
+        return await read_page(*args, **kwargs)
+
+    monkeypatch.setattr(search, "page", dropped_first)
+    with pytest.raises(HTTPException) as exc:
+        run(
+            views.project_sessions(
+                viewer(),
+                search.Searches(),
+                "P1",
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                1,
+                5,
+            )
+        )
+    assert exc.value.status_code == 503
+
+
+def test_a_build_time_never_goes_back_with_the_clock(fake, monkeypatch):
+    clock, wall = [1000.0], [5_000_000.0]
+    monkeypatch.setattr(search, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(
+        search,
+        "datetime",
+        SimpleNamespace(now=lambda tz=None: SimpleNamespace(timestamp=lambda: wall[0])),
+    )
+    s = search.Searches()
+
+    def page():
+        return run(
+            views.project_sessions(
+                viewer(), s, "P1", None, None, None, None, None, None, 1, 5
+            )
+        )
+
+    first = page()["asOf"]
+    clock[0] += 61
+    wall[0] -= 3600
+    assert page()["asOf"] > first
+
+
 def test_a_rebuild_runs_as_the_latest_request_with_its_session_types(fake, monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(search, "time", SimpleNamespace(monotonic=lambda: clock[0]))
