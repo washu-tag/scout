@@ -2,9 +2,11 @@
 (audience xnat) and nothing else, so XNAT's permissions decide what comes back and what may
 change."""
 
+import asyncio
 import json
 import re
 import ssl
+import weakref
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -73,14 +75,36 @@ def login(username: str) -> str:
     return _OUTSIDE_LOGIN.sub("_", username)
 
 
+class _Pool(httpx.AsyncBaseTransport):
+    """An event loop's connections to XNAT, which every request's client shares; a client
+    closing leaves them open."""
+
+    def __init__(self) -> None:
+        self._transport = httpx.AsyncHTTPTransport(verify=_TLS, trust_env=False)
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return await self._transport.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        pass
+
+
+_TLS = ssl.create_default_context()
+_pools: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
 def _client(
     settings: Settings, token: str, timeout: httpx.Timeout | float
 ) -> httpx.AsyncClient:
-    # A fresh client per request keeps a Set-Cookie from ever authenticating a later call.
+    # A fresh client per request keeps a Set-Cookie from ever authenticating a later call:
+    # cookies live in the client, not in the connections it shares.
+    loop = asyncio.get_running_loop()
+    if loop not in _pools:
+        _pools[loop] = _Pool()
     return httpx.AsyncClient(
         base_url=settings.xnat_api_url or settings.xnat_url,
         headers={"Authorization": f"Bearer {token}"},
-        verify=ssl.create_default_context(),
+        transport=_pools[loop],
         timeout=timeout,
         follow_redirects=False,
         trust_env=False,

@@ -21,7 +21,6 @@ _FIELDS = (
     "queued",
     "processedRows",
     "processedBytes",
-    "progressPercentage",
 )
 
 
