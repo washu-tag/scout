@@ -132,13 +132,10 @@ test.describe.serial('Browser restart', () => {
       await signInAtKeycloak(page, user);
     });
 
-    await test.step('open every framed app', async () => {
+    // Chat signs in from the token in its localStorage, which a restart keeps, so it shows no frame sign-in here.
+    await test.step('open every framed app that signs in through Keycloak', async () => {
       for (const app of appsBesideChat) {
         await openAndWaitForCallback(page, callbacks, app);
-        expect(refusals).toEqual([]);
-      }
-      if (apps.includes('chat')) {
-        await openChatAndWaitForToken(page);
         expect(refusals).toEqual([]);
       }
     });
