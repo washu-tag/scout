@@ -722,6 +722,42 @@ class NotebookDigestTest(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(notebook_digest.mask(line), (line, 0))
 
+    def test_mask_covers_basic_headers_session_ids_and_getenv_defaults(self):
+        # Synthetic values only: base64 of "synthetic:Pw-1", and a made-up session ID.
+        basic, session = "c3ludGhldGljOlB3LTE=", "0123456789ABCDEF0123456789ABCDEF"
+        masked = {
+            f'headers = {{"Authorization": "Basic {basic}"}}': basic,
+            f'!curl -H "Authorization: Basic {basic}" https://x': basic,
+            f'cookies = {{"JSESSIONID": "{session}"}}': session,
+            f'!curl -b "JSESSIONID={session}" https://x': session,
+            'p = os.getenv("XNAT_PASS", "Pw-1")': "Pw-1",
+            "t = os.environ.get('HF_TOKEN', 'Pw-1')": "Pw-1",
+        }
+        for line, secret in masked.items():
+            with self.subTest(line):
+                text, count = notebook_digest.mask(line)
+                self.assertEqual(count, 1)
+                self.assertNotIn(secret, text)
+        spared = (
+            "# Basic authentication",
+            'p = os.getenv("XNAT_PASS")',
+            'os.getenv("TOKENIZERS_PARALLELISM", "false")',
+            'os.environ.get("MAX_TOKENS", "512")',
+        )
+        for line in spared:
+            with self.subTest(line):
+                self.assertEqual(notebook_digest.mask(line), (line, 0))
+
+    def test_imports_found_after_comments_and_semicolons(self):
+        code = (
+            "import cv2  # opencv\n"
+            "import torch; import timm\n"
+            "from h5py import File  # features\n"
+            "x = 1  # import notreal\n"
+        )
+        self.write([{"cell_type": "code", "metadata": {}, "source": code}])
+        self.assertIn("- top-level imports: cv2, h5py, timm, torch\n", self.digest())
+
     def test_data_uri_pattern_matches_clean_notebook(self):
         self.assertEqual(
             notebook_digest.DATA_URI.pattern, clean_notebook.DATA_URI.pattern

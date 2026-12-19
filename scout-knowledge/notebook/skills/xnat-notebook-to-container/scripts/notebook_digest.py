@@ -56,8 +56,14 @@ CREDENTIALS = [
         rf"""(\bcurl\b[^\n]*?\s(?:-u\s*|--user[=\s]+)['"]?[^\s:'"]+:){UNQUOTED}""",
         # scheme://user:v@host
         r"""(\b[a-z][\w+.-]*://[^/@\s:'"]+:)()([^/@\s'"]+)(?=@)""",
+        # os.getenv("XNAT_PASS", "v"), os.environ.get("HF_TOKEN", "v")
+        rf"""(\b(?:getenv|environ\.get)\s*\(\s*['"]{SECRET_NAME}['"]\s*,\s*){QUOTED}""",
         # Authorization: Bearer v
         r"""(\bBearer\s+)()([\w.~+/=-]{8,})""",
+        # Authorization: Basic v (not "Basic authentication" in prose)
+        r"""(\bAuthorization['"]?\s*[:=]\s*['"]?Basic\s+)()([A-Za-z0-9+/]{8,}={0,2})""",
+        # JSESSIONID=v, "JSESSIONID": "v"
+        r"""(\bJSESSIONID['"]?\s*[:=]\s*['"]?)()([0-9A-Fa-f]{16,})""",
         r"""()()\b(hf_[A-Za-z0-9]{30,}|A[SK]IA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_\w{20,})\b""",
     )
 ]
@@ -235,14 +241,20 @@ def main(path, code_only=False):
                         else ""
                     )
                     findings[section].append(f"{where}: {note}{extra}: `{shown[:160]}`")
-            match = IMPORT.match(line)
-            if match:
-                names = (
-                    [match.group(1)] if match.group(1) else match.group(2).split(",")
-                )
-                imports.update(
-                    n.strip().split(" ")[0].split(".")[0] for n in names if n.strip()
-                )
+            # "import cv2  # opencv", "import torch; import timm"
+            for statement in line.split("#", 1)[0].split(";"):
+                match = IMPORT.match(statement)
+                if match:
+                    names = (
+                        [match.group(1)]
+                        if match.group(1)
+                        else match.group(2).split(",")
+                    )
+                    imports.update(
+                        n.strip().split(" ")[0].split(".")[0]
+                        for n in names
+                        if n.strip()
+                    )
             if MAGIC.match(line):
                 magics.append(f"{where}: `{shown[:160]}`")
 
