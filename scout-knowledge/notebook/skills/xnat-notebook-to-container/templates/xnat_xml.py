@@ -21,6 +21,12 @@ def _write(root, path):
     ET.ElementTree(root).write(path, encoding="UTF-8", xml_declaration=True)
 
 
+def _plain(value):
+    """For json.dumps: NumPy scalars and arrays as Python values, anything else as text.
+    Without it, a value such as (mask > 0).sum() fails the run after all the work."""
+    return value.tolist() if hasattr(value, "tolist") else str(value)
+
+
 def write_assessor(
     path,
     *,
@@ -63,7 +69,9 @@ def write_assessor(
         for name, value in fields.items():
             ET.SubElement(container, _x("field"), name=str(name)).text = str(value)
     if custom_fields:
-        ET.SubElement(root, _x("custom_fields")).text = json.dumps(custom_fields)
+        ET.SubElement(root, _x("custom_fields")).text = json.dumps(
+            custom_fields, default=_plain
+        )
     ET.SubElement(root, _x("imageSession_ID")).text = session_id
     for name, text in type_elements:
         ET.SubElement(root, f"{{{namespace}}}{name}").text = str(text)

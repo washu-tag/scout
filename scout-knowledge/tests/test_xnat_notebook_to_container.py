@@ -5,6 +5,7 @@ only; synthetic data only. They live outside the skill so they aren't mounted in
 """
 
 import contextlib
+import datetime
 import importlib.util
 import io
 import json
@@ -1139,6 +1140,33 @@ class XnatXmlTest(unittest.TestCase):
         self.assertEqual(
             json.loads(root.find(ns + "custom_fields").text),
             {"form-uuid": {"slides": 2}},
+        )
+
+    def test_custom_fields_take_numpy_values(self):
+        class Scalar:  # stands in for a NumPy scalar or array; tests use no NumPy
+            def __init__(self, value):
+                self.value = value
+
+            def tolist(self):
+                return self.value
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.xml"
+            xnat_xml.write_assessor(
+                path,
+                session_id="E1",
+                project="P",
+                label="S_T",
+                element="TridentResult",
+                custom_fields={
+                    "f": {"tiles": Scalar(18), "shape": Scalar([18, 768])},
+                    "when": datetime.date(2026, 1, 2),
+                },
+            )
+            root = ET.parse(path).getroot()
+        self.assertEqual(
+            json.loads(root.find("{http://nrg.wustl.edu/xnat}custom_fields").text),
+            {"f": {"tiles": 18, "shape": [18, 768]}, "when": "2026-01-02"},
         )
 
     def test_qc_assessor_element_order(self):
