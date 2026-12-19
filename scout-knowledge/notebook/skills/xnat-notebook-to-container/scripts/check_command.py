@@ -24,7 +24,8 @@ variables, as an optional derived input that matches nothing does in Container S
 Values for wrapper-derived inputs (labels, IDs) come from --set like any other input.
 Relative --mount paths resolve from the directory the line runs in. The line runs as
 your own UID, not the image's user, to catch writes to paths an arbitrary UID can't
-write.
+write. It starts with mkdir -p for the writable mounts, since Docker would create a
+missing host folder as root.
 """
 import argparse
 import json
@@ -733,12 +734,14 @@ def docker_line(cmd, image, sets, host_mounts, xnat):
         args += ["-e", f"{key}={value}"]
     if xnat:
         args += ["-e", "XNAT_HOST", "-e", "XNAT_USER", "-e", "XNAT_PASS"]
-    missing = []
+    missing, writable = [], []
     for m in cmd.get("mounts") or []:
         host = host_mounts.get(m["name"])
         if not host:
             missing.append(m["name"])
             continue
+        if truthy(m.get("writable")):
+            writable.append(os.path.normpath(host))
         spec = f"{os.path.normpath(host)}:{m['path']}" + (
             "" if truthy(m.get("writable")) else ":ro"
         )
@@ -753,6 +756,9 @@ def docker_line(cmd, image, sets, host_mounts, xnat):
         ["/bin/sh", "-c", line] if cmd.get("override-entrypoint") else shlex.split(line)
     )
     text = " ".join(a if isinstance(a, Raw) else shlex.quote(a) for a in args)
+    if writable:
+        # Docker creates a missing host folder as root, which the --user UID can't write.
+        text = f"mkdir -p {' '.join(map(shlex.quote, writable))} && {text}"
     return text, missing, leftovers
 
 

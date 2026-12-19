@@ -150,6 +150,9 @@ class CheckCommandTest(unittest.TestCase):
         self.assertIn("-v /abs/out:", text)
         self.assertNotIn("./sample", text)
         self.assertIn('--user "$(id -u):$(id -g)"', text)
+        # Only the writable mount is created, before docker run.
+        self.assertTrue(text.startswith("mkdir -p /abs/out && docker run "), text)
+        self.assertNotIn("mkdir -p sample", text)
 
     def test_wrapper_without_contexts_errors(self):
         cmd = reference_example()
