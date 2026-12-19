@@ -131,6 +131,6 @@ describe('auth route', () => {
     });
 
     const { url } = await res.json();
-    assert.ok(url.startsWith(ORIGIN), url);
+    assert.equal(new URL(url).origin, ORIGIN);
   });
 });

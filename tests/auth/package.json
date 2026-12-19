@@ -6,6 +6,7 @@
   "scripts": {
     "postinstall": "npx playwright install chromium",
     "test": "npx playwright test",
+    "test:unit": "node --import tsx --test \"helpers/**/*.test.ts\"",
     "test:headed": "npx playwright test --headed",
     "test:debug": "npx playwright test --debug",
     "test:unauthorized": "npx playwright test --grep 'Unauthorized'",
@@ -19,7 +20,8 @@
   "type": "commonjs",
   "devDependencies": {
     "@playwright/test": "^1.64.0",
-    "@types/node": "^26.6.5"
+    "@types/node": "^26.6.5",
+    "tsx": "^4.23.16"
   },
   "dependencies": {
     "dotenv": "^18.0.7"

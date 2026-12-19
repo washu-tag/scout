@@ -1,5 +1,5 @@
 // Import this file before any other `next` module: Next.js picks its AsyncLocalStorage at module load.
-// Next.js internals below: an upgrade of `next` can break this file, never the route under test.
+// Next.js internals below: an upgrade of `next` can break this file and the image build's type check, never the route.
 import 'next/dist/server/node-environment-baseline';
 import { encode, type JWT } from 'next-auth/jwt';
 import type { NextRequest } from 'next/server';

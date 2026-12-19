@@ -539,6 +539,7 @@ jobs:
             report-viewer/frontend/package-lock.json
             launchpad/package-lock.json
             data-explorer/frontend/package-lock.json
+            tests/auth/package-lock.json
       - name: 'Frontend build: report-viewer SPA'
         shell: bash
         run: cd report-viewer/frontend && npm ci && npm run build
@@ -554,6 +555,10 @@ jobs:
         env:
           LAUNCHPAD_TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/report_viewer_test
         run: cd launchpad && npm ci && npm test
+      - name: 'Unit tests: auth test helpers'
+        shell: bash
+        # --ignore-scripts: the helpers' unit tests need no browser, so skip the Chromium download.
+        run: cd tests/auth && npm ci --ignore-scripts && npm run test:unit
       - name: 'Unit tests: verify-node'
         shell: bash
         run: cd verify-node && pytest tests/ -v
