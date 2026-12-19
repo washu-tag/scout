@@ -276,7 +276,7 @@ svg.i {
 }
 .menu-note {
   padding: 6px 10px 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.45;
   color: var(--muted);
 }
@@ -409,7 +409,7 @@ svg.i {
   padding: 0 12px;
   gap: 6px;
   border-radius: 8px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
 }
 .topbar .btn.primary {
@@ -844,7 +844,7 @@ kbd {
   flex-wrap: wrap;
   gap: 2px 12px;
   margin-top: 2px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 .p-access {
@@ -855,7 +855,7 @@ kbd {
 .p-about {
   margin: 4px 0 0;
   max-width: 100ch;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.45;
   color: var(--ink-2);
   overflow: hidden;
@@ -962,7 +962,7 @@ kbd {
 }
 .pane .chip {
   padding: 3px 10px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .chip .n {
   color: var(--muted);
@@ -1019,7 +1019,7 @@ kbd {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 .row-flags {
@@ -1115,7 +1115,7 @@ kbd {
   border-radius: 10px;
   background: var(--ground);
   border: 1px solid var(--line);
-  font: 12.5px var(--mono);
+  font: 13px var(--mono);
   color: var(--ink-2);
   overflow-x: auto;
   white-space: nowrap;
@@ -1713,7 +1713,7 @@ tr.sel td {
   border-radius: 8px;
   background: var(--bar);
   box-shadow: var(--shadow-lg);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 400;
   color: var(--muted);
   white-space: nowrap;
@@ -1738,7 +1738,7 @@ tr.sel td {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 14px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 .legend > span {
@@ -1819,7 +1819,7 @@ tr.sel td {
 }
 .chip.sm {
   padding: 2px 8px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .tray-gone {
   color: var(--tray-muted);
