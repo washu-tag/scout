@@ -1900,6 +1900,7 @@ tr.sel td {
 .split.solo {
   grid-template-columns: minmax(0, 1fr);
 }
+/* In a window too short for its table, the list's pane scrolls as a whole. */
 .split-main {
   min-width: 0;
   min-height: 0;
@@ -1907,6 +1908,7 @@ tr.sel td {
   flex-direction: column;
   gap: 14px;
   padding: 20px var(--gut) 14px;
+  overflow-y: auto;
 }
 .dock {
   min-width: 0;
@@ -1916,13 +1918,22 @@ tr.sel td {
   background: var(--bar);
   border-left: 1px solid var(--line);
 }
+.dock[hidden] {
+  display: none;
+}
 .dock .pane-h {
   position: static;
   flex: none;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 12px 24px;
   min-height: 54px;
   box-sizing: border-box;
-  justify-content: center;
+}
+.dock .pane-h > .pane-t {
+  flex: 1;
 }
 .dock .drawer-b {
   padding: 20px 24px;
@@ -1934,15 +1945,6 @@ tr.sel td {
   display: flex;
   flex-direction: column;
 }
-.drawer-b:focus-visible {
-  outline-offset: -2px;
-}
-.drawer-h h2 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
 .pane-lede {
   margin: 0;
   font-size: 14px;
@@ -1953,7 +1955,7 @@ tr.sel td {
 /* A table that fills its pane: the head stays, the rows scroll, the pager sits under it. */
 .tbl.fill {
   flex: 0 1 auto;
-  min-height: 120px;
+  min-height: 160px;
   overflow: auto;
 }
 .tbl.fill thead th {
@@ -2325,13 +2327,4 @@ tr.sel td {
 }
 .menu-item.danger {
   color: var(--rose-text);
-}
-.empty h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.empty p {
-  margin: 0;
 }
