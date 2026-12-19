@@ -92,7 +92,7 @@
         release_state: "{{ helm_chart_state | default('present') }}"
         update_repo_cache: '{{ not is_local_chart | bool }}'
         wait: '{{ helm_chart_wait | default(true) }}'
-        wait_timeout: "{{ helm_chart_timeout | default('5m') }}"
+        timeout: "{{ helm_chart_timeout | default('5m') }}"
         atomic: '{{ helm_chart_atomic | default(true) }}'
         values: '{{ helm_chart_values | default(omit) }}'
         values_files: '{{ helm_chart_values_files | default(omit) }}'
@@ -107,7 +107,7 @@
           and 'not found' in (helm_chart_result.stderr | default(''))
         )
       # Only a chart download that failed is tried again: another failed install
-      # can take the whole wait_timeout on every attempt.
+      # can take the whole timeout on every attempt.
       until: not (helm_chart_result.failed and 'failed to fetch' in (helm_chart_result.stderr | default('')))
       retries: 3
       delay: '{{ _helm_chart_fetch_retry_delay | default(15) }}'

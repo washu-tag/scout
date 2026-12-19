@@ -15,7 +15,7 @@ def main():
             "release_state": {"default": "present"},
             "update_repo_cache": {"type": "bool"},
             "wait": {"type": "bool"},
-            "wait_timeout": {},
+            "timeout": {},
             "atomic": {"type": "bool"},
             "values": {"type": "dict"},
             "values_files": {"type": "list", "elements": "str"},
