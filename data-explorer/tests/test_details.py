@@ -70,6 +70,36 @@ FILES = [
 ]
 
 
+def catalog(*entries: tuple[str, str | None]) -> str:
+    """An XNAT DICOM catalog with an entry for each file path and its instance number."""
+    rows = "".join(
+        f'<cat:entry URI="{uri}"'
+        + (f' instanceNumber="{n}"' if n else "")
+        + ' format="DICOM" xsi:type="cat:dcmEntry"/>'
+        for uri, n in entries
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<cat:DCMCatalog xmlns:cat="http://nrg.wustl.edu/catalog"'
+        ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+        f"<cat:entries>{rows}</cat:entries></cat:DCMCatalog>"
+    )
+
+
+CATALOGS = {
+    "/data/experiments/E1/scans/10/resources/DICOM": catalog(
+        ("img10.dcm", "3"),
+        ("b 1.dcm", "1"),
+        ("notes.txt", None),
+        ("x.dcm", None),
+        ("img2.dcm", "2"),
+    ),
+    "/data/experiments/E1/scans/11/resources/DICOM": catalog(
+        ("/data/archive/P1/arc001/S1/SCANS/11/DICOM/a.dcm", "1")
+    ),
+}
+
+
 @pytest.fixture
 def xnat(monkeypatch):
     asked = []
@@ -88,8 +118,11 @@ def xnat(monkeypatch):
                     "file_size": "12",
                 },
             ],
-            "/data/experiments/E1/scans/10/resources/DICOM/files": [
-                {"URI": f"/data/experiments/E1/scans/10/resources/DICOM/files/{n}"}
+            "/data/experiments/E1/scans/11/resources": [
+                {"label": "DICOM", "format": "DICOM"}
+            ],
+            "/data/experiments/E1/scans/11/resources/DICOM/files": [
+                {"URI": f"/data/experiments/E1/scans/11/resources/1/files/{n}"}
                 for n in ("img10.dcm", "img2.dcm", "catalog.xml", "IMG1.dcm")
             ],
             "/data/services/dicomdump": DUMP,
@@ -132,6 +165,10 @@ def xnat(monkeypatch):
         }.get(path)
         if path == "/data/experiments/E1/resources":
             return httpx.Response(403)
+        if path in CATALOGS and params == {"format": "xml"}:
+            return httpx.Response(
+                200, text=CATALOGS[path], headers={"content-type": "text/xml"}
+            )
         if result is None:
             return httpx.Response(404)
         if (
@@ -168,13 +205,16 @@ def test_scans_come_parsed_in_id_order(xnat, signed_in):
     assert "columns" not in asked[-1][1]
 
 
-def test_a_scans_resources_and_dicom_files(xnat, signed_in):
+def test_a_scans_resources_and_dicom_files_in_instance_order(xnat, signed_in):
     client = signed_in()
     resources = client.get("/api/sessions/E1/scans/10/resources").json()["resources"]
     assert resources[1] == {"label": "DICOM", "format": "DICOM", "count": 3, "size": 12}
     assert resources[0]["size"] is None
     urls = client.get("/api/sessions/E1/scans/10/images").json()["urls"]
     base = "/api/download/data/experiments/E1/scans/10/resources/DICOM/files/"
+    assert urls == [base + n for n in ("b%201.dcm", "img2.dcm", "img10.dcm", "x.dcm")]
+    urls = client.get("/api/sessions/E1/scans/11/images").json()["urls"]
+    base = "/api/download/data/experiments/E1/scans/11/resources/DICOM/files/"
     assert urls == [base + n for n in ("IMG1.dcm", "img2.dcm", "img10.dcm")]
 
 

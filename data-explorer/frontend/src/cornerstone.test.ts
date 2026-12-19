@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.unmock('./cornerstone');
 
@@ -7,8 +7,10 @@ const cs = vi.hoisted(() => {
   const own = (i: number) => ({ lower: 0, upper: i === 5 ? 86 : 141 });
   const vp = {
     index: 0,
+    stacks: [] as string[][],
     props: { voiRange: { lower: 0, upper: 0 } },
-    setStack: async (_ids: string[], i: number) => {
+    setStack: async (ids: string[], i: number) => {
+      vp.stacks.push(ids);
       vp.index = i;
       vp.props.voiRange = own(i);
     },
@@ -26,7 +28,9 @@ const cs = vi.hoisted(() => {
     getZoom: () => 1,
     render: () => {},
   };
-  return { vp, init: vi.fn() };
+  // Where each image sits along the slice normal, or nothing to leave images unplaced.
+  const plane = { at: null as null | ((id: string) => number) };
+  return { vp, init: vi.fn(), plane };
 });
 vi.mock('@cornerstonejs/core', () => ({
   init: cs.init,
@@ -43,7 +47,16 @@ vi.mock('@cornerstonejs/core', () => ({
     }
   },
   imageLoader: { registerImageLoader: () => {}, loadAndCacheImage: async () => null },
-  metaData: { get: () => undefined },
+  metaData: {
+    get: (type: string, id: string) =>
+      type === 'imagePlaneModule' && cs.plane.at
+        ? {
+            imagePositionPatient: [0, 0, cs.plane.at(id)],
+            rowCosines: [1, 0, 0],
+            columnCosines: [0, 1, 0],
+          }
+        : undefined,
+  },
   utilities: {
     windowLevel: {
       toWindowLevel: (lower: number, upper: number) => ({
@@ -90,5 +103,52 @@ describe('the Cornerstone viewer', async () => {
     v.step(1);
     await new Promise((ok) => setTimeout(ok));
     expect(cs.vp.index).toBe(8);
+  });
+
+  describe('once every image has loaded', () => {
+    const file = (id: string) => Number(/(\d+)\.dcm$/.exec(id)![1]);
+    const loaded = () => new Promise((ok) => setTimeout(ok, 10));
+    afterEach(() => {
+      cs.plane.at = null;
+      cs.vp.stacks = [];
+    });
+
+    it('keeps the order the series loaded in when it already runs along the slice normal', async () => {
+      for (const at of [(id: string) => 10 - file(id), file]) {
+        cs.plane.at = at;
+        cs.vp.stacks = [];
+        await open(document.createElement('div'), { urls }, () => {});
+        await loaded();
+        expect(cs.vp.stacks).toHaveLength(1);
+      }
+    });
+
+    it('puts slices that loaded out of place in order, running the way the series loaded', async () => {
+      const at = [10, 9, 7, 8, 6, 5, 4, 3, 2, 1, 0];
+      cs.plane.at = (id) => at[file(id)];
+      await open(document.createElement('div'), { urls }, () => {});
+      await loaded();
+      expect(cs.vp.stacks.at(-1)).toEqual(
+        [0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10].map((i) => `wadouri:/a/${i}.dcm`),
+      );
+    });
+
+    it('keeps the loading order of a series with more than one image at a position', async () => {
+      const at = [5, 4, 3, 2, 1, 0, 5, 4, 3, 2, 1];
+      cs.plane.at = (id) => at[file(id)];
+      await open(document.createElement('div'), { urls }, () => {});
+      await loaded();
+      expect(cs.vp.stacks).toHaveLength(1);
+    });
+
+    it('takes the direction from most of the series, not a stray image at one end', async () => {
+      const at = [10, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+      cs.plane.at = (id) => at[file(id)];
+      await open(document.createElement('div'), { urls }, () => {});
+      await loaded();
+      expect(cs.vp.stacks.at(-1)).toEqual(
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0].map((i) => `wadouri:/a/${i}.dcm`),
+      );
+    });
   });
 });
