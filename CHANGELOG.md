@@ -1,5 +1,27 @@
 # Changelog
 
+## [6.1.0](https://github.com/washu-tag/scout/compare/v6.0.0...v6.1.0) (2026-12-19)
+
+
+### Features
+
+* **chat:** ask for a date range before searching every year ([#1221](https://github.com/washu-tag/scout/issues/1221)) ([fb9e4d4](https://github.com/washu-tag/scout/commit/fb9e4d4b88e1e92609da0be97a5ae19228de577c))
+* **chat:** give the report viewer more room in chat ([#1220](https://github.com/washu-tag/scout/issues/1220)) ([ab61163](https://github.com/washu-tag/scout/commit/ab61163cfd1c21e968022c963ff48c14a8805aad))
+
+
+### Bug Fixes
+
+* **data-explorer:** keep a scan's images in one order in the viewer ([#1218](https://github.com/washu-tag/scout/issues/1218)) ([d9f3f1b](https://github.com/washu-tag/scout/commit/d9f3f1ba71a86288c4c86ec00d7288cf7930b558))
+* **launchpad:** end the launchpad session when the browser quits ([#1233](https://github.com/washu-tag/scout/issues/1233)) ([e94e4d5](https://github.com/washu-tag/scout/commit/e94e4d543f4472283208e5f257579933f00b495b))
+* **xnat-role-reconciler:** address the [#1209](https://github.com/washu-tag/scout/issues/1209) follow-ups ([#1226](https://github.com/washu-tag/scout/issues/1226)) ([07d85cd](https://github.com/washu-tag/scout/commit/07d85cd39f5f59ee4dad39122355887a008bdd82))
+
+
+### Performance Improvements
+
+* **data-explorer:** load only as much of a series as the image viewer needs ([#1225](https://github.com/washu-tag/scout/issues/1225)) ([6705605](https://github.com/washu-tag/scout/commit/670560501f93be7edc5ffdf15e2941c0c09635ac))
+* **data-explorer:** share connections to XNAT across requests ([#1224](https://github.com/washu-tag/scout/issues/1224)) ([9011f7c](https://github.com/washu-tag/scout/commit/9011f7c265c08a1e24931fbda08b95c7c7895370))
+* **report-viewer:** scan each search once and test each evidence pattern once ([#1222](https://github.com/washu-tag/scout/issues/1222)) ([63f0e8b](https://github.com/washu-tag/scout/commit/63f0e8b38b5e6f57240bbd37bdd85e36ccca6a7e))
+
 ## [6.0.0](https://github.com/washu-tag/scout/compare/v5.3.0...v6.0.0) (2026-12-17)
 
 
