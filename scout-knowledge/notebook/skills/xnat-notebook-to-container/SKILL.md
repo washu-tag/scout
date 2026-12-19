@@ -21,8 +21,7 @@ The result is a build directory the builder owns:
     helpers.py       modules the code imports from its own folder, same relative path
     xnat_xml.py      only if results become an assessor or a scan
     xnat_client.py   only if the container calls the XNAT REST API
-    fetch_weights.py only if model weights are baked in (TRIDENT: copied from
-                     templates/trident_fetch_weights.py)
+    fetch_weights.py only if model weights are baked in
   HANDOFF.md         only when the builder lacks the Container Manager role
 ```
 
@@ -147,7 +146,8 @@ with cell references:
 
 Chained notebooks (one writes files the next reads): digest each one.
 
-If the notebook imports `trident`, read `references/trident.md` now: it adds interview
+A site can add a reference for a library to `references/` (`references/<library>.md`).
+If one exists for a library the notebook imports, read it now: it can add interview
 questions and facts about gated models.
 
 ### 3. Interview the builder
@@ -213,7 +213,7 @@ option and list it in the contract as a decision they still owe.
    account have access? Bake the weights in at build time: the container then needs
    neither the internet nor a token at run time. Use run-time download only if the
    builder asks for it (for example, the weights are too large to bake) or a model can't
-   load from a baked copy (`references/trident.md` lists TRIDENT's). It needs compute
+   load from a baked copy (a library's reference may list these). It needs compute
    nodes that reach the internet and a Container Service secret the site admin sets on the
    server, and on Kubernetes anyone who can read the Job spec can read the token: put those
    in `HANDOFF.md`, not in a question. Baked gated weights go to anyone who can pull the
@@ -296,9 +296,7 @@ Start from `templates/` and `references/command-json.md`. Rules:
 - **Users and caches.** Keep the template's user setup: it runs as root, the usual
   Container Service convention, and keeps code, weights and caches usable by any UID a
   site sets. Don't ask the builder about UIDs. Bake model weights into a world-readable
-  path and set
-  `HF_HUB_OFFLINE=1` (TRIDENT also needs `local_ckpts.json` entries; see
-  `references/trident.md`).
+  path and set `HF_HUB_OFFLINE=1`.
 - **Pins.** Follow "Requirements" in `references/jupyter-to-container.md`: list only what
   the base image lacks, pin to the report's versions, resolve the set before building, and
   install editable or git packages from git at a commit, never by name.
@@ -307,9 +305,6 @@ Start from `templates/` and `references/command-json.md`. Rules:
   (see "GPU" in `references/command-json.md`). Keep the Dockerfile's
   `NVIDIA_VISIBLE_DEVICES` line commented and fill the README's standalone Docker
   placeholder.
-
-For TRIDENT, bake weights with `templates/trident_fetch_weights.py` as
-`references/trident.md` describes.
 
 ### 6. Check, build, and test locally
 

@@ -21,8 +21,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.
 # Model weights, if any. Copy the fetch script on its own so a code change doesn't
 # download the weights again. Tokens only through BuildKit secrets, never ARG or ENV.
 # chmod in the same RUN: a later chmod layer copies every weight file again.
-# For TRIDENT, start from templates/trident_fetch_weights.py. With no gated models, drop
-# the --mount=type=secret line and the HF_TOKEN= prefix.
+# With no gated models, drop the --mount=type=secret line and the HF_TOKEN= prefix.
 # ENV TORCH_HOME=/opt/models/torch HF_HOME=/opt/models/hf
 # COPY app/fetch_weights.py /app/fetch_weights.py
 # RUN --mount=type=secret,id=hf_token,required=true \
