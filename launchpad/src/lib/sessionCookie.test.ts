@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
-import type { NextAuthOptions } from 'next-auth';
 import type { NextRequest } from 'next/server';
-import { browserSessionCookies, sessionTokenName, withBrowserSessionCookie } from './sessionCookie';
+import { browserSessionCookies, withBrowserSessionCookie } from './sessionCookie';
 
 const NAME = '__Secure-next-auth.session-token';
 const NOW = Date.parse('2026-12-18T12:00:00Z');
@@ -19,39 +18,6 @@ function responseWith(cookies: string[], init: ResponseInit = {}, body: string |
   for (const cookie of cookies) headers.append('Set-Cookie', cookie);
   return new Response(body, { ...init, headers });
 }
-
-describe('sessionTokenName', () => {
-  const cases: { id: string; options: Partial<NextAuthOptions>; url?: string; want: string }[] = [
-    {
-      id: 'explicit name',
-      options: { cookies: { sessionToken: { name: '__Host-x', options: {} } } },
-      url: 'https://scout.test',
-      want: '__Host-x',
-    },
-    {
-      id: 'useSecureCookies true',
-      options: { useSecureCookies: true },
-      url: 'http://localhost:3000',
-      want: NAME,
-    },
-    {
-      id: 'useSecureCookies false',
-      options: { useSecureCookies: false },
-      url: 'https://scout.test',
-      want: 'next-auth.session-token',
-    },
-    { id: 'https url', options: {}, url: 'https://scout.test/api/auth', want: NAME },
-    { id: 'http url', options: {}, url: 'http://localhost:3000', want: 'next-auth.session-token' },
-    { id: 'unset url', options: {}, url: undefined, want: 'next-auth.session-token' },
-    { id: 'url without a scheme', options: {}, url: 'scout.example.org', want: NAME },
-  ];
-
-  it("follows next-auth's cookie-name rule", () => {
-    for (const c of cases) {
-      assert.equal(sessionTokenName(c.options as NextAuthOptions, c.url), c.want, c.id);
-    }
-  });
-});
 
 describe('browserSessionCookies', () => {
   const cases: { id: string; input: string[]; want: string[] }[] = [
@@ -126,7 +92,7 @@ describe('browserSessionCookies', () => {
 
   for (const c of cases) {
     it(c.id, () => {
-      const res = browserSessionCookies(responseWith(c.input), NAME);
+      const res = browserSessionCookies(responseWith(c.input));
       assert.deepStrictEqual(res.headers.getSetCookie(), c.want);
     });
   }
@@ -139,7 +105,6 @@ describe('browserSessionCookies', () => {
 
     const res = browserSessionCookies(
       responseWith([`${NAME}=${value}; Path=/; Expires=${IN_8H}; HttpOnly; Secure; SameSite=Lax`]),
-      NAME,
     );
 
     assert.deepStrictEqual(res.headers.getSetCookie(), [`${NAME}=${value}; ${TAIL}`]);
@@ -158,7 +123,7 @@ describe('browserSessionCookies', () => {
       'moved',
     );
 
-    const res = browserSessionCookies(input, NAME);
+    const res = browserSessionCookies(input);
 
     assert.equal(res.status, 302);
     assert.equal(await res.text(), 'moved');
@@ -177,7 +142,7 @@ describe('browserSessionCookies', () => {
   it('passes a response without Set-Cookie unchanged', () => {
     const input = responseWith([], { headers: { 'Content-Type': 'application/json' } }, '{}');
 
-    const res = browserSessionCookies(input, NAME);
+    const res = browserSessionCookies(input);
 
     assert.equal(res, input);
     assert.deepStrictEqual([...res.headers], [['content-type', 'application/json']]);
@@ -190,15 +155,12 @@ describe('withBrowserSessionCookie', () => {
     const req = new Request('https://scout.test/api/auth/session') as unknown as NextRequest;
     const context = { params: Promise.resolve({ nextauth: ['session'] }) };
     const calls: unknown[][] = [];
-    const handler = withBrowserSessionCookie(
-      async (...args: [NextRequest, typeof context]) => {
-        calls.push(args);
-        return responseWith([
-          `${NAME}=abc; Path=/; Expires=${IN_8H}; HttpOnly; Secure; SameSite=Lax`,
-        ]);
-      },
-      { useSecureCookies: true } as NextAuthOptions,
-    );
+    const handler = withBrowserSessionCookie(async (...args: [NextRequest, typeof context]) => {
+      calls.push(args);
+      return responseWith([
+        `${NAME}=abc; Path=/; Expires=${IN_8H}; HttpOnly; Secure; SameSite=Lax`,
+      ]);
+    });
 
     const res = await handler(req, context);
 
@@ -208,5 +170,27 @@ describe('withBrowserSessionCookie', () => {
     assert.deepStrictEqual(res.headers.getSetCookie(), [`${NAME}=abc; ${TAIL}`]);
     assert.equal(fetch.mock.callCount(), 0);
     fetch.mock.restore();
+  });
+  it('drops the lifetime of both session cookie names, whatever NEXTAUTH_URL says', async () => {
+    const saved = process.env.NEXTAUTH_URL;
+    delete process.env.NEXTAUTH_URL;
+    try {
+      const handler = withBrowserSessionCookie(async () =>
+        responseWith([
+          `${NAME}=abc; Path=/; Expires=${IN_8H}; HttpOnly; Secure; SameSite=Lax`,
+          `next-auth.session-token.0=def; Max-Age=28800; Path=/; HttpOnly; SameSite=Lax`,
+        ]),
+      );
+
+      const res = await handler(new Request('https://scout.test/') as unknown as NextRequest, {});
+
+      assert.deepStrictEqual(res.headers.getSetCookie(), [
+        `${NAME}=abc; ${TAIL}`,
+        'next-auth.session-token.0=def; Path=/; HttpOnly; SameSite=Lax',
+      ]);
+    } finally {
+      if (saved === undefined) delete process.env.NEXTAUTH_URL;
+      else process.env.NEXTAUTH_URL = saved;
+    }
   });
 });
