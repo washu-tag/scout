@@ -31,8 +31,10 @@ Checked against the Container Service source (`Command.java`, `CommandResolution
 
 ## Command inputs
 
-`name`, `label`, `description`, `type` (`string`, `boolean`, `number`), `required`,
-`default-value`, `select-values` (choices shown in the launch UI), `replacement-key`
+`name`, `label`, `description`, `type` (`string`, `boolean`, `number`, `select-one`,
+`select-many`), `required`, `default-value`, `select-values` (choices shown in the launch
+UI; only on a `select-one` or `select-many` input, or the command isn't installed),
+`replacement-key`
 (default `#name#`), `command-line-flag`, `command-line-separator` (default a space),
 `true-value`, `false-value`, `sensitive`, `matcher`, `multiple-delimiter`.
 `user-settable` belongs on wrapper inputs, not command inputs. `"sensitive": true` shows
@@ -96,7 +98,9 @@ line fixed, so values with spaces or quotes can't break it.
   older `as-a-child-of-wrapper-input` is still accepted. The launching user needs edit
   permission on it. `type` is `Resource` (the default), `Assessor`, or `Scan`; the last
   two create the object from one XML file the container writes (see
-  `assessor-and-scan-xml.md`). If a resource
+  `assessor-and-scan-xml.md`). A `Resource` handler needs a `label`, and every command
+  output needs a handler in each wrapper; otherwise Container Service won't install the
+  command. If a resource
   with that label exists, the files are copied into it: files at the same path are
   replaced, and old files the rerun didn't write stay.
 
@@ -300,7 +304,7 @@ Pull credentials for a private registry:
     {"name": "output", "writable": true, "path": "/output"}
   ],
   "inputs": [
-    {"name": "patch_encoder", "type": "string", "required": true, "default-value": "conch_v15",
+    {"name": "patch_encoder", "type": "select-one", "required": true, "default-value": "conch_v15",
      "select-values": ["conch_v15", "uni_v2"], "description": "Patch encoder"},
     {"name": "mag", "type": "number", "required": true, "default-value": "20",
      "description": "Magnification for patching"},

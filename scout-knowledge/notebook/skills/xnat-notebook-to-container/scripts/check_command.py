@@ -141,7 +141,8 @@ HANDLER = {
     "tags",
 }
 
-COMMAND_INPUT_TYPES = {"string", "boolean", "number"}
+COMMAND_INPUT_TYPES = {"string", "boolean", "number", "select-one", "select-many"}
+SELECT_TYPES = {"select-one", "select-many"}
 OBJECT_TYPES = {
     "Project",
     "ProjectAsset",
@@ -230,9 +231,19 @@ FIELD_FLOORS = {
     "command-metadata": (3, 7, 0),
 }
 RESERVED_ENV = {"XNAT_HOST", "XNAT_USER", "XNAT_PASS"}
-SECRET_HINT = re.compile(
-    r"XNAT_PASS|XNAT_USER|\$\{?\w*(PASS|TOKEN|SECRET)\w*", re.IGNORECASE
+# A variable name that ends in a secret word: HF_TOKEN, XNAT_PASS, DB_PASSWORD, API_KEY;
+# not MAX_TOKENS, TOKENIZERS_PARALLELISM or BYPASS.
+SECRET_NAME = re.compile(
+    r"(?:^|_)(?:PASS|PW)$|(?:PASSWORD|PASSWD|TOKEN|SECRET|API_?KEY|ACCESS_?KEY)$",
+    re.IGNORECASE,
 )
+
+
+def names_credential(command_line):
+    """True when the command line uses XNAT's credentials or a variable named like a secret."""
+    return bool(re.search(r"XNAT_PASS|XNAT_USER", command_line)) or any(
+        SECRET_NAME.search(name) for name in re.findall(r"\$\{?(\w+)", command_line)
+    )
 
 
 class Report:
@@ -398,7 +409,7 @@ def check(cmd, report, cs_version=None):
         )
 
     command_line = cmd.get("command-line", "")
-    if SECRET_HINT.search(command_line):
+    if names_credential(command_line):
         report.error(
             "command-line mentions a credential; read secrets from the environment inside the code"
         )
@@ -409,7 +420,7 @@ def check(cmd, report, cs_version=None):
             report.error(
                 f"environment-variables: {key} is reserved; Container Service sets it"
             )
-        if re.search(r"(PASS|TOKEN|SECRET)", key) and value and "#" not in str(value):
+        if SECRET_NAME.search(key) and value and "#" not in str(value):
             report.error(
                 f'environment-variables: {key} has a literal value; use "secrets" instead'
             )
@@ -439,9 +450,11 @@ def check(cmd, report, cs_version=None):
         if name in inputs:
             report.error(f"{where}: duplicate name")
         inputs[name] = i
-        if i.get("type", "string") not in COMMAND_INPUT_TYPES:
+        itype = i.get("type", "string")
+        if itype not in COMMAND_INPUT_TYPES:
             report.warn(
-                f"{where}: type \"{i.get('type')}\" is unusual for a command input (string, boolean, number)"
+                f'{where}: type "{itype}" is unusual for a command input '
+                f"({', '.join(sorted(COMMAND_INPUT_TYPES))})"
             )
         key = i.get("replacement-key") or f"#{name}#"
         if key not in templates:
@@ -450,8 +463,14 @@ def check(cmd, report, cs_version=None):
                 "outputs, or working-directory"
             )
         choices = i.get("select-values")
+        if choices and itype not in SELECT_TYPES:
+            report.error(
+                f'{where}: select-values on a "{itype}" input; Container Service won\'t install '
+                'the command ("not a select type"): use "select-one" or "select-many"'
+            )
         if (
             choices
+            and itype != "select-many"
             and i.get("default-value") not in (None, "")
             and str(i["default-value"]) not in map(str, choices)
         ):
@@ -626,13 +645,15 @@ def check(cmd, report, cs_version=None):
                     f"{hwhere}: parent \"{parent_name}\" is a {parent.get('type')}, not an XNAT object"
                 )
             if h.get("type", "Resource") == "Resource" and not h.get("label"):
-                report.warn(
-                    f"{hwhere}: no label; the resource is named after the handler"
+                report.error(
+                    f"{hwhere}: no label; Container Service won't install the command "
+                    '("label cannot be blank" for a Resource handler)'
                 )
         for name in outputs:
             if name not in handled:
-                report.warn(
-                    f'{where}: output "{name}" has no output handler; its files are discarded'
+                report.error(
+                    f'{where}: output "{name}" has no output handler; Container Service won\'t '
+                    'install the command ("not handled by any output handler")'
                 )
 
     for name, m in mounts.items():

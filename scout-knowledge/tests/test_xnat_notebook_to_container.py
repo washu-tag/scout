@@ -76,6 +76,47 @@ class CheckCommandTest(unittest.TestCase):
         self.assertIn('mount "missing" is not defined', errors)
         self.assertIn("must have a path to one .xml file", errors)
 
+    def test_select_values_need_a_select_type(self):
+        cmd = reference_example()
+        cmd["inputs"][0]["type"] = "string"
+        errors = "\n".join(checked(cmd).errors)
+        self.assertIn('select-values on a "string" input', errors)
+        for itype in ("select-one", "select-many"):
+            with self.subTest(itype):
+                cmd["inputs"][0]["type"] = itype
+                report = checked(cmd)
+                self.assertEqual(report.errors, [])
+                self.assertEqual(report.warnings, [])
+
+    def test_resource_handler_without_label_errors(self):
+        cmd = reference_example()
+        del cmd["xnat"][0]["output-handlers"][0]["label"]
+        self.assertTrue(any("no label" in e for e in checked(cmd).errors))
+
+    def test_output_without_handler_errors(self):
+        cmd = reference_example()
+        cmd["xnat"][0]["output-handlers"] = []
+        self.assertTrue(any("has no output handler" in e for e in checked(cmd).errors))
+
+    def test_secret_names_match_the_end_of_the_name(self):
+        for key in ("HF_TOKEN", "DB_PASSWORD", "API_KEY", "MY_SECRET", "hf_token"):
+            with self.subTest(key):
+                cmd = reference_example()
+                cmd["environment-variables"][key] = "literal"
+                self.assertTrue(
+                    any("has a literal value" in e for e in checked(cmd).errors)
+                )
+        for key in ("TOKENIZERS_PARALLELISM", "MAX_TOKENS", "BYPASS", "PASSES"):
+            with self.subTest(key):
+                cmd = reference_example()
+                cmd["environment-variables"][key] = "false"
+                self.assertEqual(checked(cmd).errors, [])
+        cmd = reference_example()
+        cmd["command-line"] = "python /app/run.py --max-tokens $MAX_TOKENS"
+        self.assertEqual(checked(cmd).errors, [])
+        cmd["command-line"] = "python /app/run.py --token ${HF_TOKEN}"
+        self.assertTrue(any("mentions a credential" in e for e in checked(cmd).errors))
+
     def test_assessor_handler_without_xsi_type_warns(self):
         cmd = reference_example()
         cmd["outputs"][0]["path"] = "assessor.xml"
