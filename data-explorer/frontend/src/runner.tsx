@@ -447,6 +447,7 @@ function QcPanel({
                 ctx={ctx}
                 session={session}
                 scan={cur}
+                preload
                 onScanPage={() => ctx.nav({ ...ctx.route, scan: cur.id })}
               />
             )}

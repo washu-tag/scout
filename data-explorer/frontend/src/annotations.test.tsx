@@ -65,6 +65,7 @@ const api = {
   scanResources: async () => [{ label: 'secondary', format: 'DICOM', count: 1, size: 1900 }],
   dicomHeader: async () => header(t1.uid),
   thumb: () => null,
+  snapshot: () => null,
   images: async () => null,
   xnatUrl: () => 'https://xnat.example.org',
 };

@@ -58,6 +58,7 @@ def client(tmp_path):
         "/data/experiments/XNAT_E00001/scans/AXIAL CHEST,2/resources",
         "/data/experiments/XNAT_E00001/scans/2/resources/DICOM/files",
         "/xapi/experiments/XNAT_E00001/scan/AXIAL CHEST,2/thumbnail",
+        "/xapi/experiments/XNAT_E00001/scan/AXIAL CHEST,2/snapshot",
         "/data/prearchive/projects/P1/20260101_101010123/S1_MR/logs",
     ],
 )

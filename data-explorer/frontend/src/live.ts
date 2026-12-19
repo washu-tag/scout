@@ -340,6 +340,7 @@ export function liveApi(): Api {
     archiveUrl: (id, name) => `/api/archive/${enc(id)}?name=${enc(name)}`,
     interpret: (q) => getJson<Interpreted>(`/api/find/interpret?q=${enc(q)}`),
     thumb: (eid, scan) => `/api/sessions/${enc(eid)}/scans/${enc(scan.id)}/thumbnail`,
+    snapshot: (eid, scan) => `/api/sessions/${enc(eid)}/scans/${enc(scan.id)}/snapshot`,
     recent: () => readRecent(),
     xnatUrl: () => me?.xnatUrl || '',
   };

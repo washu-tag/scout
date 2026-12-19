@@ -527,6 +527,7 @@ export interface Api extends ListStore {
   recordsZips(): boolean;
   interpret(q: string): Promise<Interpreted>;
   thumb(session: string, scan: Scan): string;
+  snapshot(session: string, scan: Scan): string | null;
   recent(): Recent[];
   xnatUrl(): string;
 }

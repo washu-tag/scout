@@ -209,6 +209,18 @@ async def scan_thumbnail(
     )
 
 
+@router.get("/sessions/{session_id}/scans/{scan_id}/snapshot")
+async def scan_snapshot(
+    session_id: str, scan_id: str, user: CurrentUser, settings: Config
+):
+    return await xnat.get(
+        settings,
+        user.token,
+        f"/xapi/experiments/{session_id}/scan/{scan_id}/snapshot",
+        {},
+    )
+
+
 @router.get("/sessions/{session_id}/files")
 async def session_files(session_id: str, user: CurrentUser, settings: Config):
     return {"groups": await details.files(settings, user.token, session_id)}

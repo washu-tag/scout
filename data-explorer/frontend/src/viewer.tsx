@@ -2,17 +2,24 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { Viewer, ViewState } from './cornerstone';
 import type { Ctx } from './ctx';
 import { presetsFor, viewable } from './dicom';
-import type { Scan, Session } from './types';
+import type { ImageSource, Scan, Session } from './types';
 import { Icon } from './ui';
 
 type Status = 'loading' | 'ready' | 'none' | 'failed';
 
-/** A scan's images: scroll through the slices, window/level, zoom and pan. */
+/**
+ * A scan's images: scroll through the slices, window/level, zoom and pan. With `preload` it loads
+ * the image it opens on, then the rest of the series, or of a long one the images near the one
+ * shown. Without it, it shows XNAT's snapshot of the scan, leaving the wheel to the page, until
+ * someone clicks it, presses a key or uses its controls; then it loads the image shown, and the
+ * rest once someone moves.
+ */
 export function ImageViewer(props: {
   ctx: Ctx;
   session: Session;
   scan: Scan;
   onScanPage?: () => void;
+  preload?: boolean;
 }) {
   return <Stage key={`${props.session.id}/${props.scan.id}`} {...props} />;
 }
@@ -22,37 +29,74 @@ function Stage({
   session,
   scan,
   onScanPage,
+  preload,
 }: {
   ctx: Ctx;
   session: Session;
   scan: Scan;
   onScanPage?: () => void;
+  preload?: boolean;
 }) {
+  const stage = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer | null>(null);
+  const waiting = useRef<((v: Viewer) => void) | null>(null);
   const drag = useRef<{ x: number; y: number; mode: 'wl' | 'pan' | 'zoom' } | null>(null);
+  const [snapshot, setSnapshot] = useState(() =>
+    preload || !viewable(scan) ? null : ctx.api.snapshot(session.id, scan),
+  );
+  const [shown, setShown] = useState(false);
+  const [started, setStarted] = useState(!snapshot);
+  const [source, setSource] = useState<ImageSource | null>(null);
   const [view, setView] = useState<ViewState | null>(null);
   const [status, setStatus] = useState<Status>(viewable(scan) ? 'loading' : 'none');
-  const index = view ? view.index : 0;
-  const count = view ? view.count : 0;
+  const listed = !source ? 0 : 'urls' in source ? source.urls.length : source.count;
+  // A single file may hold many frames, which only the viewer counts.
+  const count = view ? view.count : listed > 1 ? listed : 0;
+  const index = view ? view.index : Math.floor(count / 2);
+  const preview = status === 'loading' && !!snapshot && shown;
+  const shows = (status === 'ready' && !!view) || preview;
+
+  useEffect(() => {
+    if (!viewable(scan)) return undefined;
+    let gone = false;
+    ctx.api.images(session.id, scan).then(
+      (found) => {
+        if (gone) return;
+        if (found) setSource(found);
+        else setStatus('none');
+      },
+      () => {
+        if (!gone) setStatus('failed');
+      },
+    );
+    return () => {
+      gone = true;
+    };
+  }, [ctx.api, session.id, scan]);
 
   useEffect(() => {
     const el = host.current;
-    if (!el || !viewable(scan)) return undefined;
+    if (!el || !source || !started) return undefined;
     let gone = false;
     let opened: Viewer | null = null;
     (async () => {
-      const source = await ctx.api.images(session.id, scan);
-      if (gone) return;
-      if (!source) return setStatus('none');
       const cs = await import('./cornerstone');
       if (gone) return;
-      opened = await cs.open(el, source, (s) => {
-        if (!gone) setView(s);
-      });
+      opened = await cs.open(
+        el,
+        source,
+        (s) => {
+          if (!gone) setView(s);
+        },
+        { preload },
+      );
       if (gone) return opened.destroy();
       viewer.current = opened;
       setStatus('ready');
+      const then = waiting.current;
+      waiting.current = null;
+      if (then) then(opened);
     })().catch(() => {
       if (!gone) setStatus('failed');
     });
@@ -61,23 +105,31 @@ function Stage({
       viewer.current = null;
       if (opened) opened.destroy();
     };
-  }, [ctx.api, session.id, scan]);
+  }, [source, started, preload]);
 
-  const go = (i: number) => viewer.current && viewer.current.go(i);
+  // Until the images have loaded, the last thing someone asks for waits for them.
+  const act = (f: (v: Viewer) => void) => {
+    if (viewer.current) return f(viewer.current);
+    if (status !== 'loading') return;
+    waiting.current = f;
+    setStarted(true);
+  };
+  const go = (i: number) => act((v) => v.go(i));
   useEffect(() => {
-    const el = host.current;
+    const el = stage.current;
     if (!el) return undefined;
     const wheel = (ev: WheelEvent) => {
-      if (!viewer.current) return;
+      if (!viewer.current && (!started || status !== 'loading')) return;
       ev.preventDefault();
-      viewer.current.step(ev.deltaY > 0 ? 1 : -1);
+      const by = ev.deltaY > 0 ? 1 : -1;
+      act((v) => v.step(by));
     };
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
   });
 
   const down = (ev: PointerEvent<HTMLDivElement>) => {
-    if (!viewer.current) return;
+    if (!viewer.current) return act(() => {});
     drag.current = {
       x: ev.clientX,
       y: ev.clientY,
@@ -108,9 +160,10 @@ function Stage({
     <div className="viewer">
       <div
         className="stage"
+        ref={stage}
         tabIndex={0}
         aria-label={
-          status === 'ready' ? `Image ${index + 1} of ${count}, scan ${scan.id}` : `Scan ${scan.id}`
+          shows && count ? `Image ${index + 1} of ${count}, scan ${scan.id}` : `Scan ${scan.id}`
         }
         onPointerDown={down}
         onPointerMove={move}
@@ -119,32 +172,43 @@ function Stage({
         }}
         onContextMenu={(ev) => ev.preventDefault()}
         onKeyDown={(ev) => {
-          const v = viewer.current;
-          if (!v) return;
-          const keys: Record<string, () => void> = {
-            ArrowDown: () => v.step(1),
-            ArrowRight: () => v.step(1),
-            ArrowUp: () => v.step(-1),
-            ArrowLeft: () => v.step(-1),
-            PageDown: () => v.step(10),
-            PageUp: () => v.step(-10),
-            Home: () => go(0),
-            End: () => go(count - 1),
-            '+': () => v.zoomBy(1.25),
-            '=': () => v.zoomBy(1.25),
-            '-': () => v.zoomBy(0.8),
+          const keys: Record<string, (v: Viewer) => void> = {
+            ArrowDown: (v) => v.step(1),
+            ArrowRight: (v) => v.step(1),
+            ArrowUp: (v) => v.step(-1),
+            ArrowLeft: (v) => v.step(-1),
+            PageDown: (v) => v.step(10),
+            PageUp: (v) => v.step(-10),
+            Home: (v) => v.go(0),
+            End: (v) => v.go(Infinity),
+            '+': (v) => v.zoomBy(1.25),
+            '=': (v) => v.zoomBy(1.25),
+            '-': (v) => v.zoomBy(0.8),
           };
-          const act = keys[ev.key];
-          if (!act) return;
+          const f = keys[ev.key];
+          if (!f || (!viewer.current && status !== 'loading')) return;
           ev.preventDefault();
-          act();
+          act(f);
         }}
       >
         <div className="stage-img" ref={host} />
-        {status === 'loading' && <span className="ov tl">Loading…</span>}
+        {snapshot && status === 'loading' && (
+          <img
+            className="stage-snap"
+            src={snapshot}
+            alt=""
+            draggable={false}
+            onLoad={() => setShown(true)}
+            onError={() => {
+              setSnapshot(null);
+              setStarted(true);
+            }}
+          />
+        )}
+        {status === 'loading' && !preview && <span className="ov tl">Loading…</span>}
         {status === 'none' && <span className="ov tl">No images to show.</span>}
         {status === 'failed' && <span className="ov tl">Couldn't load the images.</span>}
-        {status === 'ready' && view && (
+        {shows && (
           <>
             <span className="ov tl">
               {session.label}
@@ -153,24 +217,30 @@ function Stage({
               {' · '}
               {scan.desc}
             </span>
-            <span className="ov tr num">
-              {index + 1}
-              {' / '}
-              {count}
-            </span>
-            {view.loaded < count && (
-              <span className="ov bl num">
-                {'Loading '}
-                {view.loaded}
+            {count > 0 && (
+              <span className="ov tr num">
+                {index + 1}
                 {' / '}
                 {count}
               </span>
+            )}
+            {view ? (
+              view.loading && (
+                <span className="ov bl num">
+                  {'Loading '}
+                  {view.loaded}
+                  {' / '}
+                  {count}
+                </span>
+              )
+            ) : (
+              <span className="ov bl">{started ? 'Loading…' : 'Click to scroll images'}</span>
             )}
             <span className="ov br">{scan.modality || session.modality}</span>
           </>
         )}
       </div>
-      {status === 'ready' && view && count > 1 && (
+      {shows && count > 1 && (
         <div className="scrub">
           <label className="sr" htmlFor={`slice-${scan.id}`}>
             Image
@@ -185,23 +255,28 @@ function Stage({
           />
         </div>
       )}
-      {status === 'ready' && view && (
+      {shows && (
         <div className="v-bar">
-          <span className="num v-read">
-            {`W ${view.width} · L ${view.center} · ${view.zoom.toFixed(1)}×`}
-          </span>
+          {view && (
+            <span className="num v-read">
+              {`W ${view.width} · L ${view.center} · ${view.zoom.toFixed(1)}×`}
+            </span>
+          )}
           {presets.length > 0 && (
             <span className="chips" role="group" aria-label="Window">
-              {presets.map((p) => (
-                <button
-                  key={p.id}
-                  className={`chip sm${view.width === p.width && view.center === p.center ? ' on' : ''}`}
-                  aria-pressed={view.width === p.width && view.center === p.center}
-                  onClick={() => viewer.current && viewer.current.preset(p.width, p.center)}
-                >
-                  {p.label}
-                </button>
-              ))}
+              {presets.map((p) => {
+                const on = !!view && view.width === p.width && view.center === p.center;
+                return (
+                  <button
+                    key={p.id}
+                    className={`chip sm${on ? ' on' : ''}`}
+                    aria-pressed={on}
+                    onClick={() => act((v) => v.preset(p.width, p.center))}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
             </span>
           )}
           <span className="v-tools">
@@ -209,7 +284,7 @@ function Stage({
               className="btn ghost sm icon"
               aria-label="Zoom out"
               title="Zoom out"
-              onClick={() => viewer.current && viewer.current.zoomBy(0.8)}
+              onClick={() => act((v) => v.zoomBy(0.8))}
             >
               <Icon name="minus" />
             </button>
@@ -217,14 +292,11 @@ function Stage({
               className="btn ghost sm icon"
               aria-label="Zoom in"
               title="Zoom in"
-              onClick={() => viewer.current && viewer.current.zoomBy(1.25)}
+              onClick={() => act((v) => v.zoomBy(1.25))}
             >
               <Icon name="plus" />
             </button>
-            <button
-              className="btn ghost sm"
-              onClick={() => viewer.current && viewer.current.reset()}
-            >
+            <button className="btn ghost sm" onClick={() => act((v) => v.reset())}>
               Reset
             </button>
             {onScanPage && (
