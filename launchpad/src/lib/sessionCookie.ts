@@ -1,6 +1,6 @@
 import type { NextRequest } from 'next/server';
 
-const SESSION_TOKEN = /^(__Secure-)?next-auth\.session-token(\.\d+)?$/;
+export const SESSION_TOKEN = /^(__Secure-)?next-auth\.session-token(\.\d+)?$/;
 
 // A deletion cookie, or one whose lifetime cannot be read, keeps its header as it is.
 function withoutLifetime(header: string): string {

@@ -20,3 +20,29 @@ describe('realmRoles', () => {
     assert.deepStrictEqual(realmRoles('not-a-jwt'), []);
   });
 });
+
+describe('authOptions.events', () => {
+  it('events.signOut ends the Keycloak login', async () => {
+    const { authOptions } = await import('./auth');
+    const realFetch = globalThis.fetch;
+    const bodies: string[] = [];
+    process.env.KEYCLOAK_ISSUER = 'https://keycloak.invalid/realms/scout';
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      assert.equal(url, 'https://keycloak.invalid/realms/scout/protocol/openid-connect/logout');
+      assert.ok(init.signal, 'the call has a time limit');
+      bodies.push(String(init.body));
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+    try {
+      await authOptions.events!.signOut!({
+        token: { refreshToken: 'refresh-9' },
+        session: {},
+      } as never);
+      await authOptions.events!.signOut!({ token: {}, session: {} } as never);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    assert.equal(bodies.length, 1);
+    assert.match(bodies[0], /refresh_token=refresh-9/);
+  });
+});

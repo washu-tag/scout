@@ -1,6 +1,7 @@
 import { decodeJwt } from 'jose';
 import { NextAuthOptions } from 'next-auth';
 import KeycloakProvider from 'next-auth/providers/keycloak';
+import { endKeycloakLogin } from './keycloakToken';
 
 export const authOptions: NextAuthOptions = {
   providers: [
@@ -24,6 +25,13 @@ export const authOptions: NextAuthOptions = {
   session: {
     strategy: 'jwt',
     maxAge: Number(process.env.NEXTAUTH_SESSION_MAX_AGE) || 28800,
+  },
+  // A launchpad tab loaded before the sign-out frames calls next-auth's signOut first, then
+  // POST /api/signout without the session cookie: the Keycloak login ends here.
+  events: {
+    async signOut({ token }) {
+      await endKeycloakLogin(token?.refreshToken);
+    },
   },
   callbacks: {
     async jwt({ token, account, profile }) {

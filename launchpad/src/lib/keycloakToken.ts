@@ -1,13 +1,15 @@
 import type { JWT } from 'next-auth/jwt';
+import { KEYCLOAK_LOGOUT_MS } from '@/lib/signout/timings';
 
 // Login Time-out, not 401: the shared `oauth2-proxy-error` Traefik middleware
 // rewrites every upstream 401 into the oauth2-proxy sign-in page, which would
 // swallow this "re-authenticate me" signal before the launchpad UI sees it.
 export const REAUTH_REQUIRED = 440;
 
-export function tokenRequest(path: string, params: Record<string, string>) {
+export function tokenRequest(path: string, params: Record<string, string>, signal?: AbortSignal) {
   return fetch(`${process.env.KEYCLOAK_ISSUER}/protocol/openid-connect/${path}`, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       client_id: process.env.KEYCLOAK_CLIENT_ID ?? '',
@@ -61,4 +63,26 @@ export async function ssoSessionActive(jwt: JWT): Promise<boolean | null> {
   }
   const data = (await res.json()) as { active?: boolean };
   return data.active === true;
+}
+
+export type KeycloakLogout = 'ended' | 'not-ended' | 'no-login';
+
+// Ends the Keycloak login (the SSO session) behind the refresh token: `ended` for a 2xx
+// answer; `not-ended` for any other status, a network error or no answer within `ms`;
+// `no-login` without a refresh token. Never throws.
+export async function endKeycloakLogin(
+  refreshToken: string | undefined,
+  ms = KEYCLOAK_LOGOUT_MS,
+): Promise<{ result: KeycloakLogout; status?: number }> {
+  if (!refreshToken) return { result: 'no-login', status: undefined };
+  try {
+    const res = await tokenRequest(
+      'logout',
+      { refresh_token: refreshToken },
+      AbortSignal.timeout(ms),
+    );
+    return { result: res.ok ? 'ended' : 'not-ended', status: res.status };
+  } catch {
+    return { result: 'not-ended', status: undefined };
+  }
 }
