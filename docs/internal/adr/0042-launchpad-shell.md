@@ -231,75 +231,206 @@ controls limit where it can send data.
 
 **Date:** 2026-12
 
+### Words used in this amendment
+
+- **Sign out**: the **Sign out** button in the account menu of the launchpad's rail,
+  and everything that one click on the button starts.
+- **Service host**: the host of a framed service, `<label>.<launchpad host>`
+  (`<label>` is one DNS label, for example `grafana`), and JupyterHub's per-user hosts
+  `<name>.jupyter.<launchpad host>`. The identity hosts (Keycloak, oauth2-proxy) are
+  not service hosts.
+- **Services named below**, with the names of this ADR's Context: Analytics is
+  Superset ("analytics"), Monitor is Grafana ("monitoring"), Notebooks is JupyterHub
+  ("notebooks"; the **Notebooks hub** is JupyterHub's own host, a **user server** is
+  one user's notebook server), Chat is Open WebUI ("chat"), Report Viewer is
+  "report-viewer", XNAT is XNAT, Lake is the MinIO console, the Orchestrator is the
+  Temporal UI, and Data Explorer is Scout's own data browsing app.
+- **On-prem** and **AWS**: Scout's two kinds of edge (ADR 0035). The **edge** is the
+  program in front of the service hosts that checks each request before the request
+  reaches a service. On-prem, Traefik with oauth2-proxy is the edge (Scout's Ansible
+  deployment, and the mode `on-prem` of Scout's Flux deployment in the repository's
+  `deploy/` folder). AWS means the mode `aws` of that Flux deployment, where an AWS
+  Application Load Balancer ("ALB", "the load balancer") is the edge and no
+  oauth2-proxy runs.
+- **Login**: what a program keeps so that it knows who the user is on later requests.
+  Four kinds matter here. A **service login** is the login that one service keeps for
+  itself on its host (a cookie, a server-side session, or a token in the browser's
+  storage). The **Keycloak login** is Keycloak's SSO session. The **launchpad login**
+  is the launchpad's next-auth session cookie, which holds a Keycloak refresh token.
+  The **shared login** is the login that the edge checks before each request to a
+  service host: on-prem oauth2-proxy's cookie on the parent domain, one cookie for all
+  hosts; on AWS the load balancer's own OIDC login, with cookies of its own on each
+  host.
+- **Sign-out recipe**: the launchpad's own description of how to sign one service out
+  on its host: the logout request (method and path), a **probe** (a request whose
+  answer shows whether the service still knows the user) with the probe's signed-out
+  answer, or no probe, and whether the logout deletes the host's load-balancer
+  cookies. A chip names its service's recipe in the new catalog field `signOut`; the
+  recipes are part of the launchpad's code.
+- **Sign-out page** and **sign-out frame**: the sign-out page is a small page of the
+  launchpad, `/_scout/signout`, with the script `/_scout/signout.js`. A sign-out frame
+  is a hidden frame in the launchpad's page that loads the sign-out page on one
+  service host.
+- **Confirm**: a sign-out frame confirms when the sign-out page answers that the
+  recipe's condition held. For a recipe with a probe, the condition is: the probe gave
+  the signed-out answer and the shared login still lets the host's requests through.
+  For a recipe that deletes the load-balancer cookies: the load balancer lets the
+  host's requests through before the logout and no longer after the logout. For a
+  recipe with neither (the Orchestrator's): the logout request got an answer. Every
+  condition also needs the removal of the browser storage to succeed. A sign-out frame
+  that answers without the condition is `not-confirmed`; a sign-out frame without an
+  answer in time is `no-answer`.
+
 ### What changes
 
-The launchpad's **Sign out** button now ends the user's login in every Scout
-service whose chip names a sign-out recipe, not only the launchpad's login and Keycloak's. Keycloak has no logout URL
-for any service's client, so Keycloak tells no service that the user signed out, and
-only a service's own host can remove that service's login from the browser. The
-launchpad therefore runs a small page of its own, the sign-out page
-`/_scout/signout`, on each service host, in a hidden frame. The sign-out page calls
-the service's logout, removes the host's browser storage, checks that the service no
-longer knows the user, and answers the launchpad. The launchpad's server then ends the
-Keycloak login with the refresh token held in the launchpad's session cookie, and the
-browser goes to Keycloak's logout address. On-prem, Keycloak then redirects the browser
-to oauth2-proxy's sign-out; on AWS, the browser ends on Keycloak's signed-out page. The full design, its
-timings, the recipe of each service, and its edge cases are in
-`docs/internal/authentication.md`, section "Sign Out".
+Before this amendment, **Sign out** ended only the launchpad login and the Keycloak
+login, and then ended the shared login by sending the browser to Keycloak's logout
+address (the **end address**). Now Sign out also ends the service login of every
+service whose chip names a sign-out recipe. Keycloak can tell a service about a logout
+through a front-channel or back-channel logout URL of the service's Keycloak client,
+but Scout configures no such URL for any client (the table "Alternatives rejected"
+says why, for front-channel and back-channel logout). Keycloak therefore tells no
+service that the user signed out, and only a page on a service's own host can remove
+that service's login from the browser.
+
+Sign out runs three steps, one after the other:
+
+1. **Service logins.** At the click, the launchpad's page creates one sign-out frame
+   per service host that has a recipe, and one per user server in the **server list**
+   (the user servers whose addresses a Notebooks frame reported to the launchpad's
+   page earlier, kept in the browser's `localStorage`). All sign-out frames work at
+   the same time, except the Notebooks hub's sign-out frame, which starts last because
+   the hub's logout stops the user's servers. In each sign-out frame the sign-out page
+   calls the service's logout request, removes the host's browser storage
+   (`localStorage`, `sessionStorage`, IndexedDB, Cache Storage, service workers and
+   the cookies that page scripts can read), runs the recipe's probe, and posts the
+   result (confirmed or not) to the launchpad's page.
+2. **Keycloak login and launchpad login.** When every sign-out frame has answered or
+   run out of time, the launchpad's page calls the launchpad's server (`POST
+   /api/signout`). The server ends the Keycloak login with the refresh token of the
+   launchpad login and deletes the launchpad login's cookies.
+3. **Shared login.** The launchpad's page sends the browser to the end address,
+   Keycloak's logout address. If step 2 could not end the Keycloak login, Keycloak's
+   logout ends the Keycloak login there, after Keycloak's question "Do you want to log
+   out?". On-prem, Keycloak then redirects the browser to oauth2-proxy's sign-out,
+   which ends the shared login on every host. On AWS the browser ends on Keycloak's
+   signed-out page, and no oauth2-proxy sign-out exists: the shared login has already
+   ended on the launchpad's host (step 2) and on the hosts of Analytics and Report
+   Viewer (step 1), and stays for a limited time on every other service host.
+
+Sign out goes on when a sign-out frame does not confirm; that service keeps its login
+until the service's own time limit. The browser leaves for the end address at most 5 s
+after the click, or at most 17 s when the Notebooks hub has a sign-out frame. The full
+design, the timings, the recipe of each service, the messages and their checks, and
+the failure cases are in `docs/internal/authentication.md`, section "Sign Out".
 
 ### Statements this amendment reverses
 
 1. **Requirement 3**, second sentence: "Nothing about a service's code depends on the
    launchpad beyond allowing it to frame the service." Now a launchpad page runs on
-   every service host that has a sign-out recipe, and two services get endpoints for
-   the sign-out page: Data Explorer's `POST /auth/logout` and Report Viewer's
-   `POST /_scout/expire-edge`. On AWS, Superset's logout also expires its host's
-   load-balancer cookies. Requirement 3's first sentence still holds: services
-   keep their own origins, sessions and deployments.
-2. **The deep-link contract**: "Everything else reaches the service: frame loads,
-   form posts, same-origin navigation, fetch and XHR, and clients that send no
-   `Sec-Fetch-*` headers." A `GET /_scout/signout` on a service host, whether a frame
-   load or a `fetch`, no longer reaches the service:
+   every service host that has a recipe, and two services get new endpoints that the
+   sign-out page calls: Data Explorer's `POST /auth/logout` and Report Viewer's `POST
+   /_scout/expire-edge` (AWS only; the endpoint deletes the host's load-balancer
+   cookies). **Why:** no other way reaches a service login (see "Why" below).
+   Requirement 3's first sentence still holds: services keep their own origins,
+   sessions and deployments. On AWS a site adds a rule to the Ingress of each service
+   that the site deploys itself; that Ingress is the site's edge configuration, in the
+   same way as the deep-link rules under "Other edges", and the service's own chart
+   and code do not change.
+2. **The deep-link contract**: "Everything else reaches the service: frame loads, form
+   posts, same-origin navigation, fetch and XHR, and clients that send no
+   `Sec-Fetch-*` headers." A `GET /_scout/signout` on a service host no longer reaches
+   the service, both for the sign-out frame's page load and for the `fetch` requests
+   of the sign-out page's own checks. **Why:** the sign-out page must run on the
+   service's origin to reach the service's storage and cookies.
    - On-prem, the Traefik `IngressRoute` `launchpad-signout`, deployed with the
-     launchpad at a priority above every service's own route, sends the request to the launchpad,
-     through oauth2-proxy's forwardAuth and without the `oauth2-proxy-error`
-     middleware, and removes the `Cookie` header on the way.
-   - On AWS, the load balancer answers the request itself with a `fixed-response`
-     rule that holds the sign-out page. Scout's own ALB Ingresses for Analytics and
-     the Orchestrator carry the rule; a site adds the rule to each service Ingress it
-     deploys itself (`deploy/README.md`).
+     launchpad, sends the request to the launchpad. The IngressRoute matches every
+     single-label host under the launchpad's host and every `<name>.jupyter.<launchpad
+     host>` host, except Keycloak's and oauth2-proxy's hosts. The IngressRoute's
+     priority, 10001 by default, is above every service's own route and above the
+     `open-in-launchpad` route (10000), so a top-level load of `/_scout/signout` is
+     not redirected to `/open`. A request first passes oauth2-proxy's check (Traefik
+     forwardAuth, which sees the browser's cookies); a request without a shared login
+     gets a plain 401, because the IngressRoute has no `oauth2-proxy-error`
+     middleware. After the check the IngressRoute removes the `Cookie` header, so the
+     launchpad never receives a service host's cookies.
+   - On AWS, the load balancer answers the request itself with a `fixed-response` rule
+     that holds the sign-out page's HTML. Scout's own ALB Ingresses for Analytics and
+     the Orchestrator carry the rule. A site adds the rule to each service Ingress
+     that the site deploys itself (`deploy/README.md`, the README of the repository's
+     `deploy/` folder).
 
    Every other request still reaches the service as the contract says.
+3. **Security, Framing**: "The launchpad sends `frame-ancestors 'none'`." The
+   launchpad serves the sign-out page (on-prem the only source of the sign-out page on
+   service hosts) with its own `Content-Security-Policy: default-src 'none';
+   script-src https://<launchpad host>; connect-src 'self'; frame-ancestors
+   https://<launchpad host>` and without `X-Frame-Options`. **Why:** the sign-out page
+   must load in a frame of the launchpad's page. Every other launchpad path keeps
+   `frame-ancestors 'none'` and `X-Frame-Options: DENY`. On AWS the load balancer's
+   `fixed-response` rule can send no such header; the rule's copy of the sign-out
+   page's HTML holds only a `<script>` tag that loads the launchpad's script, and the
+   script does nothing outside a frame or without the launchpad's start message.
+4. **Messages between the launchpad and services**: "Framed services may post three
+   messages to the launchpad." The sign-out page, which is the launchpad's own code
+   running on a service host, posts two more: `scout:signout-ready` when its script
+   has loaded, and `scout:signed-out` with a nonce and the result `ok`. The
+   launchpad's page posts `scout:sign-out` with that nonce and the recipe to the
+   sign-out page. **Why:** the launchpad's page needs each service host's result
+   before step 2. The launchpad accepts the two messages only from the sign-out
+   frame's own window and the service host's origin, one answer per sign-out frame and
+   only with that frame's nonce; the script accepts the start message only from its
+   parent window and the launchpad's origin, and posts only to the launchpad's origin.
+   A service itself posts none of the new messages, and the three messages of the
+   services keep their rules.
+5. **Consequences**, sign-in at the top level: "A service's own session ending inside
+   its frame is for that service to handle." The sentence still holds for a service
+   session that ends by itself while the user works. At Sign out, the launchpad now
+   ends each service's session through the sign-out page. **Why:** a service session
+   that outlives Sign out keeps the user signed in to that service on that browser.
 
 ### Why
 
-- The launchpad page's CSP allows frames of `https://*.<launchpad host>` but no
-  requests to other hosts, so the launchpad's own page cannot call a service's logout.
-  A frame on the service's host can, with the service's cookies and storage.
-- Requirement 5 (one mechanism on every site) still holds: the same code runs on
-  every site and in both modes, with no per-site switch that turns Sign out on or off. A chip names its service's
-  recipe in the new catalog field `signOut`; a chip without the field gets no frame.
+- The launchpad page's CSP allows frames of `https://*.<launchpad host>` but allows
+  `fetch` only to the launchpad's own host, so the launchpad's own page cannot call a
+  service's logout. A frame on the service's host can, with the service's cookies and
+  storage.
+- Requirement 5 (one mechanism on every site) still holds: the same code runs on every
+  site and with both edges, and no setting turns Sign out on or off. Scout's own chips
+  name their recipes in the field `signOut`; a chip without the field gets no sign-out
+  frame because the launchpad knows no logout for that service (for example a
+  Pluggable App), not because a site chose so. On AWS a service host without the
+  `fixed-response` rule does not turn Sign out off either: steps 2 and 3 still run,
+  and only that service keeps its login. The rule is part of each AWS edge in the same
+  way as the deep-link rules.
 
 ### Alternatives rejected
 
 | Alternative | Reason for rejecting it |
 |---|---|
-| Keycloak front-channel logout (at its own logout, Keycloak loads each client's front-channel logout URL in a frame of Keycloak's page) | Each service would need a front-channel logout endpoint of its own, and the frames would run during Keycloak's logout, after the Keycloak login has ended: the launchpad could not wait for each service, load the Notebooks hub last, or see which services confirmed. |
+| Keycloak front-channel logout (at its own logout, Keycloak loads each client's front-channel logout URL in a frame of Keycloak's page) | Each service would need a front-channel logout endpoint of its own, and the frames would run during Keycloak's logout, after the Keycloak login has ended: the launchpad could not wait for each service, start the Notebooks hub last, or see which services confirmed. |
+| Keycloak back-channel logout (Keycloak calls each client's back-channel logout URL from Keycloak's server) | The call ends only a session on the service's server. The service login that a browser holds (a token in `localStorage`, Temporal UI's stored login) stays, and each service would need a back-channel endpoint of its own. |
 | `Clear-Site-Data` response header | Chromium clears the whole registrable domain, so one service's answer would also remove the launchpad's and every other service's state at once, including the shared login before the other services ran their logout. The header also removes no server-side session. |
 | A per-site switch to turn the sign-out frames on | Requirement 5: one mechanism on every site. A switch would leave sites that never turn it on with service logins that outlive Sign out. |
-| A static script file (`public/_scout/signout.js`) | One TypeScript source, served by a route, keeps the script under the launchpad's type checks and unit tests; a static file would be a second copy without them. |
+| A static script file (`public/_scout/signout.js`) | One TypeScript source, served by a route, keeps the script under the launchpad's type checks and unit tests; a static file would be a second copy without them. The AWS `fixed-response` rules do hold a copy, but only of the sign-out page's HTML (one `<script>` tag, no logic); the script itself has one source. The unit test "AWS rules carry the page" (`launchpad/src/lib/signout/page.test.ts`) fails when a rule's copy differs from the HTML that the TypeScript source builds. |
 
 ### Consequences
 
 - Every service with a sign-out recipe must keep the 401 rule of
-  `docs/internal/authentication.md`: no request of the sign-out page may reach a
-  route where a 401 passes the `oauth2-proxy-error` middleware, because that
-  middleware's sign-in page deletes the shared-login cookie in the middle of Sign
-  out.
-- Sign out removes all browser storage of each service host, unsaved text included,
-  stops the user's notebook servers, and may take up to 17 s with Notebooks (5 s
+  `docs/internal/authentication.md`: no request of the sign-out page may reach a route
+  where a 401 answer passes through the `oauth2-proxy-error` middleware, because that
+  middleware's sign-in page deletes the shared-login cookie in the middle of Sign out.
+- Sign out removes all browser storage of each service host, so text that a user typed
+  and a service kept only in the browser is lost. Sign out also stops the user's
+  notebook servers, and may take up to 17 s with a Notebooks hub sign-out frame (5 s
   without).
-- A service that does not answer during Sign out keeps the user's login until the
-  service's own time limit.
-- On AWS, a service host without the `fixed-response` rule gets no working sign-out
-  frame: the frame loads no sign-out page and counts as not confirmed.
+- On AWS, the shared login of every service host other than the launchpad's,
+  Analytics' and Report Viewer's stays after Sign out for a limited time (at least the
+  realm's access-token lifespan of 300 s, at most the load balancer's session time-out
+  of 8 hours; `docs/internal/authentication.md`, section "Not Covered"). A service
+  with its own service login still asks for that login.
+- A service whose sign-out frame does not confirm keeps the user's service login until
+  the service's own time limit; Sign out itself still finishes.
+- On AWS, a service host without the `fixed-response` rule gets a sign-out frame that
+  loads no sign-out page and counts as `no-answer`. When a Scout release changes the
+  sign-out page, a site refreshes its own copies of the rule.
