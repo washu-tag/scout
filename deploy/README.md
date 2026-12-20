@@ -117,6 +117,39 @@ that starts with SOPS ciphertext. It supplements `spec.decryption`; it does not
 decrypt data or supply an age key. For the observed controller behavior and the CI
 negative case, see [integration tests](../docs/internal/integration_tests.md#sops-admission-guard).
 
+## Sign-out page rule on aws app Ingresses
+The launchpad's **Sign out** ends the user's login in each Scout app by loading the
+launchpad's sign-out page, `/_scout/signout`, in a hidden frame on each app's host
+(`docs/internal/authentication.md`, section "Sign Out"). On-prem, a Traefik route that
+ships with the launchpad serves that path on every app host. In mode `aws` the ALB
+serves the sign-out page itself, with a `fixed-response` action that each app Ingress
+must carry:
+
+- This folder's own ALB Ingresses for Analytics (`base/edge-aws/superset-ingress.yaml`)
+  and the Orchestrator (`base/edge-aws/temporal-ingress.yaml`) carry the rule.
+- **An aws site must add the rule to each app Ingress it deploys itself whose
+  launchpad chip has a `signOut` value** (`docs/source/customize/launchpad-chips.md`),
+  and to the Report Viewer host the site lists in the launchpad's `auth.signOutHosts`.
+  Scout's chips name a `signOut` for Monitor, Chat, XNAT, Notebooks (JupyterHub's host),
+  Data Explorer and Lake, so an aws site that deploys their Ingresses itself adds the
+  rule to each of them.
+  Copy the action annotation `alb.ingress.kubernetes.io/actions.scout-signout` and its
+  `/_scout/signout` path from `base/edge-aws/signout-rules/`. That folder is outside the
+  kustomization, so Flux applies nothing from it. The copy names
+  `${server_hostname}`, a Flux postBuild substitution: a site that applies the Ingress
+  without Flux substitution replaces `${server_hostname}` with its root host by hand. The rule's response body is a copy of the
+  launchpad's sign-out page: refresh the copies from `base/edge-aws/signout-rules/`
+  when a Scout release changes that folder.
+- Sign out's first step, the app sign-out frames, does not reach a host without the
+  rule: that app keeps the user's own login until the app's own time limit. Sign out's
+  other two steps (ending the Keycloak login and the launchpad login, then going to
+  Keycloak's logout address) still run.
+- The launchpad's Helm value `auth.signOutEdge` must be `aws`; the base's ConfigMap
+  `launchpad-edge-aws`, which the launchpad's HelmRelease reads through `valuesFrom`, sets it.
+- To check a host, click **Sign out** with the browser console open: the launchpad logs
+  one line `[scout-signout] <host> <result> <ms>` per host, with the result
+  `confirmed`, `not-confirmed` or `no-answer`.
+
 ## Site apps
 A site's own Pluggable Apps live in its site repo, in a Kustomization beside the two site
 roots. The contract is in

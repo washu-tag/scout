@@ -81,6 +81,7 @@ which needs `apiVersion: launchpad.scout.xnat.org/v1alpha2` or later, and
 | `enabled`        | no       | `true`    | Set `false` to hide a shipped chip without deleting the ConfigMap (useful when your chart gates the chip on a value).                            |
 | `users`          | no       | —         | `v1alpha2` or later documents only. Usernames that see the chip; nobody else does. See [chips for named users](#chips-for-named-users).         |
 | `roles`          | no       | —         | `v1alpha3` documents only. Keycloak realm roles; only users holding one of them see the chip. See [chips for role holders](#chips-for-role-holders). |
+| `signOut`        | no       | —         | Subdomain links only. The sign-out recipe the launchpad runs on the chip's host when the user clicks **Sign out**. See [sign out](#sign-out). |
 
 A `stage` sits on the top edge of a card or tile, and after the title in a row; a `badge`
 stays beside the title:
@@ -144,6 +145,76 @@ chips:
 
 `roles` needs a `v1alpha3` document, for the same reason `users` needs `v1alpha2`. Being an
 admin doesn't widen it, and like `audience` it only decides who sees the chip.
+
+### Sign out
+
+When a user clicks **Sign out** on the launchpad, the launchpad ends the user's login in
+each Scout app before it ends the Keycloak login and the sign-in check in front of the apps. For each
+chip with a `signOut` field, the launchpad loads the launchpad's sign-out page,
+`/_scout/signout`, in a hidden frame on the chip's host. The sign-out page calls the app's own
+logout, removes the browser storage of the host (`localStorage`, `sessionStorage`,
+IndexedDB, caches, service workers, and the host's cookies that page scripts can read), checks that the app no
+longer knows the user, and reports back to the launchpad. The removal includes text the
+user had not saved, and Notebooks' recipe stops the user's notebook servers. Sign out
+takes at most 5 seconds, or at most 17 seconds when the user has Notebooks.
+
+`signOut` names a **recipe**: the launchpad's own description of one app's logout
+request and of the request that tells "signed in" from "signed out". The recipes are
+part of the launchpad's code, so `signOut` accepts only these nine values:
+
+| `signOut` | App | Set by |
+| --------- | --- | ------ |
+| `superset` | Analytics (Superset) | Scout's chip |
+| `grafana` | Monitor (Grafana) | Scout's chip |
+| `temporal-ui` | Orchestrator (Temporal UI) | Scout's chip |
+| `open-webui` | Chat (Open WebUI) | Scout's chip |
+| `xnat` | XNAT | Scout's chip |
+| `jupyterhub` | Notebooks (JupyterHub hub; the user's own servers follow) | Scout's chip |
+| `data-explorer` | Data Explorer | Scout's chip |
+| `report-viewer` | Report Viewer | the site, on AWS only, through `auth.signOutHosts` |
+| `minio` | Lake (MinIO console) | Scout's chip |
+
+```yaml
+chips:
+  - id: grafana
+    title: Monitor
+    link: { subdomain: grafana }
+    signOut: grafana
+```
+
+- A chip without `signOut` gets no sign-out frame: Sign out does not end that app's own
+  login, which lasts until the app's own time limit. Pluggable Apps and other site apps
+  have no recipe, so they get no frame.
+- An unknown value gives no frame, and the launchpad reports the chip in the
+  [catalog diagnostics](#troubleshooting).
+- The launchpad runs the recipe for every enabled chip with a known value, whatever the
+  chip's `audience` and `roles`, so an app the user can't see on the page is
+  signed out too.
+- A launchpad from before `signOut` existed ignores the field.
+
+Two launchpad Helm values go with the field:
+
+| Helm value | Default | Meaning |
+| ---------- | ------- | ------- |
+| `auth.signOutHosts` | `[]` | Extra sign-out frames for apps without a chip of their own: a list of `{label, signOut}`, where `label` is the host label (`report-viewer` for `report-viewer.<scout-host>`) and `signOut` one of the values above. An unknown value is reported like a chip's and gives no frame. |
+| `auth.signOutEdge` | `on-prem` | `on-prem` or `aws`: which edge signs users in in front of the apps (Traefik with the sign-in proxy, or an AWS load balancer). On `aws` the launchpad uses the AWS form of the `superset` recipe; the `report-viewer` recipe works on AWS only. Any other value fails the Helm render. |
+
+```yaml
+auth:
+  signOutEdge: aws
+  signOutHosts:
+    - { label: report-viewer, signOut: report-viewer }
+```
+
+On an AWS site the load balancer serves `/_scout/signout` on each app host, so each app
+Ingress needs a rule for that path; `deploy/README.md` in the Scout repository says how
+to add the rule. A host without the rule gets no working sign-out frame. On-prem, a
+Traefik route deployed with the launchpad serves the path on every app host.
+
+Sign out cannot end the user's login at the identity provider Keycloak signs users in
+with (GitHub, for example). The sign-in proxy's sign-in page (on-prem) and Keycloak's
+signed-out page therefore
+show the notice **"On a shared computer, also sign out of your provider"**.
 
 ### Links
 
@@ -377,6 +448,8 @@ and reports the rest. Checks, in the order problems actually occur:
    that chip is skipped.
 5. **Bad optional presentation field** (unknown icon or tone, overlong text) — the
    chip renders with defaults and the coercion is reported.
+6. **Unknown `signOut` value** — the chip gets no sign-out frame, and the value is
+   reported.
 
 Where diagnostics appear, most convenient first:
 
