@@ -1,0 +1,253 @@
+import type { SignOutHost } from './hosts';
+import { userServerRecipe, type Recipe } from './recipes';
+import { ANSWER_MS, HUB_ANSWER_MS, READY_MS, SERVER_ANSWER_MS, SERVERS_MS } from './timings';
+
+// The shell's side of Sign out (docs/internal/authentication.md): one hidden frame per app
+// host and per Notebooks user server, then POST /api/signout, then the end address. Every
+// browser call goes through SignOutEnv, so the order and the timings run on a fake clock in
+// the unit tests.
+
+export const SERVER_LIST_KEY = 'scout:signout-servers';
+export const SIGNOUT_FRAME_SANDBOX = 'allow-scripts allow-same-origin';
+// Only when neither the server's answer nor the layout gives an end address (a dev server).
+const NO_END_ADDRESS = '/api/auth/signin';
+
+export interface ServerEntry {
+  origin: string;
+  prefix: string;
+}
+
+export type FrameResult = 'confirmed' | 'not-confirmed' | 'no-answer';
+
+interface MessageTarget {
+  postMessage(message: unknown, targetOrigin: string): void;
+}
+
+export interface SignOutEnv {
+  // Shows "Signing out…" and removes the tab's app frames.
+  coverPage(): void;
+  createFrame(url: string): { window: MessageTarget | null; remove(): void };
+  listen(handler: (event: { source: unknown; origin: string; data: unknown }) => void): () => void;
+  randomUUID(): string;
+  now(): number;
+  setTimeout(fn: () => void, ms: number): void;
+  fetch(url: string, init: RequestInit): Promise<Response>;
+  replace(url: string): void;
+  log(line: string): void;
+  storage: Pick<Storage, 'getItem' | 'setItem'>;
+}
+
+export interface FrameMatch {
+  window: unknown;
+  origin: string;
+  nonce: string;
+  started: boolean;
+  result?: FrameResult;
+}
+
+// A message counts only from the frame's own window and host origin; an answer only once,
+// after the start message, with the frame's nonce.
+export function acceptMessage<F extends FrameMatch>(
+  frames: F[],
+  event: { source: unknown; origin: string; data: unknown },
+): { frame: F; kind: 'ready' } | { frame: F; kind: 'answer'; ok: boolean } | null {
+  const data = event.data as { type?: unknown; nonce?: unknown; ok?: unknown } | null;
+  const frame = frames.find((f) => f.window === event.source && f.origin === event.origin);
+  if (!frame || !data) return null;
+  if (data.type === 'scout:signout-ready') return { frame, kind: 'ready' };
+  if (
+    data.type === 'scout:signed-out' &&
+    frame.started &&
+    !frame.result &&
+    data.nonce === frame.nonce
+  ) {
+    return { frame, kind: 'answer', ok: data.ok === true };
+  }
+  return null;
+}
+
+const ORIGIN = /^https?:\/\/[^/]+$/;
+const PREFIX = /^\/user\/[^/]+\/(?:[^/]+\/)?$/;
+
+export function serverList(storage: Pick<Storage, 'getItem' | 'setItem'>) {
+  const read = (): ServerEntry[] => {
+    try {
+      const value: unknown = JSON.parse(storage.getItem(SERVER_LIST_KEY) ?? '[]');
+      if (!Array.isArray(value)) return [];
+      return value.filter(
+        (e): e is ServerEntry =>
+          typeof e?.origin === 'string' &&
+          ORIGIN.test(e.origin) &&
+          typeof e.prefix === 'string' &&
+          PREFIX.test(e.prefix),
+      );
+    } catch {
+      return [];
+    }
+  };
+  const same = (a: ServerEntry, b: ServerEntry) => a.origin === b.origin && a.prefix === b.prefix;
+  const write = (entries: ServerEntry[]) =>
+    storage.setItem(SERVER_LIST_KEY, JSON.stringify(entries));
+  return {
+    read,
+    add: (entry: ServerEntry) => {
+      const entries = read();
+      if (!entries.some((e) => same(e, entry))) write([...entries, entry]);
+    },
+    drop: (entry: ServerEntry) => write(read().filter((e) => !same(e, entry))),
+  };
+}
+
+// A Notebooks frame reported `scout:location`: a path under /user/<name>/ is a user server,
+// stored with the origin the message came from (never one made from a host or user name).
+export function rememberServer(
+  storage: Pick<Storage, 'getItem' | 'setItem'>,
+  origin: string,
+  href: string,
+) {
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return;
+  }
+  const prefix = /^\/user\/[^/]+\//.exec(url.pathname)?.[0];
+  if (prefix && url.origin === origin) serverList(storage).add({ origin, prefix });
+}
+
+export function onPageShow(event: { persisted: boolean }, reload: () => void) {
+  if (event.persisted) reload();
+}
+
+export function createSignOutFrame(doc: Document, url: string) {
+  const frame = doc.createElement('iframe');
+  frame.setAttribute('sandbox', SIGNOUT_FRAME_SANDBOX);
+  frame.hidden = true;
+  frame.src = url;
+  doc.body.appendChild(frame);
+  return { window: frame.contentWindow, remove: () => frame.remove() };
+}
+
+interface FrameState extends FrameMatch {
+  window: MessageTarget | null;
+  host: string;
+  recipe: Recipe;
+  hub: boolean;
+  server?: ServerEntry;
+  ready: boolean;
+  done: Promise<FrameResult>;
+  settle(result: FrameResult): void;
+}
+
+export async function runSignOut(
+  env: SignOutEnv,
+  hosts: SignOutHost[],
+  endAddress: string,
+): Promise<void> {
+  env.coverPage();
+  const clickAt = env.now();
+  const servers = serverList(env.storage);
+  const entries = [
+    ...hosts.map((h) => ({
+      host: h.host,
+      origin: `https://${h.host}`,
+      recipe: h.recipe,
+      hub: h.signOut === 'jupyterhub',
+    })),
+    ...servers.read().map((s) => ({
+      host: new URL(s.origin).host,
+      origin: s.origin,
+      recipe: userServerRecipe(s.prefix),
+      hub: false,
+      server: s,
+    })),
+  ];
+  const frames: FrameState[] = entries.map((entry) => {
+    const nonce = env.randomUUID();
+    const created = env.createFrame(`${entry.origin}/_scout/signout`);
+    let resolve: (result: FrameResult) => void = () => {};
+    const state: FrameState = {
+      ...entry,
+      nonce,
+      window: created.window,
+      started: false,
+      ready: false,
+      done: new Promise<FrameResult>((r) => (resolve = r)),
+      settle: (result) => {
+        if (state.result) return;
+        state.result = result;
+        env.log(`[scout-signout] ${state.host} ${result} ${env.now() - clickAt}`);
+        resolve(result);
+      },
+    };
+    return state;
+  });
+  const start = (frame: FrameState) => {
+    frame.started = true;
+    frame.window?.postMessage(
+      { type: 'scout:sign-out', nonce: frame.nonce, recipe: frame.recipe },
+      frame.origin,
+    );
+  };
+
+  // The hub stops the user's servers, so it starts after every user-server frame answered,
+  // at SERVERS_MS at the latest (each user-server frame gives up at ANSWER_MS = SERVERS_MS).
+  let serversDone = false;
+  const startHubs = () => {
+    for (const hub of frames.filter((f) => f.hub && f.ready && !f.started && !f.result)) {
+      start(hub);
+      env.setTimeout(() => hub.settle('no-answer'), HUB_ANSWER_MS);
+    }
+  };
+  const serversFinished = () => {
+    serversDone = true;
+    startHubs();
+  };
+  void Promise.all(frames.filter((f) => f.server).map((f) => f.done)).then(serversFinished);
+  env.setTimeout(serversFinished, SERVERS_MS);
+
+  const stop = env.listen((event) => {
+    const match = acceptMessage(frames, event);
+    if (!match) return;
+    if (match.kind === 'answer') {
+      match.frame.settle(match.ok ? 'confirmed' : 'not-confirmed');
+    } else if (!match.frame.ready) {
+      match.frame.ready = true;
+      if (!match.frame.hub) start(match.frame);
+      else if (serversDone) startHubs();
+    }
+  });
+  for (const frame of frames) {
+    if (frame.hub) env.setTimeout(() => !frame.ready && frame.settle('no-answer'), READY_MS);
+    else env.setTimeout(() => frame.settle('no-answer'), ANSWER_MS);
+  }
+
+  await Promise.all(frames.map((f) => f.done));
+  stop();
+  for (const frame of frames) {
+    if (frame.server && frame.result === 'confirmed') servers.drop(frame.server);
+  }
+
+  // Step 2, and nothing else to the launchpad's host before location.replace.
+  const controller = new AbortController();
+  const answer = await Promise.race([
+    env
+      .fetch('/api/signout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        signal: controller.signal,
+      })
+      .then((res) => res.json())
+      .then((body: { redirectUrl?: unknown }) =>
+        typeof body?.redirectUrl === 'string' ? body.redirectUrl : null,
+      )
+      .catch(() => null),
+    new Promise<null>((resolve) =>
+      env.setTimeout(() => {
+        controller.abort();
+        resolve(null);
+      }, SERVER_ANSWER_MS),
+    ),
+  ]);
+  env.replace(answer || endAddress || NO_END_ADDRESS);
+}

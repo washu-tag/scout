@@ -26,9 +26,12 @@ export async function requestOrigin(): Promise<Origin> {
 }
 
 // Hosts the launchpad never frames as a host app: Keycloak and the edge's oauth2-proxy,
-// whose sign-in pages refuse to render in a frame.
+// whose sign-in pages refuse to render in a frame. The sign-out address is Keycloak's logout
+// address on-prem, so oauth2-proxy's host comes from its post_logout_redirect_uri.
 export function unframedHosts(): string[] {
-  return [process.env.KEYCLOAK_ISSUER, process.env.OAUTH2_PROXY_SIGN_OUT_URL].flatMap((value) => {
+  const signOut = process.env.OAUTH2_PROXY_SIGN_OUT_URL;
+  const after = URL.parse(signOut ?? '')?.searchParams.get('post_logout_redirect_uri') ?? undefined;
+  return [process.env.KEYCLOAK_ISSUER, signOut, after].flatMap((value) => {
     try {
       return value ? [new URL(value).host.toLowerCase()] : [];
     } catch {

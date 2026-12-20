@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useSession, signIn, signOut } from 'next-auth/react';
+import { useSession, signIn } from 'next-auth/react';
 import { FaBars, FaBook, FaMoon, FaSignOutAlt, FaSun, FaTimes } from 'react-icons/fa';
 import { HiArrowRight, HiOutlineExternalLink } from 'react-icons/hi';
 import { ChipIcon } from '@/components/catalog/CatalogSections';
@@ -31,6 +32,8 @@ import type { Origin } from '@/lib/catalog/assemble';
 import { TONES, type ToneName } from '@/lib/catalog/tones';
 import type { RenderChip } from '@/lib/catalog/types';
 import { edgeSessionGone, sessionGate, sessionRecovery } from '@/lib/sessionRecovery';
+import { createSignOutFrame, onPageShow, rememberServer, runSignOut } from '@/lib/signout/driver';
+import type { SignOutHost } from '@/lib/signout/hosts';
 
 interface ShellClientProps {
   sections: ShellSection[];
@@ -39,6 +42,9 @@ interface ShellClientProps {
   siteName: string;
   docsUrl: string;
   notices: boolean;
+  // One sign-out frame per host (docs/internal/authentication.md), and the end address.
+  signOutHosts: SignOutHost[];
+  endAddress: string;
   children: React.ReactNode;
 }
 
@@ -167,6 +173,8 @@ export default function ShellClient({
   siteName,
   docsUrl,
   notices,
+  signOutHosts,
+  endAddress,
   children,
 }: ShellClientProps) {
   const pathname = usePathname();
@@ -178,6 +186,7 @@ export default function ShellClient({
   const signingOut = useRef(false);
   const lastSession = useRef(session);
   if (session) lastSession.current = session;
+  const [signingOutNow, setSigningOutNow] = useState(false);
   const [ended, setEnded] = useState(false);
   const endedRef = useRef(false);
   const askToSignIn = useCallback(() => {
@@ -196,6 +205,11 @@ export default function ShellClient({
   const appFor = useCallback(
     (id: string) => shellApp(sections, id, origin, unframed),
     [sections, origin, unframed],
+  );
+  // A Notebooks frame reports its user server's address, which the sign-out frames need.
+  const notebooksHosts = useMemo(
+    () => signOutHosts.filter((h) => h.signOut === 'jupyterhub').map((h) => h.host),
+    [signOutHosts],
   );
   const active = appId ? appFor(appId) : undefined;
   const headingLink = active ? isHeadingLink(sections, active.id) : false;
@@ -448,6 +462,9 @@ export default function ShellClient({
         if (type === 'scout:leaving') {
           leaving.current.set(id, { address, at: Date.now() });
         } else {
+          if (notebooksHosts.includes(new URL(chip.href).host)) {
+            rememberServer(localStorage, event.origin, event.data.href);
+          }
           leaving.current.delete(id);
           setLocations((current) => ({ ...current, [id]: address }));
         }
@@ -456,7 +473,14 @@ export default function ShellClient({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [sections, openInShell, appFor]);
+  }, [sections, openInShell, appFor, notebooksHosts]);
+
+  // A page restored from the back-forward cache (Back after Sign out) loads again.
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent) => onPageShow(event, () => location.reload());
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
 
   // Going to a heading link's own address takes its frame back to the link's page, wherever
   // the person had gone in it since. Decided while rendering, so the spinner covers the frame
@@ -572,21 +596,33 @@ export default function ShellClient({
     document.documentElement.classList.toggle('dark', next);
   };
 
-  const signOutOfScout = async () => {
-    setMenu(null);
+  const signOutOfScout = () => {
+    if (signingOut.current) return;
     signingOut.current = true;
-    await signOut({ redirect: false });
-    try {
-      const response = await fetch('/api/signout', { method: 'POST' });
-      const { redirectUrl } = await response.json();
-      if (redirectUrl) {
-        window.location.href = redirectUrl;
-        return;
-      }
-    } catch {
-      // Fall back to home below.
-    }
-    window.location.assign('/');
+    void runSignOut(
+      {
+        // Renders the overlay and drops the app frames before any sign-out frame exists.
+        coverPage: () =>
+          flushSync(() => {
+            setMenu(null);
+            setSigningOutNow(true);
+          }),
+        createFrame: (url) => createSignOutFrame(document, url),
+        listen: (handler) => {
+          window.addEventListener('message', handler);
+          return () => window.removeEventListener('message', handler);
+        },
+        randomUUID: () => crypto.randomUUID(),
+        now: () => Date.now(),
+        setTimeout: (fn, ms) => void window.setTimeout(fn, ms),
+        fetch: (url, init) => fetch(url, init),
+        replace: (url) => window.location.replace(url),
+        log: (line) => console.info(line),
+        storage: localStorage,
+      },
+      signOutHosts,
+      endAddress,
+    );
   };
 
   if (gate === 'wait' || gate === 'sign-in') {
@@ -929,32 +965,33 @@ export default function ShellClient({
       )}
 
       <main className="relative flex-1 overflow-hidden">
-        {opened.map(({ chip, src, load }) => (
-          <iframe
-            key={`${chip.id}:${load}`}
-            ref={(element) => {
-              if (element) frames.current.set(chip.id, element);
-              else frames.current.delete(chip.id);
-            }}
-            src={src}
-            title={chip.title}
-            sandbox={chip.sandbox ? FRAME_SANDBOX : undefined}
-            allow={chip.crossOriginClipboard ? CROSS_ORIGIN_FRAME_ALLOW : FRAME_ALLOW}
-            aria-hidden={chip.id !== active?.id}
-            onLoad={() => {
-              const next = leaving.current.get(chip.id);
-              leaving.current.delete(chip.id);
-              if (next && Date.now() - next.at < LEAVING_TTL_MS) {
-                setLocations((current) => ({ ...current, [chip.id]: next.address }));
-              }
-              setLoaded((ids) => (ids.includes(chip.id) ? ids : [...ids, chip.id]));
-              checkSession();
-            }}
-            className={`absolute inset-0 h-full w-full border-0 bg-white ${
-              chip.id === active?.id ? 'visible' : 'invisible'
-            }`}
-          />
-        ))}
+        {!signingOutNow &&
+          opened.map(({ chip, src, load }) => (
+            <iframe
+              key={`${chip.id}:${load}`}
+              ref={(element) => {
+                if (element) frames.current.set(chip.id, element);
+                else frames.current.delete(chip.id);
+              }}
+              src={src}
+              title={chip.title}
+              sandbox={chip.sandbox ? FRAME_SANDBOX : undefined}
+              allow={chip.crossOriginClipboard ? CROSS_ORIGIN_FRAME_ALLOW : FRAME_ALLOW}
+              aria-hidden={chip.id !== active?.id}
+              onLoad={() => {
+                const next = leaving.current.get(chip.id);
+                leaving.current.delete(chip.id);
+                if (next && Date.now() - next.at < LEAVING_TTL_MS) {
+                  setLocations((current) => ({ ...current, [chip.id]: next.address }));
+                }
+                setLoaded((ids) => (ids.includes(chip.id) ? ids : [...ids, chip.id]));
+                checkSession();
+              }}
+              className={`absolute inset-0 h-full w-full border-0 bg-white ${
+                chip.id === active?.id ? 'visible' : 'invisible'
+              }`}
+            />
+          ))}
         {active && !loaded.includes(active.id) && (
           <div className="absolute inset-0 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
             <Spinner />
@@ -963,6 +1000,14 @@ export default function ShellClient({
         <div className={`h-full overflow-y-auto ${appId ? 'hidden' : ''}`}>{children}</div>
       </main>
       {ended && <SessionEnded siteName={siteName} onSignIn={signInAgain} />}
+      {signingOutNow && (
+        <div
+          role="status"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-50 text-slate-700 dark:bg-slate-950 dark:text-slate-200"
+        >
+          Signing out…
+        </div>
+      )}
     </div>
   );
 }

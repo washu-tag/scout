@@ -1,0 +1,475 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  acceptMessage,
+  createSignOutFrame,
+  onPageShow,
+  rememberServer,
+  runSignOut,
+  serverList,
+  SERVER_LIST_KEY,
+  type SignOutEnv,
+} from './driver';
+import type { SignOutHost } from './hosts';
+import { recipeFor, userServerRecipe } from './recipes';
+
+const END =
+  'https://keycloak.scout.test/realms/scout/protocol/openid-connect/logout?client_id=launchpad';
+const host = (name: string, signOut: SignOutHost['signOut']): SignOutHost => ({
+  host: `${name}.scout.test`,
+  signOut,
+  recipe: recipeFor(signOut, 'on-prem'),
+});
+const GRAFANA = host('grafana', 'grafana');
+const XNAT = host('xnat', 'xnat');
+const HUB = host('jupyter', 'jupyterhub');
+
+interface FakeFrame {
+  url: string;
+  win: {
+    posted: { message: Record<string, unknown>; target: string }[];
+    postMessage(m: Record<string, unknown>, t: string): void;
+  };
+  removed: boolean;
+}
+
+// A fake clock and browser: timers run only when the test advances the clock.
+function harness(options: { servers?: unknown; fetch?: () => Promise<Response> } = {}) {
+  let now = 0;
+  let uuid = 0;
+  const timers: { at: number; fn: () => void }[] = [];
+  const frames: FakeFrame[] = [];
+  const events: string[] = [];
+  const logs: string[] = [];
+  const store = new Map<string, string>();
+  if (options.servers !== undefined) store.set(SERVER_LIST_KEY, JSON.stringify(options.servers));
+  let listener: ((event: { source: unknown; origin: string; data: unknown }) => void) | undefined;
+  let replacedAt: number | undefined;
+  const env: SignOutEnv = {
+    coverPage: () => events.push('cover'),
+    createFrame: (url) => {
+      const frame: FakeFrame = {
+        url,
+        removed: false,
+        win: {
+          posted: [],
+          postMessage(message, target) {
+            this.posted.push({ message, target });
+          },
+        },
+      };
+      frames.push(frame);
+      events.push(`frame ${url}`);
+      return {
+        window: frame.win,
+        remove: () => {
+          frame.removed = true;
+        },
+      };
+    },
+    listen: (handler) => {
+      listener = handler;
+      return () => {
+        listener = undefined;
+      };
+    },
+    randomUUID: () => `nonce-${++uuid}`,
+    now: () => now,
+    setTimeout: (fn, ms) => {
+      timers.push({ at: now + ms, fn });
+    },
+    fetch: async (url) => {
+      events.push(`fetch ${url} at ${now}`);
+      return options.fetch
+        ? options.fetch()
+        : Response.json({ redirectUrl: END, keycloak: 'ended' });
+    },
+    replace: (url) => {
+      events.push(`replace ${url}`);
+      replacedAt = now;
+    },
+    log: (line) => logs.push(line),
+    storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) },
+  };
+  const flush = async () => {
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  const advance = async (ms: number) => {
+    const end = now + ms;
+    for (;;) {
+      await flush();
+      const due = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      timers.splice(timers.indexOf(due), 1);
+      now = due.at;
+      due.fn();
+    }
+    now = end;
+    await flush();
+  };
+  const send = (i: number, data: unknown, from: { source?: unknown; origin?: string } = {}) =>
+    listener?.({
+      source: from.source ?? frames[i].win,
+      origin: from.origin ?? new URL(frames[i].url).origin,
+      data,
+    });
+  const start = (i: number) =>
+    frames[i].win.posted.find((p) => p.message.type === 'scout:sign-out');
+  const ready = (i: number) => send(i, { type: 'scout:signout-ready' });
+  const answer = (i: number, ok = true) =>
+    send(i, { type: 'scout:signed-out', nonce: start(i)?.message.nonce, ok });
+  return {
+    env,
+    frames,
+    events,
+    logs,
+    store,
+    advance,
+    flush,
+    send,
+    start,
+    ready,
+    answer,
+    replacedAt: () => replacedAt,
+  };
+}
+
+describe('runSignOut', () => {
+  it('overlay and app frames go first', async () => {
+    const h = harness();
+    const done = runSignOut(h.env, [GRAFANA], END);
+    assert.deepEqual(h.events, ['cover', 'frame https://grafana.scout.test/_scout/signout']);
+    await h.advance(5_000);
+    await done;
+  });
+
+  it('one sandboxed frame per host and server entry', async () => {
+    const h = harness({
+      servers: [
+        { origin: 'https://jupyter.scout.test', prefix: '/user/ada/' },
+        { origin: 'https://jupyter.scout.test', prefix: '/user/ada/second/' },
+      ],
+    });
+    const done = runSignOut(h.env, [GRAFANA, HUB], END);
+    assert.deepEqual(
+      h.frames.map((f) => f.url),
+      [
+        'https://grafana.scout.test/_scout/signout',
+        'https://jupyter.scout.test/_scout/signout',
+        'https://jupyter.scout.test/_scout/signout',
+        'https://jupyter.scout.test/_scout/signout',
+      ],
+    );
+    await h.advance(20_000);
+    await done;
+
+    const appended: Record<string, unknown>[] = [];
+    const element: Record<string, unknown> = {
+      setAttribute: (k: string, v: string) => (element[k] = v),
+      remove: () => (element.gone = true),
+      contentWindow: { id: 'w' },
+    };
+    const doc = {
+      createElement: (tag: string) => (assert.equal(tag, 'iframe'), element),
+      body: { appendChild: (e: Record<string, unknown>) => appended.push(e) },
+    };
+    const frame = createSignOutFrame(doc as never, 'https://grafana.scout.test/_scout/signout');
+    assert.equal(element.sandbox, 'allow-scripts allow-same-origin');
+    assert.equal(element.hidden, true);
+    assert.equal(element.src, 'https://grafana.scout.test/_scout/signout');
+    assert.equal(appended.length, 1);
+    assert.deepEqual(frame.window, { id: 'w' });
+    frame.remove();
+    assert.equal(element.gone, true);
+  });
+
+  it('message filter by window, origin, nonce, once', async (t) => {
+    const win = {};
+    const frame = {
+      window: win,
+      origin: 'https://grafana.scout.test',
+      nonce: 'n-1',
+      started: true,
+      result: undefined,
+    };
+    const rows = [
+      {
+        id: 'ready',
+        event: { source: win, origin: frame.origin, data: { type: 'scout:signout-ready' } },
+        kind: 'ready',
+      },
+      {
+        id: 'answer',
+        event: {
+          source: win,
+          origin: frame.origin,
+          data: { type: 'scout:signed-out', nonce: 'n-1', ok: true },
+        },
+        kind: 'answer',
+      },
+      {
+        id: 'wrong window',
+        event: { source: {}, origin: frame.origin, data: { type: 'scout:signout-ready' } },
+        kind: null,
+      },
+      {
+        id: 'wrong origin',
+        event: {
+          source: win,
+          origin: 'https://xnat.scout.test',
+          data: { type: 'scout:signout-ready' },
+        },
+        kind: null,
+      },
+      {
+        id: 'wrong nonce',
+        event: {
+          source: win,
+          origin: frame.origin,
+          data: { type: 'scout:signed-out', nonce: 'n-2', ok: true },
+        },
+        kind: null,
+      },
+      { id: 'no data', event: { source: win, origin: frame.origin, data: null }, kind: null },
+    ];
+    for (const row of rows) {
+      await t.test(row.id, () =>
+        assert.equal(acceptMessage([frame], row.event)?.kind ?? null, row.kind),
+      );
+    }
+    await t.test('a second answer is not counted', () => {
+      const answered = { ...frame, result: 'confirmed' as const };
+      assert.equal(acceptMessage([answered], rows[1].event), null);
+    });
+    await t.test('an answer before the start message is not counted', () => {
+      assert.equal(acceptMessage([{ ...frame, started: false }], rows[1].event), null);
+    });
+    await t.test('end to end: only the right window, origin and nonce count', async () => {
+      const h = harness();
+      const done = runSignOut(h.env, [GRAFANA, XNAT], END);
+      h.send(0, { type: 'scout:signout-ready' }, { origin: 'https://xnat.scout.test' });
+      h.send(0, { type: 'scout:signout-ready' }, { source: h.frames[1].win });
+      assert.equal(h.start(0), undefined);
+      h.ready(0);
+      assert.deepEqual(h.start(0), {
+        message: { type: 'scout:sign-out', nonce: 'nonce-1', recipe: GRAFANA.recipe },
+        target: 'https://grafana.scout.test',
+      });
+      h.send(0, { type: 'scout:signed-out', nonce: 'nonce-2', ok: true });
+      h.answer(0);
+      h.answer(0, false);
+      await h.advance(5_000);
+      await done;
+      assert.ok(h.logs.some((l) => l.startsWith('[scout-signout] grafana.scout.test confirmed')));
+    });
+  });
+
+  it('late frames count as not confirmed', async () => {
+    const h = harness();
+    const done = runSignOut(h.env, [GRAFANA, XNAT, host('chat', 'open-webui')], END);
+    h.ready(1);
+    h.ready(2);
+    h.answer(2, false);
+    await h.advance(1_999);
+    assert.deepEqual(h.logs, ['[scout-signout] chat.scout.test not-confirmed 0']);
+    await h.advance(1);
+    assert.deepEqual(h.logs.slice(1).sort(), [
+      '[scout-signout] grafana.scout.test no-answer 2000',
+      '[scout-signout] xnat.scout.test no-answer 2000',
+    ]);
+    await h.advance(3_000);
+    await done;
+    assert.ok(h.events.includes(`replace ${END}`));
+  });
+
+  it('server call after every frame', async () => {
+    const h = harness();
+    const done = runSignOut(h.env, [GRAFANA, HUB], END);
+    h.ready(0);
+    h.answer(0);
+    h.ready(1);
+    await h.advance(2_000);
+    assert.ok(!h.events.some((e) => e.startsWith('fetch')));
+    await h.advance(5_000);
+    h.answer(1);
+    await h.advance(0);
+    await done;
+    assert.deepEqual(
+      h.events.filter((e) => e.startsWith('fetch') || e.startsWith('replace')),
+      ['fetch /api/signout at 7000', `replace ${END}`],
+    );
+  });
+
+  it('end address whatever the server answered', async (t) => {
+    const rows: { id: string; fetch: () => Promise<Response>; to: string }[] = [
+      {
+        id: 'ended',
+        fetch: async () => Response.json({ redirectUrl: 'https://a.test/end', keycloak: 'ended' }),
+        to: 'https://a.test/end',
+      },
+      {
+        id: 'not-ended',
+        fetch: async () =>
+          Response.json({ redirectUrl: 'https://a.test/end', keycloak: 'not-ended' }),
+        to: 'https://a.test/end',
+      },
+      { id: '500', fetch: async () => new Response('oops', { status: 500 }), to: END },
+      { id: 'network error', fetch: async () => Promise.reject(new TypeError('network')), to: END },
+      { id: 'no answer', fetch: () => new Promise<Response>(() => {}), to: END },
+      { id: 'no redirectUrl', fetch: async () => Response.json({ redirectUrl: null }), to: END },
+    ];
+    for (const row of rows) {
+      await t.test(row.id, async () => {
+        const h = harness({ fetch: row.fetch });
+        const done = runSignOut(h.env, [], END);
+        await h.advance(3_000);
+        await done;
+        assert.deepEqual(
+          h.events.filter((e) => e.startsWith('replace')),
+          [`replace ${row.to}`],
+        );
+      });
+    }
+    await t.test('no end address configured: the sign-in page, never /', async () => {
+      const h = harness({ fetch: async () => new Response('', { status: 500 }) });
+      const done = runSignOut(h.env, [], '');
+      await h.advance(3_000);
+      await done;
+      assert.deepEqual(
+        h.events.filter((e) => e.startsWith('replace')),
+        ['replace /api/auth/signin'],
+      );
+    });
+  });
+
+  it('replace within 5 s or 17 s', async (t) => {
+    await t.test('no Notebooks, 20 silent frames, silent server: 5 s', async () => {
+      const hosts = Array.from({ length: 20 }, (_, i) => host(`app${i}`, 'grafana'));
+      const h = harness({ fetch: () => new Promise<Response>(() => {}) });
+      const done = runSignOut(h.env, hosts, END);
+      await h.advance(5_000);
+      await done;
+      assert.equal(h.replacedAt(), 5_000);
+    });
+    await t.test('Notebooks hub ready at the last moment, never answers: 17 s', async () => {
+      const h = harness({
+        fetch: () => new Promise<Response>(() => {}),
+        servers: [{ origin: 'https://ada.jupyter.scout.test', prefix: '/user/ada/' }],
+      });
+      const done = runSignOut(h.env, [HUB], END);
+      await h.advance(1_999);
+      h.ready(0);
+      await h.advance(15_001);
+      await done;
+      assert.equal(h.replacedAt(), 17_000);
+    });
+  });
+
+  it('hub after user servers on stored origins', async () => {
+    const h = harness({
+      servers: [
+        { origin: 'https://ada.jupyter.scout.test', prefix: '/user/ada/' },
+        { origin: 'https://ada.jupyter.scout.test', prefix: '/user/ada/other/' },
+      ],
+    });
+    const done = runSignOut(h.env, [HUB], END);
+    assert.deepEqual(
+      h.frames.map((f) => f.url),
+      [
+        'https://jupyter.scout.test/_scout/signout',
+        'https://ada.jupyter.scout.test/_scout/signout',
+        'https://ada.jupyter.scout.test/_scout/signout',
+      ],
+    );
+    h.ready(0);
+    h.ready(1);
+    h.ready(2);
+    assert.equal(h.start(0), undefined, 'the hub waits');
+    assert.deepEqual(h.start(1)?.message.recipe, userServerRecipe('/user/ada/'));
+    h.answer(1);
+    await h.flush();
+    assert.equal(h.start(0), undefined, 'the hub waits for every user server');
+    await h.advance(2_000);
+    assert.ok(h.start(0), 'the hub starts at 2 s at the latest');
+    h.answer(0);
+    await h.advance(3_000);
+    await done;
+    assert.deepEqual(JSON.parse(h.store.get(SERVER_LIST_KEY)!), [
+      { origin: 'https://ada.jupyter.scout.test', prefix: '/user/ada/other/' },
+    ]);
+  });
+
+  it('one console line per frame', async () => {
+    const h = harness();
+    const done = runSignOut(h.env, [GRAFANA, XNAT], END);
+    h.ready(0);
+    h.answer(0);
+    await h.advance(5_000);
+    await done;
+    assert.deepEqual(h.logs, [
+      '[scout-signout] grafana.scout.test confirmed 0',
+      '[scout-signout] xnat.scout.test no-answer 2000',
+    ]);
+  });
+});
+
+describe('server list', () => {
+  it('server list store and drop', async (t) => {
+    const storage = () => {
+      const map = new Map<string, string>();
+      return {
+        map,
+        getItem: (k: string) => map.get(k) ?? null,
+        setItem: (k: string, v: string) => void map.set(k, v),
+      };
+    };
+    await t.test('a Notebooks location under /user/<name>/ is stored once', () => {
+      const s = storage();
+      rememberServer(
+        s,
+        'https://ada.jupyter.scout.test',
+        'https://ada.jupyter.scout.test/user/ada/lab/tree/x.ipynb',
+      );
+      rememberServer(
+        s,
+        'https://ada.jupyter.scout.test',
+        'https://ada.jupyter.scout.test/user/ada/tree',
+      );
+      assert.deepEqual(serverList(s).read(), [
+        { origin: 'https://ada.jupyter.scout.test', prefix: '/user/ada/' },
+      ]);
+    });
+    await t.test('other paths, other origins and bad addresses are not stored', () => {
+      const s = storage();
+      rememberServer(s, 'https://jupyter.scout.test', 'https://jupyter.scout.test/hub/home');
+      rememberServer(s, 'https://jupyter.scout.test', 'https://evil.test/user/ada/');
+      rememberServer(s, 'https://jupyter.scout.test', 'not a url');
+      assert.deepEqual(serverList(s).read(), []);
+    });
+    await t.test('a stored list that is not a list of entries reads as empty', () => {
+      for (const value of ['{', '{"a":1}', '[{"origin":"x","prefix":"/user/a/"}]', '[1]']) {
+        const s = storage();
+        s.setItem(SERVER_LIST_KEY, value);
+        assert.deepEqual(serverList(s).read(), [], value);
+      }
+    });
+    await t.test('drop removes only that entry', () => {
+      const s = storage();
+      const list = serverList(s);
+      list.add({ origin: 'https://a.test', prefix: '/user/a/' });
+      list.add({ origin: 'https://b.test', prefix: '/user/b/' });
+      list.drop({ origin: 'https://a.test', prefix: '/user/a/' });
+      assert.deepEqual(list.read(), [{ origin: 'https://b.test', prefix: '/user/b/' }]);
+    });
+  });
+});
+
+describe('onPageShow', () => {
+  it('persisted pageshow reloads', () => {
+    let reloads = 0;
+    onPageShow({ persisted: false }, () => reloads++);
+    assert.equal(reloads, 0);
+    onPageShow({ persisted: true }, () => reloads++);
+    assert.equal(reloads, 1);
+  });
+});

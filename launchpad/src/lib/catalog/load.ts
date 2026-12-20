@@ -183,11 +183,7 @@ async function refresh(dirs: string[], now: number): Promise<Catalog> {
     }
     const catalog = await readDocuments(scan);
     snapshot = { signature: scan.signature, catalog, checkedAt: now };
-    for (const diagnostic of catalog.diagnostics) {
-      console.warn(
-        `[catalog] ${diagnostic.source}${diagnostic.subject ? ` (${diagnostic.subject})` : ''}: ${diagnostic.message}`,
-      );
-    }
+    catalog.diagnostics.forEach(logDiagnostic);
     return catalog;
   } catch (err) {
     console.error('[catalog] rebuild failed; serving previous snapshot', err);
@@ -213,4 +209,10 @@ function emptyWithError(err: unknown): Catalog {
 export function resetCatalogSnapshotForTests(): void {
   snapshot = null;
   inflight = null;
+}
+
+export function logDiagnostic(diagnostic: Diagnostic): void {
+  console.warn(
+    `[catalog] ${diagnostic.source}${diagnostic.subject ? ` (${diagnostic.subject})` : ''}: ${diagnostic.message}`,
+  );
 }
