@@ -1,3 +1,4 @@
+import { logDiagnostic } from '@/lib/catalog/load';
 import { ID_RE } from '@/lib/catalog/schema';
 import type { Catalog, Diagnostic } from '@/lib/catalog/types';
 import { recipeFor, SIGN_OUT_VALUES, type Edge, type Recipe, type SignOutValue } from './recipes';
@@ -72,6 +73,7 @@ export function signOutHostList(
         ? [{ label: chip.link.subdomain, signOut: chip.signOut }]
         : [],
     ),
+    ...(catalog.signOutOnly ?? []),
     ...settingEntries(setting, diagnostics),
   ];
   const hosts: SignOutHost[] = [];
@@ -81,4 +83,22 @@ export function signOutHostList(
     hosts.push({ host, signOut, recipe: recipeFor(signOut, edge) });
   }
   return { hosts, diagnostics };
+}
+
+// SCOUT_SIGNOUT_HOSTS never changes in a running process: its problems are logged once.
+let settingChecked = false;
+
+// The shell layout's host list: the catalog, the setting and the edge of this server.
+export function shellSignOutHosts(catalog: Catalog, siteHost: string): SignOutHost[] {
+  const { hosts, diagnostics } = signOutHostList(
+    catalog,
+    process.env.SCOUT_SIGNOUT_HOSTS,
+    signOutEdge(),
+    siteHost,
+  );
+  if (!settingChecked) {
+    settingChecked = true;
+    diagnostics.forEach(logDiagnostic);
+  }
+  return hosts;
 }

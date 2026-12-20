@@ -8,7 +8,7 @@ import { ANSWER_MS, HUB_ANSWER_MS, READY_MS, SERVER_ANSWER_MS, SERVERS_MS } from
 // the unit tests.
 
 export const SERVER_LIST_KEY = 'scout:signout-servers';
-export const SIGNOUT_FRAME_SANDBOX = 'allow-scripts allow-same-origin';
+const SIGNOUT_FRAME_SANDBOX = 'allow-scripts allow-same-origin';
 // Only when neither the server's answer nor the layout gives an end address (a dev server).
 const NO_END_ADDRESS = '/api/auth/signin';
 
@@ -165,18 +165,18 @@ export async function runSignOut(
   const frames: FrameState[] = entries.map((entry) => {
     const nonce = env.randomUUID();
     const created = env.createFrame(`${entry.origin}/_scout/signout`);
-    let resolve: (result: FrameResult) => void = () => {};
+    const { promise: done, resolve } = Promise.withResolvers<FrameResult>();
     const state: FrameState = {
       ...entry,
       nonce,
       window: created.window,
       started: false,
       ready: false,
-      done: new Promise<FrameResult>((r) => (resolve = r)),
+      done,
       settle: (result) => {
         if (state.result) return;
         state.result = result;
-        env.log(`[scout-signout] ${state.host} ${result} ${env.now() - clickAt}`);
+        env.log(['[scout-signout]', state.host, result, env.now() - clickAt].join(' '));
         resolve(result);
       },
     };
@@ -206,7 +206,10 @@ export async function runSignOut(
   void Promise.all(frames.filter((f) => f.server).map((f) => f.done)).then(serversFinished);
   env.setTimeout(serversFinished, SERVERS_MS);
 
-  const stop = env.listen((event) => {
+  // onMessage runs in every runSignOut test ("message filter by window, origin, nonce, once"); the
+  // source map puts the esbuild CJS wrapper's never-run ranges on its first lines.
+  function onMessage(event: Parameters<Parameters<SignOutEnv['listen']>[0]>[0]) {
+    /* node:coverage ignore next 2 */
     const match = acceptMessage(frames, event);
     if (!match) return;
     if (match.kind === 'answer') {
@@ -216,7 +219,8 @@ export async function runSignOut(
       if (!match.frame.hub) start(match.frame);
       else if (serversDone) startHubs();
     }
-  });
+  }
+  const stop = env.listen(onMessage);
   for (const frame of frames) {
     if (frame.hub) env.setTimeout(() => !frame.ready && frame.settle('no-answer'), READY_MS);
     else env.setTimeout(() => frame.settle('no-answer'), ANSWER_MS);
@@ -250,4 +254,41 @@ export async function runSignOut(
     ),
   ]);
   env.replace(answer || endAddress || NO_END_ADDRESS);
+}
+
+// The browser's side of SignOutEnv: `coverPage` comes from the shell, which renders the overlay.
+export function browserSignOutEnv(
+  w: Window & typeof globalThis,
+  coverPage: () => void,
+): SignOutEnv {
+  return {
+    coverPage,
+    createFrame: (url) => createSignOutFrame(w.document, url),
+    listen: (handler) => {
+      w.addEventListener('message', handler);
+      return () => w.removeEventListener('message', handler);
+    },
+    randomUUID: () => w.crypto.randomUUID(),
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => void w.setTimeout(fn, ms),
+    fetch: (url, init) => w.fetch(url, init),
+    replace: (url) => w.location.replace(url),
+    log: (line) => w.console.info(line),
+    storage: w.localStorage,
+  };
+}
+
+// A `scout:location` from the frame of a Notebooks chip (its host is a `jupyterhub` entry of
+// the host list) may name a user server; any other chip's frame never adds one.
+export function rememberNotebooksServer(
+  storage: Pick<Storage, 'getItem' | 'setItem'>,
+  hosts: SignOutHost[],
+  chipHref: string,
+  origin: string,
+  href: string,
+) {
+  const chipHost = URL.parse(chipHref)?.host;
+  if (hosts.some((h) => h.signOut === 'jupyterhub' && h.host === chipHost)) {
+    rememberServer(storage, origin, href);
+  }
 }

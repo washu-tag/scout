@@ -92,6 +92,9 @@ export interface Catalog {
   chips: Chip[];
   groups: Group[];
   diagnostics: Diagnostic[];
+  // Chips the validation skipped that still name a valid subdomain and signOut value, and
+  // are not `enabled: false`: Sign out still loads their frame (it fails toward signing out).
+  signOutOnly?: { label: string; signOut: SignOutValue }[];
 }
 
 // Where a chip leads: a Scout service on its own subdomain, a launchpad page,

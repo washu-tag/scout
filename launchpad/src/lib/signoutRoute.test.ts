@@ -139,6 +139,10 @@ describe('sign-out route', () => {
         if (row.status === 403) {
           assert.equal(bodies.length, 0);
           assert.deepEqual(res.headers.getSetCookie(), []);
+        } else {
+          // An accepted request ends the Keycloak login and answers its result.
+          assert.equal(bodies.length, 1);
+          assert.equal((await res.json()).keycloak, 'ended');
         }
       });
     }

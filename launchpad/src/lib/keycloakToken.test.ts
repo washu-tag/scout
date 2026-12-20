@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, before, describe, it } from 'node:test';
-import { endKeycloakLogin } from './keycloakToken';
+import { endKeycloakLogin, REAUTH_REQUIRED } from './keycloakToken';
 
 const ISSUER = 'https://keycloak.invalid/realms/scout';
 const realFetch = globalThis.fetch;
@@ -92,5 +92,58 @@ describe('endKeycloakLogin', () => {
       });
       assert.equal(calls.length, 0);
     });
+  });
+});
+
+describe('freshAccessToken and ssoSessionActive', () => {
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it('mint an access token and read the SSO session from the refresh token', async () => {
+    const { freshAccessToken, ssoSessionActive } = await import('./keycloakToken');
+    const realWarn = console.warn;
+    console.warn = () => {};
+    try {
+      assert.equal(await freshAccessToken({}), null);
+      stubFetch(async () => Response.json({ access_token: 'access-1' }));
+      assert.equal(await freshAccessToken({ refreshToken: 'r' }), 'access-1');
+      stubFetch(async () => Response.json({}));
+      assert.equal(await freshAccessToken({ refreshToken: 'r' }), null);
+      stubFetch(async () => new Response('', { status: 400 }));
+      assert.equal(await freshAccessToken({ refreshToken: 'r' }), null);
+
+      assert.equal(await ssoSessionActive({}), false);
+      stubFetch(async () => Response.json({ active: true }));
+      assert.equal(await ssoSessionActive({ refreshToken: 'r' }), true);
+      stubFetch(async () => Response.json({ active: false }));
+      assert.equal(await ssoSessionActive({ refreshToken: 'r' }), false);
+      stubFetch(async () => new Response('', { status: 503 }));
+      assert.equal(await ssoSessionActive({ refreshToken: 'r' }), null);
+      stubFetch(async () => {
+        throw new TypeError('fetch failed');
+      });
+      assert.equal(await ssoSessionActive({ refreshToken: 'r' }), null);
+    } finally {
+      console.warn = realWarn;
+    }
+  });
+
+  it('sends empty client settings when they are unset', async () => {
+    assert.equal(REAUTH_REQUIRED, 440);
+    const saved = {
+      id: process.env.KEYCLOAK_CLIENT_ID,
+      secret: process.env.KEYCLOAK_CLIENT_SECRET,
+    };
+    delete process.env.KEYCLOAK_CLIENT_ID;
+    delete process.env.KEYCLOAK_CLIENT_SECRET;
+    try {
+      const calls = stubFetch(async () => new Response(null, { status: 204 }));
+      await endKeycloakLogin('refresh-1');
+      assert.equal(calls[0].body, 'client_id=&client_secret=&refresh_token=refresh-1');
+    } finally {
+      process.env.KEYCLOAK_CLIENT_ID = saved.id;
+      process.env.KEYCLOAK_CLIENT_SECRET = saved.secret;
+    }
   });
 });

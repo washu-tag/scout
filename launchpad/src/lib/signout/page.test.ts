@@ -4,7 +4,7 @@ import path from 'node:path';
 import { before, describe, it } from 'node:test';
 import { NextRequest } from 'next/server';
 import { parseAllDocuments } from 'yaml';
-import { signoutPageHtml } from './page';
+import { launchpadOrigin, signoutPageHtml } from './page';
 
 const ORIGIN = 'https://scout.test';
 const PAGE_CSP =
@@ -28,6 +28,16 @@ function annotations(file: string): Record<string, string>[] {
 }
 
 describe('sign-out page', () => {
+  it('the launchpad origin comes from NEXTAUTH_URL, never the request', () => {
+    assert.equal(launchpadOrigin(), ORIGIN);
+    delete process.env.NEXTAUTH_URL;
+    try {
+      assert.equal(launchpadOrigin(), 'https://localhost');
+    } finally {
+      process.env.NEXTAUTH_URL = ORIGIN;
+    }
+  });
+
   it('one page under 1024 characters with a 200-character host', () => {
     const host = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.examples`;
     assert.equal(host.length, 200);

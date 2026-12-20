@@ -132,6 +132,7 @@ async function readDocuments(scan: DirScan): Promise<Catalog> {
     }
     const parsed = parseCatalogText(text, file.source, file.rank);
     catalog.chips.push(...parsed.chips);
+    catalog.signOutOnly = [...(catalog.signOutOnly ?? []), ...(parsed.signOutOnly ?? [])];
     catalog.groups.push(...parsed.groups);
     catalog.diagnostics.push(...parsed.diagnostics);
   }

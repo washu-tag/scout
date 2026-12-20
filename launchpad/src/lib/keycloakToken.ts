@@ -19,6 +19,28 @@ export function tokenRequest(path: string, params: Record<string, string>, signa
   });
 }
 
+export type KeycloakLogout = 'ended' | 'not-ended' | 'no-login';
+
+// Ends the Keycloak login (the SSO session) behind the refresh token: `ended` for a 2xx
+// answer; `not-ended` for any other status, a network error or no answer within `ms`;
+// `no-login` without a refresh token. Never throws.
+export async function endKeycloakLogin(
+  refreshToken: string | undefined,
+  ms = KEYCLOAK_LOGOUT_MS,
+): Promise<{ result: KeycloakLogout; status?: number }> {
+  if (!refreshToken) return { result: 'no-login', status: undefined };
+  try {
+    const res = await tokenRequest(
+      'logout',
+      { refresh_token: refreshToken },
+      AbortSignal.timeout(ms),
+    );
+    return { result: res.ok ? 'ended' : 'not-ended', status: res.status };
+  } catch {
+    return { result: 'not-ended', status: undefined };
+  }
+}
+
 // Mint a fresh access token from the refresh token. The session cookie holds
 // only the refresh token (not the access token) to keep it small enough that
 // the browser/proxy doesn't drop it (see auth.ts), so there's nothing to cache.
@@ -63,26 +85,4 @@ export async function ssoSessionActive(jwt: JWT): Promise<boolean | null> {
   }
   const data = (await res.json()) as { active?: boolean };
   return data.active === true;
-}
-
-export type KeycloakLogout = 'ended' | 'not-ended' | 'no-login';
-
-// Ends the Keycloak login (the SSO session) behind the refresh token: `ended` for a 2xx
-// answer; `not-ended` for any other status, a network error or no answer within `ms`;
-// `no-login` without a refresh token. Never throws.
-export async function endKeycloakLogin(
-  refreshToken: string | undefined,
-  ms = KEYCLOAK_LOGOUT_MS,
-): Promise<{ result: KeycloakLogout; status?: number }> {
-  if (!refreshToken) return { result: 'no-login', status: undefined };
-  try {
-    const res = await tokenRequest(
-      'logout',
-      { refresh_token: refreshToken },
-      AbortSignal.timeout(ms),
-    );
-    return { result: res.ok ? 'ended' : 'not-ended', status: res.status };
-  } catch {
-    return { result: 'not-ended', status: undefined };
-  }
 }

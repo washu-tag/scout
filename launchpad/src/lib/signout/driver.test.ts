@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   acceptMessage,
+  browserSignOutEnv,
   createSignOutFrame,
   onPageShow,
+  rememberNotebooksServer,
   rememberServer,
   runSignOut,
   serverList,
@@ -399,6 +401,19 @@ describe('runSignOut', () => {
     ]);
   });
 
+  it('hub after user servers on stored origins: a hub ready after the servers starts at once', async () => {
+    const h = harness();
+    const done = runSignOut(h.env, [HUB], END);
+    await h.advance(500);
+    assert.equal(h.start(0), undefined);
+    h.ready(0);
+    assert.ok(h.start(0), 'the hub starts as soon as it is ready');
+    h.answer(0);
+    await h.advance(3_000);
+    await done;
+    assert.deepEqual(h.logs, ['[scout-signout] jupyter.scout.test confirmed 500']);
+  });
+
   it('one console line per frame', async () => {
     const h = harness();
     const done = runSignOut(h.env, [GRAFANA, XNAT], END);
@@ -453,6 +468,35 @@ describe('server list', () => {
         assert.deepEqual(serverList(s).read(), [], value);
       }
     });
+    await t.test('only a Notebooks chip frame adds a user server', () => {
+      const s = storage();
+      const href = 'https://ada.jupyter.scout.test/user/ada/lab';
+      rememberNotebooksServer(
+        s,
+        [GRAFANA, HUB],
+        'https://grafana.scout.test/',
+        'https://ada.jupyter.scout.test',
+        href,
+      );
+      rememberNotebooksServer(
+        s,
+        [GRAFANA, HUB],
+        'not a url',
+        'https://ada.jupyter.scout.test',
+        href,
+      );
+      assert.deepEqual(serverList(s).read(), []);
+      rememberNotebooksServer(
+        s,
+        [GRAFANA, HUB],
+        'https://jupyter.scout.test/hub/',
+        'https://ada.jupyter.scout.test',
+        href,
+      );
+      assert.deepEqual(serverList(s).read(), [
+        { origin: 'https://ada.jupyter.scout.test', prefix: '/user/ada/' },
+      ]);
+    });
     await t.test('drop removes only that entry', () => {
       const s = storage();
       const list = serverList(s);
@@ -471,5 +515,58 @@ describe('onPageShow', () => {
     assert.equal(reloads, 0);
     onPageShow({ persisted: true }, () => reloads++);
     assert.equal(reloads, 1);
+  });
+});
+
+describe('browserSignOutEnv', () => {
+  it('wires the sign-out steps to the browser window', async () => {
+    const calls: string[] = [];
+    const listeners: unknown[] = [];
+    const element: Record<string, unknown> = {
+      setAttribute: (k: string, v: string) => (element[k] = v),
+      remove: () => calls.push('remove'),
+      contentWindow: 'frame-window',
+    };
+    const w = {
+      document: { createElement: () => element, body: { appendChild: () => calls.push('append') } },
+      addEventListener: (type: string, h: unknown) => (
+        calls.push(`add ${type}`), listeners.push(h)
+      ),
+      removeEventListener: (type: string, h: unknown) =>
+        calls.push(`remove ${type} ${listeners.includes(h)}`),
+      crypto: { randomUUID: () => 'uuid-1' },
+      setTimeout: (fn: () => void, ms: number) => (calls.push(`timer ${ms}`), fn()),
+      fetch: async (url: string) => (calls.push(`fetch ${url}`), new Response('{}')),
+      location: { replace: (url: string) => calls.push(`replace ${url}`) },
+      console: { info: (line: string) => calls.push(`log ${line}`) },
+      localStorage: { getItem: () => null, setItem: () => {} },
+    };
+    let covered = 0;
+    const env = browserSignOutEnv(w as never, () => covered++);
+    env.coverPage();
+    assert.equal(covered, 1);
+    assert.equal(
+      env.createFrame('https://grafana.scout.test/_scout/signout').window,
+      'frame-window',
+    );
+    const handler = () => {};
+    env.listen(handler)();
+    assert.equal(env.randomUUID(), 'uuid-1');
+    assert.ok(Math.abs(env.now() - Date.now()) < 1000);
+    env.setTimeout(() => calls.push('fired'), 5);
+    await env.fetch('/api/signout', {});
+    env.replace('https://end.test');
+    env.log('line');
+    assert.equal(env.storage, w.localStorage);
+    assert.deepEqual(calls, [
+      'append',
+      'add message',
+      'remove message true',
+      'timer 5',
+      'fired',
+      'fetch /api/signout',
+      'replace https://end.test',
+      'log line',
+    ]);
   });
 });

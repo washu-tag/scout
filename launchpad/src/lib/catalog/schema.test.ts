@@ -46,7 +46,7 @@ describe('validateDocument', () => {
         result.diagnostics.map((d) => d.subject),
         ['demo'],
       );
-      assert.match(result.diagnostics[0].message, /signOut/);
+      assert.equal(result.diagnostics[0].message, 'signOut needs link.subdomain; ignored');
     });
     await t.test('unknown value: dropped with a diagnostic naming the chip', () => {
       const result = validateDocument(doc({ chips: [chip({ signOut: 'mystery-app' })] }), SOURCE);
@@ -56,7 +56,7 @@ describe('validateDocument', () => {
         result.diagnostics.map((d) => d.subject),
         ['demo'],
       );
-      assert.match(result.diagnostics[0].message, /signOut/);
+      assert.match(result.diagnostics[0].message, /^invalid signOut \(.*\); default used$/);
     });
   });
   it('applies defaults to a minimal chip', () => {

@@ -341,6 +341,17 @@ export function validateDocument(input: unknown, source: string, sourceRank = 0)
   const diagnostics: Diagnostic[] = [];
   const chips: Chip[] = [];
   const groups: Group[] = [];
+  const signOutOnly: NonNullable<Catalog['signOutOnly']> = [];
+  // A skipped chip keeps its sign-out frame: a typo in a visibility field must not leave
+  // that app signed in after Sign out.
+  const keepSignOut = (raw: unknown) => {
+    if (!isRecord(raw) || raw.enabled === false || !isRecord(raw.link)) return;
+    const label = raw.link.subdomain;
+    const signOut = chipBase.signOut.safeParse(raw.signOut);
+    if (typeof label === 'string' && ID_RE.test(label) && !raw.link.url && signOut.success) {
+      signOutOnly.push({ label, signOut: signOut.data });
+    }
+  };
 
   if (!isRecord(input)) {
     diagnostics.push({ source, message: 'document is not a mapping; skipped' });
@@ -380,6 +391,7 @@ export function validateDocument(input: unknown, source: string, sourceRank = 0)
         CATALOG_API_VERSIONS.indexOf(apiVersion) < CATALOG_API_VERSIONS.indexOf(since),
     );
     if (early) {
+      keepSignOut(raw);
       diagnostics.push({
         source,
         subject,
@@ -396,6 +408,7 @@ export function validateDocument(input: unknown, source: string, sourceRank = 0)
       }),
     );
     if (!result.success) {
+      keepSignOut(raw);
       diagnostics.push({
         source,
         subject,
@@ -418,6 +431,7 @@ export function validateDocument(input: unknown, source: string, sourceRank = 0)
       warnUnknownKeys(raw.badge, BADGE_KEYS, diagnostics, source, subject);
     }
     if (seenChipIds.has(result.data.id)) {
+      keepSignOut(raw);
       diagnostics.push({
         source,
         subject,
@@ -492,7 +506,7 @@ export function validateDocument(input: unknown, source: string, sourceRank = 0)
     });
   });
 
-  return { chips, groups, diagnostics };
+  return { chips, groups, diagnostics, signOutOnly };
 }
 
 export function defaultColumns(layout: GroupLayout): number {
@@ -531,6 +545,7 @@ export function parseCatalogText(text: string, source: string, sourceRank = 0): 
     if (value === null || value === undefined) return;
     const parsed = validateDocument(value, docSource, sourceRank);
     catalog.chips.push(...parsed.chips);
+    catalog.signOutOnly = [...(catalog.signOutOnly ?? []), ...(parsed.signOutOnly ?? [])];
     catalog.groups.push(...parsed.groups);
     catalog.diagnostics.push(...parsed.diagnostics);
   });

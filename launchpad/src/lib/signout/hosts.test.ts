@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import type { Catalog, Chip } from '@/lib/catalog/types';
+import { CATALOG_API_VERSION, CATALOG_KIND, validateDocument } from '@/lib/catalog/schema';
 import { recipeFor } from './recipes';
-import { signOutEdge, signOutHostList } from './hosts';
+import { shellSignOutHosts, signOutEdge, signOutHostList } from './hosts';
 
 const SITE = 'scout.test';
 
@@ -55,6 +56,49 @@ describe('signOutHostList', () => {
         { host: 'xnat.scout.test', signOut: 'xnat', recipe: recipeFor('xnat', 'on-prem') },
       ]);
       assert.deepEqual(diagnostics, []);
+    });
+    await t.test('a chip the catalog validation skips still gets its frame', () => {
+      const skipped = (overrides: Record<string, unknown>) => ({
+        id: 'grafana',
+        title: 'Monitor',
+        link: { subdomain: 'grafana' },
+        signOut: 'grafana',
+        ...overrides,
+      });
+      const validated = validateDocument(
+        {
+          apiVersion: CATALOG_API_VERSION,
+          kind: CATALOG_KIND,
+          chips: [
+            skipped({ audience: 'everyone' }),
+            skipped({
+              id: 'xnat',
+              link: { subdomain: 'xnat' },
+              signOut: 'xnat',
+              roles: 'xnat-admin',
+            }),
+            skipped({
+              id: 'off',
+              link: { subdomain: 'off' },
+              enabled: false,
+              audience: 'everyone',
+            }),
+            skipped({
+              id: 'odd',
+              link: { subdomain: 'odd' },
+              signOut: 'mystery',
+              audience: 'everyone',
+            }),
+            skipped({ id: 'bad-label', link: { subdomain: 'Bad Label' }, audience: 'everyone' }),
+          ],
+        },
+        'test/apps.yaml',
+      );
+      assert.deepEqual(validated.chips, []);
+      assert.deepEqual(
+        signOutHostList(validated, undefined, 'on-prem', SITE).hosts.map((h) => h.host),
+        ['grafana.scout.test', 'xnat.scout.test'],
+      );
     });
     await t.test('SCOUT_SIGNOUT_HOSTS entries are added', () => {
       const { hosts } = signOutHostList(
@@ -138,5 +182,40 @@ describe('signOutEdge', () => {
     const onPrem = signOutHostList(superset, undefined, signOutEdge(), SITE).hosts[0].recipe;
     assert.equal(onPrem.deletesLoadBalancerCookies, false);
     assert.deepEqual(onPrem.probe, { path: '/superset/welcome/', signedOut: 'redirect' });
+  });
+});
+
+describe('shellSignOutHosts', () => {
+  it('reads the setting and the edge, and logs the setting problems once', () => {
+    const saved = { hosts: process.env.SCOUT_SIGNOUT_HOSTS, edge: process.env.SCOUT_SIGNOUT_EDGE };
+    const warnings: string[] = [];
+    const realWarn = console.warn;
+    console.warn = (line: string) => warnings.push(line);
+    try {
+      process.env.SCOUT_SIGNOUT_HOSTS =
+        '[{"label":"reports","signOut":"report-viewer"},{"label":"x","signOut":"nope"}]';
+      process.env.SCOUT_SIGNOUT_EDGE = 'aws';
+      const hosts = shellSignOutHosts(catalog([]), SITE);
+      shellSignOutHosts(catalog([]), SITE);
+      assert.deepEqual(hosts, [
+        {
+          host: 'reports.scout.test',
+          signOut: 'report-viewer',
+          recipe: recipeFor('report-viewer', 'aws'),
+        },
+      ]);
+      assert.deepEqual(warnings, [
+        '[catalog] SCOUT_SIGNOUT_HOSTS (x): unknown signOut value; no sign-out frame',
+      ]);
+    } finally {
+      console.warn = realWarn;
+      for (const [key, value] of [
+        ['SCOUT_SIGNOUT_HOSTS', saved.hosts],
+        ['SCOUT_SIGNOUT_EDGE', saved.edge],
+      ] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 });

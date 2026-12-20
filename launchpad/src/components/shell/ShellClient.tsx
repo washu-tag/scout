@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -32,7 +32,12 @@ import type { Origin } from '@/lib/catalog/assemble';
 import { TONES, type ToneName } from '@/lib/catalog/tones';
 import type { RenderChip } from '@/lib/catalog/types';
 import { edgeSessionGone, sessionGate, sessionRecovery } from '@/lib/sessionRecovery';
-import { createSignOutFrame, onPageShow, rememberServer, runSignOut } from '@/lib/signout/driver';
+import {
+  browserSignOutEnv,
+  onPageShow,
+  rememberNotebooksServer,
+  runSignOut,
+} from '@/lib/signout/driver';
 import type { SignOutHost } from '@/lib/signout/hosts';
 
 interface ShellClientProps {
@@ -206,11 +211,7 @@ export default function ShellClient({
     (id: string) => shellApp(sections, id, origin, unframed),
     [sections, origin, unframed],
   );
-  // A Notebooks frame reports its user server's address, which the sign-out frames need.
-  const notebooksHosts = useMemo(
-    () => signOutHosts.filter((h) => h.signOut === 'jupyterhub').map((h) => h.host),
-    [signOutHosts],
-  );
+
   const active = appId ? appFor(appId) : undefined;
   const headingLink = active ? isHeadingLink(sections, active.id) : false;
 
@@ -462,9 +463,13 @@ export default function ShellClient({
         if (type === 'scout:leaving') {
           leaving.current.set(id, { address, at: Date.now() });
         } else {
-          if (notebooksHosts.includes(new URL(chip.href).host)) {
-            rememberServer(localStorage, event.origin, event.data.href);
-          }
+          rememberNotebooksServer(
+            localStorage,
+            signOutHosts,
+            chip.href,
+            event.origin,
+            event.data.href,
+          );
           leaving.current.delete(id);
           setLocations((current) => ({ ...current, [id]: address }));
         }
@@ -473,7 +478,7 @@ export default function ShellClient({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [sections, openInShell, appFor, notebooksHosts]);
+  }, [sections, openInShell, appFor, signOutHosts]);
 
   // A page restored from the back-forward cache (Back after Sign out) loads again.
   useEffect(() => {
@@ -600,26 +605,13 @@ export default function ShellClient({
     if (signingOut.current) return;
     signingOut.current = true;
     void runSignOut(
-      {
-        // Renders the overlay and drops the app frames before any sign-out frame exists.
-        coverPage: () =>
-          flushSync(() => {
-            setMenu(null);
-            setSigningOutNow(true);
-          }),
-        createFrame: (url) => createSignOutFrame(document, url),
-        listen: (handler) => {
-          window.addEventListener('message', handler);
-          return () => window.removeEventListener('message', handler);
-        },
-        randomUUID: () => crypto.randomUUID(),
-        now: () => Date.now(),
-        setTimeout: (fn, ms) => void window.setTimeout(fn, ms),
-        fetch: (url, init) => fetch(url, init),
-        replace: (url) => window.location.replace(url),
-        log: (line) => console.info(line),
-        storage: localStorage,
-      },
+      // Renders the overlay and drops the app frames before any sign-out frame exists.
+      browserSignOutEnv(window, () =>
+        flushSync(() => {
+          setMenu(null);
+          setSigningOutNow(true);
+        }),
+      ),
       signOutHosts,
       endAddress,
     );
