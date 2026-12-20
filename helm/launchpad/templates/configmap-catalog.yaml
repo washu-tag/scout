@@ -44,6 +44,7 @@ data:
         icon: chart-bar
         tone: amber
         link: { subdomain: superset }
+        signOut: superset
         group: core
         weight: 20
       - id: notebooks
@@ -52,6 +53,7 @@ data:
         icon: python
         tone: indigo
         link: { subdomain: jupyter }
+        signOut: jupyterhub
         crossOriginClipboard: true
         group: core
         weight: 30

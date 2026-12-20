@@ -17,6 +17,7 @@ data:
         tone: cyan
         stage: early-access
         link: {subdomain: {{ .Values.subdomain }}}
+        signOut: data-explorer
         group: {{ .Values.launchpad.group }}
         weight: {{ .Values.launchpad.weight }}
 {{- if .Values.notifications.enabled }}

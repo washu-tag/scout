@@ -3,6 +3,8 @@ image:
 grafana.ini:
   auth:
     disable_login_form: true
+    # Grafana's own login ends with the Keycloak SSO session, as the other apps' do.
+    login_maximum_lifetime_duration: '{{ keycloak_token_lifespan }}s'
   auth.generic_oauth:
     enabled: true
     name: Keycloak-OAuth

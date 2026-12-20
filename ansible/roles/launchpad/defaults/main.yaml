@@ -34,6 +34,13 @@ launchpad_groups: {}
 # needs to trust it to reach Keycloak over HTTPS. Off on envs with public certs.
 launchpad_trust_traefik_ca: false
 
+# Where the browser goes after the launchpad's "Sign out": Keycloak's logout for the
+# launchpad client, which ends any Keycloak login the launchpad's server could not end,
+# then oauth2-proxy's sign-out, which ends the shared login and shows its sign-in page.
+# The realm's launchpad client lists oauth2-proxy's sign-out as a post-logout address.
+launchpad_signout_url: >-
+  {{ keycloak_oidc_logout_url }}?client_id=launchpad&post_logout_redirect_uri={{ oauth2_proxy_signout_url }}
+
 # Launchpad nextauth cookie secret, override from inventory for production
 launchpad_nextauth_secret: changeme-nextauth-secret
 

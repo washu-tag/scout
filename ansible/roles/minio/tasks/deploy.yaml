@@ -377,6 +377,7 @@
           icon: minio
           tone: red
           link: { subdomain: minio }
+          signOut: minio
           group: admin
           weight: 20
           audience: admin

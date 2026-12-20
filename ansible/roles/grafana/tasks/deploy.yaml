@@ -273,6 +273,7 @@
           icon: grafana
           tone: orange
           link: { subdomain: grafana }
+          signOut: grafana
           group: admin
           weight: 40
           audience: admin

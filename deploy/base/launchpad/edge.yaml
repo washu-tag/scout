@@ -26,9 +26,15 @@ data:
     faviconPublicRoute:
       enabled: true
       host: '${server_hostname}'
+    # /_scout/signout on every app host goes to the launchpad's sign-out page, through
+    # oauth2-proxy's check (the host is the ingress host above).
+    signoutRoute:
+      enabled: true
+      authAddress: 'https://${oauth2_proxy_subdomain}.${server_hostname}/oauth2/auth'
     auth:
-      # oauth2-proxy sign-out lives at the auth subdomain, not the root host.
-      oauth2ProxySignOutUrl: 'https://${oauth2_proxy_subdomain}.${server_hostname}/oauth2/sign_out'
+      # Keycloak's logout for the launchpad client, then oauth2-proxy's sign-out (at
+      # the auth subdomain), which ends the shared login and shows its sign-in page.
+      oauth2ProxySignOutUrl: '${keycloak_realm_url}/protocol/openid-connect/logout?client_id=launchpad&post_logout_redirect_uri=https://${oauth2_proxy_subdomain}.${server_hostname}/oauth2/sign_out'
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -43,5 +49,10 @@ data:
       enabled: false
     auth:
       # aws has no oauth2-proxy (ALB-native OIDC): end the Keycloak session instead,
-      # else the live SSO session signs the user straight back in.
-      oauth2ProxySignOutUrl: 'https://keycloak.${server_hostname}/realms/${keycloak_realm_name}/protocol/openid-connect/logout?client_id=oauth2-proxy&post_logout_redirect_uri=https://${server_hostname}'
+      # else the live SSO session signs the user straight back in. No
+      # post_logout_redirect_uri: the browser stays on Keycloak's signed-out page and
+      # starts no new sign-in.
+      oauth2ProxySignOutUrl: 'https://keycloak.${server_hostname}/realms/${keycloak_realm_name}/protocol/openid-connect/logout?client_id=oauth2-proxy'
+      # The app hosts serve /_scout/signout from the load balancer's fixed-response
+      # rule (edge-aws).
+      signOutEdge: aws

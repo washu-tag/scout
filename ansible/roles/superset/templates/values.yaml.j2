@@ -116,6 +116,9 @@ configOverrides:
             return redirect(url_for("Superset.dashboard", dashboard_id_or_slug="scout"))
 
     FAB_INDEX_VIEW = f"{SupersetIndexView.__module__}.{SupersetIndexView.__name__}"
+  # Superset's own login ends with the Keycloak SSO session, as the other apps' do.
+  session_lifetime: |
+    PERMANENT_SESSION_LIFETIME = {{ keycloak_token_lifespan }}
   sql_alchemy: |
     SQLALCHEMY_ENGINE_OPTIONS = {
         "pool_size": {{ superset_pool_size }},

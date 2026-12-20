@@ -701,6 +701,11 @@
         "webOrigins": [
           "https://$(env:server_hostname)"
         ],
+        {{- /* The launchpad's "Sign out" ends at Keycloak's logout for this client,
+            which then sends the browser to oauth2-proxy's sign-out. */}}
+        "attributes": {
+          "post.logout.redirect.uris": "https://{{ .Values.oauth2ProxySubdomain }}.$(env:server_hostname)/oauth2/sign_out"
+        },
         {{- /* aud=scout-users-api so the scout-users SPI — which can grant scout-admin
             -> realm-admin — accepts only tokens minted for the launchpad, as
             defense in depth on top of its live scout-admin check. Audiences the SPI

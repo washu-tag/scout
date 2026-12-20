@@ -124,7 +124,7 @@
         nextAuthUrl: 'https://{{ server_hostname }}/api/auth'
         nextAuthSecret: '{{ launchpad_nextauth_secret }}'
         sessionMaxAge: '{{ keycloak_token_lifespan }}'
-        oauth2ProxySignOutUrl: '{{ oauth2_proxy_signout_url }}'
+        oauth2ProxySignOutUrl: '{{ launchpad_signout_url }}'
       ingress:
         enabled: true
         className: traefik
@@ -143,6 +143,11 @@
       faviconPublicRoute:
         enabled: true
         host: '{{ server_hostname }}'
+      # /_scout/signout on every app host goes to the launchpad's sign-out page,
+      # through oauth2-proxy's check (the host is the ingress host above).
+      signoutRoute:
+        enabled: true
+        authAddress: '{{ oauth2_proxy_auth_url }}'
       env: >-
         {{ [{'name': 'NODE_EXTRA_CA_CERTS', 'value': '/etc/pki/trust/ca.crt'}]
         if launchpad_trust_traefik_ca | bool else [] }}
