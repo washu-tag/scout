@@ -37,6 +37,12 @@ export function startSignoutFrame(w: Window & typeof globalThis): void {
       page.log(step, answer);
       return answer;
     },
+    cookieNames(): string[] {
+      return w.document.cookie
+        .split(';')
+        .map((pair) => pair.split('=')[0].trim())
+        .filter(Boolean);
+    },
     // Removes this host's browser storage; false when one removal threw.
     async removeStorage(): Promise<boolean> {
       let removed = true;
@@ -44,6 +50,12 @@ export function startSignoutFrame(w: Window & typeof globalThis): void {
         () => w.localStorage.clear(),
         () => w.sessionStorage.clear(),
         async () => {
+          // Firefox before 126 cannot list the databases: R2.4 asks for every one, so the
+          // removal counts as failed (ok false), and the other removals still run.
+          if (typeof w.indexedDB.databases !== 'function') {
+            page.log('indexedDB', 'unlisted');
+            throw new Error('indexedDB unlisted');
+          }
           for (const db of await w.indexedDB.databases()) {
             if (!db.name) continue;
             const request = w.indexedDB.deleteDatabase(db.name);
@@ -63,11 +75,20 @@ export function startSignoutFrame(w: Window & typeof globalThis): void {
           }
         },
         () => {
-          // Path=/ and never a Domain attribute: a parent domain's cookie stays.
-          for (const pair of w.document.cookie.split(';')) {
-            const name = pair.split('=')[0].trim();
-            if (name) w.document.cookie = `${name}=; Path=/; Max-Age=0`;
+          // Path=/ and never a Domain attribute: a parent domain's cookie stays. On https,
+          // Secure too: without it a browser keeps a __Secure- or __Host- cookie.
+          const secure = w.location.protocol === 'https:' ? '; Secure' : '';
+          for (const name of page.cookieNames()) {
+            w.document.cookie = `${name}=; Path=/; Max-Age=0${secure}`;
           }
+          // A cookie still readable may be a parent domain's, which stays; a __Host- cookie
+          // never is, so one left means the removal failed.
+          const left = page.cookieNames();
+          if (left.length) page.log('cookies-left', left.length);
+          if (left.some((name) => name.startsWith('__Host-'))) throw new Error('cookie left');
+          // The 2 lines below only close this step and the list; Node's coverage maps a
+          // never-run range of the tsx output onto them.
+          /* node:coverage ignore next 2 */
         },
       ];
       for (const step of steps) {

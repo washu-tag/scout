@@ -10,14 +10,28 @@ type Answer = number | 'redirect' | 'error';
 
 // A browser window as the frame script sees it. `fetch` with `redirect: 'manual'` gives a
 // response of type `opaqueredirect` and status 0 for a redirect, as browsers do.
-function fakeWindow(
-  options: { answers?: Record<string, Answer[]>; top?: boolean; throwOn?: string } = {},
-) {
+// Cookies: `cookies` are this host's cookies a script can read; `parentCookies` belong to a
+// parent domain, so a write without a Domain attribute never removes them. As in browsers, a
+// `__Secure-` or `__Host-` cookie goes only with `Secure`, and a `__Host-` one only with
+// `Path=/` and no Domain.
+interface WindowOptions {
+  answers?: Record<string, Answer[]>;
+  top?: boolean;
+  throwOn?: string;
+  protocol?: 'https:' | 'http:';
+  cookies?: string[];
+  parentCookies?: string[];
+  listsDatabases?: boolean;
+}
+
+function fakeWindow(options: WindowOptions = {}) {
   const posted: { message: Record<string, unknown>; target: string }[] = [];
   const requests: { path: string; init: RequestInit }[] = [];
   const logs: string[] = [];
   const removed: string[] = [];
   const cookieWrites: string[] = [];
+  const jar = new Set(options.cookies ?? ['app_session', 'theme']);
+  const parentJar = options.parentCookies ?? [];
   const replaced: string[] = [];
   let listener: ((event: unknown) => void) | undefined;
   const parent = {
@@ -34,13 +48,20 @@ function fakeWindow(
     document: {
       currentScript: { src: `${LAUNCHPAD}/_scout/signout.js` },
       get cookie() {
-        return 'app_session=1; theme=dark';
+        return [...jar, ...parentJar].map((name) => `${name}=1`).join('; ');
       },
       set cookie(value: string) {
         cookieWrites.push(value);
+        const [pair, ...attributes] = value.split(';').map((part) => part.trim());
+        const name = pair.split('=')[0];
+        const secure = attributes.includes('Secure');
+        const hostOnlyRoot = attributes.includes('Path=/') && !/domain/i.test(value);
+        if (/^__(Secure|Host)-/.test(name) && !secure) return;
+        if (name.startsWith('__Host-') && !hostOnlyRoot) return;
+        if (attributes.includes('Max-Age=0')) jar.delete(name);
       },
     },
-    location: { pathname: '/_scout/signout' },
+    location: { pathname: '/_scout/signout', protocol: options.protocol ?? 'https:' },
     history: { replaceState: (_s: unknown, _t: string, url: string) => replaced.push(url) },
     addEventListener: (type: string, handler: (event: unknown) => void) => {
       if (type === 'message') listener = handler;
@@ -56,7 +77,9 @@ function fakeWindow(
     localStorage: { clear: () => step('localStorage') },
     sessionStorage: { clear: () => step('sessionStorage') },
     indexedDB: {
-      databases: async () => [{ name: 'db-a' }, { name: 'db-b' }],
+      ...(options.listsDatabases === false
+        ? {}
+        : { databases: async () => [{ name: 'db-a' }, { name: 'db-b' }] }),
       deleteDatabase: (name: string) => {
         step(`indexedDB ${name}`);
         const request: { onsuccess?: () => void } = {};
@@ -103,8 +126,13 @@ const GRAFANA: Recipe = {
   deletesLoadBalancerCookies: false,
 };
 
-async function run(recipe: Recipe, answers: Record<string, Answer[]> = {}, throwOn?: string) {
-  const frame = fakeWindow({ answers, throwOn });
+async function run(
+  recipe: Recipe,
+  answers: Record<string, Answer[]> = {},
+  throwOn?: string,
+  more: WindowOptions = {},
+) {
+  const frame = fakeWindow({ answers, throwOn, ...more });
   startSignoutFrame(frame.w as never);
   frame.send({ type: 'scout:sign-out', nonce: 'n-1', recipe });
   return { frame, answer: await frame.answered() };
@@ -219,10 +247,61 @@ describe('startSignoutFrame', () => {
         'serviceWorker',
       ]);
       assert.deepEqual(frame.cookieWrites, [
+        'app_session=; Path=/; Max-Age=0; Secure',
+        'theme=; Path=/; Max-Age=0; Secure',
+      ]);
+      assert.ok(frame.cookieWrites.every((c) => !/domain/i.test(c)));
+    });
+    await t.test('on http, no Secure attribute', async () => {
+      const { frame, answer } = await run(GRAFANA, { '/': ['redirect'] }, undefined, {
+        protocol: 'http:',
+      });
+      assert.equal(answer?.message.ok, true);
+      assert.deepEqual(frame.cookieWrites, [
         'app_session=; Path=/; Max-Age=0',
         'theme=; Path=/; Max-Age=0',
       ]);
-      assert.ok(frame.cookieWrites.every((c) => !/domain/i.test(c)));
+    });
+    await t.test('__Secure- and __Host- cookies a script can read go too', async () => {
+      const { frame, answer } = await run(GRAFANA, { '/': ['redirect'] }, undefined, {
+        cookies: ['__Secure-app', '__Host-app', 'plain'],
+      });
+      assert.equal(answer?.message.ok, true);
+      assert.equal(frame.w.document && (frame.w.document as { cookie: string }).cookie, '');
+    });
+    await t.test('a __Host- cookie still readable after the removal: ok is false', async () => {
+      // On http a __Host- cookie cannot be removed (it needs Secure), so it stays.
+      const { frame, answer } = await run(GRAFANA, { '/': ['redirect'] }, undefined, {
+        protocol: 'http:',
+        cookies: ['__Host-app', 'plain'],
+      });
+      assert.equal(answer?.message.ok, false);
+      assert.ok(frame.logs.includes('[scout-signout-frame] cookies-left 1'), frame.logs.join('\n'));
+    });
+    await t.test('a parent domain cookie stays and does not fail the removal', async () => {
+      const { frame, answer } = await run(GRAFANA, { '/': ['redirect'] }, undefined, {
+        parentCookies: ['site_pref'],
+      });
+      assert.equal(answer?.message.ok, true);
+      assert.equal((frame.w.document as { cookie: string }).cookie, 'site_pref=1');
+      assert.ok(frame.logs.includes('[scout-signout-frame] cookies-left 1'), frame.logs.join('\n'));
+    });
+    await t.test('no indexedDB.databases(): the other removals run, ok is false', async () => {
+      const { frame, answer } = await run(GRAFANA, { '/': ['redirect'] }, undefined, {
+        listsDatabases: false,
+      });
+      assert.equal(answer?.message.ok, false);
+      assert.deepEqual(frame.removed, [
+        'localStorage',
+        'sessionStorage',
+        'caches cache-a',
+        'serviceWorker',
+      ]);
+      assert.equal(frame.cookieWrites.length, 2);
+      assert.ok(
+        frame.logs.includes('[scout-signout-frame] indexedDB unlisted'),
+        frame.logs.join('\n'),
+      );
     });
     await t.test('a throwing removal: the others still run, ok is false', async () => {
       const { frame, answer } = await run(GRAFANA, { '/': ['redirect'] }, 'sessionStorage');
