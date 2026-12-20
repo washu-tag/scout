@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import cache, kube, logging_setup, metrics
+from . import cache, edge, kube, logging_setup, metrics
 from .config import settings
 from .db import check_ready, create_pool, ensure_schema
 from .routes import config_router, plots_router, reports_router, searches_router
@@ -93,6 +93,7 @@ def create_app() -> FastAPI:
     app.include_router(searches_router)
     app.include_router(reports_router)
     app.include_router(plots_router)
+    app.include_router(edge.router)
 
     # html=True falls unmapped /spa/* back to index.html so SPA-router refreshes work.
     _spa_dir = Path(__file__).parent / "static"

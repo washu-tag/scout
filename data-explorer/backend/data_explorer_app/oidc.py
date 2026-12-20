@@ -273,6 +273,11 @@ class OidcClient:
         """Caches the access token that came with this refresh token."""
         self._store(_key(refresh_token), tokens)
 
+    def forget(self, refresh_token: str) -> None:
+        """Drops the access token cached for this refresh token, so the ended session's token
+        no longer serves a request."""
+        self._access.pop(_key(refresh_token), None)
+
     def _store(self, key: str, tokens: dict[str, Any]) -> None:
         access, expires_in = tokens.get("access_token"), tokens.get("expires_in")
         if not isinstance(access, str) or not isinstance(expires_in, int | float):

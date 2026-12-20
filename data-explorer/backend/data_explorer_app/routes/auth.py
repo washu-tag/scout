@@ -9,7 +9,7 @@ from fastapi.responses import PlainTextResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from .. import db, xnat
-from ..auth import LEGACY_XNAT_ROLE, CurrentUser, session_cookie
+from ..auth import LEGACY_XNAT_ROLE, CurrentUser, read_session, session_cookie
 from ..oidc import (
     LOGIN_COOKIE,
     LOGIN_MAX_AGE,
@@ -132,6 +132,24 @@ async def callback(
     session = {"rt": refresh_token, "name": str(claims.get("name") or "")[:200]}
     session_cookie(response, settings, cookies.seal(session))
     _login_cookie(response, settings, state, None)
+    return response
+
+
+@router.post("/auth/logout", include_in_schema=False)
+def logout(request: Request, settings: Config) -> Response:
+    """Ends this app's own login: expires the session cookie and drops the access token cached
+    for the session. A browser names where a request comes from in the Sec-Fetch-Site header;
+    only a page of this app's own origin may end the login. Answers 204 also when nobody is
+    signed in, so the caller needs no state to call it."""
+    site = request.headers.get("sec-fetch-site")
+    if site is not None and site != "same-origin":
+        raise HTTPException(403, "Sign-out is accepted only from this app's own pages.")
+    session = read_session(request)
+    refresh_token = session.get("rt") if session else None
+    if isinstance(refresh_token, str) and refresh_token:
+        request.app.state.oidc.forget(refresh_token)
+    response = Response(status_code=204)
+    session_cookie(response, settings, None)
     return response
 
 

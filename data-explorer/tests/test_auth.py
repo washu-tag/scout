@@ -687,3 +687,54 @@ def test_a_renewed_refresh_token_is_kept_on_a_route_that_answers_itself(monkeypa
     assert response.status_code == 200
     sealed = response.cookies.get(SESSION_COOKIE).strip('"')
     assert app.state.cookies.open(sealed, 60) == {"rt": "renewed", "name": "J"}
+
+
+# Signing out of the app.
+
+
+@pytest.mark.parametrize(
+    "refresh_token, site, status",
+    [
+        ("rt3", "same-origin", 204),
+        (None, "same-origin", 204),
+        ("rt1", "same-origin", 204),
+        ("rt1", None, 204),
+        ("rt1", "same-site", 403),
+        ("rt1", "cross-site", 403),
+        ("rt1", "none", 403),
+    ],
+    ids=[
+        "signed_in",
+        "signed_out",
+        "cache_forgotten",
+        "sec_fetch_site_absent",
+        "sec_fetch_site_same_site",
+        "sec_fetch_site_cross_site",
+        "sec_fetch_site_none",
+    ],
+)
+def test_logout_ends_the_app_login(refresh_token, site, status):
+    keycloak = Keycloak(**{REFRESH: {"access_token": "minted", "expires_in": 300}})
+    app, client = app_with(keycloak)
+    oidc = app.state.oidc
+    oidc.remember("rt1", {"access_token": "cached", "expires_in": 300})
+    oidc.remember("rt2", {"access_token": "other", "expires_in": 300})
+    if refresh_token:
+        client.cookies.set(
+            SESSION_COOKIE, app.state.cookies.seal({"rt": refresh_token, "name": "J"})
+        )
+    headers = {"sec-fetch-site": site} if site else {}
+    response = client.post("/auth/logout", headers=headers)
+    assert response.status_code == status
+    if status == 204:
+        cookie = set_cookie(response, SESSION_COOKIE)
+        assert "Max-Age=0" in cookie and "Path=/" in cookie and "Secure" in cookie
+        assert response.content == b""
+    else:
+        assert "set-cookie" not in response.headers
+    forgotten = status == 204 and refresh_token == "rt1"
+    # A forgotten token makes the next use of rt1 ask Keycloak again.
+    expected = ("minted", None) if forgotten else ("cached", None)
+    assert asyncio.run(oidc.access_token("rt1")) == expected
+    assert asyncio.run(oidc.access_token("rt2")) == ("other", None)
+    assert [f["grant_type"] for f in keycloak.forms] == ([REFRESH] if forgotten else [])
