@@ -2,6 +2,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { parseCatalogText } from './schema';
 import type { Catalog, Diagnostic } from './types';
+import { settingEntries } from '@/lib/signout/hosts';
 
 // Server-only module: reads catalog documents from the directories named in
 // LAUNCHPAD_CATALOG_DIRS (colon-separated; earlier directories outrank later
@@ -136,6 +137,7 @@ async function readDocuments(scan: DirScan): Promise<Catalog> {
     catalog.groups.push(...parsed.groups);
     catalog.diagnostics.push(...parsed.diagnostics);
   }
+  settingEntries(process.env.SCOUT_SIGNOUT_HOSTS, catalog.diagnostics);
   return catalog;
 }
 

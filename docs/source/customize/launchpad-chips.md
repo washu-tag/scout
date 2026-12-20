@@ -247,7 +247,7 @@ launchpad values.
 
 | Helm value | Default | Meaning |
 | ---------- | ------- | ------- |
-| `auth.signOutHosts` | `[]` | Extra sign-out frames for apps without a chip of their own: a list of `{label, signOut}`, where `label` is the host label (the first part of the host name: `report-viewer` for `report-viewer.<scout-host>`) and `signOut` one of the values above. An item with a bad label or an unknown value gets no frame; the launchpad logs one line `[catalog] SCOUT_SIGNOUT_HOSTS (<label>): ...` in its log, and the problem panel on the page does not show the item. |
+| `auth.signOutHosts` | `[]` | Extra sign-out frames for apps without a chip of their own: a list of `{label, signOut}`, where `label` is the host label (the first part of the host name: `report-viewer` for `report-viewer.<scout-host>`) and `signOut` one of the values above. An item with a bad label or an unknown value gets no frame and a catalog diagnostic with the item's label: launchpad admins see it in the problem panel on the page, and the launchpad's log shows it as a line `[catalog] SCOUT_SIGNOUT_HOSTS (<label>): ...`. |
 | `auth.signOutEdge` | `on-prem` | The edge in front of the apps: `on-prem` (Traefik with oauth2-proxy) or `aws` (an AWS load balancer). With `aws` the launchpad uses the AWS form of the `superset` recipe. Any other value stops the Helm render. |
 
 ```yaml
@@ -520,8 +520,8 @@ and reports the rest. Checks, in the order problems actually occur:
 6. **Unknown `signOut` value, or `signOut` on a `path` or `url` link** — the chip renders
    without the field and gets no sign-out frame, and the problem is reported on the page
    and in the launchpad logs. A bad
-   `auth.signOutHosts` item appears only in the launchpad logs (lines that start with
-   `[catalog] SCOUT_SIGNOUT_HOSTS`), not on the page.
+   `auth.signOutHosts` item is reported the same way, with the item's label (log lines
+   that start with `[catalog] SCOUT_SIGNOUT_HOSTS`).
 
 Where diagnostics appear, most convenient first:
 

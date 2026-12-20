@@ -1,4 +1,3 @@
-import { logDiagnostic } from '@/lib/catalog/load';
 import { ID_RE } from '@/lib/catalog/schema';
 import type { Catalog, Diagnostic } from '@/lib/catalog/types';
 import { recipeFor, SIGN_OUT_VALUES, type Edge, type Recipe, type SignOutValue } from './recipes';
@@ -22,7 +21,9 @@ function isSignOutValue(value: unknown): value is SignOutValue {
   return SIGN_OUT_VALUES.includes(value as SignOutValue);
 }
 
-function settingEntries(setting: string | undefined, diagnostics: Diagnostic[]) {
+// The entries of the setting auth.signOutHosts (env SCOUT_SIGNOUT_HOSTS). The catalog loader
+// also calls it, to add the setting's problems to the catalog's diagnostics.
+export function settingEntries(setting: string | undefined, diagnostics: Diagnostic[]) {
   if (!setting) return [];
   let parsed: unknown;
   try {
@@ -77,6 +78,8 @@ export function signOutHostList(
     ...settingEntries(setting, diagnostics),
   ];
   const hosts: SignOutHost[] = [];
+  // Every host list test runs this loop; Node maps a never-run range of the tsx output on it.
+  /* node:coverage ignore next 5 */
   for (const { label, signOut } of entries) {
     const host = `${label}.${siteHost}`;
     if (hosts.some((h) => h.host === host)) continue;
@@ -85,20 +88,13 @@ export function signOutHostList(
   return { hosts, diagnostics };
 }
 
-// SCOUT_SIGNOUT_HOSTS never changes in a running process: its problems are logged once.
-let settingChecked = false;
-
 // The shell layout's host list: the catalog, the setting and the edge of this server.
 export function shellSignOutHosts(catalog: Catalog, siteHost: string): SignOutHost[] {
-  const { hosts, diagnostics } = signOutHostList(
+  const { hosts } = signOutHostList(
     catalog,
     process.env.SCOUT_SIGNOUT_HOSTS,
     signOutEdge(),
     siteHost,
   );
-  if (!settingChecked) {
-    settingChecked = true;
-    diagnostics.forEach(logDiagnostic);
-  }
   return hosts;
 }

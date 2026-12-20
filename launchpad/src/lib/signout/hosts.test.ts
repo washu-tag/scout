@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import type { Catalog, Chip } from '@/lib/catalog/types';
+import type { Catalog, Chip, Diagnostic } from '@/lib/catalog/types';
 import { CATALOG_API_VERSION, CATALOG_KIND, validateDocument } from '@/lib/catalog/schema';
 import { recipeFor } from './recipes';
-import { shellSignOutHosts, signOutEdge, signOutHostList } from './hosts';
+import { shellSignOutHosts, signOutEdge, signOutHostList, settingEntries } from './hosts';
 
 const SITE = 'scout.test';
 
@@ -186,7 +186,7 @@ describe('signOutEdge', () => {
 });
 
 describe('shellSignOutHosts', () => {
-  it('reads the setting and the edge, and logs the setting problems once', () => {
+  it('reads the setting and the edge; its problems go to the catalog, not here', () => {
     const saved = { hosts: process.env.SCOUT_SIGNOUT_HOSTS, edge: process.env.SCOUT_SIGNOUT_EDGE };
     const warnings: string[] = [];
     const realWarn = console.warn;
@@ -196,7 +196,6 @@ describe('shellSignOutHosts', () => {
         '[{"label":"reports","signOut":"report-viewer"},{"label":"x","signOut":"nope"}]';
       process.env.SCOUT_SIGNOUT_EDGE = 'aws';
       const hosts = shellSignOutHosts(catalog([]), SITE);
-      shellSignOutHosts(catalog([]), SITE);
       assert.deepEqual(hosts, [
         {
           host: 'reports.scout.test',
@@ -204,8 +203,15 @@ describe('shellSignOutHosts', () => {
           recipe: recipeFor('report-viewer', 'aws'),
         },
       ]);
-      assert.deepEqual(warnings, [
-        '[catalog] SCOUT_SIGNOUT_HOSTS (x): unknown signOut value; no sign-out frame',
+      assert.deepEqual(warnings, []);
+      const diagnostics: Diagnostic[] = [];
+      settingEntries(process.env.SCOUT_SIGNOUT_HOSTS, diagnostics);
+      assert.deepEqual(diagnostics, [
+        {
+          source: 'SCOUT_SIGNOUT_HOSTS',
+          subject: 'x',
+          message: 'unknown signOut value; no sign-out frame',
+        },
       ]);
     } finally {
       console.warn = realWarn;
