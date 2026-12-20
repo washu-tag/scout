@@ -165,7 +165,9 @@ export async function runSignOut(
   const frames: FrameState[] = entries.map((entry) => {
     const nonce = env.randomUUID();
     const created = env.createFrame(`${entry.origin}/_scout/signout`);
-    const { promise: done, resolve } = Promise.withResolvers<FrameResult>();
+    // A plain Promise: Promise.withResolvers is missing in browsers Next.js 16 supports.
+    let resolve!: (result: FrameResult) => void;
+    const done = new Promise<FrameResult>((r) => (resolve = r));
     const state: FrameState = {
       ...entry,
       nonce,
@@ -218,14 +220,14 @@ export async function runSignOut(
     }
   }
   const stop = env.listen(onMessage);
+  /* node:coverage ignore next 12 */
+  // The 10 lines below run in every runSignOut test; Node's coverage maps never-run ranges of
+  // the tsx (esbuild) output onto them.
   for (const frame of frames) {
     if (frame.hub) env.setTimeout(() => !frame.ready && frame.settle('no-answer'), READY_MS);
     else env.setTimeout(() => frame.settle('no-answer'), ANSWER_MS);
   }
 
-  /* node:coverage ignore next 7 */
-  // The 5 lines below run in every runSignOut test; Node's coverage maps never-run ranges of
-  // the tsx (esbuild) output onto them.
   await Promise.all(frames.map((f) => f.done));
   stop();
   for (const frame of frames) {
@@ -287,7 +289,13 @@ export function rememberNotebooksServer(
   origin: string,
   href: string,
 ) {
-  const chipHost = URL.parse(chipHref)?.host;
+  // new URL, not URL.parse: URL.parse is missing in browsers Next.js 16 supports.
+  let chipHost: string;
+  try {
+    chipHost = new URL(chipHref).host;
+  } catch {
+    return;
+  }
   if (hosts.some((h) => h.signOut === 'jupyterhub' && h.host === chipHost)) {
     rememberServer(storage, origin, href);
   }

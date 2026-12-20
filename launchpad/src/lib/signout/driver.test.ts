@@ -647,3 +647,61 @@ describe('shellSignOut', () => {
     ]);
   });
 });
+
+// Next.js 16 still supports browsers without Promise.withResolvers (Chrome and Edge 111-118,
+// Safari 16.4-17.3, Firefox 111-120) and without URL.parse (Chrome and Firefox before 126,
+// Safari before 18).
+describe('older browsers', () => {
+  function without<T extends object>(owner: T, name: keyof T) {
+    const saved = owner[name];
+    delete owner[name];
+    return () => {
+      owner[name] = saved;
+    };
+  }
+
+  it('Sign out reaches location.replace without Promise.withResolvers', async () => {
+    const restore = without(Promise, 'withResolvers');
+    const h = harness();
+    try {
+      const run = runSignOut(h.env, [GRAFANA], END);
+      h.ready(0);
+      h.answer(0);
+      await h.advance(0);
+      await run;
+    } finally {
+      restore();
+    }
+    assert.ok(h.events.includes(`replace ${END}`), h.events.join('\n'));
+  });
+
+  it('a scout:location without URL.parse still adds the user server', () => {
+    const restore = without(URL, 'parse');
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    try {
+      rememberNotebooksServer(
+        storage,
+        [HUB],
+        'https://jupyter.scout.test/hub/',
+        'https://jupyter.scout.test',
+        'https://jupyter.scout.test/user/alice/lab',
+      );
+      rememberNotebooksServer(
+        storage,
+        [HUB],
+        'not a url',
+        'https://x.test',
+        'https://x.test/user/b/',
+      );
+    } finally {
+      restore();
+    }
+    assert.deepEqual(JSON.parse(store.get(SERVER_LIST_KEY) ?? '[]'), [
+      { origin: 'https://jupyter.scout.test', prefix: '/user/alice/' },
+    ]);
+  });
+});

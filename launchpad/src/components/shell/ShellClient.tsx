@@ -464,6 +464,8 @@ export default function ShellClient({
         if (type === 'scout:leaving') {
           leaving.current.set(id, { address, at: Date.now() });
         } else {
+          leaving.current.delete(id);
+          setLocations((current) => ({ ...current, [id]: address }));
           rememberNotebooksServer(
             localStorage,
             signOutHosts,
@@ -471,8 +473,6 @@ export default function ShellClient({
             event.origin,
             event.data.href,
           );
-          leaving.current.delete(id);
-          setLocations((current) => ({ ...current, [id]: address }));
         }
         return;
       }
