@@ -93,6 +93,8 @@ export interface SessionPage {
   facets?: { modality: Facet[]; year: Facet[]; project?: Facet[] };
   /** The session types XNAT failed to search, whose sessions the page leaves out. */
   partial?: string[];
+  /** When the server built the search the page reads, in milliseconds since the epoch. */
+  asOf?: number;
 }
 
 export interface Subject {

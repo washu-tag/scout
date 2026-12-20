@@ -9,9 +9,10 @@ import { fmt, parseDate, sortedBy } from './format';
 import { errorText } from './http';
 import { isInactive, shownProject } from './inactive';
 import { legacyItems } from './links';
+import { type Offer, type Read, shown, useNewest } from './newest';
 import type { Go, ProjectTab } from './route';
 import { ScanView, SessionDetail } from './session';
-import type { Api, Project, Session, Subject } from './types';
+import type { Api, Project, Session, SessionQuery, Subject } from './types';
 import {
   Failed,
   Gone,
@@ -68,14 +69,37 @@ export function ProjectPage({ ctx }: { ctx: Ctx }) {
     );
   if (project.role === 'none') return <NoAccess ctx={ctx} project={project} />;
   const incoming = (prearc.data || []).filter((x) => x.project === project.id).length;
-  const tab = route.tab || 'browse';
+  return (
+    <ProjectView
+      key={project.id}
+      ctx={ctx}
+      project={project}
+      tab={route.tab || 'browse'}
+      incoming={incoming}
+    />
+  );
+}
+
+// Keyed by project, so a project's page counts only from its own reads.
+function ProjectView({
+  ctx,
+  project,
+  tab,
+  incoming,
+}: {
+  ctx: Ctx;
+  project: Project;
+  tab: ProjectTab | 'browse';
+  incoming: number;
+}) {
+  const [newest, offer] = useNewest();
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      <ProjectBar ctx={ctx} project={project} tab={tab} incoming={incoming} />
-      {tab === 'browse' && <Explorer ctx={ctx} project={project} />}
+      <ProjectBar ctx={ctx} project={project} tab={tab} incoming={incoming} newest={newest} />
+      {tab === 'browse' && <Explorer ctx={ctx} project={project} newest={newest} offer={offer} />}
       {tab === 'sessions' && (
         <div className="page">
-          <SessionsTable ctx={ctx} project={project} />
+          <SessionsTable ctx={ctx} project={project} newest={newest} offer={offer} />
         </div>
       )}
       {tab === 'people' && (
@@ -98,11 +122,13 @@ function ProjectBar({
   project,
   tab,
   incoming,
+  newest,
 }: {
   ctx: Ctx;
   project: Project;
   tab: ProjectTab | 'browse';
   incoming: number;
+  newest: Read | null;
 }) {
   const combined = isInactive(project);
   // People and Incoming belong to one XNAT project, so Inactive projects has neither.
@@ -126,7 +152,7 @@ function ProjectBar({
       path: `/data/projects/${p.id}?format=html`,
     })),
   );
-  const total = projectTotal(project, ctx.counts);
+  const total = newest?.total ?? projectTotal(project, ctx.counts);
   return (
     <header className="p-head">
       <Tile {...projectTile(project)} size={36} />
@@ -326,7 +352,17 @@ export function useRouteSession(api: Api, project: string, subject?: string, ses
   }, [project, subject, session]);
 }
 
-function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
+function Explorer({
+  ctx,
+  project,
+  newest,
+  offer,
+}: {
+  ctx: Ctx;
+  project: Project;
+  newest: Read | null;
+  offer: Offer;
+}) {
   const { route, nav, api } = ctx;
   const [text, setText] = useState('');
   const q = useDebounced(text.trim(), 400);
@@ -638,7 +674,13 @@ function Explorer({ ctx, project }: { ctx: Ctx; project: Project }) {
             </div>
           )
         ) : (
-          <ProjectOverview ctx={ctx} project={project} subjects={subjects.data?.total ?? null} />
+          <ProjectOverview
+            ctx={ctx}
+            project={project}
+            subjects={subjects.data?.total ?? null}
+            newest={newest}
+            offer={offer}
+          />
         )}
       </section>
     </div>
@@ -649,26 +691,29 @@ function ProjectOverview({
   ctx,
   project,
   subjects,
+  newest,
+  offer,
 }: {
   ctx: Ctx;
   project: Project;
   subjects: number | null;
+  newest: Read | null;
+  offer: Offer;
 }) {
-  const first = useLoad(
-    () =>
-      ctx.api.projectSessions(project.id, {
-        sort: 'date',
-        dir: 'desc',
-        page: 1,
-        size: SESSIONS_PAGE,
-      }),
-    [project.id],
-  );
+  const first = useLoad(() => {
+    const query: SessionQuery = { sort: 'date', dir: 'desc', page: 1, size: SESSIONS_PAGE };
+    return ctx.api.projectSessions(project.id, query).then((page) => {
+      const read: Read = { ...page, query };
+      offer(read);
+      return read;
+    });
+  }, [project.id]);
   const slow = useSlow(first.data || first.error ? null : `overview:${project.id}`);
   const data = first.data;
-  const years = data?.facets?.year || [];
+  const counted = shown(newest, data);
+  const years = counted?.facets?.year || [];
   const known = years.filter((y) => /^\d{4}$/.test(y.value)).map((y) => +y.value);
-  const mods = [...(data?.facets?.modality || [])].sort((a, b) => b.count - a.count);
+  const mods = [...(counted?.facets?.modality || [])].sort((a, b) => b.count - a.count);
   const shownMods = mods.slice(0, 6);
   const rest = mods.slice(6).reduce((a, m) => a + m.count, 0);
   const recent = (data?.rows || []).slice(0, 5);
@@ -683,16 +728,21 @@ function ProjectOverview({
   if (!data)
     return (
       <div className="detail-in">
-        {slow ? <Reading ctx={ctx} project={project} /> : <Skeleton rows={7} label="Loading" />}
+        {slow ? (
+          <Reading ctx={ctx} project={project} newest={newest} />
+        ) : (
+          <Skeleton rows={7} label="Loading" />
+        )}
       </div>
     );
+  const { total, partial } = counted ?? data;
   return (
     <div className="detail-in ov-page">
-      <NotSearched types={data.partial} />
+      <NotSearched types={partial} />
       <div className="ov-stats">
         <div className="panel stat">
           <span>Sessions</span>
-          <b>{fmt.num(data.total)}</b>
+          <b>{fmt.num(total)}</b>
           {known.length > 0 && (
             <small className="num">
               {Math.min(...known)}
@@ -704,7 +754,7 @@ function ProjectOverview({
           <span>Subjects</span>
           <b>{subjects == null ? '…' : fmt.num(subjects)}</b>
           {subjects ? (
-            <small className="num">{`${(data.total / subjects).toFixed(1)} sessions each on average`}</small>
+            <small className="num">{`${(total / subjects).toFixed(1)} sessions each on average`}</small>
           ) : null}
         </div>
         {recent[0] && (
@@ -715,7 +765,7 @@ function ProjectOverview({
           </div>
         )}
       </div>
-      {data.total > 0 && (
+      {total > 0 && (
         <div className="cols2">
           <section className="panel" aria-label="Sessions per year">
             <h3>Sessions per year</h3>
@@ -725,7 +775,7 @@ function ProjectOverview({
             <h3>By modality</h3>
             <Meters
               label="Sessions by modality"
-              total={data.total}
+              total={total}
               items={[
                 ...shownMods.map((m) => ({
                   key: m.value,
@@ -749,7 +799,7 @@ function ProjectOverview({
               className="link"
               onClick={() => ctx.nav({ project: project.id, tab: 'sessions' })}
             >
-              {`All ${fmt.plural(data.total, 'session')}`}
+              {`All ${fmt.plural(total, 'session')}`}
               <Icon name="right" />
             </button>
           </h3>
@@ -771,7 +821,7 @@ function ProjectOverview({
           ))}
         </section>
       )}
-      {!data.total && (
+      {!total && (
         <div className="panel empty">
           <Tile tone="slate" icon="folder" />
           <span>No sessions in this project yet.</span>
