@@ -32,12 +32,7 @@ import type { Origin } from '@/lib/catalog/assemble';
 import { TONES, type ToneName } from '@/lib/catalog/tones';
 import type { RenderChip } from '@/lib/catalog/types';
 import { edgeSessionGone, sessionGate, sessionRecovery } from '@/lib/sessionRecovery';
-import {
-  browserSignOutEnv,
-  onPageShow,
-  rememberNotebooksServer,
-  runSignOut,
-} from '@/lib/signout/driver';
+import { reloadOnPageShow, rememberNotebooksServer, shellSignOut } from '@/lib/signout/driver';
 import type { SignOutHost } from '@/lib/signout/hosts';
 
 interface ShellClientProps {
@@ -200,6 +195,10 @@ export default function ShellClient({
   }, []);
   const [menu, setMenu] = useState<{ id: string; top: number } | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const overlay = { flushSync, setMenu, setSigningOut: setSigningOutNow };
+  const signOutOfScout = shellSignOut(signingOut, signOutHosts, endAddress, overlay);
+  // Back after Sign out: a page restored from the back-forward cache loads again.
+  useEffect(reloadOnPageShow, []);
   const navRef = useRef<HTMLElement>(null);
   const drawerButtonRef = useRef<HTMLButtonElement>(null);
   const [dark, setDark] = useState(false);
@@ -211,7 +210,6 @@ export default function ShellClient({
     (id: string) => shellApp(sections, id, origin, unframed),
     [sections, origin, unframed],
   );
-
   const active = appId ? appFor(appId) : undefined;
   const headingLink = active ? isHeadingLink(sections, active.id) : false;
 
@@ -442,6 +440,9 @@ export default function ShellClient({
   // different source and is ignored. Any Scout frame, nested ones included, can
   // ask with `scout:open` to open a Scout page here instead of in a new tab,
   // except a sandboxed app's.
+  // Coverage: a server render (ShellClient.test.ts) never runs an effect; driver.test.ts tests
+  // rememberNotebooksServer ("server list store and drop").
+  /* node:coverage disable */
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const type = event.data?.type;
@@ -479,13 +480,7 @@ export default function ShellClient({
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, [sections, openInShell, appFor, signOutHosts]);
-
-  // A page restored from the back-forward cache (Back after Sign out) loads again.
-  useEffect(() => {
-    const onShow = (event: PageTransitionEvent) => onPageShow(event, () => location.reload());
-    window.addEventListener('pageshow', onShow);
-    return () => window.removeEventListener('pageshow', onShow);
-  }, []);
+  /* node:coverage enable */
 
   // Going to a heading link's own address takes its frame back to the link's page, wherever
   // the person had gone in it since. Decided while rendering, so the spinner covers the frame
@@ -599,22 +594,6 @@ export default function ShellClient({
     setDark(next);
     localStorage.setItem('theme', next ? 'dark' : 'light');
     document.documentElement.classList.toggle('dark', next);
-  };
-
-  const signOutOfScout = () => {
-    if (signingOut.current) return;
-    signingOut.current = true;
-    void runSignOut(
-      // Renders the overlay and drops the app frames before any sign-out frame exists.
-      browserSignOutEnv(window, () =>
-        flushSync(() => {
-          setMenu(null);
-          setSigningOutNow(true);
-        }),
-      ),
-      signOutHosts,
-      endAddress,
-    );
   };
 
   if (gate === 'wait' || gate === 'sign-in') {

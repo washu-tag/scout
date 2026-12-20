@@ -206,10 +206,7 @@ export async function runSignOut(
   void Promise.all(frames.filter((f) => f.server).map((f) => f.done)).then(serversFinished);
   env.setTimeout(serversFinished, SERVERS_MS);
 
-  // onMessage runs in every runSignOut test ("message filter by window, origin, nonce, once"); the
-  // source map puts the esbuild CJS wrapper's never-run ranges on its first lines.
   function onMessage(event: Parameters<Parameters<SignOutEnv['listen']>[0]>[0]) {
-    /* node:coverage ignore next 2 */
     const match = acceptMessage(frames, event);
     if (!match) return;
     if (match.kind === 'answer') {
@@ -226,6 +223,9 @@ export async function runSignOut(
     else env.setTimeout(() => frame.settle('no-answer'), ANSWER_MS);
   }
 
+  /* node:coverage ignore next 7 */
+  // The 5 lines below run in every runSignOut test; Node's coverage maps never-run ranges of
+  // the tsx (esbuild) output onto them.
   await Promise.all(frames.map((f) => f.done));
   stop();
   for (const frame of frames) {
@@ -291,4 +291,36 @@ export function rememberNotebooksServer(
   if (hosts.some((h) => h.signOut === 'jupyterhub' && h.host === chipHost)) {
     rememberServer(storage, origin, href);
   }
+}
+
+// Back after Sign out: a page the browser restores from the back-forward cache loads again.
+// The shell's effect; returns its cleanup.
+export function reloadOnPageShow() {
+  const onShow = (event: PageTransitionEvent) => onPageShow(event, () => window.location.reload());
+  window.addEventListener('pageshow', onShow);
+  return () => window.removeEventListener('pageshow', onShow);
+}
+
+// The shell's Sign out button: runs once per page. `overlay` renders the overlay and drops the
+// app frames (flushSync) before any sign-out frame exists; then the three steps run.
+export function shellSignOut(
+  running: { current: boolean },
+  hosts: SignOutHost[],
+  endAddress: string,
+  overlay: {
+    flushSync: (render: () => void) => void;
+    setMenu: (menu: null) => void;
+    setSigningOut: (signingOut: boolean) => void;
+  },
+) {
+  return () => {
+    if (running.current) return;
+    running.current = true;
+    const cover = () =>
+      overlay.flushSync(() => {
+        overlay.setMenu(null);
+        overlay.setSigningOut(true);
+      });
+    void runSignOut(browserSignOutEnv(window, cover), hosts, endAddress);
+  };
 }

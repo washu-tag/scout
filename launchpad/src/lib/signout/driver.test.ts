@@ -5,15 +5,30 @@ import {
   browserSignOutEnv,
   createSignOutFrame,
   onPageShow,
+  reloadOnPageShow,
   rememberNotebooksServer,
   rememberServer,
   runSignOut,
   serverList,
   SERVER_LIST_KEY,
+  shellSignOut,
   type SignOutEnv,
 } from './driver';
 import type { SignOutHost } from './hosts';
 import { recipeFor, userServerRecipe } from './recipes';
+
+// Runs `run` with `window` set to a fake browser window, as the shell's code reads it.
+function withWindow(fake: object, run: () => void) {
+  const g = globalThis as { window?: unknown };
+  const saved = g.window;
+  g.window = fake;
+  try {
+    run();
+  } finally {
+    if (saved === undefined) delete g.window;
+    else g.window = saved;
+  }
+}
 
 const END =
   'https://keycloak.scout.test/realms/scout/protocol/openid-connect/logout?client_id=launchpad';
@@ -516,6 +531,29 @@ describe('onPageShow', () => {
     onPageShow({ persisted: true }, () => reloads++);
     assert.equal(reloads, 1);
   });
+
+  it('reloadOnPageShow listens for pageshow until the cleanup', () => {
+    let reloads = 0;
+    let listener: ((event: { persisted: boolean }) => void) | null = null;
+    withWindow(
+      {
+        addEventListener: (type: string, h: typeof listener) =>
+          type === 'pageshow' && (listener = h),
+        removeEventListener: (type: string, h: typeof listener) =>
+          type === 'pageshow' && h === listener && (listener = null),
+        location: { reload: () => reloads++ },
+      },
+      () => {
+        const cleanup = reloadOnPageShow();
+        listener!({ persisted: false });
+        assert.equal(reloads, 0);
+        listener!({ persisted: true });
+        assert.equal(reloads, 1);
+        cleanup();
+        assert.equal(listener, null);
+      },
+    );
+  });
 });
 
 describe('browserSignOutEnv', () => {
@@ -567,6 +605,45 @@ describe('browserSignOutEnv', () => {
       'fetch /api/signout',
       'replace https://end.test',
       'log line',
+    ]);
+  });
+});
+
+describe('shellSignOut', () => {
+  it('covers the page, then runs the steps, once per page', async () => {
+    const calls: string[] = [];
+    let replaced: (url: string) => void = () => {};
+    const done = new Promise<string>((resolve) => (replaced = resolve));
+    const w = {
+      document: { createElement: () => ({}), body: { appendChild: () => {} } },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      crypto: { randomUUID: () => 'uuid-1' },
+      setTimeout: () => {},
+      fetch: async (url: string) => (calls.push(`fetch ${url}`), new Response('{}')),
+      location: { replace: (url: string) => (calls.push('replace'), replaced(url)) },
+      console: { info: () => {} },
+      localStorage: { getItem: () => null, setItem: () => {} },
+    };
+    const running = { current: false };
+    const signOut = shellSignOut(running, [], 'https://auth.scout.test/oauth2/sign_out', {
+      flushSync: (render) => (calls.push('flush start'), render(), calls.push('flush end')),
+      setMenu: (menu) => calls.push(`menu ${menu}`),
+      setSigningOut: (on) => calls.push(`overlay ${on}`),
+    });
+    withWindow(w, () => {
+      signOut();
+      signOut();
+    });
+    assert.equal(await done, 'https://auth.scout.test/oauth2/sign_out');
+    assert.equal(running.current, true);
+    assert.deepEqual(calls, [
+      'flush start',
+      'menu null',
+      'overlay true',
+      'flush end',
+      'fetch /api/signout',
+      'replace',
     ]);
   });
 });
