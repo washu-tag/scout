@@ -1,4 +1,5 @@
 import type { ToneName } from './tones';
+import type { SignOutValue } from '@/lib/signout/recipes';
 
 export type Audience = 'user' | 'admin';
 export type GroupLayout = 'cards' | 'carousel' | 'rows' | 'tiles';
@@ -51,6 +52,9 @@ export interface Chip {
   users?: string[];
   // Keycloak realm roles: when set, only users holding one of them see the chip.
   roles?: string[];
+  // The app's sign-out recipe: the launchpad's Sign out loads /_scout/signout on the chip's
+  // host. Only on a chip with link.subdomain.
+  signOut?: SignOutValue;
   source: string;
 }
 

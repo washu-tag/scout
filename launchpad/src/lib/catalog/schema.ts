@@ -1,4 +1,5 @@
 import { parseAllDocuments } from 'yaml';
+import { SIGN_OUT_VALUES } from '@/lib/signout/recipes';
 import { z } from 'zod';
 import { DEFAULT_GROUP_ICON, DEFAULT_ICON, ICON_NAMES } from './icons';
 import { DEFAULT_TONE, TONE_NAMES } from './tones';
@@ -38,7 +39,7 @@ export const ICON_DATA_MAX_CHARS = 16 * 1024;
 const DEFAULT_GROUP = 'more';
 
 // DNS-label shape, shared by ids, group refs, and link subdomains.
-const ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+export const ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const ICON_DATA_RE = /^data:image\/(?:png|jpeg|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/;
 // Exactly one leading slash: '//host' (and '/\host', which browsers treat
 // the same) is protocol-relative — an off-site destination disguised as a
@@ -112,6 +113,7 @@ const chipBase = {
   enabled: z.boolean(),
   users: z.array(z.string().trim().min(1, 'usernames must be non-empty strings').toLowerCase()),
   roles: z.array(z.string().trim().min(1, 'role names must be non-empty strings')),
+  signOut: z.enum(SIGN_OUT_VALUES),
 };
 
 const groupBase = {
@@ -254,6 +256,8 @@ const chipSchema = z.object({
   enabled: chipBase.enabled.default(CHIP_FALLBACKS.enabled),
   users: chipBase.users.optional(),
   roles: chipBase.roles.optional(),
+  // An unknown value drops the field with a diagnostic: the chip stays, without a sign-out frame.
+  signOut: caughtOptional('signOut', chipBase.signOut),
 });
 
 const groupSchema = z.object({
@@ -402,6 +406,10 @@ export function validateDocument(input: unknown, source: string, sourceRank = 0)
       return;
     }
     diagnostics.push(...fieldDiags);
+    if (result.data.signOut && !result.data.link.subdomain) {
+      diagnostics.push({ source, subject, message: 'signOut needs link.subdomain; ignored' });
+      result.data.signOut = undefined;
+    }
     warnUnknownKeys(raw, CHIP_KEYS, diagnostics, source, subject);
     if (isRecord(raw) && isRecord(raw.link)) {
       warnUnknownKeys(raw.link, LINK_KEYS, diagnostics, source, subject);

@@ -26,6 +26,39 @@ function chip(overrides: Record<string, unknown> = {}): Record<string, unknown> 
 }
 
 describe('validateDocument', () => {
+  it('signOut field', async (t) => {
+    await t.test('on a subdomain chip', () => {
+      const result = validateDocument(doc({ chips: [chip({ signOut: 'grafana' })] }), SOURCE);
+      assert.deepStrictEqual(result.diagnostics, []);
+      assert.strictEqual(result.chips[0].signOut, 'grafana');
+    });
+    await t.test('absent', () => {
+      const result = validateDocument(doc({ chips: [chip()] }), SOURCE);
+      assert.strictEqual(result.chips[0].signOut, undefined);
+    });
+    await t.test('on a URL chip: dropped with a diagnostic', () => {
+      const result = validateDocument(
+        doc({ chips: [chip({ link: { url: 'https://example.test' }, signOut: 'grafana' })] }),
+        SOURCE,
+      );
+      assert.strictEqual(result.chips[0].signOut, undefined);
+      assert.deepStrictEqual(
+        result.diagnostics.map((d) => d.subject),
+        ['demo'],
+      );
+      assert.match(result.diagnostics[0].message, /signOut/);
+    });
+    await t.test('unknown value: dropped with a diagnostic naming the chip', () => {
+      const result = validateDocument(doc({ chips: [chip({ signOut: 'mystery-app' })] }), SOURCE);
+      assert.strictEqual(result.chips.length, 1);
+      assert.strictEqual(result.chips[0].signOut, undefined);
+      assert.deepStrictEqual(
+        result.diagnostics.map((d) => d.subject),
+        ['demo'],
+      );
+      assert.match(result.diagnostics[0].message, /signOut/);
+    });
+  });
   it('applies defaults to a minimal chip', () => {
     const result = validateDocument(doc({ chips: [chip()] }), SOURCE);
     assert.deepStrictEqual(result.diagnostics, []);
