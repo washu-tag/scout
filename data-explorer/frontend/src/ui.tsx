@@ -858,6 +858,16 @@ export function usePoll(
   }, [ms]);
 }
 
+/** For a field that searches people: password managers ignore autocomplete="off", so each is
+ * told by its own attribute (1Password, LastPass, Bitwarden, Dashlane) not to fill it. */
+export const NOT_A_LOGIN = {
+  autoComplete: 'off',
+  'data-1p-ignore': '',
+  'data-lpignore': 'true',
+  'data-bwignore': '',
+  'data-form-type': 'other',
+} as const;
+
 // How often to look again while waiting on XNAT: often at first, then now and then.
 export const WAIT_FAST_MS = 3000;
 export const WAIT_SLOW_MS = 30_000;

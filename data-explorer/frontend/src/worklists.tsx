@@ -28,6 +28,7 @@ import {
   Icon,
   MenuButton,
   Modal,
+  NOT_A_LOGIN,
   Notice,
   PeopleFound,
   Pill,
@@ -476,7 +477,7 @@ export function ShareModal({
               <input
                 id="share-q"
                 autoFocus
-                autoComplete="off"
+                {...NOT_A_LOGIN}
                 placeholder="Add people by name or username"
                 value={q}
                 onChange={(ev) => setQ(ev.target.value)}
