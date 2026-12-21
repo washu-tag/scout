@@ -106,6 +106,41 @@ def time_trino(op: str) -> Iterator[None]:
         )
 
 
+STEP_DURATION = Histogram(
+    "scout_report_viewer_step_duration_seconds",
+    "Report Viewer's own work on a result, by step: to_rows turns Trino's "
+    "values into rows, cache_unpack turns a cached result back into rows, and "
+    "rows_handler is the whole GET /rows handler, Trino included. The request's "
+    "own duration minus rows_handler is encoding, compressing and sending it.",
+    ["step"],
+    buckets=(
+        0.01,
+        0.05,
+        0.1,
+        0.25,
+        0.5,
+        1.0,
+        2.5,
+        5.0,
+        10.0,
+        30.0,
+        60.0,
+        120.0,
+        300.0,
+        600.0,
+    ),
+)
+
+
+@contextmanager
+def time_step(step: str) -> Iterator[None]:
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        STEP_DURATION.labels(step=step).observe(time.monotonic() - start)
+
+
 @contextmanager
 def time_postgres(op: str) -> Iterator[None]:
     start = time.monotonic()
@@ -133,7 +168,7 @@ def install(app: FastAPI) -> None:
     # true. Status grouping still applies - the middleware sets modified_status.
     instrumentator.add(
         fastapi_metrics.default(
-            latency_lowr_buckets=(0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120),
+            latency_lowr_buckets=(0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600),
         )
     )
     instrumentator.instrument(app).expose(

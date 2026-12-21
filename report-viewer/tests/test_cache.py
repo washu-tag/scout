@@ -481,6 +481,26 @@ def test_a_cached_read_reports_its_rows_to_the_loading_line(
     assert progress.json() == {"state": "FINISHED", "fetchedRows": 12, "done": True}
 
 
+def test_each_step_of_a_rows_load_is_timed(client, auth_headers, fake_trino, env):
+    from prometheus_client import REGISTRY
+
+    def count(step: str) -> float:
+        return (
+            REGISTRY.get_sample_value(
+                "scout_report_viewer_step_duration_seconds_count", {"step": step}
+            )
+            or 0.0
+        )
+
+    before = {s: count(s) for s in ("cache_unpack", "rows_handler")}
+    sid = _create(client, auth_headers, fake_trino, _SQL_SCORED)
+    r = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
+    assert r.status_code == 200, r.text
+
+    assert count("cache_unpack") == before["cache_unpack"] + 1
+    assert count("rows_handler") == before["rows_handler"] + 1
+
+
 def test_create_runs_its_query_even_when_the_same_search_is_cached(
     client, auth_headers, fake_trino, env
 ):

@@ -165,6 +165,22 @@ def _run_with_cursor(monkeypatch, cursor: _RowsCursor, **kwargs):
     return asyncio.run(trino_client.execute("SELECT n", user="alice", **kwargs))
 
 
+def test_turning_trino_values_into_rows_is_timed(monkeypatch) -> None:
+    from prometheus_client import REGISTRY
+
+    def count() -> float:
+        return (
+            REGISTRY.get_sample_value(
+                "scout_report_viewer_step_duration_seconds_count", {"step": "to_rows"}
+            )
+            or 0.0
+        )
+
+    before = count()
+    _run_with_cursor(monkeypatch, _RowsCursor(3))
+    assert count() == before + 1
+
+
 def test_max_rows_reads_only_that_many_and_cancels_the_rest(monkeypatch) -> None:
     cursor = _RowsCursor(10)
     _, rows = _run_with_cursor(monkeypatch, cursor, max_rows=4)

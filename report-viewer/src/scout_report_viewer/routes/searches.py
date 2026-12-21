@@ -766,7 +766,8 @@ async def _cohort(
     )
     if found.value is not None:
         cached = found.value
-        rows = cache.unpack_rows(cached["columns"], cached["rows"])
+        with metrics.time_step("cache_unpack"):
+            rows = cache.unpack_rows(cached["columns"], cached["rows"])
         if progress_key:
             progress.report(progress_key, {"state": "FINISHED"})
             progress.fetched(progress_key, len(rows))
@@ -857,13 +858,16 @@ async def get_search_rows(
     fetches report text per-row via /reports/read on expand. A cohort larger
     than the cap is truncated with `truncated=true`. One Trino scan; no
     sort/filter/pagination params."""
-    ds = await store.get_search(search_id, owner_sub=user.sub)
-    if ds is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="search not found",
+    with metrics.time_step("rows_handler"):
+        ds = await store.get_search(search_id, owner_sub=user.sub)
+        if ds is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="search not found",
+            )
+        columns, rows, truncated = await _cohort(
+            request, search_id, ds, user, progress_id
         )
-    columns, rows, truncated = await _cohort(request, search_id, ds, user, progress_id)
     return RowsResponse(
         id=search_id,
         columns=columns,
