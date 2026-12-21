@@ -419,7 +419,7 @@ jobs:
             helm package "$directory" --version "$VERSION" "${app_args[@]}" --destination "$RUNNER_TEMP"
             archive="$RUNNER_TEMP/${name}-${VERSION}.tgz"
             bash .github/scripts/assert-chart-not-latest.sh "$archive" "$name"
-            helm push "$archive" oci://ghcr.io/washu-tag/charts
+            retry helm push "$archive" oci://ghcr.io/washu-tag/charts
             repository="ghcr.io/washu-tag/charts/$name"
             digest="$(retry oras manifest fetch --descriptor "$repository:$VERSION" | jq -r '.digest')"
             if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
