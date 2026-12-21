@@ -281,9 +281,10 @@ passed), `not-confirmed` (the sign-out page ran but the check failed) or `no-ans
 answer in time, for example no rule for `/_scout/signout` on that host).
 
 Sign out cannot end the user's login at the outside identity provider that Keycloak uses
-(GitHub, for example). The page where Sign out ends therefore shows the notice **"On a
-shared computer, also sign out of your provider"** on every site: oauth2-proxy's sign-in
-page on-prem, and Keycloak's signed-out page on AWS.
+(GitHub or Entra ID, for example). Users see no notice about this. On a shared computer, a
+later sign-in through that provider may finish without a password. Tell those users to sign
+out of the provider too, or set `keycloak_default_provider: ''`, so that Keycloak shows its
+own sign-in page first.
 
 ### Links
 

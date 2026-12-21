@@ -21,7 +21,7 @@ This document provides technical details about Scout's authentication and author
   - [Step 2: Keycloak Login](#step-2-keycloak-login)
   - [Step 3: Shared Login and the End Address](#step-3-shared-login-and-the-end-address)
   - [Timings](#timings)
-  - [Notice About the Upstream Identity Provider](#notice-about-the-upstream-identity-provider)
+  - [The Upstream Identity Provider](#the-upstream-identity-provider)
   - [Edge Cases and Failures](#edge-cases-and-failures)
   - [Not Covered](#not-covered)
 - [Roles & Permissions](#roles--permissions)
@@ -162,7 +162,7 @@ No Keycloak client has a front-channel or back-channel logout URL (the two Keycl
 ### The Three Steps
 
 1. **App logins.** At the click, the shell creates hidden **sign-out frames**, one per app host that has a recipe. Each sign-out frame loads the **sign-out page** `/_scout/signout` on its host. The sign-out page calls the app's own logout, removes the host's browser storage, checks the result (item 7 of "What the sign-out page does on its host" below gives the condition per recipe), and answers the shell with the result.
-2. **Keycloak login and launchpad login.** The shell calls the launchpad's REST endpoint `POST /api/signout`. The launchpad's server ends the Keycloak login with the refresh token of the launchpad login and deletes the launchpad login's cookies. No Keycloak confirmation page appears.
+2. **Keycloak login and launchpad login.** The shell calls the launchpad's REST endpoint `POST /api/signout`. The launchpad's server ends the Keycloak login with the refresh token of the launchpad login and deletes the launchpad login's cookies.
 3. **Shared login.** The shell calls `location.replace(<end address>)`. The **end address** is Keycloak's logout address; after Keycloak's logout, Keycloak redirects the browser or shows Keycloak's own signed-out page, as [Step 3](#step-3-shared-login-and-the-end-address) describes for each lane and mode.
 
 The steps run in this order. Step 2 starts only after every sign-out frame of step 1 has answered or run out of time, and step 3 starts only after step 2 has answered or run out of time. Within step 1 every sign-out frame works at the same time, except the sign-out frame of the Notebooks hub, which gets its start message only after the sign-out frames of the user's notebook servers have answered (see [Timings](#timings)). While step 1 runs, the shared login must still be valid, because each request of the sign-out page passes the edge's check of the shared login. The shell calls `location.replace` at most 5 s after the click, or at most 17 s when the host list has a Notebooks entry (see [Timings](#timings)).
@@ -273,7 +273,7 @@ The route `launchpad/src/app/api/signout/route.ts` on the launchpad's server:
 
 The route also accepts the request of a launchpad tab loaded before the upgrade to the Scout release with sign-out frames (a `POST` without body and without `Content-Type`) and keeps the answer field `redirectUrl`, so such a tab still reaches the end address. Such a tab calls next-auth's `signOut` before `POST /api/signout`; next-auth's `events.signOut` handler (`launchpad/src/lib/auth.ts`) ends the Keycloak login with the refresh token held in the next-auth session, with the same 1.5 s time-out.
 
-**Keycloak's confirmation page.** The end address names a `client_id` but carries no `id_token_hint`. When the Keycloak login still lives at step 3, Keycloak shows its page "Do you want to log out?" and the user must click **Logout**. When step 2 ended the Keycloak login, Keycloak shows no such page. The Keycloak login may still live at step 3 when step 2 answered `not-ended` (`not-ended` does not prove that the login lives: after a time-out Keycloak may have ended the login all the same), when the launchpad answered with a 5xx, or when the launchpad gave no answer within the shell's 3 s. The end address goes through Keycloak's logout in every lane and mode for that reason: a Keycloak login that step 2 did not end meets the confirmation page, and the user's click ends that Keycloak login.
+**Keycloak's confirmation page.** The end address names a `client_id` but carries no `id_token_hint`. Keycloak shows its page "Do you want to log out?" for every logout request without `id_token_hint`, even when the Keycloak login has already ended: an AWS site logged `signout keycloak=ended status=204` and the page appeared all the same, and a request without cookies gets the page too. The page therefore appears on every Sign out where the end address goes through Keycloak's logout (every lane and mode). By then step 2 has normally ended the Keycloak login, so the click on **Logout** changes nothing. When step 2 did not end the login (it answered `not-ended`, which does not prove that the login lives, because after a time-out Keycloak may have ended it all the same; or the launchpad answered with a 5xx; or it gave no answer within the shell's 3 s), the click on **Logout** ends that Keycloak login. Passing `id_token_hint` in the end address would remove the page; that is a follow-up, not part of this design.
 
 ### Step 3: Shared Login and the End Address
 
@@ -309,14 +309,11 @@ All times count from the click. The shell creates every sign-out frame at the cl
 
 A sign-out frame without `scout:signout-ready` or without an answer in time counts as `no-answer`, and the shell goes on. The shell waits longer than the server's Keycloak time-out, so the answer of step 2 and its cookie deletions reach the browser before `location.replace`.
 
-### Notice About the Upstream Identity Provider
+### The Upstream Identity Provider
 
-Keycloak can sign users in through an **upstream identity provider**, an outside sign-in service such as GitHub or Microsoft Entra ID. The setting `keycloak_default_provider` (an Ansible variable with the default `github`; in the artifact lane a required site value) names the provider that Keycloak sends every sign-in to; with the value `''`, Keycloak shows its own sign-in page, where the user can still pick a provider. Scout cannot end the user's login at the provider. While the provider's login lives in the browser, a later sign-in through that provider in the same browser may finish without a password. Scout therefore shows the notice **"On a shared computer, also sign out of your provider"** on every page where Sign out can end, whatever the provider setting:
+Keycloak can sign users in through an **upstream identity provider**, an outside sign-in service such as GitHub or Microsoft Entra ID. The setting `keycloak_default_provider` (an Ansible variable with the default `github`; in the artifact lane a required site value) names the provider that Keycloak sends every sign-in to; with the value `''`, Keycloak shows its own sign-in page, where the user can still pick a provider.
 
-- oauth2-proxy's sign-in page (`sign_in.html`), where the browser ends on-prem;
-- Keycloak's signed-out page (the message `successLogout` of the Scout Keycloak theme), where the browser ends on AWS.
-
-The launchpad chip guide (`docs/source/customize/launchpad-chips.md`) repeats the notice. The section [Inventory Variables](#inventory-variables) describes `keycloak_default_provider: ''` as a second measure: without Keycloak's automatic redirect to that provider, the next sign-in shows Keycloak's sign-in page first, but the provider's own login still lives.
+Sign out cannot end the user's login at the provider. While the provider's login lives in the browser, a later sign-in through that provider in the same browser may finish without a password. This matters on a shared computer. Users see no notice about this: Keycloak's signed-out page says only "You are signed out." and oauth2-proxy's sign-in page says nothing about it. Tell the users of a shared computer to sign out of the provider (GitHub, Entra ID) too, or set `keycloak_default_provider: ''`. With that value Keycloak shows its sign-in page first at the next sign-in, but the provider's own login still lives. The section [Inventory Variables](#inventory-variables) describes the setting. The launchpad chip guide (`docs/source/customize/launchpad-chips.md`) repeats this.
 
 ### Edge Cases and Failures
 
@@ -332,8 +329,8 @@ The launchpad chip guide (`docs/source/customize/launchpad-chips.md`) repeats th
 | An unknown `signOut` value on a chip, or `signOut` on a chip without `link.subdomain` | The chip stays without the field; a catalog diagnostic names the chip id; no sign-out frame. |
 | An `auth.signOutHosts` item with a bad label or an unknown value | A catalog diagnostic names the item's label (shown to launchpad admins on the page and in the launchpad's log as `[catalog] SCOUT_SIGNOUT_HOSTS (<label>): ...`); no sign-out frame for the item. |
 | A chip that the catalog validation skips (for example for an invalid `audience`, `users` or `roles`) | The chip still gets its sign-out frame when its `link.subdomain` and `signOut` are valid and `enabled` is not `false`. |
-| Keycloak does not answer step 2 within 1.5 s, or answers an error | `not-ended`; at the end address Keycloak shows "Do you want to log out?" when the Keycloak login still lives, and the user clicks **Logout**. |
-| The launchpad does not answer `POST /api/signout` within 3 s, or answers 5xx | The shell calls `location.replace` with the end address from the page's prop; Keycloak shows "Do you want to log out?". |
+| Keycloak does not answer step 2 within 1.5 s, or answers an error | `not-ended`; at the end address Keycloak shows "Do you want to log out?" (as on every Sign out), and the user's click on **Logout** ends a Keycloak login that still lives. |
+| The launchpad does not answer `POST /api/signout` within 3 s, or answers 5xx | The shell calls `location.replace` with the end address from the page's prop; Keycloak shows "Do you want to log out?" and the click on **Logout** ends a Keycloak login that still lives. |
 | A cross-site request to `POST /api/signout` | 403; nothing ends. |
 | A launchpad tab loaded before the upgrade | next-auth's `events.signOut` ends the Keycloak login; the route keeps `redirectUrl`, so the tab reaches the end address. Step 1 does not run in such a tab. |
 | A request of the sign-out page without a shared login (on-prem) | The IngressRoute `launchpad-signout` answers a plain 401; the shared login stays as the shared login was. |
@@ -351,8 +348,8 @@ The launchpad chip guide (`docs/source/customize/launchpad-chips.md`) repeats th
 | A tab closed or crashed during Sign out | The steps that had not run do not run. Before step 2: the Keycloak login lives on, as in the row "Leaving the computer without Sign out". After step 2 on-prem: Report Viewer still accepts the user until oauth2-proxy next refreshes its cookie with Keycloak (oauth2-proxy setting `cookie_refresh`, 240 s) and the refresh fails. On AWS the row "Every Sign out on AWS" applies. |
 | Leaving the computer without Sign out | The user's Keycloak login and app logins stay for up to 8 hours (the realm settings `ssoSessionIdleTimeout` and `ssoSessionMaxLifespan`, both 28,800 s by default). |
 | The apps' own Sign out menus | Unchanged by this design; each one ends that app's login. |
-| An AWS site without the sign-out page rule on an app host | Step 1 does not reach that host: the shell still creates the sign-out frame, but the sign-out frame gets no sign-out page and counts as `no-answer`; that app keeps the user's app login as in the second row. Steps 2 and 3 still run; Keycloak's confirmation page appears only when step 2 did not end the Keycloak login. |
-| The upstream identity provider | Scout cannot end the provider's login; the notice above asks the user to sign out there. |
+| An AWS site without the sign-out page rule on an app host | Step 1 does not reach that host: the shell still creates the sign-out frame, but the sign-out frame gets no sign-out page and counts as `no-answer`; that app keeps the user's app login as in the second row. Steps 2 and 3 still run; Keycloak's confirmation page appears as on every Sign out. |
+| The upstream identity provider | Scout cannot end the provider's login; see [The Upstream Identity Provider](#the-upstream-identity-provider). Users see no notice. |
 | Apps that are not Scout apps, and chips without `signOut` (Pluggable Apps, which a site installs into Scout, and a site's own apps) | No recipe, so no sign-out frame; the app login lasts until the app's own limit. |
 | Other launchpad tabs and app tabs | Other open tabs show their last page until their next request; an app in another tab may write its login back into the browser's storage. |
 
