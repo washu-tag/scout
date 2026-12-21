@@ -26,3 +26,5 @@ Each Scout release attaches the package to its GitHub Release as
 
 The class names in `base.css` are shared, so a rename is a breaking change for the apps that load
 it.
+
+The guide for apps outside this repository is `docs/source/customize/shared-stylesheet.md`.
