@@ -104,8 +104,12 @@ export function getSearch(searchId: string): Promise<SearchMeta> {
 export interface QueryProgress {
   state?: string;
   queued?: boolean;
+  scheduled?: boolean;
+  totalSplits?: number;
+  completedSplits?: number;
   processedRows?: number;
   processedBytes?: number;
+  fetchedRows?: number;
   // Set once the query has returned, so these are the final totals.
   done?: boolean;
 }

@@ -759,15 +759,19 @@ async def _cohort(
     source_sql = ds["sql"]
     uploaded_ids = ds.get("uploaded_ids")
     cap = settings.max_cohort_rows
+    token = progress.valid_token(progress_id)
+    progress_key = _progress_key(search_id, user.sub, token) if token else None
     found = await cache.lookup(
         "rows", user.sub, source_sql, uploaded_ids, cap, item_id=search_id
     )
     if found.value is not None:
         cached = found.value
         rows = cache.unpack_rows(cached["columns"], cached["rows"])
+        if progress_key:
+            progress.report(progress_key, {"state": "FINISHED"})
+            progress.fetched(progress_key, len(rows))
+            progress.finish(progress_key)
         return cached["columns"], rows, cached["truncated"]
-    token = progress.valid_token(progress_id)
-    progress_key = _progress_key(search_id, user.sub, token) if token else None
 
     async def run(query: str) -> tuple[list[str], list[dict[str, Any]]]:
         # A fresh handle per attempt; a retry cannot reuse a cancelled one.

@@ -462,6 +462,25 @@ def test_create_loads_the_cohort_once_for_the_viewer(
     assert len(r.json()["rows"]) == 12
 
 
+def test_a_cached_read_reports_its_rows_to_the_loading_line(
+    client, auth_headers, fake_trino, env
+):
+    rows = [{**_rows()[0], "primary_report_identifier": f"r{i}"} for i in range(12)]
+    fake_trino(_columns(), rows)
+    created = client.post(
+        "/api/searches", json={"sql": _SQL_SCORED}, headers=auth_headers
+    )
+    sid = created.json()["id"]
+
+    r = client.get(f"/api/searches/{sid}/rows?progress_id=p1", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert len(fake_trino.calls) == 1
+    progress = client.get(
+        f"/api/searches/{sid}/progress?progress_id=p1", headers=auth_headers
+    )
+    assert progress.json() == {"state": "FINISHED", "fetchedRows": 12, "done": True}
+
+
 def test_create_runs_its_query_even_when_the_same_search_is_cached(
     client, auth_headers, fake_trino, env
 ):
