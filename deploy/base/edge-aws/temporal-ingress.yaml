@@ -1,8 +1,11 @@
 # Public ALB for the Temporal UI, ALB-native OIDC against the scout realm (oauth2-proxy
 # client, creds in alb-oidc-keycloak). The ALB only admits realm members; the UI's own
 # OIDC login plus frontend JWT authz (temporal HelmRelease) keep workflow access to
-# holders of the temporal client roles, as on-prem. Security headers are the UI's own
-# (CSP, nosniff, frame options; no HSTS) since the ALB can't inject ADR 0012's.
+# holders of the temporal client roles, as on-prem. The UI's own headers stay (nosniff,
+# frame options; no HSTS) except its CSP: the listener's replaces it on every response so
+# the launchpad can frame the UI (ADR 0042). That leaves /render, the markdown renderer
+# its own per-response CSP guards, closed, and the Ingress in no group: a listener CSP
+# needs an ALB of its own.
 # NOTE: a site must list temporal.${server_hostname} in keycloak_alb_oidc_hosts, or
 # login fails on redirect_uri mismatch.
 apiVersion: networking.k8s.io/v1
@@ -19,7 +22,10 @@ metadata:
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: '443'
     alb.ingress.kubernetes.io/certificate-arn: ${acm_cert_arn}
-    alb.ingress.kubernetes.io/group.name: ${alb_group_name}
+    alb.ingress.kubernetes.io/listener-attributes.HTTPS-443: >-
+      routing.http.response.content_security_policy.header_value=frame-ancestors 'self' https://${server_hostname}; frame-src 'self'
+    alb.ingress.kubernetes.io/actions.block-render: >-
+      {"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404","messageBody":"Not found"}}
     alb.ingress.kubernetes.io/auth-type: oidc
     alb.ingress.kubernetes.io/auth-on-unauthenticated-request: authenticate
     alb.ingress.kubernetes.io/auth-scope: 'openid email profile'
@@ -38,6 +44,13 @@ spec:
     - host: 'temporal.${server_hostname}'
       http:
         paths:
+          - path: /render
+            pathType: Prefix
+            backend:
+              service:
+                name: block-render
+                port:
+                  name: use-annotation
           - path: /
             pathType: Prefix
             backend:

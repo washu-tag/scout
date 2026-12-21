@@ -200,10 +200,12 @@ controls limit where it can send data.
   the launchpad. A service that refuses framing shows a blank frame. The chip
   authoring guide (`docs/source/customize/launchpad-chips.md`) states the
   requirement.
-  - Where the edge can't set a service's headers (an ALB) and the service can't be
-    configured to admit the launchpad, a site has to rewrite its headers, or its chip
-    shows a blank frame there. The Temporal UI is one: it sends
-    `X-Frame-Options: SAMEORIGIN` and no `frame-ancestors`.
+  - Where the service can't be configured to admit the launchpad, the edge has to
+    rewrite its headers. The Temporal UI is one: it sends
+    `X-Frame-Options: SAMEORIGIN` and no `frame-ancestors`. An ALB can set the CSP only
+    for a whole listener, replacing what the service sends, so the aws edge gives the
+    Temporal UI an ALB of its own and closes `/render`, whose own per-response CSP
+    guards the markdown it renders.
 - Every edge must implement the deep-link contract. Without it, links into a service
   open the service without the rail, but still work.
 - Reopening at the same page has limits: a page that doesn't report its address
