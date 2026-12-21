@@ -8,6 +8,7 @@ import { LegacyLink } from './links';
 import { MEMBER_ROLES, ROLE, ROLE_ORDER, fmt, sortedBy } from './format';
 import { errorText } from './http';
 import { countsOf, isInactive, projectRoles } from './inactive';
+import { type Offer, type Read, shown, unfiltered } from './newest';
 import type {
   Dir,
   Prearchived,
@@ -348,8 +349,16 @@ const DATES: [string, string, () => string][] = [
 ];
 
 /** "Reading N sessions from XNAT…", for a first page that is slow to come. */
-export function Reading({ ctx, project }: { ctx: Ctx; project: Project }) {
-  const n = projectTotal(project, ctx.counts);
+export function Reading({
+  ctx,
+  project,
+  newest,
+}: {
+  ctx: Ctx;
+  project: Project;
+  newest: Read | null;
+}) {
+  const n = newest?.total ?? projectTotal(project, ctx.counts);
   return (
     <p className="reading" role="status">
       <span className="spin sm" aria-hidden="true" />
@@ -358,7 +367,17 @@ export function Reading({ ctx, project }: { ctx: Ctx; project: Project }) {
   );
 }
 
-export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) {
+export function SessionsTable({
+  ctx,
+  project,
+  newest,
+  offer,
+}: {
+  ctx: Ctx;
+  project: Project;
+  newest: Read | null;
+  offer: Offer;
+}) {
   const { api } = ctx;
   const [text, setText] = useState('');
   const q = useDebounced(text.trim(), 400);
@@ -369,31 +388,24 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
   const filters = { q, modality: mods, from, to };
   const [page, setPage] = usePage(JSON.stringify([filters, sort]));
   const query: SessionQuery = { ...filters, sort: sort[0], dir: sort[1], page, size: PAGE };
-  const got = useLoad(
-    () => api.projectSessions(project.id, query),
-    [project.id, JSON.stringify(query)],
-    { keep: true },
-  );
-  const base = useLoad(
-    () =>
-      api.projectSessions(project.id, {
-        q,
-        from,
-        to,
-        sort: 'date',
-        dir: 'desc',
-        page: 1,
-        size: PAGE,
-      }),
-    [project.id, q, from, to],
-    { keep: true },
-  );
+  const read = (asked: SessionQuery) =>
+    api.projectSessions(project.id, asked).then((p) => {
+      const result: Read = { ...p, query: asked };
+      offer(result);
+      return result;
+    });
+  const got = useLoad(() => read(query), [project.id, JSON.stringify(query)], { keep: true });
+  const baseQuery: SessionQuery = { q, from, to, sort: 'date', dir: 'desc', page: 1, size: PAGE };
+  const base = useLoad(() => read(baseQuery), [project.id, q, from, to], { keep: true });
   const slow = useSlow(got.data ? null : `sessions:${project.id}`);
   const [busy, setBusy] = useState(false);
   const data = got.data;
   const rows = data?.rows || [];
-  const total = data?.total ?? 0;
-  const counts = new Map((base.data?.facets?.modality || []).map((f) => [f.value, f.count]));
+  // A view of all the sessions counts from the page's read; one still showing a filtered
+  // view's result while it loads doesn't count.
+  const total = (unfiltered(query) ? shown(newest, data) : data)?.total ?? 0;
+  const all = unfiltered(baseQuery) ? shown(newest, base.data) : base.data;
+  const counts = new Map((all?.facets?.modality || []).map((f) => [f.value, f.count]));
   const chips = [...new Set([...counts.keys(), ...mods])];
   const since =
     DATES.find(([k, , f]) => k !== 'all' && from === f() && !to)?.[0] || (from || to ? '' : 'all');
@@ -428,7 +440,7 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
             onClick={() => setMods([])}
           >
             All
-            {base.data && <span className="n num">{fmt.num(base.data.total)}</span>}
+            {all && <span className="n num">{fmt.num(all.total)}</span>}
           </button>
           {chips.map((m) => (
             <button
@@ -527,7 +539,7 @@ export function SessionsTable({ ctx, project }: { ctx: Ctx; project: Project }) 
         {!data &&
           !got.error &&
           (slow ? (
-            <Reading ctx={ctx} project={project} />
+            <Reading ctx={ctx} project={project} newest={newest} />
           ) : (
             <Skeleton rows={8} label="Loading sessions" />
           ))}
