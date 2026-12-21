@@ -137,6 +137,8 @@ control node, so air-gapped sites need no download.
     that only read XFO stay satisfied (ADR 0012).
   - XNAT also admits itself, with `SAMEORIGIN`.
   - Report-viewer also admits chat, which embeds it.
+  - Chat also admits itself: it frames its own file outputs (HTML files, file
+    previews).
   - Pages that aren't framed (sign-in, the popup-target middleware) keep their own
     policies.
 - The launchpad sends `frame-ancestors 'none'`.

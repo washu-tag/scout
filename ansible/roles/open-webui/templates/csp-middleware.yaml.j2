@@ -16,7 +16,8 @@ spec:
     # - frame-src: report viewer, plus the login redirect chain the chat tool
     #   follows in a hidden frame to renew a session
     # - script/style: allows inline (required by Open WebUI frontend)
-    # - frame-ancestors: only the launchpad shell
+    # - frame-ancestors: the launchpad shell, and chat itself, which frames its own
+    #   file outputs (HTML files, file previews)
     # - sandbox: the flags the launchpad gives chat's frame (no popups, no moving the
     #   top window), also when chat is opened on its own
     contentSecurityPolicy: >-
@@ -28,5 +29,5 @@ spec:
       connect-src 'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }};
       frame-src 'self' https://report-viewer.{{ server_hostname }} {{ keycloak_base_url }};
       form-action 'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }};
-      frame-ancestors https://{{ server_hostname }};
+      frame-ancestors 'self' https://{{ server_hostname }};
       sandbox allow-scripts allow-same-origin allow-forms allow-modals allow-downloads
