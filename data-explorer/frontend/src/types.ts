@@ -393,6 +393,17 @@ export interface Person {
   xnat?: boolean;
 }
 
+/** The worklist's projects someone shared it with may not be able to open, as its owner sees. */
+export interface ShareAccess {
+  /** XNAT has answered as them, so a project owner can add them. */
+  account: boolean;
+  /** The project role that lets them do the worklist's task. */
+  role: 'member' | 'collaborator';
+  projects: { id: string; name: string; canAdd: boolean; owners: string[] }[];
+  /** Projects whose people XNAT didn't show the owner, or past the number checked. */
+  unchecked: number;
+}
+
 export interface ListStore {
   lists(): Promise<WorklistSummary[]>;
   list(id: string): Promise<Worklist>;
@@ -411,6 +422,7 @@ export interface ListStore {
     body: { split: true } | { sessions: string[]; assignee: string | null },
   ): Promise<{ assigned: number }>;
   share(id: string, who: string, role: Member['role']): Promise<unknown>;
+  shareAccess(id: string, who: string): Promise<ShareAccess>;
   unshare(id: string, who: string): Promise<unknown>;
   findPeople(q: string): Promise<Person[]>;
 }
@@ -493,7 +505,8 @@ export interface Api extends ListStore {
   extras(session: string): Promise<Extras>;
   people(project: string): Promise<ProjectPerson[]>;
   requests(project: string): Promise<AccessRequest[]>;
-  setMember(project: string, login: string, role: ProjectRole): Promise<unknown>;
+  /** With `add`, refused for someone already in the project. */
+  setMember(project: string, login: string, role: ProjectRole, add?: boolean): Promise<unknown>;
   removeMember(project: string, login: string): Promise<unknown>;
   requestAccess(project: string, role: ProjectRole, note: string): Promise<unknown>;
   answerRequest(

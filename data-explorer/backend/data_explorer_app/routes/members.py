@@ -39,11 +39,15 @@ async def _set_role(
     project: str,
     login: str,
     role: str,
+    add: bool = False,
 ) -> bool:
     """`login` is a Scout username or the XNAT login of a project member. Whether the person
-    was added, rather than given a new role."""
+    was added, rather than given a new role. With `add`, someone already in the project is
+    left as they are."""
     account = xnat.login(login)
     current = await members.roles(settings, user.token, project)
+    if add and account in current:
+        raise HTTPException(409, "This person is already in the project.")
     if account not in current and not await people.knows_xnat(login):
         raise HTTPException(
             409,
@@ -71,7 +75,16 @@ async def set_member(
     body: dict = Body(),
 ):
     members.check(project, login, body.get("role"))
-    if await _set_role(request, settings, people, user, project, login, body["role"]):
+    if await _set_role(
+        request,
+        settings,
+        people,
+        user,
+        project,
+        login,
+        body["role"],
+        body.get("add") is True,
+    ):
         background.add_task(
             notices.added,
             settings,

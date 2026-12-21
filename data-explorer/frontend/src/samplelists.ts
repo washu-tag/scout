@@ -321,6 +321,16 @@ export function localLists(
       log(w, 'shared', null, { with: who, role });
       return done({ ok: true });
     },
+    shareAccess: async (id) => {
+      const w = get(id);
+      owner(w);
+      return done({
+        account: true,
+        role: w.kind === 'qc' ? 'member' : 'collaborator',
+        projects: [],
+        unchecked: 0,
+      });
+    },
     unshare: async (id, who) => {
       const w = get(id);
       if (who !== me.username) owner(w);
