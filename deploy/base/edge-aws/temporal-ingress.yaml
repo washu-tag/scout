@@ -1,11 +1,8 @@
 # Public ALB for the Temporal UI, ALB-native OIDC against the scout realm (oauth2-proxy
 # client, creds in alb-oidc-keycloak). The ALB only admits realm members; the UI's own
 # OIDC login plus frontend JWT authz (temporal HelmRelease) keep workflow access to
-# holders of the temporal client roles, as on-prem. The UI's own headers stay (nosniff,
-# frame options; no HSTS) except its CSP: the listener's replaces it on every response so
-# the launchpad can frame the UI (ADR 0042). That leaves /render, the markdown renderer
-# its own per-response CSP guards, closed, and the Ingress in no group: a listener CSP
-# needs an ALB of its own.
+# holders of the temporal client roles, as on-prem. Other security headers are the UI's
+# own (nosniff, frame options; no HSTS).
 # NOTE: a site must list temporal.${server_hostname} in keycloak_alb_oidc_hosts, or
 # login fails on redirect_uri mismatch.
 apiVersion: networking.k8s.io/v1
@@ -22,8 +19,16 @@ metadata:
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: '443'
     alb.ingress.kubernetes.io/certificate-arn: ${acm_cert_arn}
+    # Replaces the UI's CSP with on-prem's security-headers policy, which admits the
+    # launchpad (ADR 0042). It covers the whole listener, hence no group.name.
     alb.ingress.kubernetes.io/listener-attributes.HTTPS-443: >-
-      routing.http.response.content_security_policy.header_value=frame-ancestors 'self' https://${server_hostname}; frame-src 'self'
+      routing.http.response.content_security_policy.header_value=default-src 'self';
+      script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline';
+      img-src 'self' data: blob:; font-src 'self' data:;
+      connect-src 'self' https://keycloak.${server_hostname};
+      form-action 'self' https://keycloak.${server_hostname};
+      frame-ancestors https://${server_hostname}
+    # /render serves markdown under its own nonce CSP, which the listener's would replace.
     alb.ingress.kubernetes.io/actions.block-render: >-
       {"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404","messageBody":"Not found"}}
     alb.ingress.kubernetes.io/auth-type: oidc
