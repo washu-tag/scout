@@ -1,0 +1,15 @@
+---
+# product_name and scout_env reach HTML, Go and Keycloak templates, YAML, and Kubernetes
+# env values, so they are held to characters that mean the same in each. Roles read
+# them trimmed, as scout_product_name and scout_site_name.
+- name: Check product_name and scout_env
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - scout_product_name is match(site_name_rule)
+      - scout_site_name == '' or scout_site_name is match(site_name_rule)
+    fail_msg: >-
+      product_name and scout_env may hold only ASCII letters, digits, spaces and
+      . , - ( ), must start with a letter or digit, and may be at most 64 characters.
+  vars:
+    site_name_rule: '[A-Za-z0-9][A-Za-z0-9 .,()-]{0,63}$'

@@ -45,3 +45,17 @@ xnat-role-reconciler/tests/data/mapping-cases.json.
 {{- end -}}
 {{- .Values.dryRun -}}
 {{- end }}
+
+{{- define "xnat-role-reconciler.accountSync" -}}
+{{- if not (kindIs "bool" .Values.accountSync.enabled) -}}
+{{- fail "accountSync.enabled must be true or false" -}}
+{{- end -}}
+{{- .Values.accountSync.enabled -}}
+{{- end }}
+
+{{- define "xnat-role-reconciler.accountSyncDryRun" -}}
+{{- if not (kindIs "bool" .Values.accountSync.dryRun) -}}
+{{- fail "accountSync.dryRun must be true or false" -}}
+{{- end -}}
+{{- .Values.accountSync.dryRun -}}
+{{- end }}

@@ -9,7 +9,7 @@
 {
     "enabled": true,
     "realm": "{{ .Values.realmName }}",
-    "displayName": "{{ .Values.realmName | title }}",
+    "displayName": {{ include "keycloak-config-cli.siteName" . | toJson }},
     {{- /* userProfileEnabled gates whether keycloak-config-cli imports the
         userProfile block below. Without this realm attribute, the importer
         logs "skipping profile import" and the userProfile section is
@@ -42,10 +42,12 @@
     {{- /* Scout Terms of Use text overrides for the "en" locale. Imported by
         keycloak-config-cli into realm localization texts; the
         ScoutTermsRequiredAction SPI reads `termsBody` at request time via
-        getRealmLocalizationTextsByLocale. Empty dict is valid — SPI falls
-        back to the scout login theme's baked-in messages_en.properties. */}}
+        getRealmLocalizationTextsByLocale. termsTitle carries the site's name
+        unless the site sets it; whatever else is missing falls back to the
+        scout login theme's messages_en.properties. */}}
+    {{- $termsTitle := printf "%s Terms of Use" (include "keycloak-config-cli.siteName" .) }}
     "messageBundles": {
-      "en": {{ .Values.termsLocalizations | default dict | toJson }}
+      "en": {{ mergeOverwrite (dict "termsTitle" $termsTitle) (.Values.termsLocalizations | default dict | deepCopy) | toJson }}
     },
     "eventsListeners": [
       "user-approval-email",
@@ -65,7 +67,7 @@
       "host": "{{ .Values.smtp.host }}",
       "replyTo": "{{ .Values.smtp.replyTo }}",
       "from": "{{ .Values.smtp.from }}",
-      "fromDisplayName": "{{ .Values.smtp.fromDisplayName }}",
+      "fromDisplayName": {{ .Values.smtp.fromDisplayName | default (include "keycloak-config-cli.siteName" .) | toJson }},
       "envelopeFrom": "{{ .Values.smtp.envelopeFrom }}",
       "ssl": "{{ .Values.smtp.ssl }}"
     },
@@ -87,7 +89,16 @@
           "description": "Scout admin tier; app client roles compose into this",
           "clientRole": false,
           "attributes": {}
-        }
+        }{{- if eq (.Values.enableXnat | toString) "true" }},
+        {{- /* A capability, granted to the groups in legacyXnatGroups: the launchpad and
+            Data Explorer show XNAT's own pages only to holders. It hides links and
+            grants nothing; XNAT's own access check stays xnat-access. */}}
+        {
+          "name": "legacy-xnat",
+          "description": "Sees links to XNAT's own pages",
+          "clientRole": false,
+          "attributes": {}
+        }{{- end }}
       ],
       "client": {
         "oauth2-proxy": [
@@ -261,6 +272,10 @@
         ]{{- end }}
       }
     },
+    {{- $legacyXnat := list }}
+    {{- if eq (.Values.enableXnat | toString) "true" }}
+    {{- $legacyXnat = include "keycloak-config-cli.legacyXnatGroups" . | fromJsonArray }}
+    {{- end }}
     "groups": [
       {
         "name": "scout-admin",
@@ -268,7 +283,7 @@
             `policy: [consoleAdmin]` attribute. Its value now lives as a MinIO
             client role, granted below. */}}
         "attributes": {},
-        "realmRoles": ["scout-admin"],
+        "realmRoles": ["scout-admin"{{ if has "scout-admin" $legacyXnat }}, "legacy-xnat"{{ end }}],
         "clientRoles": {
           "oauth2-proxy": [
             "oauth2-proxy-user"
@@ -313,7 +328,7 @@
       },
       {
         "name": "scout-user",
-        "realmRoles": ["scout-user"],
+        "realmRoles": ["scout-user"{{ if has "scout-user" $legacyXnat }}, "legacy-xnat"{{ end }}],
         "clientRoles": {
           "oauth2-proxy": [
             "oauth2-proxy-user"
@@ -341,6 +356,11 @@
       {{- range $group := include "keycloak-config-cli.siteGroups" . | fromJsonArray }},
       {
         "name": {{ $group.name | toJson }},
+        {{- /* Listed in full when XNAT is on, so a group dropped from legacyXnatGroups
+            loses the role. */}}
+        {{- if eq ($.Values.enableXnat | toString) "true" }}
+        "realmRoles": [{{ if has $group.name $legacyXnat }}"legacy-xnat"{{ end }}],
+        {{- end }}
         "attributes": {
           "scoutManagedBy": ["site"],
           "scoutDisplayName": [{{ $group.display_name | default $group.name | toJson }}]
@@ -724,7 +744,8 @@
           "profile",
           "roles",
           "basic",
-          "email"
+          "email"{{- if eq (.Values.enableXnat | toString) "true" }},
+          "legacy-xnat"{{- end }}
         ],
         "optionalClientScopes": [
           "address",
@@ -1175,7 +1196,7 @@
             "up-username-not-idn-homograph": {},
             "pattern": {
               "pattern": {{ printf "%s.*$" $usernamePattern | toJson }},
-              "error-message": "This username is reserved for Scout's services."
+              "error-message": {{ printf "This username is reserved for %s's services." (include "keycloak-config-cli.siteName" .) | toJson }}
             }
           },
           "permissions": {
@@ -1228,7 +1249,7 @@
         },
         {
           "name": "scout_terms_hash_accepted",
-          "displayName": "Scout Terms of Use — accepted hash",
+          "displayName": {{ printf "%s Terms of Use — accepted hash" (include "keycloak-config-cli.siteName" .) | toJson }},
           "permissions": {
             "view": ["admin"],
             "edit": ["admin"]
@@ -1238,7 +1259,7 @@
         },
         {
           "name": "scout_terms_accepted_at",
-          "displayName": "Scout Terms of Use — accepted at (epoch seconds)",
+          "displayName": {{ printf "%s Terms of Use — accepted at (epoch seconds)" (include "keycloak-config-cli.siteName" .) | toJson }},
           "permissions": {
             "view": ["admin"],
             "edit": ["admin"]
@@ -1352,10 +1373,24 @@
         },
         {
           "name": "scout",
-          "displayHeader": "Scout"
+          "displayHeader": {{ include "keycloak-config-cli.siteName" . | toJson }}
         }
       ]
     },
+    {{- if eq (.Values.enableXnat | toString) "true" }}
+    {{- /* Puts legacy-xnat in the role scope of tokens that carry the legacy-xnat client
+        scope, so `roles` adds it to realm_access.roles. Keycloak applies a client scope that
+        has role scope mappings only for users holding one of those roles, so never map a
+        role into a scope that everyone needs, such as `roles` itself. The launchpad links
+        legacy-xnat by default; a Pluggable App such as Data Explorer gets it as an offered
+        scope and asks for it at sign-in. */}}
+    "scopeMappings": [
+      {
+        "clientScope": "legacy-xnat",
+        "roles": ["legacy-xnat"]
+      }
+    ],
+    {{- end }}
     {{- /* With fullScopeAllowed: false, a client is not implicitly in
         scope for the roles it defines, which is why every role-owning client
         gets an explicit self-mapping here. */}}
@@ -1458,7 +1493,7 @@
     "requiredActions": [
       {
         "alias": "SCOUT_TERMS",
-        "name": "Accept Scout Terms of Use",
+        "name": {{ printf "Accept %s Terms of Use" (include "keycloak-config-cli.siteName" .) | toJson }},
         "providerId": "SCOUT_TERMS",
         "enabled": true,
         "defaultAction": false,
@@ -1639,6 +1674,17 @@
         ]
       },
       {{- if eq (.Values.enableXnat | toString) "true" }}
+      {{- /* Only brings the legacy-xnat role into scope for its holders (scopeMappings). */}}
+      {
+        "name": "legacy-xnat",
+        "description": "Puts the legacy-xnat role in tokens of users who hold it",
+        "protocol": "openid-connect",
+        "attributes": {
+          "include.in.token.scope": "false",
+          "display.on.consent.screen": "false"
+        },
+        "protocolMappers": []
+      },
       {{- /* Adds aud=xnat to access tokens, and through its clientScopeMappings
           entry puts xnat-access in scope, so the token passes both of the openid
           plugin's bearer gates. Any client whose users call XNAT's REST API

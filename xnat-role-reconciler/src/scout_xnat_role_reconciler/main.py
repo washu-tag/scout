@@ -6,11 +6,12 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from . import health, shutdown
+from . import account_rules, health, shutdown
 from .config import parse_mappings
 from .keycloak import Keycloak
 from .logfmt import event
 from .metrics import Metrics
+from .model import AccountSyncMode
 from .settings import ENV_PREFIX, RequiredSettings
 from .worker import Worker
 from .xnat import Xnat
@@ -67,7 +68,11 @@ def main() -> int:
     mappings, config_problems = parse_mappings(settings.mappings)
     tuning = settings.tuning()
     clock = shutdown.SystemClock()
-    metrics = Metrics([m.role for m in mappings])
+    mode = account_rules.mode(
+        settings.account_sync, settings.account_sync_dry_run, settings.dry_run
+    )
+    account_sync = mode is not AccountSyncMode.OFF
+    metrics = Metrics([m.role for m in mappings], account_sync=account_sync)
     shutdown.install()
     changed = settings.changed_tuning()
     event(
@@ -77,6 +82,7 @@ def main() -> int:
         dry_run=settings.dry_run,
         mappings=len(mappings),
         changed_tuning=",".join(changed) or "none",
+        **({"account_sync": mode} if account_sync else {}),
     )
     if config_problems:
         event(logging.ERROR, "config_invalid", detail="; ".join(config_problems))
@@ -103,7 +109,7 @@ def main() -> int:
         clock,
         observe=metrics.observe_request,
     )
-    worker = Worker(mappings, settings.dry_run, xnat, kc, tuning, clock, metrics)
+    worker = Worker(mappings, settings.dry_run, xnat, kc, tuning, clock, metrics, mode)
     server = health.serve(
         settings.port, ready=lambda: worker.ready, metrics=metrics.render
     )

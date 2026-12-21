@@ -15,6 +15,9 @@
 #       frame_location_namespace: '{{ my_service_namespace }}'
 #       frame_location_files: { loader.js: frame-location.js }
 #
+# An app that loads only this one script can add its own code after it with
+# `frame_location_append`, a map of ConfigMap key to text.
+#
 # or with `frame_location_file: <name>.jar` for XNAT: a jar holding an XNAT header
 # template (GET pages only) that loads from XNAT's plugins directory.
 # Then mount the keys where the app loads them.
@@ -25,8 +28,11 @@
       ansible.builtin.set_fact:
         _frame_location_data: >-
           {{ (_frame_location_data if ansible_loop.index > 1 else {}) | combine({item.key:
-          lookup('ansible.builtin.file', 'frame-location/' ~ item.value)
+          (lookup('ansible.builtin.file', 'frame-location/' ~ item.value)
+          ~ (_newline ~ frame_location_append[item.key] if item.key in frame_location_append | default({}) else ''))
           | replace('${server_hostname}', server_hostname)}) }}
+      vars:
+        _newline: "\n"
       loop: '{{ frame_location_files | dict2items }}'
       loop_control:
         extended: true

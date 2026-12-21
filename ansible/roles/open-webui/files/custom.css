@@ -1,0 +1,4 @@
+/* Open WebUI's chat column is 58rem wide unless widescreen mode is on; on wider screens, use 75% of the chat pane. */
+.max-w-\[58rem\] {
+  max-width: max(58rem, 75%);
+}

@@ -45,8 +45,8 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 
 | secret | keys | consumed by |
 | --- | --- | --- |
-| `hive-metastore-secret` / `-readonly-secret` | `S3_SECRET_KEY`, `HIVE_METASTORE_PASSWORD` | hive-metastore Deployments (aws: `S3_SECRET_KEY` present but empty) |
-| `superuser-secret` | `username`, `password` | `hive-db-init` grant Job (both modes; aws = the RDS master) |
+| `hive-metastore-secret` / `-readonly-secret` | `S3_SECRET_KEY`, `HIVE_METASTORE_PASSWORD` | hive-metastore Deployments (aws: `S3_SECRET_KEY` present but empty; `HIVE_METASTORE_PASSWORD` unused under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
+| `superuser-secret` | `username`, `password` | `hive-db-init` grant Job (both modes; aws = the RDS master; not read under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
 | `minio-scout-env-configuration` | `config.env` (root creds + region/OIDC) | MinIO `Tenant.configSecret` (in-cluster MinIO only) |
 | `${s3_*}-creds` (lake r/w, loki-writer, opa-bundle r/w) | `CONSOLE_ACCESS_KEY`, `CONSOLE_SECRET_KEY` | `bootstrap-minio-iam` Job (in-cluster MinIO only) |
 
@@ -54,8 +54,8 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | secret | keys | consumed by |
 | --- | --- | --- |
 | `s3-secret` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | hl7log-extractor + hl7-transformer (lake-writer; cloud = IRSA instead) |
-| `postgres-secret` | `DB_PASSWORD` (+ DB coords) | extractor datasource (= the extractor role) |
-| `temporal-db-secret` | `password` | Temporal server + schema Job (= the temporal CNPG role) |
+| `postgres-secret` | `DB_PASSWORD` (+ DB coords) | extractor datasource and hl7-transformer (= the extractor role; keep `DB_PASSWORD` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
+| `temporal-db-secret` | `password` | Temporal server + schema Job (= the temporal CNPG role; not read under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
 | `temporal-web-oidc` | `client-secret` | Temporal UI OIDC login, both modes (= the realm's `temporal` value in `keycloak-client-secrets`) |
 | `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on the Temporal UI (see scout-core) |
 | `trino-rw-s3` | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | trino-rw (lake-writer; cloud = IRSA instead) |
@@ -161,18 +161,21 @@ defaults to SSE-KMS, each role also needs `kms:Decrypt` (+ `kms:GenerateDataKey`
 
 | role suffix | namespace | ServiceAccount | S3 access |
 | --- | --- | --- | --- |
-| `-hive-metastore` | `${hive_namespace}` | `hive-metastore` | lake read/write |
+| `-hive-metastore` | `${hive_namespace}` | `hive-metastore` | lake read/write; `rds-db:connect` for `hive_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
+| `-hive-metastore-readonly` | `${hive_namespace}` | `hive-metastore-readonly` | none; `rds-db:connect` for `hive_readonly_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
+| `-hive-db-init` | `${hive_namespace}` | `hive-db-init` | none; only under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in), `rds-db:connect` for `hive_iam` |
 | `-trino` | `${scout_analytics_namespace}` | `trino` | lake read |
 | `-trino-rw` | `${scout_extractor_namespace}` | `trino-rw` | lake read/write |
-| `-hl7log-extractor` | `${scout_extractor_namespace}` | `hl7log-extractor` | HL7 source read; lake + scratch read/write |
-| `-hl7-transformer` | `${scout_extractor_namespace}` | `hl7-transformer` | lake read/write; scratch read |
+| `-hl7log-extractor` | `${scout_extractor_namespace}` | `hl7log-extractor` | HL7 source read; lake + scratch read/write; `rds-db:connect` for `${postgres_user}_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
+| `-hl7-transformer` | `${scout_extractor_namespace}` | `hl7-transformer` | lake read/write; scratch read; `rds-db:connect` for `hl7_transformer_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 | `-opa-bundle-writer` | `${keycloak_namespace}` | `keycloak-opa-bundle-writer` | OPA bundle bucket write; `rds-db:connect` for `keycloak_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 | `-opa-bundle-reader` | `${scout_analytics_namespace}` | `opa-trino` | OPA bundle bucket read |
 | `-launchpad` | `${scout_core_namespace}` | `launchpad` | none; `rds-db:connect` for `launchpad_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 | `-superset` | `${scout_analytics_namespace}` | `superset` | none; `rds-db:connect` for `superset_iam`, only under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
+| `-temporal` | `${scout_extractor_namespace}` | `temporal` | none; `rds-db:connect` for `temporal_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) |
 
-`hive-metastore-readonly` carries the writer annotation but does no S3 I/O (no storage
-authorization listener, SELECT-only DB role).
+`hive-metastore-readonly` does no S3 I/O (no storage authorization listener, SELECT-only DB
+role), so its role needs no S3 grant; it needs the role only under RDS IAM auth.
 
 ## Notes for cloud setups
 - Provision the backing values with your IaC; keep them out of git. A typical AWS estate
@@ -223,15 +226,21 @@ flips it as below.
 - **TLS.** RDS accepts IAM tokens over TLS only. Clients use `sslmode=verify-full` against a
   site-provided ConfigMap `rds-global-bundle` (key `global-bundle.pem`, from
   `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`) in each namespace with
-  a flipped client, mounted at `/etc/rds`.
+  a client on `verify-full`, mounted at `/etc/rds` (the steps below mount it).
 - **IRSA.** The client's ServiceAccount role needs `rds-db:connect` on
-  `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/R_iam`.
+  `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/R_iam`. The DbiResourceId
+  changes when the instance is restored from a snapshot.
 
 | client | login role | ServiceAccount (namespace) | flip |
 | --- | --- | --- | --- |
 | Keycloak | `keycloak_iam` | `keycloak-opa-bundle-writer` (`${keycloak_namespace}`) | `keycloak-db-secret` key `iam-username: keycloak_iam`, then the CR patch below |
 | Launchpad notices | `launchpad_iam` | `launchpad` (`${scout_core_namespace}`) | `launchpad-db-secret` key `iam-url`, then the HelmRelease patch below |
 | Superset metadata DB | `superset_iam` | `superset` (`${scout_analytics_namespace}`) | `superset-env` key `DB_IAM_USER: superset_iam`, then the `valuesFrom` op below |
+| Temporal | `temporal_iam` | `temporal` (`${scout_extractor_namespace}`) | site var `temporal_db_auth: iam` (below) |
+| Hive metastores | `hive_iam`, `hive_readonly_iam` | `hive-metastore`, `hive-metastore-readonly` (`${hive_namespace}`) | `dbAuth: iam` on both HelmReleases (below) |
+| `hive-db-init` grant Job | `hive_iam` | `hive-db-init` (`${hive_namespace}`) | `hive-db` Kustomization path `./base/hive/db-iam` (below) |
+| hl7log-extractor | `${postgres_user}_iam` | `hl7log-extractor` (`${scout_extractor_namespace}`) | datasource URL and username, [below](#hl7log-extractor-and-hl7-transformer) |
+| hl7-transformer | `hl7_transformer_iam` | `hl7-transformer` (`${scout_extractor_namespace}`) | env `DB_IAM_USER`, [below](#hl7log-extractor-and-hl7-transformer) |
 
 ### Keycloak
 The scout keycloak image ships the AWS Advanced JDBC Wrapper in
@@ -421,3 +430,176 @@ op. Keep `DB_USER`/`DB_PASS` (the owner's password login) until the cutover soak
   A Database a Superset user adds with the same host and user gets none, so it can't log in.
 - The hook sets `SQLALCHEMY_DATABASE_URI`. A site `configOverrides` key that sorts after
   `rds_iam` and sets it too wins, so drop any such override when flipping.
+
+### Temporal
+`temporal_db_auth: iam` (default `password`, which renders as before) moves the Temporal
+server and the chart's schema Job to `temporal_iam` (owner `temporal`) over `verify-full`.
+The server's `passwordCommand` reads a token on each new connection, a native sidecar
+(`rds-iam-token`, the AWS CLI image) refreshes it every 5 minutes, and the schema Job reads
+the same token through a `temporal-sql-tool` wrapper. The chart shares those settings with
+the admintools Deployment, so that pod holds a token too. Native sidecars need Kubernetes
+1.29+. The pods run as the base's `temporal` ServiceAccount (the `-temporal` IRSA role); the
+web UI keeps `default`.
+
+- The CA ConfigMap is `rds-global-bundle` in `${scout_extractor_namespace}`.
+- `postgres_host` must be the instance endpoint, not a CNAME: `verify-full` checks the
+  certificate's RDS hostnames, and the token is signed for that host.
+- The flip is the var alone. On the next upgrade the schema Job (a pre-upgrade hook) connects
+  as `temporal_iam` before any server pod changes, so a missing role or grant fails there,
+  and a missing CA ConfigMap leaves the hook pending until the HelmRelease times out; either
+  way the running pods stay on the password. Every Temporal pod then restarts once for the
+  new ServiceAccount. Rollback is `temporal_db_auth: password`; keep `temporal-db-secret`
+  until the cutover has soaked.
+- Don't add `require_auth` to the stores' `connectAttributes`: IAM auth sends the token as a
+  cleartext password over TLS.
+
+### Hive
+The hive-metastore image ships the AWS JDBC wrapper, unused until the chart's `dbAuth: iam`.
+That rewrites the base's `HIVE_METASTORE_JDBC_URL` for the wrapper (`wrapperPlugins=iam`,
+`sslmode=verify-full`) and logs in as `dbIamUser`. The wrapper signs tokens with the pod's
+IRSA credentials and reuses each for up to 15 minutes. RDS checks a token only at login, so
+pooled connections outlive it.
+
+`deploy/base/hive/db-iam` runs the same grants as `hive_iam`, acting as the owner `hive`; an
+init container (the AWS CLI image) mints its token into a pgpass file for psql.
+
+**Flip.** Point the `hive-db` Flux Kustomization's `spec.path` at `./base/hive/db-iam`, and
+append to the `hive-metastore` Flux Kustomization's `spec.patches`:
+
+```yaml
+- target: {kind: HelmRelease, name: "^hive-metastore(-readonly)?$"}
+  patch: |
+    - op: add
+      path: /spec/values/dbAuth
+      value: iam
+```
+
+If the CA ConfigMap has another name, add an op setting `/spec/values/rdsCaConfigMap` to it,
+and append to the `hive-db` Flux Kustomization's `spec.patches`:
+
+```yaml
+- target: {kind: Job, name: hive-db-init}
+  patch: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata: {name: hive-db-init}
+    spec:
+      template:
+        spec:
+          volumes: [{name: rds-ca, configMap: {name: <name>}}]
+```
+
+- `hive-metastore` depends on `hive-db`, so the Job logs in as `hive_iam` first. If that
+  fails (role, `rds_iam`, CA), `hive-metastore` doesn't reconcile and the metastores keep
+  their passwords.
+- Each metastore pod stops before its replacement starts, so a replacement that can't log in
+  (its own role's `rds-db:connect`, `hive_readonly_iam`) leaves that metastore down until
+  rollback. To stage, flip `hive-db` first, then `hive-metastore-readonly` alone (name the
+  release in `target`), then both.
+- `postgres_host` must be the instance endpoint, not a CNAME: `verify-full` checks the
+  certificate's RDS hostnames, and the wrapper takes the token's region from it.
+- Rollback is reverting both. Keep the owners' passwords, `HIVE_METASTORE_PASSWORD` and
+  `superuser-secret` until the cutover soaks; then nothing in `${hive_namespace}` reads
+  `superuser-secret`.
+
+### hl7log-extractor and hl7-transformer
+The hl7log-extractor image ships the AWS Advanced JDBC Wrapper and hl7-transformer a token
+mode, both unused until the site patches below. Both clients connect to
+`${ingest_postgres_table_name}`. Stage the extractor only on an image that includes the wrapper:
+an earlier one can't load its driver and fails at startup. Flip only on images and an extractor
+chart that include them: older ones take the flip without error and keep the password login.
+
+- **Logins.** The extractor's `${postgres_user}_iam` acts as the owner `${postgres_user}`:
+  Flyway migrations and materialized-view refreshes need the owner. The transformer's
+  `hl7_transformer_iam` acts as a non-owner role. Its only write is a `COPY` into
+  `file_statuses`, whose trigger runs as the caller and upserts `current_file_statuses`. Run as
+  the RDS master in `${ingest_postgres_table_name}`; `SET ROLE` needs it to be a member of
+  `${postgres_user}` (`GRANT ${postgres_user} TO <master>` if not; that doesn't reach `rds_iam`):
+
+  ```sql
+  CREATE ROLE hl7_transformer NOLOGIN;
+  SET ROLE ${postgres_user};
+  GRANT INSERT ON file_statuses TO hl7_transformer;
+  GRANT USAGE ON SEQUENCE file_statuses_id_seq TO hl7_transformer;
+  GRANT INSERT, UPDATE ON current_file_statuses TO hl7_transformer;
+  GRANT SELECT (file_path) ON current_file_statuses TO hl7_transformer;
+  RESET ROLE;
+  ```
+
+  then `hl7_transformer_iam` with `R = hl7_transformer` in the recipe above. A migration that
+  has the transformer write anything else needs this list updated.
+- **Host.** `${postgres_host}` (the extractor's) and `postgres-secret`'s `DB_HOST` (the
+  transformer's) are the instance's RDS endpoint, not a CNAME.
+
+**Stage.** Both clients keep their password login but move to `verify-full` TLS, and the
+extractor to the wrapper driver with no plugins. Append to the `extractor` Flux
+Kustomization's `spec.patches`:
+
+```yaml
+- target: {kind: HelmRelease, name: hl7log-extractor}
+  patch: |
+    - op: replace
+      path: /spec/values/config/application/spring/datasource/url
+      value: jdbc:aws-wrapper:postgresql://${postgres_host}:${db_port}/${ingest_postgres_table_name}?wrapperPlugins=&sslmode=verify-full&sslrootcert=/etc/rds/global-bundle.pem
+    - op: add
+      path: /spec/values/config/application/spring/datasource/driver-class-name
+      value: software.amazon.jdbc.Driver
+- target: {kind: HelmRelease, name: hl7-transformer}
+  patch: |
+    - op: add
+      path: /spec/values/env/-
+      value: {name: PGSSLMODE, value: verify-full}
+    - op: add
+      path: /spec/values/env/-
+      value: {name: PGSSLROOTCERT, value: /etc/rds/global-bundle.pem}
+- target: {kind: HelmRelease, name: "^(hl7log-extractor|hl7-transformer)$"}
+  patch: |
+    - op: add
+      path: /spec/postRenderers
+      value:
+        - kustomize:
+            patches:
+              - target: {kind: Deployment}
+                patch: |
+                  - op: add
+                    path: /spec/template/spec/volumes/-
+                    value: {name: rds-ca, configMap: {name: rds-global-bundle}}
+                  - op: add
+                    path: /spec/template/spec/containers/0/volumeMounts/-
+                    value: {name: rds-ca, mountPath: /etc/rds, readOnly: true}
+```
+
+The CA mount is a post-render patch that appends to `volumes` and `volumeMounts`: the edge
+ConfigMap owns those lists, and a values patch would replace them. If the site already sets
+`postRenderers` on either release, append to it instead. Vars resolve as in Keycloak's patch.
+
+**Flip**, one client at a time; **rollback** is undoing that client's flip (for the
+extractor, the URL goes back to `wrapperPlugins=` too).
+- Extractor: set `wrapperPlugins=iam` in the URL above and add
+
+  ```yaml
+    - op: replace
+      path: /spec/values/config/application/spring/datasource/username
+      value: ${postgres_user}_iam
+  ```
+
+- Transformer: add
+
+  ```yaml
+    - op: add
+      path: /spec/values/env/-
+      value: {name: DB_IAM_USER, value: hl7_transformer_iam}
+  ```
+
+  It then logs in as `DB_IAM_USER` with a new token per connection, over `verify-full` with the
+  stage's `PGSSLROOTCERT`, and ignores `DB_USER`/`DB_PASSWORD`. Tokens are minted in
+  `AWS_REGION` (set by the EKS pod identity webhook), else `AWS_DEFAULT_REGION`.
+
+Confirm each flip in `pg_stat_activity` on `${ingest_postgres_table_name}`: the extractor's pool
+shows `${postgres_user}_iam`, and the transformer's short connections show `hl7_transformer_iam`
+while it writes statuses (or in the connection log, with `log_connections` on).
+
+RDS checks a token only at login, so the extractor's pooled connections outlive its 15
+minutes. Keep `DB_PASSWORD` in `postgres-secret` (the extractor's `secretKeyRef` isn't
+optional; after its flip the wrapper replaces it with a token) and the owner's password login
+until the cutover soaks.

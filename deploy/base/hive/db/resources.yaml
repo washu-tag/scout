@@ -1,7 +1,8 @@
 # Table/default-privilege grants for hive_readonly that CNPG managed.roles + the
 # Database CR can't express (roles + hive DB are provisioned by CNPG). ALTER DEFAULT
 # PRIVILEGES FOR ROLE hive covers tables schematool creates on first boot, so readonly
-# works though this runs before the metastore. Superuser-only; grants are idempotent.
+# works though this runs before the metastore. Runs as the superuser, though the hive owner's
+# rights suffice (../db-iam runs it as hive_iam); grants are idempotent.
 # backoffLimit gives margin if a grant lands before hive_readonly reconciles.
 apiVersion: batch/v1
 kind: Job
