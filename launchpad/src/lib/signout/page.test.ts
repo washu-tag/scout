@@ -43,6 +43,8 @@ describe('sign-out page', () => {
     assert.equal(host.length, 200);
     const html = signoutPageHtml(host);
     assert.ok(html.length <= 1024, `${html.length} characters`);
+    // safe: `html` is built from this test's own host and is never served
+    // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag
     assert.ok(html.includes(`<script src="https://${host}/_scout/signout.js"></script>`));
     assert.equal(signoutPageHtml('scout.test'), signoutPageHtml('scout.test'));
   });
