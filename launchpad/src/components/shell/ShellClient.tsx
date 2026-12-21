@@ -166,6 +166,15 @@ function Spinner() {
   );
 }
 
+// One frame of an app: its chip id and how many times it has been replaced, as in its key.
+function frameKey(id: string, load: number): string {
+  return `${id}:${load}`;
+}
+
+function appOfFrame(key: string): string {
+  return key.slice(0, key.lastIndexOf(':'));
+}
+
 export default function ShellClient({
   sections,
   origin,
@@ -249,7 +258,14 @@ export default function ShellClient({
     active && activeSrc ? [{ chip: active, src: activeSrc, load: 0 }] : [],
   );
   const [recent, setRecent] = useState<string[]>(active ? [active.id] : []);
+  // The frames (frameKey) whose page has loaded or reported itself. Kept per frame, not per app,
+  // so a late report or load from a frame that has since been replaced can't uncover its
+  // replacement.
   const [loaded, setLoaded] = useState<string[]>([]);
+  const markLoaded = useCallback(
+    (key: string) => setLoaded((keys) => (keys.includes(key) ? keys : [...keys, key])),
+    [],
+  );
   // A kept frame sent to another page is replaced, not navigated: navigating it would show its
   // old page until the new one loads and add a step to the tab's history, so Back would return
   // to that old page instead of the app the person came from.
@@ -259,12 +275,14 @@ export default function ShellClient({
         entry.chip.id === id ? { ...entry, src, load: entry.load + 1 } : entry,
       ),
     );
-    setLoaded((ids) => ids.filter((other) => other !== id));
+    setLoaded((keys) => keys.filter((key) => appOfFrame(key) !== id));
   }, []);
   // Keys go to the app that's showing as soon as it's ready, not to the page around it, unless
   // the person is typing or choosing in the launchpad itself.
   const activeId = active?.id;
-  const activeReady = !!activeId && loaded.includes(activeId);
+  const activeFrame = opened.find((entry) => entry.chip.id === activeId);
+  const activeReady =
+    !!activeFrame && loaded.includes(frameKey(activeFrame.chip.id, activeFrame.load));
   useEffect(() => {
     if (!activeId || !activeReady) return;
     const typing = document.activeElement?.closest(
@@ -281,7 +299,7 @@ export default function ShellClient({
         ? kept
         : [...kept, { chip: active, src: activeSrc, load: 0 }],
     );
-    setLoaded((ids) => ids.filter((id) => keep.includes(id)));
+    setLoaded((keys) => keys.filter((key) => keep.includes(appOfFrame(key))));
   }
 
   const skipAuth =
@@ -439,7 +457,8 @@ export default function ShellClient({
   // chip's origin, is believed; content an app nests inside its frame has a
   // different source and is ignored. Any Scout frame, nested ones included, can
   // ask with `scout:open` to open a Scout page here instead of in a new tab,
-  // except a sandboxed app's.
+  // except a sandboxed app's. An app's `scout:location` also uncovers its frame, so the
+  // page shows as it renders, not once everything it loads has arrived.
   // Coverage: a server render (ShellClient.test.ts) never runs an effect; driver.test.ts tests
   // rememberNotebooksServer ("server list store and drop").
   /* node:coverage disable */
@@ -466,6 +485,7 @@ export default function ShellClient({
         } else {
           leaving.current.delete(id);
           setLocations((current) => ({ ...current, [id]: address }));
+          markLoaded(frameKey(id, Number(frame.dataset.load)));
           rememberNotebooksServer(
             localStorage,
             signOutHosts,
@@ -479,7 +499,7 @@ export default function ShellClient({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [sections, openInShell, appFor, signOutHosts]);
+  }, [sections, openInShell, appFor, markLoaded, signOutHosts]);
   /* node:coverage enable */
 
   // Going to a heading link's own address takes its frame back to the link's page, wherever
@@ -939,12 +959,13 @@ export default function ShellClient({
         {!signingOutNow &&
           opened.map(({ chip, src, load }) => (
             <iframe
-              key={`${chip.id}:${load}`}
+              key={frameKey(chip.id, load)}
               ref={(element) => {
                 if (element) frames.current.set(chip.id, element);
                 else frames.current.delete(chip.id);
               }}
               src={src}
+              data-load={load}
               title={chip.title}
               sandbox={chip.sandbox ? FRAME_SANDBOX : undefined}
               allow={chip.crossOriginClipboard ? CROSS_ORIGIN_FRAME_ALLOW : FRAME_ALLOW}
@@ -955,7 +976,7 @@ export default function ShellClient({
                 if (next && Date.now() - next.at < LEAVING_TTL_MS) {
                   setLocations((current) => ({ ...current, [chip.id]: next.address }));
                 }
-                setLoaded((ids) => (ids.includes(chip.id) ? ids : [...ids, chip.id]));
+                markLoaded(frameKey(chip.id, load));
                 checkSession();
               }}
               className={`absolute inset-0 h-full w-full border-0 bg-white ${
@@ -963,7 +984,7 @@ export default function ShellClient({
               }`}
             />
           ))}
-        {active && !loaded.includes(active.id) && (
+        {active && !activeReady && (
           <div className="absolute inset-0 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
             <Spinner />
           </div>
