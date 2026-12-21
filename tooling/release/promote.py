@@ -399,6 +399,23 @@ def find_evidence(api, repository, revision, branch="main"):
     )
 
 
+# GHCR can briefly 404 content it just accepted.
+OCI_RETRY_DELAYS = (5, 15)
+
+
+def oci_retry(method):
+    def retried(*args, **kwargs):
+        for delay in OCI_RETRY_DELAYS:
+            try:
+                return method(*args, **kwargs)
+            except PromotionError as exc:
+                print(f"::warning::{exc}, retrying in {delay}s", file=sys.stderr)
+                time.sleep(delay)
+        return method(*args, **kwargs)
+
+    return retried
+
+
 class OCI:
     def __init__(self, public_key):
         self.public_key = str(public_key)
@@ -406,6 +423,7 @@ class OCI:
     def manifest(self, reference):
         return command(["oras", "manifest", "fetch", reference])
 
+    @oci_retry
     def resolve(self, reference, *, missing_ok=False):
         result = subprocess.run(
             ["oras", "manifest", "fetch", "--descriptor", reference],
@@ -429,6 +447,7 @@ class OCI:
         )
         return value
 
+    @oci_retry
     def verify(self, reference, *, revision=None):
         command(
             [
@@ -467,6 +486,7 @@ class OCI:
         )
         return raw
 
+    @oci_retry
     def tag(self, reference, version):
         command(["oras", "tag", reference, version])
 
@@ -1001,7 +1021,17 @@ def promote(
             method="PATCH",
             data={"sha": revision, "force": False},
         )
+    # GitHub can serve the old ref for a short time after a move.
     final_tag = api.request(tag_path)
+    for delay in (5, 15, 30, 60):
+        if final_tag.get("object", {}).get("sha") == revision:
+            break
+        print(
+            f"::warning::release tag read is stale, rereading in {delay}s",
+            file=sys.stderr,
+        )
+        time.sleep(delay)
+        final_tag = api.request(tag_path)
     require(
         final_tag.get("object", {}).get("sha") == revision,
         "release source tag verification failed",
