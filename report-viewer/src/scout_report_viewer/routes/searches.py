@@ -17,6 +17,7 @@ Single-report reads go through POST /api/reports/read (see routes/reports.py).
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -36,7 +37,7 @@ from fastapi import (
     status,
 )
 
-from .. import cache, kube, metrics, progress, trino_client
+from .. import cache, kube, loads, metrics, progress, trino_client
 from ..actions import (
     ActionDescriptor,
     current_catalog,
@@ -190,9 +191,14 @@ async def create_search(
     project its own match evidence, so no extra read. An empty `sample` means
     an empty cohort; `GET /rows` reports the real total.
 
-    With the cache on, the whole cohort is loaded here and cached for the
-    viewer's `GET /rows`, so a search that has to scan every row to find its
-    first ones (an ORDER BY) scans once, not twice.
+    With `defer_sample`, the SQL is only checked (a LIMIT 0 read, which plans
+    but scans nothing) and saved, and with the cache on its cohort loads in the
+    background (`loads`), so chat can show the viewer while Trino runs. The
+    sample comes from `GET /{id}/sample`.
+
+    Otherwise, with the cache on, the whole cohort is loaded here and cached
+    for the viewer's `GET /rows`, so a search that has to scan every row to find
+    its first ones (an ORDER BY) scans once, not twice.
 
     Refinement: when the LLM wants to narrow a search, it writes a new
     `POST /searches` call with the original conditions plus the new
@@ -201,23 +207,19 @@ async def create_search(
     """
     sql = _wrap_sql(body.sql)
     search_id = new_search_id()
+    id_column = "primary_report_identifier"
 
-    async def run_sample(query: str) -> tuple[list[str], list[dict[str, Any]]]:
-        # A fresh handle per attempt; a retry cannot reuse a cancelled one.
-        handle = trino_client.QueryHandle()
-        with metrics.time_trino("create_sample_query"):
-            # safe: LLM-authored SQL wrapped as subquery, OPA is the AuthZ boundary
-            return await trino_client.cancel_on_disconnect(
-                request.receive,
-                # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-                trino_client.execute(query, user=user.sub, handle=handle),
-                handle,
-            )
-
-    # The sample query doubles as SQL validation: errors surface here before
-    # we persist anything.
+    # Checking or sampling the SQL doubles as validation: errors surface here
+    # before anything is saved.
     try:
-        if cache.enabled():
+        if body.defer_sample:
+            scored_sql, _ = with_evidence(sql)
+            columns, sample_rows, _, _ = await _run_with_fallback(
+                _sample_runner(request, user.sub),
+                f"SELECT s.* FROM ({scored_sql}) s LIMIT 0",
+                f"SELECT s.* FROM ({sql}) s LIMIT 0",
+            )
+        elif cache.enabled():
             # Always run: a cached result of the same SQL may predate rows that
             # match it now (a time-relative filter, say).
             found = await cache.lookup(
@@ -229,21 +231,15 @@ async def create_search(
                 item_id=search_id,
                 fresh=True,
             )
-            columns, rows, _, write = await _load_cohort(run_sample, sql, found)
+            columns, rows, _, write = await _load_cohort(
+                _sample_runner(request, user.sub), sql, found
+            )
             # The viewer asks for these rows as soon as the search returns.
             if write is not None:
                 await asyncio.gather(write, return_exceptions=True)
             sample_rows = rows[:_LLM_SAMPLE_ROWS]
         else:
-            # The LIMIT lives outside the saved sql so the LLM's own LIMIT is
-            # respected on later /rows reads.
-            scored_sql, _ = with_evidence(sql)
-            limit = f" s LIMIT {_LLM_SAMPLE_ROWS}"
-            columns, sample_rows, _, _ = await _run_with_fallback(
-                run_sample,
-                f"SELECT s.* FROM ({scored_sql}){limit}",
-                f"SELECT s.* FROM ({sql}){limit}",
-            )
+            columns, sample_rows = await _sample(request, sql, user.sub)
     except trino_client.ClientDisconnected:
         raise HTTPException(status_code=499, detail="client disconnected")
     except Exception as exc:
@@ -253,15 +249,87 @@ async def create_search(
             detail=f"trino query failed: {exc}",
         )
     _assert_required_projections(columns)
-    id_column = "primary_report_identifier"
 
-    # Evidence comes from the query's own predicates, evaluated by Trino in the
-    # sample query above, so no extra read and no whole-cohort count.
-    _drop_cols = _HEAVY_COLS | set(EV_COLUMNS)
+    stored = await store.insert_search(
+        search_id=search_id,
+        sql=sql,
+        owner_sub=user.sub,
+        match_terms=[],
+        match_diagnoses=[],
+        sql_explanation=body.sql_explanation or "",
+        owui_chat_id=body.owui_chat_id or "",
+    )
+    if body.defer_sample and loads.enabled():
+        await loads.start(
+            search_id,
+            user.sub,
+            functools.partial(_shared_load, search_id, sql, user.sub),
+        )
+
+    metrics.SEARCHES_CREATED.inc()
+    log.info(
+        "search created",
+        extra={
+            "search_id": stored["id"],
+            "empty": None if body.defer_sample else not sample_rows,
+            "id_column": id_column,
+            "user_sub": user.sub,
+        },
+    )
+    return _sample_response(
+        stored["id"], id_column, columns, sample_rows, pending=body.defer_sample
+    )
+
+
+def _sample_runner(
+    request: Request, user_sub: str
+) -> Callable[[str], Awaitable[tuple[list[str], list[dict[str, Any]]]]]:
+    async def run(query: str) -> tuple[list[str], list[dict[str, Any]]]:
+        # A fresh handle per attempt; a retry cannot reuse a cancelled one.
+        handle = trino_client.QueryHandle()
+        with metrics.time_trino("create_sample_query"):
+            # safe: LLM-authored SQL wrapped as subquery, OPA is the AuthZ boundary
+            return await trino_client.cancel_on_disconnect(
+                request.receive,
+                # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+                trino_client.execute(query, user=user_sub, handle=handle),
+                handle,
+            )
+
+    return run
+
+
+async def _sample(
+    request: Request, sql: str, user_sub: str
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """The first rows of `sql` with their evidence, read on their own. The
+    LIMIT lives outside the saved sql so the LLM's own LIMIT is respected on
+    later /rows reads."""
+    scored_sql, _ = with_evidence(sql)
+    limit = f" s LIMIT {_LLM_SAMPLE_ROWS}"
+    columns, rows, _, _ = await _run_with_fallback(
+        _sample_runner(request, user_sub),
+        f"SELECT s.* FROM ({scored_sql}){limit}",
+        f"SELECT s.* FROM ({sql}){limit}",
+    )
+    return columns, rows
+
+
+def _sample_response(
+    search_id: str,
+    id_column: str,
+    columns: list[str],
+    sample_rows: list[dict[str, Any]],
+    *,
+    pending: bool = False,
+) -> CreateSearchResponse:
+    """Chat's sample, with per-row evidence from the query's own predicates,
+    evaluated by Trino in the same read, so no extra read and no count."""
+    drop = _HEAVY_COLS | set(EV_COLUMNS)
     sample: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
     for r in sample_rows:
-        sample.append({k: v for k, v in r.items() if k not in _drop_cols})
+        sample.append({k: v for k, v in r.items() if k not in drop})
         codes = r.get("ev_dx_codes")
         evidence.append(
             {
@@ -274,35 +342,89 @@ async def create_search(
                 ),
             }
         )
-
-    stored = await store.insert_search(
-        search_id=search_id,
-        sql=sql,
-        owner_sub=user.sub,
-        match_terms=[],
-        match_diagnoses=[],
-        sql_explanation=body.sql_explanation or "",
-        owui_chat_id=body.owui_chat_id or "",
-    )
-
-    metrics.SEARCHES_CREATED.inc()
-    log.info(
-        "search created",
-        extra={
-            "search_id": stored["id"],
-            "empty": not sample_rows,
-            "id_column": id_column,
-            "user_sub": user.sub,
-        },
-    )
-
     return CreateSearchResponse(
-        id=stored["id"],
+        id=search_id,
         id_column=id_column,
         view_url=_view_url(search_id),
-        columns=[c for c in columns if c not in _drop_cols],
+        columns=[c for c in columns if c not in drop],
         sample=sample,
         evidence=evidence,
+        sample_pending=pending,
+    )
+
+
+async def _shared_load(
+    search_id: str, sql: str, user_sub: str, progress_key: str, attempt: loads.Attempt
+) -> tuple[list[str], list[dict[str, Any]], bool, str | None]:
+    """A new search's cohort, loaded once in the background for chat's sample
+    and the viewer (`loads`)."""
+    found = await cache.lookup(
+        "rows",
+        user_sub,
+        sql,
+        None,
+        settings.max_cohort_rows,
+        item_id=search_id,
+        fresh=True,
+    )
+
+    async def run(query: str) -> tuple[list[str], list[dict[str, Any]]]:
+        handle = attempt.new_handle()
+        with metrics.time_trino("load_query"):
+            # safe: LLM-authored SQL wrapped as subquery, OPA is the AuthZ boundary
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+            return await trino_client.execute(
+                query,
+                user=user_sub,
+                progress_key=progress_key,
+                handle=handle,
+                first_rows=loads.FIRST_ROWS,
+            )
+
+    columns, rows, truncated, write = await _load_cohort(run, sql, found)
+    if write is not None:
+        await asyncio.gather(write, return_exceptions=True)
+    return columns, rows, truncated, found.fingerprint
+
+
+@router.get("/{search_id}/sample", response_model=CreateSearchResponse)
+async def get_search_sample(
+    search_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    store: SearchStore = Depends(get_store),
+) -> CreateSearchResponse:
+    """Chat's sample of a search created with `defer_sample`: its first rows
+    and their match evidence, as soon as they exist. Waits on the search's
+    shared load; with none, reads just those rows itself."""
+    ds = await store.get_search(search_id, owner_sub=user.sub)
+    if ds is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="search not found"
+        )
+    try:
+        first = None
+        if loads.enabled():
+            first = await loads.wait_first(search_id, user.sub, request.receive)
+        if first is not None:
+            columns, sample_rows = first["columns"], first["rows"][:_LLM_SAMPLE_ROWS]
+        else:
+            columns, sample_rows = await _sample(request, ds["sql"], user.sub)
+    except loads.LoadCancelled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="the search was cancelled in the viewer",
+        )
+    except trino_client.ClientDisconnected:
+        raise HTTPException(status_code=499, detail="client disconnected")
+    except Exception as exc:
+        log.warning("search sample failed", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"trino query failed: {exc}",
+        )
+    return _sample_response(
+        search_id, "primary_report_identifier", columns, sample_rows
     )
 
 
@@ -761,6 +883,19 @@ async def _cohort(
     cap = settings.max_cohort_rows
     token = progress.valid_token(progress_id)
     progress_key = _progress_key(search_id, user.sub, token) if token else None
+    # A search's own load is newer than any cached result of the same SQL.
+    if loads.enabled() and not uploaded_ids:
+        try:
+            shared = await loads.wait_rows(search_id, user.sub, request.receive)
+        except trino_client.ClientDisconnected:
+            raise HTTPException(status_code=499, detail="client disconnected")
+        except loads.LoadFailed as exc:
+            raise _rows_query_error(exc, "rows")
+        if shared is not None:
+            rows = await asyncio.to_thread(
+                cache.unpack_rows, shared["columns"], shared["rows"]
+            )
+            return shared["columns"], rows, shared["truncated"]
     found = await cache.lookup(
         "rows", user.sub, source_sql, uploaded_ids, cap, item_id=search_id
     )
@@ -886,12 +1021,16 @@ async def get_search_progress(
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Live Trino stats for the `/rows` query started with the same
-    `progress_id`, polled by the SPA's loading indicator. Empty when that
-    query is not running."""
+    `progress_id`, polled by the SPA's loading indicator, or for the search's
+    shared load that `/rows` is waiting on. Empty when neither is running."""
     token = progress.valid_token(progress_id)
-    if token is None:
-        return {}
-    return progress.get(_progress_key(search_id, user.sub, token)) or {}
+    if token is not None:
+        own = progress.get(_progress_key(search_id, user.sub, token))
+        if own:
+            return own
+    if loads.enabled():
+        return await loads.get_progress(search_id, user.sub) or {}
+    return {}
 
 
 @router.get("/{search_id}/accessions")

@@ -123,6 +123,15 @@ class CreateSearchRequest(BaseModel):
             "reading raw SQL."
         ),
     )
+    defer_sample: bool = Field(
+        default=False,
+        description=(
+            "Return as soon as the SQL is checked and saved, with "
+            "`sample_pending` set, and read the sample from "
+            "`GET /searches/{id}/sample`. The search's rows load in the "
+            "background meanwhile, and the viewer shows that load."
+        ),
+    )
     owui_chat_id: str | None = Field(
         default=None,
         description=(
@@ -235,6 +244,8 @@ class CreateSearchResponse(BaseModel):
     # Parallel-indexed to `sample`. Each item is {id_column: value,
     # matched_on, positive_evidence, negative_evidence, matched_diagnoses}.
     evidence: list[dict[str, Any]]
+    # The sample is to be read from GET /searches/{id}/sample.
+    sample_pending: bool = False
 
 
 class SearchMeta(BaseModel):

@@ -216,17 +216,21 @@ def _connect(user: str | None) -> Iterator[Any]:
 _FETCH_BATCH = 1000
 
 
-def _fetch(cur: Any, max_rows: int | None, progress_key: str | None) -> list[list[Any]]:
-    """Read up to `max_rows`, publishing the count read so far to `progress_key`."""
+def _fetch(
+    cur: Any, max_rows: int | None, progress_key: str | None, first_rows: int = 0
+) -> list[list[Any]]:
+    """Read up to `max_rows`, publishing the count read so far to `progress_key`,
+    and with `first_rows`, the first that many rows as soon as they are read."""
     rows: list[list[Any]] = []
     while max_rows is None or len(rows) < max_rows:
-        want = (
-            _FETCH_BATCH
-            if max_rows is None
-            else min(_FETCH_BATCH, max_rows - len(rows))
-        )
+        want = first_rows if first_rows and not rows else _FETCH_BATCH
+        if max_rows is not None:
+            want = min(want, max_rows - len(rows))
         batch = cur.fetchmany(want)
         rows.extend(batch)
+        if progress_key and first_rows and len(rows) == len(batch):
+            columns = [d[0] for d in cur.description] if cur.description else []
+            progress.first_rows(progress_key, columns, rows[:first_rows])
         if progress_key and batch:
             progress.fetched(progress_key, len(rows))
         if len(batch) < want:
@@ -241,6 +245,7 @@ def _execute_sync(
     progress_key: str | None = None,
     handle: QueryHandle | None = None,
     max_rows: int | None = None,
+    first_rows: int = 0,
 ) -> tuple[list[str], list[list[Any]]]:
     with _connect(user) as conn:
         cur = conn.cursor(
@@ -266,7 +271,7 @@ def _execute_sync(
             if max_rows is None and progress_key is None:
                 rows = cur.fetchall()
             else:
-                rows = _fetch(cur, max_rows, progress_key)
+                rows = _fetch(cur, max_rows, progress_key, first_rows)
                 if max_rows is not None and len(rows) == max_rows:
                     # Stop the rest of the scan; nothing will read it.
                     try:
@@ -321,6 +326,7 @@ async def execute(
     progress_key: str | None = None,
     handle: QueryHandle | None = None,
     max_rows: int | None = None,
+    first_rows: int = 0,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Run `sql` against Trino. `params` is bound positionally (`?`).
 
@@ -328,7 +334,8 @@ async def execute(
     cancelled after them.
 
     With `progress_key`, live Trino stats are published there for the
-    duration of the query (see `progress`).
+    duration of the query (see `progress`), and with `first_rows`, the
+    first that many rows as soon as they are read (`progress.first`).
 
     Lists/tuples bind as Trino ARRAY values, so prefer
     `WHERE contains(?, col)` over `WHERE col IN (...)` for matching a
@@ -337,7 +344,14 @@ async def execute(
     """
     try:
         columns, raw_rows = await asyncio.to_thread(
-            _execute_sync, sql, user, params, progress_key, handle, max_rows
+            _execute_sync,
+            sql,
+            user,
+            params,
+            progress_key,
+            handle,
+            max_rows,
+            first_rows,
         )
     finally:
         if progress_key:
