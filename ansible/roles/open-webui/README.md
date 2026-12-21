@@ -164,6 +164,9 @@ open_webui_task_model_id: 'gemma4-31b-long:latest'
 # Link Sanitizer allowlist (defaults to server_hostname)
 open_webui_link_sanitizer_internal_domains: 'example.com,trusted.partner.com'
 
+# How long chat waits for one report-viewer call, such as a search's scan (10 to 600 s)
+open_webui_report_viewer_timeout_seconds: 600
+
 # Customize a Scout Explorer model
 scout_models:
   - base: gemma4:31b

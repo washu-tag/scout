@@ -759,15 +759,22 @@ async def _cohort(
     source_sql = ds["sql"]
     uploaded_ids = ds.get("uploaded_ids")
     cap = settings.max_cohort_rows
+    token = progress.valid_token(progress_id)
+    progress_key = _progress_key(search_id, user.sub, token) if token else None
     found = await cache.lookup(
         "rows", user.sub, source_sql, uploaded_ids, cap, item_id=search_id
     )
     if found.value is not None:
         cached = found.value
-        rows = cache.unpack_rows(cached["columns"], cached["rows"])
+        with metrics.time_step("cache_unpack"):
+            rows = await asyncio.to_thread(
+                cache.unpack_rows, cached["columns"], cached["rows"]
+            )
+        if progress_key:
+            progress.report(progress_key, {"state": "FINISHED"})
+            progress.fetched(progress_key, len(rows))
+            progress.finish(progress_key)
         return cached["columns"], rows, cached["truncated"]
-    token = progress.valid_token(progress_id)
-    progress_key = _progress_key(search_id, user.sub, token) if token else None
 
     async def run(query: str) -> tuple[list[str], list[dict[str, Any]]]:
         # A fresh handle per attempt; a retry cannot reuse a cancelled one.
@@ -853,13 +860,16 @@ async def get_search_rows(
     fetches report text per-row via /reports/read on expand. A cohort larger
     than the cap is truncated with `truncated=true`. One Trino scan; no
     sort/filter/pagination params."""
-    ds = await store.get_search(search_id, owner_sub=user.sub)
-    if ds is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="search not found",
+    with metrics.time_step("rows_handler"):
+        ds = await store.get_search(search_id, owner_sub=user.sub)
+        if ds is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="search not found",
+            )
+        columns, rows, truncated = await _cohort(
+            request, search_id, ds, user, progress_id
         )
-    columns, rows, truncated = await _cohort(request, search_id, ds, user, progress_id)
     return RowsResponse(
         id=search_id,
         columns=columns,
