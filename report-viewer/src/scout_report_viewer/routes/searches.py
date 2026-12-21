@@ -767,7 +767,9 @@ async def _cohort(
     if found.value is not None:
         cached = found.value
         with metrics.time_step("cache_unpack"):
-            rows = cache.unpack_rows(cached["columns"], cached["rows"])
+            rows = await asyncio.to_thread(
+                cache.unpack_rows, cached["columns"], cached["rows"]
+            )
         if progress_key:
             progress.report(progress_key, {"state": "FINISHED"})
             progress.fetched(progress_key, len(rows))

@@ -345,11 +345,17 @@ async def execute(
     from . import metrics  # metrics imports this module
 
     with metrics.time_step("to_rows"):
-        dict_rows = [
-            {col: _normalize(raw_rows[i][j]) for j, col in enumerate(columns)}
-            for i in range(len(raw_rows))
-        ]
+        # Seconds of CPU on a large result; off the event loop, so other
+        # requests are served meanwhile.
+        dict_rows = await asyncio.to_thread(_to_rows, columns, raw_rows)
     return columns, dict_rows
+
+
+def _to_rows(columns: list[str], raw_rows: list[list[Any]]) -> list[dict[str, Any]]:
+    return [
+        {col: _normalize(raw_rows[i][j]) for j, col in enumerate(columns)}
+        for i in range(len(raw_rows))
+    ]
 
 
 async def execute_with_timeout(
