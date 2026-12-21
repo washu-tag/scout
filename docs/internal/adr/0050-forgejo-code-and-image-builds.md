@@ -1,4 +1,4 @@
-# ADR 0049: Forgejo for Code and Image Builds
+# ADR 0050: Forgejo for Code and Image Builds
 
 **Date:** 2026-11
 **Status:** Proposed. Work in progress: this records the decisions made so far in a
@@ -33,6 +33,9 @@ Requirements:
   of a host.
 - Packages and images are stored in a MinIO bucket, not on Forgejo's volume.
 - Forgejo's Keycloak client ships as a realm fragment (ADR 0037).
+- Both charts limit egress for every pod in their namespaces, and their
+  `pluggable_apps` entries set `own_egress_policy`, so an air-gapped site's staging
+  guard doesn't widen their policies.
 
 ### Auth
 
@@ -40,14 +43,39 @@ Requirements:
   login page redirects straight to Scout sign-in, and Forgejo's own password login
   is off. A Forgejo user is created on first sign-in, for members of `forgejo-user`.
   Members of `forgejo-admin` are Forgejo admins.
-- **Git and read-only API with a Scout token.** A request carrying a Scout bearer
-  token goes to a git-gate sidecar, an oauth2-proxy that validates the token and
-  names the user in a header. Forgejo trusts that header (reverse-proxy auth). The
-  route covers git, `GET` on the API and build-log downloads. Writes through the API
-  are refused. Forgejo trusts the header from any source, so every other route
-  strips it.
-- **Machine clients.** The registry, runners and package uploads have a route
-  without oauth2-proxy, and Forgejo authenticates them itself.
+- **Only the web UI from outside.** Everything on the public listener is behind
+  oauth2-proxy. git, the registry, the runner API and package uploads are served
+  only on Traefik's internal listener, which the load balancer doesn't publish. No
+  git remote, Docker login or Forgejo token works from a laptop.
+- **Notebook git and read-only API with a Scout token.** Notebooks (JupyterLab,
+  VS Code and their terminals) pin Forgejo's host to the internal listener's Service
+  and may reach it through their egress policy. A request whose credential is a
+  Scout token, as a Bearer or as the Basic password after the user name `scout`, goes
+  to a git-gate sidecar, an oauth2-proxy that checks the token and names the user in
+  a header. Forgejo trusts that header (reverse-proxy auth). The route covers git,
+  `GET` on the API and build-log downloads, so Claude in a notebook can push and
+  read builds. Writes through the API are refused. Forgejo trusts the header from
+  any source, so every other route strips it.
+- **What the gate checks.** The token must carry audience `forgejo` and be in one
+  of the groups whose tier roles grant `forgejo-user` (a `scout_groups` claim from
+  the `forgejo-audience` scope; group membership needs no scope mappings). Then a
+  second Traefik forwardAuth sends it to Keycloak's userinfo endpoint, which refuses
+  it once its sign-in session has ended. Signing out of Scout, an admin ending the
+  session or disabling the user therefore cuts git off on the next request, not at
+  token expiry. Groups are read from the token, so removal from them applies within
+  minutes, at the next token refresh. Every git request costs one userinfo call.
+- **`git-credential-scout`**, in the scout SDK, gives git the user's Scout token
+  from JupyterHub, which keeps it refreshed (ADR 0024). The jupyter role sets it as
+  the only credential helper for Forgejo's host (`jupyter_forgejo_url`), so nothing
+  is stored in the notebook.
+- **The git challenge.** git asks for credentials only after a 401 offering Basic
+  auth. A git request with no credentials, or with any credential that isn't a
+  Scout token, goes to Forgejo's machine route, where Forgejo checks it itself.
+- **Machine clients inside the cluster.** Runners and nodes pulling images use the
+  internal listener too. Forgejo's machine route (registry, runner API, package
+  uploads, git with Forgejo tokens) exists only there. Runners pin Forgejo's host to
+  the listener's Service, and the traefik role points each node's `/etc/hosts` at
+  it.
 - **Image push.** Forgejo's built-in Actions token can't push packages, an upstream
   limit still present in the newest release. A loop gives every user a personal
   `REGISTRY_TOKEN` Actions secret instead. Token rotation isn't handled yet.
@@ -60,8 +88,8 @@ Requirements:
 ### Builds
 
 - **Runners.** Each job runs in a fresh pod with rootless BuildKit, with no
-  privileged containers. A NetworkPolicy limits egress to DNS, Traefik and the
-  listed proxy addresses. No Docker-in-Docker in Jupyter.
+  privileged containers. A NetworkPolicy limits egress to DNS, Traefik's internal
+  listener and the listed proxy addresses. No Docker-in-Docker in Jupyter.
 - **One shared workflow** in a public `scout/ci` repo that each user repo calls.
   Users can also write their own workflows. It builds the repo's root Dockerfile,
   or uses repo2docker when there is none.
@@ -81,17 +109,27 @@ Requirements:
 
 ### Code from GitHub
 
-- **One-time imports, from GitHub only.** `ALLOWED_DOMAINS` lists the GitHub hosts,
-  and `ALLOW_LOCALNETWORKS` stays off, so an import can't reach in-cluster or
+- **Imports and pull mirrors, from GitHub only.** `ALLOWED_DOMAINS` lists the GitHub
+  hosts, and `ALLOW_LOCALNETWORKS` stays off, so neither can reach in-cluster or
   internal addresses. An imported repo is an ordinary repo, and its builds run.
-- **No mirrors.** A pull mirror comes with Actions off, so it can't build. With
-  mirrors on, the API still created push mirrors even with `DISABLE_NEW_PUSH` set.
-  With mirrors off, Forgejo refuses push mirrors.
-- **Nothing is pushed out.** Push mirrors and webhooks are off, and runners can't
-  reach GitHub.
+- **Pull mirrors keep upstream code current**, such as a model's GitHub repo that
+  keeps releasing. Forgejo fetches on its mirror interval or when a user presses
+  Synchronize now. A mirror is read-only and comes with Actions off, so it can't
+  build: a user forks it to change or build it, and brings later upstream changes
+  into the fork.
+- **Nothing is pushed out.** Push mirrors are off (`DISABLE_NEW_PUSH`), and since
+  their API still created them with mirrors on, Traefik refuses that API on every
+  listener. Webhooks are off, and runners can't reach GitHub. Squid can't tell a
+  fetch from a push inside HTTPS, so this rests on nothing that can reach the
+  Forgejo port ever pushing.
 - **The import page** shows only the Git and GitHub sources. A CSS rule in Forgejo's
   header template hides the rest. It only changes the page; the allowlist does the
   blocking.
+- **Imports leave by one route a site opens.** The Forgejo pod's egress policy allows
+  DNS, its database, package storage, Keycloak through Traefik, and nothing outside
+  the cluster. An air-gapped site sends imports and mirror syncs through Squid's
+  Forgejo port, which allows only `squid_forgejo_domains`. A connected site lists the
+  addresses they may reach. With neither, imports and syncs fail.
 
 ### Launchpad
 
@@ -108,8 +146,19 @@ Forgejo opens framed beside the rail with deep links (ADR 0042).
 - Nothing cleans up old images and packages, so the MinIO bucket only grows.
 - The inline cache covers only the final build stage, so multi-stage builds rebuild
   their earlier stages.
-- Forgejo upgrades have to recheck the header template, the CSS rule and the
-  reverse-proxy settings.
+- Forgejo upgrades have to recheck the header template, the CSS rule, the
+  reverse-proxy settings and whether push mirrors have gained another way in.
+- Changing the header template or the git gate's settings changes only a ConfigMap,
+  and the Forgejo pod doesn't restart for that: the upstream chart's pod annotations
+  aren't templated, so no checksum can be added. A deploy that changes them needs a
+  `kubectl rollout restart`.
+- A site running Forgejo turns on Traefik's internal listener, which changes Scout's
+  core Traefik setup and every node's `/etc/hosts`. Runners, nodes and notebooks
+  reach Forgejo's host on that listener, not the public address.
+- People can't use git or Docker against Forgejo from their own machines. Code comes
+  in through notebooks, imports and mirrors.
+- Pull mirrors make regular requests to GitHub, and a mirror whose upstream is
+  compromised pulls the bad commits in on its next sync.
 - Settings removed from the chart can stay live in `app.ini` on Forgejo's volume,
   and stale keys can stay in Secrets written with `stringData`. A removed setting
   has to be checked on a running site.
@@ -124,9 +173,25 @@ Forgejo opens framed beside the rail with deep links (ADR 0042).
   it. The per-user token keeps their own namespaces.
 - **Registry cache export.** Raced the image push in Forgejo's registry (see
   Builds).
-- **Pull mirrors from GitHub.** No builds, and they opened push mirrors over the API
-  (see Code from GitHub).
+- **One-time imports only.** Users would have to import a repo again to pick up
+  upstream changes. Pull mirrors are on instead, with the push-mirror API blocked.
 - **A Claude skill for builds.** Not needed. Claude can use the REST API directly.
+- **git from laptops with a Scout token.** Built and tested on dev02 in December
+  2026, then deferred: the team chose to keep git inside the cluster for now. The
+  work is on the `feat/forgejo-main` branch (commits `c11ee503`, `53bb9326`) for when
+  it comes back. What was tested:
+  - *A token page* on Forgejo's host, behind oauth2-proxy, issuing a short Keycloak
+    token (public client, PKCE, no refresh token, audience `forgejo` only) to paste
+    as git's password. Clone and push worked; the git gate's group check, revoking a
+    single token, and Scout sign-out all cut git off on the next request.
+  - *macOS* takes at most 1024 bytes at a terminal prompt, and a token is about
+    1066, so the page gave Mac users a command that saved the token from the
+    clipboard with `git credential approve`. Dropping unneeded claims or signing with
+    ES256 could bring a token under the limit.
+  - *`git-credential-scout` on a laptop* signing in through the browser (loopback
+    redirect) and refreshing on its own. Works, but needs an install on every laptop.
+  - *git-credential-oauth* with Forgejo's own OAuth2 provider. Not chosen: after a
+    Scout sign-in, Forgejo issues its own token, which skips Scout's checks.
 
 ## Open Questions
 
@@ -134,15 +199,31 @@ Nothing above is settled. These are the known gaps.
 
 - **Auth review.** Check the decisions against the goal: users and Claude push code,
   read build logs and create the Container Service command easily.
-- **External access.** Should `git.<domain>` work as a git remote from outside
-  Scout? Options: full access, push only, inside the cluster only.
+- **Tracing a token.** The gate can log the user but not the token's session ID,
+  and Keycloak doesn't save userinfo events by default.
+- **Sites whose DNS answers Keycloak's host from outside the cluster** need the
+  `upstream.global.hostAliases` setting in the chart's values, or Forgejo can't
+  start.
+- **Forgejo tokens inside the cluster.** The internal listener is reachable from any
+  pod, and its machine route takes Forgejo's own tokens, so a notebook could use a
+  personal access token there. Turning off personal access tokens, or a
+  NetworkPolicy on Traefik limiting the machine route to runners and nodes, would
+  close it.
+- **Push mirrors through the web UI.** Only the API is blocked at Traefik. That the
+  settings page refuses them with `DISABLE_NEW_PUSH` still needs checking on a
+  running site.
+- **The mirror interval.** Forgejo's default is eight hours. A site may want it
+  longer, so that most updates come from Synchronize now.
+- **Coding agents, the Container Service and HuggingFace** (issue #1124). Claude in a
+  notebook's VS Code uses the notebook's git and API route; the Container Service and
+  HuggingFace aren't settled.
+- **A user removed from Scout's groups** keeps their Forgejo account, though git
+  and sign-in stop working for them.
 - **git-gate logging.** What it logs per request, and whether to trim it before
   production.
-- **GitHub imports on air-gapped sites.** Proposed: a second Squid port that only
-  Forgejo can use, with a proxy password, and Forgejo's `[proxy]` settings pointed
-  at it. Not built or tested. Until then, imports should be off by default and
-  turned on per site.
-- **Egress from Forgejo itself.** The Forgejo pod has no egress NetworkPolicy.
+- **GitHub imports and mirrors on air-gapped sites.** Squid's Forgejo port is built
+  but not yet tested end to end. Squid tells clients apart only by node address, so
+  pods' egress policies decide which reach the port.
 - **Images.** Visibility beyond "any signed-in user", cleanup rules, and more
   flexible tag and branch rules.
 - **Docker-in-Docker** as an option.
@@ -153,8 +234,8 @@ Nothing above is settled. These are the known gaps.
 - **XNAT.** Turning on Container Service, a pull secret for private images, a
   NetworkPolicy for its pods, a publish step in the SDK, an end-to-end test, and
   XNAT's own launchpad chip.
-- **Notebooks.** `git-credential-scout` in the SDK, opening repos in Scout's VS Code,
-  and starting a notebook from a built image.
+- **Notebooks.** Opening repos in Scout's VS Code, and starting a notebook from a
+  built image.
 
 ## Related
 

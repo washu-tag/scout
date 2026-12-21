@@ -30,17 +30,29 @@ ingress:
   annotations: {}
   middlewares:
     - kube-system-security-headers@kubernetescrd
-  # Scout's oauth2-proxy, in front of the web UI only. Git, registry, runner and package
-  # clients have no browser session and use a route without it (templates/ingress.yaml).
+  # Scout's oauth2-proxy, in front of everything served on the public listener.
   authMiddlewares:
     - kube-system-oauth2-proxy-error@kubernetescrd
     - kube-system-oauth2-proxy-auth@kubernetescrd
   # Sends /user/login straight to Scout sign-in, so users never see Forgejo's login page.
   ssoRedirect: true
+  # Traefik's listener for machines inside the cluster (the traefik role's
+  # traefik_internal_hosts). git, the registry, runners and package uploads are served
+  # only there.
+  internalEntryPoint: internal
 
 # Where Sign Out lands after Forgejo ends its own session, e.g. Scout's
 # https://auth.<domain>/oauth2/sign_out. Empty keeps Forgejo's default.
 signOutUrl: ''
+
+gitGate:
+  # Keycloak groups (full paths, from the token's scout_groups claim) that may use
+  # git. Keep in step with the groups whose tier roles the fragment grants
+  # forgejo-user (templates/keycloak.yaml).
+  allowedGroups: [/scout-user, /scout-admin]
+  # Asks Keycloak on every git request whether the token's sign-in session is still
+  # live, so signing out of Scout cuts git off.
+  sessionCheck: true
 
 # Keeps container images and other packages in an S3/MinIO bucket instead of on
 # Forgejo's volume. Changing it needs a restart of the Forgejo pod.
@@ -52,9 +64,29 @@ packageStorage:
   secretKey: ''
   useSSL: false
 
+# A forward proxy for repository imports, e.g. the staging node's Squid port for Forgejo
+# on an air-gapped site. Used only for the hosts migrations.ALLOWED_DOMAINS allows.
+importProxy:
+  url: ''
+
 networkPolicy:
   enabled: true
   traefikNamespace: kube-system
+  traefikPort: 8443
+  database:
+    namespace: scout-core
+    podLabels:
+      cnpg.io/cluster: postgresql-cluster
+  packageStorage:
+    namespace: scout-data
+    podLabels:
+      v1.min.io/tenant: scout
+    port: 9000
+  # The proxy's addresses, required with importProxy.url.
+  importProxyCIDRs: []
+  # Where imports may connect directly on 443, for a site without importProxy. Empty
+  # blocks direct imports.
+  importCIDRs: []
 
 # Runs the jobs below, which call the Forgejo API as its admin.
 apiClientImage: curlimages/curl:8.23.0
@@ -77,6 +109,14 @@ upstream:
   fullnameOverride: forgejo
   test:
     enabled: false
+  # Forgejo and its git gate fetch Keycloak's discovery document at its public host,
+  # and forgejo-egress allows that only through Traefik. Where the cluster's DNS
+  # answers that host with an address outside the cluster (a VPN or split-horizon
+  # resolver), pin it to Traefik's Service ClusterIP:
+  #   global:
+  #     hostAliases:
+  #       - ip: <kubectl -n kube-system get svc traefik -o jsonpath='{.spec.clusterIP}'>
+  #         hostnames: [keycloak.<domain>]
   strategy:
     type: Recreate
   extraVolumes:
@@ -165,11 +205,14 @@ upstream:
         ENABLE_PUSH_CREATE_USER: true
         ENABLE_PUSH_CREATE_ORG: true
         DISABLE_MIGRATIONS: false
+      # Pull mirrors from GitHub keep imported code up to date. Push mirrors stay off:
+      # DISABLE_NEW_PUSH doesn't stop their API, so Traefik refuses it
+      # (templates/ingress.yaml).
       mirror:
-        ENABLED: false
-        DISABLE_NEW_PULL: true
+        ENABLED: true
+        DISABLE_NEW_PULL: false
         DISABLE_NEW_PUSH: true
-      # One-time imports from GitHub only.
+      # Imports and pull mirrors from GitHub only.
       migrations:
         ALLOWED_DOMAINS: github.com,*.github.com,*.githubusercontent.com
         ALLOW_LOCALNETWORKS: false

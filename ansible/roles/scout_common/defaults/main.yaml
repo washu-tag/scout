@@ -101,6 +101,8 @@ scout_monitoring_namespace: scout-monitoring
 
 # System namespaces (kept separate)
 traefik_namespace: kube-system
+# Container port of Traefik's internal listener (traefik role, traefik_internal_hosts).
+traefik_internal_port: 8444
 harbor_namespace: harbor
 
 # TLS provisioning mode: file | cert_manager
@@ -123,10 +125,11 @@ squid_letsencrypt_domains:
 
 # Squid forward proxy on the staging node for air-gapped clusters. Each kind of client
 # gets its own port and allowlist: identity providers (Keycloak), ACME (cert-manager),
-# and model gateways (notebooks, Open WebUI).
+# model gateways (notebooks, Open WebUI) and repository imports (Forgejo).
 squid_port: 3128
 squid_acme_port: 3129
 squid_llm_port: 3131
+squid_forgejo_port: 3132
 squid_proxy_host: >-
   {{ (hostvars[groups['staging'][0]].external_url | default(groups['staging'][0]))
      if (air_gapped | default(false) | bool
@@ -140,6 +143,9 @@ squid_acme_proxy_url: >-
      if squid_proxy_host | length > 0 else '' }}
 squid_llm_proxy_url: >-
   {{ ('http://' ~ squid_proxy_host ~ ':' ~ (hostvars[groups['staging'][0]].squid_llm_port | default(squid_llm_port)))
+     if squid_proxy_host | length > 0 else '' }}
+squid_forgejo_proxy_url: >-
+  {{ ('http://' ~ squid_proxy_host ~ ':' ~ (hostvars[groups['staging'][0]].squid_forgejo_port | default(squid_forgejo_port)))
      if squid_proxy_host | length > 0 else '' }}
 
 # Staging guard (air-gapped): a NetworkPolicy in every namespace the deploy creates keeps

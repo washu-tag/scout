@@ -7,9 +7,12 @@
       - pluggable_app.state | default('present') in ['present', 'absent']
       - pluggable_app.state | default('present') == 'absent' or pluggable_app.chart | default('') | length > 0
       - pluggable_app.chart | default('') is not match('oci://') or pluggable_app.version is defined
+      - pluggable_app.own_egress_policy | default(false) is boolean
+      - not pluggable_app.own_egress_policy | default(false) or pluggable_app.namespace not in scout_namespaces
     fail_msg: >-
       Each pluggable_apps entry needs a name and a namespace, a chart unless state is absent,
-      and a version when the chart is an oci:// reference.
+      and a version when the chart is an oci:// reference. own_egress_policy is true or
+      false, and only for a namespace of the app's own.
     quiet: true
 
 - name: Remove the image policy for {{ pluggable_app.name }}
@@ -44,6 +47,7 @@
         tasks_from: namespace
       vars:
         ns: '{{ pluggable_app.namespace }}'
+        ns_owns_egress: '{{ pluggable_app.own_egress_policy | default(false) }}'
 
     - name: Create secrets for {{ pluggable_app.name }}
       kubernetes.core.k8s:
@@ -128,6 +132,7 @@
     helm_chart_ref: '{{ pluggable_app.chart | default(omit) }}'
     helm_chart_version: '{{ pluggable_app.version | default(omit) }}'
     helm_chart_namespace: '{{ pluggable_app.namespace }}'
+    ns_owns_egress: '{{ pluggable_app.own_egress_policy | default(false) }}'
     helm_chart_values: "{{ pluggable_app.get('values', {}) }}"
     helm_chart_timeout: "{{ pluggable_app.timeout | default('5m') }}"
     helm_chart_state: "{{ pluggable_app.state | default('present') }}"

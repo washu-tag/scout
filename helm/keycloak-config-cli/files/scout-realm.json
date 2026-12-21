@@ -1608,7 +1608,10 @@
       },
       {{- if eq (.Values.forgejoAudience | toString) "true" }}
       {{- /* Adds aud=forgejo to JupyterHub access tokens, so a notebook's git
-          credential helper can present the user's token to Forgejo's git gate. */}}
+          credential helper can present the user's token to Forgejo's git gate.
+          scout_groups lets the gate require the groups that grant forgejo-user.
+          Group membership isn't filtered by client scope, so this needs no
+          scope mappings, which keycloak-config-cli would manage realm-wide. */}}
       {
         "name": "forgejo-audience",
         "description": "Adds aud=forgejo to access tokens for clients pushing to Forgejo",
@@ -1627,6 +1630,21 @@
               "included.custom.audience": "forgejo",
               "id.token.claim": "false",
               "access.token.claim": "true",
+              "introspection.token.claim": "true",
+              "lightweight.claim": "false"
+            }
+          },
+          {
+            "name": "forgejo-groups-mapper",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-group-membership-mapper",
+            "consentRequired": false,
+            "config": {
+              "claim.name": "scout_groups",
+              "full.path": "true",
+              "id.token.claim": "false",
+              "access.token.claim": "true",
+              "userinfo.token.claim": "false",
               "introspection.token.claim": "true",
               "lightweight.claim": "false"
             }

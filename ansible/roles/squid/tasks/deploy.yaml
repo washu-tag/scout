@@ -1,8 +1,9 @@
 ---
 # Deploys Squid forward proxy as a system service on the staging node, with a port and
 # allowlist per kind of client: identity providers (Keycloak, from the server group's IdP
-# settings), ACME (cert-manager, from its TLS settings) and model gateways
-# (squid_llm_domains, for notebooks and Open WebUI).
+# settings), ACME (cert-manager, from its TLS settings), model gateways
+# (squid_llm_domains, for notebooks and Open WebUI) and repository imports
+# (squid_forgejo_domains, for Forgejo).
 
 - name: Read IdP configuration from production cluster
   ansible.builtin.set_fact:
@@ -35,6 +36,9 @@
       - name: llm
         port: '{{ squid_llm_port }}'
         domains: '{{ squid_llm_domains }}'
+      - name: forgejo
+        port: '{{ squid_forgejo_port }}'
+        domains: '{{ squid_forgejo_domains }}'
 
 - name: Compute the domains Squid allows on any port
   ansible.builtin.set_fact:

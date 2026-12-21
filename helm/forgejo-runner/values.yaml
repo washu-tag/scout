@@ -1,8 +1,8 @@
 ---
 # The Forgejo the runners take jobs from, e.g. https://git.<domain>. Required.
 forgejoUrl: ''
-# Pins the Forgejo host to this address, e.g. Traefik's ClusterIP, so runners reach it
-# inside the cluster when its name resolves somewhere else.
+# Pins the Forgejo host to the ClusterIP of Traefik's internal listener
+# (`kubectl -n kube-system get svc traefik-internal`), the only place runners reach it.
 forgejoAddress: ''
 # Secret with the instance runner registration token under `token`, from
 # `forgejo actions generate-runner-token` in the Forgejo pod.
@@ -31,7 +31,8 @@ buildEnv: {}
 networkPolicy:
   enabled: true
   traefikNamespace: kube-system
-  traefikPort: 8443
+  # The internal listener's container port (traefik_internal_port).
+  traefikPort: 8444
   # Other destinations builds may reach on 443, e.g. a staging node's registry and
   # package proxies.
   egressCIDRs: []

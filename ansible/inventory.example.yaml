@@ -120,6 +120,10 @@ staging:
     # Model gateways that notebooks and Open WebUI call through Squid's LLM port:
     # squid_llm_domains:
     #   - aiapi.wustl.edu
+    # Domains Forgejo imports and mirrors repositories from, through Squid's Forgejo port:
+    # squid_forgejo_domains:
+    #   - .github.com
+    #   - .githubusercontent.com
     # Squid serves only the production cluster nodes, found from each node's route to the
     # staging node. Set this to override them, e.g. behind NAT:
     # squid_client_cidrs:
@@ -278,6 +282,12 @@ k3s_cluster:
     # dcm4chee_db_storage_class: "local-database"  # PostgreSQL (high IOPS)
     # dcm4chee_openldap_storage_class: "local-database"  # LDAP data
     # dcm4chee_slapd_storage_class: "local-database"  # LDAP config
+
+    # For the Forgejo Pluggable App (ADR 0050): Traefik's internal listener, the only
+    # place git, runners and image pulls reach it, and notebook git as the user.
+    # traefik_internal_hosts: [git.example.com]
+    # keycloak_forgejo_audience: true
+    # jupyter_forgejo_url: https://git.example.com
 
     # Storage disk space - Size of persistent volume claims for each service
     postgres_storage_size: 100Gi

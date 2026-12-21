@@ -17,6 +17,13 @@ traefik_helm_job_timeout: 300
 # rather than a round number, and not 0s, which is the CVE-2024-28869 shape.
 traefik_read_timeout: 1h
 
+# Hostnames that only machines in the cluster use, e.g. the Forgejo Pluggable App's
+# git.<domain> for build runners and image pulls. When set, Traefik gets an `internal`
+# listener that the load balancer doesn't publish, with its own ClusterIP Service, and
+# every node resolves these names to that Service. Only routes that name the listener
+# are served on it.
+traefik_internal_hosts: []
+
 traefik_embeddable_frame_ancestors: 'https://chat.{{ server_hostname }} https://{{ server_hostname }}'
 # Inventory requirements depend on tls_mode:
 #

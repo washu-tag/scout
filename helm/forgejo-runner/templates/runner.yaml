@@ -7,11 +7,9 @@ spec:
   restartPolicy: Never
   automountServiceAccountToken: false
   enableServiceLinks: false
-  {{- with .Values.forgejoAddress }}
   hostAliases:
-    - ip: {{ . | quote }}
-      hostnames: [{{ get (urlParse $.Values.forgejoUrl) "host" | quote }}]
-  {{- end }}
+    - ip: {{ required "forgejoAddress is required" .Values.forgejoAddress | quote }}
+      hostnames: [{{ get (urlParse .Values.forgejoUrl) "host" | quote }}]
   securityContext:
     runAsUser: 1000
     runAsGroup: 1000
