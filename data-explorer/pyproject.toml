@@ -1,6 +1,6 @@
 [project]
 name = "data-explorer-app"
-version = "6.1.0"
+version = "0.0.dev0"
 description = "Scout Data Explorer: browse XNAT projects, subjects, sessions and scans inside Scout"
 requires-python = ">=3.12"
 dependencies = [

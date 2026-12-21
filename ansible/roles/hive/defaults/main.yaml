@@ -2,7 +2,7 @@
 # Default values for hive-metastore deployment
 
 hive_metastore_image_repository: ghcr.io/washu-tag/hive-metastore
-hive_metastore_image_tag: 6.1.0
+hive_metastore_image_tag: latest
 
 # Resource configuration (dev defaults - CI friendly)
 hive_resources_default:
