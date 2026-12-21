@@ -2,7 +2,7 @@
 
 This page is for Scout administrators. The per-user row filtering and column masking described in [Data Authorization](../user/data_authorization.md) are configured as attributes on each user's Keycloak account.
 
-Scout's authorization model is **attribute-driven**, not group-driven. Permissions are stored as attributes on each user's Keycloak account; you set them once per user and they take effect for every Trino-backed surface — Analytics, Notebooks, Chat.
+Scout's authorization model is **attribute-driven**, not group-driven. Permissions are stored as attributes on each user's Keycloak account; you set them once per user and they take effect for every Trino-backed surface — Analytics, Code, Chat.
 
 ## The shipped attributes
 

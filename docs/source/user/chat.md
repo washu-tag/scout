@@ -141,7 +141,7 @@ This is useful for:
 - Understanding how the AI interpreted your question
 - Learning SQL syntax for use in {ref}`Analytics <analytics>` SQL Lab
 - Debugging unexpected results
-- Adapting queries for {ref}`Notebooks <notebooks>`
+- Adapting queries for {ref}`Code <notebooks>`
 
 ### Creating Charts
 
@@ -274,7 +274,7 @@ feature. Scout users are authorized to see different subsets of the report data,
 so a shared conversation could expose results to a recipient who is not
 authorized to see them. To
 share findings, see whether {ref}`Scout Analytics <analytics>` or
-{ref}`Scout Notebooks <notebooks>` fits your need; each applies the viewer's own
+{ref}`Scout Code <notebooks>` fits your need; each applies the viewer's own
 data authorization.
 ```
 
@@ -284,7 +284,7 @@ data authorization.
 **Do not download chats containing PHI** unless you have appropriate authorization and secure storage. Downloaded chat files may contain patient identifiers, diagnosis codes, and other sensitive information extracted from query results.
 ```
 
-Because of these PHI concerns, consider whether {ref}`Scout Analytics <analytics>` or {ref}`Scout Notebooks <notebooks>` would meet your need instead.
+Because of these PHI concerns, consider whether {ref}`Scout Analytics <analytics>` or {ref}`Scout Code <notebooks>` would meet your need instead.
 
 ## Limitations
 
@@ -302,7 +302,7 @@ Scout Chat queries data in the Scout data lake only.
 For advanced analysis, consider:
 
 - **{ref}`Analytics <analytics>`**: Persistent visualizations, dashboards, and complex SQL
-- **{ref}`Notebooks <notebooks>`**: Statistical analysis, machine learning, and custom transformations
+- **{ref}`Code <notebooks>`**: Statistical analysis, machine learning, and custom transformations
 
 ### Model Limitations
 
@@ -339,5 +339,5 @@ If you see tool errors, contact your administrator.
 ## Additional Resources
 
 - **[Data Schema](../reference/dataschema.md)**: Available fields and their meanings
-- **[Scout interfaces](quickstart.md)**: Analytics, Notebooks, and other Scout services
+- **[Scout interfaces](quickstart.md)**: Analytics, Code, and other Scout services
 - **[Tips & Tricks](tips.md)**: General Scout usage tips

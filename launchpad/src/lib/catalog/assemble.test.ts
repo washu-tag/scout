@@ -70,8 +70,8 @@ const CLASSIC = {
       weight: 20,
     },
     {
-      id: 'notebooks',
-      title: 'Notebooks',
+      id: 'code',
+      title: 'Code',
       link: { subdomain: 'jupyter' },
       group: 'core',
       weight: 30,
@@ -146,7 +146,7 @@ describe('assemble on the classic page', () => {
     const core = model.rows[0].groups[0];
     assert.deepStrictEqual(
       core.chips.map((chip) => chip.id),
-      ['chat', 'analytics', 'notebooks'],
+      ['chat', 'analytics', 'code'],
     );
     assert.strictEqual(core.columns, 3);
     assert.partialDeepStrictEqual(core.footerLink, {
