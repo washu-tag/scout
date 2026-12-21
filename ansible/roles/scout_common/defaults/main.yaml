@@ -23,7 +23,7 @@ helm_chart_values_files: []
 
 # JupyterHub's singleuser image (scipy-notebook + trino-python-client + voila).
 scout_notebook_image_name: ghcr.io/washu-tag/scout-notebook
-scout_notebook_image_tag: latest
+scout_notebook_image_tag: 6.1.0
 
 # Shared OWUI DB name
 open_webui_database: openwebui
