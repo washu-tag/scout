@@ -17,7 +17,6 @@ const nextConfig: NextConfig = {
         headers: [
           { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
-          { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           {
             key: 'Permissions-Policy',
@@ -25,6 +24,11 @@ const nextConfig: NextConfig = {
           },
           { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
         ],
+      },
+      // The sign-out page runs in the shell's frames; its own policy names the frame ancestor.
+      {
+        source: '/((?!_scout/).*)',
+        headers: [{ key: 'X-Frame-Options', value: 'DENY' }],
       },
     ];
   },

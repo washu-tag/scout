@@ -70,6 +70,14 @@ spec:
               value: {{ .Values.auth.oauth2ProxySignOutUrl | quote }}
             {{- end }}
             {{- end }}
+            - name: SCOUT_SIGNOUT_HOSTS
+              value: {{ .Values.auth.signOutHosts | default (list) | toJson | quote }}
+            {{- $signOutEdge := toString .Values.auth.signOutEdge }}
+            {{- if not (has $signOutEdge (list "on-prem" "aws")) }}
+            {{- fail (printf "auth.signOutEdge must be on-prem or aws, not %q" $signOutEdge) }}
+            {{- end }}
+            - name: SCOUT_SIGNOUT_EDGE
+              value: {{ $signOutEdge | quote }}
             - name: LAUNCHPAD_CATALOG_DIRS
               value: "/app/config/catalog{{ if .Values.catalog.discovery.enabled }}:/app/config/discovered{{ end }}"
             {{- with include "launchpad.checkedName" (list .Values.productName "productName") }}

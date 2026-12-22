@@ -67,6 +67,34 @@ describe('loadCatalog', () => {
     assert.match(messages, /not a \.yaml\/\.yml key/);
   });
 
+  it('adds the problems of auth.signOutHosts to the catalog diagnostics', async () => {
+    const saved = process.env.SCOUT_SIGNOUT_HOSTS;
+    const realWarn = console.warn;
+    const warnings: string[] = [];
+    console.warn = (line: string) => warnings.push(line);
+    try {
+      await fs.writeFile(path.join(tmpDir, 'good.yaml'), chipYaml('alpha'));
+      process.env.LAUNCHPAD_CATALOG_DIRS = tmpDir;
+      process.env.SCOUT_SIGNOUT_HOSTS =
+        '[{"label":"reports","signOut":"report-viewer"},{"label":"lake","signOut":"nope"}]';
+      const catalog = await loadCatalog();
+      assert.deepStrictEqual(catalog.diagnostics, [
+        {
+          source: 'SCOUT_SIGNOUT_HOSTS',
+          subject: 'lake',
+          message: 'unknown signOut value; no sign-out frame',
+        },
+      ]);
+      assert.deepStrictEqual(warnings, [
+        '[catalog] SCOUT_SIGNOUT_HOSTS (lake): unknown signOut value; no sign-out frame',
+      ]);
+    } finally {
+      console.warn = realWarn;
+      if (saved === undefined) delete process.env.SCOUT_SIGNOUT_HOSTS;
+      else process.env.SCOUT_SIGNOUT_HOSTS = saved;
+    }
+  });
+
   it('loads what it can and reports an unreadable directory', async () => {
     await fs.writeFile(path.join(tmpDir, 'good.yaml'), chipYaml('alpha'));
     process.env.LAUNCHPAD_CATALOG_DIRS = `${path.join(tmpDir, 'absent')}:${tmpDir}`;

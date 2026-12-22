@@ -221,6 +221,7 @@
           icon: chat
           tone: emerald
           link: { subdomain: chat }
+          signOut: open-webui
           sandbox: true
           group: core
           weight: 10

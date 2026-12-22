@@ -32,12 +32,23 @@ metadata:
         "UserInfoEndpoint": "${keycloak_realm_url}/protocol/openid-connect/userinfo",
         "SecretName": "alb-oidc-keycloak"
       }
+    # /_scout/signout answers the launchpad's sign-out page (its script ends this
+    # host's app login), behind the same OIDC check as the rest of the host.
+    # ${server_hostname} in the page is the launchpad's host.
+    alb.ingress.kubernetes.io/actions.scout-signout: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/html","statusCode":"200","messageBody":"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Signing out</title><script src=\"https://${server_hostname}/_scout/signout.js\"></script></head><body></body></html>"}}'
 spec:
   ingressClassName: alb
   rules:
     - host: 'temporal.${server_hostname}'
       http:
         paths:
+          - path: /_scout/signout
+            pathType: Exact
+            backend:
+              service:
+                name: scout-signout
+                port:
+                  name: use-annotation
           - path: /
             pathType: Prefix
             backend:

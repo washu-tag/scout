@@ -1,0 +1,125 @@
+---
+# The Ansible lane's sign-out settings: the launchpad's end address (Keycloak's logout,
+# then oauth2-proxy's sign-out) and its /_scout/signout route, the chip field signOut
+# per role, the app login lifetimes of Superset and Grafana, and JupyterHub stopping
+# the user's servers on logout. The templates render with the role defaults and
+# placeholder secrets; tasks files are read as data, so a value that names a
+# variable is compared with that reference.
+- name: Check the sign-out settings of the Ansible lane
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../../../group_vars/all/versions.yaml
+    - ../../../roles/scout_common/defaults/main.yaml
+    - ../../../roles/launchpad/defaults/main.yaml
+    - ../../../roles/superset/defaults/main.yaml
+    - ../../../roles/grafana/defaults/main.yaml
+    - ../../../roles/jupyter/defaults/main.yaml
+  vars:
+    roles_dir: '{{ playbook_dir }}/../../../roles'
+    keycloak_jupyterhub_client_secret: placeholder
+    # A fact the jupyter role sets before it renders its values.
+    scout_knowledge_notebook_skill_files: []
+    # A task's value that names a variable, as the tasks file holds it.
+    ref_open: '{{ "{" }}{{ "{" }} '
+    ref_close: ' {{ "}" }}{{ "}" }}'
+  tasks:
+    # scout_common's default reads the inventory's server group; a fact outranks it.
+    - name: Name the server host
+      ansible.builtin.set_fact:
+        server_hostname: scout.example.org
+
+    - name: Require the launchpad's end address to end Keycloak's login, then oauth2-proxy's
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - >-
+            launchpad_signout_url ==
+            'https://keycloak.scout.example.org/realms/scout/protocol/openid-connect/logout'
+            ~ '?client_id=launchpad'
+            ~ '&post_logout_redirect_uri=https://auth.scout.example.org/oauth2/sign_out'
+          - launchpad_signout_url.endswith('post_logout_redirect_uri=' ~ oauth2_proxy_signout_url)
+
+    - name: Read the launchpad's Helm values from its deploy tasks
+      ansible.builtin.set_fact:
+        launchpad_values: >-
+          {{ (lookup('file', roles_dir ~ '/launchpad/tasks/deploy.yaml') | from_yaml)
+             | selectattr('vars', 'defined')
+             | selectattr('vars.helm_chart_values', 'defined')
+             | map(attribute='vars.helm_chart_values') | first }}
+
+    - name: Require the launchpad to get the end address and the on-prem sign-out route
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - launchpad_values.auth.oauth2ProxySignOutUrl == ref_open ~ 'launchpad_signout_url' ~ ref_close
+          - launchpad_values.signoutRoute.enabled is sameas true
+          - launchpad_values.signoutRoute.authAddress == ref_open ~ 'oauth2_proxy_auth_url' ~ ref_close
+          - "'signOutEdge' not in launchpad_values.auth"
+        fail_msg: '{{ launchpad_values.auth }} {{ launchpad_values.signoutRoute | default("no signoutRoute") }}'
+
+    - name: Read each role's launchpad chip
+      ansible.builtin.set_fact:
+        chips: >-
+          {{ chips | default({}) | combine({item.role: (
+               (lookup('file', roles_dir ~ '/' ~ item.role ~ '/tasks/deploy.yaml') | from_yaml)
+               | selectattr('vars', 'defined')
+               | selectattr('vars.catalog_document', 'defined')
+               | map(attribute='vars.catalog_document.chips') | first | first)}) }}
+      loop:
+        - { role: grafana }
+        - { role: open-webui }
+        - { role: xnat }
+        - { role: temporal }
+        - { role: minio }
+
+    - name: Require each chip to name its sign-out recipe
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - chips[item.role].id == item.id
+          - chips[item.role].signOut | default('') == item.signOut
+        fail_msg: '{{ item.role }}: {{ chips[item.role] }}'
+      loop:
+        - { role: grafana, id: monitor, signOut: grafana }
+        - { role: open-webui, id: chat, signOut: open-webui }
+        - { role: xnat, id: xnat, signOut: xnat }
+        - { role: temporal, id: orchestrator, signOut: temporal-ui }
+        - { role: minio, id: lake, signOut: minio }
+      loop_control:
+        label: '{{ item.role }}'
+
+    - name: Render the Grafana and JupyterHub values
+      ansible.builtin.set_fact:
+        '{{ item.fact }}': "{{ lookup('template', roles_dir ~ '/' ~ item.role ~ '/templates/' ~ item.template) | from_yaml }}"
+      loop:
+        - { fact: grafana_values, role: grafana, template: grafana.values.yaml.j2 }
+        - { fact: jupyter_values, role: jupyter, template: values.yaml.j2 }
+      loop_control:
+        label: '{{ item.role }}'
+
+    # Superset's template looks up other templates of its role, which a play outside
+    # the role cannot find; its text is checked instead.
+    - name: Read Superset's settings, from configOverrides to the next top-level key
+      ansible.builtin.set_fact:
+        superset_overrides: >-
+          {{ lookup('file', roles_dir ~ '/superset/templates/values.yaml.j2')
+             | regex_search('(?ms)^configOverrides:\n.*?(?=^\S)') }}
+
+    - name: Require Superset and Grafana to end their app logins with the Keycloak login
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - >-
+            superset_overrides is search(
+              '(?m)^  [a-z_]+: [|]\n    PERMANENT_SESSION_LIFETIME = '
+              ~ ref_open ~ 'keycloak_token_lifespan' ~ ref_close ~ '$')
+          - grafana_values['grafana.ini'].auth.login_maximum_lifetime_duration == keycloak_token_lifespan ~ 's'
+          - grafana_values['grafana.ini'].auth.disable_login_form is sameas true
+
+    - name: Require JupyterHub to stop the user's servers on logout
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - jupyter_values.hub.shutdownOnLogout is sameas true

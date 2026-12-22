@@ -1,0 +1,85 @@
+{{- /*
+The sign-out page on every app host (on-prem). "Sign out" in the launchpad loads
+/_scout/signout in a frame on each app host; the page's script then ends that app's
+login on that host. Traefik sends the exact path on every single-label host under the
+launchpad's host, and on every <name>.jupyter.<host> host, to the launchpad, except
+the hosts of oauth2-proxy (authAddress) and Keycloak (auth.keycloak.issuer).
+
+- Priority above the open-in-launchpad route (10000), so this route wins on any
+  Sec-Fetch-Dest.
+- forwardAuth to oauth2-proxy without the oauth2-proxy-error Middleware: oauth2-proxy
+  sees the browser's cookies, and a request without the shared login gets a plain 401
+  instead of the sign-in page.
+- The request then loses its Cookie header: the launchpad never sees the app's
+  cookies.
+- Both Middlewares are this release's own: Traefik's CRD provider refuses a
+  Middleware of another namespace on an IngressRoute (favicon-ingress.yaml).
+*/ -}}
+{{- if .Values.signoutRoute.enabled }}
+{{- $fullName := include "launchpad.fullname" . }}
+{{- $authAddress := required "signoutRoute.authAddress must be set when signoutRoute.enabled is true" .Values.signoutRoute.authAddress }}
+{{- $host := .Values.signoutRoute.host }}
+{{- if and (not $host) .Values.ingress.hosts }}
+{{- $host = (first .Values.ingress.hosts).host }}
+{{- end }}
+{{- if not $host }}
+{{- fail "signoutRoute needs a host: set signoutRoute.host or ingress.hosts" }}
+{{- end }}
+{{- $hostPattern := regexQuoteMeta $host }}
+{{- $excluded := list (urlParse $authAddress).host }}
+{{- with .Values.auth.keycloak.issuer }}
+{{- $excluded = append $excluded (urlParse .).host }}
+{{- end }}
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: launchpad-signout-auth
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "launchpad.labels" . | nindent 4 }}
+spec:
+  forwardAuth:
+    address: {{ $authAddress | quote }}
+    trustForwardHeader: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: launchpad-signout-strip-cookie
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "launchpad.labels" . | nindent 4 }}
+spec:
+  headers:
+    customRequestHeaders:
+      Cookie: ''
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: launchpad-signout
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "launchpad.labels" . | nindent 4 }}
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: >-
+        (HostRegexp(`^[a-z0-9-]+\.{{ $hostPattern }}$`)
+        || HostRegexp(`^[a-z0-9-]+\.jupyter\.{{ $hostPattern }}$`))
+        {{- range $excluded | uniq }}
+        && !Host(`{{ . }}`)
+        {{- end }}
+        && Method(`GET`)
+        && Path(`/_scout/signout`)
+      priority: {{ .Values.signoutRoute.priority | int }}
+      middlewares:
+        - name: launchpad-signout-auth
+        - name: launchpad-signout-strip-cookie
+      services:
+        - name: {{ $fullName }}
+          port: {{ .Values.service.port }}
+  tls: {}
+{{- end }}

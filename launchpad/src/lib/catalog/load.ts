@@ -2,6 +2,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { parseCatalogText } from './schema';
 import type { Catalog, Diagnostic } from './types';
+import { settingEntries } from '@/lib/signout/hosts';
 
 // Server-only module: reads catalog documents from the directories named in
 // LAUNCHPAD_CATALOG_DIRS (colon-separated; earlier directories outrank later
@@ -132,9 +133,11 @@ async function readDocuments(scan: DirScan): Promise<Catalog> {
     }
     const parsed = parseCatalogText(text, file.source, file.rank);
     catalog.chips.push(...parsed.chips);
+    catalog.signOutOnly = [...(catalog.signOutOnly ?? []), ...(parsed.signOutOnly ?? [])];
     catalog.groups.push(...parsed.groups);
     catalog.diagnostics.push(...parsed.diagnostics);
   }
+  settingEntries(process.env.SCOUT_SIGNOUT_HOSTS, catalog.diagnostics);
   return catalog;
 }
 
@@ -183,11 +186,7 @@ async function refresh(dirs: string[], now: number): Promise<Catalog> {
     }
     const catalog = await readDocuments(scan);
     snapshot = { signature: scan.signature, catalog, checkedAt: now };
-    for (const diagnostic of catalog.diagnostics) {
-      console.warn(
-        `[catalog] ${diagnostic.source}${diagnostic.subject ? ` (${diagnostic.subject})` : ''}: ${diagnostic.message}`,
-      );
-    }
+    catalog.diagnostics.forEach(logDiagnostic);
     return catalog;
   } catch (err) {
     console.error('[catalog] rebuild failed; serving previous snapshot', err);
@@ -213,4 +212,10 @@ function emptyWithError(err: unknown): Catalog {
 export function resetCatalogSnapshotForTests(): void {
   snapshot = null;
   inflight = null;
+}
+
+export function logDiagnostic(diagnostic: Diagnostic): void {
+  console.warn(
+    `[catalog] ${diagnostic.source}${diagnostic.subject ? ` (${diagnostic.subject})` : ''}: ${diagnostic.message}`,
+  );
 }

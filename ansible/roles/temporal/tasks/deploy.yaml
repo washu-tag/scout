@@ -102,6 +102,7 @@
           icon: temporal
           tone: cyan
           link: { subdomain: temporal, path: /auth/sso }
+          signOut: temporal-ui
           group: admin
           weight: 30
           audience: admin

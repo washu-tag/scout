@@ -16,14 +16,18 @@ export function proxy(request: NextRequest) {
   headers.set('Content-Security-Policy', policy);
   const response = NextResponse.next({ request: { headers } });
   response.headers.set('Content-Security-Policy', policy);
+  // No page goes into the back-forward or HTTP cache: after Sign out, Back shows no page.
+  response.headers.set('Cache-Control', 'no-store');
   return response;
 }
 
-// API routes return JSON, and /open only redirects.
+// API routes return JSON, /open only redirects, and /_scout/ serves the sign-out page with its
+// own headers and no login check.
 export const config = {
   matcher: [
     {
-      source: '/((?!api/|open/|_next/static|_next/image|favicon\\.ico|scout\\.svg|scout\\.png).*)',
+      source:
+        '/((?!api/|open/|_scout/|_next/static|_next/image|favicon\\.ico|scout\\.svg|scout\\.png).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

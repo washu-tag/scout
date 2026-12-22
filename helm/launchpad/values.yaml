@@ -199,6 +199,23 @@ faviconPublicRoute:
     name: security-headers
     namespace: kube-system
 
+# On-prem: /_scout/signout on every single-label app host and every
+# <name>.jupyter.<host> host goes to the launchpad, which serves the sign-out page
+# that "Sign out" loads in a frame per app host. An IngressRoute in the release
+# namespace with its own two Middlewares: forwardAuth to authAddress (no
+# oauth2-proxy-error, so a missing shared login answers a plain 401), then the
+# request's Cookie header removed. The hosts of authAddress and of
+# auth.keycloak.issuer are left out.
+signoutRoute:
+  enabled: false
+  # The launchpad's host, under which the app hosts are. Empty falls back to the
+  # first ingress host; with neither, the render stops.
+  host: ''
+  # Must outrank the open-in-launchpad route (10000).
+  priority: 10001
+  # oauth2-proxy's /oauth2/auth address. Required when enabled.
+  authAddress: ''
+
 resources:
   {}
   # We usually recommend not to specify default resources and to leave this as a conscious
@@ -267,7 +284,16 @@ auth:
   # next-auth session lifetime (seconds). Must match the Keycloak SSO session
   # lifetime so the cookie can't outlive the refresh token it carries (8h).
   sessionMaxAge: 28800
+  # Where the browser goes after "Sign out" (env OAUTH2_PROXY_SIGN_OUT_URL).
   oauth2ProxySignOutUrl: 'https://launchpad.example.com/oauth2/sign_out'
+  # Hosts that "Sign out" opens a sign-out frame on besides the catalog's chips with
+  # a signOut field: a list of {label, signOut}, label the host's first label and
+  # signOut one of the chip field's values (env SCOUT_SIGNOUT_HOSTS, as JSON).
+  signOutHosts: []
+  # The edge that serves /_scout/signout on the app hosts: on-prem (Traefik, the
+  # signoutRoute below) or aws (the load balancer's fixed-response rule). Any other
+  # value stops the render (env SCOUT_SIGNOUT_EDGE).
+  signOutEdge: on-prem
 
 # Additional environment variables
 env: []

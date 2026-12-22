@@ -70,7 +70,7 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
      `S3_PATH_STYLE_ACCESS`, the extractor `sparkDefaults.mode`).
   2. *list-membership / block diff a scalar can't express* (envFrom entries, catalog
      lines, an aws-only ServiceAccount) → a per-mode `valuesFrom` edge ConfigMap named
-     `<workload>-edge-${service_mode}` (trino, extractor, opa, superset).
+     `<workload>-edge-${service_mode}` (trino, extractor, opa, superset, launchpad).
   3. *a whole resource present in one mode only, or a CRD the other mode lacks*
      (MinIO, the Traefik Middlewares, oauth2-proxy, the ALB Ingresses) → the mode
      set `modes/{aws,on-prem}/`, since `${var}` can't add/drop a document and a flux
@@ -116,6 +116,104 @@ This cluster-scoped policy requires Kubernetes' `admissionregistration.k8s.io/v1
 that starts with SOPS ciphertext. It supplements `spec.decryption`; it does not
 decrypt data or supply an age key. For the observed controller behavior and the CI
 negative case, see [integration tests](../docs/internal/integration_tests.md#sops-admission-guard).
+
+## Sign-out page rule on aws app Ingresses
+Words in this section:
+- **Sign out** is the launchpad's **Sign out** button and everything one click on the button
+  starts. Sign out runs three steps, one after the other: (1) end the user's **app login**
+  (the login each app keeps for itself: its own cookie, server-side session or browser
+  storage) on each app host that has a sign-out frame; (2) end the user's Keycloak login and
+  the launchpad's own login; (3) send the browser to Keycloak's logout address.
+- A **sign-out frame** is a hidden frame in the launchpad's page that loads the launchpad's
+  sign-out page, `/_scout/signout`, on one app's host, such as
+  `https://grafana.<root host>/_scout/signout`. The page runs on the app's origin, so its
+  script can call the app's logout and remove that host's cookies and storage.
+- The **root host** is the site's main host name, the value of `${server_hostname}`, where
+  the launchpad runs. The sign-out page loads its script from the root host.
+- A **chip** is one tile of the launchpad's catalog. The chip field `signOut` names the
+  recipe (the logout request and check) that Sign out runs on the chip's host
+  (`docs/source/customize/launchpad-chips.md`, section "Sign out").
+- The launchpad's Helm value `auth.signOutHosts` lists extra app hosts for sign-out frames,
+  for apps without a chip, as `{label, signOut}` items, where `label` is the first part of
+  the host name. A site sets the value in its launchpad values.
+- The **shared login** on aws is the ALB's own OIDC login (the cookies
+  `AWSELBAuthSessionCookie-*` on each host), which the ALB checks before each request to an
+  app host.
+
+The full design is in `docs/internal/authentication.md`, section "Sign Out".
+
+On-prem, a Traefik route that ships with the launchpad sends `/_scout/signout` on every app
+host to the launchpad, and a site does nothing. In mode `aws` the ALB answers
+`/_scout/signout` itself: an **ALB listener rule**, made from an Ingress path
+`/_scout/signout` whose backend names the action annotation
+`alb.ingress.kubernetes.io/actions.scout-signout`, returns the sign-out page with a
+`fixed-response` action (an AWS Load Balancer Controller action that answers with a fixed
+body and calls no backend service). The ALB (AWS Application Load Balancer) answers the
+path only on hosts whose Ingress has this rule:
+
+- **Ingresses of this folder.** `deploy/` deploys two app Ingresses on aws, for Analytics
+  (Superset, `base/edge-aws/superset-ingress.yaml`) and the Orchestrator (Temporal UI,
+  `base/edge-aws/temporal-ingress.yaml`). Both already carry the rule.
+- **Ingresses the site deploys.** Every other app on an aws site comes from the site's own
+  deployment (see "Status": jupyter, report-viewer, monitoring, chat and xnat are not in
+  this artifact; Data Explorer comes from its own chart `helm/data-explorer`, which this
+  folder does not deploy). The site adds the rule to the Ingress of each such app host that gets a
+  sign-out frame:
+  - JupyterHub's host: the launchpad chart's Notebooks chip has `signOut: jupyterhub`. A
+    user's notebook server on a host of its own gets a sign-out frame too, once the
+    launchpad has seen that server open in its Notebooks frame, so every such user-server
+    host needs the rule.
+  - Data Explorer's host: the chip of the chart `helm/data-explorer` has
+    `signOut: data-explorer`.
+  - Report Viewer's host (`report-viewer`): an aws site lists Report Viewer in
+    `auth.signOutHosts` as `{label: report-viewer, signOut: report-viewer}`, and adds the
+    rule to Report Viewer's Ingress.
+  - The host of each chip that the site ships with the apps it deploys and that has a
+    `signOut` value, for example the chips for Monitor (Grafana), Chat (Open WebUI) or XNAT
+    (in the Ansible deployment Scout makes these chips; on aws the site does), and for a Pluggable App
+    (see "Site apps") that runs one of the apps with a recipe.
+
+  An app host that gets no sign-out frame (a chip without `signOut`) needs no rule.
+
+How to add the rule to an Ingress:
+1. Copy the annotation `alb.ingress.kubernetes.io/actions.scout-signout` from
+   `base/edge-aws/signout-rules/signout-rule.yaml` into the Ingress's
+   `metadata.annotations`.
+2. Copy that file's path entry `/_scout/signout` (`pathType: Exact`, backend service
+   `scout-signout` with port name `use-annotation`) into the Ingress rule's `paths`, before
+   the path `/`.
+3. Keep the Ingress on the ALB's OIDC check (`alb.ingress.kubernetes.io/auth-type: oidc`),
+   as Scout's own Ingresses are.
+
+`base/edge-aws/kustomization.yaml` does not list `signout-rules/`, so Flux applies nothing
+from that folder; the file is only a source to copy. The file contains `${server_hostname}`,
+a Flux postBuild substitution (see "Conventions"). An Ingress that the site applies through
+a Flux Kustomization with `postBuild.substituteFrom: cluster-vars` may contain
+`${server_hostname}` as written, because Flux replaces it; an Ingress that the site applies another way (for example with its
+own Helm chart) needs the root host written in place of `${server_hostname}`.
+
+The rule's response body is a copy of the launchpad's sign-out page. A unit test of the
+launchpad checks that the copies under `base/edge-aws/` (the two Ingresses and
+`signout-rules/signout-rule.yaml`) match the page; a site's own copies are
+outside that test. At each Scout upgrade, compare the site's copies with
+`base/edge-aws/signout-rules/signout-rule.yaml` of the new release and update them when the
+body differs.
+
+What happens without the rule: the ALB sends `GET /_scout/signout` to the app (or to the
+ALB's default answer) instead of the sign-out page, so the sign-out frame never answers.
+The app on that host keeps the user's app login until the app's own time limit; steps 2 and 3 of Sign
+out still run.
+
+Scout's own files already set the launchpad's Helm value `auth.signOutEdge` to `aws` in mode
+`aws` (the ConfigMap `launchpad-edge-aws` in `base/launchpad/edge.yaml`, which the
+launchpad's HelmRelease reads through `valuesFrom`). A site must not override the value.
+
+To check the hosts, click **Sign out** with the browser console open. The launchpad logs one
+line `[scout-signout] <host> <result> <ms>` per sign-out frame, where `<ms>` is the time
+since the click in milliseconds and `<result>` is:
+- `confirmed`: the sign-out page ran on that host and the recipe's check passed;
+- `not-confirmed`: the sign-out page ran but the check failed;
+- `no-answer`: no answer in time. A missing rule on that host gives this result.
 
 ## Site apps
 A site's own Pluggable Apps live in its site repo, in a Kustomization beside the two site

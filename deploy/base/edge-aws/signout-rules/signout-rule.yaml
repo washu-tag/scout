@@ -1,0 +1,31 @@
+# The sign-out rule for an app host behind the load balancer (mode aws), for a site to
+# copy into each of its own app Ingresses that "Sign out" opens a frame on (chips with
+# a signOut field, and auth.signOutHosts). Not in the kustomization: superset-ingress.yaml
+# and temporal-ingress.yaml already carry the same rule.
+#
+# Copy the annotation into the Ingress's metadata.annotations and the path into its
+# rule's paths, before the path /. The Ingress must use the load balancer's OIDC
+# check (alb.ingress.kubernetes.io/auth-type: oidc), as Scout's own do.
+#
+# ${server_hostname} is a Flux substitution: Flux puts the launchpad's host in its
+# place. A site that does not deploy this file through Flux substitution must replace
+# ${server_hostname} with its launchpad's host itself.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: example-app-alb
+  annotations:
+    alb.ingress.kubernetes.io/actions.scout-signout: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/html","statusCode":"200","messageBody":"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Signing out</title><script src=\"https://${server_hostname}/_scout/signout.js\"></script></head><body></body></html>"}}'
+spec:
+  ingressClassName: alb
+  rules:
+    - host: 'example-app.${server_hostname}'
+      http:
+        paths:
+          - path: /_scout/signout
+            pathType: Exact
+            backend:
+              service:
+                name: scout-signout
+                port:
+                  name: use-annotation
