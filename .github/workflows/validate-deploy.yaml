@@ -29,7 +29,9 @@ on:
       # from these templates; the tooling tests re-render it.
       - ansible/roles/grafana/templates/**
       # The jupyter base's files are generated from these (gen_jupyter_files.py).
-      - ansible/roles/jupyter/**
+      - ansible/roles/jupyter/defaults/**
+      - ansible/roles/jupyter/files/**
+      - ansible/roles/jupyter/templates/**
       - scout-knowledge/**
 
 permissions:
@@ -144,6 +146,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import os, re, sys
+          import yaml
           sys.path.insert(0, "tooling/deploy")
           from check_secret_templates import flux_files, kustomizations, kustomize_build
           from gen_cluster_vars import load_required
@@ -158,18 +161,11 @@ jobs:
               text = text.replace("$$", "\x00")  # drop $$-escaped literals before matching
               return (set(re.findall(r'\$\{([A-Za-z0-9_]+)[:}]', text))  # ${NAME} / ${NAME:=def}
                       | set(re.findall(r'\$([A-Za-z0-9_]+)', text)))     # unbraced $NAME
-          def strings(node):
-              if isinstance(node, dict):
-                  return [s for kv in node.items() for x in kv for s in strings(x)]
-              if isinstance(node, list):
-                  return [s for x in node for s in strings(x)]
-              return [node] if isinstance(node, str) else []
           def substituted(docs):
               # Flux leaves a resource annotated substitute: disabled as it is.
-              return "\n".join(s for d in docs
+              return "\n".join(yaml.safe_dump(d, width=float("inf")) for d in docs
                                if ((d.get("metadata") or {}).get("annotations") or {}).get(
-                                   "kustomize.toolkit.fluxcd.io/substitute") != "disabled"
-                               for s in strings(d))
+                                   "kustomize.toolkit.fluxcd.io/substitute") != "disabled")
           errs, paths = [], set()
           for mode in ("on-prem", "aws"):
               for f in flux_files(mode):

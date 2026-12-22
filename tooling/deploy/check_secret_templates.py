@@ -276,6 +276,7 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
     """Every (namespace, name[, key]) a base on the on-prem Flux paths references is
     provided, and every template has a consumer."""
     refs = collections.defaultdict(set)  # (ns, name) -> {(key or None, where)}
+    required = set()  # refs not marked optional, which something must provide
     provided, configmaps, helmreleases = set(), {}, []
 
     def ns_of(d):
@@ -284,8 +285,11 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
             ns = d["spec"].get("targetNamespace") or ns
         return subst(ns, cluster_vars)
 
-    def ref(ns, name, key, where):
-        refs[(ns, subst(name, cluster_vars))].add((key, where))
+    def ref(ns, name, key, where, optional=False):
+        ident = (ns, subst(name, cluster_vars))
+        refs[ident].add((key, where))
+        if not optional:
+            required.add(ident)
 
     def walk(node, ns, where):
         if isinstance(node, list):
@@ -308,7 +312,7 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
                         (node[s] for s in SIBLING_KEYS if isinstance(node.get(s), str)),
                         None,
                     )
-                    ref(ns, v, key, where)
+                    ref(ns, v, key, where, optional=node.get("optional") is True)
                 elif isinstance(v, list):
                     for item in v:
                         if isinstance(item, dict) and isinstance(item.get("name"), str):
@@ -359,7 +363,7 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
                 for key, where in sorted(uses, key=str)
                 if key and key not in templated[ident]
             ]
-        elif ident not in provided:
+        elif ident not in provided and ident in required:
             where = min(w for _, w in uses)
             problems.append(
                 "{}/{} is referenced on-prem but nothing provides it ({})".format(

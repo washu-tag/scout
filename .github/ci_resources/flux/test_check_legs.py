@@ -1,6 +1,7 @@
 """CI wait/suspend policies must select complete production dependency closures."""
 
 import copy
+import json
 import os
 import shutil
 import subprocess
@@ -9,6 +10,11 @@ import pytest
 import yaml
 
 import check_legs as legs
+
+FIXTURE = legs.REPO / "tooling/deploy/fixtures/cluster-vars.values.json"
+FIXTURE_VARS = {
+    k: v for k, v in json.loads(FIXTURE.read_text()).items() if isinstance(v, str)
+}
 
 
 @pytest.fixture
@@ -159,12 +165,8 @@ def test_actual_flux_render_selects_exact_leg(graph, tmp_path, leg_name):
     shutil.copytree(legs.REPO / "deploy", source)
     rendered = {}
     for index, root in enumerate(yaml.safe_load_all(leg["roots"].read_text())):
-        # Dry-run skips substituteFrom API reads; these are the Flux files' only vars
-        # (keycloak's and jupyter's targetNamespace).
-        root["spec"]["postBuild"]["substitute"] = {
-            "keycloak_namespace": "scout-core",
-            "scout_analytics_namespace": "scout-analytics",
-        }
+        # Dry-run skips substituteFrom API reads; the fixture's cluster-vars stand in.
+        root["spec"]["postBuild"]["substitute"] = FIXTURE_VARS
         root_file = tmp_path / ("root-" + str(index) + ".yaml")
         root_file.write_text(yaml.safe_dump(root))
         result = subprocess.run(

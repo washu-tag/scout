@@ -16,7 +16,8 @@ metadata:
   name: prometheus-community
   namespace: '${prometheus_namespace}'
 spec:
-  interval: 1h
+  # A multi-MB index; daily is enough for literal version pins.
+  interval: 24h
   url: https://prometheus-community.github.io/helm-charts
 ---
 # Loki and Grafana (versions.yaml: "Loki comes from grafana-community").
@@ -26,7 +27,8 @@ metadata:
   name: grafana-community
   namespace: '${prometheus_namespace}'
 spec:
-  interval: 1h
+  # A multi-MB index; daily is enough for literal version pins.
+  interval: 24h
   url: https://grafana-community.github.io/helm-charts
 ---
 # Alloy, which is still published only by grafana.
@@ -36,5 +38,6 @@ metadata:
   name: grafana
   namespace: '${prometheus_namespace}'
 spec:
-  interval: 1h
+  # A multi-MB index; daily is enough for literal version pins.
+  interval: 24h
   url: https://grafana.github.io/helm-charts

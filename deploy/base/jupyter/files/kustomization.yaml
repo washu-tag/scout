@@ -37,14 +37,12 @@ configMapGenerator:
       kustomize.toolkit.fluxcd.io/substitute: enabled
 - name: jupyter-scout-knowledge
   files:
-  - knowledge/owui-system-prompt.md
   - knowledge/AGENTS.md
   - knowledge/scout.instructions.md
   - knowledge/skills__scout-report-search__SKILL.md
   - knowledge/skills__scout-report-search__references__liver.md
   - knowledge/skills__scout-report-search__references__longitudinal.md
   - knowledge/skills__scout-report-search__references__neuro.md
-  - knowledge/owui-skills__scout-charting__SKILL.md
 - name: jupyter-knowledge-values
   files:
   - values.yaml=knowledge-values.yaml
@@ -54,9 +52,6 @@ configMapGenerator:
 - name: claude-code-managed
   files:
   - managed-settings.json
-- name: scout-vscode-chat-models
-  files:
-  - chat-models.json=vscode-chat-models.json
 - name: scout-code-server-extensions
   files:
   - extensions.json=vscode-extensions.json

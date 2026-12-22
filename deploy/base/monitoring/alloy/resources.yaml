@@ -23,17 +23,13 @@ spec:
         kind: HelmRepository
         name: grafana
         namespace: '${prometheus_namespace}'
-  # Values, lowest precedence first (Flux merges valuesFrom in order, then spec.values):
-  #   alloy-defaults            the role defaults a site may change (defaults.yaml)
-  #   alloy-site-values         optional site overrides, key values.yaml (deploy/README.md)
-  #   spec.values               the log pipeline to Loki and its labels, not overridable
+  # alloy-defaults < alloy-site-values (deploy/README.md) < spec.values, which holds the
+  # log pipeline to Loki and its labels.
   valuesFrom:
     - kind: ConfigMap
       name: alloy-defaults
-      valuesKey: values.yaml
     - kind: ConfigMap
       name: alloy-site-values
-      valuesKey: values.yaml
       optional: true
   values:
     alloy:

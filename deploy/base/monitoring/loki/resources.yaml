@@ -27,18 +27,13 @@ spec:
         kind: HelmRepository
         name: grafana-community
         namespace: '${prometheus_namespace}'
-  # Values, lowest precedence first (Flux merges valuesFrom in order, then spec.values):
-  #   loki-defaults             the role defaults a site may change (defaults.yaml)
-  #   loki-site-values          optional site overrides, key values.yaml (deploy/README.md)
-  #   spec.values               the single-binary topology, schema and MinIO storage
-  #                             wiring, not overridable
+  # loki-defaults < loki-site-values (deploy/README.md) < spec.values, which holds the
+  # single-binary topology, schema and MinIO storage wiring.
   valuesFrom:
     - kind: ConfigMap
       name: loki-defaults
-      valuesKey: values.yaml
     - kind: ConfigMap
       name: loki-site-values
-      valuesKey: values.yaml
       optional: true
   values:
     loki:

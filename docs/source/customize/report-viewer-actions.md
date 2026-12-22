@@ -43,8 +43,8 @@ On a GitOps install (the signed config artifact under `deploy/`), set the same c
 (`actions.explainSearch`, `actions.downloadCsv`, `actions.custom`, `actions.discovery`)
 in an optional `report-viewer-site-values` ConfigMap, key `values.yaml`, in the analytics
 namespace. A backend-call action's `invokeToken` is a credential, so put `actions.custom`
-in the `report-viewer-site-secret-values` Secret (same key) instead; see the "Site
-report-viewer values" entry in `deploy/README.md`.
+in the `report-viewer-site-secret-values` Secret (same key) instead; see "Report viewer
+site values" in `deploy/README.md`.
 
 ```{warning}
 **This entire feature — and report-viewer's browser-facing UI in general — is on-prem

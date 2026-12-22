@@ -81,8 +81,8 @@ COMMON_STATIC = (
 
 SENTINEL = "@@SCOUT_CLUSTER_VAR_{}@@"
 SENTINEL_RE = re.compile(r"@@SCOUT_CLUSTER_VAR_([a-z0-9_]+)@@")
-# (template and output dir, ConfigMap label, rule post-processing)
-KINDS = (("dashboards", "grafana_dashboard", False), ("alerts", "grafana_alert", True))
+# Template and output dir -> ConfigMap label.
+KINDS = {"dashboards": "grafana_dashboard", "alerts": "grafana_alert"}
 KUSTOMIZATION = """\
 # Scout's Grafana dashboards and alert rules, loaded by the Grafana chart's sidecars.
 # ${prometheus_namespace} resolved by Flux post-build substitution.
@@ -152,11 +152,11 @@ def templates(kind_dir: str) -> list:
 def generate() -> dict:
     """{path under OUT: content}: each template's JSON and the kustomization.yaml."""
     files, generators = {}, []
-    for kind_dir, label, rules in KINDS:
+    for kind_dir, label in KINDS.items():
         for tpl in templates(kind_dir):
             name = tpl.name[: -len(".json.j2")]
             text = render(kind_dir, tpl.name)
-            if rules:
+            if kind_dir == "alerts":
                 text = strip_receivers(text, tpl.name)
             rel = "{}/{}.json".format(kind_dir, name)
             files[rel] = flux_safe(text)

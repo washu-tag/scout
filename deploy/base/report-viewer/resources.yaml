@@ -78,9 +78,8 @@ spec:
       # certificate; the issuer must match the JWT's.
       REPORT_VIEWER_OIDC_ISSUER: '${keycloak_realm_url}'
       REPORT_VIEWER_OIDC_JWKS_URL: '${keycloak_internal_url}/realms/${keycloak_realm_name}/protocol/openid-connect/certs'
-      # Query-result cache (#806), as the cache Valkey's report-viewer ACL user. How
-      # long an entry may be served; 0 turns caching off.
-      REPORT_VIEWER_CACHE_TTL_SECONDS: '14400'
+      # Query-result cache (#806), as the cache Valkey's report-viewer ACL user, kept
+      # for the app's default 4h (REPORT_VIEWER_CACHE_TTL_SECONDS in site values).
       REPORT_VIEWER_VALKEY_URL: 'redis://valkey-cache.${valkey_namespace}:6379'
       REPORT_VIEWER_VALKEY_USERNAME: report-viewer
       # OPA, for each user's permissions fingerprint; the headless Service reaches

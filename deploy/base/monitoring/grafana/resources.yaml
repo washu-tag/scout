@@ -36,18 +36,13 @@ spec:
         kind: HelmRepository
         name: grafana-community
         namespace: '${prometheus_namespace}'
-  # Values, lowest precedence first (Flux merges valuesFrom in order, then spec.values):
-  #   grafana-defaults          the role defaults a site may change (defaults.yaml)
-  #   grafana-site-values       optional site overrides, key values.yaml (deploy/README.md)
-  #   spec.values               the pinned image, Keycloak login, ingress, Secret refs,
-  #                             datasources and sidecar labels, not overridable
+  # grafana-defaults < grafana-site-values (deploy/README.md) < spec.values, which holds the
+  # pinned image, Keycloak login, ingress, Secret refs, datasources and sidecar labels.
   valuesFrom:
     - kind: ConfigMap
       name: grafana-defaults
-      valuesKey: values.yaml
     - kind: ConfigMap
       name: grafana-site-values
-      valuesKey: values.yaml
       optional: true
   values:
     image:
@@ -97,6 +92,14 @@ spec:
       - name: smtp-grafana
         mountPath: /etc/secrets/smtp-grafana
         secretName: smtp-grafana
+        readOnly: true
+        optional: true
+        subPath: ''
+      # Ansible's grafana_trust_traefik_ca: read only when a site sets tls_client_ca
+      # (deploy/README.md).
+      - name: grafana-trusted-ca
+        mountPath: /etc/secrets/trusted-ca
+        secretName: grafana-trusted-ca
         readOnly: true
         optional: true
         subPath: ''

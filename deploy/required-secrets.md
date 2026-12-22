@@ -87,6 +87,7 @@ All in `${prometheus_namespace}`. The aws mode set ships no monitoring.
 | `keycloak-grafana-client-secret` | `client-secret` | Grafana OIDC login (= the realm's `grafana` value in `keycloak-client-secrets`) |
 | `grafana-ingest-db` | `password` | Grafana's `ingest-db` datasource, through `$__env{INGEST_DB_PASSWORD}` (= the extractor role, `postgres_password`) |
 | `smtp-grafana` | `password` | Grafana SMTP, read only when a site turns SMTP on in `grafana-site-values` (`deploy/README.md`); empty unless `grafana_smtp_password` is set |
+| `grafana-trusted-ca` | `ca.crt` | **Optional**, site-made: the CA Grafana trusts for Keycloak's URL when a site sets `tls_client_ca` (`deploy/README.md`) |
 | `loki-secrets` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Loki's S3 client (= the MinIO `loki-writer` user, `s3_loki_writer` / `s3_loki_writer_secret`) |
 | `jupyterhub-metrics-api-token` | `metrics-api-token` | Prometheus's bearer token for the JupyterHub `/hub/metrics` scrape (= the token the jupyter role registers for its metrics service) |
 

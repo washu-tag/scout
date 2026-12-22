@@ -12,7 +12,7 @@ import yaml
 
 import ansible_render as ar
 import gen_grafana_content as g
-from check_secret_templates import VAR, subst
+from check_secret_templates import VAR, subst, var_names
 from gen_cluster_vars import DEFAULT_REQUIRED, load_required
 
 # Distinct values per namespace, so a placeholder bound to the wrong cluster-var shows.
@@ -31,7 +31,7 @@ VALUES = {
 def generated() -> dict:
     """{(kind dir, name): content} of each ConfigMap the committed kustomization makes."""
     doc = yaml.safe_load((g.OUT / "kustomization.yaml").read_text())
-    kinds = {label: kind_dir for kind_dir, label, _ in g.KINDS}
+    kinds = {label: kind_dir for kind_dir, label in g.KINDS.items()}
     out = {}
     for gen in doc["configMapGenerator"]:
         (label,) = gen["options"]["labels"]
@@ -60,7 +60,7 @@ def test_flux_substitution_gives_the_role_render():
 def test_only_cluster_vars_are_substituted():
     required = set(load_required(DEFAULT_REQUIRED))
     for key, content in generated().items():
-        names = {m[0] for m in VAR.findall(content) if m[0]}
+        names = var_names(content)
         assert names <= set(g.CLUSTER_VARS.values()) <= required, key
         # Nothing but $$ and ${cluster_var} may carry a $ (Flux would substitute it).
         assert "$" not in VAR.sub("", content), key

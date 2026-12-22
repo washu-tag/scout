@@ -73,16 +73,8 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   HelmRelease's own `values` still win and hold only wiring. Label it
   `reconcile.fluxcd.io/watch: Enabled` so an edit rolls the release without waiting for
   the 30m interval.
-  - `report-viewer-site-values` (`${scout_analytics_namespace}`): the chart values
-    Ansible's `report_viewer_custom_actions`, `report_viewer_explain_search`,
-    `report_viewer_download_csv`, `report_viewer_action_discovery` and
-    `report_viewer_resources` set (`actions.custom`, `actions.explainSearch`,
-    `actions.downloadCsv`, `actions.discovery`, `resources`; see
-    `helm/report-viewer/values.yaml`). A backend-call action's `invokeToken` is a
-    credential: put `actions.custom` in an optional `report-viewer-site-secret-values`
-    Secret (same key and label), read after the ConfigMap, instead; it replaces the
-    ConfigMap's list whole. An aws site lists `report-viewer.${server_hostname}` in
-    `keycloak_alb_oidc_hosts`.
+  - `report-viewer-site-values` (`${scout_analytics_namespace}`): see
+    [Report viewer site values](#report-viewer-site-values).
   - `jupyter-site-values` (`${scout_analytics_namespace}`): see
     [JupyterHub site values](#jupyterhub-site-values).
   - `prometheus-`, `loki-`, `alloy-` and `grafana-site-values` (on-prem,
@@ -140,6 +132,22 @@ that starts with SOPS ciphertext. It supplements `spec.decryption`; it does not
 decrypt data or supply an age key. For the observed controller behavior and the CI
 negative case, see [integration tests](../docs/internal/integration_tests.md#sops-admission-guard).
 
+## Report viewer site values
+`report-viewer-site-values` holds chart values (`helm/report-viewer/values.yaml`) for the
+`ansible/roles/report_viewer` knobs; the chart's defaults are the role's.
+
+| Ansible variable | `report-viewer-site-values` path |
+| --- | --- |
+| `report_viewer_custom_actions` | `actions.custom` (in the Secret below if an action has an `invokeToken`) |
+| `report_viewer_explain_search`, `report_viewer_download_csv`, `report_viewer_action_discovery` | `actions.explainSearch`, `actions.downloadCsv`, `actions.discovery` |
+| `report_viewer_resources`, `report_viewer_replicas` | `resources`, `replicaCount` |
+| `report_viewer_cache_ttl_seconds` | `env.REPORT_VIEWER_CACHE_TTL_SECONDS` (a string) |
+
+A backend-call action's `invokeToken` is a credential: put `actions.custom` in an optional
+`report-viewer-site-secret-values` Secret (same key and label) instead, read after the
+ConfigMap; its list replaces the ConfigMap's whole. An aws site lists
+`report-viewer.${server_hostname}` in `keycloak_alb_oidc_hosts`.
+
 ## JupyterHub site values
 `jupyter-site-values` holds chart values (z2jh 4.4.5) for the `ansible/roles/jupyter` knobs.
 Maps merge into the defaults; lists replace them, so restate a whole list to change it.
@@ -157,12 +165,14 @@ Maps merge into the defaults; lists replace them, so restate a whole list to cha
 | `jupyter_singleuser_environment`, `jupyter_singleuser_https_proxy`/`_no_proxy`, `ollama_default_model` | `singleuser.extraEnv.<NAME>` (`HTTPS_PROXY`, `NO_PROXY`, `OLLAMA_MODEL`) |
 | the `gpu_workers` node (`jupyter_target_node_name`) | `singleuser.nodeSelector` |
 | `jupyter_egress_allow_cidr`, `jupyter_egress_allow_ports` | `singleuser.networkPolicy.egress` (the whole list) |
+| `staging_guard_enabled`, `staging_guard_cidrs` | `hub.networkPolicy`, `proxy.chp.networkPolicy` and `singleuser.networkPolicy`, as the role's `values.yaml.j2` sets them. A guarded site needs all three: notebooks carry the guard's opt-out label, and the chart's default rules let the hub and proxy reach the staging node |
+| `jupyter_vscode_chat_models` | a site ConfigMap (key `chat-models.json`) as `singleuser.storage.extraVolumes.vscode-chat-models`, mounted at `/opt/scout/chat-models.json` by `singleuser.storage.extraVolumeMounts.vscode-chat-models`, as the role's `values.yaml.j2` does |
 | `jupyter_extension_manager_mode` | `singleuser.extraFiles.lab-config` and `singleuser.extraEnv.CODE_EXTENSIONSDIR` |
 | `conda_channel_alias`, `pip_proxy_url` | `singleuser.extraFiles.condarc`, `singleuser.extraFiles.pip-conf` |
 | `keycloak_access_token_lifespan` | `hub.extraEnv.SCOUT_ACCESS_TOKEN_LIFESPAN`, kept equal to the realm's `lifespans.accessToken` |
 
 File knobs (`jupyter_claude_managed_settings`, `jupyter_claude_available_models`,
-`jupyter_codex_requirements`, `jupyter_vscode_chat_models`, `jupyter_user_starter_files`,
+`jupyter_codex_requirements`, `jupyter_user_starter_files`,
 `jupyter_vscode_keybindings`) and the Scout knowledge (`scout_knowledge_site_dir`,
 `scout_knowledge_exclude`; ConfigMap `jupyter-scout-knowledge`) ship as the role-default
 ConfigMaps under `base/jupyter/files/`: a site ships its own ConfigMap and points the volume at it
@@ -209,6 +219,11 @@ none; an aws site brings its own. Release names are Ansible's (`prometheus`, `lo
       from_address: alerts@example.edu
       from_name: Scout
   ```
+- **Keycloak's certificate.** If Grafana doesn't trust the certificate Keycloak's URL
+  serves (Ansible's `grafana_trust_traefik_ca`), put its CA in a `grafana-trusted-ca`
+  Secret, key `ca.crt` (Ansible's copy works as is), and set
+  `grafana.ini.auth.generic_oauth.tls_client_ca: /etc/secrets/trusted-ca/ca.crt` in
+  `grafana-site-values`.
 - **Plugins.** Grafana preinstalls its default app plugins from grafana.com at start.
   An air-gapped site sets `grafana.ini.plugins.preinstall_disabled: true` and
   `public_key_retrieval_disabled: true` in `grafana-site-values` and stages any plugins

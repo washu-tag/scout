@@ -26,17 +26,13 @@ spec:
         kind: HelmRepository
         name: prometheus-community
         namespace: '${prometheus_namespace}'
-  # Values, lowest precedence first (Flux merges valuesFrom in order, then spec.values):
-  #   prometheus-defaults       the role defaults a site may change (defaults.yaml)
-  #   prometheus-site-values    optional site overrides, key values.yaml (deploy/README.md)
-  #   spec.values               the wiring other components depend on, not overridable
+  # prometheus-defaults < prometheus-site-values (deploy/README.md) < spec.values, which holds
+  # the wiring other components depend on.
   valuesFrom:
     - kind: ConfigMap
       name: prometheus-defaults
-      valuesKey: values.yaml
     - kind: ConfigMap
       name: prometheus-site-values
-      valuesKey: values.yaml
       optional: true
   values:
     server:

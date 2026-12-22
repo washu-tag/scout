@@ -44,8 +44,9 @@ TOOL = "gen_jupyter_files.py"
 SUBSTITUTE = "kustomize.toolkit.fluxcd.io/substitute"
 # Need ${scout_docs_url}; the other ConfigMaps carry literal $ (shell, JS, TOML) and opt out.
 SUBSTITUTED = ("jupyterhub-custom-templates", "scout-quickstart-samples")
-# The skill folders scout_common's scout_knowledge tasks read, in their order.
-SKILL_DIRS = ("skills", "owui/skills", "notebook/skills")
+# The skill folders scout_common's scout_knowledge tasks read, in their order, less the
+# chat's owui/skills: the role's ConfigMap is shared with chat, this one isn't.
+SKILL_DIRS = ("skills", "notebook/skills")
 # The front matter scout_knowledge prepends to AGENTS.md for VS Code chat.
 VSCODE_FRONT_MATTER = (
     "---\ndescription: Scout tables, query rules and notebook guidance\n"
@@ -75,10 +76,6 @@ def knowledge() -> dict:
     core = lookup_file(KNOWLEDGE / "core.md")
     agents = lookup_file(KNOWLEDGE / "notebook" / "notebook.md") + "\n\n" + core + "\n"
     data = {
-        "owui-system-prompt.md": lookup_file(KNOWLEDGE / "owui" / "owui.md")
-        + "\n\n"
-        + core
-        + "\n",
         "AGENTS.md": agents,
         "scout.instructions.md": VSCODE_FRONT_MATTER + agents,
     }
@@ -259,12 +256,6 @@ def outputs() -> dict:
         to_nice_json(d["jupyter_claude_managed_settings"]) + "\n",
     )
     put(
-        "scout-vscode-chat-models",
-        "vscode-chat-models.json",
-        to_nice_json(d["jupyter_vscode_chat_models"]) + "\n",
-        key="chat-models.json",
-    )
-    put(
         "scout-code-server-extensions",
         "vscode-extensions.json",
         "[]\n",
@@ -291,7 +282,7 @@ def outputs() -> dict:
     middleware = render(
         ROLE / "templates" / "security-headers-middleware.yaml.j2",
         _vscode_resource="https://*.vscode-resource.vscode-cdn.net",
-        **{k: v for k, v in FLUX.items() if k != "scout_docs_url"},
+        **FLUX,
     )
     files[MIDDLEWARE] = (
         ar.header(
