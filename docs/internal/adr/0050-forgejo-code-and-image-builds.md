@@ -96,7 +96,11 @@ Requirements:
 - **One shared workflow** in a public `scout/ci` repo that each user repo calls.
   Users can also write their own workflows. It builds the repo's root Dockerfile,
   or uses repo2docker when there is none.
-- **Tags.** A push to `main` builds `:main`, and a `v*` tag builds `:vX`.
+- **Tags.** A push to `main` builds `:main`, and a `v*` tag builds `:vX`. Every build is
+  also tagged with its commit SHA. Forgejo cancels a branch's unfinished runs when a
+  newer push starts one, and the branch tag moves only if the commit is still the
+  branch tip once its image is pushed, so a slow build of an older commit that finishes
+  anyway can't replace a newer image.
 - **Packages** come only through the Nexus proxies, passed to builds as build args.
   That includes new Ubuntu apt proxies. Nothing is added to the Squid allowlist for
   builds. A user's own Dockerfile has to opt in to the proxies. R and Julia are out

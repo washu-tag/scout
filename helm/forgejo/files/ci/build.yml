@@ -9,7 +9,9 @@
 #       uses: scout/ci/.forgejo/workflows/build.yml@main
 #       secrets: inherit
 #
-# Pushes to main build <repo>:main, tags build <repo>:<tag>. A repo without a Dockerfile
+# Pushes to main build <repo>:main, tags build <repo>:<tag>, and every build is also
+# <repo>:<commit sha>. The branch tag moves only while the commit is still the branch
+# tip, so a slower run for an older commit can't replace a newer image. A repo without a Dockerfile
 # is built with repo2docker (requirements.txt, environment.yml, apt.txt, postBuild, ...).
 # An xnat-command.json goes into the image as its org.nrg.commands label, for XNAT.
 # Every build gets a fresh runner, so the image carries its own layer cache for the next build.
@@ -28,9 +30,11 @@ jobs:
         run: |
           set -eu
           host="${GITHUB_SERVER_URL#https://}"
-          image="$host/$(echo "$GITHUB_REPOSITORY" | tr A-Z a-z):$GITHUB_REF_NAME"
+          repo="$host/$(echo "$GITHUB_REPOSITORY" | tr A-Z a-z)"
+          image="$repo:$GITHUB_REF_NAME"
+          remote="https://${GITHUB_ACTOR}:${TOKEN}@${host}/${GITHUB_REPOSITORY}.git"
           git init -q src
-          git -C src fetch -q --depth 1 "https://${GITHUB_ACTOR}:${TOKEN}@${host}/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git -C src fetch -q --depth 1 "$remote" "$GITHUB_SHA"
           git -C src checkout -q FETCH_HEAD
           mkdir -p ~/.docker
           printf '{"auths":{"%s":{"auth":"%s"}}}' "$host" "$(printf '%s:%s' "$OWNER" "$REGISTRY_TOKEN" | base64 | tr -d '\n')" > ~/.docker/config.json
@@ -61,7 +65,17 @@ jobs:
           echo "building $image"
           set -- "$@" --import-cache "type=registry,ref=$image" --export-cache type=inline
           [ "$GITHUB_REF_NAME" = main ] || set -- "$@" --import-cache "type=registry,ref=${image%:*}:main"
-          buildctl-daemonless.sh build --frontend dockerfile.v0 --local context="$context" --local dockerfile="$context" "$@" \
-            --output "type=image,name=$image,push=true" --metadata-file metadata.json
-          digest=$(sed -n 's/.*"containerimage.digest": *"\([^"]*\)".*/\1/p' metadata.json)
-          echo "pushed $image@$digest"
+          set -- "$@" --opt "build-arg:SOURCE_DATE_EPOCH=$(git -C src log -1 --format=%ct)"
+          push() {
+            name=$1
+            shift
+            buildctl-daemonless.sh build --frontend dockerfile.v0 --local context="$context" --local dockerfile="$context" "$@" \
+              --output "type=image,name=$name,push=true" --metadata-file metadata.json
+            echo "pushed $name@$(sed -n 's/.*"containerimage.digest": *"\([^"]*\)".*/\1/p' metadata.json)"
+          }
+          push "$repo:$GITHUB_SHA" "$@"
+          if [ "$(git ls-remote "$remote" "$GITHUB_REF" | cut -f1)" = "$GITHUB_SHA" ]; then
+            push "$image" "$@"
+          else
+            echo "$GITHUB_REF has moved on; leaving $image as it is"
+          fi
