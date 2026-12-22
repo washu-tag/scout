@@ -3,6 +3,7 @@
    blocks (initContainers / plugins / authplugins / extraConfig / extraVolumes)
    are generated from xnat_plugins_all. #}
 replicaCount: {{ xnat_replica_count | int }}
+resources: {{ xnat_resources_default | combine(xnat_resources | default({}), recursive=true) | to_json }}
 
 {# Container-service on a Kubernetes backend: provisions the CS RBAC + SA token.
    The DockerServer (backend=kubernetes) is registered post-deploy by the role's
