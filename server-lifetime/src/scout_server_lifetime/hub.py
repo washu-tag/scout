@@ -78,6 +78,7 @@ class Hub:
         path = f"users/{quote(server.user, safe='')}/server"
         if server.name:
             path = f"{path}s/{quote(server.name, safe='')}"
-        response = self._request("DELETE", path)
+        # The hub answers once the server is down, or 202 after its slow_stop_timeout (10 s by default).
+        response = self._request("DELETE", path, timeout=30)
         if response.status_code not in (202, 204):
             raise HubError(f"stopping a server: {response.status_code}")
