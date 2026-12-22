@@ -1,42 +1,7 @@
 # The listener (MLLP -> Kafka hl7-messages) and batcher (Kafka -> zipped batches in the
 # hl7-raw bucket, each archive's key to hl7-batches): the Scout chart helm/hl7-listener,
-# as the Ansible hl7-listener role installs it. A site overrides hl7-listener-defaults in
-# an hl7-listener-site-values ConfigMap (key values.yaml); spec.values is the wiring to
-# Kafka and MinIO, which it can't.
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: hl7-listener-defaults
-  namespace: '${scout_extractor_namespace}'
-data:
-  values.yaml: |
-    listener:
-      port: 2575
-      # MLLP from the upstream interface engine.
-      service:
-        type: LoadBalancer
-        nodePort: ''
-      resources:
-        requests: {cpu: 100m, memory: 256Mi}
-        limits: {cpu: 500m, memory: 512Mi}
-    batcher:
-      enabled: true
-      # A batch closes at maxPollRecords, after pollTimeoutMs without a message, or at
-      # batchingIntervalMs, whichever comes first (see the role's defaults).
-      maxPollRecords: 1000
-      pollTimeoutMs: 30000
-      batchingIntervalMs: 1200000
-      resources:
-        requests: {cpu: 100m, memory: 256Mi}
-        limits: {cpu: 500m, memory: 512Mi}
-    # Synthetic messages, for an isolated smoke test only: they would pollute a real feed.
-    testSender:
-      enabled: false
-      period: 5000
-      resources:
-        requests: {cpu: 100m, memory: 256Mi}
-        limits: {cpu: 500m, memory: 512Mi}
----
+# as the Ansible hl7-listener role installs it. spec.values is the wiring to Kafka and
+# MinIO, which hl7-listener-site-values can't override.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
