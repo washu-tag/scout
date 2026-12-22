@@ -455,17 +455,19 @@ def main() -> None:
     secret_values = json.loads((fixtures / "secret-values.values.json").read_text())
     # Every optional component enabled: their flags and secret values over the base's.
     components = json.loads((fixtures / "components.values.json").read_text())
+    component_vars, component_secrets = {}, {}
+    for fixture in components.values():
+        component_vars.update(fixture["cluster_vars"])
+        component_secrets.update(fixture["secret_values"])
     required, rules = load_required(DEPLOY / "required-vars.txt"), {}
     for f in component_lists(DEPLOY / "required-vars.txt"):
         required += load_required(f)
         rules.update(load_rules(f))
-    cluster_vars = build_cluster_vars(
-        {**cv_values, **components["cluster_vars"]}, required, rules
-    )
+    cluster_vars = build_cluster_vars({**cv_values, **component_vars}, required, rules)
     inline = {}
     for _, gate in gates():
         inline.update(gate["spec"]["postBuild"].get("substitute", {}))
-    env = {**cluster_vars, **secret_values, **components["secret_values"], **inline}
+    env = {**cluster_vars, **secret_values, **component_secrets, **inline}
     problems = check_render(env, "fixture")
     problems += check_render(hostile(env), "hostile")
     problems += check_strict(env)

@@ -360,9 +360,9 @@ def test_contract_matches_the_templates():
 
 
 def test_a_component_adds_its_secret_values(values, cluster_vars, tmp_path, capsys):
-    components = json.loads((FIXTURES / "components.values.json").read_text())
-    xnat = components["secret_values"]
-    flags = dict(cluster_vars, **components["cluster_vars"])
+    fixture = json.loads((FIXTURES / "components.values.json").read_text())["xnat"]
+    xnat = fixture["secret_values"]
+    flags = dict(cluster_vars, **fixture["cluster_vars"])
     # Unknown to a site without the component.
     assert "xnat_admin_password: not in required-secret-values.txt" in problems_for(
         {**values, **xnat}, flags
@@ -386,6 +386,21 @@ def test_a_component_adds_its_secret_values(values, cluster_vars, tmp_path, caps
     with pytest.raises(SystemExit):
         main(["--values", str(src)] + args)
     assert 'keycloak_enable_xnat must be "true"' in capsys.readouterr().err
+
+
+def test_every_component_has_a_fixture():
+    # Its flags and secret values, which check_secret_templates.py and the kind
+    # rehearsal merge for an enabled component.
+    fixture = json.loads((FIXTURES / "components.values.json").read_text())
+    names = {f.parent.name for f in gen_cluster_vars.component_lists(DEFAULT_REQUIRED)}
+    assert set(fixture) == names
+    for name, entry in fixture.items():
+        assert set(entry) == {"cluster_vars", "secret_values"}, name
+        contract = load_contract(DEFAULT_REQUIRED)
+        contract.update(
+            load_contract(gen_cluster_vars.component_list(DEFAULT_REQUIRED, name))
+        )
+        assert set(entry["secret_values"]) <= set(contract), name
 
 
 @pytest.mark.parametrize(
