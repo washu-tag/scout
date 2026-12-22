@@ -61,6 +61,8 @@ DEFAULTS = {"product_name": "XNAT", "launchpad_show_developer_credit": "true"}
 # must be empty or follow ansible/roles/scout_common/tasks/site_names.yaml's rule.
 SITE_NAMES = {"product_name": "XNAT", "scout_env": ""}
 _SITE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .,()-]{0,63}")
+# The xnat role's check: prefs-init.ini skips the one XNAT's admin UI makes.
+XNAT_SITE_ID = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,23}")
 
 
 def unquotable(data: dict) -> list:
@@ -87,18 +89,37 @@ def load_required(path) -> list:
     ]
 
 
+def component_names(base_list) -> list:
+    """Every component: each folder of deploy/components/ beside base_list."""
+    folder = Path(base_list).parent / "components"
+    return sorted(p.name for p in folder.iterdir() if p.is_dir())
+
+
 def component_list(base_list, name: str) -> Path:
     """Component <name>'s list named like base_list, in deploy/components/<name>/ beside
-    it. Every component has both lists."""
-    path = Path(base_list).parent / "components" / name / Path(base_list).name
-    if not path.is_file():
-        raise SystemExit("no component {}: {} is missing".format(name, path))
-    return path
+    it. The component may leave the list out: it then adds nothing."""
+    folder = Path(base_list).parent / "components" / name
+    if not folder.is_dir():
+        raise SystemExit("no component {}: {} is missing".format(name, folder))
+    return folder / Path(base_list).name
 
 
-def component_lists(base_list) -> list:
-    """Every component's list named like base_list, as if a site enabled them all."""
-    return sorted(Path(base_list).parent.glob("components/*/" + Path(base_list).name))
+def component_lists(base_list, names=None) -> list:
+    """The lists named like base_list that the named components (default: all of them,
+    as if a site enabled each) have."""
+    if names is None:
+        names = component_names(base_list)
+    return [p for p in (component_list(base_list, n) for n in names) if p.is_file()]
+
+
+def component_contract(required_vars, names=None) -> tuple:
+    """(required, rules): required-vars.txt's names plus the named components' (default:
+    all of them), and the rules on their lines (load_rules)."""
+    required, rules = load_required(required_vars), {}
+    for path in component_lists(required_vars, names):
+        required += load_required(path)
+        rules.update(load_rules(path))
+    return required, rules
 
 
 def component_requires(base_list, name: str) -> list:
@@ -312,10 +333,7 @@ def main(argv=None) -> None:
     if problems:
         sys.stderr.write("".join(p + "\n" for p in problems))
         raise SystemExit(1)
-    required, rules = load_required(args.required_vars), {}
-    for name in args.component:
-        required += load_required(component_list(args.required_vars, name))
-        rules.update(load_rules(component_list(args.required_vars, name)))
+    required, rules = component_contract(args.required_vars, args.component)
 
     try:
         data = build(values, required, rules)
@@ -332,9 +350,9 @@ def main(argv=None) -> None:
             sys.stderr.write("  EXTRA (produced but not declared): {}\n".format(k))
         raise SystemExit(1)
 
-    for problem in unmet(data, rules):
-        sys.stderr.write(problem + "\n")
-    if unmet(data, rules):
+    problems = unmet(data, rules)
+    if problems:
+        sys.stderr.write("".join(p + "\n" for p in problems))
         raise SystemExit(1)
 
     bad = unquotable(data)
@@ -351,6 +369,14 @@ def main(argv=None) -> None:
             "with a letter or digit, and may be at most 64 characters\n".format(
                 ", ".join(bad)
             )
+        )
+        raise SystemExit(1)
+
+    if "xnat_site_id" in data and not XNAT_SITE_ID.fullmatch(data["xnat_site_id"]):
+        sys.stderr.write(
+            "xnat_site_id must start with a letter and hold only letters, digits and "
+            "underscores, at most 24 characters; put a name with spaces in "
+            "xnat_site_name\n"
         )
         raise SystemExit(1)
 

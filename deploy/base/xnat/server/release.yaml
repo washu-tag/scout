@@ -28,7 +28,6 @@ spec:
       valuesKey: prefs-override.ini
       targetPath: podAnnotations.content/prefs-override
       literal: true
-    # Last, so a site's values win over everything above (spec.values still wins).
     - kind: ConfigMap
       name: xnat-site-values
       optional: true
@@ -88,7 +87,6 @@ spec:
       - name: prefs-override
         configMap:
           name: xnat-prefs-override
-      # Its name carries a hash of the jar (kustomization.yaml), so a new jar rolls XNAT.
       - name: frame-location
         configMap:
           name: xnat-frame-location

@@ -24,8 +24,8 @@ import sys
 from pathlib import Path
 
 from gen_cluster_vars import (
-    component_list,
-    load_rules,
+    component_contract,
+    component_lists,
     unmet,
     unrequired,
     yaml_double_quoted,
@@ -283,13 +283,10 @@ def main(argv=None) -> None:
         values = load_json(args.values)
         cluster_vars = load_json(args.cluster_vars_values)
         contract = load_contract(args.required_secret_values)
-        rules = {}
-        for name in args.component:
-            contract.update(
-                load_contract(component_list(args.required_secret_values, name))
-            )
-            cv_list = Path(args.required_secret_values).with_name("required-vars.txt")
-            rules.update(load_rules(component_list(cv_list, name)))
+        for path in component_lists(args.required_secret_values, args.component):
+            contract.update(load_contract(path))
+        cv_list = Path(args.required_secret_values).with_name("required-vars.txt")
+        _, rules = component_contract(cv_list, args.component)
     except (OSError, ValueError) as exc:
         sys.stderr.write("cannot read the inputs: {}\n".format(exc))
         raise SystemExit(1)

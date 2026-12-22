@@ -365,19 +365,20 @@ class Xnat:
         # On a first boot XNAT answers before it creates admin; those refusals do not
         # count toward its lock. Few tries, far apart: each refusal of a wrong
         # password does.
-        status = 0
+        statuses = []
         for attempt in range(ADMIN_TRIES):
             if attempt:
                 time.sleep(ADMIN_DELAY)
-            status = self.signin_status(self.auth)
-            if status == 200:
+            statuses.append(self.signin_status(self.auth))
+            if statuses[-1] == 200:
                 return
-        raise (AdminRefused if status == 401 else SetupError)(
+        # Any refusal counts toward the lock, whatever the last try got.
+        raise (AdminRefused if 401 in statuses else SetupError)(
             "XNAT did not accept admin with the xnat-admin Secret's password in {} tries "
-            "(last HTTP status {}). 401 means admin does not exist yet or has another "
+            "(HTTP statuses {}). 401 means admin does not exist yet or has another "
             "password in XNAT; set xnat_admin_password to admin's password, then bump "
             "xnat_setup_revision. XNAT locks an account after repeated refused "
-            "sign-ins.".format(ADMIN_TRIES, status)
+            "sign-ins.".format(ADMIN_TRIES, statuses)
         )
 
 

@@ -10,11 +10,12 @@ import yaml
 import ansible_render as ar
 from gen_cluster_vars import (
     DOUBLE_QUOTED,
+    XNAT_SITE_ID,
     bad_site_names,
     build,
     check,
     component_list,
-    component_lists,
+    component_names,
     component_requires,
     derive,
     load_required,
@@ -277,10 +278,6 @@ def test_the_gpu_and_data_generator_defaults_are_the_roles(values, required):
     gpu = ar.defaults("gpu-operator")["gpu_operator_values"]
     assert defaults("gpu-operator/defaults.yaml") == gpu
     role = ar.defaults("data-generator")
-    path = component_list(REQUIRED, "data-generator")
-    data = build(values, required + load_required(path), load_rules(path))
-    for key in ("data_generator_workspace", "data_generator_output"):
-        assert data[key] == role[key]
     want = {
         "replicaCount": role["data_generator_replicas"],
         "resources": role["data_generator_resources_default"],
@@ -295,7 +292,11 @@ def test_the_gpu_and_data_generator_defaults_are_the_roles(values, required):
 
 @pytest.mark.parametrize(
     "component, role_name",
-    [("hl7-listener", "hl7-listener"), ("data-explorer", "data_explorer")],
+    [
+        ("hl7-listener", "hl7-listener"),
+        ("data-explorer", "data_explorer"),
+        ("data-generator", "data-generator"),
+    ],
 )
 def test_component_cluster_var_defaults_are_the_roles(
     values, required, component, role_name
@@ -368,6 +369,26 @@ def test_component_option_adds_its_list_and_its_rules_hold(values, tmp_path):
         main(args + ["--component", "xnat"])
 
 
+@pytest.mark.parametrize("site_id", ["WashU XNAT", "1XNAT", "X" * 25, "XNAT-1"])
+def test_xnat_site_ids_outside_the_roles_rule_fail_closed(values, tmp_path, site_id):
+    src = tmp_path / "values.json"
+    src.write_text(
+        json.dumps(dict(values, keycloak_enable_xnat="true", xnat_site_id=site_id))
+    )
+    with pytest.raises(SystemExit):
+        main(
+            ["--values", str(src), "--required-vars", str(REQUIRED)]
+            + ["--component", "xnat", "-o", str(tmp_path / "out.yaml")]
+        )
+
+
+def test_the_xnat_site_id_rule_is_the_roles():
+    tasks = yaml.safe_load((ar.ROLES / "xnat" / "tasks" / "deploy.yaml").read_text())
+    check = next(t for t in tasks if t.get("name") == "Validate the site ID")
+    (that,) = check["ansible.builtin.assert"]["that"]
+    assert "match('^{}$')".format(XNAT_SITE_ID.pattern) in that
+
+
 def test_a_component_needs_the_components_it_requires(values, tmp_path):
     src = tmp_path / "values.json"
     out = tmp_path / "cluster-vars.yaml"
@@ -381,7 +402,7 @@ def test_a_component_needs_the_components_it_requires(values, tmp_path):
 
 
 def test_every_required_component_exists():
-    names = {f.parent.name for f in component_lists(REQUIRED)}
+    names = set(component_names(REQUIRED))
     for name in names:
         assert set(component_requires(REQUIRED, name)) <= names - {name}, name
     assert component_requires(REQUIRED, "data-explorer") == ["xnat"]

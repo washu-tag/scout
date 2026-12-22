@@ -22,7 +22,7 @@ from pathlib import Path
 import yaml
 
 from gen_cluster_vars import build as build_cluster_vars
-from gen_cluster_vars import component_lists, load_required, load_rules
+from gen_cluster_vars import component_contract
 
 HERE = Path(__file__).resolve().parent
 DEPLOY = HERE.parents[1] / "deploy"
@@ -462,12 +462,9 @@ def main() -> None:
     components = json.loads((fixtures / "components.values.json").read_text())
     component_vars, component_secrets = {}, {}
     for fixture in components.values():
-        component_vars.update(fixture["cluster_vars"])
-        component_secrets.update(fixture["secret_values"])
-    required, rules = load_required(DEPLOY / "required-vars.txt"), {}
-    for f in component_lists(DEPLOY / "required-vars.txt"):
-        required += load_required(f)
-        rules.update(load_rules(f))
+        component_vars.update(fixture.get("cluster_vars", {}))
+        component_secrets.update(fixture.get("secret_values", {}))
+    required, rules = component_contract(DEPLOY / "required-vars.txt")
     cluster_vars = build_cluster_vars({**cv_values, **component_vars}, required, rules)
     inline = {}
     for _, gate in gates():

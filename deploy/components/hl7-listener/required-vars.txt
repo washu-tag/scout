@@ -1,5 +1,4 @@
-# The hl7-listener component's cluster-vars, with deploy/required-vars.txt's rules.
-# Defaults are the Ansible hl7-listener role's.
+# The hl7-listener component's cluster-vars (deploy/README.md, "Optional components").
 kafka_cpu_limit default=1
 kafka_cpu_request default=100m
 kafka_hl7_batches_topic_partitions default=1

@@ -111,7 +111,7 @@ Site-provided, not from `scout-secret-values`: the keys are whatever environment
 the site's LLM provider needs.
 | secret | keys | consumed by |
 | --- | --- | --- |
-| `data-generator-secret-values` (`${scout_data_namespace}`, optional) | `values.yaml`: `env.secrets.<NAME>: <value>`, one per environment variable (Ansible's `data_generator_secrets`) | the `data-generator` release's last `valuesFrom`; the chart copies them into its own `data-generator-auth` Secret, which the workers read as environment variables |
+| `data-generator-site-secret-values` (`${scout_data_namespace}`, optional) | `values.yaml`: `env.secrets.<NAME>: <value>`, one per environment variable (Ansible's `data_generator_secrets`) | the `data-generator` release's last `valuesFrom`; the chart copies them into its own `data-generator-auth` Secret, which the workers read as environment variables |
 
 Label it `reconcile.fluxcd.io/watch: Enabled` so a change upgrades the release at once,
 then restart the Deployment: the workers read the keys only at start.
@@ -140,7 +140,7 @@ Rendered by the component's `chat-secrets` Kustomization from the same
 | secret | keys | consumed by |
 | --- | --- | --- |
 | `open-webui-secrets` (in `${scout_analytics_namespace}`) | `WEBUI_SECRET_KEY` (= `open_webui_secret_key`), `OAUTH_CLIENT_SECRET` (= the realm's `open_webui` value in `keycloak-client-secrets`), `REDIS_URL` (`redis://default:<valkey_password>@valkey.${valkey_namespace}:6379`), `DATABASE_URL` (`postgresql://openwebui:<open_webui_postgres_password>@${postgres_host}:${db_port}/openwebui`), `BOOTSTRAP_PASSWORD` (= `open_webui_bootstrap_password`) | Open WebUI and the `open-webui-bootstrap` Job (`envFrom`, whole) |
-| `open-webui-db-owner` (in `${postgres_cluster_namespace}`, `kubernetes.io/basic-auth`) | `username` (`openwebui`), `password` | the `openwebui` DatabaseRole (`cnpg.io/reload` applies a change at once) |
+| `cnpg-role-open-webui` (in `${postgres_cluster_namespace}`, `kubernetes.io/basic-auth`) | `username` (`openwebui`), `password` | the `openwebui` DatabaseRole (`cnpg.io/reload` applies a change at once) |
 | `open-webui-connection-secrets` (in `${scout_analytics_namespace}`) | the names `openaiConnections` gives as `apiKeyEnv`, `headersFromEnv` and `oauth2.clientIdEnv`/`clientSecretEnv` | **Optional**, site-made: the bootstrap Job and its token-refresh CronJob, for external model APIs (Ansible's `open_webui_openai_connection_secrets`) |
 
 ## Not site-provided (generated in-cluster or shipped, listed so they aren't double-provisioned)

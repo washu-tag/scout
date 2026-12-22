@@ -327,6 +327,24 @@ def main_env(monkeypatch, tmp_path):
     return run
 
 
+@pytest.mark.parametrize(
+    "statuses, error",
+    [
+        ([401, 401, 401, 401, 0], setup.AdminRefused),  # a refusal, then a timeout
+        ([0, 503, 0, 503, 0], setup.SetupError),
+    ],
+)
+def test_any_refused_sign_in_is_a_refusal(monkeypatch, statuses, error):
+    answers = iter(statuses)
+    monkeypatch.setattr(setup.time, "sleep", lambda s: None)
+    monkeypatch.setattr(setup, "http", lambda *a, **k: (200, ""))  # buildInfo
+    xnat = setup.Xnat("http://xnat", "pw")
+    monkeypatch.setattr(xnat, "signin_status", lambda auth: next(answers))
+    with pytest.raises(error) as raised:
+        xnat.wait()
+    assert type(raised.value) is error
+
+
 def test_no_admin_sign_in_after_a_refusal_in_the_same_revision(main_env):
     code, kube, waits = main_env({setup.ADMIN_REFUSED: "2"})
     assert (code, waits, kube.events) == (1, [], [])

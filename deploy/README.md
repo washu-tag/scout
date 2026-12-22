@@ -30,7 +30,7 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   mode-agnostic `storage-ready` name, supplied by whichever mode the site selects.
 - `components/<name>/{on-prem,aws}/`: an optional component's Flux set per mode it
   supports, with its own `required-vars.txt` and `required-secret-values.txt` beside
-  them, and a `requires.txt` if it needs another. See
+  them if it adds any, and a `requires.txt` if it needs another. See
   [Optional components](#optional-components).
 
 ## Conventions
@@ -192,8 +192,8 @@ A component is a feature a site turns on (ADR 0031): it adds a third root Kustom
 beside the two the site has, with the same `sourceRef`, `postBuild.substituteFrom` and
 `prune: true`, on path `./components/<name>/<mode>`. Removing the root removes the
 component; anything a component keeps (prune disabled) is noted below. Only a component
-may depend on another, never the shared or mode sets. A component lists its own
-cluster-vars and secret values beside its Flux sets: pass `--component <name>` to
+may depend on another, never the shared or mode sets. A component lists the cluster-vars
+and secret values it adds beside its Flux sets (no file: none): pass `--component <name>` to
 `gen_cluster_vars.py` and `gen_secret_values.py` for each one the site enables. In its
 `required-vars.txt`, `default=<value>` after a name is what `gen_cluster_vars.py` fills in
 when the site's values leave it out, and `must=<value>` is a value the component needs.
@@ -213,7 +213,7 @@ the Secrets, the database and the archive volumes stay, as with Ansible's `enabl
 
 | Ansible variable | Where |
 | --- | --- |
-| `xnat_namespace`, `xnat_site_id`, `xnat_admin_email`, `xnat_site_name`, `xnat_launchpad_description`, `xnat_smtp_enabled`, `xnat_smtp_host`, `xnat_smtp_port`, `xnat_postgres_instances`, `xnat_postgres_storage_size` | the cluster-var of the same name (`gen_cluster_vars.py` defaults each to the role's) |
+| `xnat_namespace`, `xnat_site_id`, `xnat_admin_email`, `xnat_site_name`, `xnat_launchpad_description`, `xnat_smtp_enabled`, `xnat_smtp_host`, `xnat_smtp_port`, `xnat_postgres_instances`, `xnat_postgres_storage_size` | the cluster-var of the same name (`gen_cluster_vars.py` defaults each to the role's, and refuses an `xnat_site_id` outside the role's rule) |
 | `xnat_postgres_resources`, `xnat_postgres_parameters` | `xnat_postgres_{cpu,memory}_{request,limit}`, `xnat_postgres_max_connections`, `xnat_postgres_shared_buffers` |
 | `xnat_replica_count`, `xnat_startup_failure_threshold` | `replicaCount`, `probes.startup.failureThreshold` in `xnat-site-values` |
 | `xnat_volume_sizes`, `xnat_storage_class` | `volumes.<volume>.size`, `volumes.<volume>.storageClass` (`''` is the cluster default) |
@@ -318,7 +318,7 @@ uninstalls the release and leaves the directories alone.
 | --- | --- |
 | `data_generator_workspace`, `data_generator_output` | the cluster-var of the same name (`gen_cluster_vars.py` defaults each to the role's) |
 | `data_generator_replicas`, `data_generator_resources`, `data_generator_java_tool_opts`, `data_generator_image_*`, `data_generator_pull_policy` | `replicaCount`, `resources`, `javaToolOptions`, `image.*` in `data-generator-site-values` |
-| `data_generator_secrets` | `env.secrets` in the `data-generator-secret-values` Secret (`required-secrets.md`) |
+| `data_generator_secrets` | `env.secrets` in the `data-generator-site-secret-values` Secret (`required-secrets.md`) |
 | `data_generator_namespace` | fixed to `${scout_data_namespace}`, the role's default |
 
 Not in the artifact yet: air-gapped sites and `data_generator_chart_path` (a local chart).

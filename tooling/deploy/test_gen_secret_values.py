@@ -410,16 +410,16 @@ def test_a_component_needs_the_components_it_requires(
     assert "data_explorer_db_password" in yaml.safe_load(out.read_text())["stringData"]
 
 
-def test_every_component_has_a_fixture():
-    # Its flags and secret values, which check_secret_templates.py and the kind
-    # rehearsal merge for an enabled component.
+def test_component_fixtures_fit_their_contracts():
+    # Flags and secret values check_secret_templates.py merges for an enabled component.
     fixture = json.loads((FIXTURES / "components.values.json").read_text())
-    names = {f.parent.name for f in gen_cluster_vars.component_lists(DEFAULT_REQUIRED)}
-    assert set(fixture) == names
+    names = gen_cluster_vars.component_names(DEFAULT_REQUIRED)
     for name, entry in fixture.items():
-        assert set(entry) == {"cluster_vars", "secret_values"}, name
-        own = load_contract(gen_cluster_vars.component_list(DEFAULT_REQUIRED, name))
-        assert set(entry["secret_values"]) <= set(CONTRACT) | set(own), name
+        assert name in names and set(entry) <= {"cluster_vars", "secret_values"}, name
+        own = {}
+        for path in gen_cluster_vars.component_lists(DEFAULT_REQUIRED, [name]):
+            own.update(load_contract(path))
+        assert set(entry.get("secret_values", {})) <= set(CONTRACT) | set(own), name
 
 
 @pytest.mark.parametrize(

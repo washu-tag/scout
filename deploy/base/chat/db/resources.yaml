@@ -11,7 +11,7 @@ spec:
   name: openwebui
   login: true
   passwordSecret:
-    name: open-webui-db-owner
+    name: cnpg-role-open-webui
   databaseRoleReclaimPolicy: retain
 ---
 apiVersion: postgresql.cnpg.io/v1

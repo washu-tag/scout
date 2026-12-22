@@ -28,22 +28,13 @@ on:
       # The generated Grafana content (deploy/base/monitoring/grafana-content) is rendered
       # from these templates; the tooling tests re-render it.
       - ansible/roles/grafana/templates/**
-      # The jupyter base's files are generated from these (gen_jupyter_files.py).
-      - ansible/roles/jupyter/defaults/**
-      - ansible/roles/jupyter/files/**
-      - ansible/roles/jupyter/templates/**
+      # The jupyter base's files are generated from the role (gen_jupyter_files.py).
+      - ansible/roles/jupyter/**
       # The hl7-listener component's cluster-var defaults are the role's (a tooling test).
       - ansible/roles/hl7-listener/defaults/**
-      # The xnat component's copies of the role's files (gen_xnat_files.py).
-      - ansible/roles/xnat/defaults/**
-      - ansible/roles/xnat/tasks/deploy.yaml
-      - ansible/roles/xnat/tasks/bearer_route.yaml
-      - ansible/roles/xnat/templates/prefs-init.ini.j2
-      - ansible/roles/xnat/templates/plugin-properties.j2
-      # The xnat-setup Job's plans are tested against these (test_xnat_setup.py).
-      - ansible/roles/xnat/templates/dicom-scp-plan.json.j2
-      - ansible/roles/xnat/templates/site-anon-changes.json.j2
-      - ansible/roles/xnat/templates/cs-config.json.j2
+      # The xnat component's copies of the role's files (gen_xnat_files.py), and the
+      # xnat-setup Job's plans, tested against it (test_xnat_setup.py).
+      - ansible/roles/xnat/**
       - ansible/filter_plugins/xnat_role_reconciler.py
       # The data-generator and gpu components' defaults mirror these (test_gen_cluster_vars.py).
       - ansible/roles/data-generator/defaults/**
@@ -52,11 +43,7 @@ on:
       - ansible/roles/data_explorer/defaults/**
       - helm/data-explorer/values.yaml
       # The chat component's (gen_chat_files.py).
-      - ansible/roles/open-webui/defaults/**
-      - ansible/roles/open-webui/files/**
-      - ansible/roles/open-webui/tasks/configure_admin.yaml
-      - ansible/roles/open-webui/tasks/create_secret.yaml
-      - ansible/roles/open-webui/templates/**
+      - ansible/roles/open-webui/**
       - scout-knowledge/**
 
 permissions:
@@ -174,7 +161,7 @@ jobs:
           import yaml
           sys.path.insert(0, "tooling/deploy")
           from check_secret_templates import flux_files, flux_kustomizations, kustomize_build
-          from gen_cluster_vars import component_list, component_requires, load_required
+          from gen_cluster_vars import component_lists, component_requires, load_required
           # Each scout-config Kustomization's render may use only its own postBuild
           # sources (StrictPostBuildSubstitutions fails on the rest), and the Flux files
           # themselves only cluster-vars, which the site's parent substitutes. Unbraced
@@ -189,7 +176,7 @@ jobs:
               parts = os.path.relpath(f, "deploy").split(os.sep)
               names = ([parts[1], *component_requires("deploy/required-vars.txt", parts[1])]
                        if parts[0] == "components" else [])
-              return {k: set().union(*(load_required(component_list(p, n)) for n in names))
+              return {k: set().union(*map(load_required, component_lists(p, names)))
                       for k, p in bases.items()}
           def used(text):
               text = text.replace("$$", "\x00")  # drop $$-escaped literals before matching
@@ -338,10 +325,10 @@ jobs:
               if os.path.basename(d.rstrip("/")) not in ("on-prem", "aws"):
                   print(f"::error::{d}: a component's subdirs are its on-prem/ and aws/ Flux sets"); rc = 1
           sys.path.insert(0, "tooling/deploy")
-          from gen_cluster_vars import component_requires
+          from gen_cluster_vars import component_names, component_requires
           # test_gen_cluster_vars.py checks that each requires.txt names other components.
           requires = {c: component_requires("deploy/required-vars.txt", c)
-                      for c in (os.path.basename(d.rstrip("/")) for d in glob.glob("deploy/components/*/"))}
+                      for c in component_names("deploy/required-vars.txt")}
           for mode in ("on-prem", "aws"):
               optional = glob.glob(f"deploy/components/*/{mode}/*.yaml")
               nodes, edges, names = load(shared + glob.glob(f"deploy/modes/{mode}/*.yaml") + optional)

@@ -1,10 +1,9 @@
 # The data generator (ansible/roles/data-generator): Temporal workers that write synthetic
-# data to node directories. Its chart and image are not in the release haul, so the chart
-# has its own HelmRepository (the stamper pins only scout-charts releases) at the
-# versions.yaml pin, and the image is the chart's default (latest), as Ansible's.
-# Values, lowest precedence first: data-generator-defaults, the optional
-# data-generator-site-values ConfigMap, the optional data-generator-secret-values Secret
-# (the LLM keys, deploy/required-secrets.md), then spec.values, which a site can't override.
+# data to node directories. Its chart is not in the release haul, so it has its own
+# HelmRepository (the stamper pins only scout-charts releases) at the versions.yaml pin;
+# the image is the chart's default (latest), as under Ansible. Values, lowest precedence
+# first: data-generator-defaults, the optional data-generator-site-values ConfigMap and
+# data-generator-site-secret-values Secret (the LLM keys), then spec.values.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository
 metadata:
@@ -40,7 +39,7 @@ spec:
       name: data-generator-site-values
       optional: true
     - kind: Secret
-      name: data-generator-secret-values
+      name: data-generator-site-secret-values
       optional: true
   values:
     config:

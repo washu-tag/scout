@@ -1,3 +1,0 @@
-# The chat component's cluster-vars (deploy/README.md, "Optional components"): none of
-# its own. It runs in scout_analytics_namespace, and every site's realm has its
-# open-webui client.

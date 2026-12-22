@@ -57,7 +57,7 @@ spec:
       current: has(status.applied) && status.applied == true
   dependsOn:
     - name: postgres-ready
-    - name: chat-secrets # open-webui-db-owner
+    - name: chat-secrets # cnpg-role-open-webui
 ---
 # Open WebUI, Ollama, the bootstrap release that configures Open WebUI through its API,
 # and the launchpad chip. keycloak-realm for the open-webui client, valkey for its

@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import textwrap
 
 import yaml
 
@@ -115,11 +116,6 @@ def render(text: str, **extra) -> str:
     return env().from_string(ar.flux_escape(text)).render(**FLUX, **extra)
 
 
-def block(text: str) -> str:
-    """A literal block scalar's body at stringData's value indent."""
-    return "".join("    " + ln if ln.strip() else ln for ln in text.splitlines(True))
-
-
 def secrets() -> str:
     defaults = ar.defaults("xnat")
     providers = defaults["xnat_enabled_providers"]
@@ -135,8 +131,10 @@ def secrets() -> str:
     return ar.header(TOOL, "ansible/roles/xnat/tasks/create_secrets.yaml") + (
         SECRETS.replace("@entry@", openid["entry"])
         .replace("@provider@", openid["provider"])
-        .replace("@prefs_init@", block(prefs_init))
-        .replace("@properties@", block(properties.render(props=props)))
+        .replace("@prefs_init@", textwrap.indent(prefs_init, "    "))
+        .replace(
+            "@properties@", textwrap.indent(properties.render(props=props), "    ")
+        )
     )
 
 

@@ -1,5 +1,4 @@
-# The xnat component's cluster-vars (deploy/README.md, "Optional components"). A site
-# provides each; gen_cluster_vars.py --component xnat fills a default= one it leaves out.
+# The xnat component's cluster-vars (deploy/README.md, "Optional components").
 keycloak_enable_xnat must=true
 xnat_admin_email default=admin@${server_hostname}
 xnat_launchpad_description default=Store, organize, and process imaging studies
