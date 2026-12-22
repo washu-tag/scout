@@ -426,7 +426,7 @@ Ollama's values are in `open-webui-site-values` and the bootstrap's in
 
 | Ansible variable | Where |
 | --- | --- |
-| `ollama_gpu_enabled`, `ollama_resources`, `ollama_min_gpu_memory_gb`, `ollama_storage_size`, `ollama_storage_class` | `ollama.ollama.gpu.enabled`, `ollama.resources`, `ollama.affinity` (`null` for none), `ollama.persistentVolume.size`, `ollama.persistentVolume.storageClass` in `open-webui-site-values`. A CPU-only site also sets `ollama.tolerations: []` |
+| `ollama_gpu_enabled`, `ollama_resources`, `ollama_min_gpu_memory_gb`, `ollama_storage_size`, `ollama_storage_class` | `ollama.ollama.gpu.enabled`, `ollama.resources`, `ollama.affinity` (`null` for none), `ollama.persistentVolume.size`, `ollama.persistentVolume.storageClass` in `open-webui-site-values` |
 | `open_webui_resources`, `open_webui_storage_size`, `open_webui_storage_class` | `resources`, `persistence.size`, `persistence.storageClass` |
 | `ollama_models`, `scout_model_create`, and the `scout_models` Ollama creates | `ollama.lifecycle.postStart`, the whole hook. The default pulls `gemma4:31b` and creates `gemma4-31b-long:latest` from it |
 | `open_webui_enable_arena_models`, `open_webui_bypass_admin_access_control`, `open_webui_enable_version_update_check`, `open_webui_context_compaction_*`, `open_webui_max_tool_call_iterations` | `extraEnvVars.<NAME>` (a map of strings) |
