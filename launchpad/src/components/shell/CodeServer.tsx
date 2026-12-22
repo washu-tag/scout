@@ -15,10 +15,12 @@ import { shellPath } from '@/lib/catalog/shell';
 import {
   FOLLOW_MS,
   nextPoll,
+  openOrder,
   serverView,
   stopsAt,
   UNKNOWN,
   type CodeServer,
+  type Interface,
   type Phase,
   type ServerView,
 } from '@/lib/codeServer/status';
@@ -31,6 +33,12 @@ const LINKS = {
   lab: '/hub/user-redirect/lab',
   terminal: '/hub/user-redirect/terminal/',
   start: '/hub/spawn',
+};
+
+const OPEN: Record<Interface, { label: string; path: string }> = {
+  vscode: { label: 'Open VS Code', path: LINKS.vscode },
+  jupyterlab: { label: 'Open JupyterLab', path: LINKS.lab },
+  terminal: { label: 'Open Terminal', path: LINKS.terminal },
 };
 
 const STALE_MS = 15_000;
@@ -380,6 +388,7 @@ function OpenSplitButton({ control, fill }: { control: CodeServerControl; fill: 
   };
 
   const close = () => setMenu(false);
+  const [main, ...others] = openOrder(control.server?.interface ?? null);
   return (
     <div
       ref={wrapper}
@@ -390,11 +399,11 @@ function OpenSplitButton({ control, fill }: { control: CodeServerControl; fill: 
     >
       <div className="flex min-w-0 flex-1 overflow-hidden rounded-lg bg-indigo-600 dark:bg-indigo-500">
         <a
-          {...codeLink(control, LINKS.vscode)}
+          {...codeLink(control, OPEN[main].path)}
           className={`${PRIMARY} min-w-0 flex-1 rounded-none ${fill ? 'px-2.5' : ''}`}
         >
           <HiOutlineCode className="flex-none text-[15px]" aria-hidden="true" />
-          Open VS Code
+          {OPEN[main].label}
         </a>
         <button
           ref={toggle}
@@ -416,19 +425,18 @@ function OpenSplitButton({ control, fill }: { control: CodeServerControl; fill: 
           onKeyDown={onMenuKey}
           className="absolute left-0 top-full z-40 mt-1.5 flex w-48 flex-col rounded-[10px] border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
         >
-          {[
-            ['Open JupyterLab', LINKS.lab],
-            ['Open Terminal', LINKS.terminal],
-          ].map(([label, path]) => (
-            <a
-              key={path}
-              role="menuitem"
-              {...codeLink(control, path, close)}
-              className="flex h-10 items-center rounded-md px-2.5 text-[13px] text-slate-900 no-underline hover:bg-slate-100 focus:bg-slate-100 focus:outline-none dark:text-slate-100 dark:hover:bg-slate-800 dark:focus:bg-slate-800"
-            >
-              {label}
-            </a>
-          ))}
+          {others
+            .map((id) => [OPEN[id].label, OPEN[id].path])
+            .map(([label, path]) => (
+              <a
+                key={path}
+                role="menuitem"
+                {...codeLink(control, path, close)}
+                className="flex h-10 items-center rounded-md px-2.5 text-[13px] text-slate-900 no-underline hover:bg-slate-100 focus:bg-slate-100 focus:outline-none dark:text-slate-100 dark:hover:bg-slate-800 dark:focus:bg-slate-800"
+              >
+                {label}
+              </a>
+            ))}
         </div>
       )}
     </div>

@@ -41,6 +41,7 @@ const running = {
   size: '4 CPU, 16 GiB',
   researchProjects: 3,
   zone: 'research',
+  interface: 'terminal',
 };
 
 before(async () => {

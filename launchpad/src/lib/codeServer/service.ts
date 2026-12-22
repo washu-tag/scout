@@ -43,6 +43,7 @@ const serverSchema = z.object({
     .nullish()
     .transform((value) => value ?? null),
   zone: nullableString,
+  interface: nullableString,
 });
 
 function json(body: unknown, status = 200) {

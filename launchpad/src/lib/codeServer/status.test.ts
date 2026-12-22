@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { formatLeft, nextPoll, serverView, stopsAt, UNKNOWN, type CodeServer } from './status';
+import {
+  formatLeft,
+  nextPoll,
+  openOrder,
+  serverView,
+  stopsAt,
+  UNKNOWN,
+  type CodeServer,
+} from './status';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -103,5 +111,14 @@ describe('nextPoll', () => {
   it('stops polling once the follow window has passed, even mid-start', () => {
     assert.equal(nextPoll({ ...UNKNOWN, state: 'starting' }, NOW, NOW), null);
     assert.equal(nextPoll({ ...UNKNOWN, state: 'stopping' }, NOW, 0), null);
+  });
+});
+
+describe('openOrder', () => {
+  it('opens the picked interface first and falls back to VS Code', () => {
+    assert.deepEqual(openOrder('terminal'), ['terminal', 'vscode', 'jupyterlab']);
+    assert.deepEqual(openOrder('jupyterlab'), ['jupyterlab', 'vscode', 'terminal']);
+    assert.deepEqual(openOrder(null), ['vscode', 'jupyterlab', 'terminal']);
+    assert.deepEqual(openOrder('rstudio'), ['vscode', 'jupyterlab', 'terminal']);
   });
 });

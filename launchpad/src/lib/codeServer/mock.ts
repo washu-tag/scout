@@ -39,6 +39,7 @@ export function mockServer(setting: string, requested: string | null): CodeServe
     size: null,
     researchProjects: null,
     zone: null,
+    interface: null,
     startedAt: null,
     stopAt: null,
   };
@@ -50,6 +51,7 @@ export function mockServer(setting: string, requested: string | null): CodeServe
     size: 'Large (4 CPU, 16 GiB)',
     researchProjects: 12,
     zone: 'research',
+    interface: 'vscode',
   };
   if (phase === 'starting') return { ...running, state: 'starting' };
   const stopAt = phase === 'soon' ? since + 52 * 60_000 : since + 31 * HOUR + 12 * 60_000;

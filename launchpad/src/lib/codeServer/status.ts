@@ -12,6 +12,7 @@ export interface CodeServer {
   size: string | null;
   researchProjects: number | null;
   zone: string | null;
+  interface: string | null;
 }
 
 export const UNKNOWN: CodeServer = {
@@ -23,9 +24,19 @@ export const UNKNOWN: CodeServer = {
   size: null,
   researchProjects: null,
   zone: null,
+  interface: null,
 };
 
 export const SOON_MS = 2 * 60 * 60_000;
+
+export const INTERFACES = ['vscode', 'jupyterlab', 'terminal'] as const;
+export type Interface = (typeof INTERFACES)[number];
+
+// The interface picked on the spawn page first, then the others; VS Code when it's unknown.
+export function openOrder(picked: string | null): Interface[] {
+  const first = INTERFACES.find((id) => id === picked) ?? 'vscode';
+  return [first, ...INTERFACES.filter((id) => id !== first)];
+}
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
