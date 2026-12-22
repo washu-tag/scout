@@ -32,6 +32,8 @@ on:
       - ansible/roles/jupyter/defaults/**
       - ansible/roles/jupyter/files/**
       - ansible/roles/jupyter/templates/**
+      # The hl7-listener component's cluster-var defaults are the role's (a tooling test).
+      - ansible/roles/hl7-listener/defaults/**
       # The xnat component's copies of the role's files (gen_xnat_files.py).
       - ansible/roles/xnat/defaults/**
       - ansible/roles/xnat/tasks/deploy.yaml

@@ -323,6 +323,48 @@ Not in the artifact yet: air-gapped sites and `data_generator_chart_path` (a loc
 `data_generator_secrets` in the Secret before the first reconcile: without it the chart's
 `data-generator-auth` Secret takes the chart's placeholder key.
 
+### HL7 listener (`components/hl7-listener`, on-prem)
+What the Ansible `hl7-listener` role deploys (ADR 0028): the Strimzi operator release
+`strimzi-kafka-operator` in `${scout_operators_namespace}`, watching
+`${scout_extractor_namespace}`, and there the KRaft Kafka cluster `kafka` (node pool
+`kafka-pool`), its topics `hl7-messages` and `hl7-batches`, and the release `hl7-listener`
+(listener and batcher). The batcher archives to `${hl7_raw_bucket}`, which `storage-ready`
+already creates with lake-writer's access, and signs in with the base's `s3-secret`
+(lake-writer, as the extractor does), so the component has no secret values. The
+monitoring base already scrapes all three and ships the HL7 alerts and dashboards.
+Turning it off removes the releases and the Kafka cluster; Kafka's volume
+(`deleteClaim: false`) and Strimzi's CRDs stay.
+
+| Ansible variable | Where |
+| --- | --- |
+| `kafka_replicas`, `kafka_storage_size`, `kafka_cpu_request`, `kafka_cpu_limit`, `kafka_memory_request`, `kafka_memory_limit`, `kafka_retention_ms`, `kafka_retention_bytes`, `kafka_hl7_topic_partitions`, `kafka_hl7_topic_replicas`, `kafka_hl7_batches_topic_partitions`, `kafka_hl7_batches_topic_replicas` | the cluster-var of the same name (`gen_cluster_vars.py` defaults each to the role's) |
+| `hl7_listener_port`, `hl7_listener_service_type`, `hl7_listener_node_port`, `hl7_listener_{cpu,memory}_{request,limit}` | `listener.port`, `listener.service.type`, `listener.service.nodePort`, `listener.resources` in `hl7-listener-site-values` |
+| `hl7_batcher_enabled`, `hl7_batcher_max_poll_records`, `hl7_batcher_poll_timeout_ms`, `hl7_batcher_batching_interval_ms`, `hl7_batcher_{cpu,memory}_{request,limit}` | `batcher.enabled`, `batcher.maxPollRecords`, `batcher.pollTimeoutMs`, `batcher.batchingIntervalMs`, `batcher.resources` |
+| `hl7_test_sender_enabled`, `hl7_test_sender_period`, `hl7_test_sender_{cpu,memory}_{request,limit}` | `testSender.enabled`, `testSender.period`, `testSender.resources` |
+| `hl7_batcher_s3_bucket`, `hl7_batcher_s3_endpoint`, `hl7_batcher_s3_region`, `hl7_batcher_s3_access_key`, `hl7_batcher_s3_secret_key` | the base's `hl7_raw_bucket`, `s3_endpoint`, `s3_region`, `s3_lake_writer`, `s3_lake_writer_secret` |
+| `hl7_listener_namespace`, `strimzi_operator_namespace`, `kafka_cluster_name`, `kafka_hl7_topic`, `kafka_hl7_batches_topic`, `hl7_listener_name`, `hl7_batcher_name`, `hl7_test_sender_name` | fixed at the role's defaults: the monitoring base's scrapes, alerts and dashboards name them |
+
+Not in the artifact yet, so still Ansible's: aws mode (the lake-writer IRSA
+ServiceAccount and SSE-S3), `kafka_storage_class` (the node pool takes the cluster
+default) and air-gapped sites (the Strimzi chart comes from strimzi.io and its images from
+quay.io). The listener's external Service is a LoadBalancer, as Ansible's: k3s's ServiceLB
+serves it on each node's port 2575. Without a load balancer, set
+`listener.service.type: NodePort`, because the release waits for the Service's address.
+
+**Retention during an outage.** The role's runbook patches `retention.ms` on the
+`hl7-messages` KafkaTopic; here Flux puts it back within 30 minutes. Raise the
+`kafka_retention_ms` cluster-var instead (it also sets the broker's `log.retention.ms`),
+or suspend `hl7-kafka` while the patch is needed. A `retention.bytes` the topic doesn't
+declare is left alone, as under Ansible.
+
+**Adopting an Ansible site.** Flux takes over the releases `strimzi-kafka-operator` and
+`hl7-listener`, the Kafka, KafkaNodePool and KafkaTopic objects and Strimzi's CRDs (which
+Ansible applied outside Helm) in place: the names are the same. Keep `kafka_storage_size`
+at the live volume's size and the topics' partition counts at the live ones (Kafka never
+shrinks them). Afterwards delete the Secret `hl7-batcher-s3-creds`, which the batcher no
+longer reads. A site that renamed anything fixed above, or set `kafka_storage_class`,
+can't adopt yet.
+
 ## Site apps
 A site's own Pluggable Apps live in its site repo, in a Kustomization beside the two site
 roots. The contract is in

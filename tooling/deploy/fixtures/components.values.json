@@ -7,6 +7,10 @@
     "cluster_vars": {},
     "secret_values": {}
   },
+  "hl7-listener": {
+    "cluster_vars": {},
+    "secret_values": {}
+  },
   "xnat": {
     "cluster_vars": {
       "keycloak_enable_xnat": "true"

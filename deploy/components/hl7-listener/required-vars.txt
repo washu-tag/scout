@@ -1,0 +1,14 @@
+# The hl7-listener component's cluster-vars, with deploy/required-vars.txt's rules.
+# Defaults are the Ansible hl7-listener role's.
+kafka_cpu_limit default=1
+kafka_cpu_request default=100m
+kafka_hl7_batches_topic_partitions default=1
+kafka_hl7_batches_topic_replicas default=1
+kafka_hl7_topic_partitions default=3
+kafka_hl7_topic_replicas default=1
+kafka_memory_limit default=2Gi
+kafka_memory_request default=1Gi
+kafka_replicas default=1
+kafka_retention_bytes default=2147483648
+kafka_retention_ms default=172800000
+kafka_storage_size default=10Gi

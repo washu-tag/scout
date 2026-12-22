@@ -291,6 +291,15 @@ def test_the_gpu_and_data_generator_defaults_are_the_roles(values, required):
     assert defaults("data-generator/defaults.yaml") == want
 
 
+def test_the_hl7_listener_component_defaults_are_the_ansible_roles(values, required):
+    path = component_list(REQUIRED, "hl7-listener")
+    hl7, rules = load_required(path), load_rules(path)
+    data = build(values, required + hl7, rules)
+    assert check(data, required + hl7) == ([], [])
+    role = ar.defaults("hl7-listener")
+    assert {k: data[k] for k in hl7} == {k: str(role[k]) for k in hl7}
+
+
 def test_component_option_adds_its_list_and_its_rules_hold(values, tmp_path):
     src = tmp_path / "values.json"
     out = tmp_path / "cluster-vars.yaml"

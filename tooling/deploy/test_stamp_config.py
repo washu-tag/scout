@@ -29,6 +29,7 @@ EXPECTED_CHART_PLACEHOLDERS = {
     "temporal-bootstrap",
     "hl7log-extractor",
     "hl7-transformer",
+    "hl7-listener",
     "scout-opa",
     "hive-metastore",
     "scout-dashboards",
@@ -42,6 +43,7 @@ EXPECTED_CHART_PLACEHOLDERS = {
 # Every washu-tag values.image in deploy/base, by owning component. Counted,
 # because a component may carry more than one (superset: server + dashboards).
 EXPECTED_IMAGE_VALUES_TAGS = {
+    "hl7-listener": 1,
     "hl7-transformer": 1,
     "hl7log-extractor": 1,
     "hive-metastore": 1,

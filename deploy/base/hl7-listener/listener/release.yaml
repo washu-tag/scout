@@ -1,0 +1,86 @@
+# The listener (MLLP -> Kafka hl7-messages) and batcher (Kafka -> zipped batches in the
+# hl7-raw bucket, each archive's key to hl7-batches): the Scout chart helm/hl7-listener,
+# as the Ansible hl7-listener role installs it. A site overrides hl7-listener-defaults in
+# an hl7-listener-site-values ConfigMap (key values.yaml); spec.values is the wiring to
+# Kafka and MinIO, which it can't.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hl7-listener-defaults
+  namespace: '${scout_extractor_namespace}'
+data:
+  values.yaml: |
+    listener:
+      port: 2575
+      # MLLP from the upstream interface engine.
+      service:
+        type: LoadBalancer
+        nodePort: ''
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {cpu: 500m, memory: 512Mi}
+    batcher:
+      enabled: true
+      # A batch closes at maxPollRecords, after pollTimeoutMs without a message, or at
+      # batchingIntervalMs, whichever comes first (see the role's defaults).
+      maxPollRecords: 1000
+      pollTimeoutMs: 30000
+      batchingIntervalMs: 1200000
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {cpu: 500m, memory: 512Mi}
+    # Synthetic messages, for an isolated smoke test only: they would pollute a real feed.
+    testSender:
+      enabled: false
+      period: 5000
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {cpu: 500m, memory: 512Mi}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: hl7-listener
+  namespace: '${scout_extractor_namespace}'
+spec:
+  interval: 30m
+  timeout: 10m
+  # Scout-owned OCI chart (ADR 0030); placeholder version stamped from the haul.
+  chart:
+    spec:
+      chart: hl7-listener
+      version: '0.0.0'
+      sourceRef:
+        kind: HelmRepository
+        name: scout-charts
+        namespace: '${scout_extractor_namespace}'
+  valuesFrom:
+    - kind: ConfigMap
+      name: hl7-listener-defaults
+    - kind: ConfigMap
+      name: hl7-listener-site-values
+      optional: true
+  values:
+    # Image repo/tag stamped at config-artifact publish; placeholder here.
+    image:
+      repository: ghcr.io/washu-tag/hl7-listener
+      tag: latest
+    # The cluster and topics of base/hl7-listener/kafka.
+    kafka:
+      brokers: 'kafka-kafka-bootstrap.${scout_extractor_namespace}:9092'
+      hl7Topic: hl7-messages
+      batchesTopic: hl7-batches
+    # MinIO with the lake-writer keys the extractor uses (base/secrets-on-prem).
+    batcher:
+      s3:
+        bucket: '${hl7_raw_bucket}'
+        region: '${s3_region}'
+        endpoint: '${s3_endpoint}'
+        overrideEndpoint: true
+        forcePathStyle: ${s3_path_style_access}
+        useDefaultCredentialsProvider: false
+        useSseS3: false
+        staticCredentials: true
+        secretName: s3-secret
+        accessKeyKey: AWS_ACCESS_KEY_ID
+        secretKeyKey: AWS_SECRET_ACCESS_KEY

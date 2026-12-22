@@ -116,6 +116,12 @@ the site's LLM provider needs.
 Label it `reconcile.fluxcd.io/watch: Enabled` so a change upgrades the release at once,
 then restart the Deployment: the workers read the keys only at start.
 
+## hl7-listener (the optional HL7 listener component, on-prem only)
+None of its own. The batcher signs in to MinIO with lake-writer's keys from the base's
+`s3-secret` in `${scout_extractor_namespace}` (above), as the extractor does; Ansible's
+`hl7-batcher-s3-creds` is not rendered. A rotated `s3_lake_writer_secret` reaches it when
+the `hl7-batcher` Deployment restarts.
+
 ## Not site-provided (generated in-cluster or shipped, listed so they aren't double-provisioned)
 - `trino-tls`: cert-manager `Certificate`
 - `superset-config`: rendered config (CI / chart), not credentials

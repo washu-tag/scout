@@ -607,6 +607,7 @@ def test_registry_override_preserves_auth_and_production_patches(
         "temporal-bootstrap",
         "hl7log-extractor",
         "hl7-transformer",
+        "hl7-listener",
         "scout-opa",
         "hive-metastore",
         "scout-dashboards",

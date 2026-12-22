@@ -1,0 +1,81 @@
+# The hl7-listener component (deploy/README.md, "Optional components"): the Ansible
+# hl7-listener role, on-prem. The operator, then the Kafka cluster it runs, then the
+# listener and batcher: one Kustomization each, because a Kafka CR can't apply before its
+# CRD exists.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: hl7-strimzi-operator
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/hl7-listener/operator
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  # The operator lives in the operators namespace and gets RoleBindings in the extractor
+  # namespace, which it watches.
+  dependsOn:
+    - name: scout-operators-foundation
+    - name: scout-extractor-foundation
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: hl7-kafka
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/hl7-listener/kafka
+  prune: true
+  wait: true
+  timeout: 15m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  # kstatus reads no Ready condition on a custom resource, so name Strimzi's.
+  healthCheckExprs:
+    - apiVersion: kafka.strimzi.io/v1
+      kind: Kafka
+      current: status.conditions.exists(e, e.type == 'Ready' && e.status == 'True')
+    - apiVersion: kafka.strimzi.io/v1
+      kind: KafkaTopic
+      current: status.conditions.exists(e, e.type == 'Ready' && e.status == 'True')
+  dependsOn:
+    - name: hl7-strimzi-operator
+---
+# The listener and batcher. storage-ready for the hl7-raw bucket and lake-writer's access
+# to it; secrets-ready for the lake-writer s3-secret the batcher signs in with.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: hl7-listener
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/hl7-listener/listener
+  prune: true
+  wait: true
+  timeout: 15m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  dependsOn:
+    - name: hl7-kafka
+    - name: secrets-ready
+    - name: storage-ready
