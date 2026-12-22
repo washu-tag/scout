@@ -1,0 +1,40 @@
+# Per-namespace foundation (ADR 0031) for the on-prem monitoring stack: sole owner of the
+# ${prometheus_namespace} Namespace (secrets-ready renders the monitoring Secrets into it)
+# and of the upstream HelmRepositories its releases share. Ansible's prometheus, loki,
+# alloy and grafana roles all install into this one namespace (scout_monitoring_namespace).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: '${prometheus_namespace}'
+  # A site may pre-create it so secrets land before the DAG; never cascade-delete it.
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: prometheus-community
+  namespace: '${prometheus_namespace}'
+spec:
+  interval: 1h
+  url: https://prometheus-community.github.io/helm-charts
+---
+# Loki and Grafana (versions.yaml: "Loki comes from grafana-community").
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: grafana-community
+  namespace: '${prometheus_namespace}'
+spec:
+  interval: 1h
+  url: https://grafana-community.github.io/helm-charts
+---
+# Alloy, which is still published only by grafana.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: grafana
+  namespace: '${prometheus_namespace}'
+spec:
+  interval: 1h
+  url: https://grafana.github.io/helm-charts

@@ -1,0 +1,16 @@
+# The Ansible alloy role's defaults, which alloy-site-values overrides (deploy/README.md).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alloy-defaults
+  namespace: '${prometheus_namespace}'
+data:
+  values.yaml: |
+    controller:
+      # Tolerate every taint so log collection follows pods onto control-plane, GPU, and
+      # custom-tainted nodes.
+      tolerations:
+        - operator: Exists
+    alloy:
+      # No anonymous usage report to stats.grafana.org (fails air-gapped).
+      enableReporting: false

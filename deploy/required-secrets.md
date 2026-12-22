@@ -78,6 +78,20 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | `oauth2-proxy` | `client-id`, `client-secret`, `cookie-secret` | oauth2-proxy (cookie-secret generate-once) |
 | `oauth2-proxy-redis` | `redis-password` | oauth2-proxy session store (= valkey password) |
 
+## scout-monitoring (prometheus / loki / alloy / grafana, on-prem only)
+All in `${prometheus_namespace}`. The aws mode set ships no monitoring.
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `grafana-admin-credentials` | `admin-user` (`admin`), `admin-password` | Grafana admin, used only by the sidecars' reload API calls (the login form is off) |
+| `keycloak-grafana-client-secret` | `client-secret` | Grafana OIDC login (= the realm's `grafana` value in `keycloak-client-secrets`) |
+| `grafana-ingest-db` | `password` | Grafana's `ingest-db` datasource, through `$__env{INGEST_DB_PASSWORD}` (= the extractor role, `postgres_password`) |
+| `smtp-grafana` | `password` | Grafana SMTP, read only when a site turns SMTP on in `grafana-site-values` (`deploy/README.md`); empty unless `grafana_smtp_password` is set |
+| `loki-secrets` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Loki's S3 client (= the MinIO `loki-writer` user, `s3_loki_writer` / `s3_loki_writer_secret`) |
+| `jupyterhub-metrics-api-token` | `metrics-api-token` | Prometheus's bearer token for the JupyterHub `/hub/metrics` scrape (= the token the jupyter role registers for its metrics service) |
+
+Contact points and the notification policy are site-provided, not templated here: see
+[Grafana alert routing](#grafana-alert-routing-on-prem).
+
 ## Not site-provided (generated in-cluster or shipped, listed so they aren't double-provisioned)
 - `trino-tls`: cert-manager `Certificate`
 - `superset-config`: rendered config (CI / chart), not credentials
@@ -121,7 +135,9 @@ the tool's validation on the values first is the simplest way.
   issues a token for an empty `client_secret` to a client whose stored secret is
   empty;
 - `hive_namespace` differs from `postgres_cluster_namespace` (each gets a
-  `superuser-secret`).
+  `superuser-secret`);
+- `grafana_smtp_password` follows the character rule too, so an SMTP password outside
+  it needs replacing (most providers issue app passwords that fit).
 
 The tool labels the Secret `reconcile.fluxcd.io/watch: Enabled`, so an edit re-renders
 the Secrets at once, and annotates it `kustomize.toolkit.fluxcd.io/substitute: disabled`,
@@ -158,6 +174,62 @@ inventory renamed, and rotate a `valkey_password`, `superset_postgres_password` 
 `report_viewer_db_password` keeps Ansible's name; its chart-rendered `report-viewer`
 Secret goes away when Flux takes the release over, since the base reads
 `report-viewer-env` instead.
+Monitoring adds three Ansible leftovers to delete before the first reconcile, listed
+in `deploy/README.md` (Monitoring).
+
+## Grafana alert routing (on-prem)
+The artifact's alert rules carry no receiver, because Grafana rejects a rule that
+names a contact point it doesn't have. A site routes them with two provisioning files
+it keeps itself, in `${prometheus_namespace}`, each in a ConfigMap or Secret labeled
+`grafana_alert: "1"` so Grafana's alerts sidecar loads it. Put a file holding a token
+or password in a Secret. Until a site adds them, rules still evaluate and show in
+Grafana but notify nobody.
+
+A contact point, here Ansible's Slack one (a bot token with `chat:write`):
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: slack-contact-point
+  namespace: <prometheus_namespace>
+  labels:
+    grafana_alert: "1"
+stringData:
+  slack-contact-point.json: |
+    {"apiVersion": 1, "contactPoints": [{"orgId": 1, "name": "slack", "receivers": [{
+      "uid": "slack_scout_contact_point_01", "type": "slack",
+      "settings": {"recipient": "<channel ID>", "token": "<bot token>",
+        "title": "{{ template \"slack_title\" . }}",
+        "text": "{{ template \"slack_message\" . }}"},
+      "disableResolveMessage": false}]}]}
+```
+For email, a receiver of `"type": "email"` with `"settings": {"addresses":
+"<a@x,b@y>", "singleEmail": true}`, plus SMTP in `grafana-site-values`
+(`deploy/README.md`). The `slack_title` and `slack_message` templates ship with the
+rules. The notification policy names the contact point; it is one tree,
+so provision all of it in one file:
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notification-policy
+  namespace: <prometheus_namespace>
+  labels:
+    grafana_alert: "1"
+data:
+  notification-policy.yaml: |
+    apiVersion: 1
+    policies:
+      - orgId: 1
+        receiver: slack
+        group_by: [grafana_folder, alertname]
+        group_wait: 30s
+        group_interval: 5m
+        repeat_interval: 48h
+```
+These are Ansible's `contact-points/` and `notification-policy.yaml.j2` in
+`ansible/roles/grafana/templates`, so an adopted Ansible site already has both objects
+(Flux doesn't own them). Move them into the site repo.
 
 ## aws mode: IRSA roles
 Each aws-edge ServiceAccount is annotated `${irsa_role_prefix}-<suffix>`; the site's IaC

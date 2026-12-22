@@ -1,1 +1,3 @@
 gradlew text eol=lf
+# Rendered from ansible/roles/grafana/templates by tooling/deploy/gen_grafana_content.py.
+deploy/base/monitoring/grafana-content/** linguist-generated=true

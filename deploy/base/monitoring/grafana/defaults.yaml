@@ -1,0 +1,45 @@
+# The Ansible grafana role's defaults, which grafana-site-values overrides (deploy/README.md).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-defaults
+  namespace: '${prometheus_namespace}'
+data:
+  values.yaml: |
+    grafana.ini:
+      database:
+        wal: true
+      security:
+        disable_gravatar: true
+      users:
+        default_theme: system
+      dashboards:
+        default_home_dashboard_path: /tmp/dashboards/hl7-ingest-dashboard.json
+      analytics:
+        reporting_enabled: false
+        check_for_updates: false
+        check_for_plugin_updates: false
+    persistence:
+      enabled: true
+      size: 5Gi
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        cpu: 1
+        memory: 1Gi
+    # The chart drops all capabilities from init-chown-data except CHOWN, but it
+    # also needs DAC_OVERRIDE to traverse directories Grafana creates with mode 2700.
+    # Without DAC_OVERRIDE init-chown-data crashes on redeploy.
+    # See https://github.com/grafana/helm-charts/issues/752
+    initChownData:
+      securityContext:
+        capabilities:
+          add:
+            - CHOWN
+            - DAC_OVERRIDE
+          drop:
+            - ALL
+    livenessProbe:
+      initialDelaySeconds: 180

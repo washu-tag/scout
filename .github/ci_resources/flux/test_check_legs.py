@@ -23,8 +23,8 @@ def test_both_current_legs_select_their_exact_dependency_closure(graph):
     by_set, deps = graph
     ingest = legs.validate_leg("ingest", legs.LEGS["ingest"], by_set, deps)
     auth = legs.validate_leg("auth", legs.LEGS["auth"], by_set, deps)
-    assert len(ingest) == 16
-    assert len(auth) == 22
+    assert len(ingest) == 17
+    assert len(auth) == 23
     assert set(deps) - auth == {
         "extractor",
         "temporal-server",
@@ -35,6 +35,11 @@ def test_both_current_legs_select_their_exact_dependency_closure(graph):
         "launchpad-frame-location",
         "launchpad-db",
         "report-viewer",
+        "prometheus",
+        "loki",
+        "alloy",
+        "grafana-content",
+        "grafana",
     }
     assert set(legs.LEGS["auth"]["entrypoints"]) <= auth
     assert {

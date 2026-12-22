@@ -71,7 +71,7 @@ spec:
           value: 1m
     - target:
         kind: Kustomization
-        name: ^(oauth2-proxy|edge-on-prem|launchpad-db)$
+        name: ^(oauth2-proxy|edge-on-prem|launchpad-db|prometheus|loki|alloy|grafana-content|grafana)$
       patch: |
         - op: add
           path: /spec/suspend

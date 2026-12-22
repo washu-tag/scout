@@ -19,10 +19,12 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   shared DAG.
 - `base/secrets-on-prem/` + `base/secrets-ready/`: per-mode too, the on-prem Secret
   templates and the inert aws secrets marker.
+- `base/monitoring/<component>/`: the on-prem monitoring stack, wired only by
+  `modes/on-prem/monitoring.yaml`. `grafana-content/` is generated (see Monitoring).
 - `modes/{on-prem,aws}/` — the per-mode Flux set, a sibling of `flux/` (not nested under
   it, so `flux/` has no subdir to recurse into): the `secrets-ready` gate (inert in aws;
   the Secret templates on-prem), the `storage-ready` gate (inert in aws; the real MinIO
-  tenant on-prem), the ingress edge, and on-prem MinIO + oauth2-proxy.
+  tenant on-prem), the ingress edge, and on-prem MinIO, oauth2-proxy and monitoring.
   `flux/` holds only the shared set, so a site reconciles it plus exactly one mode via a
   Kustomization pointing at `./modes/${service_mode}`. The lake consumers dependsOn the
   mode-agnostic `storage-ready` name, supplied by whichever mode the site selects.
@@ -136,6 +138,53 @@ A site's own Pluggable Apps live in its site repo, in a Kustomization beside the
 roots. The contract is in
 [Install a Pluggable App](../docs/source/customize/install.md#with-gitops).
 
+## Monitoring (on-prem)
+The on-prem mode set ships the Ansible monitoring stack in `${prometheus_namespace}`:
+Prometheus, Loki (single binary, on the in-cluster MinIO `loki-*` buckets), Alloy (pod
+logs to Loki) and Grafana with Scout's dashboards and alert rules. The aws mode set ships
+none; an aws site brings its own. Release names are Ansible's (`prometheus`, `loki`,
+`alloy`, `grafana`), so Flux takes an Ansible site's releases over in place.
+
+- **Site values.** Each HelmRelease reads an optional ConfigMap `<release>-site-values`
+  (key `values.yaml`) in `${prometheus_namespace}` as its last `valuesFrom`, so it
+  overrides the Ansible defaults the base ships in `<release>-defaults`: storage class and
+  size, retention, resources, tolerations, cache sizes, Grafana's `grafana.ini` tuning.
+  Lists replace rather than merge. The HelmRelease's own `values` still win, and hold
+  only wiring: the pinned Grafana image, Keycloak login, ingress, Secret refs,
+  datasources, sidecar labels, Scout's scrape jobs, the Alloy pipeline, and Loki's
+  topology, schema and MinIO storage. A site adds scrape jobs as new
+  `scrapeConfigs` keys. If the site Kustomization that applies the ConfigMap has
+  `postBuild` substitution, write Grafana's `$__file{...}` as `$$__file{...}`. Label it
+  `reconcile.fluxcd.io/watch: Enabled` so an edit rolls the release without waiting for
+  the 30m interval.
+- **Dashboards and alert rules** are `base/monitoring/grafana-content`, generated from
+  `ansible/roles/grafana/templates` by `tooling/deploy/gen_grafana_content.py`. Edit the
+  templates and re-run it; CI fails on drift. Every rule ships unpaused (Ansible's
+  `grafana_disabled_alerts` has no equivalent yet), with no receiver: routing is the
+  site's, see `required-secrets.md` (Grafana alert routing).
+- **Email.** Set `grafana_smtp_password` in `scout-secret-values`, and in
+  `grafana-site-values`:
+  ```yaml
+  grafana.ini:
+    smtp:
+      enabled: true
+      host: smtp.example.edu:587
+      user: alerts@example.edu
+      password: $__file{/etc/secrets/smtp-grafana/password}
+      from_address: alerts@example.edu
+      from_name: Scout
+  ```
+- **Plugins.** Grafana preinstalls its default app plugins from grafana.com at start.
+  An air-gapped site sets `grafana.ini.plugins.preinstall_disabled: true` and
+  `public_key_retrieval_disabled: true` in `grafana-site-values` and stages any plugins
+  itself; the Ansible role's Harbor/ORAS init container is not in the artifact.
+- **Adopting an Ansible site.** Before the first reconcile, delete in the monitoring
+  namespace the ConfigMaps labeled `grafana_dashboard=1` or `grafana_alert=1` that
+  Ansible made (they hold the same keys as `binaryData`, which the API server rejects
+  next to `data`; keep `notification-policy` and the `xnat-role-reconciler-*` alerts,
+  which stay with XNAT until it is in the artifact), and the `postgres-ingest-db-secret`
+  Secret (its datasource has the uid the artifact's now uses).
+
 ## Status
 **Bases + DAG done for the ingest slice + the auth/analytics layer** (the shared
 `Kustomization` DAG plus one per-mode set, acyclic): postgres, minio, hive, temporal
@@ -143,7 +192,8 @@ roots. The contract is in
 oauth2-proxy, opa, trino (ro+rw), superset (+ dashboards), launchpad, report-viewer.
 
 Also shipped: launchpad, the aws ingress edge, and the on-prem Secret templates.
-Remaining components: jupyter, monitoring, and the feature Components
+Also shipped on-prem: monitoring (Prometheus, Loki, Alloy, Grafana). Remaining
+components: jupyter and the feature Components
 (chat/xnat/data-generator/gpu).
 
 Done since the scaffold: the per-namespace foundation bases (`base/scout-*-foundation`,

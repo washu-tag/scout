@@ -9,3 +9,5 @@ report-viewer/**/build/**
 # Helm chart files/ assets are templated (helm tpl); not parseable as JSON/YAML
 helm/**/files/**
 examples/**/files/**
+# Generated copies (tooling/deploy/gen_*.py); their --check compares byte for byte
+deploy/base/monitoring/grafana-content/**

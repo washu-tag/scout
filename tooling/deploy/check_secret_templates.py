@@ -34,6 +34,9 @@ SQ = "${sq}"
 # (with the key in a secretKey/existingSecretKey sibling), or lists of {name}.
 SECRET_KEY_SUFFIXES = ("secret", "secretname", "secretref", "secretkeyref", "secrets")
 SIBLING_KEYS = ("secretKey", "existingSecretKey")
+# A string under such a key names a Secret only if it is an object name; Grafana's
+# `client_secret: $__file{/etc/secrets/...}` provider values are not.
+OBJECT_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?")
 
 
 def flux_files(mode: str) -> list:
@@ -298,7 +301,9 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
                     and not v.get("optional")
                 ):
                     ref(ns, v["name"], v.get("key"), where)
-                elif isinstance(v, str) and v:
+                elif isinstance(v, str) and OBJECT_NAME.fullmatch(
+                    subst(v, cluster_vars)
+                ):
                     key = next(
                         (node[s] for s in SIBLING_KEYS if isinstance(node.get(s), str)),
                         None,
