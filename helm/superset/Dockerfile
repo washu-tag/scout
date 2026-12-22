@@ -1,4 +1,5 @@
 # See https://github.com/apache/superset/blob/master/Dockerfile
+# On a base bump, move validate-deploy.yaml's sqlalchemy pin to the new base's version.
 FROM apache/superset:5.0.0
 
 USER root
@@ -10,6 +11,8 @@ RUN apt-get update && apt-get install -y \
     pkg-config \
     zip \
     ca-certificates \
+    && apt-get install -y --no-install-recommends --only-upgrade \
+        login passwd libc6 libc-bin libc6-dev libc-dev-bin libzstd1 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /tmp/* /var/tmp/*
 
@@ -21,8 +24,10 @@ RUN sed -i 's/^gunicorn /exec gunicorn /' \
 
 # Install required Python packages using uv
 # uv's built-in roots predate the CVE-2026-91403 fix; use the upgraded system store.
+# boto3: RDS IAM tokens for the metadata DB, used only when a site loads superset_rds_iam.py.
 RUN UV_NATIVE_TLS=1 uv pip install --no-cache \
     authlib \
+    boto3 \
     psycopg2-binary \
     pyhive \
     trino \

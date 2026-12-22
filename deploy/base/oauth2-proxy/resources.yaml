@@ -15,10 +15,12 @@
 #   - oauth2-proxy-redis (Secret): redis-password -- copy of the Valkey password into
 #     THIS namespace; kube-system can't read valkey-auth in ${valkey_namespace}.
 # oauth2-proxy-templates ConfigMap is configMapGenerator'd from error.html/sign_in.html
-# here, byte-exact from the Ansible role's files/, docs link parameterized via
-# ${scout_docs_url}; the oauth2-proxy-logo Secret is secretGenerator'd from scout.jpg.
+# here, byte-exact from the Ansible role's files/, docs link and the site's name
+# parameterized via ${scout_docs_url} and ${scout_env:=${product_name:=XNAT}}; the
+# oauth2-proxy-logo Secret is secretGenerator'd from scout.jpg.
 # disableNameSuffixHash keeps both names stable for the HelmRelease volume refs, so a
-# GitOps HTML or logo edit needs a manual rollout (no files-hash podAnnotation).
+# GitOps HTML or logo edit needs a manual rollout; the templates-inputs podAnnotation
+# rolls the pod when a substituted value changes.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository
 metadata:
@@ -98,6 +100,10 @@ spec:
       path: /
       hosts:
         - '${oauth2_proxy_subdomain}.${server_hostname}'
+    # oauth2-proxy loads its templates only at startup: the values substituted into
+    # them, so that changing one rolls the pod. The names cannot hold |.
+    podAnnotations:
+      scout/templates-inputs: '${product_name:=XNAT}|${scout_env:=${product_name:=XNAT}}|${scout_docs_url}'
     # Custom sign-in/error templates + logo, mounted where configFile points
     # (custom_templates_dir / custom_sign_in_logo).
     extraVolumes:

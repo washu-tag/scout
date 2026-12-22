@@ -19,9 +19,11 @@ _entries: dict[str, dict[str, Any]] = {}
 _FIELDS = (
     "state",
     "queued",
+    "scheduled",
+    "totalSplits",
+    "completedSplits",
     "processedRows",
     "processedBytes",
-    "progressPercentage",
 )
 
 
@@ -44,7 +46,20 @@ def report(key: str, stats: dict[str, Any]) -> None:
             k for k, v in _entries.items() if now - v["at"] > _MAX_AGE_SECONDS
         ]:
             del _entries[stale]
+        previous = _entries.get(key)
+        if previous and "fetchedRows" in previous["stats"]:
+            trimmed["fetchedRows"] = previous["stats"]["fetchedRows"]
         _entries[key] = {"at": now, "stats": trimmed}
+
+
+def fetched(key: str, rows: int) -> None:
+    """Result rows read so far. Trino's own counters stop moving while the
+    results are read, so this is what shows that phase advancing."""
+    with _lock:
+        entry = _entries.get(key)
+        if entry:
+            entry["at"] = time.time()
+            entry["stats"]["fetchedRows"] = rows
 
 
 def get(key: str) -> dict[str, Any] | None:

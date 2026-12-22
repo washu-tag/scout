@@ -30,6 +30,10 @@ class Tuning:
     max_pages: int = 1000
     token_refresh_fraction: float = 0.2
     default_token_lifetime: float = 60.0
+    # ADR 0049: a create call or an enable that fails this often within the
+    # window makes a blocked user.
+    account_failures_before_block: int = 3
+    account_failure_window: float = 1800.0
 
 
 HIDDEN = (

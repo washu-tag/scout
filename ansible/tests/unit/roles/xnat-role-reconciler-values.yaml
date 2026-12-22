@@ -21,6 +21,8 @@
     quiet: true
     that:
       - _env.XNAT_ROLE_RECONCILER_DRY_RUN == case.dry_run
+      - _env.XNAT_ROLE_RECONCILER_ACCOUNT_SYNC == case.account_sync
+      - _env.XNAT_ROLE_RECONCILER_ACCOUNT_SYNC_DRY_RUN == case.account_sync_dry_run
       - _env.XNAT_ROLE_RECONCILER_MAPPINGS | from_json == case.mappings
       - _env.XNAT_ROLE_RECONCILER_XNAT_URL == 'http://' ~ _v.xnat_helm_release_name
       - _env.XNAT_ROLE_RECONCILER_XNAT_USERNAME == _v.xnat_role_reconciler_xnat_username

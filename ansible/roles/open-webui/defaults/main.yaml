@@ -268,6 +268,10 @@ open_webui_event_functions:
       show_release_notes: '{{ open_webui_show_release_notes | bool | string | lower }}'
       show_update_toast: '{{ open_webui_enable_version_update_check | bool | string | lower }}'
 
+# How long chat's report-viewer tool waits for one call (a search's whole scan),
+# in seconds; the tool accepts 10 to 600.
+open_webui_report_viewer_timeout_seconds: 300
+
 open_webui_tool_functions:
   - id: scout_report_viewer_tool
     name: Scout Report Viewer Tool
@@ -275,7 +279,7 @@ open_webui_tool_functions:
     source_file: scout_report_viewer_tool.py
     valves:
       report_viewer_internal_url: 'http://report-viewer.{{ report_viewer_namespace | default(chatbot_namespace) }}:8000'
-      request_timeout_seconds: 300
+      request_timeout_seconds: '{{ open_webui_report_viewer_timeout_seconds | int }}'
 
 # ----------------------------------------------------------------------------
 # Scout Explorer custom model UI config
@@ -323,23 +327,25 @@ open_webui_hide_base_models: true
 #   - Modality utilization trends via `modality` + time bucketing.
 #   - Quality metrics via `report_section_addendum`.
 #   - Demographic slices via `patient_age` + `modality`.
+# Each prompt that lists reports or searches their text names a date range, so
+# it runs without chat's date-range question.
 open_webui_scout_default_suggestion_prompts:
-  - title: ['Pulmonary nodule cohort', 'Chest CT findings']
-    content: 'Find chest CTs showing a pulmonary nodule.'
+  - title: ['Pulmonary nodule cohort', 'Chest CT, last 12 months']
+    content: 'Find chest CTs showing a pulmonary nodule in the last 12 months.'
   - title: ['Turnaround time', 'Order to final report']
-    content: "What's the typical turnaround time from order to final report, by modality?"
-  - title: ['Exam volume trends', 'Monthly, by modality']
-    content: 'How has exam volume changed over time, by modality?'
+    content: 'What was the typical turnaround time from order to final report in the last 12 months, by modality?'
+  - title: ['Exam volume trends', 'Monthly, last five years']
+    content: 'How has monthly exam volume changed over the last five years, by modality?'
   - title: ['Report addendum rate', 'Quality signal']
-    content: 'How often are reports amended with an addendum, by modality?'
+    content: 'How often were reports amended with an addendum in the last 12 months, by modality?'
   - title: ['Pediatric CT', 'Patients under 18']
-    content: 'How many pediatric CT exams have we done, broken down by year?'
-  - title: ['Ischemic vs hemorrhagic stroke', 'Stroke comparison']
-    content: 'How many reports mention ischemic stroke versus hemorrhagic stroke?'
+    content: 'How many pediatric CT exams have we done each year over the last five years?'
+  - title: ['Ischemic vs hemorrhagic stroke', 'Last 12 months']
+    content: 'In the last 12 months, how many reports mention ischemic stroke versus hemorrhagic stroke?'
   - title: ['Long-term neuroimaging', 'Patients with multi-year history']
     content: 'How many patients have brain MRI reports spanning more than five years?'
   - title: ['Dementia progression imaging', 'Repeat brain MRI']
-    content: 'How many patients have more than one brain MRI report mentioning dementia?'
+    content: 'How many patients had more than one brain MRI mentioning dementia in the last five years?'
 
 # Default profile image (avatar): the bootstrap chart embeds
 # helm/open-webui-bootstrap/files/payloads/scout-avatar-256.png.b64 as a data

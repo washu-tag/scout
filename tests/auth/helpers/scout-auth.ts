@@ -17,8 +17,6 @@ export interface TestUser {
  * `_oauth2_proxy` cookie is set in the page's browser context.
  */
 export async function signInToScout(page: Page, targetUrl: string, user: TestUser): Promise<void> {
-  const { username, password } = user;
-
   // Navigate to target — OAuth2 Proxy serves the sign-in page as 401
   const signInResponse = await page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
   if (signInResponse?.status() !== 401) {
@@ -27,6 +25,13 @@ export async function signInToScout(page: Page, targetUrl: string, user: TestUse
 
   // Click "Sign In" — submits form to OAuth2 Proxy, which redirects to Keycloak
   await page.locator('button.btn').click();
+
+  await signInAtKeycloak(page, user);
+}
+
+/** Fill Keycloak's login form, which the page shows or is about to show, and accept the terms. */
+export async function signInAtKeycloak(page: Page, user: TestUser): Promise<void> {
+  const { username, password } = user;
 
   // Wait for Keycloak login form
   await page.waitForSelector('#username', { timeout: 30000 });
@@ -43,7 +48,7 @@ export async function signInToScout(page: Page, targetUrl: string, user: TestUse
 }
 
 async function acceptScoutTermsIfPresent(page: Page): Promise<void> {
-  const heading = page.getByRole('heading', { name: 'Scout Terms of Use' });
+  const heading = page.getByRole('heading', { name: /Terms of Use$/ });
   if (!(await heading.isVisible({ timeout: 3000 }).catch(() => false))) {
     return;
   }
@@ -63,7 +68,7 @@ export async function openInFrame(page: Page, url: string): Promise<FrameLocator
   const home = `https://${process.env.SCOUT_HOSTNAME}/`;
   await page.goto(home, { waitUntil: 'domcontentloaded' });
   await page.waitForURL(home, { timeout: 60000 });
-  await page.getByRole('navigation', { name: 'Scout' }).waitFor({ timeout: 60000 });
+  await page.locator('#scout-nav').waitFor({ timeout: 60000 });
   await page.evaluate((src) => {
     const frame = document.createElement('iframe');
     frame.id = 'service-under-test';

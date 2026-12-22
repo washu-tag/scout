@@ -6,13 +6,16 @@ resources:
   - resources.yaml
   # Per-mode ingress + security-headers (both modes; HR selects one via service_mode).
   - edge.yaml
-# Single-source the two config .py (ansible/roles/superset/files/* symlink to them);
-# HelmRelease valuesFrom deep-sets them into configOverrides. Both envsubst-clean.
+# Single-source the config .py (ansible/roles/superset/files/* symlink to the first two);
+# HelmRelease valuesFrom deep-sets them into configOverrides. All envsubst-clean.
+# superset_rds_iam.py is aws opt-in: no valuesFrom loads it until a site adds one
+# (deploy/required-secrets.md).
 configMapGenerator:
   - name: superset-config-overrides
     files:
       - superset_trino_auth.py
       - superset_metrics.py
+      - superset_rds_iam.py
   # Hides Superset's own logo inside the launchpad, next to the rail's (ADR 0042).
   - name: superset-head-extra
     files:

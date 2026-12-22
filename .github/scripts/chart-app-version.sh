@@ -66,10 +66,9 @@ from_versions_yaml() {
 }
 
 case "$CHART" in
-    hl7-transformer|hl7log-extractor|hl7-listener|launchpad|report-viewer|keycloak-fragment-reconciler|xnat-role-reconciler)
+    hl7-transformer|hl7log-extractor|hl7-listener|launchpad|report-viewer|keycloak-fragment-reconciler|xnat-role-reconciler|data-explorer|hive-metastore)
         scout_image_tag "$CHART" ;;
     scout-opa)            from_versions_yaml opa_image_tag ;;
-    hive-metastore)       from_versions_yaml hive_image_tag ;;
     temporal-bootstrap)   from_versions_yaml temporal_admin_tools_image_tag ;;
     keycloak-config-cli)  from_versions_yaml keycloak_config_cli_image_tag ;;
     # Build-lane Superset has a digest-pinned build tag, including forced rebuilds

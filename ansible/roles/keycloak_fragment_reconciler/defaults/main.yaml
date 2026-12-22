@@ -26,8 +26,8 @@ keycloak_fragment_reconciler_watched_namespaces:
   - ALL
 
 # Realm client scopes a fragment may name under `clientScopes`. The realm only
-# has xnat-audience when XNAT is enabled.
-keycloak_fragment_reconciler_offered_client_scopes: "{{ ['trino-audience'] + (['xnat-audience'] if enable_xnat | default(false) | bool else []) }}"
+# has xnat-audience and legacy-xnat when XNAT is enabled.
+keycloak_fragment_reconciler_offered_client_scopes: "{{ ['trino-audience'] + (['xnat-audience', 'legacy-xnat'] if enable_xnat | default(false) | bool else []) }}"
 
 # App views an app principal may name under `appViews`, offered to every app: ALL,
 # a list of view names, or empty for none.

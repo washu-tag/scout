@@ -213,12 +213,34 @@ def _connect(user: str | None) -> Iterator[Any]:
             log.debug("trino connection close failed (ignored)", exc_info=True)
 
 
+_FETCH_BATCH = 1000
+
+
+def _fetch(cur: Any, max_rows: int | None, progress_key: str | None) -> list[list[Any]]:
+    """Read up to `max_rows`, publishing the count read so far to `progress_key`."""
+    rows: list[list[Any]] = []
+    while max_rows is None or len(rows) < max_rows:
+        want = (
+            _FETCH_BATCH
+            if max_rows is None
+            else min(_FETCH_BATCH, max_rows - len(rows))
+        )
+        batch = cur.fetchmany(want)
+        rows.extend(batch)
+        if progress_key and batch:
+            progress.fetched(progress_key, len(rows))
+        if len(batch) < want:
+            break
+    return rows
+
+
 def _execute_sync(
     sql: str,
     user: str | None,
     params: list | tuple | None,
     progress_key: str | None = None,
     handle: QueryHandle | None = None,
+    max_rows: int | None = None,
 ) -> tuple[list[str], list[list[Any]]]:
     with _connect(user) as conn:
         cur = conn.cursor(
@@ -241,7 +263,16 @@ def _execute_sync(
             if handle is not None and handle.cancelled:
                 cur.cancel()
                 raise ClientDisconnected
-            rows = cur.fetchall()
+            if max_rows is None and progress_key is None:
+                rows = cur.fetchall()
+            else:
+                rows = _fetch(cur, max_rows, progress_key)
+                if max_rows is not None and len(rows) == max_rows:
+                    # Stop the rest of the scan; nothing will read it.
+                    try:
+                        cur.cancel()
+                    except Exception:
+                        log.debug("trino cancel failed (ignored)", exc_info=True)
             columns = [d[0] for d in cur.description] if cur.description else []
             return columns, rows
         finally:
@@ -289,8 +320,12 @@ async def execute(
     params: list | tuple | None = None,
     progress_key: str | None = None,
     handle: QueryHandle | None = None,
+    max_rows: int | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Run `sql` against Trino. `params` is bound positionally (`?`).
+
+    With `max_rows`, at most that many rows are read and the query is
+    cancelled after them.
 
     With `progress_key`, live Trino stats are published there for the
     duration of the query (see `progress`).
@@ -302,16 +337,25 @@ async def execute(
     """
     try:
         columns, raw_rows = await asyncio.to_thread(
-            _execute_sync, sql, user, params, progress_key, handle
+            _execute_sync, sql, user, params, progress_key, handle, max_rows
         )
     finally:
         if progress_key:
             progress.finish(progress_key)
-    dict_rows = [
+    from . import metrics  # metrics imports this module
+
+    with metrics.time_step("to_rows"):
+        # Seconds of CPU on a large result; off the event loop, so other
+        # requests are served meanwhile.
+        dict_rows = await asyncio.to_thread(_to_rows, columns, raw_rows)
+    return columns, dict_rows
+
+
+def _to_rows(columns: list[str], raw_rows: list[list[Any]]) -> list[dict[str, Any]]:
+    return [
         {col: _normalize(raw_rows[i][j]) for j, col in enumerate(columns)}
         for i in range(len(raw_rows))
     ]
-    return columns, dict_rows
 
 
 async def execute_with_timeout(

@@ -11,7 +11,7 @@ import pytest
 
 from scout_xnat_role_reconciler import health, main, shutdown
 from scout_xnat_role_reconciler.metrics import Metrics, Snapshot
-from scout_xnat_role_reconciler.model import RoleMapping
+from scout_xnat_role_reconciler.model import AccountSyncMode, RoleMapping
 from scout_xnat_role_reconciler.settings import ENV_PREFIX
 
 
@@ -122,6 +122,43 @@ def test_metrics_render_and_precreated_series():
     assert 'scout_xnat_role_reconciler_backoff{service="keycloak"} 0.0' in text
 
 
+def test_scrape_during_publish():
+    """A scrape reads one snapshot: its account gauges never mix two."""
+    metrics = Metrics(["Administrator"], account_sync=True)
+    stop = threading.Event()
+
+    def publish():
+        i = 0
+        while not stop.is_set():
+            i += 1
+            metrics.snapshot = Snapshot(
+                blocked={"no_profile": i}, oldest_blocked_age=float(i)
+            )
+
+    writer = threading.Thread(target=publish)
+    writer.start()
+    mixed = []
+    try:
+        for _ in range(1000):
+            text = metrics.render().decode()
+            values = {
+                line.rpartition(" ")[2]
+                for line in text.splitlines()
+                if line.startswith(
+                    (
+                        'scout_xnat_role_reconciler_blocked_users{reason="no_profile"}',
+                        "scout_xnat_role_reconciler_oldest_blocked_user_age_seconds ",
+                    )
+                )
+            }
+            if len(values) != 1:
+                mixed.append(values)
+    finally:
+        stop.set()
+        writer.join(timeout=10)
+    assert (mixed, writer.is_alive()) == ([], False)
+
+
 class TestMain:
     @pytest.mark.parametrize(
         ("value", "level", "unknown"),
@@ -210,6 +247,64 @@ class TestMain:
             "changed_tuning=XNAT_ROLE_RECONCILER_CHECK_INTERVAL_SECONDS" in caplog.text
         )
         assert "event=shutdown" in caplog.text
+
+    def run_main(self, env, caplog, settings):
+        """`main` with a stub Worker; the Worker's arguments and the start line."""
+        for name, value in settings.items():
+            env["monkeypatch"].setenv(f"{ENV_PREFIX}{name}", value)
+        ran = []
+
+        class Stub:
+            def __init__(self, *args):
+                ran.append(args)
+
+            def run_forever(self):
+                pass
+
+        env["monkeypatch"].setattr(main, "Worker", Stub)
+        caplog.set_level(logging.INFO, logger="xnat-role-reconciler")
+        assert main.main() == 0
+        start = [m for m in caplog.messages if m.startswith("event=start ")]
+        return ran[0], start
+
+    def test_off_mode_start_line_unchanged(self, env, caplog):
+        _, start = self.run_main(env, caplog, {})
+        assert start == [
+            f"event=start version={main.package_version()} dry_run=false "
+            "mappings=0 changed_tuning=none"
+        ]
+
+    @pytest.mark.parametrize(
+        ("settings", "mode"),
+        [
+            pytest.param({}, AccountSyncMode.OFF, id="off-by-default"),
+            pytest.param(
+                {"ACCOUNT_SYNC_DRY_RUN": "true"},
+                AccountSyncMode.OFF,
+                id="dry-run-alone-is-off",
+            ),
+            pytest.param({"ACCOUNT_SYNC": "true"}, AccountSyncMode.LIVE, id="live"),
+            pytest.param(
+                {"ACCOUNT_SYNC": "true", "ACCOUNT_SYNC_DRY_RUN": "true"},
+                AccountSyncMode.DRY_RUN,
+                id="own-dry-run",
+            ),
+            pytest.param(
+                {"ACCOUNT_SYNC": "true", "DRY_RUN": "true"},
+                AccountSyncMode.DRY_RUN,
+                id="global-dry-run",
+            ),
+        ],
+    )
+    def test_main_mode(self, env, caplog, settings, mode):
+        args, start = self.run_main(env, caplog, settings)
+        exported = "account_changes_total" in args[6].render().decode()
+        field = f" account_sync={mode.value}"
+        assert (args[7], exported, start[0].endswith(field)) == (
+            mode,
+            mode is not AccountSyncMode.OFF,
+            mode is not AccountSyncMode.OFF,
+        )
 
     def test_missing_secrets_helper(self, tmp_path):
         assert main.missing_secrets(str(tmp_path / "absent"))[0].endswith(

@@ -41,6 +41,14 @@ mappings:
 # reconciler to an XNAT with XNAT site roles granted by hand.
 dryRun: false
 
+# Account sync (ADR 0049): create, disable and enable XNAT accounts so that each
+# managed account is enabled while a user its Keycloak auth links name is an
+# enabled approved Scout user. With dryRun (or the dryRun above) it only logs
+# the account changes it would make; run that first.
+accountSync:
+  enabled: false
+  dryRun: false
+
 logLevel: INFO
 
 # Serves /healthz, /readyz and /metrics; also the port the scrape annotations
@@ -55,7 +63,7 @@ podAnnotations: {}
 
 resources:
   requests: { cpu: 10m, memory: 64Mi }
-  limits: { memory: 256Mi }
+  limits: { memory: 384Mi }
 
 podSecurityContext:
   runAsNonRoot: true

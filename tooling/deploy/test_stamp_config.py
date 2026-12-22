@@ -42,6 +42,7 @@ EXPECTED_CHART_PLACEHOLDERS = {
 EXPECTED_IMAGE_VALUES_TAGS = {
     "hl7-transformer": 1,
     "hl7log-extractor": 1,
+    "hive-metastore": 1,
     "keycloak-fragment-reconciler": 1,
     "superset": 2,
     "launchpad": 1,

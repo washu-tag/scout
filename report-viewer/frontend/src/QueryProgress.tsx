@@ -103,27 +103,43 @@ const STATE_LABELS: Record<string, string> = {
   PLANNING: 'Planning query',
   STARTING: 'Starting up',
   RUNNING: 'Searching',
-  FINISHING: 'Fetching results',
-  FINISHED: 'Fetching results',
+  FINISHING: 'Loading results',
+  FINISHED: 'Loading results',
 };
+
+// Trino's last unit of work ends only once every result row is read, so its
+// counters stall while results arrive; this phase counts rows instead.
+function loadingResults(p: QueryProgress | null): boolean {
+  return !!p && (!!p.done || !!p.fetchedRows || p.state === 'FINISHING' || p.state === 'FINISHED');
+}
 
 function stateLine(p: QueryProgress | null): string {
   if (!p) return 'Starting up';
+  // The rows are in hand; what is left is sending them to this page.
+  if (p.done) return 'Preparing results';
+  if (loadingResults(p)) return STATE_LABELS.FINISHED;
   if (p.queued) return STATE_LABELS.QUEUED;
   return (p.state && STATE_LABELS[p.state]) || 'Working';
 }
 
+// Only once Trino has scheduled the whole plan, when its unit total stops growing.
+function percentDone(p: QueryProgress): number | null {
+  if (p.state !== 'RUNNING' || !p.scheduled || !p.totalSplits) return null;
+  return Math.min(99, Math.floor((100 * (p.completedSplits ?? 0)) / p.totalSplits));
+}
+
 function detailLine(p: QueryProgress | null, waitedSeconds: number): string {
   const parts: string[] = [];
-  // Trino saturates at 100 against a denominator that is still filling in, then
-  // freezes there once the scan ends.
-  if (p?.state === 'RUNNING' && p.progressPercentage != null) {
-    parts.push(`${Math.min(99, Math.round(p.progressPercentage))}%`);
+  if (p && loadingResults(p)) {
+    if (p.fetchedRows) parts.push(`${compactNumber(p.fetchedRows)} rows`);
+  } else if (p) {
+    const pct = percentDone(p);
+    if (pct !== null) parts.push(`${pct}%`);
+    // Input counters, so a plan that reads a table twice reports twice its rows.
+    const rows = p.processedRows ? `${compactNumber(p.processedRows)} rows` : null;
+    const bytes = p.processedBytes ? compactBytes(p.processedBytes) : null;
+    if (rows || bytes) parts.push(`${[rows, bytes].filter(Boolean).join(', ')} read`);
   }
-  // Input counters, so a plan that reads a table twice reports twice its rows.
-  const rows = p?.processedRows ? `${compactNumber(p.processedRows)} rows` : null;
-  const bytes = p?.processedBytes ? compactBytes(p.processedBytes) : null;
-  if (rows || bytes) parts.push(`${[rows, bytes].filter(Boolean).join(', ')} read`);
   parts.push(`${waitedSeconds}s`);
   return parts.join(' · ');
 }

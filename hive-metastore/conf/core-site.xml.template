@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  S3A with static keys (MinIO), from the chart's S3_* variables; ${env.NAME} works as
+  in metastore-site.xml.template. In aws mode the chart mounts its own core-site
+  template over this file.
+-->
+<configuration>
+  <property>
+    <name>fs.s3a.endpoint</name>
+    <value>${env.S3_ENDPOINT:-}</value>
+  </property>
+  <property>
+    <name>fs.s3a.endpoint.region</name>
+    <value>${env.REGION:-}</value>
+  </property>
+  <property>
+    <name>fs.s3a.path.style.access</name>
+    <value>${env.S3_PATH_STYLE_ACCESS:-false}</value>
+  </property>
+  <property>
+    <name>fs.s3a.access.key</name>
+    <value>${env.S3_ACCESS_KEY:-}</value>
+  </property>
+  <property>
+    <name>fs.s3a.secret.key</name>
+    <value>${env.S3_SECRET_KEY:-}</value>
+  </property>
+</configuration>
