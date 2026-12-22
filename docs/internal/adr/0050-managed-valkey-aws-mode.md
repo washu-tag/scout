@@ -24,8 +24,8 @@ The reasons ADR 0036 gave for moving postgres off-cluster in aws apply equally t
   cutover revert takes it down with the apps. The data is ephemeral, so the cost is an outage rather than
   data loss.
 - **No HA.** ADR 0013 accepted a single instance because the data is ephemeral. A single instance has no
-  failover, so a node failure or node maintenance stalls Superset's async queries until Valkey is
-  rescheduled.
+  failover, so once async queries or reports use Celery, a node failure or node maintenance will stall
+  them until Valkey is rescheduled.
 
 Valkey is also simpler to move than postgres was: there is no data to migrate (ADR 0013).
 
@@ -52,6 +52,10 @@ cluster-var for each instance plus a scheme cluster-var. On-prem, they resolve t
 names and `redis`. On aws, they resolve to each replication group's primary endpoint, which follows
 failover, and to `rediss`.
 
+Superset's Celery side reads `REDIS_HOST` and `REDIS_PROTO` from `superset-env`, as it reads its database
+host (ADR 0036). Over `rediss`, every Superset Valkey client sets `ssl_cert_reqs`, which Celery requires
+for a `rediss://` URL.
+
 **3. aws caches use TLS and per-user passwords.**
 
 ElastiCache only allows authentication on caches with in-transit encryption, hence `rediss`. Each
@@ -65,8 +69,8 @@ As with RDS, the site provisions the caches. Scout only consumes their endpoints
 
 - **aws runs one more managed service**: RDS and ElastiCache.
 - **aws gains HA.** The main cache can run a replica with automatic failover, so node failure and
-  maintenance no longer stall Superset. The query cache can stay a single node, since losing it only means
-  a cold cache.
+  maintenance won't stall Superset's async work once it uses Celery. The query cache can stay a single
+  node, since losing it only means a cold cache.
 - **No AOF on aws.** ElastiCache does not offer Valkey's append-only file. The replica takes over AOF's
   job of keeping queued Celery work across the loss of a node. Replication is asynchronous, so writes made
   just before a failover can be lost. This is acceptable for the same reason ADR 0013 accepted a single
