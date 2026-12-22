@@ -123,7 +123,6 @@
     tasks_from: require_middleware
   vars:
     required_middleware: security-headers-app-csp
-    required_by: install-superset
 
 - name: Parse Superset Helm values
   ansible.builtin.set_fact:

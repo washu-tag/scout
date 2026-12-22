@@ -109,7 +109,7 @@ Services affected: Services that have CSP headers.
 | `style-src 'unsafe-inline'` | keycloak, superset, jupyter, temporal, chat, minio | Allows inline styles |
 | `script-src 'unsafe-eval'` | chat, minio | Allows `eval()` calls |
 
-The `unsafe-inline` and `unsafe-eval` directives are required by upstream applications (Keycloak, JupyterHub, Open WebUI) for their JavaScript/CSS to function. Tightening further would require nonce-based or hash-based CSP, which these applications don't support.
+The `unsafe-inline` and `unsafe-eval` directives are required by upstream applications (Keycloak, JupyterHub, Open WebUI) for their JavaScript/CSS to function. Tightening further would require nonce-based or hash-based CSP, which these applications don't support. (Amended 2026-12: the launchpad and Superset do support nonces. They chain `security-headers-app-csp`, the same headers without a CSP, and send their own nonce `script-src` with this policy's other directives.)
 
 **Missing X-Content-Type-Options**
 Scanners: Tenable (plugin 112529) + ZAP (10021)

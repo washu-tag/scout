@@ -1,6 +1,6 @@
 # Per-mode ingress + security-headers for Superset via valuesFrom (ADR 0035). on-prem:
 # Traefik chart ingress + the oauth2-proxy/security-headers-app-csp middleware chain
-# (ADR 0012), the CSP app-side via Talisman. aws: chart ingress off (the ALB serves),
+# (ADR 0012; Superset sets its own CSP). aws: chart ingress off (the ALB serves),
 # ADR-0012 headers app-side via Talisman.
 # SCOUT_LOGOUT_URL: oauth2-proxy sign-out on-prem; Keycloak end-session on aws (there is
 # no oauth2-proxy), also expiring the ALB session cookies so the next request re-auths.
@@ -28,8 +28,7 @@ data:
       logout: |
         SCOUT_LOGOUT_URL = 'https://${oauth2_proxy_subdomain}.${server_hostname}/oauth2/sign_out'
       security_headers: |
-        # Superset's nonce script-src, which security-headers' CSP would replace. The
-        # other directives are security-headers'.
+        # security-headers' CSP with Superset's own script-src, worker-src, object-src, base-uri.
         TALISMAN_ENABLED = True
         TALISMAN_CONFIG = {
             "force_https": False,
@@ -44,6 +43,7 @@ data:
                 "connect-src": "'self' https://keycloak.${server_hostname} https://${oauth2_proxy_subdomain}.${server_hostname}",
                 "form-action": "'self' https://keycloak.${server_hostname} https://${oauth2_proxy_subdomain}.${server_hostname}",
                 "frame-ancestors": "https://${server_hostname}",
+                "worker-src": "'self' blob:",
                 "object-src": "'none'",
                 "base-uri": "'self'",
             },
@@ -83,6 +83,7 @@ data:
                 "connect-src": "'self' https://keycloak.${server_hostname}",
                 "form-action": "'self' https://keycloak.${server_hostname}",
                 "frame-ancestors": "https://${server_hostname}",
+                "worker-src": "'self' blob:",
                 "object-src": "'none'",
                 "base-uri": "'self'",
             },

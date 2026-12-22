@@ -1,7 +1,5 @@
 ---
-# Traefik drops a route whose middleware is missing, which takes the service down.
-# Include with `required_middleware` (a Middleware in traefik_namespace) and
-# `required_by` (the make target that needs it).
+# Fail early: Traefik drops a route whose middleware (in traefik_namespace) is missing.
 - name: Read Middleware {{ required_middleware }}
   kubernetes.core.k8s_info:
     api_version: traefik.io/v1alpha1
@@ -15,5 +13,5 @@
     that: _required_middleware.resources | length > 0
     fail_msg: >-
       Middleware {{ traefik_namespace }}/{{ required_middleware }} is missing. Run
-      `make config-traefik` before `make {{ required_by }}`.
+      `make config-traefik` first.
     quiet: true

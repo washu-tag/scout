@@ -69,7 +69,6 @@
     tasks_from: require_middleware
   vars:
     required_middleware: security-headers-app-csp
-    required_by: install-launchpad
 
 - name: Deploy Launchpad
   ansible.builtin.include_role:

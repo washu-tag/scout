@@ -210,8 +210,7 @@ configOverrides:
     PREFERRED_URL_SCHEME = "https"
     ENABLE_PROXY_FIX = True
   security_headers: |
-    # Superset's nonce script-src, which security-headers' CSP would replace. The other
-    # directives are security-headers'.
+    # security-headers' CSP with Superset's own script-src, worker-src, object-src, base-uri.
     TALISMAN_ENABLED = True
     TALISMAN_CONFIG = {
         "force_https": False,
@@ -226,6 +225,7 @@ configOverrides:
             "connect-src": "'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }}",
             "form-action": "'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }}",
             "frame-ancestors": "https://{{ server_hostname }}",
+            "worker-src": "'self' blob:",
             "object-src": "'none'",
             "base-uri": "'self'",
         },
