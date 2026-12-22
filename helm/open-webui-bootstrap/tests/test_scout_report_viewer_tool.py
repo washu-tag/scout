@@ -1135,6 +1135,13 @@ async def test_a_deferred_search_shows_the_viewer_before_its_sample(monkeypatch)
     "response,expected",
     [
         (httpx.Response(409, json={"detail": "cancelled"}), "cancelled this search"),
+        (
+            httpx.Response(
+                400,
+                json={"detail": "trino query failed: unmatched close parenthesis"},
+            ),
+            "unmatched close parenthesis\n\nFix the SQL and call scout_find_reports again.",
+        ),
         (httpx.ReadTimeout("slow"), "still running"),
         (
             httpx.Response(200, json={"id": "ds_1", "columns": [], "sample": []}),

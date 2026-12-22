@@ -196,7 +196,7 @@ class Tools:
             await self._emit(
                 __event_emitter__, self._status_error(exc, "Search failed"), done=True
             )
-            return self._error_text(exc, "Error fetching reports")
+            return self._search_error(exc)
 
         if created.get("sample_pending"):
             await self._emit_embed(
@@ -232,7 +232,7 @@ class Tools:
                     self._status_error(exc, "Search failed"),
                     done=True,
                 )
-                return self._error_text(exc, "Error fetching reports")
+                return self._search_error(exc)
             if not created.get("sample"):
                 await self._emit(__event_emitter__, "No matching reports", done=True)
                 return (
@@ -1014,6 +1014,13 @@ class Tools:
         """A SessionExpiredError message is already complete and
         user-facing; other failures get the caller's context prefix."""
         return str(exc) if isinstance(exc, SessionExpiredError) else f"{prefix}: {exc}"
+
+    @classmethod
+    def _search_error(cls, exc: ReportViewerServiceError) -> str:
+        error = cls._error_text(exc, "Error fetching reports")
+        if exc.status == 400:
+            return f"{error}\n\nFix the SQL and call scout_find_reports again."
+        return error
 
     @staticmethod
     def _status_error(exc: ReportViewerServiceError, what: str) -> str:
