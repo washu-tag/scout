@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         token = hub_token()
-    except (OSError, RuntimeError) as error:
+    except Exception as error:  # noqa: BLE001 - any failure must stop git, not prompt
         print(
             f"git-credential-scout: no Scout token ({error}); sign in to Scout again",
             file=sys.stderr,

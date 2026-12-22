@@ -80,7 +80,8 @@ Requirements:
 - **Image push.** Forgejo's built-in Actions token can't push packages, an upstream
   limit still present in the newest release. A loop gives every user a personal
   `REGISTRY_TOKEN` Actions secret instead, made fresh each time the loop restarts
-  and written again if a user deletes it. See Build tokens under Open Questions.
+  and made again if a user deletes the secret or the token. See Build tokens under
+  Open Questions.
 - **Publishing to XNAT** uses the user's own XNAT token, so XNAT's permission checks
   apply.
 - **Claude** uses the REST API directly with the user's token. There is no Scout

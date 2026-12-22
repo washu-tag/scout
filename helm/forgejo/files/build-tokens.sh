@@ -1,7 +1,8 @@
 #!/bin/sh
 # Forgejo job tokens cannot push images, so every user gets a package-only
 # token as their REGISTRY_TOKEN Actions secret. Tokens are made fresh when this
-# starts and kept here, so a secret a user deletes is written again.
+# starts and kept here; a secret a user deletes is written again, and a token a
+# user deletes is made again.
 set -u
 api="$FORGEJO_URL/api/v1"
 name=scout-build
@@ -11,6 +12,12 @@ call() { curl -sf -u "$ADMIN_USER:$ADMIN_PASSWORD" -H 'Content-Type: application
 
 provision() {
   user=$1
+  if [ -s "$tokens/$user" ] && list=$(call "$api/users/$user/tokens?limit=50"); then
+    case $list in
+      *"\"name\":\"$name\""*) ;;
+      *) rm -f "$tokens/$user" ;;
+    esac
+  fi
   if [ ! -s "$tokens/$user" ]; then
     call -X DELETE "$api/users/$user/tokens/$name" >/dev/null 2>&1
     token=$(call -X POST "$api/users/$user/tokens" -d "{\"name\":\"$name\",\"scopes\":[\"write:package\"]}" | sed -n 's/.*"sha1":"\([^"]*\)".*/\1/p')

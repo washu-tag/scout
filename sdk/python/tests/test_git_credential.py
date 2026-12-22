@@ -59,6 +59,8 @@ def test_get_answers_nothing_outside_a_notebook(monkeypatch, capsys):
         urllib.error.HTTPError("http://hub", 403, "Forbidden", None, None),
         urllib.error.URLError("unreachable"),
         RuntimeError("no access token"),
+        json.JSONDecodeError("Expecting value", "<html>", 0),
+        KeyError("JUPYTERHUB_API_URL"),
     ],
 )
 def test_get_stops_git_without_a_prompt_when_the_hub_refuses(

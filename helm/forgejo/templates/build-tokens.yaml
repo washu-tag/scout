@@ -18,6 +18,9 @@ metadata:
     {{- include "forgejo.labels" . | nindent 4 }}
 spec:
   replicas: 1
+  # Only one pod may hold tokens: an old pod would write back the ones a new pod replaced.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: forgejo-build-tokens
@@ -49,5 +52,6 @@ spec:
           configMap:
             name: forgejo-build-tokens
         - name: tmp
-          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+          # One token file per user, and tmpfs charges each file a 4 KiB page.
+          emptyDir: { medium: Memory, sizeLimit: 16Mi }
 {{- end }}
