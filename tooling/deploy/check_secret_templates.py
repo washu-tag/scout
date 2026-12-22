@@ -332,9 +332,12 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
                 if d["kind"] == "HelmRelease":
                     helmreleases.append((ns, d, where))
                 walk(d, ns, where)
-    # Helm values a HelmRelease reads through valuesFrom (the per-mode edge ConfigMaps).
+    # Helm values a HelmRelease reads through valuesFrom: a Secret's key directly, a
+    # ConfigMap's (the per-mode edge ConfigMaps) by the Secret refs in its values.
     for ns, hr, where in helmreleases:
         for src in hr["spec"].get("valuesFrom", []):
+            if src["kind"] == "Secret" and not src.get("optional"):
+                ref(ns, src["name"], src.get("valuesKey", "values.yaml"), where)
             data = configmaps.get((ns, subst(src["name"], cluster_vars)))
             if src["kind"] == "ConfigMap" and data and not src.get("targetPath"):
                 walk(

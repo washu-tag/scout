@@ -40,6 +40,7 @@ def test_both_current_legs_select_their_exact_dependency_closure(graph):
         "alloy",
         "grafana-content",
         "grafana",
+        "jupyter",
     }
     assert set(legs.LEGS["auth"]["entrypoints"]) <= auth
     assert {
@@ -158,8 +159,12 @@ def test_actual_flux_render_selects_exact_leg(graph, tmp_path, leg_name):
     shutil.copytree(legs.REPO / "deploy", source)
     rendered = {}
     for index, root in enumerate(yaml.safe_load_all(leg["roots"].read_text())):
-        # Dry-run skips substituteFrom API reads; this is the graph's only var.
-        root["spec"]["postBuild"]["substitute"] = {"keycloak_namespace": "scout-core"}
+        # Dry-run skips substituteFrom API reads; these are the Flux files' only vars
+        # (keycloak's and jupyter's targetNamespace).
+        root["spec"]["postBuild"]["substitute"] = {
+            "keycloak_namespace": "scout-core",
+            "scout_analytics_namespace": "scout-analytics",
+        }
         root_file = tmp_path / ("root-" + str(index) + ".yaml")
         root_file.write_text(yaml.safe_dump(root))
         result = subprocess.run(

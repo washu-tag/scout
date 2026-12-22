@@ -11,3 +11,4 @@ helm/**/files/**
 examples/**/files/**
 # Generated copies (tooling/deploy/gen_*.py); their --check compares byte for byte
 deploy/base/monitoring/grafana-content/**
+deploy/base/jupyter/files/**

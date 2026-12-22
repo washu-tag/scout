@@ -20,6 +20,8 @@ module.exports = tseslint.config(
       "**/node_modules/**",
       // Linted by its own config (npm run lint), which CI runs.
       "data-explorer/frontend/**",
+      // Generated copies (tooling/deploy/gen_jupyter_files.py); the source is linted.
+      "deploy/base/jupyter/files/**",
     ],
   },
   eslint.configs.recommended,

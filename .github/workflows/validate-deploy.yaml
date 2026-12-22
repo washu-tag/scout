@@ -28,6 +28,9 @@ on:
       # The generated Grafana content (deploy/base/monitoring/grafana-content) is rendered
       # from these templates; the tooling tests re-render it.
       - ansible/roles/grafana/templates/**
+      # The jupyter base's files are generated from these (gen_jupyter_files.py).
+      - ansible/roles/jupyter/**
+      - scout-knowledge/**
 
 permissions:
   contents: read
@@ -43,7 +46,8 @@ jobs:
           python-version: '3.12'
       - name: Install test dependencies
         # sqlalchemy: Superset 5.0's pin, for the superset_rds_iam.py engine test.
-        # jinja2: gen_grafana_content.py renders the grafana role's templates.
+        # jinja2: gen_grafana_content.py and gen_jupyter_files.py render the grafana and
+        # jupyter roles' templates.
         run: python3 -m pip install pytest pyyaml jinja2 'sqlalchemy==1.4.54'
       - name: Install kustomize
         run: |
@@ -141,7 +145,7 @@ jobs:
           python3 - <<'PY'
           import os, re, sys
           sys.path.insert(0, "tooling/deploy")
-          from check_secret_templates import flux_files, kustomizations, kustomize_text
+          from check_secret_templates import flux_files, kustomizations, kustomize_build
           from gen_cluster_vars import load_required
           # Each scout-config Kustomization's render may use only its own postBuild
           # sources (StrictPostBuildSubstitutions fails on the rest), and the Flux files
@@ -154,6 +158,18 @@ jobs:
               text = text.replace("$$", "\x00")  # drop $$-escaped literals before matching
               return (set(re.findall(r'\$\{([A-Za-z0-9_]+)[:}]', text))  # ${NAME} / ${NAME:=def}
                       | set(re.findall(r'\$([A-Za-z0-9_]+)', text)))     # unbraced $NAME
+          def strings(node):
+              if isinstance(node, dict):
+                  return [s for kv in node.items() for x in kv for s in strings(x)]
+              if isinstance(node, list):
+                  return [s for x in node for s in strings(x)]
+              return [node] if isinstance(node, str) else []
+          def substituted(docs):
+              # Flux leaves a resource annotated substitute: disabled as it is.
+              return "\n".join(s for d in docs
+                               if ((d.get("metadata") or {}).get("annotations") or {}).get(
+                                   "kustomize.toolkit.fluxcd.io/substitute") != "disabled"
+                               for s in strings(d))
           errs, paths = [], set()
           for mode in ("on-prem", "aws"):
               for f in flux_files(mode):
@@ -168,7 +184,7 @@ jobs:
                       declared |= lists.get((s["kind"], s["name"]), set())
                   paths.add(path)
                   errs += [f"{name} ({path}) uses {m}, which none of its postBuild sources declares"
-                           for m in sorted(used(kustomize_text(path)) - declared)]
+                           for m in sorted(used(substituted(kustomize_build(path))) - declared)]
           if errs:
               print("::error::Add site vars to required-vars.txt (on-prem secret values to required-secret-values.txt),")
               print("::error::or $$-escape runtime shell vars so Flux leaves them literal:")

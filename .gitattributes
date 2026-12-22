@@ -1,3 +1,6 @@
 gradlew text eol=lf
 # Rendered from ansible/roles/grafana/templates by tooling/deploy/gen_grafana_content.py.
 deploy/base/monitoring/grafana-content/** linguist-generated=true
+# Generated from ansible/roles/jupyter and scout-knowledge/ by tooling/deploy/gen_jupyter_files.py.
+deploy/base/jupyter/files/** linguist-generated=true
+deploy/base/edge-on-prem/jupyter-security-headers.yaml linguist-generated=true

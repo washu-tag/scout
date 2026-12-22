@@ -66,20 +66,27 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   changes, which can beat an ExternalSecret writing new `$(env:...)` keys in the same
   change, and one unresolved variable fails the whole import; add new keys first or
   skip the label.
-- **Site report-viewer values** go in an optional `report-viewer-site-values` ConfigMap
-  (key `values.yaml`) in `${scout_analytics_namespace}`, which the report-viewer
-  HelmRelease reads after its edge in `valuesFrom`: the chart values Ansible's
-  `report_viewer_custom_actions`, `report_viewer_explain_search`,
-  `report_viewer_download_csv`, `report_viewer_action_discovery` and
-  `report_viewer_resources` set (`actions.custom`, `actions.explainSearch`,
-  `actions.downloadCsv`, `actions.discovery`, `resources`; see
-  `helm/report-viewer/values.yaml`). A backend-call action's `invokeToken` is a
-  credential: put `actions.custom` in an optional `report-viewer-site-secret-values`
-  Secret (same key), read after the ConfigMap, instead; it replaces the ConfigMap's list
-  whole. The HelmRelease's own values win on overlap. Label both
+- **Site values** for report-viewer, jupyter and the monitoring releases go in an optional
+  `<release>-site-values` ConfigMap (key `values.yaml`) in the release's namespace, its
+  HelmRelease's last `valuesFrom`. It overrides the Ansible defaults the base ships
+  (`<release>-defaults` for jupyter and monitoring); maps merge, lists replace. The
+  HelmRelease's own `values` still win and hold only wiring. Label it
   `reconcile.fluxcd.io/watch: Enabled` so an edit rolls the release without waiting for
-  the 30m interval. An aws site lists
-  `report-viewer.${server_hostname}` in `keycloak_alb_oidc_hosts`.
+  the 30m interval.
+  - `report-viewer-site-values` (`${scout_analytics_namespace}`): the chart values
+    Ansible's `report_viewer_custom_actions`, `report_viewer_explain_search`,
+    `report_viewer_download_csv`, `report_viewer_action_discovery` and
+    `report_viewer_resources` set (`actions.custom`, `actions.explainSearch`,
+    `actions.downloadCsv`, `actions.discovery`, `resources`; see
+    `helm/report-viewer/values.yaml`). A backend-call action's `invokeToken` is a
+    credential: put `actions.custom` in an optional `report-viewer-site-secret-values`
+    Secret (same key and label), read after the ConfigMap, instead; it replaces the
+    ConfigMap's list whole. An aws site lists `report-viewer.${server_hostname}` in
+    `keycloak_alb_oidc_hosts`.
+  - `jupyter-site-values` (`${scout_analytics_namespace}`): see
+    [JupyterHub site values](#jupyterhub-site-values).
+  - `prometheus-`, `loki-`, `alloy-` and `grafana-site-values` (on-prem,
+    `${prometheus_namespace}`): see [Monitoring](#monitoring-on-prem).
 - **Service-mode (`aws` vs `on-prem`, ADR 0035) picks a mechanism by the shape of the
   delta**, so the three-way split is one rule, not ad hoc:
   1. *scalar diff* → an inline `${var}` the chart branches on (e.g. hive
@@ -133,6 +140,39 @@ that starts with SOPS ciphertext. It supplements `spec.decryption`; it does not
 decrypt data or supply an age key. For the observed controller behavior and the CI
 negative case, see [integration tests](../docs/internal/integration_tests.md#sops-admission-guard).
 
+## JupyterHub site values
+`jupyter-site-values` holds chart values (z2jh 4.4.5) for the `ansible/roles/jupyter` knobs.
+Maps merge into the defaults; lists replace them, so restate a whole list to change it.
+
+| Ansible variable | `jupyter-site-values` path |
+| --- | --- |
+| `jupyter_hub_resources` | `hub.resources` |
+| `jupyter_hub_storage_size`, `jupyterhub_storage_class` | `hub.db.pvc.storage`, `hub.db.pvc.storageClassName` |
+| `jupyter_singleuser_storage_size`, `jupyter_singleuser_storage_class` | `singleuser.storage.capacity`, `singleuser.storage.dynamic.storageClass` |
+| `jupyter_singleuser_ephemeral_storage_limit` | `singleuser.extraResource.limits.ephemeral-storage` |
+| `jupyter_profiles`, `jupyter_cpu_profile`, `jupyter_interfaces` | `singleuser.profileList` (each profile carries the interface choices) |
+| `jupyter_cull_*` | `cull.*` |
+| `jupyter_prepuller_hook`, `jupyter_prepuller_continuous` | `prePuller.hook.enabled`, `prePuller.continuous.enabled` |
+| `scout_notebook_pull_policy` | `singleuser.image.pullPolicy` |
+| `jupyter_singleuser_environment`, `jupyter_singleuser_https_proxy`/`_no_proxy`, `ollama_default_model` | `singleuser.extraEnv.<NAME>` (`HTTPS_PROXY`, `NO_PROXY`, `OLLAMA_MODEL`) |
+| the `gpu_workers` node (`jupyter_target_node_name`) | `singleuser.nodeSelector` |
+| `jupyter_egress_allow_cidr`, `jupyter_egress_allow_ports` | `singleuser.networkPolicy.egress` (the whole list) |
+| `jupyter_extension_manager_mode` | `singleuser.extraFiles.lab-config` and `singleuser.extraEnv.CODE_EXTENSIONSDIR` |
+| `conda_channel_alias`, `pip_proxy_url` | `singleuser.extraFiles.condarc`, `singleuser.extraFiles.pip-conf` |
+| `keycloak_access_token_lifespan` | `hub.extraEnv.SCOUT_ACCESS_TOKEN_LIFESPAN`, kept equal to the realm's `lifespans.accessToken` |
+
+File knobs (`jupyter_claude_managed_settings`, `jupyter_claude_available_models`,
+`jupyter_codex_requirements`, `jupyter_vscode_chat_models`, `jupyter_user_starter_files`,
+`jupyter_vscode_keybindings`) and the Scout knowledge (`scout_knowledge_site_dir`,
+`scout_knowledge_exclude`; ConfigMap `jupyter-scout-knowledge`) ship as the role-default
+ConfigMaps under `base/jupyter/files/`: a site ships its own ConfigMap and points the volume at it
+(`singleuser.storage.extraVolumes.<volume>.configMap.name`). The hub and notebook logo is
+the `favicon.ico` key of the site's `scout-logo` ConfigMap (the one Superset reads), as
+under Ansible; without one JupyterHub keeps its stock logo.
+
+On aws, add `jupyter.${server_hostname}` to `keycloak_alb_oidc_hosts`: the `jupyter-alb`
+Ingress (its own ALB) calls back there, and JupyterHub's logout returns there.
+
 ## Site apps
 A site's own Pluggable Apps live in its site repo, in a Kustomization beside the two site
 roots. The contract is in
@@ -145,18 +185,13 @@ logs to Loki) and Grafana with Scout's dashboards and alert rules. The aws mode 
 none; an aws site brings its own. Release names are Ansible's (`prometheus`, `loki`,
 `alloy`, `grafana`), so Flux takes an Ansible site's releases over in place.
 
-- **Site values.** Each HelmRelease reads an optional ConfigMap `<release>-site-values`
-  (key `values.yaml`) in `${prometheus_namespace}` as its last `valuesFrom`, so it
-  overrides the Ansible defaults the base ships in `<release>-defaults`: storage class and
-  size, retention, resources, tolerations, cache sizes, Grafana's `grafana.ini` tuning.
-  Lists replace rather than merge. The HelmRelease's own `values` still win, and hold
-  only wiring: the pinned Grafana image, Keycloak login, ingress, Secret refs,
-  datasources, sidecar labels, Scout's scrape jobs, the Alloy pipeline, and Loki's
-  topology, schema and MinIO storage. A site adds scrape jobs as new
-  `scrapeConfigs` keys. If the site Kustomization that applies the ConfigMap has
-  `postBuild` substitution, write Grafana's `$__file{...}` as `$$__file{...}`. Label it
-  `reconcile.fluxcd.io/watch: Enabled` so an edit rolls the release without waiting for
-  the 30m interval.
+- **Site values** (`<release>-site-values`, see [Conventions](#conventions)): storage
+  class and size, retention, resources, tolerations, cache sizes, Grafana's `grafana.ini`
+  tuning. The fixed wiring is the pinned Grafana image, Keycloak login, ingress, Secret
+  refs, datasources, sidecar labels, Scout's scrape jobs, the Alloy pipeline, and Loki's
+  topology, schema and MinIO storage. A site adds scrape jobs as new `scrapeConfigs`
+  keys. If the site Kustomization that applies the ConfigMap has `postBuild`
+  substitution, write Grafana's `$__file{...}` as `$$__file{...}`.
 - **Dashboards and alert rules** are `base/monitoring/grafana-content`, generated from
   `ansible/roles/grafana/templates` by `tooling/deploy/gen_grafana_content.py`. Edit the
   templates and re-run it; CI fails on drift. Every rule ships unpaused (Ansible's
@@ -189,11 +224,12 @@ none; an aws site brings its own. Release names are Ansible's (`prometheus`, `lo
 **Bases + DAG done for the ingest slice + the auth/analytics layer** (the shared
 `Kustomization` DAG plus one per-mode set, acyclic): postgres, minio, hive, temporal
 (on Postgres), extractor, valkey, keycloak (+ realm + fragment reconciler),
-oauth2-proxy, opa, trino (ro+rw), superset (+ dashboards), launchpad, report-viewer.
+oauth2-proxy, opa, trino (ro+rw), superset (+ dashboards), launchpad, report-viewer,
+jupyter.
 
 Also shipped: launchpad, the aws ingress edge, and the on-prem Secret templates.
 Also shipped on-prem: monitoring (Prometheus, Loki, Alloy, Grafana). Remaining
-components: jupyter and the feature Components
+components: the feature Components
 (chat/xnat/data-generator/gpu).
 
 Done since the scaffold: the per-namespace foundation bases (`base/scout-*-foundation`,

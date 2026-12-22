@@ -1,0 +1,265 @@
+# JupyterHub (Scout notebooks): the upstream jupyterhub chart with the values
+# ansible/roles/jupyter renders from its defaults. Namespace ${scout_analytics_namespace}
+# is owned by scout-analytics-foundation (dependsOn), not declared here.
+#
+# Values, lowest precedence first (Flux merges valuesFrom in order, then spec.values):
+#   jupyter-defaults          the role defaults a site may change (defaults.yaml)
+#   jupyter-knowledge-values  the notebook skill-file volumes (generated, files/)
+#   jupyter-edge-<mode>       ingress, subdomains and logout (edge.yaml)
+#   jupyterhub-secrets        metricsApiToken, the prometheus service's API token
+#   jupyter-site-values       optional site overrides, key values.yaml (deploy/README.md)
+#   spec.values               the stamped image and the auth wiring, not overridable
+# Secrets by fixed name, never in git: jupyterhub-secrets (clientSecret = the realm's
+# jupyterhub client secret, metricsApiToken). The chart generates the cookie secret and
+# the auth-state CryptKeeper key and keeps them across upgrades, as under Ansible.
+# Other fixed-name refs: the scout-logo ConfigMap (site branding, optional),
+# scout-internal-ca (trust-manager, Layer 0) and jupyter-frame-location
+# (launchpad-frame-location).
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: jupyterhub
+  namespace: '${scout_analytics_namespace}'
+spec:
+  interval: 1h
+  url: https://raw.githubusercontent.com/jupyterhub/helm-chart/refs/heads/gh-pages/
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  # Ansible's release name, so a cutover adopts the running release.
+  name: jupyter
+  namespace: '${scout_analytics_namespace}'
+spec:
+  interval: 30m
+  # The prePuller hook pulls the notebook image onto every node before each
+  # install/upgrade; the Flux Kustomization's timeout is longer.
+  timeout: 15m
+  # Version pinned in versions.yaml (jupyter_helm_chart_version) -- Renovate-tracked
+  # there, not deploy/. Literal mirror (upstream chart, not stamped); keep in lockstep.
+  chart:
+    spec:
+      chart: jupyterhub
+      # renovate: datasource=helm registryUrl=https://raw.githubusercontent.com/jupyterhub/helm-chart/refs/heads/gh-pages/ depName=jupyterhub
+      version: '4.4.5'
+      sourceRef:
+        kind: HelmRepository
+        name: jupyterhub
+        namespace: '${scout_analytics_namespace}'
+  valuesFrom:
+    - kind: ConfigMap
+      name: jupyter-defaults
+      valuesKey: values.yaml
+    - kind: ConfigMap
+      name: jupyter-knowledge-values
+      valuesKey: values.yaml
+    # Per-mode ingress, subdomains and logout (ADR 0035); whole-values.yaml merge.
+    - kind: ConfigMap
+      name: 'jupyter-edge-${service_mode}'
+      valuesKey: values.yaml
+    # The chart reads service tokens from values only; it keeps them in its hub Secret.
+    - kind: Secret
+      name: jupyterhub-secrets
+      valuesKey: metricsApiToken
+      targetPath: hub.services.prometheus.apiToken
+      literal: true
+    # Last, so a site's values win over everything above (spec.values still wins).
+    - kind: ConfigMap
+      name: jupyter-site-values
+      valuesKey: values.yaml
+      optional: true
+  values:
+    hub:
+      extraEnv:
+        # oauthenticator reads its client secret from this variable.
+        OAUTH_CLIENT_SECRET:
+          valueFrom:
+            secretKeyRef:
+              name: jupyterhub-secrets
+              key: clientSecret
+      services:
+        prometheus:
+          admin: false
+      loadRoles:
+        metrics:
+          description: 'Read JupyterHub metrics'
+          scopes: [read:metrics]
+          services: [prometheus]
+        # Override built-in `user` and `server` roles so a spawned kernel's
+        # JUPYTERHUB_API_TOKEN can read its own user's auth_state via
+        # GET {JUPYTERHUB_API_URL}/users/{JUPYTERHUB_USER}. The scout SDK reads
+        # the Keycloak access_token from that response and sends it as the
+        # Bearer to Trino (per-user identity from the JWT's sub claim).
+        # Both roles must carry admin:auth_state!user: server-token scopes
+        # are the intersection of the server role and the owning user's role.
+        user:
+          scopes:
+            - self
+            - admin:auth_state!user
+        server:
+          scopes:
+            - access:servers!user
+            - read:users:activity!user
+            - users:activity!user
+            - admin:auth_state!user
+      extraConfig:
+        branding: |
+          # The logo comes from the site's scout-logo ConfigMap; without one, keep the stock logo.
+          import os
+          if os.path.isfile('/usr/local/share/jupyterhub/static/images/scout.png'):
+              c.JupyterHub.logo_file = '/usr/local/share/jupyterhub/static/images/scout.png'
+        templates: |
+          c.JupyterHub.template_paths = ['/usr/local/share/jupyterhub/custom-templates']
+        eagerTokenRefresh: |
+          # Rotate (rather than just re-validate) the user's Keycloak access
+          # token whenever refresh_user runs past the token's half-life.
+          #
+          # Stock oauthenticator only exchanges the refresh token AFTER the
+          # access token has expired; if the auth_refresh_age gate happens to
+          # open in the token's final seconds it re-validates the dying token,
+          # resets the refresh clock, and then blocks rotation past expiry --
+          # up to auth_refresh_age seconds of Trino 401s for kernels on JWT
+          # pass-through (ADR 0022). Rotating at half-life guarantees every
+          # gate pass leaves more lifetime than gate + the scout SDK's 60s
+          # pre-expiry re-fetch buffer, so a kernel can always obtain a live
+          # token. Hook contract (oauthenticator >= 17.3, z2jh 4.3.5 ships
+          # 17.4): return None to fall through to stock behavior, or an
+          # auth_model dict to apply.
+          #
+          # SCOUT_ACCESS_TOKEN_LIFESPAN (hub.extraEnv, jupyter-defaults) is the realm's
+          # access-token lifespan in seconds; a site that changes the realm's sets it too.
+          import base64
+          import json
+          import os
+          import time
+
+          ACCESS_TOKEN_LIFESPAN = int(os.environ.get("SCOUT_ACCESS_TOKEN_LIFESPAN", "300"))
+          TOKEN_HALF_LIFE = ACCESS_TOKEN_LIFESPAN // 2
+
+          # Refresh gate at 1/5 of the lifespan, inside the 1/2 - 1/5 bound the half-life
+          # rotation and the SDK's last-1/5 re-fetch leave (ADR 0024). Set here, not in
+          # hub.config as Ansible does, so it follows the env.
+          c.Authenticator.auth_refresh_age = ACCESS_TOKEN_LIFESPAN // 5
+
+          def _seconds_to_expiry(access_token):
+              try:
+                  payload = access_token.split(".")[1]
+                  payload += "=" * (-len(payload) % 4)
+                  return json.loads(base64.urlsafe_b64decode(payload))["exp"] - time.time()
+              except Exception:
+                  return None
+
+          async def eager_token_refresh(authenticator, user, auth_state):
+              if not auth_state or not auth_state.get("refresh_token"):
+                  return None  # stock behavior (login required if unusable)
+              remaining = _seconds_to_expiry(auth_state.get("access_token", ""))
+              if remaining is None or remaining > TOKEN_HALF_LIFE:
+                  return None  # plenty of life left; stock validate-only is fine
+              try:
+                  token_info = await authenticator.get_token_info(
+                      None,
+                      authenticator.build_refresh_token_request_params(
+                          auth_state["refresh_token"]
+                      ),
+                  )
+              except Exception as e:
+                  authenticator.log.info(
+                      f"eager_token_refresh: exchange failed for {user.name}: {e}; "
+                      "falling through to stock refresh_user"
+                  )
+                  return None  # stock path surfaces the failure properly
+              # Keycloak may omit the refresh_token on refresh; keep the old one.
+              if not token_info.get("refresh_token"):
+                  token_info["refresh_token"] = auth_state["refresh_token"]
+              return await authenticator._token_to_auth_model(token_info)
+
+          c.GenericOAuthenticator.refresh_user_hook = eager_token_refresh
+      config:
+        Authenticator:
+          auto_login: true
+        JupyterHub:
+          authenticator_class: 'oauthenticator.generic.GenericOAuthenticator'
+        GenericOAuthenticator:
+          login_service: 'Keycloak'
+          client_id: 'jupyterhub'
+          oauth_callback_url: 'https://jupyter.${server_hostname}/hub/oauth_callback'
+          authorize_url: '${keycloak_realm_url}/protocol/openid-connect/auth'
+          token_url: '${keycloak_realm_url}/protocol/openid-connect/token'
+          userdata_url: '${keycloak_realm_url}/protocol/openid-connect/userinfo'
+          userdata_params:
+            state: 'state'
+          username_claim: 'preferred_username'
+          scope:
+            - openid
+          enable_auth_state: true
+          # Refresh the user's Keycloak token before spawning so kernels start
+          # with a fresh access_token; the scout SDK re-fetches from the Hub API
+          # on near-expiry for long-running sessions.
+          refresh_pre_spawn: true
+          auth_state_groups_key: 'oauth_user.groups'
+          manage_groups: true
+          allowed_groups:
+            - 'jupyterhub-user'
+          admin_groups:
+            - 'jupyterhub-admin'
+        Spawner:
+          http_timeout: 120
+    singleuser:
+      # Scout notebook image (build-lane-stamped at publish; placeholder here).
+      image:
+        name: ghcr.io/washu-tag/scout-notebook
+        tag: latest
+      cmd: null
+      # $$ is Flux's escape for a literal $ (the shell's variables).
+      lifecycleHooks:
+        postStart:
+          exec:
+            command:
+              - '/bin/sh'
+              - '-c'
+              - |
+                # HuggingFace cache dir kept regardless of whether transformers
+                # is actively imported, so HF_HOME has a stable target.
+                mkdir -p /home/$$NB_USER/models
+
+                # Migrate any pre-existing real ~/Scout/ from the legacy first-spawn
+                # copy hook out of the way so the read-only symlink can take its place.
+                if [ -d /home/$$NB_USER/Scout ] && [ ! -L /home/$$NB_USER/Scout ]; then
+                  mv /home/$$NB_USER/Scout /home/$$NB_USER/Scout.bak-$$(date +%Y%m%d)
+                fi
+
+                # Surface the read-only Scout samples ConfigMap as ~/Scout.
+                if [ -d /opt/scout/samples ]; then
+                  ln -sfn /opt/scout/samples /home/$$NB_USER/Scout
+                  chown -h $$NB_USER:$$NB_GID /home/$$NB_USER/Scout
+                fi
+
+                # VS Code chat only reads skill and instruction folders under home.
+                ln -sfn /opt/scout/vscode /home/$$NB_USER/.scout-vscode
+
+                starter=/opt/scout/user-starter
+                if [ -f $$starter/manifest ]; then
+                  while read -r key rel; do
+                    if [ -n "$$rel" ] && [ ! -e "/home/$$NB_USER/$$rel" ]; then
+                      install -D -m 0600 "$$starter/$$key" "/home/$$NB_USER/$$rel"
+                    fi
+                  done < $$starter/manifest
+                fi
+
+                codex_key_hook='[ -r /opt/scout/gateway-key/codex-key.sh ] && . /opt/scout/gateway-key/codex-key.sh'
+                if ! grep -qsF "$$codex_key_hook" /home/$$NB_USER/.bashrc; then
+                  printf '\n%s\n' "$$codex_key_hook" >> /home/$$NB_USER/.bashrc
+                fi
+
+                # #496: surface branding into ~/.jupyter/custom via symlink instead
+                # of mounting there. A subPath mount under ~/.jupyter makes kubelet
+                # create the dir as root on first spawn, blocking ~/.jupyter/lab and
+                # 500-ing every settings/workspace save. Creating it here (as
+                # $$NB_USER) keeps it user-owned. Same pattern as ~/Scout above.
+                mkdir -p /home/$$NB_USER/.jupyter/custom
+                for asset in custom.css scout.png; do
+                  if [ -f /opt/scout/branding/$$asset ]; then
+                    ln -sfn /opt/scout/branding/$$asset /home/$$NB_USER/.jupyter/custom/$$asset
+                    chown -h $$NB_USER:$$NB_GID /home/$$NB_USER/.jupyter/custom/$$asset
+                  fi
+                done

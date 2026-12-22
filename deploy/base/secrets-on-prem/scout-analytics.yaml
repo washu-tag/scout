@@ -1,4 +1,4 @@
-# trino-ro, superset (+ dashboards), the OPA bundle reader and report-viewer.
+# trino-ro, superset (+ dashboards), the OPA bundle reader, report-viewer and JupyterHub.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -94,3 +94,15 @@ metadata:
 type: Opaque
 stringData:
   password: ${sq}${valkey_cache_report_viewer_password}${sq}
+---
+# JupyterHub: the realm's jupyterhub client secret (hub env) and the API token of its
+# prometheus service (the chart's hub Secret, via valuesFrom).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: jupyterhub-secrets
+  namespace: ${scout_analytics_namespace}
+type: Opaque
+stringData:
+  clientSecret: ${sq}${keycloak_jupyterhub_client_secret}${sq}
+  metricsApiToken: ${sq}${jupyter_metrics_api_token}${sq}

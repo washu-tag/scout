@@ -36,7 +36,7 @@ the secret analog of `required-vars.txt`. Namespaces below are the base's logica
 | `launchpad-db-secret` | `url` | launchpad notices database, read only while `enable_notifications` is `"true"` (ADR 0043; plus `iam-url` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)). A `postgresql://` URL that reaches Postgres directly, not a transaction pooler; on-prem it is `postgresql://launchpad:<launchpad_postgres_password>@${postgres_host}:${db_port}/launchpad?sslmode=no-verify` |
 | `launchpad-db-owner` | `username`, `password` | on-prem only: the `launchpad-db-init` Job, which creates the `launchpad` role and database while `enable_notifications` is `"true"` (= the password in `launchpad-db-secret`) |
 | `opa-bundle-writer` | `access-key`, `secret-key` | Keycloak OPA bundle publisher (on-prem: MinIO creds; aws: present with **empty** values, else they shadow IRSA) |
-| `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on launchpad (also in `${scout_analytics_namespace}` for superset and report-viewer, and `${scout_extractor_namespace}` for the Temporal UI); the `oauth2-proxy` client |
+| `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on launchpad (also in `${scout_analytics_namespace}` for superset, report-viewer and JupyterHub, and `${scout_extractor_namespace}` for the Temporal UI); the `oauth2-proxy` client |
 
 ## scout-data (minio / hive)
 **Mode-specific.** Cloud uses AWS S3 + IRSA (no access-key Secrets); the MinIO-user
@@ -60,7 +60,7 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on the Temporal UI (see scout-core) |
 | `trino-rw-s3` | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | trino-rw (lake-writer; cloud = IRSA instead) |
 
-## scout-analytics (superset / opa / trino-ro / report-viewer)
+## scout-analytics (superset / opa / trino-ro / report-viewer / jupyter)
 | secret | keys | consumed by |
 | --- | --- | --- |
 | `trino-s3` | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | trino-ro (lake-reader; cloud = IRSA instead) |
@@ -70,7 +70,8 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | `opa-bundle-reader` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | scout-opa bundle reader (on-prem only; aws = IRSA) |
 | `report-viewer-env` | `database_url`, `trino_client_secret` | report-viewer (`secretEnv`): a `postgresql://` URL of the `report_viewer` database as the `report_viewer` role (on-prem `postgresql://report_viewer:<report_viewer_db_password>@${postgres_host}:${db_port}/report_viewer`), and the realm's `report_viewer_svc` value in `keycloak-client-secrets` |
 | `report-viewer-valkey-auth` | `password` | report-viewer's query-result cache (= the cache Valkey's `report-viewer-password` in `valkey-cache-auth`) |
-| `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on superset and report-viewer (see scout-core) |
+| `jupyterhub-secrets` | `clientSecret`, `metricsApiToken` | JupyterHub: `clientSecret` = the realm's `jupyterhub` value in `keycloak-client-secrets`; `metricsApiToken` = the hub's `prometheus` service token (generate-once, `openssl rand -hex 32`), which the monitoring stack's JupyterHub scrape presents |
+| `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on superset, report-viewer and JupyterHub (see scout-core) |
 
 ## kube-system (oauth2-proxy, on-prem only)
 | secret | keys | consumed by |
@@ -97,6 +98,7 @@ Contact points and the notification policy are site-provided, not templated here
 - `superset-config`: rendered config (CI / chart), not credentials
 - `oauth2-proxy-logo`: the sign-in logo, a `secretGenerator` in `base/oauth2-proxy`
 - `${postgres_cluster_name}-{ca,server,replication,app}`: minted by the CNPG operator
+- `hub` (in `${scout_analytics_namespace}`): the jupyterhub chart's own Secret, holding the cookie secret and the auth-state CryptKeeper key it generates once and keeps (adapt-dev's `jupyterhub-secrets` `cryptKey` is unused here)
 
 ## On-prem: the values Secret
 `scout-secret-values` (Secret, `flux-system`) holds the keys in
@@ -274,8 +276,9 @@ role), so its role needs no S3 grant; it needs the role only under RDS IAM auth.
   its `cnpg-role-*` and in the app's DB secret; one lake credential appears under
   several key names). Provision the value once and template it into each Secret.
 - Generate-once values with no natural source (`SUPERSET_SECRET_KEY`, the oauth2-proxy
-  `cookie-secret`, `trino-authz-env`, the launchpad `launchpad-nextauth-secret`) should
-  be created once and stored, not rotated casually (some are consumed at TLS-issue time).
+  `cookie-secret`, `trino-authz-env`, the launchpad `launchpad-nextauth-secret`, the
+  `jupyterhub-secrets` `metricsApiToken`) should be created once and stored, not rotated
+  casually (some are consumed at TLS-issue time).
 - Rotating a `keycloak-client-secrets` value does not by itself re-run the config-cli
   import (the Job reads it via `envFrom` by name); it applies on the next realm/chart
   upgrade, or force it with `flux reconcile hr keycloak-config-cli -n <ns> --force`.

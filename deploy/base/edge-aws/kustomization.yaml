@@ -7,6 +7,7 @@ kind: Kustomization
 resources:
   - keycloak-ingress.yaml
   - superset-ingress.yaml
+  - jupyter-ingress.yaml
   - launchpad-ingress.yaml
   - temporal-ingress.yaml
   - report-viewer-ingress.yaml
