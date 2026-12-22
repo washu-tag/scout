@@ -22,7 +22,7 @@ from pathlib import Path
 import yaml
 
 from gen_cluster_vars import build as build_cluster_vars
-from gen_cluster_vars import load_required
+from gen_cluster_vars import component_lists, load_required, load_rules
 
 HERE = Path(__file__).resolve().parent
 DEPLOY = HERE.parents[1] / "deploy"
@@ -48,9 +48,9 @@ def flux_files(mode: str) -> list:
     return [f for f in files if f.name != "kustomization.yaml"]
 
 
-def kustomizations(mode: str) -> list:
-    """(path relative to deploy/, doc) of each Flux Kustomization in that set that
-    renders the scout-config artifact."""
+def flux_kustomizations(mode: str) -> list:
+    """(Flux file, path relative to deploy/, doc) of each Flux Kustomization in that
+    set that renders the scout-config artifact."""
     out = []
     for f in flux_files(mode):
         for d in yaml.safe_load_all(f.read_text()):
@@ -60,8 +60,12 @@ def kustomizations(mode: str) -> list:
                 and d["kind"] == "Kustomization"
                 and spec["sourceRef"]["name"] == "scout-config"
             ):
-                out.append((os.path.normpath(spec["path"].lstrip("/")), d))
+                out.append((f, os.path.normpath(spec["path"].lstrip("/")), d))
     return out
+
+
+def kustomizations(mode: str) -> list:
+    return [(path, d) for _, path, d in flux_kustomizations(mode)]
 
 
 @functools.lru_cache(maxsize=None)
@@ -366,16 +370,6 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
     # Helm values a HelmRelease reads through valuesFrom: a Secret's key directly, a
     # ConfigMap's (the per-mode edge ConfigMaps) by the Secret refs in its values.
     for ns, hr, where in helmreleases:
-        # The XNAT chart mounts Secret xnat-plugin-<entry> for each authplugins entry.
-        if hr["spec"]["chart"]["spec"]["chart"] == "xnat":
-            plugins = (hr["spec"].get("values") or {}).get("authplugins") or {}
-            for entry, p in plugins.items():
-                ref(
-                    ns,
-                    "xnat-plugin-" + entry,
-                    p["provider"] + "-provider-properties",
-                    where,
-                )
         for src in hr["spec"].get("valuesFrom", []):
             if src["kind"] == "Secret" and not src.get("optional"):
                 ref(ns, src["name"], src.get("valuesKey", "values.yaml"), where)
@@ -461,11 +455,12 @@ def main() -> None:
     secret_values = json.loads((fixtures / "secret-values.values.json").read_text())
     # Every optional component enabled: their flags and secret values over the base's.
     components = json.loads((fixtures / "components.values.json").read_text())
-    required = load_required(DEPLOY / "required-vars.txt")
-    for f in sorted(DEPLOY.glob("components/*/required-vars.txt")):
+    required, rules = load_required(DEPLOY / "required-vars.txt"), {}
+    for f in component_lists(DEPLOY / "required-vars.txt"):
         required += load_required(f)
+        rules.update(load_rules(f))
     cluster_vars = build_cluster_vars(
-        {**cv_values, **components["cluster_vars"]}, required
+        {**cv_values, **components["cluster_vars"]}, required, rules
     )
     inline = {}
     for _, gate in gates():

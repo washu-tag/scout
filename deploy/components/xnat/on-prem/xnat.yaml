@@ -1,9 +1,5 @@
-# XNAT, the optional xnat component (ADR 0031): what the Ansible xnat role deploys,
-# for on-prem sites. A site enables it with a third root Kustomization on path
-# ./components/xnat/on-prem (deploy/README.md, "Optional components") and with
-# keycloak_enable_xnat "true", which adds XNAT's clients to the realm. Removing the
-# root prunes the release, but the namespace, Secrets, database and archive volumes
-# stay, as they did when Ansible's enable_xnat was turned off.
+# The xnat component (deploy/README.md, "Optional components"): the Ansible xnat role,
+# on-prem.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -23,8 +19,7 @@ spec:
       - kind: ConfigMap
         name: cluster-vars
 ---
-# XNAT's Secrets, from the site's scout-secret-values like secrets-ready's, but in their
-# own Kustomization: the base's secrets cannot need a namespace only this component makes.
+# Like secrets-ready, but its own: the base's Secrets can't need this component's namespace.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:

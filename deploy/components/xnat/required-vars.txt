@@ -1,19 +1,19 @@
-# Cluster-vars the xnat component adds (deploy/README.md, "Optional components"): a
-# site that enables it provides each in cluster-vars, as for deploy/required-vars.txt.
-# gen_cluster_vars.py --component xnat fills any it leaves out with the Ansible xnat
-# role's default.
-xnat_admin_email
-xnat_launchpad_description
-xnat_namespace
-xnat_postgres_cpu_limit
-xnat_postgres_cpu_request
-xnat_postgres_max_connections
-xnat_postgres_memory_limit
-xnat_postgres_memory_request
-xnat_postgres_shared_buffers
-xnat_postgres_storage_size
-xnat_site_id
-xnat_site_name
-xnat_smtp_enabled
-xnat_smtp_host
-xnat_smtp_port
+# The xnat component's cluster-vars (deploy/README.md, "Optional components"). A site
+# provides each; gen_cluster_vars.py --component xnat fills a default= one it leaves out.
+keycloak_enable_xnat must=true
+xnat_admin_email default=admin@${server_hostname}
+xnat_launchpad_description default=Store, organize, and process imaging studies
+xnat_namespace default=xnat
+xnat_postgres_cpu_limit default=2
+xnat_postgres_cpu_request default=250m
+xnat_postgres_instances default=1
+xnat_postgres_max_connections default=100
+xnat_postgres_memory_limit default=2Gi
+xnat_postgres_memory_request default=1Gi
+xnat_postgres_shared_buffers default=256MB
+xnat_postgres_storage_size default=10Gi
+xnat_site_id default=XNAT
+xnat_site_name default=
+xnat_smtp_enabled default=false
+xnat_smtp_host default=mailhog-service.mailhog
+xnat_smtp_port default=1025

@@ -18,21 +18,10 @@ def test_the_jar_is_the_same_for_every_site_and_build(tmp_path):
     assert page.startswith("#if($data.request.method == 'GET')\n<script>\n")
 
 
-def test_check_passes_on_a_fresh_jar_and_names_what_is_stale(tmp_path):
-    built, release = tmp_path / "a.jar", tmp_path / "release.yaml"
-    jar.build(built)
-    release.write_text("checksum/frame-location: '{}'\n".format(jar.digest()))
-    assert jar.check(built, release) == []
-
-    release.write_text("checksum/frame-location: 'old'\n")
-    with zipfile.ZipFile(built, "w") as stale:
-        stale.writestr(jar.ENTRY, "old")
-    assert jar.check(built, release) == [
-        "{} is stale".format(built),
-        "{} lacks checksum/frame-location: '{}'".format(release, jar.digest()),
-    ]
-
-
-def test_the_committed_jar_and_release_checksum_are_current():
-    server = jar.SCRIPT.parents[1] / "xnat" / "server"
-    assert jar.check(server / "scout-frame-location.jar", server / "release.yaml") == []
+def test_the_committed_jar_is_current():
+    """The xnat component's copy holds what build() writes (entries, not bytes: another
+    zlib may compress the same entries differently). Rebuild it with this tool."""
+    committed = jar.SCRIPT.parents[1] / "xnat" / "server" / "scout-frame-location.jar"
+    with zipfile.ZipFile(committed) as built:
+        got = [(i.filename, built.read(i).decode()) for i in built.infolist()]
+    assert got == [(name, content) for name, _, content in jar.entries()]

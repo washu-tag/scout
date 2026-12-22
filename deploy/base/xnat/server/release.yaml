@@ -1,10 +1,6 @@
-# XNAT (ansible/roles/xnat). Values, lowest precedence first:
-#   xnat-defaults        site-changeable defaults (defaults.yaml)
-#   xnat-prefs-override  only its content, as a pod annotation that rolls XNAT on a change
-#   xnat-site-values     optional site overrides, key values.yaml (deploy/README.md)
-#   spec.values          the image and Scout's wiring, not overridable
-# Secrets by fixed name, from xnat-secrets: xnat-postgres-credentials, xnat-prefs-init
-# and xnat-plugin-keycloak.
+# XNAT (ansible/roles/xnat). Values, lowest precedence first: xnat-defaults, the
+# prefs-override content (a pod annotation, to roll XNAT on a change), the optional
+# xnat-site-values (deploy/README.md), then spec.values, which a site can't override.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -12,11 +8,9 @@ metadata:
   namespace: '${xnat_namespace}'
 spec:
   interval: 30m
-  # Ansible's: a first boot migrates the database before the startup probe passes.
-  # No upgrade remediation (Flux's default with no retries): a rollback leaves an
-  # OrderedReady StatefulSet's failed pod in place.
+  # Ansible's, for a first boot's migrations. No remediation (Flux's default): a
+  # rollback leaves an OrderedReady StatefulSet's failed pod in place.
   timeout: 20m
-  # The Ansible release, adopted in place.
   releaseName: xnat
   chart:
     spec:
@@ -79,24 +73,30 @@ spec:
           paths:
             - path: /
               pathType: Prefix
-    # Mounts Secret xnat-plugin-keycloak.
-    authplugins:
-      keycloak:
-        provider: openid
-        auth: true
-    # A list replaces rather than merges, so these stay here, and a site cannot add a
-    # volume yet.
+    # Lists replace rather than merge, so these stay here, and a site can't add a
+    # volume yet. auth-openid is what the chart's authplugins.keycloak would mount.
     extraVolumes:
+      - name: auth-openid
+        secret:
+          secretName: xnat-plugin-keycloak
+          items:
+            - key: openid-provider-properties
+              path: openid-provider.properties
       - name: prefs-init
         secret:
           secretName: xnat-prefs-init
       - name: prefs-override
         configMap:
           name: xnat-prefs-override
+      # Its name carries a hash of the jar (kustomization.yaml), so a new jar rolls XNAT.
       - name: frame-location
         configMap:
           name: xnat-frame-location
     extraVolumeMounts:
+      - name: auth-openid
+        mountPath: /data/xnat/home/config/auth/openid-provider.properties
+        subPath: openid-provider.properties
+        readOnly: true
       - name: prefs-init
         mountPath: /data/xnat/home/config/prefs-init.ini
         subPath: prefs-init.ini
@@ -107,14 +107,9 @@ spec:
         mountPath: /data/xnat/home/plugins/scout-frame-location.jar
         subPath: scout-frame-location.jar
         readOnly: true
-    podAnnotations:
-      # The plugin's template, hashed: a subPath mount never refreshes, so a change
-      # must roll the pod. xnat_frame_location_jar.py --check keeps it current.
-      checksum/frame-location: 'c6fcd5a59cc3f44f27bcf9f50c913145f0fa6e5042865c4e1fc100c573ce510c'
 ---
-# Re-applied at every XNAT start, so it holds over an admin-UI change
-# (templates/prefs-override.ini.j2). sessionTimeout is Scout's 8h session, as
-# oauth2-proxy's cookie_expire: XNAT's idle logout also signs the user out of Scout.
+# templates/prefs-override.ini.j2, re-applied at every XNAT start. sessionTimeout is
+# Scout's 8h session (oauth2-proxy's cookie_expire).
 apiVersion: v1
 kind: ConfigMap
 metadata:

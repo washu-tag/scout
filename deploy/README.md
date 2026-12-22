@@ -193,7 +193,9 @@ beside the two the site has, with the same `sourceRef`, `postBuild.substituteFro
 component; anything a component keeps (prune disabled) is noted below. Only a component
 may depend on another, never the shared or mode sets. A component lists its own
 cluster-vars and secret values beside its Flux sets: pass `--component <name>` to
-`gen_cluster_vars.py` and `gen_secret_values.py` for each one the site enables.
+`gen_cluster_vars.py` and `gen_secret_values.py` for each one the site enables. In its
+`required-vars.txt`, `default=<value>` after a name is what `gen_cluster_vars.py` fills in
+when the site's values leave it out, and `must=<value>` is a value the component needs.
 
 ### XNAT (`components/xnat`, on-prem)
 What the Ansible `xnat` role deploys: the chart release `xnat`, its CNPG Cluster
@@ -205,18 +207,19 @@ the Secrets, the database and the archive volumes stay, as with Ansible's `enabl
 
 | Ansible variable | Where |
 | --- | --- |
-| `xnat_namespace`, `xnat_site_id`, `xnat_admin_email`, `xnat_site_name`, `xnat_launchpad_description`, `xnat_smtp_enabled`, `xnat_smtp_host`, `xnat_smtp_port`, `xnat_postgres_storage_size` | the cluster-var of the same name (`gen_cluster_vars.py` defaults each to the role's) |
+| `xnat_namespace`, `xnat_site_id`, `xnat_admin_email`, `xnat_site_name`, `xnat_launchpad_description`, `xnat_smtp_enabled`, `xnat_smtp_host`, `xnat_smtp_port`, `xnat_postgres_instances`, `xnat_postgres_storage_size` | the cluster-var of the same name (`gen_cluster_vars.py` defaults each to the role's) |
 | `xnat_postgres_resources`, `xnat_postgres_parameters` | `xnat_postgres_{cpu,memory}_{request,limit}`, `xnat_postgres_max_connections`, `xnat_postgres_shared_buffers` |
 | `xnat_replica_count`, `xnat_startup_failure_threshold` | `replicaCount`, `probes.startup.failureThreshold` in `xnat-site-values` |
 | `xnat_volume_sizes`, `xnat_storage_class` | `volumes.<volume>.size`, `volumes.<volume>.storageClass` (`''` is the cluster default) |
 | `xnat_dicom_scp_service_type`, `xnat_dicom_scp_annotations`, `xnat_dicom_scp_receivers` | `dicom_scp.serviceType`, `dicom_scp.annotations`, `dicom_scp.recievers` (one entry per port; set `nodePort` to keep a published port) |
 | `xnat_extra_config`, `xnat_extra_env` | `extraConfig`, `extraEnv` |
-| `xnat_plugins` (`coordinates` and `url` sources), `maven_proxy_url` | `plugins.<name>`; an air-gapped site sets `plugins.openid.mavenUrl` to its Nexus proxy |
+| `xnat_plugins` (`coordinates` and `url` sources) | `plugins.<name>` |
 
 Not in the artifact yet, so still Ansible's: the post-install API steps (site
 anonymization, DICOM receiver settings, the container service), the role reconciler and
-its alerts, notice senders, `file` and `s3` plugins and other `xnat_prefs`, the staging
-guard and air-gapped plugin preflight, `xnat_postgres_storage_class` (the Cluster takes
+its alerts, notice senders, `file` and `s3` plugins and other `xnat_prefs`, air-gapped
+sites (the openid plugin comes from nrgxnat.jfrog.io at every start; a Nexus proxy also
+needs the staging CA and NetworkPolicy), `xnat_postgres_storage_class` (the Cluster takes
 the cluster default) and the dev options. XNAT's session timeout is Scout's fixed 8 hours.
 
 **Rotation.** The Secrets reach XNAT only when its pod restarts (`kubectl -n <xnat

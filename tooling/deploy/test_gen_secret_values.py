@@ -28,12 +28,14 @@ CLUSTER_VARS = FIXTURES / "cluster-vars.values.json"
 CONTRACT = load_contract(DEFAULT_REQUIRED)
 REQUIRED_VARS = set(load_required(gen_cluster_vars.DEFAULT_REQUIRED))
 # templates() covers every optional component's Secrets, so these lists do too.
-COMPONENTS = DEFAULT_REQUIRED.parent / "components"
 ALL_CONTRACT = dict(CONTRACT)
-for _f in sorted(COMPONENTS.glob("*/required-secret-values.txt")):
+for _f in gen_cluster_vars.component_lists(DEFAULT_REQUIRED):
     ALL_CONTRACT.update(load_contract(_f))
 ALL_VARS = REQUIRED_VARS.union(
-    *(load_required(f) for f in COMPONENTS.glob("*/required-vars.txt"))
+    *map(
+        load_required,
+        gen_cluster_vars.component_lists(gen_cluster_vars.DEFAULT_REQUIRED),
+    )
 )
 
 
@@ -357,7 +359,7 @@ def test_contract_matches_the_templates():
     assert flags <= ALL_VARS
 
 
-def test_a_component_adds_its_secret_values(values, cluster_vars, tmp_path):
+def test_a_component_adds_its_secret_values(values, cluster_vars, tmp_path, capsys):
     components = json.loads((FIXTURES / "components.values.json").read_text())
     xnat = components["secret_values"]
     flags = dict(cluster_vars, **components["cluster_vars"])
@@ -378,6 +380,12 @@ def test_a_component_adds_its_secret_values(values, cluster_vars, tmp_path):
     src.write_text(json.dumps({**values, **xnat, "xnat_postgres_password": ""}))
     with pytest.raises(SystemExit):
         main(["--values", str(src)] + args)
+    # And so is the realm flag the component's required-vars.txt names.
+    cv.write_text(json.dumps(dict(flags, keycloak_enable_xnat="false")))
+    src.write_text(json.dumps({**values, **xnat}))
+    with pytest.raises(SystemExit):
+        main(["--values", str(src)] + args)
+    assert 'keycloak_enable_xnat must be "true"' in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

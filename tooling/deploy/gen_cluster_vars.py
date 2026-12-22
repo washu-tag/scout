@@ -55,24 +55,6 @@ _UNQUOTABLE = re.compile(r'["\\\x00-\x1f\x7f]')
 
 # Keys added after sites wrote their values: an omitted one takes the Ansible default.
 DEFAULTS = {"product_name": "XNAT", "launchpad_show_developer_credit": "true"}
-# The xnat component's (deploy/components/xnat): ansible/roles/xnat's defaults, which a
-# site's values need not repeat. xnat_admin_email defaults to admin@<server_hostname>.
-COMPONENT_DEFAULTS = {
-    "xnat_launchpad_description": "Store, organize, and process imaging studies",
-    "xnat_namespace": "xnat",
-    "xnat_postgres_cpu_limit": "2",
-    "xnat_postgres_cpu_request": "250m",
-    "xnat_postgres_max_connections": "100",
-    "xnat_postgres_memory_limit": "2Gi",
-    "xnat_postgres_memory_request": "1Gi",
-    "xnat_postgres_shared_buffers": "256MB",
-    "xnat_postgres_storage_size": "10Gi",
-    "xnat_site_id": "XNAT",
-    "xnat_site_name": "",
-    "xnat_smtp_enabled": "false",
-    "xnat_smtp_host": "mailhog-service.mailhog",
-    "xnat_smtp_port": "1025",
-}
 
 # Names people see, trimmed as scout_common does, with an empty product_name XNAT. Each
 # must be empty or follow ansible/roles/scout_common/tasks/site_names.yaml's rule.
@@ -105,13 +87,52 @@ def load_required(path) -> list:
 
 
 def component_list(base_list, name: str) -> Path:
-    """An optional component's list named like base_list, from deploy/components/<name>/
-    beside it, or None when the component declares none. Unknown components fail."""
-    directory = Path(base_list).parent / "components" / name
-    if not directory.is_dir():
-        raise SystemExit("no component {} in {}".format(name, directory.parent))
-    path = directory / Path(base_list).name
-    return path if path.exists() else None
+    """Component <name>'s list named like base_list, in deploy/components/<name>/ beside
+    it. Every component has both lists."""
+    path = Path(base_list).parent / "components" / name / Path(base_list).name
+    if not path.is_file():
+        raise SystemExit("no component {}: {} is missing".format(name, path))
+    return path
+
+
+def component_lists(base_list) -> list:
+    """Every component's list named like base_list, as if a site enabled them all."""
+    return sorted(Path(base_list).parent.glob("components/*/" + Path(base_list).name))
+
+
+def load_rules(path) -> dict:
+    """{name: rule} from a component's required-vars.txt. After a name, `default=<the
+    rest of the line>` is what this tool fills in when the site's values leave the var
+    out (${var} names another), and `must=<value>` is a value the component needs."""
+    rules = {}
+    for ln in Path(path).read_text().splitlines():
+        if ln.strip() and not ln.lstrip().startswith("#"):
+            name, _, rule = ln.strip().partition(" ")
+            rule = rule.strip()
+            if rule and not rule.startswith(("default=", "must=")):
+                raise ValueError("{}: unknown rule {}".format(name, rule))
+            rules[name] = rule
+    return rules
+
+
+def component_defaults(rules: dict, values: dict) -> dict:
+    """The default= rules, each ${var} filled from the site's values."""
+    return {
+        name: re.sub(
+            r"\$\{(\w+)\}", lambda m: str(values[m.group(1)]), rule[len("default=") :]
+        )
+        for name, rule in rules.items()
+        if rule.startswith("default=")
+    }
+
+
+def unmet(data: dict, rules: dict) -> list:
+    """The must= rules the cluster-vars break."""
+    return [
+        '{} must be "{}" for this component'.format(name, rule[len("must=") :])
+        for name, rule in sorted(rules.items())
+        if rule.startswith("must=") and data.get(name) != rule[len("must=") :]
+    ]
 
 
 def derive(values: dict) -> dict:
@@ -191,14 +212,14 @@ def derive(values: dict) -> dict:
     return out
 
 
-def build(values: dict, required: list) -> dict:
+def build(values: dict, required: list, rules: dict = None) -> dict:
     """Full cluster-vars data: derived keys + pass-through of every other
     required var straight from the input (stringified, ConfigMap data is strings;
-    a list becomes the comma-separated form the charts take).
+    a list becomes the comma-separated form the charts take). ``rules`` are the
+    enabled components' (load_rules).
     """
-    values = {**DEFAULTS, **COMPONENT_DEFAULTS, **values}
-    if "server_hostname" in values:
-        values.setdefault("xnat_admin_email", "admin@" + str(values["server_hostname"]))
+    values = {**DEFAULTS, **values}
+    values = {**component_defaults(rules or {}, values), **values}
     for key, default in SITE_NAMES.items():
         if key in values:
             values[key] = str(values[key]).strip() or default
@@ -267,13 +288,13 @@ def main(argv=None) -> None:
     args = ap.parse_args(argv)
 
     values = json.loads(Path(args.values).read_text())
-    required = load_required(args.required_vars)
+    required, rules = load_required(args.required_vars), {}
     for name in args.component:
-        path = component_list(args.required_vars, name)
-        required += load_required(path) if path else []
+        required += load_required(component_list(args.required_vars, name))
+        rules.update(load_rules(component_list(args.required_vars, name)))
 
     try:
-        data = build(values, required)
+        data = build(values, required, rules)
     except KeyError as exc:
         sys.stderr.write("missing derivation input in --values: {}\n".format(exc))
         raise SystemExit(1)
@@ -285,6 +306,11 @@ def main(argv=None) -> None:
             sys.stderr.write("  MISSING (declared but not produced): {}\n".format(k))
         for k in extra:
             sys.stderr.write("  EXTRA (produced but not declared): {}\n".format(k))
+        raise SystemExit(1)
+
+    for problem in unmet(data, rules):
+        sys.stderr.write(problem + "\n")
+    if unmet(data, rules):
         raise SystemExit(1)
 
     bad = unquotable(data)

@@ -6,14 +6,16 @@ from pathlib import Path
 
 import pytest
 
+import ansible_render as ar
 from gen_cluster_vars import (
-    COMPONENT_DEFAULTS,
     DOUBLE_QUOTED,
     bad_site_names,
     build,
     check,
+    component_list,
     derive,
     load_required,
+    load_rules,
     main,
     render_configmap,
     unquotable,
@@ -233,27 +235,57 @@ def test_site_names_outside_the_rule_fail_closed(values, tmp_path, key, name):
     assert not out.exists()
 
 
-def test_a_component_adds_its_vars_with_the_ansible_defaults(values, required):
-    xnat = load_required(REQUIRED.parent / "components" / "xnat" / "required-vars.txt")
+def test_a_component_adds_its_vars_with_the_ansible_role_defaults(values, required):
+    path = component_list(REQUIRED, "xnat")
+    xnat, rules = load_required(path), load_rules(path)
     assert "xnat_namespace" not in build(values, required)
-    data = build(values, required + xnat)
+    data = build(values, required + xnat, rules)
     assert check(data, required + xnat) == ([], [])
-    assert data["xnat_namespace"] == "xnat"
-    assert data["xnat_admin_email"] == "admin@" + values["server_hostname"]
-    assert data["xnat_site_name"] == ""  # the chip's template shows Legacy XNAT
-    # Each default belongs to a component var, and the defaults cover every one.
-    assert set(COMPONENT_DEFAULTS) | {"xnat_admin_email"} == set(xnat)
+    role, common = ar.defaults("xnat"), ar.defaults("scout_common")
+    resources, params = (
+        role["xnat_postgres_resources_default"],
+        role["xnat_postgres_parameters"],
+    )
+    want = {
+        "xnat_namespace": common["xnat_namespace"],
+        "xnat_admin_email": "admin@" + values["server_hostname"],
+        "xnat_smtp_enabled": str(role["xnat_smtp_enabled"]).lower(),
+        "xnat_postgres_cpu_request": resources["requests"]["cpu"],
+        "xnat_postgres_cpu_limit": str(resources["limits"]["cpu"]),
+        "xnat_postgres_memory_request": resources["requests"]["memory"],
+        "xnat_postgres_memory_limit": resources["limits"]["memory"],
+        "xnat_postgres_max_connections": params["max_connections"],
+        "xnat_postgres_shared_buffers": params["shared_buffers"],
+    }
+    for key in xnat:
+        if key in role and key not in want:
+            want[key] = str(role[key])
+    assert {k: data[k] for k in want} == want
+    assert set(want) == set(xnat) - {"keycloak_enable_xnat"}
 
 
-def test_component_option_adds_its_list_and_fails_on_an_unknown_one(values, tmp_path):
+def test_component_option_adds_its_list_and_its_rules_hold(values, tmp_path):
     src = tmp_path / "values.json"
-    src.write_text(json.dumps(dict(values, xnat_site_id="SCOUT")))
     out = tmp_path / "cluster-vars.yaml"
     args = ["--values", str(src), "--required-vars", str(REQUIRED), "-o", str(out)]
+    src.write_text(
+        json.dumps(dict(values, keycloak_enable_xnat="true", xnat_site_id="SCOUT"))
+    )
     main(args + ["--component", "xnat"])
     assert 'xnat_site_id: "SCOUT"' in out.read_text()
     with pytest.raises(SystemExit, match="no component nope"):
         main(args + ["--component", "nope"])
+    # The realm's XNAT clients come with the flag.
+    src.write_text(json.dumps(dict(values, keycloak_enable_xnat="false")))
+    with pytest.raises(SystemExit):
+        main(args + ["--component", "xnat"])
+
+
+def test_component_rules_parse_fail_closed(tmp_path):
+    bad = tmp_path / "required-vars.txt"
+    bad.write_text("a\nb default=x y\nc must=true\nd sometimes\n")
+    with pytest.raises(ValueError, match="d: unknown rule sometimes"):
+        load_rules(bad)
 
 
 if __name__ == "__main__":

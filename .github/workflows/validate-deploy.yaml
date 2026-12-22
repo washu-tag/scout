@@ -32,6 +32,12 @@ on:
       - ansible/roles/jupyter/defaults/**
       - ansible/roles/jupyter/files/**
       - ansible/roles/jupyter/templates/**
+      # The xnat component's copies of the role's files (gen_xnat_files.py).
+      - ansible/roles/xnat/defaults/**
+      - ansible/roles/xnat/tasks/deploy.yaml
+      - ansible/roles/xnat/tasks/bearer_route.yaml
+      - ansible/roles/xnat/templates/prefs-init.ini.j2
+      - ansible/roles/xnat/templates/plugin-properties.j2
       - scout-knowledge/**
 
 permissions:
@@ -148,25 +154,21 @@ jobs:
           import os, re, sys
           import yaml
           sys.path.insert(0, "tooling/deploy")
-          from check_secret_templates import flux_files, kustomizations, kustomize_build
-          from gen_cluster_vars import load_required
+          from check_secret_templates import flux_files, flux_kustomizations, kustomize_build
+          from gen_cluster_vars import component_list, load_required
           # Each scout-config Kustomization's render may use only its own postBuild
           # sources (StrictPostBuildSubstitutions fails on the rest), and the Flux files
           # themselves only cluster-vars, which the site's parent substitutes. Unbraced
           # $NAME is matched too, so runtime shell vars stay $$-escaped.
-          lists = {("ConfigMap", "cluster-vars"): set(load_required("deploy/required-vars.txt")),
-                   ("Secret", "scout-secret-values"): set(load_required("deploy/required-secret-values.txt"))}
+          bases = {("ConfigMap", "cluster-vars"): "deploy/required-vars.txt",
+                   ("Secret", "scout-secret-values"): "deploy/required-secret-values.txt"}
+          lists = {k: set(load_required(p)) for k, p in bases.items()}
           cluster_vars = lists[("ConfigMap", "cluster-vars")]
-          # An optional component declares its own vars beside its Flux sets, so a site
-          # that leaves it out needs none of them.
-          def component_lists(f):
+          # A component's Flux files also have its own lists, which a site without it needs none of.
+          def own(f):
               parts = os.path.relpath(f, "deploy").split(os.sep)
-              if parts[0] != "components":
-                  return {}
-              base = os.path.join("deploy", "components", parts[1])
-              return {k: set(load_required(os.path.join(base, n))) if os.path.exists(os.path.join(base, n)) else set()
-                      for k, n in ((("ConfigMap", "cluster-vars"), "required-vars.txt"),
-                                   (("Secret", "scout-secret-values"), "required-secret-values.txt"))}
+              return {k: set(load_required(component_list(p, parts[1]))) if parts[0] == "components" else set()
+                      for k, p in bases.items()}
           def used(text):
               text = text.replace("$$", "\x00")  # drop $$-escaped literals before matching
               return (set(re.findall(r'\$\{([A-Za-z0-9_]+)[:}]', text))  # ${NAME} / ${NAME:=def}
@@ -178,23 +180,17 @@ jobs:
                                    "kustomize.toolkit.fluxcd.io/substitute") != "disabled")
           errs, paths = [], set()
           for mode in ("on-prem", "aws"):
-              extra = {}  # Kustomization name -> its component's lists
               for f in flux_files(mode):
-                  own = component_lists(f)
                   errs += [f"{os.path.relpath(f)}: {m} is not in required-vars.txt"
                            for m in sorted(used(f.read_text()) - cluster_vars
-                                           - own.get(("ConfigMap", "cluster-vars"), set()))]
-                  for d in yaml.safe_load_all(f.read_text()):
-                      if d and d.get("kind") == "Kustomization":
-                          extra[d["metadata"]["name"]] = own
-              for path, d in kustomizations(mode):
+                                           - own(f)[("ConfigMap", "cluster-vars")])]
+              for f, path, d in flux_kustomizations(mode):
                   name, pb = d["metadata"]["name"], d["spec"].get("postBuild", {})
                   declared = set(pb.get("substitute", {}))
                   for s in pb.get("substituteFrom", []):
                       if (s["kind"], s["name"]) not in lists:
                           errs.append(f"{name}: substituteFrom {s['kind']}/{s['name']} has no contract list")
-                      declared |= lists.get((s["kind"], s["name"]), set())
-                      declared |= extra[name].get((s["kind"], s["name"]), set())
+                      declared |= lists.get((s["kind"], s["name"]), set()) | own(f).get((s["kind"], s["name"]), set())
                   paths.add(path)
                   errs += [f"{name} ({path}) uses {m}, which none of its postBuild sources declares"
                            for m in sorted(used(substituted(kustomize_build(path))) - declared)]

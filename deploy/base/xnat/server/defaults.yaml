@@ -1,7 +1,5 @@
-# The xnat HelmRelease's site-changeable values: the defaults ansible/roles/xnat
-# renders (templates/values.yaml.j2). A site changes any of them in its
-# xnat-site-values ConfigMap (deploy/README.md maps the Ansible variables to these
-# paths). Lists replace rather than merge, so a site that changes one restates it whole.
+# The xnat release's site-changeable values, as ansible/roles/xnat renders them; a site
+# overrides them in xnat-site-values (deploy/README.md). Lists replace rather than merge.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -54,8 +52,7 @@ data:
     probes:
       startup:
         failureThreshold: 60
-    # The SSO plugin, fetched at every start; an air-gapped site sets mavenUrl to its
-    # Nexus proxy (Ansible's maven_proxy_url).
+    # The SSO plugin, fetched at every start.
     plugins:
       openid:
         source: coordinates

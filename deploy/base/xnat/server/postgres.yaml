@@ -1,6 +1,5 @@
-# XNAT's own database (ansible/roles/xnat/tasks/postgres.yaml), outside the chart, so
-# that the release can go without it. initdb runs once: xnat-postgres-credentials
-# seeds the owner's password, and changing it later needs ALTER ROLE too.
+# XNAT's database (ansible/roles/xnat/tasks/postgres.yaml), outside the chart so it
+# outlives the release.
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -9,7 +8,7 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
-  instances: 1
+  instances: ${xnat_postgres_instances}
   # postgres_image[_tag] in versions.yaml, as for base/postgres/cluster.
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql versioning=regex:^(?<major>\d+)\.(?<minor>\d+)-(?<compatibility>system-trixie)$
   imageName: ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie

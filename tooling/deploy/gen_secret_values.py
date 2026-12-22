@@ -23,7 +23,7 @@ import re
 import sys
 from pathlib import Path
 
-from gen_cluster_vars import component_list, yaml_double_quoted
+from gen_cluster_vars import component_list, load_rules, unmet, yaml_double_quoted
 
 _REPO = Path(__file__).resolve().parents[2]
 DEFAULT_REQUIRED = _REPO / "deploy" / "required-secret-values.txt"
@@ -273,14 +273,19 @@ def main(argv=None) -> None:
         values = load_json(args.values)
         cluster_vars = load_json(args.cluster_vars_values)
         contract = load_contract(args.required_secret_values)
+        rules = {}
         for name in args.component:
-            path = component_list(args.required_secret_values, name)
-            contract.update(load_contract(path) if path else {})
+            contract.update(
+                load_contract(component_list(args.required_secret_values, name))
+            )
+            cv_list = Path(args.required_secret_values).with_name("required-vars.txt")
+            rules.update(load_rules(component_list(cv_list, name)))
     except (OSError, ValueError) as exc:
         sys.stderr.write("cannot read the inputs: {}\n".format(exc))
         raise SystemExit(1)
 
     problems, warnings = validate(values, cluster_vars, contract)
+    problems += unmet({k: str(v) for k, v in cluster_vars.items()}, rules)
     for w in warnings:
         sys.stderr.write("warning: {}\n".format(w))
     if problems:
