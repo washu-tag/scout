@@ -28,8 +28,7 @@ spec:
     # Its namespaces, scout_analytics_namespace and postgres_cluster_namespace.
     - name: secrets-ready
 ---
-# The openwebui role and database on the CNPG cluster, by an idempotent Job (ADR 0031:
-# databases added later are Jobs), as for launchpad-db.
+# The openwebui role and database on the CNPG cluster, as data-explorer-db.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -45,12 +44,17 @@ spec:
     kind: OCIRepository
     name: scout-config
   postBuild:
-    # sq quotes the Job's env values (see base/chat/db).
-    substitute:
-      sq: "'"
     substituteFrom:
       - kind: ConfigMap
         name: cluster-vars
+  # As postgres-ready gates its Databases.
+  healthCheckExprs:
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: DatabaseRole
+      current: has(status.applied) && status.applied == true
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Database
+      current: has(status.applied) && status.applied == true
   dependsOn:
     - name: postgres-ready
     - name: chat-secrets # open-webui-db-owner

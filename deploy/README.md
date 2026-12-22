@@ -409,7 +409,7 @@ first if it uses characters outside the URL set.
 ### Chat (`components/chat`, on-prem)
 What Ansible's `chatbot.yaml` playbook (`enable_chat`) deploys with the `open-webui`
 role: the release `open-webui` with its Ollama subchart, the `openwebui` role and
-database on the CNPG cluster (Job `open-webui-db-init`), the Secret `open-webui-secrets`,
+database on the CNPG cluster (a DatabaseRole and Database, `retain`), the Secret `open-webui-secrets`,
 the CSP Middleware, the `scout-knowledge` ConfigMap, the release `open-webui-bootstrap`
 and the launchpad chip. The bootstrap release's Job runs at every install and upgrade:
 it signs in as the bootstrap admin, re-hashing its stored password first so a rotated
@@ -443,20 +443,29 @@ patch, the staging NetworkPolicies; the component pulls models from
 registry.ollama.ai), `open_webui_trust_traefik_ca`, and turning off
 `open_webui_csp_enabled` or `open_webui_admin_setup_enabled`. Open WebUI's session is
 Scout's fixed 8 hours. Ansible's one-off model pull Job is Ollama's postStart hook here:
-it runs in the background at every Ollama start (a pull of a model Ollama has is quick),
-and logs to the Ollama container's log.
+it runs in the background at every Ollama start, pulls only a model Ollama lacks (`ollama
+pull` one by hand to take a moved tag), tries 4 times 5 minutes apart as the Job's
+backoff, and logs to the Ollama container's log; restart Ollama to try again.
+
+The Scout knowledge (`scout_knowledge_site_dir`, `scout_knowledge_exclude`) ships as the
+stock `scout-knowledge` ConfigMap. A site with its own ships its own ConfigMap (the same
+keys, `owui-system-prompt.md` among them) and sets `knowledge.configMap` to it in
+`open-webui-bootstrap-site-values`, with any new `knowledge.checksum` there each time it
+changes, which reruns the bootstrap.
 
 **Rotation.** `open-webui-secrets` reaches Open WebUI only when its pod restarts
 (`kubectl -n <analytics namespace> rollout restart statefulset open-webui`).
-`open_webui_postgres_password` lands in Postgres when `open-webui-db-init` runs again:
-delete the Job, Flux recreates it, then restart Open WebUI. A rotated
+`open_webui_postgres_password` lands in Postgres at once (`cnpg.io/reload`); then
+restart Open WebUI. A rotated
 `open_webui_bootstrap_password` is taken at the bootstrap Job's next run, which a
 Secret change does not start: `flux reconcile helmrelease open-webui-bootstrap -n
 <analytics namespace> --force`. A new `open_webui_secret_key` signs every user out.
 
 **Adopting an Ansible site.** Flux takes over the releases, `open-webui-secrets`,
-`scout-knowledge` and `open-webui-launchpad` in place, and the database Job finds the
-role and database there. The first reconcile rolls Open WebUI once (a pod annotation
+`scout-knowledge` and `open-webui-launchpad` in place, and the CNPG objects take over the
+role and database there. Delete `scout-knowledge` just before the first reconcile, so
+Flux recreates it without keys only Ansible's apply owned (a site skill, a removed one).
+The first reconcile rolls Open WebUI once (a pod annotation
 holds the frame-location script instead of the role's checksum) and reruns the
 bootstrap Job. Set `persistence.size` and `ollama.persistentVolume.size` to the live
 PVCs' requests and their storage classes, and if the site changed `scout_models` or
@@ -524,10 +533,11 @@ oauth2-proxy, opa, trino (ro+rw), superset (+ dashboards), launchpad, report-vie
 jupyter.
 
 Also shipped: launchpad, the aws ingress edge, and the on-prem Secret templates.
-Also shipped on-prem: monitoring (Prometheus, Loki, Alloy, Grafana), and XNAT as an
-[optional component](#optional-components) without its post-install API steps and role
-reconciler yet. Remaining components: chat, the data explorer, the HL7 listener, the data
-generator and GPU.
+Also shipped on-prem: monitoring (Prometheus, Loki, Alloy, Grafana), and as
+[optional components](#optional-components) XNAT (with its post-install API steps, role
+reconciler and alerts), chat, Data Explorer, the HL7 listener, the data generator and
+GPU. Not in the artifact yet: air-gapped sites, XNAT notice senders, and the dev-only
+services (Orthanc, dcm4chee, MailHog); pluggable apps stay the site's.
 
 Done since the scaffold: the per-namespace foundation bases (`base/scout-*-foundation`,
 one owner per Namespace + shared HelmRepository) and the config-artifact publish job

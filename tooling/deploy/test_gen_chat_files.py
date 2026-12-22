@@ -48,13 +48,16 @@ def test_the_site_values_and_the_wiring_split_the_role_values(outputs):
     # The model pull runs in the background, so the hook doesn't hold Ollama's start.
     hook = defaults["ollama"]["lifecycle"]["postStart"]["exec"]["command"][2]
     assert hook.rstrip().endswith("> /proc/1/fd/1 2>&1 &")
-    assert "ollama pull gemma4:31b" in hook
+    # Only a missing model, so a restart needs no registry; tries as the Job's backoff.
+    assert "ollama show gemma4:31b > /dev/null 2>&1 || ollama pull gemma4:31b" in hook
+    assert "for attempt in 1 2 3 4; do" in hook
 
 
 def test_the_bootstrap_job_reruns_on_new_knowledge(outputs):
-    wiring = values(outputs, "open-webui-bootstrap-wiring")
-    assert wiring["knowledge"]["configMap"] == gen.KNOWLEDGE_CM
-    assert re.fullmatch(r"[0-9a-f]{64}", wiring["knowledge"]["checksum"])
+    # Defaults, so a site can point the bootstrap at its own knowledge ConfigMap.
+    knowledge = values(outputs, "open-webui-bootstrap-defaults")["knowledge"]
+    assert knowledge["configMap"] == gen.KNOWLEDGE_CM
+    assert re.fullmatch(r"[0-9a-f]{64}", knowledge["checksum"])
     assert gen.OUT + "/knowledge/owui-system-prompt.md" in outputs
 
 

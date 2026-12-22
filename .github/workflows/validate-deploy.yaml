@@ -57,7 +57,6 @@ on:
       - ansible/roles/open-webui/tasks/configure_admin.yaml
       - ansible/roles/open-webui/tasks/create_secret.yaml
       - ansible/roles/open-webui/templates/**
-      - ansible/group_vars/all/versions.yaml
       - scout-knowledge/**
 
 permissions:

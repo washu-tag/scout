@@ -42,6 +42,8 @@ LOADER = "launchpad-frame-location/open-webui-loader.js"
 TOOL = "gen_chat_files.py"
 KNOWLEDGE_CM = "scout-knowledge"
 SUBSTITUTE = "kustomize.toolkit.fluxcd.io/substitute"
+# The pull Job's first try and its backoffLimit of 3.
+MODEL_SETUP_TRIES = 4
 # FLUXVAR{name} stands for ${name} until the YAML is dumped and its own $ escaped.
 FLUX = {
     "server_hostname": "FLUXVAR{server_hostname}",
@@ -65,9 +67,11 @@ FLUX = {
     "open_webui_https_proxy": "",
     "open_webui_no_proxy": "",
     "open_webui_trust_traefik_ca": False,
-    # Replaced: the frame-location script is a pod annotation (valuesFrom), and the
-    # knowledge checksum and the bootstrap image are set below.
+    # Replaced: the frame-location script is a pod annotation (valuesFrom), the
+    # knowledge checksum and the bootstrap image are set below, and the HelmRelease pins
+    # Ollama's image.
     "frame_location_checksum": "",
+    "ollama_image_tag": "",
     "scout_knowledge_checksum": "",
     "_owui_bootstrap_image": "",
 }
@@ -94,8 +98,8 @@ _ONE_EXPRESSION = re.compile(r"^\{\{((?:(?!\{\{|\}\}).)*)\}\}$", re.S)
 
 
 def lookup_file(name: str) -> str:
-    """Ansible's lookup('file') of a role file: trailing whitespace stripped."""
-    return (ROLE / "files" / name).read_text().rstrip()
+    """Ansible's lookup('file') of a role file."""
+    return gen_jupyter_files.lookup_file(ROLE / "files" / name)
 
 
 def combine(a: dict, b: dict, recursive: bool = False) -> dict:
@@ -118,16 +122,11 @@ def environment() -> jinja2.Environment:
 
 class Vars:
     """The role's variables as Ansible resolves them: its defaults over scout_common's,
-    group_vars/all/versions.yaml over both, FLUX over all, each rendered when first
-    read. As in Ansible, a value that is one {{ expression }} keeps its type."""
+    FLUX over both, each rendered when first read. As in Ansible, a value that is one
+    {{ expression }} keeps its type."""
 
     def __init__(self):
-        versions = ar.REPO / "ansible" / "group_vars" / "all" / "versions.yaml"
-        self.raw = {
-            **ar.defaults("scout_common"),
-            **ar.defaults("open-webui"),
-            **yaml.safe_load(versions.read_text()),
-        }
+        self.raw = {**ar.defaults("scout_common"), **ar.defaults("open-webui")}
         self.memo = dict(FLUX)
         self.env = environment()
 
@@ -166,10 +165,12 @@ class Vars:
 def model_setup(v: Vars) -> dict:
     """The online model pull Job's script (tasks/pull_models.yaml) as the Ollama pod's
     postStart hook: in the background, so the pod starts while models download, with
-    its output in the container log rather than the hook's."""
+    its output in the container log rather than the hook's. It pulls only a missing
+    model, so a restart needs no registry, and tries as often as the Job's backoff."""
     models = list(v["ollama_models"])
     if ar.ansible_bool(v["scout_model_create"]):
         models += [m["base"] for m in v["scout_models"]]
+    models = list(dict.fromkeys(models))
     job = yaml.safe_load(
         v.template(
             "pull_models_job.yaml.j2",
@@ -179,11 +180,27 @@ def model_setup(v: Vars) -> dict:
             _pull_label="",
             _pull_ttl=0,
             _pull_backoff=0,
-            ollama_models=list(dict.fromkeys(models)),
+            ollama_models=models,
         )
     )
     script = job["spec"]["template"]["spec"]["containers"][0]["command"][2]
-    hook = "(\n" + script.rstrip() + "\n) > /proc/1/fd/1 2>&1 &\n"
+    script, pulls = re.subn(
+        r"^ollama pull (\S+)$",
+        r"ollama show \1 > /dev/null 2>&1 || ollama pull \1",
+        script,
+        flags=re.M,
+    )
+    assert pulls == len(models), "the role's pull lines changed"
+    # Its own sh -e: set -e is ignored where the exit status is tested.
+    hook = (
+        f"(\nfor attempt in {' '.join(map(str, range(1, MODEL_SETUP_TRIES + 1)))}; do\n"
+        "sh -e <<'SCOUT_MODEL_SETUP' && break\n"
+        + script.rstrip()
+        + "\nSCOUT_MODEL_SETUP\n"
+        f'echo "scout model setup failed, attempt $attempt of {MODEL_SETUP_TRIES}"\n'
+        f'[ "$attempt" = {MODEL_SETUP_TRIES} ] || sleep 300\n'
+        "done\n) > /proc/1/fd/1 2>&1 &\n"
+    )
     return {"postStart": {"exec": {"command": ["/bin/sh", "-c", hook]}}}
 
 
@@ -237,10 +254,9 @@ def bootstrap_values(v: Vars, checksum: str) -> tuple:
     )
     values = v.render(task["vars"]["helm_chart_values"])
     del values["image"]  # the HelmRelease pins it
-    wiring = {
-        "owuiBaseUrl": values.pop("owuiBaseUrl"),
-        "knowledge": {**values.pop("knowledge"), "checksum": checksum},
-    }
+    # The knowledge ConfigMap and its checksum stay defaults, so a site can ship its own.
+    values["knowledge"]["checksum"] = checksum
+    wiring = {"owuiBaseUrl": values.pop("owuiBaseUrl")}
     return values, wiring
 
 
@@ -286,13 +302,7 @@ def flux_yaml(data, comment: str) -> str:
     return comment + text
 
 
-def kustomization(knowledge_keys: list) -> str:
-    values = (
-        "open-webui-defaults",
-        "open-webui-wiring",
-        "open-webui-bootstrap-defaults",
-        "open-webui-bootstrap-wiring",
-    )
+def kustomization(values: list, knowledge_keys: list) -> str:
     doc = {
         "apiVersion": "kustomize.config.k8s.io/v1beta1",
         "kind": "Kustomization",
@@ -322,28 +332,24 @@ def outputs() -> dict:
     v = Vars()
     data = knowledge()
     checksum = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
-    defaults, wiring = release_values(v)
-    boot_defaults, boot_wiring = bootstrap_values(v, checksum)
     head = ar.header(TOOL, "ansible/roles/open-webui")
     site = "# What a site may override, in {}-site-values (deploy/README.md).\n"
     fixed = "# Read after {}-site-values, so a site can't override these.\n"
-    files = {
-        "open-webui-defaults": flux_yaml(defaults, head + site.format("open-webui")),
-        "open-webui-wiring": flux_yaml(wiring, head + fixed.format("open-webui")),
-        "open-webui-bootstrap-defaults": flux_yaml(
-            boot_defaults, head + site.format("open-webui-bootstrap")
-        ),
-        "open-webui-bootstrap-wiring": flux_yaml(
-            boot_wiring, head + fixed.format("open-webui-bootstrap")
-        ),
-        "csp-middleware": flux_yaml(
-            yaml.safe_load(v.template("csp-middleware.yaml.j2")), head
-        ),
-    }
+    files = {}
+    for release, (defaults, wiring) in {
+        "open-webui": release_values(v),
+        "open-webui-bootstrap": bootstrap_values(v, checksum),
+    }.items():
+        files[release + "-defaults"] = flux_yaml(defaults, head + site.format(release))
+        files[release + "-wiring"] = flux_yaml(wiring, head + fixed.format(release))
+    values = list(files)
+    files["csp-middleware"] = flux_yaml(
+        yaml.safe_load(v.template("csp-middleware.yaml.j2")), head
+    )
     out = {OUT + "/" + name + ".yaml": text for name, text in files.items()}
     for key, text in data.items():
         out[OUT + "/knowledge/" + key] = text
-    out[OUT + "/kustomization.yaml"] = kustomization(list(data))
+    out[OUT + "/kustomization.yaml"] = kustomization(values, list(data))
     frame = (BASE / "launchpad-frame-location" / "frame-location.js").read_text()
     out[LOADER] = frame.rstrip() + "\n" + lookup_file("viewer-fill.js") + "\n"
     return out

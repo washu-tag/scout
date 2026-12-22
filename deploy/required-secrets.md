@@ -140,7 +140,7 @@ Rendered by the component's `chat-secrets` Kustomization from the same
 | secret | keys | consumed by |
 | --- | --- | --- |
 | `open-webui-secrets` (in `${scout_analytics_namespace}`) | `WEBUI_SECRET_KEY` (= `open_webui_secret_key`), `OAUTH_CLIENT_SECRET` (= the realm's `open_webui` value in `keycloak-client-secrets`), `REDIS_URL` (`redis://default:<valkey_password>@valkey.${valkey_namespace}:6379`), `DATABASE_URL` (`postgresql://openwebui:<open_webui_postgres_password>@${postgres_host}:${db_port}/openwebui`), `BOOTSTRAP_PASSWORD` (= `open_webui_bootstrap_password`) | Open WebUI and the `open-webui-bootstrap` Job (`envFrom`, whole) |
-| `open-webui-db-owner` (in `${postgres_cluster_namespace}`) | `username` (`openwebui`), `password` | the `open-webui-db-init` Job, which sets the `openwebui` role's password |
+| `open-webui-db-owner` (in `${postgres_cluster_namespace}`, `kubernetes.io/basic-auth`) | `username` (`openwebui`), `password` | the `openwebui` DatabaseRole (`cnpg.io/reload` applies a change at once) |
 | `open-webui-connection-secrets` (in `${scout_analytics_namespace}`) | the names `openaiConnections` gives as `apiKeyEnv`, `headersFromEnv` and `oauth2.clientIdEnv`/`clientSecretEnv` | **Optional**, site-made: the bootstrap Job and its token-refresh CronJob, for external model APIs (Ansible's `open_webui_openai_connection_secrets`) |
 
 ## Not site-provided (generated in-cluster or shipped, listed so they aren't double-provisioned)

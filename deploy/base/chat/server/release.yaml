@@ -21,6 +21,12 @@ spec:
   interval: 30m
   # The role's.
   timeout: 10m
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
   releaseName: open-webui
   chart:
     spec:
@@ -78,6 +84,13 @@ metadata:
 spec:
   interval: 30m
   timeout: 10m
+  # A failed bootstrap Job (Open WebUI still migrating) is retried.
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
   releaseName: open-webui-bootstrap
   dependsOn:
     - name: open-webui

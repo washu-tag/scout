@@ -12,6 +12,9 @@ persistentConfig:
   enable_tags_generation: false
   enable_follow_up_generation: false
   jwt_expires_in: 28800s
+knowledge:
+  configMap: scout-knowledge
+  checksum: b2ee476f7817d152944358fa87c56e0b660c7684c05cdd04d7628ed117ea01c6
 filterFunctions:
 - id: link_sanitizer_filter
   name: Link Sanitizer Filter
