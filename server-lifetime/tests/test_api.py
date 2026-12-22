@@ -22,6 +22,7 @@ def test_status_of_the_callers_own_server(hub, verifier):
             "scout_size": "4 CPU, 16 GiB",
             "scout_research_projects": 12,
             "zone": "research",
+            "interface": "terminal",
             "stop_after": "48h",
         },
     )
@@ -39,6 +40,7 @@ def test_status_of_the_callers_own_server(hub, verifier):
         "size": "4 CPU, 16 GiB",
         "researchProjects": 12,
         "zone": "research",
+        "interface": "terminal",
     }
 
 

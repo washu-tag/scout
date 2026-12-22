@@ -22,6 +22,7 @@ STOPPED = {
     "size": None,
     "researchProjects": None,
     "zone": None,
+    "interface": None,
 }
 
 
@@ -47,6 +48,7 @@ def status(server: Server | None) -> dict:
             else None
         ),
         "zone": _text(options.get("zone")),
+        "interface": _text(options.get("interface")),
     }
 
 
