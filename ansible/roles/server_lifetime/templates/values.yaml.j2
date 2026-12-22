@@ -1,0 +1,25 @@
+# Server lifetime Helm values - rendered from Ansible.
+# Only what the site decides; the rest is left to the chart's own values.yaml.
+image:
+  repository: '{{ server_lifetime_image_repository }}'
+  tag: '{{ server_lifetime_image_tag }}'
+  pullPolicy: '{{ server_lifetime_image_pull_policy }}'
+
+domain: '{{ server_hostname }}'
+
+keycloak:
+  issuer: '{{ keycloak_realm_url }}'
+  url: '{{ keycloak_internal_url }}'
+  realm: '{{ keycloak_realm_name }}'
+
+notifications:
+  enabled: {{ enable_notifications | bool | to_json }}
+  launchpadUrl: 'http://launchpad.{{ launchpad_namespace }}.svc.cluster.local:3000'
+  reconciler:
+    namespace: '{{ keycloak_fragment_reconciler_namespace | default(keycloak_namespace) }}'
+
+networkPolicy:
+  launchpadNamespace: '{{ launchpad_namespace }}'
+  keycloakNamespace: '{{ keycloak_namespace }}'
+
+resources: {{ server_lifetime_resources_default | combine(server_lifetime_resources | default({}), recursive=true) | to_json }}

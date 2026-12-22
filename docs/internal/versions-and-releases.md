@@ -425,6 +425,7 @@ This section documents all files containing version strings. The Release Workflo
 | `ansible/roles/hl7-listener/defaults/main.yaml` | `hl7_listener_image_tag` |
 | `ansible/roles/keycloak_fragment_reconciler/defaults/main.yaml` | `keycloak_fragment_reconciler_image_tag` |
 | `ansible/roles/xnat_role_reconciler/defaults/main.yaml` | `xnat_role_reconciler_image_tag` |
+| `ansible/roles/server_lifetime/defaults/main.yaml` | `server_lifetime_image_tag` |
 | `ansible/roles/data_explorer/defaults/main.yaml` | `data_explorer_image_tag` |
 | `ansible/roles/hive/defaults/main.yaml` | `hive_metastore_image_tag` |
 
@@ -440,6 +441,8 @@ This section documents all files containing version strings. The Release Workflo
 | `keycloak-fragment-reconciler/VERSION` | entire file | `latest` |
 | `xnat-role-reconciler/pyproject.toml` | `version` | `0.0.dev0` |
 | `xnat-role-reconciler/VERSION` | entire file | `latest` |
+| `server-lifetime/pyproject.toml` | `version` | `0.0.dev0` |
+| `server-lifetime/VERSION` | entire file | `latest` |
 | `data-explorer/pyproject.toml` | `version` | `0.0.dev0` |
 | `data-explorer/VERSION` | entire file | `latest` |
 | `examples/xnat-explore-poc/pyproject.toml` | `version` | `0.0.dev0` |
@@ -479,6 +482,8 @@ This section documents all files containing version strings. The Release Workflo
 | `helm/keycloak-fragment-reconciler/values.yaml` | `image.tag` | `latest` |
 | `helm/xnat-role-reconciler/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 | `helm/xnat-role-reconciler/values.yaml` | `image.tag` | `''` (falls back to `appVersion`) |
+| `helm/server-lifetime/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
+| `helm/server-lifetime/values.yaml` | `image.tag` | `''` (falls back to `appVersion`) |
 | `helm/data-explorer/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 | `helm/data-explorer/values.yaml` | `image.tag` | `''` (falls back to `appVersion`) |
 | `helm/extractor/hl7-transformer/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |

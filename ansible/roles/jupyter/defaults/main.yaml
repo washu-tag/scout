@@ -176,10 +176,6 @@ jupyter_stop_after:
         display_name: '2 days'
         default: true
 
-# The server-lifetime service, which stops each server at its Stop after time. Off, the
-# Stop after option is left out and only the idle culler stops servers.
-jupyter_server_lifetime_enabled: true
-
 # Egress network policy: allow singleuser pods to reach an external CIDR
 # By default, JupyterHub's network policy blocks egress to private IP ranges
 # (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) while allowing public internet.

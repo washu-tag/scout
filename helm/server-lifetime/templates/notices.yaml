@@ -1,0 +1,89 @@
+{{- if include "server-lifetime.notices" . }}
+{{- $n := .Values.notifications }}
+{{- $hubUrl := printf "https://%s" (include "server-lifetime.hubHost" .) }}
+# A Keycloak client that can only send launchpad notices (ADR 0037, ADR 0043), its
+# secret, the fragment reconciler's grant to read that secret, and the sender
+# registration.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $n.secretName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "server-lifetime.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+stringData:
+  client-secret: {{ include "server-lifetime.keep" (list . $n.secretName "client-secret") | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "server-lifetime.fullname" . }}-keycloak
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "server-lifetime.labels" . | nindent 4 }}
+    keycloak.scout.xnat.org/fragment: 'true'
+data:
+  fragment.yaml: |
+    apiVersion: keycloak.scout.xnat.org/v1alpha1
+    kind: KeycloakFragment
+    clients:
+      - clientId: {{ $n.clientId }}
+        displayName: Code server lifetime
+        description: Sends notices before and after a Code server is stopped
+        appUrl: {{ $hubUrl | quote }}
+        redirectUris: [{{ printf "%s/" $hubUrl | quote }}]
+        secretRef:
+          name: {{ $n.secretName }}
+        sendNotifications: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "server-lifetime.fullname" . }}-keycloak-secret-reader
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "server-lifetime.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ['']
+    resources: [secrets]
+    verbs: [get]
+    resourceNames: [{{ $n.secretName }}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "server-lifetime.fullname" . }}-keycloak-secret-reader
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "server-lifetime.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "server-lifetime.fullname" . }}-keycloak-secret-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ $n.reconciler.serviceAccount }}
+    namespace: {{ $n.reconciler.namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "server-lifetime.fullname" . }}-notices
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "server-lifetime.labels" . | nindent 4 }}
+    launchpad.scout.xnat.org/notifications: 'true'
+data:
+  sender.yaml: |
+    apiVersion: launchpad.scout.xnat.org/v1alpha1
+    kind: NotificationSender
+    displayName: Code
+    clientId: {{ $n.clientId }}
+    link:
+      subdomain: {{ .Values.hub.subdomain }}
+      pathPrefixes: [/hub/]
+    categories: [server-stop]
+{{- end }}

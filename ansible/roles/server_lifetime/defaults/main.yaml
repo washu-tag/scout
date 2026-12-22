@@ -1,0 +1,19 @@
+---
+# Server lifetime service (ADR 0052). Deployed by `make install-jupyter` after
+# JupyterHub when jupyter_server_lifetime_enabled is true (scout_common).
+# User-configurable settings belong in inventory.yaml.
+
+# Helm
+server_lifetime_helm_chart_ref: '{{ scout_repo_dir }}/helm/server-lifetime'
+
+# Image
+server_lifetime_image_repository: ghcr.io/washu-tag/server-lifetime
+server_lifetime_image_tag: latest
+server_lifetime_image_pull_policy: IfNotPresent
+
+server_lifetime_resources_default:
+  requests:
+    cpu: 10m
+    memory: 48Mi
+  limits:
+    memory: 192Mi
