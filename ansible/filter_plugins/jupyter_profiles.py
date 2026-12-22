@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""JupyterHub profile list and Stop after checks for the jupyter role.
+"""JupyterHub profile list and Server lifetime checks for the jupyter role.
 
-``jupyter_profile_list`` adds the options every profile shares (Interface, Data,
-Stop after) to each profile, after the profile's own options, and numbers the
+``jupyter_profile_list`` adds the options every profile shares (Data, Interface,
+Server lifetime) to each profile, after the profile's own options, and numbers the
 options and choices in that order. A profile's own value for a shared option is
 merged over it, except that its ``stop_after`` choices replace the shared ones. ``jupyter_stop_after_errors`` lists what is wrong
-with the Stop after choices, and ``jupyter_longest_stop_after`` gives the longest
+with the Server lifetime choices, and ``jupyter_longest_stop_after`` gives the longest
 choice in seconds.
 """
 
@@ -13,8 +13,8 @@ import copy
 import re
 
 STOP_AFTER = "stop_after"
-_DURATION = re.compile(r"^([0-9]+)([hd])$")
-_UNIT_SECONDS = {"h": 3600, "d": 86400}
+_DURATION = re.compile(r"^([0-9]+)([mhd])$")
+_UNIT_SECONDS = {"m": 60, "h": 3600, "d": 86400}
 
 
 def _merge(base, override):
@@ -65,7 +65,7 @@ def jupyter_profile_list(profiles, shared_options):
 
 
 def duration_seconds(choice):
-    """``'8h'`` -> 28800, ``'7d'`` -> 604800."""
+    """``'5m'`` -> 300, ``'8h'`` -> 28800, ``'7d'`` -> 604800."""
     match = _DURATION.match(str(choice))
     if not match:
         raise ValueError("%r is not a duration like 8h or 7d" % (choice,))
@@ -86,7 +86,7 @@ def _stop_after_lists(shared_options, profiles):
 
 
 def jupyter_stop_after_errors(shared_options, profiles):
-    """Problems with the Stop after choices of ``shared_options`` and ``profiles``."""
+    """Problems with the Server lifetime choices of ``shared_options`` and ``profiles``."""
     errors = []
     for name, option in _stop_after_lists(shared_options, profiles):
         choices = option.get("choices") or {}
@@ -109,7 +109,7 @@ def jupyter_stop_after_errors(shared_options, profiles):
 
 
 def jupyter_longest_stop_after(shared_options, profiles):
-    """The longest Stop after choice in seconds, or 0 when there are none."""
+    """The longest Server lifetime choice in seconds, or 0 when there are none."""
     longest = 0
     for _, option in _stop_after_lists(shared_options, profiles):
         for key in option.get("choices") or {}:

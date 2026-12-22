@@ -51,7 +51,7 @@ radiology reports.
 
 ![Scout Quickstart Notebook](../images/ScoutQuickstartNotebook.png)
 
-**Important:** Your server stops at the **Stop after** time you pick when you
+**Important:** Your server stops at the end of the **Server lifetime** you pick when you
 start it (2 days unless you choose otherwise), even if it is busy. Files in
 `/home/jovyan/` are kept, but in-memory variables (DataFrames, models, etc.) are
 lost, so save your work and checkpoint intermediate results. See

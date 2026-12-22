@@ -6,8 +6,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-DURATION = re.compile(r"^([0-9]+)([hd])$")
-UNITS = {"h": timedelta(hours=1), "d": timedelta(days=1)}
+DURATION = re.compile(r"^([0-9]+)([mhd])$")
+UNITS = {"m": timedelta(minutes=1), "h": timedelta(hours=1), "d": timedelta(days=1)}
 
 # A warning is due from its threshold until WINDOW later, so a pass missed during a
 # restart still sends it, and one that comes much later does not say the wrong time.

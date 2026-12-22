@@ -667,13 +667,12 @@ jupyter_user_starter_files:
 # jupyter_vscode_keybindings: []
 ```
 
-Each profile also gets a **Stop after** option: the server stops at that time after it starts, even if it is busy, and the user's home folder is kept. The `server-lifetime` service in the Jupyter namespace stops the servers and sends the launchpad notices before it does. The choices are `jupyter_stop_after`, 8 hours, 1 day and 2 days by default, with 2 days preselected. Each choice key is the duration (`8h`, `7d`), and exactly one choice must be the default, or the deploy fails. To change them for every profile, set the whole option:
+Each profile also gets a **Server lifetime** option (`stop_after`): the server stops that long after it starts, even if it is busy, and the user's home folder is kept. The `server-lifetime` service in the Jupyter namespace stops the servers and sends the launchpad notices before it does. The choices are `jupyter_stop_after`, 8 hours, 1 day and 2 days by default, with 2 days preselected. Each choice key is the duration (`30m`, `8h`, `7d`), and exactly one choice must be the default, or the deploy fails. To change them for every profile, set the whole option:
 
 ```yaml
 jupyter_stop_after:
   stop_after:
-    display_name: 'Stop after'
-    hint: 'Stops then, even if busy.'
+    display_name: 'Server lifetime'
     choices:
       12h:
         display_name: '12 hours'
@@ -699,7 +698,7 @@ jupyter_profiles:
             default: true
 ```
 
-The idle culler stays as a backstop. `jupyter_cull_max_age` defaults to the longest Stop after choice across all profiles, in seconds; a value set in inventory must be at least that long, or the deploy fails. Set `jupyter_server_lifetime_enabled: false` to leave out the service and the Stop after option, so that only the culler stops servers, after `jupyter_cull_max_age` (2 days by default).
+The idle culler stays as a backstop. `jupyter_cull_max_age` defaults to the longest Server lifetime choice across all profiles, in seconds; a value set in inventory must be at least that long, or the deploy fails. Set `jupyter_server_lifetime_enabled: false` to leave out the service and the Server lifetime option, so that only the culler stops servers, after `jupyter_cull_max_age` (2 days by default).
 
 #### Other Services
 
@@ -1303,7 +1302,7 @@ Even with the Extension Manager disabled, users with terminal access can still r
 
 #### Code Server Lifetime
 
-Users pick when their Code server stops (Stop after) on JupyterHub's spawn page. A small service, `server-lifetime`, stops each server at that time, warns its user in the launchpad bell an hour and fifteen minutes before, and says when it has stopped. The launchpad's Code tile shows the server's state and stop time through it. It is on by default:
+Users pick how long their Code server runs (Server lifetime) on JupyterHub's spawn page. A small service, `server-lifetime`, stops each server at that time, warns its user in the launchpad bell an hour and fifteen minutes before, and says when it has stopped. The launchpad's Code tile shows the server's state and stop time through it. It is on by default:
 
 ```yaml
 jupyter_server_lifetime_enabled: true

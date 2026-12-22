@@ -160,13 +160,13 @@ jupyter_interfaces:
         kubespawner_override:
           default_url: '/terminal/'
 
-# Added to every profile with server lifetime on: when the server stops, even if busy.
-# Each choice key is the duration, like 8h or 7d, and one choice is the default. A
-# profile's own profile_options.stop_after choices replace these rather than merge.
+# Added to every profile with server lifetime on: how long the server runs before it
+# stops, even if busy. Each choice key is the duration, like 30m, 8h or 7d, and one
+# choice is the default. A profile's own profile_options.stop_after choices replace
+# these rather than merge.
 jupyter_stop_after:
   stop_after:
-    display_name: 'Stop after'
-    hint: 'Stops then, even if busy.'
+    display_name: 'Server lifetime'
     choices:
       8h:
         display_name: '8 hours'
@@ -199,7 +199,7 @@ jupyter_egress_allow_ports: >-
 # jupyterhub-idle-culler settings
 jupyter_cull_enabled: true
 jupyter_cull_every: 600
-# The longest Stop after choice, so the culler stops only servers the service missed.
+# The longest Server lifetime choice, so the culler stops only servers the service missed.
 jupyter_cull_max_age: >-
   {{ ((jupyter_stop_after if jupyter_server_lifetime_enabled | bool else {})
       | jupyter_longest_stop_after(jupyter_profiles)) or 172800 }}

@@ -14,6 +14,7 @@ def server(stop_after="48h", started=NOW, pending=None) -> Server:
 @pytest.mark.parametrize(
     ("stop_after", "lifetime"),
     [
+        ("5m", timedelta(minutes=5)),
         ("8h", timedelta(hours=8)),
         ("48h", timedelta(hours=48)),
         ("7d", timedelta(days=7)),

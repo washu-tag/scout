@@ -155,7 +155,7 @@ Use these for targeted text analysis instead of parsing `report_text`.
 
 ### Saving Intermediate Results
 
-When you start your server, **Stop after** sets how long it runs: 8 hours, 1 day or 2 days by default, though your site may offer other times. The server stops then, even if it is busy, and Scout sends you a notice before it does.
+When you start your server, **Server lifetime** sets how long it runs: 8 hours, 1 day or 2 days by default, though your site may offer other times. The server stops then, even if it is busy, and Scout sends you a notice before it does.
 
 Your notebook files and home directory (`/home/jovyan/`) are kept, but in-memory variables are lost. To avoid potentially losing any important work, save notebooks frequently (Ctrl+S / Cmd+S) and save large DataFrames and intermediate results to disk.
 

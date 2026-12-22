@@ -11,7 +11,7 @@
       Use vault encryption. Example: openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
     quiet: true
 
-- name: Validate Stop after choices
+- name: Validate Server lifetime choices
   ansible.builtin.assert:
     that: _jupyter_stop_after_errors | length == 0
     fail_msg: "Fix jupyter_stop_after or jupyter_profiles in inventory.yaml: {{ _jupyter_stop_after_errors | join('; ') }}"
@@ -26,7 +26,7 @@
   ansible.builtin.assert:
     that: jupyter_cull_max_age | int >= _jupyter_longest_stop_after | int
     fail_msg: >-
-      jupyter_cull_max_age ({{ jupyter_cull_max_age }}) is less than the longest Stop after
+      jupyter_cull_max_age ({{ jupyter_cull_max_age }}) is less than the longest Server lifetime
       choice ({{ _jupyter_longest_stop_after }} seconds), so the culler would stop servers
       before the time their users picked. Raise it, or remove it from inventory.yaml to use
       the longest choice.

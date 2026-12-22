@@ -20,7 +20,7 @@ Three things are involved: JupyterHub, which starts and stops servers; the launc
 
 ### The hub owns starting
 
-There is one Start, and it opens the hub's spawn page. The spawn page has a Stop after field, a profile option offered with every profile (8 hours, 1 day or 2 days by default, set per site or per profile). The pick reaches the hub as the server's `user_options.stop_after`, which JupyterHub keeps with the server. The stop time is the server's start time plus that duration. The launchpad has no start dialog and never sets or changes a stop time.
+There is one Start, and it opens the hub's spawn page. The spawn page has a Server lifetime field, a profile option offered with every profile (8 hours, 1 day or 2 days by default, set per site or per profile). The pick reaches the hub as the server's `user_options.stop_after`, which JupyterHub keeps with the server. The stop time is the server's start time plus that duration. The launchpad has no start dialog and never sets or changes a stop time.
 
 ### A separate service enforces it
 
@@ -46,7 +46,7 @@ The audience comes from an audience mapper on the launchpad's Keycloak client in
 - The service holds a hub token that can stop any user's server. Its NetworkPolicy lets only the launchpad's pods reach it, and lets it reach only DNS, Keycloak, the hub and the launchpad.
 - A notice reaches the bell only while the launchpad's notices are on, and a warning missed while the service was down for its whole window (ten minutes) is not sent late, because its text names a fixed time. The server is still stopped on time.
 - The stop time is fixed when the server starts. Letting a user extend it needs somewhere to store the new time, which this service would own.
-- The idle culler still stops idle servers earlier, and its maximum age must stay at least the longest Stop after choice.
+- The idle culler still stops idle servers earlier, and its maximum age must stay at least the longest Server lifetime choice.
 
 ## Alternatives considered
 

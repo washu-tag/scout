@@ -1,7 +1,5 @@
-{{ '{%' }} set research_mounts = {{ 'true' if (enable_xnat | default(false) | bool and jupyter_xnat_archive_claim | length > 0) else 'false' }} {{ '%}' }}
 {% raw %}
 <style>
-  .scout-spawn-subtitle { margin: 0 0 22px; font-size: 14px; color: var(--bs-secondary-color); }
   .scout-profiles { display: flex; flex-direction: column; gap: 10px; }
   .scout-profile { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; padding: 14px 16px; border: 1px solid var(--bs-border-color); border-radius: 10px; background: var(--bs-body-bg); }
   .scout-profile:has(> .scout-profile-radio:checked) { padding: 13px 15px; border: 2px solid #c2410c; background: light-dark(#fff7ed, #2b1a10); }
@@ -9,29 +7,23 @@
   .scout-profile-head { display: flex; flex-direction: column; gap: 2px; margin: 0; cursor: pointer; font-weight: normal; }
   .scout-profile-name { font-size: 15px; font-weight: 600; }
   .scout-profile-description { font-size: 13px; color: var(--bs-secondary-color); }
-  .scout-options { grid-column: 2; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; margin-top: 14px; }
+  .scout-options { grid-column: 2; display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
   .scout-profile-radio:not(:checked) ~ .scout-options { display: none; }
   .scout-option { display: flex; flex-direction: column; gap: 6px; }
   .scout-option > label { margin: 0; font-size: 13px; font-weight: 600; }
   .scout-option-hint { font-size: 12px; color: var(--bs-secondary-color); }
-  .scout-research-note { display: none; align-items: center; gap: 12px; margin-top: 22px; padding: 10px 14px; border: 1px solid light-dark(#e0f2fe, #0c4a6e); border-radius: 10px; background: light-dark(#f0f9ff, #082f49); font-size: 13px; font-weight: 600; color: light-dark(#0c4a6e, #e0f2fe); }
-  .scout-research-note svg { flex: none; }
-  #kubespawner-profiles-list:has(.scout-profile-radio:checked ~ .scout-options select[data-option="zone"] option[value="research"]:checked) ~ .scout-research-note,
-  #kubespawner-profiles-list:has(.scout-profile-radio.scout-mounts:checked) ~ .scout-research-note { display: flex; }
-  @media (max-width: 575px) { .scout-options { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr); } }
+  .scout-choice-hint { display: none; }
+  @media (max-width: 575px) { .scout-options { grid-column: 1 / -1; } }
 </style>
 {%- set saved = user_options or {} %}
 {%- set saved_profile = saved.get('profile') if saved.get('profile') in profile_list | map(attribute='slug') | list else none %}
-{%- if saved_profile %}
-<p class="scout-spawn-subtitle">Filled in with what you picked last time.</p>
-{%- endif %}
 <div id="kubespawner-profiles-list" class="scout-profiles" role="radiogroup" aria-label="Profile">
 {%- for profile in profile_list %}
   {%- set picked = saved if saved_profile == profile.slug else {} %}
   {%- set options = profile.profile_options or {} %}
   <div class="scout-profile">
     <input type="radio" name="profile" value="{{ profile.slug }}" id="profile-item-{{ profile.slug }}"
-           class="scout-profile-radio{% if research_mounts and 'zone' not in options %} scout-mounts{% endif %}"
+           class="scout-profile-radio"
            {%- if saved_profile == profile.slug or (not saved_profile and profile.default) %} checked{% endif %}>
     <label class="scout-profile-head" for="profile-item-{{ profile.slug }}">
       <span class="scout-profile-name">{{ profile.display_name }}</span>
@@ -53,6 +45,10 @@
           <option value="{{ choice_key }}"{% if choice_key == current or (current is none and choice.default) %} selected{% endif %}>{{ choice.display_name }}</option>
           {%- endfor %}
         </select>
+        {%- for choice_key, choice in choices.items() | sort(attribute='1.display_order') if choice.description %}
+        <style>#{{ field }}:has(option[value="{{ choice_key }}"]:checked) ~ .scout-choice-hint[data-choice="{{ choice_key }}"] { display: block; }</style>
+        <span class="scout-option-hint scout-choice-hint" data-choice="{{ choice_key }}">{{ choice.description }}</span>
+        {%- endfor %}
         {%- endif %}
         {%- if option.unlisted_choice and option.unlisted_choice.enabled %}
         <input name="{{ field }}--unlisted-choice" id="{{ field }}--unlisted-choice" class="form-control"
@@ -71,10 +67,4 @@
   </div>
 {%- endfor %}
 </div>
-{%- if research_mounts %}
-<div class="scout-research-note" role="note">
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
-  <span>Research projects are mounted read-only.</span>
-</div>
-{%- endif %}
 {% endraw %}

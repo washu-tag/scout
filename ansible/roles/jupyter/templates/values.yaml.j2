@@ -52,7 +52,7 @@ hub:
       services: [prometheus]
 {% if jupyter_server_lifetime_enabled | bool %}
     server-lifetime:
-      description: 'Stop servers at their Stop after time'
+      description: 'Stop servers at the end of their server lifetime'
       scopes: [list:users, read:servers, delete:servers]
       services: [server-lifetime]
 {% endif %}

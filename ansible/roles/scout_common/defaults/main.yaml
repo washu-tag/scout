@@ -404,9 +404,9 @@ enable_notifications: false
 enable_xnat: false
 
 # Stop each Code server at the time its user picked on the spawn page, with bell
-# notices before and after (ADR 0052). Read by the jupyter role (the Stop after
-# choice, the hub service) and the server_lifetime and keycloak roles. Off, the Stop
-# after option is left out and only the idle culler stops servers.
+# notices before and after (ADR 0052). Read by the jupyter role (the Server lifetime
+# choice, the hub service) and the server_lifetime and keycloak roles. Off, the Server
+# lifetime option is left out and only the idle culler stops servers.
 jupyter_server_lifetime_enabled: true
 
 # Data Explorer: browse XNAT projects, subjects, sessions and scans, find sessions
