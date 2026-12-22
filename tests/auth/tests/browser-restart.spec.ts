@@ -3,7 +3,6 @@ import {
   expect,
   type Browser,
   type BrowserContext,
-  type Frame,
   type Page,
   type TestInfo,
 } from '@playwright/test';
@@ -49,38 +48,21 @@ async function openAndWaitForCallback(page: Page, callbacks: string[], app: stri
     .toBe(true);
 }
 
-async function openChatAndWaitForToken(page: Page) {
-  await openInFrame(page, appUrl('chat'));
-  const isChat = (f: Frame) => new URL(f.url() || 'about:blank').host === `chat.${hostname}`;
-  await expect.poll(() => page.frames().some(isChat), { timeout: 30_000 }).toBe(true);
-  // waitForFunction retries an evaluation the sign-in redirect cut off and throws on real errors.
-  await page
-    .frames()
-    .find(isChat)!
-    .waitForFunction(() => localStorage.getItem('token'), undefined, {
-      timeout: 30_000,
-    });
-}
-
 test.describe.serial('Browser restart', () => {
   const apps = framedApps(process.env.AUTH_TEST_SUBDOMAINS ?? '');
-  const appsBesideChat = apps.filter((app) => app !== 'chat');
   let control: StorageState;
   let restart: StorageState;
 
   test.beforeAll(async ({ browser }, testInfo) => {
     test.setTimeout(TIME_LIMIT);
-    if (appsBesideChat.length === 0) {
-      throw new Error(
-        `no framed app besides Chat in AUTH_TEST_SUBDOMAINS=${process.env.AUTH_TEST_SUBDOMAINS}`,
-      );
+    if (apps.length === 0) {
+      throw new Error(`no framed app in AUTH_TEST_SUBDOMAINS=${process.env.AUTH_TEST_SUBDOMAINS}`);
     }
     const { page, callbacks } = await newPage(browser, testInfo);
 
     await test.step('sign in and open every framed app', async () => {
       await signInToScout(page, home, user);
-      for (const app of appsBesideChat) await openAndWaitForCallback(page, callbacks, app);
-      if (apps.includes('chat')) await openChatAndWaitForToken(page);
+      for (const app of apps) await openAndWaitForCallback(page, callbacks, app);
     });
 
     await test.step('build the control and restart states', async () => {
@@ -98,7 +80,7 @@ test.describe.serial('Browser restart', () => {
     const { page, refusals } = await newPage(browser, testInfo, control);
 
     await test.step('open the framed apps', async () => {
-      for (const app of appsBesideChat) await openInFrame(page, appUrl(app));
+      for (const app of apps) await openInFrame(page, appUrl(app));
     });
 
     await test.step('see Keycloak refused in a frame', async () => {
@@ -132,9 +114,8 @@ test.describe.serial('Browser restart', () => {
       await signInAtKeycloak(page, user);
     });
 
-    // Chat signs in from the token in its localStorage, which a restart keeps, so it shows no frame sign-in here.
-    await test.step('open every framed app that signs in through Keycloak', async () => {
-      for (const app of appsBesideChat) {
+    await test.step('open every framed app', async () => {
+      for (const app of apps) {
         await openAndWaitForCallback(page, callbacks, app);
         expect(refusals).toEqual([]);
       }

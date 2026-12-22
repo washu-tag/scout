@@ -145,8 +145,8 @@ open_webui_csp_enabled: true
 # fields through OWUI's REST API on every deploy:
 #   - tool_server_connections   → POST /api/v1/configs/tool_servers
 #   - open_webui_default_model_id  → POST /api/v1/configs/models
-#   - open_webui_task_model_id     → POST /api/v1/tasks/config/update
-#   - open_webui_task_model_external_id → POST /api/v1/tasks/config/update
+#   - open_webui_task_model_id     → POST /api/v1/system_model/config/update
+#   - open_webui_task_model_external_id → POST /api/v1/system_model/config/update
 #   - open_webui_enable_tags_generation, open_webui_enable_follow_up_generation → same
 # So these ARE fully declarative — change inventory, re-run make install-chat,
 # done. No SQL surgery on the `config` table needed.
@@ -403,7 +403,9 @@ open_webui_scout_default_capabilities:
 open_webui_scout_default_builtin_tools:
   web_search: false # requires internet
   image_generation: false # requires internet (DALL-E etc.)
+  video_generation: false # OWUI 0.14+: requires internet, like image_generation
   code_interpreter: false # arbitrary code execution; already blocked via capabilities, kept here for defense in depth
   knowledge: false # no knowledge collections attached; would inject empty discovery tools
   tools: false # OWUI 0.13+: create_tool writes Python tools that run in the OWUI server
   skills: true # create_skill still needs admin or the workspace.skills permission
+  users: false # OWUI 0.14+: search_users gives the model other users' names and emails
