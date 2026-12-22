@@ -91,6 +91,8 @@ metadata:
 spec:
   interval: 30m
   path: ./base/xnat/setup
+  # Set at build time, before substitution, which the script's ConfigMap opts out of.
+  targetNamespace: ${xnat_namespace}
   prune: true
   wait: true
   # The Job's own 40m deadline, plus its start.
@@ -99,6 +101,9 @@ spec:
     kind: OCIRepository
     name: scout-config
   postBuild:
+    # sq keeps the Job's SETUP_REVISION a string.
+    substitute:
+      sq: "'"
     substituteFrom:
       - kind: ConfigMap
         name: cluster-vars

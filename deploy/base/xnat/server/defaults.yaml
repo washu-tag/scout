@@ -76,7 +76,8 @@ data:
     # xnat_cs_* do. Rerun it with xnat_setup_revision after a change.
     scout:
       # Each {ae_title, port, enabled (default true), settings (other /xapi/dicomscp
-      # fields)}. XNAT keeps receivers this does not list.
+      # fields; a new one needs identifier, e.g. dicomObjectIdentifier)}. XNAT keeps
+      # receivers this does not list.
       dicomScpReceivers:
         - ae_title: XNAT
           port: 8104

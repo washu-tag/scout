@@ -213,7 +213,7 @@ the Secrets, the database and the archive volumes stay, as with Ansible's `enabl
 | `xnat_postgres_resources`, `xnat_postgres_parameters` | `xnat_postgres_{cpu,memory}_{request,limit}`, `xnat_postgres_max_connections`, `xnat_postgres_shared_buffers` |
 | `xnat_replica_count`, `xnat_startup_failure_threshold` | `replicaCount`, `probes.startup.failureThreshold` in `xnat-site-values` |
 | `xnat_volume_sizes`, `xnat_storage_class` | `volumes.<volume>.size`, `volumes.<volume>.storageClass` (`''` is the cluster default) |
-| `xnat_dicom_scp_receivers` | `scout.dicomScpReceivers` (same fields: `ae_title`, `port`, `enabled`, `settings`), and a `dicom_scp.recievers` entry per port they use (the Service; set `nodePort` to keep a published port). The Job refuses a receiver whose port has no Service entry |
+| `xnat_dicom_scp_receivers` | `scout.dicomScpReceivers` (same fields: `ae_title`, `port`, `enabled`, `settings`), and a `dicom_scp.recievers` entry per port they use (the Service; set `nodePort` to keep a published port). The Job refuses a receiver whose port has no Service entry. A new receiver needs `settings.identifier` (XNAT's default is `dicomObjectIdentifier`), as under Ansible |
 | `xnat_dicom_scp_service_type`, `xnat_dicom_scp_annotations` | `dicom_scp.serviceType`, `dicom_scp.annotations` |
 | `xnat_site_anon_script_file`, `xnat_site_anon_enabled` | `scout.siteAnonymization.script` (the script's text), `scout.siteAnonymization.enabled` |
 | `xnat_container_service`, `xnat_cs_kubernetes_tolerations`, `xnat_cs_swarm_constraints` | `containerService`, `scout.containerService.kubernetesTolerations`, `scout.containerService.swarmConstraints` |
