@@ -697,7 +697,7 @@ export default function ShellClient({
       </ChipAnchor>
     );
     return server ? (
-      <CodeRailItem key={chip.id} control={server}>
+      <CodeRailItem key={chip.id} control={server} description={chip.description}>
         {anchor}
       </CodeRailItem>
     ) : (

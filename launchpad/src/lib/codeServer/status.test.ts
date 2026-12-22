@@ -26,22 +26,20 @@ function running(leftMs: number, lifetimeMs = 48 * HOUR): CodeServer {
 }
 
 describe('serverView', () => {
-  it('shows a running server with its time left and no pill', () => {
+  it('shows a running server with its time left', () => {
     const view = serverView(running(31 * HOUR + 12 * MINUTE), NOW);
 
     assert.equal(view.phase, 'running');
     assert.equal(view.status, 'Running · stops in 31h 12m');
-    assert.equal(view.pill, null);
     assert.ok(Math.abs(view.remaining! - 0.65) < 0.001);
   });
 
-  it('shows the pill only once under two hours are left', () => {
-    assert.equal(serverView(running(2 * HOUR), NOW).pill, null);
+  it('shows a server as stopping soon once under an hour is left', () => {
+    assert.equal(serverView(running(HOUR), NOW).phase, 'running');
 
-    const view = serverView(running(2 * HOUR - MINUTE), NOW);
+    const view = serverView(running(HOUR - MINUTE), NOW);
     assert.equal(view.phase, 'soon');
-    assert.equal(view.pill, '1h 59m');
-    assert.equal(view.status, 'Stops in 1h 59m');
+    assert.equal(view.status, 'Stops in 59m');
   });
 
   it('shows a server past its stop time as stopping, without asking the service', () => {
@@ -49,7 +47,6 @@ describe('serverView', () => {
 
     assert.equal(view.phase, 'stopping');
     assert.equal(view.left, null);
-    assert.equal(view.pill, null);
   });
 
   it('shows a running server without a stop time as plainly running', () => {
@@ -58,7 +55,6 @@ describe('serverView', () => {
     assert.equal(view.phase, 'running');
     assert.equal(view.status, 'Running');
     assert.equal(view.left, null);
-    assert.equal(view.pill, null);
   });
 
   it('shows no time for a server that is not running, even with a stop time', () => {
@@ -66,7 +62,6 @@ describe('serverView', () => {
       const view = serverView({ ...running(30 * MINUTE), state }, NOW);
       assert.equal(view.phase, state);
       assert.equal(view.left, null);
-      assert.equal(view.pill, null);
     }
   });
 

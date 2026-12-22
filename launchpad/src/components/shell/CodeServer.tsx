@@ -271,8 +271,7 @@ function StopDialog({
           Stop your Code server?
         </h2>
         <p id="stop-code-body" className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-          Running notebooks and terminals end, and unsaved edits are lost. Files in your home folder
-          stay.
+          Unsaved work will be lost.
         </p>
         {failed && (
           <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-400">
@@ -445,20 +444,23 @@ function OpenSplitButton({ control, fill }: { control: CodeServerControl; fill: 
 
 function StartLink({ control }: { control: CodeServerControl }) {
   return (
-    <a {...codeLink(control, LINKS.start)} className={`${PRIMARY} self-start`}>
+    <a {...codeLink(control, LINKS.start)} className={PRIMARY}>
       <FaPlay className="text-[9px]" aria-hidden="true" />
       Start
     </a>
   );
 }
 
-const DOWN_NOTE: Partial<Record<Phase, string>> = {
-  stopped:
-    'Your server isn’t running. Start opens the server options, filled in with your last choices.',
-  starting: 'Your server is starting.',
-  stopping: 'Your server is stopping. Your files are kept.',
-  unknown: 'Your server’s status isn’t available right now.',
-};
+function ProgressLink({ control }: { control: CodeServerControl }) {
+  return (
+    <a
+      {...codeLink(control, LINKS.start)}
+      className="p-2 text-[13px] font-medium text-indigo-700 no-underline hover:text-indigo-900 dark:text-indigo-300 dark:hover:text-indigo-200"
+    >
+      See progress
+    </a>
+  );
+}
 
 const ZONE_LABELS: Record<string, string> = { research: 'Research', clinical: 'Clinical' };
 
@@ -466,13 +468,17 @@ function ServerDetails({ server }: { server: CodeServer }) {
   const rows: [string, string][] = [];
   if (server.profile) rows.push(['Profile', server.profile]);
   if (server.size) rows.push(['Size', server.size]);
-  if (server.zone) rows.push(['Data', ZONE_LABELS[server.zone] ?? server.zone]);
-  if (server.researchProjects) {
-    rows.push(['Research projects', `${server.researchProjects}, read-only`]);
+  if (server.zone) {
+    const projects = server.researchProjects;
+    const zone = ZONE_LABELS[server.zone] ?? server.zone;
+    rows.push([
+      'Data',
+      projects ? `${zone} · ${projects} ${projects === 1 ? 'project' : 'projects'}` : zone,
+    ]);
   }
   if (rows.length === 0) return null;
   return (
-    <dl className="grid grid-cols-[7.5rem_1fr] gap-y-2 border-t border-slate-100 p-2.5 text-[13px] dark:border-slate-800">
+    <dl className="grid grid-cols-[5rem_1fr] gap-y-2 border-t border-slate-100 p-2.5 text-[13px] dark:border-slate-800">
       {rows.map(([term, value]) => (
         <React.Fragment key={term}>
           <dt className="text-slate-500 dark:text-slate-400">{term}</dt>
@@ -483,23 +489,40 @@ function ServerDetails({ server }: { server: CodeServer }) {
   );
 }
 
-function PanelBody({ control }: { control: CodeServerControl }) {
+function PanelBody({ control, description }: { control: CodeServerControl; description?: string }) {
   const { server, view, now } = control;
   if (!server || !view) {
     return (
       <p className="px-2.5 pb-2.5 pt-1 text-[13px] text-slate-500 dark:text-slate-400">Checking…</p>
     );
   }
-  if (view.phase !== 'running' && view.phase !== 'soon') {
+  if (view.phase === 'stopped') {
     return (
-      <div className="flex flex-col gap-3 px-2.5 pb-2.5 pt-2">
-        <p className="text-[13px] leading-normal text-slate-600 dark:text-slate-400">
-          {DOWN_NOTE[view.phase]}
-        </p>
-        {view.phase === 'stopped' && <StartLink control={control} />}
+      <div className="flex flex-col gap-3 px-2.5 pb-2 pt-1">
+        {description && (
+          <p className="text-[13px] text-slate-600 dark:text-slate-300">{description}</p>
+        )}
+        <div className="flex justify-end">
+          <StartLink control={control} />
+        </div>
       </div>
     );
   }
+  if (view.phase === 'starting') {
+    return (
+      <div className="flex px-0.5 pb-0.5">
+        <ProgressLink control={control} />
+      </div>
+    );
+  }
+  if (view.phase === 'unknown') {
+    return (
+      <p className="px-2.5 pb-2.5 pt-1 text-[13px] text-slate-500 dark:text-slate-400">
+        Status isn’t available right now.
+      </p>
+    );
+  }
+  if (view.phase !== 'running' && view.phase !== 'soon') return null;
   const soon = view.phase === 'soon';
   const stops = stopsAt(server.stopAt, now);
   return (
@@ -531,7 +554,7 @@ function PanelBody({ control }: { control: CodeServerControl }) {
                 soon ? 'text-amber-800 dark:text-amber-300' : 'text-slate-500 dark:text-slate-400'
               }`}
             >
-              {stops}, even if busy
+              {stops}
             </span>
           )}
         </div>
@@ -552,9 +575,11 @@ function PanelBody({ control }: { control: CodeServerControl }) {
 // Escape or when the pointer or focus leaves. Not on phones, where the drawer shows the status.
 export function CodeRailItem({
   control,
+  description,
   children,
 }: {
   control: CodeServerControl;
+  description?: string;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -630,61 +655,70 @@ export function CodeRailItem({
         <div
           ref={panel}
           role="dialog"
-          aria-label="Your Code server"
+          aria-label="Code server"
           className={`fixed left-[76px] z-30 flex w-80 flex-col rounded-xl border bg-white p-1.5 text-left shadow-lg dark:bg-slate-900 ${
             soon
               ? 'border-amber-200 dark:border-amber-900/60'
               : 'border-slate-200 dark:border-slate-700'
           }`}
         >
-          <div className="flex items-center justify-between px-2.5 pb-1 pt-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              Your server
+          <div className="flex items-center gap-2 px-2.5 pb-1 pt-2">
+            <span className="mr-auto text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Code server
             </span>
             {control.view && (
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${BADGE[control.view.phase]}`}
               >
-                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+                {changing(control.view.phase) ? (
+                  <ChangingSpinner small />
+                ) : (
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+                )}
                 {control.view.badge}
               </span>
             )}
           </div>
-          <PanelBody control={control} />
+          <PanelBody control={control} description={description} />
         </div>
       )}
     </div>
   );
 }
 
-// Under the rail's Code label: the time-left pill under SOON_MS, and on phones the status line.
+// Under the rail's Code label on phones: the status line.
 export function RailDetail({ view }: { view: ServerView | null }) {
   if (!view) return null;
   return (
-    <>
-      {view.pill && (
-        <span className="rounded-full bg-amber-50 px-1.5 py-px text-[10px] font-semibold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300 max-sm:hidden">
-          {view.pill}
-        </span>
-      )}
-      <span
-        className={`hidden text-xs max-sm:block ${
-          view.phase === 'soon'
-            ? 'text-amber-700 dark:text-amber-300'
-            : 'text-slate-500 dark:text-slate-400'
-        }`}
-      >
-        {view.status}
-      </span>
-    </>
+    <span
+      className={`hidden text-xs max-sm:block ${
+        view.phase === 'soon'
+          ? 'text-amber-700 dark:text-amber-300'
+          : 'text-slate-500 dark:text-slate-400'
+      }`}
+    >
+      {view.status}
+    </span>
   );
 }
 
 // The Code card's footer on the home page.
+function changing(phase: Phase): boolean {
+  return phase === 'starting' || phase === 'stopping';
+}
+
+function ChangingSpinner({ small = false }: { small?: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`${small ? 'h-2.5 w-2.5 border-[1.5px]' : 'h-3.5 w-3.5 border-2'} animate-spin rounded-full border-slate-200 border-t-indigo-600 dark:border-slate-700 dark:border-t-indigo-400`}
+    />
+  );
+}
+
 export function CodeCardFooter({ control }: { control: CodeServerControl }) {
   const { view } = control;
   const phase = view?.phase;
-  const changing = phase === 'starting' || phase === 'stopping';
   return (
     <div
       className={`flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-b-[13px] border-t py-2.5 pl-5 pr-3.5 ${
@@ -695,11 +729,8 @@ export function CodeCardFooter({ control }: { control: CodeServerControl }) {
     >
       {view && (
         <span className="flex items-center gap-2 text-[13px]">
-          {changing ? (
-            <span
-              aria-hidden="true"
-              className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-200 border-t-indigo-600 dark:border-slate-700 dark:border-t-indigo-400"
-            />
+          {phase && changing(phase) ? (
+            <ChangingSpinner />
           ) : (
             <span aria-hidden="true" className={`h-2 w-2 rounded-full ${DOT[view.phase]}`} />
           )}
@@ -729,14 +760,7 @@ export function CodeCardFooter({ control }: { control: CodeServerControl }) {
         </span>
       )}
       {phase === 'stopped' && <StartLink control={control} />}
-      {phase === 'starting' && (
-        <a
-          {...codeLink(control, LINKS.start)}
-          className="p-2 text-[13px] font-medium text-indigo-700 no-underline hover:text-indigo-900 dark:text-indigo-300 dark:hover:text-indigo-200"
-        >
-          See progress
-        </a>
-      )}
+      {phase === 'starting' && <ProgressLink control={control} />}
     </div>
   );
 }

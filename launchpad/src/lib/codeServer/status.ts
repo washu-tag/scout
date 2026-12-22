@@ -27,7 +27,7 @@ export const UNKNOWN: CodeServer = {
   interface: null,
 };
 
-export const SOON_MS = 2 * 60 * 60_000;
+export const SOON_MS = 60 * 60_000;
 
 export const INTERFACES = ['vscode', 'jupyterlab', 'terminal'] as const;
 export type Interface = (typeof INTERFACES)[number];
@@ -52,8 +52,6 @@ export interface ServerView {
   badge: string;
   // Time left, when the server is running with a stop time.
   left: string | null;
-  // The rail's pill, only under SOON_MS.
-  pill: string | null;
   // Share of the server's lifetime still ahead, 0 to 1.
   remaining: number | null;
 }
@@ -81,10 +79,10 @@ export function formatLeft(ms: number): string {
 }
 
 export function serverView(server: CodeServer, now: number): ServerView {
-  const none = { left: null, pill: null, remaining: null };
+  const none = { left: null, remaining: null };
   switch (server.state) {
     case 'stopped':
-      return { phase: 'stopped', status: 'Not running', badge: 'Not running', ...none };
+      return { phase: 'stopped', status: 'Stopped', badge: 'Stopped', ...none };
     case 'starting':
       return { phase: 'starting', status: 'Starting…', badge: 'Starting', ...none };
     case 'stopping':
@@ -114,7 +112,6 @@ export function serverView(server: CodeServer, now: number): ServerView {
       status: `Stops in ${left}`,
       badge: 'Stops soon',
       left,
-      pill: left,
       remaining,
     };
   }
@@ -123,7 +120,6 @@ export function serverView(server: CodeServer, now: number): ServerView {
     status: `Running · stops in ${left}`,
     badge: 'Running',
     left,
-    pill: null,
     remaining,
   };
 }
