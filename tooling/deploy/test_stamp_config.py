@@ -35,6 +35,7 @@ EXPECTED_CHART_PLACEHOLDERS = {
     "keycloak-config-cli",
     "keycloak-fragment-reconciler",
     "launchpad",
+    "report-viewer",
 }
 
 # Every washu-tag values.image in deploy/base, by owning component. Counted,
@@ -46,6 +47,7 @@ EXPECTED_IMAGE_VALUES_TAGS = {
     "keycloak-fragment-reconciler": 1,
     "superset": 2,
     "launchpad": 1,
+    "report-viewer": 1,
 }
 
 # Every washu-tag image literal written inline rather than through values.image.

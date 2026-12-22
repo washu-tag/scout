@@ -125,6 +125,23 @@ def test_product_name_reaches_the_charts_as_written(name):
     assert_realm_names(realm(product_name=name, scout_env=""), name)
 
 
+def report_viewer_name(**site):
+    docs = helm_render(
+        "report-viewer", flux_render("flux/report-viewer.yaml", "report-viewer", **site)
+    )
+    deployment = next(d for d in docs if d["kind"] == "Deployment")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    return env["REPORT_VIEWER_PRODUCT_NAME"]
+
+
+@needs_flux_and_helm
+@pytest.mark.parametrize("name", YAML_TYPED)
+def test_report_viewer_shows_the_site_name_as_written(name):
+    assert report_viewer_name(product_name="Example Imaging", scout_env=name) == name
+    assert report_viewer_name(product_name=name, scout_env="") == name
+
+
 def oauth2_proxy(**site):
     return flux_render("modes/on-prem/oauth2-proxy.yaml", "oauth2-proxy", **site)
 

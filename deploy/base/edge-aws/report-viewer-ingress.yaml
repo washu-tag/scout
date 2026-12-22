@@ -1,0 +1,62 @@
+# Public ALB for report-viewer, ALB-native OIDC against the scout realm. Like the
+# superset ALB it reuses the oauth2-proxy client (creds in alb-oidc-keycloak); that
+# client carries the report-viewer-audience scope, so the access token the ALB forwards
+# (X-Amzn-Oidc-Accesstoken) has the aud=report-viewer report-viewer requires.
+# NOTE: a site must list report-viewer.${server_hostname} in keycloak_alb_oidc_hosts, or
+# login fails on redirect_uri mismatch.
+# Own ALB (no group.name): its 300s idle timeout for long cohort loads would apply to the
+# whole group, outlasting the other backends' keep-alives.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: report-viewer-alb
+  labels:
+    # A framed Scout service: an overlay can add the edge's deep-link redirect here.
+    launchpad.scout.xnat.org/deep-link: 'true'
+  namespace: '${scout_analytics_namespace}'
+  annotations:
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/healthcheck-path: /healthz
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: '443'
+    alb.ingress.kubernetes.io/certificate-arn: ${acm_cert_arn}
+    # Keep below report-viewer's REPORT_VIEWER_TIMEOUT_KEEP_ALIVE (310).
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=300
+    # /metrics is for the in-cluster scrape only, as on-prem's /api + /spa routes leave it.
+    alb.ingress.kubernetes.io/actions.deny-metrics: |
+      {"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404","messageBody":"Not Found"}}
+    alb.ingress.kubernetes.io/auth-type: oidc
+    alb.ingress.kubernetes.io/auth-on-unauthenticated-request: authenticate
+    alb.ingress.kubernetes.io/auth-scope: 'openid email profile'
+    # 8h SSO lifetime, as on the other ALBs.
+    alb.ingress.kubernetes.io/auth-session-timeout: '28800'
+    alb.ingress.kubernetes.io/auth-idp-oidc: |
+      {
+        "Issuer": "${keycloak_realm_url}",
+        "AuthorizationEndpoint": "${keycloak_realm_url}/protocol/openid-connect/auth",
+        "TokenEndpoint": "${keycloak_realm_url}/protocol/openid-connect/token",
+        "UserInfoEndpoint": "${keycloak_realm_url}/protocol/openid-connect/userinfo",
+        "SecretName": "alb-oidc-keycloak"
+      }
+spec:
+  ingressClassName: alb
+  rules:
+    # The whole host, as the other ALBs route, not just on-prem's /api and /spa: the
+    # ALB's OIDC callback (/oauth2/idpresponse) must match a rule that authenticates.
+    - host: 'report-viewer.${server_hostname}'
+      http:
+        paths:
+          - path: /metrics
+            pathType: Prefix
+            backend:
+              service:
+                name: deny-metrics
+                port:
+                  name: use-annotation
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: report-viewer
+                port:
+                  number: 8000

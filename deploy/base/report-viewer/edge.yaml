@@ -1,0 +1,58 @@
+# Per-mode ingress for report-viewer via valuesFrom (ADR 0035).
+#
+# on-prem: the chart's Traefik ingress (/api and /spa only) with the Ansible chain:
+# oauth2-proxy-auth-report-viewer instead of the shared oauth2-proxy-auth (#739) copies
+# oauth2-proxy's Authorization: Bearer <id_token> onto every request, which is the one
+# inbound path report-viewer validates; embeddable-security-headers instead of the
+# global security-headers lets the chat frame it. The NetworkPolicy admits Traefik,
+# Open WebUI (its tool calls) and Prometheus.
+#
+# aws: chart ingress off; the ALB (edge-aws/report-viewer-ingress.yaml) authenticates
+# with ALB-native OIDC and forwards the user's access token in X-Amzn-Oidc-Accesstoken,
+# validated like a Bearer. No NetworkPolicy: ALB targets are VPC ENIs, not Traefik pods.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: report-viewer-edge-on-prem
+  namespace: '${scout_analytics_namespace}'
+data:
+  values.yaml: |
+    ingress:
+      enabled: true
+      className: traefik
+      annotations:
+        traefik.ingress.kubernetes.io/router.middlewares: >-
+          ${oauth2_proxy_namespace}-oauth2-proxy-error@kubernetescrd,
+          ${oauth2_proxy_namespace}-oauth2-proxy-auth-report-viewer@kubernetescrd,
+          kube-system-embeddable-security-headers@kubernetescrd
+      host: 'report-viewer.${server_hostname}'
+    networkPolicy:
+      enabled: true
+      traefikNamespace: kube-system
+      extraFrom:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: open-webui
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: '${prometheus_namespace}'
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              app.kubernetes.io/component: server
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: report-viewer-edge-aws
+  namespace: '${scout_analytics_namespace}'
+data:
+  values.yaml: |
+    ingress:
+      enabled: false
+    networkPolicy:
+      enabled: false
+    env:
+      REPORT_VIEWER_FORWARDED_TOKEN_HEADER: X-Amzn-Oidc-Accesstoken
+      # Above the ALB's 300s idle timeout, so the ALB closes idle connections first (no 502s).
+      REPORT_VIEWER_TIMEOUT_KEEP_ALIVE: '310'

@@ -34,6 +34,7 @@ def test_both_current_legs_select_their_exact_dependency_closure(graph):
         "superset-dashboards",
         "launchpad-frame-location",
         "launchpad-db",
+        "report-viewer",
     }
     assert set(legs.LEGS["auth"]["entrypoints"]) <= auth
     assert {

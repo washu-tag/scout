@@ -64,6 +64,20 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   changes, which can beat an ExternalSecret writing new `$(env:...)` keys in the same
   change, and one unresolved variable fails the whole import; add new keys first or
   skip the label.
+- **Site report-viewer values** go in an optional `report-viewer-site-values` ConfigMap
+  (key `values.yaml`) in `${scout_analytics_namespace}`, which the report-viewer
+  HelmRelease reads after its edge in `valuesFrom`: the chart values Ansible's
+  `report_viewer_custom_actions`, `report_viewer_explain_search`,
+  `report_viewer_download_csv`, `report_viewer_action_discovery` and
+  `report_viewer_resources` set (`actions.custom`, `actions.explainSearch`,
+  `actions.downloadCsv`, `actions.discovery`, `resources`; see
+  `helm/report-viewer/values.yaml`). A backend-call action's `invokeToken` is a
+  credential: put `actions.custom` in an optional `report-viewer-site-secret-values`
+  Secret (same key), read after the ConfigMap, instead; it replaces the ConfigMap's list
+  whole. The HelmRelease's own values win on overlap. Label both
+  `reconcile.fluxcd.io/watch: Enabled` so an edit rolls the release without waiting for
+  the 30m interval. An aws site lists
+  `report-viewer.${server_hostname}` in `keycloak_alb_oidc_hosts`.
 - **Service-mode (`aws` vs `on-prem`, ADR 0035) picks a mechanism by the shape of the
   delta**, so the three-way split is one rule, not ad hoc:
   1. *scalar diff* → an inline `${var}` the chart branches on (e.g. hive
@@ -126,10 +140,10 @@ roots. The contract is in
 **Bases + DAG done for the ingest slice + the auth/analytics layer** (the shared
 `Kustomization` DAG plus one per-mode set, acyclic): postgres, minio, hive, temporal
 (on Postgres), extractor, valkey, keycloak (+ realm + fragment reconciler),
-oauth2-proxy, opa, trino (ro+rw), superset (+ dashboards), launchpad.
+oauth2-proxy, opa, trino (ro+rw), superset (+ dashboards), launchpad, report-viewer.
 
 Also shipped: launchpad, the aws ingress edge, and the on-prem Secret templates.
-Remaining components: jupyter, report-viewer, monitoring, and the feature Components
+Remaining components: jupyter, monitoring, and the feature Components
 (chat/xnat/data-generator/gpu).
 
 Done since the scaffold: the per-namespace foundation bases (`base/scout-*-foundation`,
@@ -137,6 +151,6 @@ one owner per Namespace + shared HelmRepository) and the config-artifact publish
 (stamps the Scout charts' `0.0.0` placeholders from the haul). The on-prem Flux proof
 (`.github/workflows/deploy-flux.yaml`) deploys the ingest and authentication dependency
 closures on separate k3s runners from signed config/site artifacts. It runs ingest,
-browser sign-in/access, and data-authorization tests. Superset and the components
-listed above remain outside this CI proof; see the
+browser sign-in/access, and data-authorization tests. Superset, report-viewer and the
+components listed above remain outside this CI proof; see the
 [integration test scope](../docs/internal/integration_tests.md#on-prem-flux-artifact-proof).

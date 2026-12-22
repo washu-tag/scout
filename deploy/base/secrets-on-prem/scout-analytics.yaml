@@ -1,4 +1,4 @@
-# trino-ro, superset (+ dashboards) and the OPA bundle reader.
+# trino-ro, superset (+ dashboards), the OPA bundle reader and report-viewer.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -72,3 +72,25 @@ stringData:
   AWS_ACCESS_KEY_ID: ${sq}${s3_opa_bundle_reader}${sq}
   AWS_SECRET_ACCESS_KEY: ${sq}${s3_opa_bundle_reader_secret}${sq}
   AWS_REGION: ${sq}${s3_region}${sq}
+---
+# report-viewer's secretEnv. database_url reaches Postgres as the report_viewer role
+# (= cnpg-role-report-viewer); trino_client_secret is the realm's report_viewer_svc.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: report-viewer-env
+  namespace: ${scout_analytics_namespace}
+type: Opaque
+stringData:
+  database_url: ${sq}postgresql://report_viewer:${report_viewer_db_password}@${postgres_host}:${db_port}/report_viewer${sq}
+  trino_client_secret: ${sq}${keycloak_report_viewer_svc_client_secret}${sq}
+---
+# The cache Valkey's report-viewer ACL user (= valkey-cache-auth report-viewer-password).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: report-viewer-valkey-auth
+  namespace: ${scout_analytics_namespace}
+type: Opaque
+stringData:
+  password: ${sq}${valkey_cache_report_viewer_password}${sq}

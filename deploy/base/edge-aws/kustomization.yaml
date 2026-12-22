@@ -9,4 +9,5 @@ resources:
   - superset-ingress.yaml
   - launchpad-ingress.yaml
   - temporal-ingress.yaml
+  - report-viewer-ingress.yaml
   - alb-oidc-rbac.yaml

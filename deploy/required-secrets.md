@@ -24,7 +24,7 @@ the secret analog of `required-vars.txt`. Namespaces below are the base's logica
 | secret | keys | consumed by |
 | --- | --- | --- |
 | `superuser-secret` | `username`, `password` | CNPG `Cluster.superuserSecret` (on-prem only; `username` is exactly `postgres`) |
-| `cnpg-role-{hive,hive-readonly,keycloak,superset,extractor,temporal}` | `username`, `password` | CNPG managed roles (on-prem only; `username` equals the role name: `hive`, `hive_readonly`, `keycloak`, `superset`, `${postgres_user}`, `temporal`) |
+| `cnpg-role-{hive,hive-readonly,keycloak,superset,extractor,temporal,report-viewer}` | `username`, `password` | CNPG managed roles (on-prem only; `username` equals the role name: `hive`, `hive_readonly`, `keycloak`, `superset`, `${postgres_user}`, `temporal`, `report_viewer`) |
 | `keycloak-db-secret` | `username`, `password` | Keycloak CR datasource (= the keycloak role; plus `iam-username` = `keycloak_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
 | `keycloak-admin-secret` | `username`, `password` | Keycloak bootstrap admin + config-cli |
 | `keycloak-client-secrets` | `oauth2_proxy`, `superset`, `superset_svc`, `jupyterhub`, `grafana`, `temporal`, `launchpad_client`, `minio`, `open_webui`, `report_viewer_svc`, `fragment_reconciler_svc`; `github_client_id`/`github_client_secret` (when `github.enabled`); `microsoft_client_id`/`microsoft_client_secret`/`microsoft_tenant_id` (when `microsoft.enabled`); `xnat` and `xnat_role_reconciler_svc` (when `enableXnat`) | config-cli realm import (`envFrom`; keys are the `$(env:...)` var-substitution names). `fragment_reconciler_svc` is also read pod-side by the fragment reconciler, which is the one key with a second consumer |
@@ -36,7 +36,7 @@ the secret analog of `required-vars.txt`. Namespaces below are the base's logica
 | `launchpad-db-secret` | `url` | launchpad notices database, read only while `enable_notifications` is `"true"` (ADR 0043; plus `iam-url` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)). A `postgresql://` URL that reaches Postgres directly, not a transaction pooler; on-prem it is `postgresql://launchpad:<launchpad_postgres_password>@${postgres_host}:${db_port}/launchpad?sslmode=no-verify` |
 | `launchpad-db-owner` | `username`, `password` | on-prem only: the `launchpad-db-init` Job, which creates the `launchpad` role and database while `enable_notifications` is `"true"` (= the password in `launchpad-db-secret`) |
 | `opa-bundle-writer` | `access-key`, `secret-key` | Keycloak OPA bundle publisher (on-prem: MinIO creds; aws: present with **empty** values, else they shadow IRSA) |
-| `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on launchpad (also in `${scout_analytics_namespace}` for superset and `${scout_extractor_namespace}` for the Temporal UI); the `oauth2-proxy` client |
+| `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on launchpad (also in `${scout_analytics_namespace}` for superset and report-viewer, and `${scout_extractor_namespace}` for the Temporal UI); the `oauth2-proxy` client |
 
 ## scout-data (minio / hive)
 **Mode-specific.** Cloud uses AWS S3 + IRSA (no access-key Secrets); the MinIO-user
@@ -60,7 +60,7 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on the Temporal UI (see scout-core) |
 | `trino-rw-s3` | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | trino-rw (lake-writer; cloud = IRSA instead) |
 
-## scout-analytics (superset / opa / trino-ro)
+## scout-analytics (superset / opa / trino-ro / report-viewer)
 | secret | keys | consumed by |
 | --- | --- | --- |
 | `trino-s3` | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | trino-ro (lake-reader; cloud = IRSA instead) |
@@ -68,7 +68,9 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | `superset-env` | DB + Redis + OIDC client secrets + `SUPERSET_SECRET_KEY`; plus `DB_IAM_USER` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) | superset server + dashboards |
 | `superset-valkey-auth` | `REDIS_PASSWORD`, `VALKEY_CACHE_PASSWORD` | scout-dashboards import Job (`VALKEY_CACHE_PASSWORD` = the cache Valkey's `superset-password`; `superset-env` carries it too) |
 | `opa-bundle-reader` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | scout-opa bundle reader (on-prem only; aws = IRSA) |
-| `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on superset (see scout-core) |
+| `report-viewer-env` | `database_url`, `trino_client_secret` | report-viewer (`secretEnv`): a `postgresql://` URL of the `report_viewer` database as the `report_viewer` role (on-prem `postgresql://report_viewer:<report_viewer_db_password>@${postgres_host}:${db_port}/report_viewer`), and the realm's `report_viewer_svc` value in `keycloak-client-secrets` |
+| `report-viewer-valkey-auth` | `password` | report-viewer's query-result cache (= the cache Valkey's `report-viewer-password` in `valkey-cache-auth`) |
+| `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on superset and report-viewer (see scout-core) |
 
 ## kube-system (oauth2-proxy, on-prem only)
 | secret | keys | consumed by |
@@ -102,10 +104,10 @@ the tool's validation on the values first is the simplest way.
 - every value uses only `A-Z a-z 0-9 . _ ~ + / = -`, which passes intact through the
   single-quoted templates, Flux substitution, the realm JSON config-cli parses and the
   `config.env` sh sources (`openssl rand -hex` and `-base64` output fits);
-- `valkey_password`, `superset_postgres_password` and `launchpad_postgres_password`
-  also leave out `+ / =`, because the superset chart and the `launchpad-db-secret`
-  template build connection URLs from them (and valkey's also sits in the exporter's
-  `password-file` JSON);
+- `valkey_password`, `superset_postgres_password`, `launchpad_postgres_password` and
+  `report_viewer_db_password` also leave out `+ / =`, because the superset chart and the
+  `launchpad-db-secret` and `report-viewer-env` templates build connection URLs from them
+  (and valkey's also sits in the exporter's `password-file` JSON);
 - MinIO: `s3_password` and each `s3_*_secret` at least 8 characters. `config.env` also
   reads two cluster-vars: `s3_username` (default `minio`) follows the same character
   rule with at least 3 characters, and `minio_oidc_enabled` (default `on`; `off` where
@@ -151,8 +153,11 @@ under Ansible (`launchpad-keycloak-secret`, `launchpad-nextauth-secret`, `supers
 `oauth2-proxy`): their templates carry `helm.sh/resource-policy: keep`, and
 `secrets-ready` reconciles before those releases, so Helm keeps them when Flux takes the
 releases over. The base fixes the database role and database names, so rename any an
-inventory renamed, and rotate a `valkey_password` or `superset_postgres_password`
-outside the URL-safe set first.
+inventory renamed, and rotate a `valkey_password`, `superset_postgres_password` or
+`report_viewer_db_password` outside the URL-safe set first. report-viewer's
+`report_viewer_db_password` keeps Ansible's name; its chart-rendered `report-viewer`
+Secret goes away when Flux takes the release over, since the base reads
+`report-viewer-env` instead.
 
 ## aws mode: IRSA roles
 Each aws-edge ServiceAccount is annotated `${irsa_role_prefix}-<suffix>`; the site's IaC
@@ -185,6 +190,9 @@ role), so its role needs no S3 grant; it needs the role only under RDS IAM auth.
   var, and the DB credential Secrets are materialized from RDS (same fixed names) instead of
   the operator. Temporal runs on Postgres (no Cassandra/Elasticsearch), so its history +
   visibility databases live in RDS too.
+- **report-viewer.** Create a `report_viewer` role owning a `report_viewer` database in
+  RDS, as for the other app databases, and materialize `report-viewer-env` with its URL
+  and `report-viewer-valkey-auth` with the cache Valkey's `report-viewer-password`.
 - **Launchpad notices (`enable_notifications`).** Off by default, and nothing reads
   `launchpad-db-secret` until a site turns them on. An aws site that does creates a
   `launchpad` role owning a `launchpad` database in RDS, as it does the other app

@@ -1,0 +1,39 @@
+# Flux Kustomization for report-viewer (Phase 3 DAG). config artifact (OCIRepository
+# scout-config) + cluster-vars ${...} subst; dependsOn reproduces Ansible order (after
+# auth, the lake and Trino). Its reads: the report_viewer database (postgres-ready, whose
+# on-prem health gate waits for the Database CR) and the report-viewer-env and
+# report-viewer-valkey-auth Secrets (secrets-ready; an inert marker in aws), the cache
+# Valkey, OPA's fingerprint, Trino and the realm's report_viewer_svc client. Not
+# oauth2-proxy: it is on-prem only, so depending on it would leave this unresolved in
+# aws mode (the on-prem ingress retries its Middlewares until they exist).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: report-viewer
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/report-viewer
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substitute:
+      # sq quotes the Trino port and dq the site's name (see base/report-viewer).
+      # Inline, so a site cannot redefine them.
+      sq: "'"
+      dq: '"'
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  dependsOn:
+    - name: scout-analytics-foundation
+    - name: postgres-ready
+    - name: secrets-ready
+    - name: valkey
+    - name: opa
+    - name: trino-ro
+    - name: keycloak-realm

@@ -88,6 +88,18 @@ stringData:
 apiVersion: v1
 kind: Secret
 metadata:
+  name: cnpg-role-report-viewer
+  namespace: ${postgres_cluster_namespace}
+  labels:
+    cnpg.io/reload: 'true'
+type: kubernetes.io/basic-auth
+stringData:
+  username: report_viewer
+  password: ${sq}${report_viewer_db_password}${sq}
+---
+apiVersion: v1
+kind: Secret
+metadata:
   name: keycloak-db-secret
   namespace: ${keycloak_namespace}
 type: Opaque
