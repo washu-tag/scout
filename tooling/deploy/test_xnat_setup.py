@@ -5,6 +5,7 @@ component's defaults equal the role's."""
 import importlib.util
 import json
 
+import jinja2
 import pytest
 import yaml
 
@@ -25,9 +26,7 @@ _spec.loader.exec_module(filters)
 
 def role_template(name: str, **ctx):
     env = ar.environment(
-        loader=__import__("jinja2").FileSystemLoader(
-            str(ar.ROLES / "xnat" / "templates")
-        )
+        loader=jinja2.FileSystemLoader(str(ar.ROLES / "xnat" / "templates"))
     )
     env.filters["to_json"] = json.dumps
     env.filters["combine"] = lambda a, b: {**a, **b}
@@ -136,7 +135,7 @@ def test_account_repairs_match_the_role(account, roles, signin):
     ansible = filters.xnat_role_reconciler_needed_repairs(
         requests, stdout(account), stdout(roles), signin
     )
-    ours = setup.account_repairs("xnat-role-reconciler", account, roles, signin)
+    ours = setup.account_repairs(account, roles, signin)
     kinds = [r.get("role") or r["repairs"] for r in ansible]
     assert [
         (
@@ -195,3 +194,181 @@ def test_defaults_are_the_roles():
 def test_the_script_has_no_flux_variable():
     # Its ConfigMap opts out of substitution, but a ${...} would still mislead a reader.
     assert "${" not in SETUP.read_text()
+
+
+class FakeKube:
+    def __init__(self, annotations=None):
+        self.secrets = {s: dict(a) for s, a in (annotations or {}).items()}
+        self.events = []
+
+    def annotations(self, secret):
+        return dict(self.secrets.get(secret, {}))
+
+    def annotate(self, secret, key, value):
+        self.events.append(("annotate", secret, key, value))
+        if value is None:
+            self.secrets.get(secret, {}).pop(key, None)
+        else:
+            self.secrets.setdefault(secret, {})[key] = value
+
+    def restart(self, deployment):
+        self.events.append(("restart", deployment))
+
+
+class FakeXnat:
+    """XNAT holding the reconciler's account (healthy unless told) or not."""
+
+    url = "http://xnat"
+
+    def __init__(self, events, exists=True, roles=("Administrator", "non_expiring")):
+        self.events, self.exists, self.roles = events, exists, list(roles)
+        self.fail_sends = False
+
+    def get_json(self, label, path, kind, required=True):
+        if "/authDetails/" in path:
+            return [{"authMethod": "localdb"}]
+        if path.endswith("/roles"):
+            return self.roles
+        if path == setup.RECONCILER_PATH:
+            return {"enabled": True, "verified": True}
+        return ["admin"] + ([setup.RECONCILER] if self.exists else [])
+
+    def signin_status(self, auth):
+        return 200
+
+    def send(self, req, secret_body=None):
+        self.events.append(("send", req["label"]))
+        if self.fail_sends:
+            raise setup.SetupError(req["label"])
+
+
+def run_account(kube, xnat):
+    setup.reconciler_account(xnat, kube, "pw", "scout.test")
+
+
+PENDING = (setup.RECONCILER_SECRET, setup.RESTART_PENDING)
+
+
+def test_a_due_restart_survives_a_run_with_nothing_to_repair():
+    kube = FakeKube({setup.RECONCILER_SECRET: {setup.RESTART_PENDING: "true"}})
+    run_account(kube, FakeXnat(kube.events))
+    assert kube.events == [
+        ("restart", setup.RECONCILER),
+        ("annotate", *PENDING, None),
+    ]
+
+
+def test_the_restart_is_noted_before_the_first_write():
+    kube = FakeKube()
+    run_account(kube, FakeXnat(kube.events, exists=False))
+    assert kube.events[0] == ("annotate", *PENDING, "true")
+    assert kube.events[1] == ("send", "create the reconciler's XNAT account")
+    assert kube.events[-2:] == [
+        ("restart", setup.RECONCILER),
+        ("annotate", *PENDING, None),
+    ]
+
+
+def test_a_failed_repair_leaves_the_restart_due():
+    kube = FakeKube()
+    xnat = FakeXnat(kube.events, roles=["non_expiring"])
+    xnat.fail_sends = True
+    with pytest.raises(setup.SetupError):
+        run_account(kube, xnat)
+    assert kube.secrets[setup.RECONCILER_SECRET] == {setup.RESTART_PENDING: "true"}
+    assert ("restart", setup.RECONCILER) not in kube.events
+
+
+def test_a_healthy_account_changes_nothing():
+    kube = FakeKube()
+    run_account(kube, FakeXnat(kube.events))
+    assert kube.events == []
+
+
+@pytest.fixture
+def main_env(monkeypatch, tmp_path):
+    for name in ("admin", "reconciler"):
+        (tmp_path / name).write_text("pw\n")
+    for key, value in dict(
+        XNAT_URL="http://xnat",
+        XNAT_RELEASE="xnat",
+        SERVER_HOSTNAME="scout.test",
+        ADMIN_PASSWORD_FILE=str(tmp_path / "admin"),
+        RECONCILER_PASSWORD_FILE=str(tmp_path / "reconciler"),
+        SETUP_REVISION="2",
+    ).items():
+        monkeypatch.setenv(key, value)
+
+    def run(annotations, wait_error=None):
+        kube = FakeKube({setup.ADMIN_SECRET: annotations})
+        kube.values = lambda: {}
+        waits = []
+
+        class Xnat:
+            def __init__(self, url, password):
+                pass
+
+            def wait(self):
+                waits.append(1)
+                if wait_error:
+                    raise wait_error("refused")
+
+        monkeypatch.setattr(setup, "Kube", lambda: kube)
+        monkeypatch.setattr(setup, "Xnat", Xnat)
+        for step in (
+            "container_service",
+            "site_anonymization",
+            "dicom_scp",
+            "reconciler_account",
+        ):
+            monkeypatch.setattr(setup, step, lambda *a: None)
+        return setup.main(), kube, waits
+
+    return run
+
+
+def test_no_admin_sign_in_after_a_refusal_in_the_same_revision(main_env):
+    code, kube, waits = main_env({setup.ADMIN_REFUSED: "2"})
+    assert (code, waits, kube.events) == (1, [], [])
+
+
+def test_a_refusal_is_noted_with_the_revision(main_env):
+    code, kube, waits = main_env({}, wait_error=setup.AdminRefused)
+    assert code == 1 and waits == [1]
+    assert kube.secrets[setup.ADMIN_SECRET] == {setup.ADMIN_REFUSED: "2"}
+
+
+def test_other_wait_failures_note_nothing(main_env):
+    code, kube, _ = main_env({}, wait_error=setup.SetupError)
+    assert code == 1 and kube.events == []
+
+
+def test_a_new_revision_signs_in_and_clears_the_old_refusal(main_env):
+    code, kube, waits = main_env({setup.ADMIN_REFUSED: "1"})
+    assert code == 0 and waits == [1]
+    assert kube.secrets[setup.ADMIN_SECRET] == {}
+
+
+def test_the_job_mounts_and_may_annotate_the_scripts_secrets():
+    docs = [d for d in yaml.safe_load_all((SETUP.parent / "job.yaml").read_text()) if d]
+    role = next(d for d in docs if d["kind"] == "Role")
+    job = next(d for d in docs if d["kind"] == "Job")
+    secrets = {setup.ADMIN_SECRET, setup.RECONCILER_SECRET}
+    rule = next(r for r in role["rules"] if r["resources"] == ["secrets"])
+    assert set(rule["resourceNames"]) == secrets and set(rule["verbs"]) == {
+        "get",
+        "patch",
+    }
+    mounted = {
+        v["secret"]["secretName"]
+        for v in job["spec"]["template"]["spec"]["volumes"]
+        if "secret" in v
+    }
+    assert mounted == secrets
+
+
+@pytest.mark.parametrize(
+    "value", [True, False, None, "true", "True", "yes", "on", "1", 1, 0, "no", "", "x"]
+)
+def test_to_bool_is_ansibles(value):
+    assert setup.to_bool(value) == ar.ansible_bool(value)

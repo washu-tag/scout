@@ -48,7 +48,7 @@ def generated() -> dict:
 def role_render(kind_dir: str, name: str) -> str:
     """What the role renders with VALUES and XNAT on (rule receivers dropped, as the
     tool does)."""
-    text = g.render(kind_dir, name + ".json.j2", VALUES, xnat=True)
+    text = g.render(kind_dir, name + ".json.j2", VALUES)
     return g.strip_receivers(text, name) if kind_dir == "alerts" else text
 
 
@@ -143,7 +143,7 @@ def test_matches_the_ansible_template_lookup(tmp_path):
             ],
         }
     ]
-    ctx = g.context(VALUES, xnat=True)
+    ctx = g.context(VALUES)
     ctx.update(out=str(tmp_path), role=str(g.ROLE), grafana_alert_contact_point="slack")
     (tmp_path / "play.yaml").write_text(yaml.safe_dump(play))
     (tmp_path / "vars.json").write_text(json.dumps(ctx))

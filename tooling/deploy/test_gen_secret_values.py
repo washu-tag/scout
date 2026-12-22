@@ -396,11 +396,8 @@ def test_every_component_has_a_fixture():
     assert set(fixture) == names
     for name, entry in fixture.items():
         assert set(entry) == {"cluster_vars", "secret_values"}, name
-        contract = load_contract(DEFAULT_REQUIRED)
-        contract.update(
-            load_contract(gen_cluster_vars.component_list(DEFAULT_REQUIRED, name))
-        )
-        assert set(entry["secret_values"]) <= set(contract), name
+        own = load_contract(gen_cluster_vars.component_list(DEFAULT_REQUIRED, name))
+        assert set(entry["secret_values"]) <= set(CONTRACT) | set(own), name
 
 
 @pytest.mark.parametrize(

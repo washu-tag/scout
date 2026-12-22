@@ -232,13 +232,17 @@ the dev options. XNAT's session timeout is Scout's fixed 8 hours.
 changing only what differs: it registers the container service's Kubernetes backend
 when `containerService` is on, sets the site anonymization script and switch, creates or
 updates the DICOM SCP receivers (it leaves unlisted ones alone), and creates or repairs
-the reconciler's own XNAT account, restarting the reconciler after a repair. It reads
-the settings from `xnat-defaults` and `xnat-site-values`, merged as Helm merges them. It
-runs when XNAT first comes up and again when the artifact changes it, but not when only
+the reconciler's own XNAT account, then restarts the reconciler. It reads the settings
+from `xnat-defaults` and `xnat-site-values`, merged as Helm merges them. It runs when XNAT
+first comes up and again when the artifact changes it, but not when only
 `xnat-site-values` changes: after changing a `scout.*` setting, bump the cluster-var
-`xnat_setup_revision` (default `1`). It signs in as admin at most 5 times a run, and a
-failed run stays failed rather than retrying into XNAT's lock (20 refused sign-ins); read
-`kubectl -n <xnat namespace> logs job/xnat-setup`, fix, then bump the revision.
+`xnat_setup_revision` (default `1`). XNAT locks an account after 20 refused sign-ins, so
+the Job signs in as admin at most 5 times a run, a failed run stays failed, and after a
+refused admin sign-in no run tries again until the revision changes. Read
+`kubectl -n <xnat namespace> logs job/xnat-setup`, fix, then bump the revision. A
+restart the Job couldn't finish stays due on the next run (the role's `restart-pending`
+annotation on `xnat-role-reconciler-xnat`). The reconciler doesn't wait for the Job, so a
+failed run doesn't hold back its upgrades.
 
 **Rotation.** The Secrets reach XNAT only when its pod restarts (`kubectl -n <xnat
 namespace> rollout restart statefulset xnat`). `xnat_postgres_password` seeds the

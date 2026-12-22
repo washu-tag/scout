@@ -1,11 +1,7 @@
 # The Ansible xnat and xnat_role_reconciler roles' post-deploy REST API steps
-# (xnat_setup.py): the container service backend, site anonymization, the DICOM SCP
-# receivers and the role reconciler's XNAT account. It reads the XNAT release's values
-# ConfigMaps, so a site sets these in xnat-site-values under `scout:`.
-#
-# A Job runs once per spec: a new package or a bump of xnat_setup_revision reruns it.
-# backoffLimit 0 and no TTL, so a failed run stays failed rather than retrying admin's
-# password into XNAT's lock.
+# (xnat_setup.py), set under `scout:` in xnat-site-values. A new package or a bump of
+# xnat_setup_revision reruns it; backoffLimit 0 keeps a failed run from retrying into
+# XNAT's sign-in lock (deploy/README.md, XNAT).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -20,6 +16,11 @@ rules:
     resources: [configmaps]
     resourceNames: [xnat-defaults, xnat-site-values]
     verbs: [get]
+  # The admin-refused and restart-pending annotations (xnat_setup.py).
+  - apiGroups: ['']
+    resources: [secrets]
+    resourceNames: [xnat-admin, xnat-role-reconciler-xnat]
+    verbs: [get, patch]
   # Restarts the reconciler after it creates or repairs its XNAT account.
   - apiGroups: [apps]
     resources: [deployments]
@@ -70,16 +71,12 @@ spec:
           image: ghcr.io/washu-tag/keycloak-fragment-reconciler:latest
           command: [python3, /setup/xnat_setup.py]
           env:
-            - name: NAMESPACE
-              value: '${xnat_namespace}'
             - name: XNAT_URL
               value: http://xnat
             - name: XNAT_RELEASE
               value: xnat
             - name: SERVER_HOSTNAME
               value: '${server_hostname}'
-            - name: RECONCILER_LOGIN
-              value: xnat-role-reconciler
             - name: ADMIN_PASSWORD_FILE
               value: /secrets/admin/password
             - name: RECONCILER_PASSWORD_FILE

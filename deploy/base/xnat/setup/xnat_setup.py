@@ -8,13 +8,10 @@ xnat_role_reconciler roles do after each deploy:
   4. the role reconciler's own XNAT account, then a restart of the reconciler when the
      account was created or repaired (roles/xnat_role_reconciler/tasks/account.yaml).
 
-The settings come from the XNAT release's values: ConfigMap xnat-defaults, then the
-site's optional xnat-site-values (key values.yaml), merged as Helm merges them. Each step
-changes only what differs, so a run with nothing to do sends no write.
-
-Run once per spec change by the xnat-setup Job (base/xnat/setup). It signs in as admin at
-most ADMIN_TRIES times per run, because XNAT locks an account after 20 refused sign-ins.
-It never prints a password or a request body that carries one.
+The settings come from the XNAT release's values (xnat-defaults, then xnat-site-values),
+merged as Helm merges them, and each step changes only what differs. Run by the
+xnat-setup Job; deploy/README.md (XNAT) has the reruns and the lock safeguards. It never
+prints a password or a request body that carries one.
 """
 
 from __future__ import annotations
@@ -26,21 +23,29 @@ import ssl
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
 import yaml
 
 SA = "/var/run/secrets/kubernetes.io/serviceaccount"
-API = "https://kubernetes.default.svc"
 ADMIN_TRIES, ADMIN_DELAY = 5, 180
 READY_TRIES, READY_DELAY = 45, 20
+# The reconciler's Deployment and its XNAT login (spec.values in role-reconciler/).
 RECONCILER = "xnat-role-reconciler"
+RECONCILER_PATH = "/xapi/users/" + RECONCILER
+# The Secrets job.yaml mounts, and the annotations this script keeps on them.
+ADMIN_SECRET, RECONCILER_SECRET = "xnat-admin", "xnat-role-reconciler-xnat"
+ADMIN_REFUSED = "xnat-setup.scout.xnat.org/admin-refused-in-revision"
+RESTART_PENDING = "xnat-role-reconciler.scout.xnat.org/restart-pending"
 
 
 class SetupError(Exception):
     """A step failed; the message never holds a secret."""
+
+
+class AdminRefused(SetupError):
+    """XNAT refused admin's password."""
 
 
 def log(msg: str) -> None:
@@ -139,11 +144,11 @@ def cs_config(release: str, settings: dict) -> dict:
     }
 
 
-def account_repairs(login: str, account, roles, signin_status: str) -> list:
+def account_repairs(account, roles, signin_status: str) -> list:
     """The repairs the reconciler's account needs, by XNAT's answers (filter
     xnat_role_reconciler_needed_repairs). An answer that cannot be read keeps the
     request: sending it again is safe."""
-    path = "/xapi/users/" + urllib.parse.quote(login, safe="")
+    path = RECONCILER_PATH
     account = account if isinstance(account, dict) else {}
     repairs = []
     if not (account.get("enabled") is True and account.get("verified") is True):
@@ -199,12 +204,20 @@ def receiver_problems(receivers, service_receivers) -> list:
 # --- I/O --------------------------------------------------------------------------------
 
 
-def http(method, url, body=None, headers=None, context=None, timeout=30):
+def http(
+    method,
+    url,
+    body=None,
+    headers=None,
+    context=None,
+    timeout=30,
+    content_type="application/json",
+):
     """(status, text); status 0 when nothing answered."""
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
     if data is not None:
-        req.add_header("Content-Type", "application/json")
+        req.add_header("Content-Type", content_type)
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
             return resp.status, resp.read().decode("utf-8", "replace")
@@ -215,25 +228,22 @@ def http(method, url, body=None, headers=None, context=None, timeout=30):
 
 
 class Kube:
-    def __init__(self, namespace: str):
-        self.ns = namespace
+    def __init__(self):
+        with open(SA + "/namespace") as fh:
+            self.ns = fh.read().strip()
+        self.api = "https://{}:{}".format(
+            os.environ["KUBERNETES_SERVICE_HOST"], os.environ["KUBERNETES_SERVICE_PORT"]
+        )
         self.ctx = ssl.create_default_context(cafile=SA + "/ca.crt")
 
     def call(self, method, path, body=None, content_type="application/json"):
+        """(status, object); the object is {} unless the call succeeded."""
         with open(SA + "/token") as fh:
-            token = fh.read().strip()
-        headers = {"Authorization": "Bearer " + token}
-        if body is not None:
-            headers["Content-Type"] = content_type
-        data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(
-            API + path, data=data, method=method, headers=headers
+            headers = {"Authorization": "Bearer " + fh.read().strip()}
+        status, text = http(
+            method, self.api + path, body, headers, self.ctx, content_type=content_type
         )
-        try:
-            with urllib.request.urlopen(req, timeout=30, context=self.ctx) as resp:
-                return resp.status, json.loads(resp.read() or b"{}")
-        except urllib.error.HTTPError as err:
-            return err.code, {}
+        return status, json.loads(text or "{}") if status == 200 else {}
 
     def values(self) -> dict:
         merged = {}
@@ -252,6 +262,27 @@ class Kube:
                 yaml.safe_load(cm.get("data", {}).get("values.yaml") or "") or {},
             )
         return merged
+
+    def annotations(self, secret: str) -> dict:
+        status, obj = self.call(
+            "GET", "/api/v1/namespaces/{}/secrets/{}".format(self.ns, secret)
+        )
+        if status != 200:
+            raise SetupError("cannot read Secret {} (HTTP {})".format(secret, status))
+        return (obj.get("metadata") or {}).get("annotations") or {}
+
+    def annotate(self, secret: str, key: str, value) -> None:
+        """Set an annotation on a Secret, or remove it with None. Flux leaves it alone,
+        since it is not in the Secret's manifest."""
+        path = "/api/v1/namespaces/{}/secrets/{}?fieldManager=xnat-setup".format(
+            self.ns, secret
+        )
+        patch = {"metadata": {"annotations": {key: value}}}
+        status, _ = self.call("PATCH", path, patch, "application/merge-patch+json")
+        if status != 200:
+            raise SetupError(
+                "cannot annotate Secret {} (HTTP {})".format(secret, status)
+            )
 
     def restart(self, deployment: str) -> None:
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -276,13 +307,26 @@ class Kube:
             log("restarted " + deployment)
 
 
+def basic(user: str, password: str) -> str:
+    return "Basic " + base64.b64encode((user + ":" + password).encode()).decode()
+
+
 class Xnat:
     def __init__(self, url: str, password: str):
         self.url = url.rstrip("/")
-        self.auth = "Basic " + base64.b64encode(("admin:" + password).encode()).decode()
+        self.auth = basic("admin", password)
 
-    def call(self, method, path, body=None, auth=None):
-        return http(method, self.url + path, body, {"Authorization": auth or self.auth})
+    def call(self, method, path, body=None):
+        return http(method, self.url + path, body, {"Authorization": self.auth})
+
+    def signin_status(self, auth: str) -> int:
+        """One sign-in; each refusal counts toward XNAT's lock of that account."""
+        return http(
+            "GET",
+            self.url + "/xapi/users/username",
+            headers={"Authorization": auth},
+            timeout=10,
+        )[0]
 
     def send(self, req: dict, secret_body: dict | None = None):
         """Send one planned request as admin; fail unless 2xx or an allowed status."""
@@ -295,17 +339,18 @@ class Xnat:
         detail = "" if req.get("secret") else ": " + " ".join(text.split())[:300]
         raise SetupError("{}: HTTP {}{}".format(req["label"], status, detail))
 
-    def get_json(self, label, path, kind):
+    def get_json(self, label, path, kind, required=True):
+        """The answer as ``kind``; when not ``required``, None if it can't be read."""
         status, text = self.call("GET", path)
-        if status != 200:
-            raise SetupError("{}: HTTP {}".format(label, status))
         try:
-            body = json.loads(text)
+            body = json.loads(text) if status == 200 else None
         except ValueError:
-            raise SetupError("{}: the answer is not JSON".format(label))
-        if not isinstance(body, kind):
-            raise SetupError("{}: unexpected answer".format(label))
-        return body
+            body = None
+        if isinstance(body, kind):
+            return body
+        if not required:
+            return None
+        raise SetupError("{}: HTTP {}, unexpected answer".format(label, status))
 
     def wait(self) -> None:
         for _ in range(READY_TRIES):
@@ -324,15 +369,10 @@ class Xnat:
         for attempt in range(ADMIN_TRIES):
             if attempt:
                 time.sleep(ADMIN_DELAY)
-            status = http(
-                "GET",
-                self.url + "/xapi/users/username",
-                headers={"Authorization": self.auth},
-                timeout=10,
-            )[0]
+            status = self.signin_status(self.auth)
             if status == 200:
                 return
-        raise SetupError(
+        raise (AdminRefused if status == 401 else SetupError)(
             "XNAT did not accept admin with the xnat-admin Secret's password in {} tries "
             "(last HTTP status {}). 401 means admin does not exist yet or has another "
             "password in XNAT; set xnat_admin_password to admin's password, then bump "
@@ -387,44 +427,40 @@ def dicom_scp(xnat: Xnat, receivers: list) -> None:
         xnat.send(req)
 
 
-def reconciler_account(
-    xnat: Xnat, kube: Kube, login: str, password: str, host: str
-) -> None:
-    if login == "admin":
-        raise SetupError("the reconciler's XNAT login must not be admin")
+def reconciler_account(xnat: Xnat, kube: Kube, password: str, host: str) -> None:
     logins = xnat.get_json("list logins", "/xapi/users", list)
     if not logins:
         # XNAT answers [] when its query fails; the list always holds admin.
         raise SetupError(
             "XNAT answered its list of logins with an empty list; no change made"
         )
-    path = "/xapi/users/" + urllib.parse.quote(login, safe="")
-    exists, signin = login in logins, ""
+    exists, signin = RECONCILER in logins, ""
+    restart = RESTART_PENDING in kube.annotations(RECONCILER_SECRET)
+
+    def restart_due():
+        # Noted before the first write, so a run that fails after it still restarts.
+        nonlocal restart
+        if not restart:
+            kube.annotate(RECONCILER_SECRET, RESTART_PENDING, "true")
+            restart = True
+
     if exists:
         rows = xnat.get_json(
             "read the reconciler account's auth links",
-            "/xapi/users/authDetails/{}/".format(urllib.parse.quote(login, safe="")),
+            "/xapi/users/authDetails/{}/".format(RECONCILER),
             list,
         )
         if any(row.get("authMethod") != "localdb" for row in rows):
             raise SetupError(
                 "the XNAT account {} is linked to an SSO identity, so it belongs to that "
-                "identity's user and must not become the reconciler's account".format(
-                    login
-                )
+                "identity's user and must not become the reconciler's "
+                "account".format(RECONCILER)
             )
         # One sign-in with the reconciler's credentials: a refusal means its password
         # changed, so the reconciler sits in its credentials stop until restarted.
-        own = "Basic " + base64.b64encode((login + ":" + password).encode()).decode()
-        signin = str(
-            http(
-                "GET",
-                xnat.url + "/xapi/users/username",
-                headers={"Authorization": own},
-                timeout=10,
-            )[0]
-        )
+        signin = str(xnat.signin_status(basic(RECONCILER, password)))
     else:
+        restart_due()
         xnat.send(
             dict(
                 label="create the reconciler's XNAT account",
@@ -433,27 +469,25 @@ def reconciler_account(
                 secret=True,
             ),
             secret_body={
-                "username": login,
+                "username": RECONCILER,
                 "password": password,
-                "email": "{}@{}".format(login, host),
+                "email": "{}@{}".format(RECONCILER, host),
                 "firstName": "XNAT role",
                 "lastName": "reconciler",
                 "enabled": True,
                 "verified": True,
             },
         )
-    status, text = xnat.call("GET", path)
-    account = json.loads(text) if status == 200 and text.startswith("{") else None
-    status, text = xnat.call("GET", path + "/roles")
-    roles = json.loads(text) if status == 200 and text.startswith("[") else None
-    repairs = account_repairs(login, account, roles, signin)
+    account = xnat.get_json("", RECONCILER_PATH, dict, required=False)
+    roles = xnat.get_json("", RECONCILER_PATH + "/roles", list, required=False)
+    repairs = account_repairs(account, roles, signin)
+    if repairs:
+        restart_due()
     for req in repairs:
-        if req.get("secret"):
-            xnat.send(req, secret_body={"password": password})
-        else:
-            xnat.send(req)
-    if not exists or repairs:
+        xnat.send(req, {"password": password} if req.get("secret") else None)
+    if restart:
         kube.restart(RECONCILER)
+        kube.annotate(RECONCILER_SECRET, RESTART_PENDING, None)
     else:
         log("the reconciler's XNAT account needs no change")
 
@@ -468,7 +502,7 @@ def read_secret(path: str) -> str:
 
 def main() -> int:
     try:
-        kube = Kube(os.environ["NAMESPACE"])
+        kube = Kube()
         values = kube.values()
         scout = values.get("scout") or {}
         receivers = scout.get("dicomScpReceivers") or []
@@ -480,14 +514,27 @@ def main() -> int:
         xnat = Xnat(
             os.environ["XNAT_URL"], read_secret(os.environ["ADMIN_PASSWORD_FILE"])
         )
-        xnat.wait()
+        revision = os.environ["SETUP_REVISION"]
+        refused = kube.annotations(ADMIN_SECRET).get(ADMIN_REFUSED)
+        if refused == revision:
+            raise SetupError(
+                "XNAT refused admin's password in an earlier run of xnat_setup_revision "
+                "{}, so this run tries no sign-in. Set xnat_admin_password to admin's "
+                "password in XNAT, then bump xnat_setup_revision.".format(revision)
+            )
+        try:
+            xnat.wait()
+        except AdminRefused:
+            kube.annotate(ADMIN_SECRET, ADMIN_REFUSED, revision)
+            raise
+        if refused is not None:
+            kube.annotate(ADMIN_SECRET, ADMIN_REFUSED, None)
         container_service(xnat, values, os.environ["XNAT_RELEASE"])
         site_anonymization(xnat, scout.get("siteAnonymization") or {})
         dicom_scp(xnat, receivers)
         reconciler_account(
             xnat,
             kube,
-            os.environ["RECONCILER_LOGIN"],
             read_secret(os.environ["RECONCILER_PASSWORD_FILE"]),
             os.environ["SERVER_HOSTNAME"],
         )

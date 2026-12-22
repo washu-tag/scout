@@ -1,9 +1,6 @@
 # The XNAT role reconciler (ADR 0044, 0049): keeps XNAT site roles, and with account sync
-# its accounts, in step with Keycloak groups. Its XNAT account is the xnat-setup Job's to
-# create and repair, before this starts (an unknown login stops it for 6 hours).
-#
-# A site's mappings, dryRun and accountSync go in ConfigMap xnat-role-reconciler-site-values
-# (key values.yaml); the chart's defaults are the role's.
+# its accounts, in step with Keycloak groups. The xnat-setup Job creates and repairs its
+# XNAT account, then restarts it. Site values: deploy/README.md (XNAT).
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:

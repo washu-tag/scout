@@ -100,11 +100,11 @@ class GenError(Exception):
     """A template could not be rendered into Flux-safe content."""
 
 
-def context(values: dict | None = None, xnat: bool = False) -> dict:
-    """Template vars: sentinels for site vars (or concrete ``values``, for tests), with
-    ``enable_xnat`` on for the xnat component's templates."""
+def context(values: dict | None = None) -> dict:
+    """Template vars: sentinels for site vars (or concrete ``values``, for tests).
+    ``enable_xnat`` is on: only the xnat component's templates read it."""
     common = ar.defaults("scout_common")
-    ctx = dict(STATIC, enable_xnat=xnat)
+    ctx = dict(STATIC, enable_xnat=True)
     ctx.update({k: common[k] for k in COMMON_STATIC})
     for role_var, cluster_var in CLUSTER_VARS.items():
         ctx[role_var] = (
@@ -113,9 +113,7 @@ def context(values: dict | None = None, xnat: bool = False) -> dict:
     return ctx
 
 
-def render(
-    kind_dir: str, name: str, values: dict | None = None, xnat: bool = False
-) -> str:
+def render(kind_dir: str, name: str, values: dict | None = None) -> str:
     """Render one template the way the role does (sentinels unless ``values``)."""
     env = ar.environment(
         loader=jinja2.FileSystemLoader(str(ROLE / "templates" / kind_dir)),
@@ -123,7 +121,7 @@ def render(
         variable_end_string="%]",
     )
     try:
-        return env.get_template(name).render(context(values, xnat))
+        return env.get_template(name).render(context(values))
     except jinja2.UndefinedError as e:
         raise GenError(
             "{}/{}: {} (map it in CLUSTER_VARS or STATIC)".format(kind_dir, name, e)
@@ -167,7 +165,7 @@ def generate(xnat: bool = False) -> dict:
     for kind_dir, label in KINDS.items():
         for tpl in templates(kind_dir, xnat):
             name = tpl.name[: -len(".json.j2")]
-            text = render(kind_dir, tpl.name, xnat=xnat)
+            text = render(kind_dir, tpl.name)
             if kind_dir == "alerts":
                 text = strip_receivers(text, tpl.name)
             rel = "{}/{}.json".format(kind_dir, name)
