@@ -399,95 +399,6 @@
   border-bottom: 0;
 }
 
-/* Subject: sessions in date order, with the time between them */
-.tline {
-  list-style: none;
-  margin: 0;
-  padding: 14px 0 2px;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(136px, 1fr);
-  overflow-x: auto;
-}
-.tline li {
-  position: relative;
-  display: flex;
-}
-.tline li::before {
-  content: '';
-  position: absolute;
-  top: 21px;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: var(--line);
-}
-.tline li:first-child::before {
-  left: 50%;
-}
-.tline li:last-child::before {
-  right: 50%;
-}
-.tline li:only-child::before {
-  display: none;
-}
-.tline-gap {
-  position: absolute;
-  z-index: 1;
-  top: 12px;
-  left: 0;
-  transform: translateX(-50%);
-  padding: 0 6px;
-  background: var(--bar);
-  font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.tline-stop {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 14px 10px 8px;
-  border: 0;
-  border-radius: 12px;
-  background: transparent;
-  text-align: center;
-  cursor: pointer;
-  color: var(--ink);
-}
-.tline-stop:hover {
-  background: var(--hover);
-}
-.tline-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 999px;
-  background: var(--btn);
-  box-shadow: 0 0 0 3px var(--bar);
-  margin-top: -1px;
-}
-.tline li.last .tline-dot {
-  box-shadow:
-    0 0 0 3px var(--bar),
-    0 0 0 5px var(--indigo-line);
-}
-.tline-date {
-  font-size: 13px;
-  font-weight: 600;
-}
-.tline-note {
-  font-size: 13px;
-  line-height: 1.35;
-  color: var(--muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
 .latest {
   display: flex;
   flex-direction: column;
@@ -607,6 +518,7 @@ button.d-subject {
 }
 .srow .scan-name {
   display: block;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 640px) {
   .srow {

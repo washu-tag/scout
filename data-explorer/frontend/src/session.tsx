@@ -256,16 +256,24 @@ export const maySetQuality = (ctx: Ctx, session: Session) => {
   return role === 'owner' || role === 'member';
 };
 
+const qualityOf = (ctx: Ctx, session: Session, scan: Scan) =>
+  ctx.quality[session.id + '/' + scan.id] || scan.quality || '';
+
+export function QualityPill({ ctx, session, scan }: { ctx: Ctx; session: Session; scan: Scan }) {
+  const q = qualityOf(ctx, session, scan);
+  if (!q) return null;
+  return (
+    <Pill tone={QTONE[q] || 'slate'}>
+      <span>{q[0].toUpperCase() + q.slice(1)}</span>
+    </Pill>
+  );
+}
+
 export function QualitySelect({ ctx, session, scan }: { ctx: Ctx; session: Session; scan: Scan }) {
   const sessionId = session.id;
-  const q = ctx.quality[sessionId + '/' + scan.id] || scan.quality || '';
+  const q = qualityOf(ctx, session, scan);
   if (!q) return null;
-  if (!maySetQuality(ctx, session))
-    return (
-      <Pill tone={QTONE[q] || 'slate'}>
-        <span>{q[0].toUpperCase() + q.slice(1)}</span>
-      </Pill>
-    );
+  if (!maySetQuality(ctx, session)) return <QualityPill ctx={ctx} session={session} scan={scan} />;
   return (
     <span onClick={(ev) => ev.stopPropagation()}>
       <label className="sr" htmlFor={`q-${sessionId}-${scan.id}`}>
@@ -501,7 +509,7 @@ export function SessionDetail({
                       {marks && <span className="badge tl">{marks}</span>}
                     </span>
                     <span className="row-main">
-                      <span className="trunc scan-name">
+                      <span className="scan-name">
                         {s.id}
                         {' · '}
                         {s.desc}
@@ -509,7 +517,7 @@ export function SessionDetail({
                       <span className="row-l2 num">{sub.join(' · ')}</span>
                     </span>
                   </button>
-                  <QualitySelect ctx={ctx} session={session} scan={s} />
+                  <QualityPill ctx={ctx} session={session} scan={s} />
                   <button
                     className="btn ghost sm icon"
                     aria-label={`DICOM header of scan ${s.id}`}

@@ -34,6 +34,15 @@ async function open() {
   return api;
 }
 
+// A field password managers should leave alone, each told by its own attribute.
+function expectNoFill(input: HTMLElement) {
+  expect(input).toHaveAttribute('autocomplete', 'off');
+  expect(input).toHaveAttribute('data-1p-ignore');
+  expect(input).toHaveAttribute('data-lpignore', 'true');
+  expect(input).toHaveAttribute('data-bwignore');
+  expect(input).toHaveAttribute('data-form-type', 'other');
+}
+
 async function openInWorklist(api: Api, me: Me, worklist: string, session: string) {
   render(<App api={api} me={me} />);
   const card = await screen.findByText(worklist, {}, { timeout: 3000 });
@@ -71,9 +80,7 @@ describe('the sample site', () => {
 
     await act(async () => fireEvent.click(within(subjects).getByText('PN-0022')));
     expect(await screen.findByText('Sessions over time')).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('list', { name: 'Sessions over time' })).getAllByText('CT').length,
-    ).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: /, CT, / }).length).toBeGreaterThan(0);
     expect(screen.getByText(about, { selector: '.p-about' })).toBeInTheDocument();
 
     const sessions = screen.getByRole('listbox', { name: 'Sessions' });
@@ -86,6 +93,35 @@ describe('the sample site', () => {
     expect(
       await screen.findByRole('region', { name: 'Files' }, { timeout: 3000 }),
     ).toBeInTheDocument();
+  });
+
+  it("lists a session's scans with their quality but no way to change it, which the scan page keeps", async () => {
+    history.pushState(null, '', '/');
+    await open();
+    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(project));
+    await screen.findByRole('region', { name: 'Latest exams' }, { timeout: 3000 });
+    const subjects = screen.getByRole('listbox', { name: 'Subjects' });
+    await act(async () =>
+      fireEvent.click(await within(subjects).findByText('PN-0022', {}, { timeout: 3000 })),
+    );
+    const sessions = await screen.findByRole('listbox', { name: 'Sessions' }, { timeout: 3000 });
+    const [session] = await within(sessions).findAllByRole('option', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(session));
+    const scans = await screen.findByRole('list', { name: 'Scans' }, { timeout: 3000 });
+    const rows = await within(scans).findAllByRole('listitem', {}, { timeout: 3000 });
+    expect(screen.queryByRole('combobox', { name: /^Quality of scan / })).toBeNull();
+    for (const row of rows) {
+      expect(within(row).getByText(/^(Usable|Questionable|Unusable)$/)).toBeInTheDocument();
+      expect(row.querySelector('.scan-name')).not.toHaveClass('trunc');
+    }
+
+    const first = within(rows[0]).getByRole('button', { name: /^Show scan / });
+    const id = first.getAttribute('aria-label')!.replace(/^Show scan (\S+), .*$/, '$1');
+    await act(async () => fireEvent.doubleClick(first));
+    expect(
+      await screen.findByRole('combobox', { name: `Quality of scan ${id}` }, { timeout: 3000 }),
+    ).toBeEnabled();
   });
 
   it("finds sessions from any page, in the open project's sessions on a project page", async () => {
@@ -580,6 +616,19 @@ describe('the sample site', () => {
     await within(panel).findAllByRole('button', { name: /^Scan \S+, / }, { timeout: 3000 });
     expect(screen.getAllByRole('list', { name: 'Scans' })).toHaveLength(1);
     expect(screen.queryByRole('tablist', { name: 'Session sections' })).not.toBeInTheDocument();
+  });
+
+  it("tells password managers to leave a worklist's Share field alone", async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    const [s] = await someSessions(api, 1);
+    await api.createList({ name: 'Shared QC', kind: 'qc', items: [{ session: s.id }] });
+    render(<App api={api} me={me} />);
+    const card = await screen.findByText('Shared QC', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(card));
+    const share = await screen.findByRole('button', { name: /Share$/ }, { timeout: 3000 });
+    await act(async () => fireEvent.click(share));
+    expectNoFill(await screen.findByPlaceholderText('Add people by name or username'));
   });
 
   it("lists a session worked in scan QC among Home's recent sessions", async () => {
@@ -1488,6 +1537,21 @@ describe('the live site', () => {
     expect(within(found).queryByText('Jane Doe')).toBeNull();
   });
 
+  it("tells password managers to leave a project's Add people field alone", async () => {
+    server({
+      'GET /api/projects/P1/people': {
+        people: [{ login: 'jane_wustl.edu', name: 'Jane Doe', email: '', role: 'owner' }],
+      },
+      'GET /api/projects/P1/access': { requests: [] },
+    });
+    history.pushState(null, '', '/p/P1/people');
+    const jane = { ...me, username: 'jane@wustl.edu', xnatLogin: 'jane_wustl.edu' };
+    render(<App api={liveApi()} me={jane} />);
+    const add = await screen.findByRole('button', { name: 'Add people' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(add));
+    expectNoFill(screen.getByPlaceholderText('Name or username'));
+  });
+
   it('names the session types XNAT could not search, in Find and a project', async () => {
     server({
       'POST /api/find': { ...found('t1', [E3]), partial: ['xnat:ctSessionData'] },
@@ -1910,6 +1974,7 @@ describe('each view reads its own data', () => {
     ).toBeInTheDocument();
     const dots = await screen.findAllByRole('button', { name: /, CT, CT CHEST WO CONTRAST$/ });
     expect(dots).toHaveLength(4);
+    expect(screen.queryByRole('list', { name: 'Sessions over time' })).not.toBeInTheDocument();
     await act(async () => fireEvent.click(dots[0]));
     expect(await screen.findByRole('list', { name: 'Scans' }, { timeout: 3000 })).toBeVisible();
   });
