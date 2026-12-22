@@ -106,11 +106,22 @@ the same `scout-secret-values`, plus its own `components/xnat/required-secret-va
 | `xnat-role-reconciler-xnat` | `password` (= `xnat_role_reconciler_xnat_password`) | the role reconciler's local XNAT account, which the `xnat-setup` Job creates and keeps at this password |
 | `xnat-role-reconciler-keycloak` | `client-secret` (= `keycloak_xnat_role_reconciler_svc_client_secret`, the realm's `xnat_role_reconciler_svc` value) | the role reconciler's Keycloak client |
 
+## data-generator (the optional data-generator component, on-prem only)
+Site-provided, not from `scout-secret-values`: the keys are whatever environment variables
+the site's LLM provider needs.
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `data-generator-secret-values` (`${scout_data_namespace}`, optional) | `values.yaml`: `env.secrets.<NAME>: <value>`, one per environment variable (Ansible's `data_generator_secrets`) | the `data-generator` release's last `valuesFrom`; the chart copies them into its own `data-generator-auth` Secret, which the workers read as environment variables |
+
+Label it `reconcile.fluxcd.io/watch: Enabled` so a change upgrades the release at once,
+then restart the Deployment: the workers read the keys only at start.
+
 ## Not site-provided (generated in-cluster or shipped, listed so they aren't double-provisioned)
 - `trino-tls`: cert-manager `Certificate`
 - `superset-config`: rendered config (CI / chart), not credentials
 - `oauth2-proxy-logo`: the sign-in logo, a `secretGenerator` in `base/oauth2-proxy`
 - `${postgres_cluster_name}-{ca,server,replication,app}`: minted by the CNPG operator
+- `data-generator-auth` (in `${scout_data_namespace}`): the data-generator chart's own Secret, rendered from `env.secrets` (above)
 - `hub` (in `${scout_analytics_namespace}`): the jupyterhub chart's own Secret, holding the cookie secret and the auth-state CryptKeeper key it generates once and keeps (adapt-dev's `jupyterhub-secrets` `cryptKey` is unused here)
 
 ## On-prem: the values Secret

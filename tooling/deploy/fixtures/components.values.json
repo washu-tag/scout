@@ -1,4 +1,12 @@
 {
+  "data-generator": {
+    "cluster_vars": {},
+    "secret_values": {}
+  },
+  "gpu": {
+    "cluster_vars": {},
+    "secret_values": {}
+  },
   "xnat": {
     "cluster_vars": {
       "keycloak_enable_xnat": "true"

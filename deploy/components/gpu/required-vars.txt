@@ -1,0 +1,2 @@
+# The gpu component's cluster-vars (deploy/README.md, "Optional components"): none of its
+# own. The operator runs in the base's ${scout_operators_namespace}.

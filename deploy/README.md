@@ -273,6 +273,52 @@ file goes away, so the 17 rules stay, and "Checks Stopped" fires until they are 
 reconciler's XNAT account stays enabled with Administrator; if XNAT keeps running,
 disable it (`PUT /xapi/users/xnat-role-reconciler/enabled/false` as admin).
 
+### GPU (`components/gpu`, on-prem)
+What the Ansible `gpu-operator` role deploys for a site with `gpu_workers`: the NVIDIA GPU
+Operator release `gpu-operator` in `${scout_operators_namespace}`, with its container
+toolkit pointed at k3s's containerd. The operator's ClusterPolicy runs the driver,
+toolkit, device plugin and DCGM exporter only on the nodes node-feature-discovery finds
+a GPU on. Turning it off uninstalls the release and its operands; the operator's CRDs
+stay.
+
+| Ansible variable | Where |
+| --- | --- |
+| `gpu_operator_values` | `gpu-operator-site-values`, merged over `gpu-operator-defaults` (the role's default) where Ansible replaced it |
+| `gpu_operator_namespace` | fixed to `${scout_operators_namespace}`, the role's default |
+
+The GPU nodes themselves stay with node provisioning (Ansible's `k3s` role today): the
+NVIDIA container toolkit packages and `default-runtime: nvidia` in
+`/etc/rancher/k3s/config.yaml` on each, and on a multi-node cluster the
+`nvidia.com/gpu=present:NoSchedule` taint (`enable_gpu_node_taint`). The bases' GPU
+workloads already tolerate it (MinIO's pool, JupyterHub's notebooks and image puller); pin
+notebooks to the GPU node with `singleuser.nodeSelector` (see
+[JupyterHub site values](#jupyterhub-site-values)). Not in the artifact yet: air-gapped
+sites (the chart comes from nvidia.github.io, the operands from nvcr.io).
+
+**Adopting an Ansible site.** Flux takes over the release `gpu-operator` in place. Copy a
+site's own `gpu_operator_values` into `gpu-operator-site-values` first, setting
+`toolkit.env` too if the site left it out (Ansible then sent none).
+
+### Data generator (`components/data-generator`, on-prem)
+What the Ansible `data-generator` role deploys: the release `data-generator` in
+`${scout_data_namespace}`, whose Temporal workers join the extractor's Temporal and read
+and write two directories on the node. Its chart, at the `versions.yaml` pin, and its
+image, the chart's `latest` as with Ansible, are not in the release haul. Turning it off
+uninstalls the release and leaves the directories alone.
+
+| Ansible variable | Where |
+| --- | --- |
+| `data_generator_workspace`, `data_generator_output` | the cluster-var of the same name (`gen_cluster_vars.py` defaults each to the role's) |
+| `data_generator_replicas`, `data_generator_resources`, `data_generator_java_tool_opts`, `data_generator_image_*`, `data_generator_pull_policy` | `replicaCount`, `resources`, `javaToolOptions`, `image.*` in `data-generator-site-values` |
+| `data_generator_secrets` | `env.secrets` in the `data-generator-secret-values` Secret (`required-secrets.md`) |
+| `data_generator_namespace` | fixed to `${scout_data_namespace}`, the role's default |
+
+Not in the artifact yet: air-gapped sites and `data_generator_chart_path` (a local chart).
+
+**Adopting an Ansible site.** Flux takes over the release `data-generator` in place. Put
+`data_generator_secrets` in the Secret before the first reconcile: without it the chart's
+`data-generator-auth` Secret takes the chart's placeholder key.
+
 ## Site apps
 A site's own Pluggable Apps live in its site repo, in a Kustomization beside the two site
 roots. The contract is in

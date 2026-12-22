@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 import ansible_render as ar
 from gen_cluster_vars import (
@@ -264,6 +265,30 @@ def test_a_component_adds_its_vars_with_the_ansible_role_defaults(values, requir
     # GitOps-only: the realm flag, and the xnat-setup Job's rerun knob.
     assert data["xnat_setup_revision"] == "1"
     assert set(want) == set(xnat) - {"keycloak_enable_xnat", "xnat_setup_revision"}
+
+
+def test_the_gpu_and_data_generator_defaults_are_the_roles(values, required):
+    def defaults(path):
+        cm = yaml.safe_load((REQUIRED.parent / "base" / path).read_text())
+        return yaml.safe_load(cm["data"]["values.yaml"])
+
+    gpu = ar.defaults("gpu-operator")["gpu_operator_values"]
+    assert defaults("gpu-operator/defaults.yaml") == gpu
+    role = ar.defaults("data-generator")
+    path = component_list(REQUIRED, "data-generator")
+    data = build(values, required + load_required(path), load_rules(path))
+    for key in ("data_generator_workspace", "data_generator_output"):
+        assert data[key] == role[key]
+    want = {
+        "replicaCount": role["data_generator_replicas"],
+        "resources": role["data_generator_resources_default"],
+        "javaToolOptions": role["data_generator_java_tool_opts"],
+        "volumes": [
+            {"name": "data", "hostPath": {"path": "${data_generator_workspace}"}},
+            {"name": "output", "hostPath": {"path": "${data_generator_output}"}},
+        ],
+    }
+    assert defaults("data-generator/defaults.yaml") == want
 
 
 def test_component_option_adds_its_list_and_its_rules_hold(values, tmp_path):

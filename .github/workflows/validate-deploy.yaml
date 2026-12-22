@@ -43,6 +43,9 @@ on:
       - ansible/roles/xnat/templates/site-anon-changes.json.j2
       - ansible/roles/xnat/templates/cs-config.json.j2
       - ansible/filter_plugins/xnat_role_reconciler.py
+      # The data-generator and gpu components' defaults mirror these (test_gen_cluster_vars.py).
+      - ansible/roles/data-generator/defaults/**
+      - ansible/roles/gpu-operator/defaults/**
       - scout-knowledge/**
 
 permissions:
