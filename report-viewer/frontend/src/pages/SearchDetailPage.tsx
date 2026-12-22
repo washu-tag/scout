@@ -190,33 +190,39 @@ function sortBy(key: SortKey): SortingFn<Row> {
   };
 }
 
-/** Patient, then date: how Scout lists reports. Empty values go last, and
- *  ties keep the order the rows came back in. */
+/** Patient, then date: how Scout lists reports. Dates that parse sort by time
+ *  before any that don't, empty values go last, and ties keep the order the
+ *  rows came back in. */
 function inPatientOrder(rows: Row[], columns: string[]): Row[] {
   const patient = columns.includes('scout_patient_id')
     ? ['scout_patient_id']
     : ['epic_mrn', 'patient_mpi'].filter((c) => columns.includes(c));
   const keys = columns.includes('message_dt') ? [...patient, 'message_dt'] : patient;
   if (!keys.length) return rows;
-  const empty = (v: unknown) => v === null || v === undefined || v === '';
-  const compare = (key: string, x: unknown, y: unknown): number => {
-    if (empty(x) || empty(y)) return empty(x) === empty(y) ? 0 : empty(x) ? 1 : -1;
-    if (key === 'message_dt') {
-      const a = toTimestamp(x);
-      const b = toTimestamp(y);
-      if (a !== undefined && b !== undefined) return a - b;
+  type Key = [rank: number, value: number | string];
+  const keyOf = (column: string, v: unknown): Key => {
+    if (v === null || v === undefined || v === '') return [2, ''];
+    if (column === 'message_dt') {
+      const t = toTimestamp(v);
+      if (t !== undefined) return [0, t];
     }
-    const a = String(x);
-    const b = String(y);
-    return a < b ? -1 : a > b ? 1 : 0;
+    return [1, typeof v === 'object' ? JSON.stringify(v) : String(v)];
   };
-  return [...rows].sort((a, b) => {
-    for (const key of keys) {
-      const c = compare(key, a[key], b[key]);
-      if (c) return c;
-    }
-    return 0;
-  });
+  const compare = (a: Key, b: Key): number => {
+    if (a[0] !== b[0]) return a[0] - b[0];
+    if (a[1] === b[1]) return 0;
+    return a[1] < b[1] ? -1 : 1;
+  };
+  return rows
+    .map((row) => ({ row, keys: keys.map((k) => keyOf(k, row[k])) }))
+    .sort((a, b) => {
+      for (let i = 0; i < keys.length; i++) {
+        const c = compare(a.keys[i], b.keys[i]);
+        if (c) return c;
+      }
+      return 0;
+    })
+    .map((d) => d.row);
 }
 
 const columnHelper = createColumnHelper<Row>();

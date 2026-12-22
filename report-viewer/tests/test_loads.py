@@ -11,10 +11,14 @@ from typing import Any
 import pytest
 
 from scout_report_viewer import cache, loads, progress, trino_client
+from tests.conftest import _FakeTrinoError
 from tests.test_cache import env  # noqa: F401 (fixture)
 
 _SQL = (
     "SELECT primary_report_identifier, accession_number, modality FROM reports_latest"
+)
+_SQL_SCORED = (
+    _SQL + " WHERE REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?is)stroke')"
 )
 _COLUMNS = ["primary_report_identifier", "accession_number", "modality"]
 _ROWS = [
@@ -37,6 +41,9 @@ class _Trino:
         self.calls: list[str] = []
         self.gate = threading.Event()
         self.fail: Exception | None = None
+        # The evidence query reads these, shares its first rows, then fails.
+        self.scored_rows: list[dict[str, Any]] = rows
+        self.scored_fail: Exception | None = None
 
     def release(self) -> None:
         self.gate.set()
@@ -54,6 +61,8 @@ class _Trino:
         self.calls.append(sql)
         if "LIMIT 0" in sql:
             return _COLUMNS, []
+        scored_fails = self.scored_fail is not None and "ev_source" in sql
+        rows = self.scored_rows if scored_fails else self.rows
         try:
             if progress_key:
                 progress.report(progress_key, {"state": "RUNNING", "processedRows": 7})
@@ -61,12 +70,14 @@ class _Trino:
                     progress.first_rows(
                         progress_key,
                         _COLUMNS,
-                        [[r[c] for c in _COLUMNS] for r in self.rows[:first_rows]],
+                        [[r[c] for c in _COLUMNS] for r in rows[:first_rows]],
                     )
             while not self.gate.is_set():
                 if handle is not None and handle.cancelled:
                     raise trino_client.ClientDisconnected
                 await asyncio.sleep(0.02)
+            if scored_fails:
+                raise self.scored_fail
             if self.fail is not None:
                 raise self.fail
             if progress_key:
@@ -91,10 +102,10 @@ def trino(monkeypatch) -> _Trino:
     return t
 
 
-def _create(client, auth_headers) -> dict[str, Any]:
+def _create(client, auth_headers, sql: str = _SQL) -> dict[str, Any]:
     r = client.post(
         "/api/searches",
-        json={"sql": _SQL, "defer_sample": True},
+        json={"sql": sql, "defer_sample": True},
         headers=auth_headers,
     )
     assert r.status_code == 201, r.text
@@ -149,10 +160,8 @@ def test_chat_gets_its_sample_while_the_rest_still_loads(
 def test_the_viewer_waits_on_the_load_instead_of_searching_again(
     client, auth_headers, trino, env
 ):
-    # Too new a user bundle for the result cache to keep the rows, so the
-    # viewer can get them only from the shared load.
-    env.published_ms = int(time.time() * 1000)
     sid = _create(client, auth_headers)["id"]
+    # In flight before the load finishes, so it can't be a cache hit.
     thread, out = _in_thread(
         lambda: client.get(
             f"/api/searches/{sid}/rows?progress_id=v1", headers=auth_headers
@@ -241,7 +250,6 @@ def test_a_load_stopped_by_its_pod_shutting_down_hands_over_at_once(
 def test_a_load_read_under_other_permissions_is_not_reused(
     client, auth_headers, trino, env
 ):
-    env.published_ms = int(time.time() * 1000)
     sid = _create(client, auth_headers)["id"]
     trino.release()
     client.portal.call(cache.wait_pending)
@@ -274,8 +282,10 @@ def test_the_viewer_reads_its_own_load_not_an_older_cached_result(
     assert len(out[0].json()["rows"]) == 5, "the second load's rows, not the first's"
 
 
-def test_a_failed_load_fails_chat_and_the_viewer(client, auth_headers, trino, env):
-    trino.fail = RuntimeError("Query exceeded the time limit")
+def test_a_load_whose_sql_fails_fails_chat_and_the_viewer(
+    client, auth_headers, trino, env
+):
+    trino.fail = _FakeTrinoError("SYNTAX_ERROR", "USER_ERROR")
     sid = _create(client, auth_headers)["id"]
     trino.release()
     client.portal.call(cache.wait_pending)
@@ -283,9 +293,152 @@ def test_a_failed_load_fails_chat_and_the_viewer(client, auth_headers, trino, en
     sample = client.get(f"/api/searches/{sid}/sample", headers=auth_headers)
     rows = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
 
-    assert sample.status_code == 400 and "time limit" in sample.text
-    assert rows.status_code == 502 and "time limit" in rows.text
+    assert sample.status_code == 400 and "SYNTAX_ERROR" in sample.text
+    assert rows.status_code == 502 and "SYNTAX_ERROR" in rows.text
     assert trino.scans() == 1
+
+
+def test_a_load_that_fails_for_another_reason_leaves_readers_to_rerun(
+    client, auth_headers, trino, env
+):
+    trino.fail = _FakeTrinoError("EXCEEDED_TIME_LIMIT", "INSUFFICIENT_RESOURCES")
+    sid = _create(client, auth_headers)["id"]
+    trino.release()
+    client.portal.call(cache.wait_pending)
+
+    sample = client.get(f"/api/searches/{sid}/sample", headers=auth_headers)
+    assert sample.status_code == 502, "not an error the model can fix"
+
+    trino.fail = None
+    rows = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
+    sample = client.get(f"/api/searches/{sid}/sample", headers=auth_headers)
+    assert rows.status_code == 200 and len(rows.json()["rows"]) == 25
+    assert sample.status_code == 200 and len(sample.json()["sample"]) == 10
+
+
+def test_a_load_whose_result_cannot_be_shared_leaves_readers_to_rerun(
+    client, auth_headers, trino, env, monkeypatch
+):
+    sid = _create(client, auth_headers)["id"]
+
+    def boom(value: Any) -> bytes:
+        raise ConnectionError("valkey write failed")
+
+    monkeypatch.setattr(cache, "_encode", boom)
+    trino.release()
+    client.portal.call(cache.wait_pending)
+
+    rows = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
+    assert rows.status_code == 200 and len(rows.json()["rows"]) == 25
+    assert trino.scans() == 2
+
+
+def test_chat_sample_follows_a_permission_change(client, auth_headers, trino, env):
+    sid = _create(client, auth_headers)["id"]
+    trino.release()
+    client.portal.call(cache.wait_pending)
+
+    env.fingerprints["alice"] = "fp-a2"
+    sample = client.get(f"/api/searches/{sid}/sample", headers=auth_headers)
+
+    assert sample.status_code == 200, sample.text
+    assert trino.calls[-1].endswith("LIMIT 10"), "read again under the new permissions"
+
+
+def test_a_load_read_before_permissions_settled_is_not_shared(
+    client, auth_headers, trino, env
+):
+    env.published_ms = int(time.time() * 1000)
+    sid = _create(client, auth_headers)["id"]
+    trino.release()
+    client.portal.call(cache.wait_pending)
+
+    sample = client.get(f"/api/searches/{sid}/sample", headers=auth_headers)
+    rows = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
+
+    assert sample.status_code == 200 and trino.calls[-2].endswith("LIMIT 10")
+    assert rows.status_code == 200 and trino.scans() == 3
+
+
+def test_a_load_that_outlives_its_lease_stops_without_publishing(
+    client, auth_headers, trino, env
+):
+    sid = _create(client, auth_headers)["id"]
+    _eventually(lambda: trino.scans() == 1)
+
+    # The lease lapses while the load still runs, as after a long stall.
+    del env.valkey.data[f"rv:v1:load:{sid}:state"]
+    client.portal.call(cache.wait_pending)
+
+    assert f"rv:v1:load:{sid}:state" not in env.valkey.data
+    trino.release()
+    rows = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
+    assert rows.status_code == 200 and trino.scans() == 2
+
+
+def test_chat_samples_the_attempt_that_loaded_the_rows(
+    client, auth_headers, trino, env
+):
+    trino.scored_rows = [
+        dict(r, primary_report_identifier=f"x{i}") for i, r in enumerate(_ROWS)
+    ]
+    trino.scored_fail = _FakeTrinoError("FUNCTION_NOT_FOUND", "USER_ERROR")
+    sid = _create(client, auth_headers, _SQL_SCORED)["id"]
+    _eventually(
+        lambda: f"rv:v1:load:{sid}:first" in env.valkey.data
+        and b"x0" in str(env.valkey.data[f"rv:v1:load:{sid}:first"]).encode()
+    )
+    trino.release()
+    client.portal.call(cache.wait_pending)
+
+    sample = client.get(f"/api/searches/{sid}/sample", headers=auth_headers)
+    rows = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
+
+    shown = {r["primary_report_identifier"] for r in rows.json()["rows"]}
+    sampled = [r["primary_report_identifier"] for r in sample.json()["sample"]]
+    assert sampled == [f"r{i}" for i in range(10)]
+    assert set(sampled) <= shown
+
+
+def test_a_cancel_reaches_trino_off_the_event_loop(env):
+    class Recording(loads.Attempt):
+        thread: threading.Thread | None = None
+
+        def cancel(self) -> None:
+            self.thread = threading.current_thread()
+            super().cancel()
+
+    async def go() -> Recording:
+        await loads._put(
+            loads._key("s1", "state"), {"status": loads.RUNNING, "user": "alice"}, 30
+        )
+        await loads._put(loads._key("s1", "cancel"), True, 30)
+        attempt = Recording()
+        await loads._tick("s1", "alice", "load:s1", attempt, None)
+        return attempt
+
+    attempt = asyncio.run(go())
+    assert attempt.cancelled
+    assert attempt.thread is not threading.main_thread()
+
+
+def test_a_cancelled_wait_leaves_nothing_running():
+    async def go() -> list[asyncio.Task]:
+        async def never() -> None:
+            return None
+
+        async def receive() -> dict:
+            await asyncio.sleep(3600)
+            return {}
+
+        waiting = asyncio.ensure_future(loads._until(never, receive))
+        await asyncio.sleep(0.05)
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+        await asyncio.sleep(0)
+        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+
+    assert asyncio.run(go()) == []
 
 
 def test_without_the_cache_a_deferred_search_samples_on_its_own(

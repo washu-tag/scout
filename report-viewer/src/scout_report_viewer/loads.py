@@ -5,7 +5,10 @@ so chat can show the viewer while Trino runs. The load keeps its state, progress
 first rows and result in Valkey, so the viewer's request and chat's sample, on
 any replica, wait on it rather than running the search again. A running load
 renews a short lease; if its pod goes away the lease lapses and waiters run the
-search themselves. Valkey being unreachable means no sharing, never an error.
+search themselves, and a load that outlives its lease stops without publishing.
+Only an error in the SQL fails the search for its waiters; any other failure
+leaves them to run it themselves. Valkey being unreachable means no sharing,
+never an error.
 
 On whenever the result cache is.
 """
@@ -29,7 +32,8 @@ _TICK_SECONDS = 1.0
 _KEEP_SECONDS = 900
 FIRST_ROWS = 10
 
-# ABANDONED: its pod shut down mid-load, so waiters run the search themselves.
+# ABANDONED: the load ended without a result to share (its pod shut down, or a
+# failure that isn't the SQL's), so waiters run the search themselves.
 RUNNING, DONE, FAILED, CANCELLED, ABANDONED = (
     "running",
     "done",
@@ -40,7 +44,7 @@ RUNNING, DONE, FAILED, CANCELLED, ABANDONED = (
 
 
 class LoadFailed(Exception):
-    """The shared load failed at Trino; waiters report its error."""
+    """The shared load's SQL failed at Trino; waiters report its error."""
 
 
 class LoadCancelled(Exception):
@@ -54,6 +58,9 @@ class Attempt:
     def __init__(self) -> None:
         self.handle: trino_client.QueryHandle | None = None
         self.cancelled = False
+        # The permissions fingerprint the rows are read under, or None when
+        # they may not be shared (cache.Lookup.settled).
+        self.fingerprint: str | None = None
 
     def new_handle(self) -> trino_client.QueryHandle:
         self.handle = trino_client.QueryHandle()
@@ -87,8 +94,12 @@ def _progress_key(search_id: str) -> str:
     return f"load:{search_id}"
 
 
-async def _put(key: str, value: Any, ttl: int) -> None:
-    await cache._valkey_client().set(key, json.dumps(value, default=str), ex=ttl)
+async def _put(key: str, value: Any, ttl: int, *, xx: bool = False) -> bool:
+    """With `xx`, only if the key exists: a lapsed lease is never recreated."""
+    done = await cache._valkey_client().set(
+        key, json.dumps(value, default=str), ex=ttl, xx=xx
+    )
+    return bool(done)
 
 
 async def _get(key: str) -> Any | None:
@@ -110,20 +121,36 @@ async def start(search_id: str, user: str, load: Loader) -> bool:
     return True
 
 
+async def _cancel(attempt: Attempt) -> None:
+    """Off the event loop: cancelling calls Trino and can be slow."""
+    try:
+        await asyncio.get_running_loop().run_in_executor(
+            trino_client._CANCEL_POOL, attempt.cancel
+        )
+    except Exception:
+        log.warning("load: cannot cancel the query", exc_info=True)
+
+
 async def _run(search_id: str, user: str, load: Loader) -> None:
     pkey = _progress_key(search_id)
     attempt = Attempt()
     task = asyncio.ensure_future(load(pkey, attempt))
-    sent_first = False
+    sent: Any = None
     try:
         while not task.done():
             await asyncio.wait([task], timeout=_TICK_SECONDS)
             if task.done():
                 break
-            sent_first = await _tick(search_id, user, pkey, attempt, sent_first)
+            held, sent = await _tick(search_id, user, pkey, attempt, sent)
+            if not held:
+                log.warning("load: its lease lapsed; waiters run the search")
+                await _cancel(attempt)
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                return
         columns, rows, truncated, fingerprint = task.result()
     except asyncio.CancelledError:
-        attempt.cancel()
+        await _cancel(attempt)
         task.cancel()
         await _finish(search_id, user, pkey, ABANDONED)
         raise
@@ -133,19 +160,27 @@ async def _run(search_id: str, user: str, load: Loader) -> None:
     except Exception as exc:
         if attempt.cancelled:
             await _finish(search_id, user, pkey, CANCELLED)
-        else:
-            log.warning("load: the search failed", exc_info=True)
+        elif trino_client.is_user_error(exc):
+            log.warning("load: the search's SQL failed", exc_info=True)
             await _finish(search_id, user, pkey, FAILED, error=str(exc))
+        else:
+            log.warning("load: the search failed; waiters run it", exc_info=True)
+            await _finish(search_id, user, pkey, ABANDONED)
         return
     finally:
         progress.drop_first(pkey)
     try:
-        if not sent_first:
-            await _put(
-                _key(search_id, "first"),
-                {"columns": columns, "rows": rows[:FIRST_ROWS]},
-                _KEEP_SECONDS,
-            )
+        # From the final result, so chat's sample matches the viewer's rows even
+        # when an earlier attempt shared its own.
+        await _put(
+            _key(search_id, "first"),
+            {
+                "columns": columns,
+                "rows": rows[:FIRST_ROWS],
+                "fingerprint": fingerprint,
+            },
+            _KEEP_SECONDS,
+        )
         blob = await asyncio.to_thread(
             cache._encode,
             {
@@ -160,39 +195,47 @@ async def _run(search_id: str, user: str, load: Loader) -> None:
         )
     except Exception:
         log.warning("load: cannot share the result", exc_info=True)
-        await _finish(search_id, user, pkey, FAILED, error="result not shared")
+        await _finish(search_id, user, pkey, ABANDONED)
         return
     await _finish(search_id, user, pkey, DONE)
 
 
 async def _tick(
-    search_id: str, user: str, pkey: str, attempt: Attempt, sent_first: bool
-) -> bool:
-    """Renew the lease, share progress and the first rows, and act on a cancel."""
+    search_id: str, user: str, pkey: str, attempt: Attempt, sent: Any
+) -> tuple[bool, Any]:
+    """Renew the lease, share progress and the current attempt's first rows,
+    and act on a cancel. False once the lease has lapsed."""
     try:
-        if await _get(_key(search_id, "cancel")):
-            attempt.cancel()
-        await _put(
-            _key(search_id, "state"), {"status": RUNNING, "user": user}, _LEASE_SECONDS
-        )
+        if await _get(_key(search_id, "cancel")) and not attempt.cancelled:
+            await _cancel(attempt)
+        if not await _put(
+            _key(search_id, "state"),
+            {"status": RUNNING, "user": user},
+            _LEASE_SECONDS,
+            xx=True,
+        ):
+            return False, sent
         stats = progress.get(pkey)
         if stats:
             await _put(_key(search_id, "progress"), stats, _KEEP_SECONDS)
         first = progress.first(pkey)
-        if first is not None and not sent_first:
-            columns, raw = first
-            rows = [
-                {c: trino_client._normalize(v) for c, v in zip(columns, r)} for r in raw
-            ]
-            await _put(
-                _key(search_id, "first"),
-                {"columns": columns, "rows": rows},
-                _KEEP_SECONDS,
-            )
-            return True
+        if first is not sent:
+            shared = None
+            if first is not None:
+                columns, raw = first
+                shared = {
+                    "columns": columns,
+                    "rows": [
+                        {c: trino_client._normalize(v) for c, v in zip(columns, r)}
+                        for r in raw
+                    ],
+                    "fingerprint": attempt.fingerprint,
+                }
+            await _put(_key(search_id, "first"), shared, _KEEP_SECONDS)
+            sent = first
     except Exception:
         log.warning("load: cannot share progress", exc_info=True)
-    return sent_first
+    return True, sent
 
 
 async def _finish(
@@ -206,6 +249,7 @@ async def _finish(
             _key(search_id, "state"),
             {"status": status, "user": user, "error": error},
             _KEEP_SECONDS,
+            xx=True,
         )
     except Exception:
         log.warning("load: cannot record the load's end", exc_info=True)
@@ -240,11 +284,16 @@ async def _until(
         return await poll()
     waiter = asyncio.ensure_future(poll())
     watcher = asyncio.ensure_future(trino_client._wait_for_disconnect(receive))
-    done, _ = await asyncio.wait({waiter, watcher}, return_when=asyncio.FIRST_COMPLETED)
-    watcher.cancel()
+    try:
+        done, _ = await asyncio.wait(
+            {waiter, watcher}, return_when=asyncio.FIRST_COMPLETED
+        )
+    finally:
+        watcher.cancel()
+        if not waiter.done():
+            waiter.cancel()
     if waiter in done:
         return waiter.result()
-    waiter.cancel()
     raise trino_client.ClientDisconnected
 
 
@@ -313,7 +362,10 @@ async def wait_first(
         except Exception:
             log.warning("load: cannot read the first rows", exc_info=True)
             return _NOTHING
-        if first is None and state["status"] == DONE:
+        if first is None:
+            return _NOTHING if state["status"] == DONE else None
+        current = await cache._fingerprint(user)
+        if current is None or first.get("fingerprint") != current[0]:
             return _NOTHING
         return first
 

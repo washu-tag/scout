@@ -378,9 +378,13 @@ async def _shared_load(
         item_id=search_id,
         fresh=True,
     )
+    # Shared only under the rule that lets the cache store a result.
+    attempt.fingerprint = found.fingerprint if found.settled else None
 
     async def run(query: str) -> tuple[list[str], list[dict[str, Any]]]:
         handle = attempt.new_handle()
+        # An earlier attempt's first rows aren't this attempt's.
+        progress.drop_first(progress_key)
         with metrics.time_trino("load_query"):
             # safe: LLM-authored SQL wrapped as subquery, OPA is the AuthZ boundary
             # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
@@ -395,7 +399,7 @@ async def _shared_load(
     columns, rows, truncated, write = await _load_cohort(run, sql, found)
     if write is not None:
         await asyncio.gather(write, return_exceptions=True)
-    return columns, rows, truncated, found.fingerprint
+    return columns, rows, truncated, attempt.fingerprint
 
 
 @router.get("/{search_id}/sample", response_model=CreateSearchResponse)
@@ -430,8 +434,13 @@ async def get_search_sample(
         raise HTTPException(status_code=499, detail="client disconnected")
     except Exception as exc:
         log.warning("search sample failed", exc_info=True)
+        sql_error = isinstance(exc, loads.LoadFailed) or trino_client.is_user_error(exc)
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=(
+                status.HTTP_400_BAD_REQUEST
+                if sql_error
+                else status.HTTP_502_BAD_GATEWAY
+            ),
             detail=f"trino query failed: {exc}",
         )
     return _sample_response(

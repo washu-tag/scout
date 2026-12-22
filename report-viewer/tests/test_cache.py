@@ -36,11 +36,16 @@ class _FakeValkey:
             raise ConnectionError("valkey down")
         return self.data.get(key)
 
-    async def set(self, key: str, value: bytes, ex: int) -> None:
+    async def set(
+        self, key: str, value: bytes, ex: int, xx: bool = False
+    ) -> bool | None:
         if self.fail:
             raise ConnectionError("valkey down")
+        if xx and key not in self.data:
+            return None
         self.data[key] = value
         self.ttls[key] = ex
+        return True
 
     async def aclose(self) -> None:
         pass
