@@ -333,7 +333,11 @@ already creates with lake-writer's access, and signs in with the base's `s3-secr
 (lake-writer, as the extractor does), so the component has no secret values. The
 monitoring base already scrapes all three and ships the HL7 alerts and dashboards.
 Turning it off removes the releases and the Kafka cluster; Kafka's volume
-(`deleteClaim: false`) and Strimzi's CRDs stay.
+(`deleteClaim: false`) and Strimzi's CRDs stay. Before turning it on again, delete that
+volume (`data-0-kafka-kafka-pool-0` in `${scout_extractor_namespace}`) once the batcher
+has archived what it holds: the new cluster refuses the old cluster's ID and the broker
+crash-loops (`Invalid cluster.id in .../meta.properties`). If it already does, delete the
+volume and then the pod `kafka-kafka-pool-0`; Strimzi makes a new volume.
 
 | Ansible variable | Where |
 | --- | --- |
