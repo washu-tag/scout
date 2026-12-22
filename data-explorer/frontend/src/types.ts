@@ -398,7 +398,7 @@ export interface ShareAccess {
   /** XNAT has answered as them, so a project owner can add them. */
   account: boolean;
   /** The project role that lets them do the worklist's task. */
-  role: 'member' | 'collaborator';
+  role: 'member';
   projects: { id: string; name: string; canAdd: boolean; owners: string[] }[];
   /** Projects whose people XNAT didn't show the owner, or past the number checked. */
   unchecked: number;

@@ -214,14 +214,14 @@ async def share_access(
     """For an owner: the worklist's projects whose sessions `who` may not be able to open."""
     if not xnat.USERNAME.match(who):
         raise HTTPException(400, "That is not a valid username.")
-    kind, spans = await lists.spans(user.username, wid)
+    _, spans = await lists.spans(user.username, wid)
     mine = {p["id"]: p for p in await user_projects(request, user)}
     found, unchecked = await sharing.missing(
         settings, user.token, xnat.login(who), spans, mine
     )
     return {
         "account": await people.knows_xnat(who),
-        "role": "member" if kind == "qc" else "collaborator",
+        "role": "member",
         "projects": found,
         "unchecked": unchecked,
     }

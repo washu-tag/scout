@@ -87,8 +87,8 @@ and namespace use the `data-explorer` id too.
   Sharing a worklist warns the owner of the worklist's projects whose people, read from XNAT as
   the owner, leave the new reader out (`GET /api/worklists/{id}/access/{user}`, up to 20 projects,
   public ones skipped), so they may not be able to open those sessions: in a project the owner
-  owns it offers to add them, as a member for Scan QC or a collaborator for Annotate (an add
-  leaves anyone already in the project as they are), and otherwise names the project's owners. Site-wide access doesn't show in a project's people,
+  owns it offers to add them as a member (an add leaves anyone already in the project as
+  they are), and otherwise names the project's owners. Site-wide access doesn't show in a project's people,
   so the warning says "may".
 - Downloads: up to about 2 GB, one zip that XNAT builds from a download catalog
   (`/xapi/archive/downloadwithsize`, then `/xapi/archive/download/{id}/zip`). Larger ones open a

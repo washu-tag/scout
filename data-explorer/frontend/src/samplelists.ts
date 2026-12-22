@@ -326,7 +326,7 @@ export function localLists(
       owner(w);
       return done({
         account: true,
-        role: w.kind === 'qc' ? 'member' : 'collaborator',
+        role: 'member',
         projects: [],
         unchecked: 0,
       });

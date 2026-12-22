@@ -1078,9 +1078,7 @@ def test_an_owner_sees_the_projects_someone_may_not_be_able_to_open(as_user, gro
         for p in alice.get(f"/api/worklists/{wid}/access/bob").json()["projects"]
     ] == ["P2"]
     other = make(alice, kind="annotate")
-    assert alice.get(f"/api/worklists/{other}/access/dave").json()["role"] == (
-        "collaborator"
-    )
+    assert alice.get(f"/api/worklists/{other}/access/dave").json()["role"] == "member"
     assert alice.get(f"/api/worklists/{wid}/access/no%20one").status_code == 400
 
     alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
