@@ -36,6 +36,7 @@ EXPECTED_CHART_PLACEHOLDERS = {
     "keycloak-config-cli",
     "keycloak-fragment-reconciler",
     "launchpad",
+    "open-webui-bootstrap",
     "report-viewer",
     "xnat-role-reconciler",
     "data-explorer",

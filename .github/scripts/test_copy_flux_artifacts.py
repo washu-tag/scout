@@ -614,6 +614,7 @@ def test_registry_override_preserves_auth_and_production_patches(
         "keycloak-config-cli",
         "keycloak-fragment-reconciler",
         "launchpad",
+        "open-webui-bootstrap",
         "report-viewer",
     }
 

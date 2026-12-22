@@ -1,4 +1,12 @@
 {
+  "chat": {
+    "cluster_vars": {},
+    "secret_values": {
+      "open_webui_bootstrap_password": "fixture-open-webui-bootstrap-password",
+      "open_webui_postgres_password": "fixture-open-webui-postgres-password",
+      "open_webui_secret_key": "fixture-open-webui-secret-key"
+    }
+  },
   "data-explorer": {
     "cluster_vars": {},
     "secret_values": {

@@ -46,6 +46,7 @@ DOUBLE_QUOTED = (
     "deployer_name",
     "launchpad_imaging_group_description",
     "launchpad_imaging_group_title",
+    "oauth_provider_name",
     "product_name",
     "scout_env",
     "xnat_launchpad_description",

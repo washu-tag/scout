@@ -15,3 +15,5 @@ deploy/base/jupyter/files/**
 deploy/base/xnat/secrets/**
 deploy/base/xnat/edge/**
 deploy/base/xnat/grafana-alerts/**
+deploy/base/chat/server/files/**
+deploy/base/launchpad-frame-location/open-webui-loader.js

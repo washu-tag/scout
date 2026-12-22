@@ -406,6 +406,64 @@ the DatabaseRole and Database take over the existing role and database. Copy
 `data_explorer_db_password` from the live `data-explorer-database` Secret, rotating it
 first if it uses characters outside the URL set.
 
+### Chat (`components/chat`, on-prem)
+What Ansible's `chatbot.yaml` playbook (`enable_chat`) deploys with the `open-webui`
+role: the release `open-webui` with its Ollama subchart, the `openwebui` role and
+database on the CNPG cluster (Job `open-webui-db-init`), the Secret `open-webui-secrets`,
+the CSP Middleware, the `scout-knowledge` ConfigMap, the release `open-webui-bootstrap`
+and the launchpad chip. The bootstrap release's Job runs at every install and upgrade:
+it signs in as the bootstrap admin, re-hashing its stored password first so a rotated
+password can't lock it out, then sets Open WebUI's functions, Scout Explorer models and
+persisted settings through its API. Chat runs in `scout_analytics_namespace` (Ansible's
+`chatbot_namespace` default) and has no cluster-vars of its own. The realm's
+`open-webui` client, the token-refresh alert and the Open WebUI dashboard are in every
+site's base already. Turning it off removes both releases and the chip; the Secrets, the
+database and the volumes stay.
+
+Ollama's values are in `open-webui-site-values` and the bootstrap's in
+`open-webui-bootstrap-site-values`. Maps merge into the defaults
+(`base/chat/server/files/`); lists replace them, so restate a whole list to change it.
+
+| Ansible variable | Where |
+| --- | --- |
+| `ollama_gpu_enabled`, `ollama_resources`, `ollama_min_gpu_memory_gb`, `ollama_storage_size`, `ollama_storage_class` | `ollama.ollama.gpu.enabled`, `ollama.resources`, `ollama.affinity` (`null` for none), `ollama.persistentVolume.size`, `ollama.persistentVolume.storageClass` in `open-webui-site-values`. A CPU-only site also sets `ollama.tolerations: []` |
+| `open_webui_resources`, `open_webui_storage_size`, `open_webui_storage_class` | `resources`, `persistence.size`, `persistence.storageClass` |
+| `ollama_models`, `scout_model_create`, and the `scout_models` Ollama creates | `ollama.lifecycle.postStart`, the whole hook. The default pulls `gemma4:31b` and creates `gemma4-31b-long:latest` from it |
+| `open_webui_enable_arena_models`, `open_webui_bypass_admin_access_control`, `open_webui_enable_version_update_check`, `open_webui_context_compaction_*`, `open_webui_max_tool_call_iterations` | `extraEnvVars.<NAME>` (a map of strings) |
+| `scout_models`, `ollama_default_model`, `open_webui_default_model_id`, `open_webui_task_model_id`, `open_webui_task_model_external_id`, `open_webui_enable_tags_generation`, `open_webui_enable_follow_up_generation`, `tool_server_connections` | `scoutModels`, `persistentConfig.*` in `open-webui-bootstrap-site-values` |
+| `open_webui_filter_functions`, `open_webui_event_functions`, `open_webui_tool_functions` (their valves carry `open_webui_link_sanitizer_internal_domains`, `open_webui_show_release_notes`, `open_webui_report_viewer_timeout_seconds`) | `filterFunctions`, `eventFunctions`, `toolFunctions` |
+| `open_webui_scout_*`, `open_webui_hide_base_models` | `scoutDefaults.*` |
+| `open_webui_bootstrap_email`, `open_webui_bootstrap_name` | `bootstrap.email`, `bootstrap.name` |
+| `open_webui_openai_connections`, `open_webui_token_refresh_schedule` | `openaiConnections`, `tokenRefresh.schedule`; `open_webui_openai_connection_secrets` is the site's Secret `open-webui-connection-secrets` (`required-secrets.md`) |
+| `oauth_provider_name` | the base cluster-var |
+
+Not in the artifact yet, so still Ansible's: air-gapped chat (the Squid proxy in
+`open_webui_https_proxy`, models staged on NFS in `ollama_nfs_path` and its liveness
+patch, the staging NetworkPolicies; the component pulls models from
+registry.ollama.ai), `open_webui_trust_traefik_ca`, and turning off
+`open_webui_csp_enabled` or `open_webui_admin_setup_enabled`. Open WebUI's session is
+Scout's fixed 8 hours. Ansible's one-off model pull Job is Ollama's postStart hook here:
+it runs in the background at every Ollama start (a pull of a model Ollama has is quick),
+and logs to the Ollama container's log.
+
+**Rotation.** `open-webui-secrets` reaches Open WebUI only when its pod restarts
+(`kubectl -n <analytics namespace> rollout restart statefulset open-webui`).
+`open_webui_postgres_password` lands in Postgres when `open-webui-db-init` runs again:
+delete the Job, Flux recreates it, then restart Open WebUI. A rotated
+`open_webui_bootstrap_password` is taken at the bootstrap Job's next run, which a
+Secret change does not start: `flux reconcile helmrelease open-webui-bootstrap -n
+<analytics namespace> --force`. A new `open_webui_secret_key` signs every user out.
+
+**Adopting an Ansible site.** Flux takes over the releases, `open-webui-secrets`,
+`scout-knowledge` and `open-webui-launchpad` in place, and the database Job finds the
+role and database there. The first reconcile rolls Open WebUI once (a pod annotation
+holds the frame-location script instead of the role's checksum) and reruns the
+bootstrap Job. Set `persistence.size` and `ollama.persistentVolume.size` to the live
+PVCs' requests and their storage classes, and if the site changed `scout_models` or
+`ollama_models`, the postStart hook to match. The base's `open-webui-frame-location`
+now carries the report viewer's fill script, as the role's does. Rehearse on a copy of
+the site first: helm-controller taking over the Ansible releases is not yet proven.
+
 ## Site apps
 A site's own Pluggable Apps live in its site repo, in a Kustomization beside the two site
 roots. The contract is in

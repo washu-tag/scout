@@ -1,0 +1,106 @@
+# Open WebUI with Ollama (ansible/roles/open-webui). Values, lowest precedence first:
+# open-webui-defaults, the frame-location script (a pod annotation, so a new script
+# rolls Open WebUI, as the role's checksum did), the optional open-webui-site-values
+# (deploy/README.md), open-webui-wiring, then spec.values.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: open-webui
+  namespace: '${scout_analytics_namespace}'
+spec:
+  type: oci
+  interval: 1h
+  url: oci://ghcr.io/open-webui/helm-charts
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: open-webui
+  namespace: '${scout_analytics_namespace}'
+spec:
+  interval: 30m
+  # The role's.
+  timeout: 10m
+  releaseName: open-webui
+  chart:
+    spec:
+      chart: open-webui
+      # renovate: datasource=docker depName=ghcr.io/open-webui/helm-charts/open-webui
+      version: '18.0.0'
+      sourceRef:
+        kind: HelmRepository
+        name: open-webui
+  valuesFrom:
+    - kind: ConfigMap
+      name: open-webui-defaults
+    - kind: ConfigMap
+      name: open-webui-frame-location
+      valuesKey: loader.js
+      targetPath: podAnnotations.content/frame-location
+      literal: true
+    - kind: ConfigMap
+      name: open-webui-site-values
+      optional: true
+    - kind: ConfigMap
+      name: open-webui-wiring
+  values:
+    # The chart's appVersion, which the role runs. The bootstrap release below runs the
+    # same image.
+    image:
+      repository: ghcr.io/open-webui/open-webui
+      # renovate: datasource=docker depName=ghcr.io/open-webui/open-webui
+      tag: '0.13.0'
+    # The volumes outlive the release, as under Ansible, which never uninstalled it:
+    # Open WebUI's uploads and Ollama's models.
+    persistence:
+      annotations:
+        helm.sh/resource-policy: keep
+    ollama:
+      image:
+        repository: ollama/ollama
+        # renovate: datasource=docker depName=ollama/ollama
+        tag: '0.40.21'
+      persistentVolume:
+        annotations:
+          helm.sh/resource-policy: keep
+---
+# helm/open-webui-bootstrap (tasks/configure_admin.yaml): its post-install/post-upgrade
+# Job signs in as the bootstrap admin, first re-hashing its stored password so a rotated
+# open_webui_bootstrap_password can't lock it out, and pushes Scout's functions, models
+# and settings through Open WebUI's API. Values: open-webui-bootstrap-defaults, the
+# optional open-webui-bootstrap-site-values, open-webui-bootstrap-wiring, then
+# spec.values.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: open-webui-bootstrap
+  namespace: '${scout_analytics_namespace}'
+spec:
+  interval: 30m
+  timeout: 10m
+  releaseName: open-webui-bootstrap
+  dependsOn:
+    - name: open-webui
+  # Scout-owned OCI chart; the config-artifact publish pins the haul's version
+  # (ADR 0030/0031). Literal 0.0.0 placeholder in git.
+  chart:
+    spec:
+      chart: open-webui-bootstrap
+      version: '0.0.0'
+      sourceRef:
+        kind: HelmRepository
+        name: scout-charts
+        namespace: '${scout_analytics_namespace}'
+  valuesFrom:
+    - kind: ConfigMap
+      name: open-webui-bootstrap-defaults
+    - kind: ConfigMap
+      name: open-webui-bootstrap-site-values
+      optional: true
+    - kind: ConfigMap
+      name: open-webui-bootstrap-wiring
+  values:
+    image:
+      # Open WebUI's own image: the Job imports its modules.
+      # renovate: datasource=docker depName=ghcr.io/open-webui/open-webui
+      ref: ghcr.io/open-webui/open-webui:0.13.0

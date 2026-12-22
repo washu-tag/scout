@@ -36,14 +36,15 @@ DEFAULT_REQUIRED = _REPO / "deploy" / "required-secret-values.txt"
 
 # One set for every value, safe in the single-quoted templates, the realm JSON and the
 # sourced config.env. The superset chart and the launchpad-db-secret template paste
-# URL_VALUES into redis:// and postgresql:// URLs (report-viewer-env's and
-# data-explorer-database's too), so those also leave out + / =.
+# URL_VALUES into redis:// and postgresql:// URLs (report-viewer-env's,
+# data-explorer-database's and open-webui-secrets' too), so those also leave out + / =.
 SAFE_CHARS = re.compile(r"[A-Za-z0-9._~+/=-]+")
 URL_CHARS = re.compile(r"[A-Za-z0-9._~-]+")
 URL_VALUES = {
     "valkey_password",
     "superset_postgres_password",
     "launchpad_postgres_password",
+    "open_webui_postgres_password",
     "report_viewer_db_password",
     "data_explorer_db_password",
 }
@@ -66,6 +67,8 @@ FIXED_NAMES = {
     "hive_postgres_user": "hive",
     "hive_readonly_postgres_user": "hive_readonly",
     "keycloak_postgres_user": "keycloak",
+    "open_webui_postgres_user": "openwebui",
+    "open_webui_database": "openwebui",
     "superset_postgres_user": "superset",
     "superset_database": "superset",
     "report_viewer_db_user": "report_viewer",

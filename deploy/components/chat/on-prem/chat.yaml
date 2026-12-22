@@ -1,0 +1,95 @@
+# The chat component (deploy/README.md, "Optional components"): the Ansible open-webui
+# role (Open WebUI with Ollama), on-prem.
+#
+# Like secrets-ready, but its own: the base's Secrets can't need this component.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: chat-secrets
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/chat/secrets
+  prune: true
+  wait: true
+  timeout: 5m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substitute:
+      sq: "'"
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+      - kind: Secret
+        name: scout-secret-values
+  dependsOn:
+    # Its namespaces, scout_analytics_namespace and postgres_cluster_namespace.
+    - name: secrets-ready
+---
+# The openwebui role and database on the CNPG cluster, by an idempotent Job (ADR 0031:
+# databases added later are Jobs), as for launchpad-db.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: chat-db
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/chat/db
+  prune: true
+  wait: true
+  timeout: 5m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    # sq quotes the Job's env values (see base/chat/db).
+    substitute:
+      sq: "'"
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  dependsOn:
+    - name: postgres-ready
+    - name: chat-secrets # open-webui-db-owner
+---
+# Open WebUI, Ollama, the bootstrap release that configures Open WebUI through its API,
+# and the launchpad chip. keycloak-realm for the open-webui client, valkey for its
+# websockets, launchpad-frame-location for the script it serves, and edge-on-prem for
+# the oauth2-proxy Middlewares its Ingresses name.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: chat
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/chat/server
+  # scout-knowledge opts out of substitution (literal $ in the skills), so its
+  # ${scout_analytics_namespace} would stay literal; targetNamespace sets it at build
+  # time, as for jupyter.
+  targetNamespace: ${scout_analytics_namespace}
+  prune: true
+  wait: true
+  # Both releases: Open WebUI's 10m, then the bootstrap Job's.
+  timeout: 30m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    # dq quotes oauth_provider_name in Open WebUI's environment.
+    substitute:
+      dq: '"'
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  dependsOn:
+    - name: scout-analytics-foundation
+    - name: chat-secrets
+    - name: chat-db
+    - name: valkey
+    - name: keycloak-realm
+    - name: launchpad-frame-location
+    - name: edge-on-prem

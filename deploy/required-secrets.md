@@ -134,6 +134,15 @@ Rendered by the component's `data-explorer-secrets` Kustomization from the same
 The chart makes its own Keycloak client Secret (`data-explorer-keycloak-client`) and
 session Secret, and keeps them across upgrades.
 
+## chat (the optional chat component, on-prem only)
+Rendered by the component's `chat-secrets` Kustomization from the same
+`scout-secret-values`, plus its own `components/chat/required-secret-values.txt`.
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `open-webui-secrets` (in `${scout_analytics_namespace}`) | `WEBUI_SECRET_KEY` (= `open_webui_secret_key`), `OAUTH_CLIENT_SECRET` (= the realm's `open_webui` value in `keycloak-client-secrets`), `REDIS_URL` (`redis://default:<valkey_password>@valkey.${valkey_namespace}:6379`), `DATABASE_URL` (`postgresql://openwebui:<open_webui_postgres_password>@${postgres_host}:${db_port}/openwebui`), `BOOTSTRAP_PASSWORD` (= `open_webui_bootstrap_password`) | Open WebUI and the `open-webui-bootstrap` Job (`envFrom`, whole) |
+| `open-webui-db-owner` (in `${postgres_cluster_namespace}`) | `username` (`openwebui`), `password` | the `open-webui-db-init` Job, which sets the `openwebui` role's password |
+| `open-webui-connection-secrets` (in `${scout_analytics_namespace}`) | the names `openaiConnections` gives as `apiKeyEnv`, `headersFromEnv` and `oauth2.clientIdEnv`/`clientSecretEnv` | **Optional**, site-made: the bootstrap Job and its token-refresh CronJob, for external model APIs (Ansible's `open_webui_openai_connection_secrets`) |
+
 ## Not site-provided (generated in-cluster or shipped, listed so they aren't double-provisioned)
 - `trino-tls`: cert-manager `Certificate`
 - `superset-config`: rendered config (CI / chart), not credentials
@@ -165,10 +174,11 @@ the tool's validation on the values first is the simplest way.
   single-quoted templates, Flux substitution, the realm JSON config-cli parses and the
   `config.env` sh sources (`openssl rand -hex` and `-base64` output fits);
 - `valkey_password`, `superset_postgres_password`, `launchpad_postgres_password`,
-  `report_viewer_db_password` and `data_explorer_db_password` also leave out `+ / =`,
-  because the superset chart and the `launchpad-db-secret`, `report-viewer-env` and
-  `data-explorer-database` templates build connection URLs from them
-  (and valkey's also sits in the exporter's `password-file` JSON);
+  `report_viewer_db_password`, `data_explorer_db_password` and
+  `open_webui_postgres_password` also leave out `+ / =`, because the superset chart and
+  the `launchpad-db-secret`, `report-viewer-env`, `data-explorer-database` and
+  `open-webui-secrets` templates build connection URLs from them (and valkey's also sits
+  in the exporter's `password-file` JSON);
 - MinIO: `s3_password` and each `s3_*_secret` at least 8 characters. `config.env` also
   reads two cluster-vars: `s3_username` (default `minio`) follows the same character
   rule with at least 3 characters, and `minio_oidc_enabled` (default `on`; `off` where
@@ -218,8 +228,9 @@ under Ansible (`launchpad-keycloak-secret`, `launchpad-nextauth-secret`, `supers
 `oauth2-proxy`): their templates carry `helm.sh/resource-policy: keep`, and
 `secrets-ready` reconciles before those releases, so Helm keeps them when Flux takes the
 releases over. The base fixes the database role and database names, so rename any an
-inventory renamed, and rotate a `valkey_password`, `superset_postgres_password` or
-`report_viewer_db_password` outside the URL-safe set first. report-viewer's
+inventory renamed, and rotate a `valkey_password`, `superset_postgres_password`,
+`report_viewer_db_password` or `open_webui_postgres_password` outside the URL-safe set
+first. report-viewer's
 `report_viewer_db_password` keeps Ansible's name; its chart-rendered `report-viewer`
 Secret goes away when Flux takes the release over, since the base reads
 `report-viewer-env` instead.

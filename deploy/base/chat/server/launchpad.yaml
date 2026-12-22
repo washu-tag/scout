@@ -1,0 +1,23 @@
+# Chat's launchpad chip (ansible/roles/open-webui/tasks/deploy.yaml): it ships with chat
+# (ADR 0034), so the tile exists exactly when the component does.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: open-webui-launchpad
+  namespace: '${scout_analytics_namespace}'
+  labels:
+    launchpad.scout.xnat.org/catalog: 'true'
+data:
+  apps.yaml: |
+    apiVersion: launchpad.scout.xnat.org/v1alpha1
+    kind: Catalog
+    chips:
+      - id: chat
+        title: Chat
+        description: AI-powered assistance for Q & A style data queries
+        icon: chat
+        tone: emerald
+        link: { subdomain: chat }
+        sandbox: true
+        group: core
+        weight: 10

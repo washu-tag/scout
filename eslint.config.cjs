@@ -22,6 +22,8 @@ module.exports = tseslint.config(
       "data-explorer/frontend/**",
       // Generated copies (tooling/deploy/gen_jupyter_files.py); the source is linted.
       "deploy/base/jupyter/files/**",
+      // tooling/deploy/gen_chat_files.py: frame-location.js plus open-webui's viewer-fill.js.
+      "deploy/base/launchpad-frame-location/open-webui-loader.js",
     ],
   },
   eslint.configs.recommended,
