@@ -117,6 +117,14 @@
       tail_js_custom_extra.html: tail_js_custom_extra.html
       scout-frame-location.js: frame-location.js
 
+- name: Require Superset's security headers middleware
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: require_middleware
+  vars:
+    required_middleware: security-headers-app-csp
+    required_by: install-superset
+
 - name: Parse Superset Helm values
   ansible.builtin.set_fact:
     superset_helm_chart_values: "{{ lookup('template', 'values.yaml.j2') | from_yaml }}"

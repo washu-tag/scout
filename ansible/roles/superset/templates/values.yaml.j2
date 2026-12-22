@@ -42,7 +42,7 @@ ingress:
     traefik.ingress.kubernetes.io/router.middlewares: >-
       kube-system-oauth2-proxy-error@kubernetescrd,
       kube-system-oauth2-proxy-auth@kubernetescrd,
-      kube-system-security-headers@kubernetescrd
+      kube-system-security-headers-app-csp@kubernetescrd
   path: /
   hosts:
     - "superset.{{ server_hostname }}"
@@ -209,6 +209,28 @@ configOverrides:
   proxy_configuration: |
     PREFERRED_URL_SCHEME = "https"
     ENABLE_PROXY_FIX = True
+  security_headers: |
+    # Superset's nonce script-src, which security-headers' CSP would replace. The other
+    # directives are security-headers'.
+    TALISMAN_ENABLED = True
+    TALISMAN_CONFIG = {
+        "force_https": False,
+        "session_cookie_secure": False,
+        "content_security_policy": {
+            "default-src": "'self'",
+            # unsafe-eval: SQL Lab's result grid numbers its rows with an AG Grid expression.
+            "script-src": "'self' 'strict-dynamic' 'unsafe-eval'",
+            "style-src": "'self' 'unsafe-inline'",
+            "img-src": "'self' data: blob:",
+            "font-src": "'self' data:",
+            "connect-src": "'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }}",
+            "form-action": "'self' {{ keycloak_base_url }} {{ oauth2_proxy_base_url }}",
+            "frame-ancestors": "https://{{ server_hostname }}",
+            "object-src": "'none'",
+            "base-uri": "'self'",
+        },
+        "content_security_policy_nonce_in": ["script-src"],
+    }
   feature_flags: |
     # Key cached chart/dashboard results by user so a broad-access user's
     # cached copy is never served to a narrower-access viewer (refs #502).
