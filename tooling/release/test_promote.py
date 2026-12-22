@@ -320,18 +320,24 @@ def test_draft_creation_may_create_tag(tmp_path):
     assert "move-tag" not in api.events
 
 
-def lagging_tag_reads(monkeypatch, api, stale):
-    """GitHub serves the old tag for `stale` reads after the move."""
-    request, sleeps = api.request, []
+def lagging_tag_reads(monkeypatch, api, reads):
+    """GitHub answers the first tag reads after the move with `reads` in turn:
+    the old tag ("stale"), a 404 ("missing") or a 502 ("unavailable")."""
+    request, sleeps, reads = api.request, [], list(reads)
 
     def lagging(path, **kwargs):
-        nonlocal stale
         if (
-            stale
+            reads
             and "move-tag" in api.events
             and path.endswith("/git/ref/tags/v" + VERSION)
         ):
-            stale -= 1
+            read = reads.pop(0)
+            if read == "missing":
+                if kwargs.get("missing_ok"):
+                    return None
+                raise p.PromotionError("GitHub API request failed (HTTP 404)")
+            if read == "unavailable":
+                raise p.TransientRead("GitHub API read failed (HTTP 502)")
             return {"object": {"type": "commit", "sha": BOUNDARY}}
         return request(path, **kwargs)
 
@@ -340,19 +346,39 @@ def lagging_tag_reads(monkeypatch, api, stale):
     return sleeps
 
 
-@pytest.mark.parametrize("stale", [0, 1, 4])
-def test_stale_tag_read_after_move_is_reread(tmp_path, monkeypatch, stale):
+@pytest.mark.parametrize(
+    "reads",
+    [
+        [],
+        ["stale"],
+        ["stale"] * 4,
+        ["missing"],
+        ["unavailable"],
+        ["missing", "unavailable", "stale", "missing"],
+    ],
+)
+def test_tag_read_after_move_is_reread(tmp_path, monkeypatch, reads):
     api, oci = fixture()
-    sleeps = lagging_tag_reads(monkeypatch, api, stale)
+    sleeps = lagging_tag_reads(monkeypatch, api, reads)
     promote(api, oci, tmp_path)
     assert api.release["draft"] is False
-    assert sleeps == [5, 15, 30, 60][:stale]
+    assert sleeps == [5, 15, 30, 60][: len(reads)]
 
 
-def test_tag_that_stays_stale_fails_after_every_reread(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "read,error,message",
+    [
+        ("stale", p.PromotionError, "source tag verification failed"),
+        ("missing", p.PromotionError, r"HTTP 404"),
+        ("unavailable", p.TransientRead, r"HTTP 502"),
+    ],
+)
+def test_tag_read_that_keeps_failing_fails_after_every_reread(
+    tmp_path, monkeypatch, read, error, message
+):
     api, oci = fixture()
-    sleeps = lagging_tag_reads(monkeypatch, api, 5)
-    with pytest.raises(p.PromotionError, match="source tag verification failed"):
+    sleeps = lagging_tag_reads(monkeypatch, api, [read] * 5)
+    with pytest.raises(error, match=message):
         promote(api, oci, tmp_path)
     assert sleeps == [5, 15, 30, 60]
     assert api.release["draft"] is True and "publish" not in api.events

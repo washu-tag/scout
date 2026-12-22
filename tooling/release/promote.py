@@ -1021,16 +1021,21 @@ def promote(
             method="PATCH",
             data={"sha": revision, "force": False},
         )
-    # GitHub can serve the old ref for a short time after a move.
-    final_tag = api.request(tag_path)
+    # GitHub can serve the old ref, a 404 or a 5xx for a short time after a move.
     for delay in (5, 15, 30, 60):
-        if final_tag.get("object", {}).get("sha") == revision:
-            break
-        print(
-            f"::warning::release tag read is stale, rereading in {delay}s",
-            file=sys.stderr,
-        )
+        try:
+            final_tag = api.request(tag_path, missing_ok=True)
+        except TransientRead as exc:
+            problem = str(exc)
+        else:
+            if final_tag and final_tag.get("object", {}).get("sha") == revision:
+                break
+            problem = (
+                "release tag read is stale" if final_tag else "release tag not found"
+            )
+        print(f"::warning::{problem}, rereading in {delay}s", file=sys.stderr)
         time.sleep(delay)
+    else:
         final_tag = api.request(tag_path)
     require(
         final_tag.get("object", {}).get("sha") == revision,
