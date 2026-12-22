@@ -94,6 +94,15 @@ All in `${prometheus_namespace}`. The aws mode set ships no monitoring.
 Contact points and the notification policy are site-provided, not templated here: see
 [Grafana alert routing](#grafana-alert-routing-on-prem).
 
+## xnat (the optional XNAT component, on-prem only)
+All in `${xnat_namespace}`, rendered by the component's `xnat-secrets` Kustomization from
+the same `scout-secret-values`, plus its own `components/xnat/required-secret-values.txt`.
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `xnat-postgres-credentials` | `username` (`xnat`), `password` | the `xnat-postgres` Cluster's initdb owner, and XNAT's datasource |
+| `xnat-prefs-init` | `prefs-init.ini` | XNAT's first boot: site ID, admin email and `defaultAdminPassword` (= `xnat_admin_password`) |
+| `xnat-plugin-keycloak` | `openid-provider-properties` | the openid plugin's provider (`openid.keycloak.clientSecret` = the realm's `xnat` value in `keycloak-client-secrets`) |
+
 ## Not site-provided (generated in-cluster or shipped, listed so they aren't double-provisioned)
 - `trino-tls`: cert-manager `Certificate`
 - `superset-config`: rendered config (CI / chart), not credentials
@@ -109,7 +118,9 @@ while their realm flag is `"true"`. The `secrets-ready` Kustomization substitute
 meet the on-prem floor in `deploy/README.md`, or a missing required key renders empty.
 
 Generate it with `tooling/deploy/gen_secret_values.py --values <site values JSON>
---cluster-vars-values <the gen_cluster_vars.py --values file> -o <file>`, then encrypt
+--cluster-vars-values <the gen_cluster_vars.py --values file> -o <file>` (plus
+`--component <name>` for each [optional component](README.md#optional-components) the
+site enables), then encrypt
 that owner-only file in place (e.g. `sops --encrypt --in-place --encrypted-regex
 '^(data|stringData)$'`). The Kustomization that applies it must set `spec.decryption`:
 without it, kustomize-controller applies the file without decrypting it, ciphertext as
@@ -130,6 +141,8 @@ the tool's validation on the values first is the simplest way.
   rule with at least 3 characters, and `minio_oidc_enabled` (default `on`; `off` where
   MinIO can't trust Keycloak's certificate) is `on`, `off`, `true` or `false`;
 - `oauth2_proxy_cookie_secret` is 16, 24 or 32 bytes, raw or base64url-encoded;
+- `xnat_admin_password` is not 64 hex digits (`openssl rand -hex 32`), which XNAT takes
+  for a password hash;
 - a conditional key is set exactly while its flag is on. The templates default these
   keys to empty, so strict substitution can't catch a flag turned on without its
   values: re-run the tool whenever a flag changes. For

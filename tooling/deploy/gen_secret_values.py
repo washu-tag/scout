@@ -23,7 +23,7 @@ import re
 import sys
 from pathlib import Path
 
-from gen_cluster_vars import yaml_double_quoted
+from gen_cluster_vars import component_list, yaml_double_quoted
 
 _REPO = Path(__file__).resolve().parents[2]
 DEFAULT_REQUIRED = _REPO / "deploy" / "required-secret-values.txt"
@@ -125,6 +125,9 @@ def value_problems(key: str, value: str) -> list:
         out.append("is shorter than {} characters".format(min_length(key)))
     if key == "oauth2_proxy_cookie_secret" and not cookie_secret_ok(value):
         out.append("must be 16, 24 or 32 bytes, raw or base64url-encoded")
+    # XNAT 1.10.1 takes a 64-hex-digit default password for a hash and stores it as is.
+    if key == "xnat_admin_password" and re.fullmatch(r"[0-9A-Fa-f]{64}", value):
+        out.append("may not be 64 hex digits, which XNAT reads as a password hash")
     return out
 
 
@@ -250,6 +253,12 @@ def main(argv=None) -> None:
         "--name", default="scout-secret-values", help="Secret metadata.name"
     )
     ap.add_argument(
+        "--component",
+        action="append",
+        default=[],
+        help="an optional component the site enables (deploy/components/<name>); repeatable",
+    )
+    ap.add_argument(
         "--namespace", default="flux-system", help="Secret metadata.namespace"
     )
     ap.add_argument(
@@ -264,6 +273,9 @@ def main(argv=None) -> None:
         values = load_json(args.values)
         cluster_vars = load_json(args.cluster_vars_values)
         contract = load_contract(args.required_secret_values)
+        for name in args.component:
+            path = component_list(args.required_secret_values, name)
+            contract.update(load_contract(path) if path else {})
     except (OSError, ValueError) as exc:
         sys.stderr.write("cannot read the inputs: {}\n".format(exc))
         raise SystemExit(1)

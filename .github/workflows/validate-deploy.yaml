@@ -157,6 +157,16 @@ jobs:
           lists = {("ConfigMap", "cluster-vars"): set(load_required("deploy/required-vars.txt")),
                    ("Secret", "scout-secret-values"): set(load_required("deploy/required-secret-values.txt"))}
           cluster_vars = lists[("ConfigMap", "cluster-vars")]
+          # An optional component declares its own vars beside its Flux sets, so a site
+          # that leaves it out needs none of them.
+          def component_lists(f):
+              parts = os.path.relpath(f, "deploy").split(os.sep)
+              if parts[0] != "components":
+                  return {}
+              base = os.path.join("deploy", "components", parts[1])
+              return {k: set(load_required(os.path.join(base, n))) if os.path.exists(os.path.join(base, n)) else set()
+                      for k, n in ((("ConfigMap", "cluster-vars"), "required-vars.txt"),
+                                   (("Secret", "scout-secret-values"), "required-secret-values.txt"))}
           def used(text):
               text = text.replace("$$", "\x00")  # drop $$-escaped literals before matching
               return (set(re.findall(r'\$\{([A-Za-z0-9_]+)[:}]', text))  # ${NAME} / ${NAME:=def}
@@ -168,9 +178,15 @@ jobs:
                                    "kustomize.toolkit.fluxcd.io/substitute") != "disabled")
           errs, paths = [], set()
           for mode in ("on-prem", "aws"):
+              extra = {}  # Kustomization name -> its component's lists
               for f in flux_files(mode):
+                  own = component_lists(f)
                   errs += [f"{os.path.relpath(f)}: {m} is not in required-vars.txt"
-                           for m in sorted(used(f.read_text()) - cluster_vars)]
+                           for m in sorted(used(f.read_text()) - cluster_vars
+                                           - own.get(("ConfigMap", "cluster-vars"), set()))]
+                  for d in yaml.safe_load_all(f.read_text()):
+                      if d and d.get("kind") == "Kustomization":
+                          extra[d["metadata"]["name"]] = own
               for path, d in kustomizations(mode):
                   name, pb = d["metadata"]["name"], d["spec"].get("postBuild", {})
                   declared = set(pb.get("substitute", {}))
@@ -178,6 +194,7 @@ jobs:
                       if (s["kind"], s["name"]) not in lists:
                           errs.append(f"{name}: substituteFrom {s['kind']}/{s['name']} has no contract list")
                       declared |= lists.get((s["kind"], s["name"]), set())
+                      declared |= extra[name].get((s["kind"], s["name"]), set())
                   paths.add(path)
                   errs += [f"{name} ({path}) uses {m}, which none of its postBuild sources declares"
                            for m in sorted(used(substituted(kustomize_build(path))) - declared)]
@@ -267,7 +284,7 @@ jobs:
       - name: Parse Flux Kustomizations + check the DAG (per service_mode)
         run: |
           python3 - <<'PY'
-          import yaml, glob, sys, collections
+          import collections, glob, os, sys, yaml
           # The DAG is mode-agnostic shared files (deploy/flux/*.yaml) UNION exactly one
           # mode set (deploy/modes/{aws,on-prem}/), since a site reconciles the shared set
           # + one mode (ADR 0035). The `storage-ready` gate + the ingress edge live only in
@@ -297,8 +314,19 @@ jobs:
               print("::error::deploy/flux/ must have no subdirs; mode sets live in deploy/modes/"); sys.exit(1)
           shared = glob.glob("deploy/flux/*.yaml")
           rc = 0
+          # An optional component (deploy/components/<name>/, ADR 0031) is a site's third
+          # root: one Flux set per mode it supports, checked here as if enabled.
+          for d in glob.glob("deploy/components/*/*/"):
+              if os.path.basename(d.rstrip("/")) not in ("on-prem", "aws"):
+                  print(f"::error::{d}: a component's subdirs are its on-prem/ and aws/ Flux sets"); rc = 1
           for mode in ("on-prem", "aws"):
-              nodes, edges, names = load(shared + glob.glob(f"deploy/modes/{mode}/*.yaml"))
+              optional = glob.glob(f"deploy/components/*/{mode}/*.yaml")
+              nodes, edges, names = load(shared + glob.glob(f"deploy/modes/{mode}/*.yaml") + optional)
+              # A site may leave a component out, so only components may depend on one.
+              in_component = {n for n, f in nodes.items() if f in optional}
+              bad = sorted({(a, b) for a, b in edges if b in in_component and a not in in_component})
+              if bad:
+                  print(f"::error::[{mode}] the base dependsOn an optional component: {bad}"); rc = 1
               dups = sorted(n for n, c in names.items() if c > 1)
               if dups:
                   print(f"::error::[{mode}] duplicate Kustomization metadata.name (collide in "

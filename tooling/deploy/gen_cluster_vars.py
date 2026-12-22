@@ -20,8 +20,8 @@ and the string composites (hive_metastore_endpoint[_readonly], delta_lake_path,
 scratch_path, hl7_path, keycloak_realm_url, keycloak_internal_url,
 trino_rw_endpoint_host).
 
-Fail closed: emitted ``data`` key set must equal ``deploy/required-vars.txt``
-EXACTLY; any missing/extra key exits non-zero. Dependency-free (stdlib only).
+Fail closed: emitted ``data`` key set must equal ``deploy/required-vars.txt``, plus
+each ``--component``'s own list, EXACTLY; any missing/extra key exits non-zero. Dependency-free (stdlib only).
 """
 
 from __future__ import annotations
@@ -48,11 +48,31 @@ DOUBLE_QUOTED = (
     "launchpad_imaging_group_title",
     "product_name",
     "scout_env",
+    "xnat_launchpad_description",
+    "xnat_site_name",
 )
 _UNQUOTABLE = re.compile(r'["\\\x00-\x1f\x7f]')
 
 # Keys added after sites wrote their values: an omitted one takes the Ansible default.
 DEFAULTS = {"product_name": "XNAT", "launchpad_show_developer_credit": "true"}
+# The xnat component's (deploy/components/xnat): ansible/roles/xnat's defaults, which a
+# site's values need not repeat. xnat_admin_email defaults to admin@<server_hostname>.
+COMPONENT_DEFAULTS = {
+    "xnat_launchpad_description": "Store, organize, and process imaging studies",
+    "xnat_namespace": "xnat",
+    "xnat_postgres_cpu_limit": "2",
+    "xnat_postgres_cpu_request": "250m",
+    "xnat_postgres_max_connections": "100",
+    "xnat_postgres_memory_limit": "2Gi",
+    "xnat_postgres_memory_request": "1Gi",
+    "xnat_postgres_shared_buffers": "256MB",
+    "xnat_postgres_storage_size": "10Gi",
+    "xnat_site_id": "XNAT",
+    "xnat_site_name": "",
+    "xnat_smtp_enabled": "false",
+    "xnat_smtp_host": "mailhog-service.mailhog",
+    "xnat_smtp_port": "1025",
+}
 
 # Names people see, trimmed as scout_common does, with an empty product_name XNAT. Each
 # must be empty or follow ansible/roles/scout_common/tasks/site_names.yaml's rule.
@@ -82,6 +102,16 @@ def load_required(path) -> list:
         for ln in Path(path).read_text().splitlines()
         if ln.strip() and not ln.lstrip().startswith("#")
     ]
+
+
+def component_list(base_list, name: str) -> Path:
+    """An optional component's list named like base_list, from deploy/components/<name>/
+    beside it, or None when the component declares none. Unknown components fail."""
+    directory = Path(base_list).parent / "components" / name
+    if not directory.is_dir():
+        raise SystemExit("no component {} in {}".format(name, directory.parent))
+    path = directory / Path(base_list).name
+    return path if path.exists() else None
 
 
 def derive(values: dict) -> dict:
@@ -166,7 +196,9 @@ def build(values: dict, required: list) -> dict:
     required var straight from the input (stringified, ConfigMap data is strings;
     a list becomes the comma-separated form the charts take).
     """
-    values = {**DEFAULTS, **values}
+    values = {**DEFAULTS, **COMPONENT_DEFAULTS, **values}
+    if "server_hostname" in values:
+        values.setdefault("xnat_admin_email", "admin@" + str(values["server_hostname"]))
     for key, default in SITE_NAMES.items():
         if key in values:
             values[key] = str(values[key]).strip() or default
@@ -223,6 +255,12 @@ def main(argv=None) -> None:
         default=str(DEFAULT_REQUIRED),
         help="path to deploy/required-vars.txt (default: repo copy)",
     )
+    ap.add_argument(
+        "--component",
+        action="append",
+        default=[],
+        help="an optional component the site enables (deploy/components/<name>); repeatable",
+    )
     ap.add_argument("--name", default="cluster-vars", help="ConfigMap metadata.name")
     ap.add_argument("--namespace", default="", help="optional metadata.namespace")
     ap.add_argument("-o", "--output", default="", help="output path (default: stdout)")
@@ -230,6 +268,9 @@ def main(argv=None) -> None:
 
     values = json.loads(Path(args.values).read_text())
     required = load_required(args.required_vars)
+    for name in args.component:
+        path = component_list(args.required_vars, name)
+        required += load_required(path) if path else []
 
     try:
         data = build(values, required)

@@ -28,6 +28,9 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   `flux/` holds only the shared set, so a site reconciles it plus exactly one mode via a
   Kustomization pointing at `./modes/${service_mode}`. The lake consumers dependsOn the
   mode-agnostic `storage-ready` name, supplied by whichever mode the site selects.
+- `components/<name>/{on-prem,aws}/`: an optional component's Flux set per mode it
+  supports, with its own `required-vars.txt` and `required-secret-values.txt` beside
+  them. See [Optional components](#optional-components).
 
 ## Conventions
 - **Site scalars are `${var}` postBuild substitutions** from a `cluster-vars`
@@ -183,6 +186,53 @@ under Ansible; without one JupyterHub keeps its stock logo.
 On aws, add `jupyter.${server_hostname}` to `keycloak_alb_oidc_hosts`: the `jupyter-alb`
 Ingress (its own ALB) calls back there, and JupyterHub's logout returns there.
 
+## Optional components
+A component is a feature a site turns on (ADR 0031): it adds a third root Kustomization
+beside the two the site has, with the same `sourceRef`, `postBuild.substituteFrom` and
+`prune: true`, on path `./components/<name>/<mode>`. Removing the root removes the
+component; anything a component keeps (prune disabled) is noted below. Only a component
+may depend on another, never the shared or mode sets. A component lists its own
+cluster-vars and secret values beside its Flux sets: pass `--component <name>` to
+`gen_cluster_vars.py` and `gen_secret_values.py` for each one the site enables.
+
+### XNAT (`components/xnat`, on-prem)
+What the Ansible `xnat` role deploys: the chart release `xnat`, its CNPG Cluster
+`xnat-postgres`, the Secrets the role made, the Traefik routes (the oauth2-proxy-guarded
+Ingress, and the bearer-token route that skips it) and the launchpad chip. It also needs
+`keycloak_enable_xnat: "true"`, which adds XNAT's clients to the realm and requires the
+`keycloak_xnat_*` secret values. Turning it off removes the release, but the namespace,
+the Secrets, the database and the archive volumes stay, as with Ansible's `enable_xnat`.
+
+| Ansible variable | Where |
+| --- | --- |
+| `xnat_namespace`, `xnat_site_id`, `xnat_admin_email`, `xnat_site_name`, `xnat_launchpad_description`, `xnat_smtp_enabled`, `xnat_smtp_host`, `xnat_smtp_port`, `xnat_postgres_storage_size` | the cluster-var of the same name (`gen_cluster_vars.py` defaults each to the role's) |
+| `xnat_postgres_resources`, `xnat_postgres_parameters` | `xnat_postgres_{cpu,memory}_{request,limit}`, `xnat_postgres_max_connections`, `xnat_postgres_shared_buffers` |
+| `xnat_replica_count`, `xnat_startup_failure_threshold` | `replicaCount`, `probes.startup.failureThreshold` in `xnat-site-values` |
+| `xnat_volume_sizes`, `xnat_storage_class` | `volumes.<volume>.size`, `volumes.<volume>.storageClass` (`''` is the cluster default) |
+| `xnat_dicom_scp_service_type`, `xnat_dicom_scp_annotations`, `xnat_dicom_scp_receivers` | `dicom_scp.serviceType`, `dicom_scp.annotations`, `dicom_scp.recievers` (one entry per port; set `nodePort` to keep a published port) |
+| `xnat_extra_config`, `xnat_extra_env` | `extraConfig`, `extraEnv` |
+| `xnat_plugins` (`coordinates` and `url` sources), `maven_proxy_url` | `plugins.<name>`; an air-gapped site sets `plugins.openid.mavenUrl` to its Nexus proxy |
+
+Not in the artifact yet, so still Ansible's: the post-install API steps (site
+anonymization, DICOM receiver settings, the container service), the role reconciler and
+its alerts, notice senders, `file` and `s3` plugins and other `xnat_prefs`, the staging
+guard and air-gapped plugin preflight, `xnat_postgres_storage_class` (the Cluster takes
+the cluster default) and the dev options. XNAT's session timeout is Scout's fixed 8 hours.
+
+**Rotation.** The Secrets reach XNAT only when its pod restarts (`kubectl -n <xnat
+namespace> rollout restart statefulset xnat`). `xnat_postgres_password` seeds the
+database once, so changing it also needs `ALTER ROLE xnat`. `xnat_admin_password` must
+equal the live admin password once XNAT has booted.
+
+**Adopting an Ansible site.** Flux takes over the release `xnat`, the Cluster and the
+Secrets in place, and the first reconcile restarts XNAT. Set each `volumes.<volume>.size`
+to the live PVC's request exactly (the chart refuses a difference) and `storageClass` to
+its class (a PVC's class can't change; Ansible's empty default rendered the class
+`default`). Afterwards delete the Secret `xnat-prefs-override`, now a ConfigMap, and any
+`security-headers-sameorigin` Middleware left in Traefik's namespace. Rehearse on a copy
+of the site first: helm-controller taking over the Ansible release, and server-side
+apply adopting the Cluster, are not yet proven.
+
 ## Site apps
 A site's own Pluggable Apps live in its site repo, in a Kustomization beside the two site
 roots. The contract is in
@@ -243,9 +293,10 @@ oauth2-proxy, opa, trino (ro+rw), superset (+ dashboards), launchpad, report-vie
 jupyter.
 
 Also shipped: launchpad, the aws ingress edge, and the on-prem Secret templates.
-Also shipped on-prem: monitoring (Prometheus, Loki, Alloy, Grafana). Remaining
-components: the feature Components
-(chat/xnat/data-generator/gpu).
+Also shipped on-prem: monitoring (Prometheus, Loki, Alloy, Grafana), and XNAT as an
+[optional component](#optional-components) without its post-install API steps and role
+reconciler yet. Remaining components: chat, the data explorer, the HL7 listener, the data
+generator and GPU.
 
 Done since the scaffold: the per-namespace foundation bases (`base/scout-*-foundation`,
 one owner per Namespace + shared HelmRepository) and the config-artifact publish job

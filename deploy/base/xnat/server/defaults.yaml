@@ -1,0 +1,75 @@
+# The xnat HelmRelease's site-changeable values: the defaults ansible/roles/xnat
+# renders (templates/values.yaml.j2). A site changes any of them in its
+# xnat-site-values ConfigMap (deploy/README.md maps the Ansible variables to these
+# paths). Lists replace rather than merge, so a site that changes one restates it whole.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: xnat-defaults
+  namespace: '${xnat_namespace}'
+data:
+  values.yaml: |
+    replicaCount: 1
+    containerService: false
+    podSecurityContext:
+      fsGroup: 1000
+      fsGroupChangePolicy: OnRootMismatch
+    activemq:
+      broker:
+        enabled: false
+    mail:
+      enabled: false
+    # One Service port per receiver port, named <ae_title>-dicom; XNAT itself starts
+    # with receiver XNAT:8104. The NodePort is the cluster's pick unless one is set.
+    dicom_scp:
+      serviceType: NodePort
+      annotations: {}
+      recievers:
+        - ae_title: '8104'
+          port: 8104
+    # Each size must equal an adopted PVC's request exactly (the chart checks), and
+    # storageClass '' is the cluster default: the chart's own default is a class named
+    # "default".
+    volumes:
+      xnatdata:
+        accessMode: ReadWriteOnce
+        size: 10Gi
+        storageClass: ''
+      build:
+        accessMode: ReadWriteOnce
+        size: 5Gi
+        storageClass: ''
+      cache:
+        accessMode: ReadWriteOnce
+        size: 10Gi
+        storageClass: ''
+      archive:
+        accessMode: ReadWriteOnce
+        size: 10Gi
+        storageClass: ''
+      prearchive:
+        accessMode: ReadWriteOnce
+        size: 5Gi
+        storageClass: ''
+    probes:
+      startup:
+        failureThreshold: 60
+    # The SSO plugin, fetched at every start; an air-gapped site sets mavenUrl to its
+    # Nexus proxy (Ansible's maven_proxy_url).
+    plugins:
+      openid:
+        source: coordinates
+        target: openid-auth-plugin.jar
+        # xnat_openid_plugin_version in versions.yaml.
+        # renovate: datasource=maven registryUrl=https://nrgxnat.jfrog.io/nrgxnat/libs-release depName=au.edu.qcif.xnat.openid:openid-auth-plugin
+        coordinates: 'au.edu.qcif.xnat.openid:openid-auth-plugin:2.0.0:jar:xpl'
+        mavenUrl: 'https://nrgxnat.jfrog.io/nrgxnat/libs-release/'
+    pluginInstaller:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ['ALL']
+        seccompProfile:
+          type: RuntimeDefault

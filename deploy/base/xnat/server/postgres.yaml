@@ -1,0 +1,50 @@
+# XNAT's own database (ansible/roles/xnat/tasks/postgres.yaml), outside the chart, so
+# that the release can go without it. initdb runs once: xnat-postgres-credentials
+# seeds the owner's password, and changing it later needs ALTER ROLE too.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: xnat-postgres
+  namespace: '${xnat_namespace}'
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  instances: 1
+  # postgres_image[_tag] in versions.yaml, as for base/postgres/cluster.
+  # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql versioning=regex:^(?<major>\d+)\.(?<minor>\d+)-(?<compatibility>system-trixie)$
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie
+  # No storageClass: the cluster default, as base/postgres/cluster. CNPG sets it on the
+  # PVC at creation, and an adopted Cluster keeps the one Ansible gave it.
+  storage:
+    size: '${xnat_postgres_storage_size}'
+  resources:
+    requests:
+      cpu: '${xnat_postgres_cpu_request}'
+      memory: '${xnat_postgres_memory_request}'
+    limits:
+      cpu: '${xnat_postgres_cpu_limit}'
+      memory: '${xnat_postgres_memory_limit}'
+  bootstrap:
+    initdb:
+      database: xnat
+      owner: xnat
+      secret:
+        name: xnat-postgres-credentials
+  postgresql:
+    parameters:
+      max_connections: ${sq}${xnat_postgres_max_connections}${sq}
+      shared_buffers: ${sq}${xnat_postgres_shared_buffers}${sq}
+---
+# Prometheus scrapes (<postgres cluster>|xnat-postgres)-metrics (base/monitoring/prometheus).
+apiVersion: v1
+kind: Service
+metadata:
+  name: xnat-postgres-metrics
+  namespace: '${xnat_namespace}'
+spec:
+  selector:
+    cnpg.io/cluster: xnat-postgres
+  ports:
+    - name: metrics
+      port: 9187
+      targetPort: metrics

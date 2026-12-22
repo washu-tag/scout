@@ -1,0 +1,88 @@
+# XNAT, the optional xnat component (ADR 0031): what the Ansible xnat role deploys,
+# for on-prem sites. A site enables it with a third root Kustomization on path
+# ./components/xnat/on-prem (deploy/README.md, "Optional components") and with
+# keycloak_enable_xnat "true", which adds XNAT's clients to the realm. Removing the
+# root prunes the release, but the namespace, Secrets, database and archive volumes
+# stay, as they did when Ansible's enable_xnat was turned off.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: xnat-foundation
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/xnat/foundation
+  prune: true
+  wait: true
+  timeout: 5m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+---
+# XNAT's Secrets, from the site's scout-secret-values like secrets-ready's, but in their
+# own Kustomization: the base's secrets cannot need a namespace only this component makes.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: xnat-secrets
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/xnat/secrets
+  prune: true
+  wait: true
+  timeout: 5m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substitute:
+      sq: "'"
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+      - kind: Secret
+        name: scout-secret-values
+  dependsOn:
+    - name: xnat-foundation
+---
+# The database, the release and its routes. keycloak-realm for the xnat client, and
+# edge-on-prem for the oauth2-proxy Middlewares the Ingress names.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: xnat
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/xnat/server
+  prune: true
+  wait: true
+  # The release's own 20m, plus the database.
+  timeout: 30m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    # sq quotes the Postgres parameters, as for base/postgres/cluster; dq the chip's text.
+    substitute:
+      sq: "'"
+      dq: '"'
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  # As for postgres-ready: `current` only, because CNPG reports Ready=False in normal
+  # transients.
+  healthCheckExprs:
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      current: status.conditions.exists(e, e.type == 'Ready' && e.status == 'True')
+  dependsOn:
+    - name: xnat-secrets
+    - name: postgres-operator
+    - name: keycloak-realm
+    - name: edge-on-prem

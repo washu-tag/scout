@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from gen_cluster_vars import (
+    COMPONENT_DEFAULTS,
     DOUBLE_QUOTED,
     bad_site_names,
     build,
@@ -230,6 +231,29 @@ def test_site_names_outside_the_rule_fail_closed(values, tmp_path, key, name):
     with pytest.raises(SystemExit):
         main(["--values", str(src), "--required-vars", str(REQUIRED), "-o", str(out)])
     assert not out.exists()
+
+
+def test_a_component_adds_its_vars_with_the_ansible_defaults(values, required):
+    xnat = load_required(REQUIRED.parent / "components" / "xnat" / "required-vars.txt")
+    assert "xnat_namespace" not in build(values, required)
+    data = build(values, required + xnat)
+    assert check(data, required + xnat) == ([], [])
+    assert data["xnat_namespace"] == "xnat"
+    assert data["xnat_admin_email"] == "admin@" + values["server_hostname"]
+    assert data["xnat_site_name"] == ""  # the chip's template shows Legacy XNAT
+    # Each default belongs to a component var, and the defaults cover every one.
+    assert set(COMPONENT_DEFAULTS) | {"xnat_admin_email"} == set(xnat)
+
+
+def test_component_option_adds_its_list_and_fails_on_an_unknown_one(values, tmp_path):
+    src = tmp_path / "values.json"
+    src.write_text(json.dumps(dict(values, xnat_site_id="SCOUT")))
+    out = tmp_path / "cluster-vars.yaml"
+    args = ["--values", str(src), "--required-vars", str(REQUIRED), "-o", str(out)]
+    main(args + ["--component", "xnat"])
+    assert 'xnat_site_id: "SCOUT"' in out.read_text()
+    with pytest.raises(SystemExit, match="no component nope"):
+        main(args + ["--component", "nope"])
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""CI check for the on-prem secret contract (validate-deploy.yaml): renders
-``deploy/base/secrets-on-prem`` through ``flux build kustomization --dry-run`` (the
-controller's own re-serialize-then-substitute code, offline) and checks the templates
-against their consumers. Needs flux and kustomize on PATH; never touches a cluster.
+"""CI check for the on-prem secret contract (validate-deploy.yaml): renders each set of
+Secret templates (``deploy/base/secrets-on-prem`` and every optional component's) through
+``flux build kustomization --dry-run`` (the controller's own re-serialize-then-substitute
+code, offline) and checks the templates against their consumers, as if a site enabled
+every component. Needs flux and kustomize on PATH; never touches a cluster.
 """
 
 from __future__ import annotations
@@ -25,8 +26,7 @@ from gen_cluster_vars import load_required
 
 HERE = Path(__file__).resolve().parent
 DEPLOY = HERE.parents[1] / "deploy"
-TEMPLATES = DEPLOY / "base" / "secrets-on-prem"
-GATE = DEPLOY / "modes" / "on-prem" / "secrets.yaml"
+SECRET_VALUES = ("Secret", "scout-secret-values")
 # $$ is Flux's escape for a literal $; ${name} and ${name:=default} are substituted.
 VAR = re.compile(r"\$\$|\$\{([_A-Za-z][_A-Za-z0-9]*)(:=([^}]*))?\}")
 SQ = "${sq}"
@@ -40,9 +40,11 @@ OBJECT_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?")
 
 
 def flux_files(mode: str) -> list:
-    """The shared Flux files plus one mode set's, without the kustomization.yaml."""
+    """The shared Flux files plus one mode set's and every optional component's for
+    that mode (as if a site enabled them all), without the kustomization.yaml."""
     files = sorted((DEPLOY / "flux").glob("*.yaml"))
     files += sorted((DEPLOY / "modes" / mode).glob("*.yaml"))
+    files += sorted(DEPLOY.glob("components/*/{}/*.yaml".format(mode)))
     return [f for f in files if f.name != "kustomization.yaml"]
 
 
@@ -77,11 +79,27 @@ def kustomize_build(path: str) -> list:
 
 
 @functools.lru_cache(maxsize=None)
+def gates() -> tuple:
+    """(path, Kustomization) of each on-prem one that substitutes scout-secret-values:
+    secrets-ready and each optional component's own. Their paths hold the templates."""
+    return tuple(
+        (path, d)
+        for path, d in kustomizations("on-prem")
+        if SECRET_VALUES
+        in {
+            (s["kind"], s["name"])
+            for s in d["spec"].get("postBuild", {}).get("substituteFrom", [])
+        }
+    )
+
+
+@functools.lru_cache(maxsize=None)
 def templates() -> tuple:
     docs = []
-    for f in sorted(TEMPLATES.glob("*.yaml")):
-        if f.name != "kustomization.yaml":
-            docs.extend(d for d in yaml.safe_load_all(f.read_text()) if d)
+    for path, _ in gates():
+        for f in sorted((DEPLOY / path).glob("*.yaml")):
+            if f.name != "kustomization.yaml":
+                docs.extend(d for d in yaml.safe_load_all(f.read_text()) if d)
     return tuple(docs)
 
 
@@ -113,19 +131,28 @@ def intended(template_value: str, env: dict) -> str:
 
 
 def flux_render(env: dict):
-    """(objects, error) of ConfigMap twins of the templates (flux build masks Secret
-    values when it prints them), built and substituted by flux."""
+    """(objects, error) of ConfigMap twins of every gate's templates (flux build masks
+    Secret values when it prints them), built and substituted by flux."""
+    objs = []
+    for path, gate in gates():
+        got, err = flux_render_gate(path, gate, env)
+        if err:
+            return None, "{}: {}".format(gate["metadata"]["name"], err)
+        objs += got
+    return objs, None
+
+
+def flux_render_gate(path: str, gate: dict, env: dict):
     with tempfile.TemporaryDirectory() as tmp:
         tpl = Path(tmp, "tpl")
-        shutil.copytree(TEMPLATES, tpl)
+        shutil.copytree(DEPLOY / path, tpl)
         for f in tpl.glob("*.yaml"):
             if f.name == "kustomization.yaml":
                 continue
             text = f.read_text().replace("kind: Secret", "kind: ConfigMap")
             text = re.sub(r"(?m)^type: .*\n", "", text.replace("stringData:", "data:"))
             f.write_text(text)
-        gate = yaml.safe_load(GATE.read_text())
-        gate["spec"]["postBuild"] = {"substitute": env}
+        gate = dict(gate, spec=dict(gate["spec"], postBuild={"substitute": env}))
         Path(tmp, "ks.json").write_text(json.dumps(gate))
         p = subprocess.run(
             [
@@ -230,7 +257,7 @@ def check_strict(env: dict) -> list:
 def check_metadata() -> list:
     """prune: disabled everywhere, cnpg.io/reload on the CNPG Secrets, no bare $."""
     problems = []
-    for d in kustomize_build("base/secrets-on-prem"):
+    for d in (d for path, _ in gates() for d in kustomize_build(path)):
         md = d["metadata"]
         where = "{}/{}".format(md["namespace"], md["name"])
         if d["kind"] != "Secret":
@@ -320,7 +347,7 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
             walk(v, ns, where)
 
     on_prem = sorted(
-        {path for path, _ in kustomizations("on-prem")} - {"base/secrets-on-prem"}
+        {path for path, _ in kustomizations("on-prem")} - {path for path, _ in gates()}
     )
     for path in on_prem:
         for d in kustomize_build(path):
@@ -339,6 +366,16 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
     # Helm values a HelmRelease reads through valuesFrom: a Secret's key directly, a
     # ConfigMap's (the per-mode edge ConfigMaps) by the Secret refs in its values.
     for ns, hr, where in helmreleases:
+        # The XNAT chart mounts Secret xnat-plugin-<entry> for each authplugins entry.
+        if hr["spec"]["chart"]["spec"]["chart"] == "xnat":
+            plugins = (hr["spec"].get("values") or {}).get("authplugins") or {}
+            for entry, p in plugins.items():
+                ref(
+                    ns,
+                    "xnat-plugin-" + entry,
+                    p["provider"] + "-provider-properties",
+                    where,
+                )
         for src in hr["spec"].get("valuesFrom", []):
             if src["kind"] == "Secret" and not src.get("optional"):
                 ref(ns, src["name"], src.get("valuesKey", "values.yaml"), where)
@@ -422,11 +459,18 @@ def main() -> None:
     fixtures = HERE / "fixtures"
     cv_values = json.loads((fixtures / "cluster-vars.values.json").read_text())
     secret_values = json.loads((fixtures / "secret-values.values.json").read_text())
+    # Every optional component enabled: their flags and secret values over the base's.
+    components = json.loads((fixtures / "components.values.json").read_text())
+    required = load_required(DEPLOY / "required-vars.txt")
+    for f in sorted(DEPLOY.glob("components/*/required-vars.txt")):
+        required += load_required(f)
     cluster_vars = build_cluster_vars(
-        cv_values, load_required(DEPLOY / "required-vars.txt")
+        {**cv_values, **components["cluster_vars"]}, required
     )
-    inline = yaml.safe_load(GATE.read_text())["spec"]["postBuild"]["substitute"]
-    env = {**cluster_vars, **secret_values, **inline}
+    inline = {}
+    for _, gate in gates():
+        inline.update(gate["spec"]["postBuild"].get("substitute", {}))
+    env = {**cluster_vars, **secret_values, **components["secret_values"], **inline}
     problems = check_render(env, "fixture")
     problems += check_render(hostile(env), "hostile")
     problems += check_strict(env)

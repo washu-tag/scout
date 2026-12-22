@@ -1,0 +1,19 @@
+# Cluster-vars the xnat component adds (deploy/README.md, "Optional components"): a
+# site that enables it provides each in cluster-vars, as for deploy/required-vars.txt.
+# gen_cluster_vars.py --component xnat fills any it leaves out with the Ansible xnat
+# role's default.
+xnat_admin_email
+xnat_launchpad_description
+xnat_namespace
+xnat_postgres_cpu_limit
+xnat_postgres_cpu_request
+xnat_postgres_max_connections
+xnat_postgres_memory_limit
+xnat_postgres_memory_request
+xnat_postgres_shared_buffers
+xnat_postgres_storage_size
+xnat_site_id
+xnat_site_name
+xnat_smtp_enabled
+xnat_smtp_host
+xnat_smtp_port

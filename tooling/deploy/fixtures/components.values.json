@@ -1,0 +1,11 @@
+{
+  "cluster_vars": {
+    "keycloak_enable_xnat": "true"
+  },
+  "secret_values": {
+    "keycloak_xnat_client_secret": "fixture-xnat-client-secret",
+    "keycloak_xnat_role_reconciler_svc_client_secret": "fixture-xnat-reconciler-svc-secret",
+    "xnat_admin_password": "fixture-xnat-admin-password",
+    "xnat_postgres_password": "fixture-xnat-postgres-password"
+  }
+}
