@@ -2117,7 +2117,7 @@ tr.sel td {
   opacity: 0.8;
 }
 
-/* Steps down a rail, with what happened under each. The marks are those of .tline. */
+/* Steps down a rail, with what happened under each. */
 .steps,
 .steps-sub {
   list-style: none;
