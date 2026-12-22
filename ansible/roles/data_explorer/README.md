@@ -33,7 +33,9 @@ The defaults in `defaults/main.yaml` describe each one:
   `data_explorer_resources`.
 
 With `enable_notifications`, the app tells a project's owners in the launchpad bell when someone
-asks to join the project, and tells that person when an owner approves or declines. Turning
+asks to join the project, and tells that person when an owner approves or declines. It also tells
+people when a worklist is shared with them or sessions in it are assigned to them, and a
+worklist's owners when every session in it is done. Turning
 notices on or off takes `make install-data-explorer` as well as `make install-launchpad`.
 
 ## Removing it

@@ -759,9 +759,11 @@ export function sampleApi(): Api {
     PEOPLE.map(([username, name]) => ({ username, name })),
     sampleSeed(db),
   );
-  const setMember = (pid: string, login: string, role: ProjectRole) => {
+  const setMember = (pid: string, login: string, role: ProjectRole, add?: boolean) => {
     const list = (db.people[pid] = db.people[pid] || []);
     const found = list.find((p) => p.login === login);
+    if (add && found)
+      return Promise.reject(new ApiError(409, 'This person is already in the project.'));
     if (found) found.role = role;
     else {
       const asked = (db.requests[pid] || []).find((r) => r.login === login);
