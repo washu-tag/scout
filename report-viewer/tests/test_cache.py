@@ -36,11 +36,16 @@ class _FakeValkey:
             raise ConnectionError("valkey down")
         return self.data.get(key)
 
-    async def set(self, key: str, value: bytes, ex: int) -> None:
+    async def set(
+        self, key: str, value: bytes, ex: int, xx: bool = False
+    ) -> bool | None:
         if self.fail:
             raise ConnectionError("valkey down")
+        if xx and key not in self.data:
+            return None
         self.data[key] = value
         self.ttls[key] = ex
+        return True
 
     async def aclose(self) -> None:
         pass
@@ -434,13 +439,9 @@ def test_rows_and_accessions_repeat_without_trino(
     assert second.json() == first.json()
     assert "report_text" not in second.json()["columns"]
 
-    fake_trino(["accession_number"], [{"accession_number": "A1"}])
-    first = client.get(f"/api/searches/{sid}/accessions", headers=auth_headers)
-    client.portal.call(cache.wait_pending)
-    calls = len(fake_trino.calls)
-    second = client.get(f"/api/searches/{sid}/accessions", headers=auth_headers)
+    accessions = client.get(f"/api/searches/{sid}/accessions", headers=auth_headers)
     assert len(fake_trino.calls) == calls
-    assert second.json() == first.json() == {"search_id": sid, "accessions": ["A1"]}
+    assert accessions.json() == {"search_id": sid, "accessions": ["A0", "A1", "A2"]}
 
 
 def test_create_loads_the_cohort_once_for_the_viewer(

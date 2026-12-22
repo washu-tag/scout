@@ -212,6 +212,24 @@ def test_turning_a_large_result_into_rows_leaves_the_event_loop_free(
     assert ticks > 10
 
 
+def test_the_first_rows_are_shared_from_a_small_first_read(monkeypatch) -> None:
+    from scout_report_viewer import progress
+
+    class _Consuming(_RowsCursor):
+        def fetchmany(self, size):
+            self.fetched.append(f"many:{size}")
+            batch, self._rows = self._rows[:size], self._rows[size:]
+            return batch
+
+    cursor = _Consuming(2500)
+    _, rows = _run_with_cursor(monkeypatch, cursor, progress_key="first", first_rows=3)
+
+    assert len(rows) == 2500
+    assert cursor.fetched[0] == "many:3"
+    assert progress.first("first") == (["n"], [[0], [1], [2]])
+    progress.drop_first("first")
+
+
 def test_max_rows_reads_only_that_many_and_cancels_the_rest(monkeypatch) -> None:
     cursor = _RowsCursor(10)
     _, rows = _run_with_cursor(monkeypatch, cursor, max_rows=4)

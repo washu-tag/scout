@@ -16,6 +16,7 @@ import type {
   Member,
   QcResult,
   Session,
+  ShareAccess,
   Tone,
   Worklist,
   WorklistItem,
@@ -435,11 +436,39 @@ export function ShareModal({
   const [q, setQ] = useState('');
   const [role, setRole] = useState<Member['role']>('reader');
   const found = usePeople(ctx.api, q);
-  const add = (username: string | null) => {
+  // For each person shared with here, the projects they may not be able to open, and each add's outcome.
+  const [checks, setChecks] = useState<
+    { who: string; name: string; access: ShareAccess | null; error: string }[]
+  >([]);
+  const [adds, setAdds] = useState<Record<string, string>>({});
+  const add = async (username: string | null) => {
     const u = (username || q).trim();
     if (!u) return;
+    const name = found.find((p) => p.username === u)?.name || u;
     setQ('');
-    wl.share(u, role);
+    if (!(await wl.share(u, role))) return;
+    let got: ShareAccess | null = null;
+    let error = '';
+    try {
+      got = await ctx.api.shareAccess(w.id, u);
+    } catch (e) {
+      error = errorText(e);
+    }
+    const warn = !got || got.projects.length || got.unchecked;
+    setChecks((cs) => [
+      ...cs.filter((c) => c.who !== u),
+      ...(warn ? [{ who: u, name, access: got, error }] : []),
+    ]);
+  };
+  const grant = async (who: string, project: string, role: ShareAccess['role']) => {
+    const key = `${who} ${project}`;
+    setAdds((a) => ({ ...a, [key]: '' }));
+    try {
+      await ctx.api.setMember(project, who, role, true);
+      setAdds((a) => ({ ...a, [key]: 'added' }));
+    } catch (e) {
+      setAdds((a) => ({ ...a, [key]: errorText(e) }));
+    }
   };
   const leave = async () => {
     if (
@@ -512,6 +541,72 @@ export function ShareModal({
             />
           )}
         </>
+      )}
+      {checks.map(({ who, name, access, error }) =>
+        !access ? (
+          <Notice key={who} kind="warning" compact title={`Access for ${name} not checked`}>
+            {error}
+          </Notice>
+        ) : (
+          <div key={who} style={{ display: 'grid', gap: '8px' }}>
+            <Notice
+              kind="warning"
+              compact
+              title={
+                access.projects.length
+                  ? `${name} may not be able to open sessions in ${fmt.plural(access.projects.length, 'project')}`
+                  : `Access for ${name} not checked in ${fmt.plural(access.unchecked, 'project')}`
+              }
+            >
+              {access.projects.length > 0 &&
+                access.unchecked > 0 &&
+                `${fmt.plural(access.unchecked, 'more project')} not checked`}
+            </Notice>
+            {access.projects.length > 0 && (
+              <div
+                className="list"
+                role="list"
+                aria-label={`Projects ${name} may not be able to open`}
+              >
+                {access.projects.map((p) => {
+                  const state = adds[`${who} ${p.id}`];
+                  const note = { fontSize: '13px' };
+                  return (
+                    <div key={p.id} className="li" role="listitem">
+                      <span className="row-main">
+                        <span style={{ fontWeight: 600 }}>{p.name}</span>
+                        <span className="row-l2">
+                          {state && state !== 'added' ? `${p.id} · ${state}` : p.id}
+                        </span>
+                      </span>
+                      {!p.canAdd ? (
+                        <span className="muted" style={note}>
+                          {p.owners.length ? `Owners: ${p.owners.join(', ')}` : 'Owners not listed'}
+                        </span>
+                      ) : state === 'added' ? (
+                        <span className="muted" style={note}>
+                          {`Added as ${access.role}`}
+                        </span>
+                      ) : access.account ? (
+                        <button
+                          className="btn sm"
+                          disabled={state === ''}
+                          onClick={() => grant(who, p.id, access.role)}
+                        >
+                          {`Add as ${access.role}`}
+                        </button>
+                      ) : (
+                        <span className="muted" style={note}>
+                          No XNAT account yet
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ),
       )}
       <div className="list" aria-label="People with access">
         {w.members.map((m) => (

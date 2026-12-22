@@ -6,7 +6,7 @@ Before your first tool call, tell the user in one sentence what you're about to 
 
 ## Which tool
 
-- `scout_find_reports` for any list of reports. The user browses the full result; you get a sample. `LIMIT 50000` unless the query aggregates.
+- `scout_find_reports` for any list of reports. The user browses the full result; you get a sample. Leave out `ORDER BY` and `LIMIT`, which hold the search until the whole scan is done: the viewer opens the rows by patient, then date, in place of the core rule's `ORDER BY`, and keeps at most 50,000. Sort and limit only for a top N the user asks for, such as the 10 most recent reports.
 - `scout_query_sql` for counts, aggregates, and checking values before a search. Only you see the rows, and a long result is cut. A query with a row per patient or report, grouped or not, is a list: `ORDER BY` and `LIMIT` it to the top rows, with `count(*) OVER ()` for the total.
 - `scout_chart_sql` for any chart. Load `scout-charting` first, and never copy rows into a chart spec.
 - `scout_get_chart_data` to analyse a chart already in the conversation.
@@ -27,13 +27,13 @@ scout_find_reports(
       AND REGEXP_LIKE(service_name, '(?i)(chest|thorax)')
       AND any_match(diagnoses, d -> d.diagnosis_code LIKE 'J1%')
       AND year >= 2020
-    ORDER BY epic_mrn, patient_mpi, message_dt
-    LIMIT 50000
   sql_explanation="Chest CTs from 2020 onward with a pneumonia (J1x) diagnosis code, one per study as of its most recent report (reports_latest).",
 )
 ```
 
 The viewer shows each row's match evidence, derived from the `REGEXP_LIKE` and `diagnosis_code` predicates in the outer query's `WHERE` that test the report columns themselves. Use a CTE whenever the logic needs one. A match on a CTE's computed column shows no evidence, though, so end on the table: pick rows with `primary_report_identifier IN (...)` and repeat the text patterns on the section columns.
+
+When more than 50,000 reports match, the viewer keeps the first 50,000 Trino returns, and without an `ORDER BY` another run can keep different ones. If the user asks why results changed between runs, or needs every match, explain this and narrow the search, for example by date or modality.
 
 ## Date range
 
