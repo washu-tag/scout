@@ -460,7 +460,7 @@ export function Palette({
                       <span className="trunc" style={{ fontWeight: 600 }}>
                         {it.title}
                       </span>
-                      <span className="trunc muted" style={{ fontSize: '12.5px' }}>
+                      <span className="trunc muted" style={{ fontSize: '13px' }}>
                         {it.sub}
                       </span>
                     </span>

@@ -96,11 +96,20 @@ def test_trino_stats_reach_the_progress_store(monkeypatch):
 
         def execute(self, sql, params=None):
             self._cb({"state": "RUNNING", "processedRows": 1000})
-            self._cb({"state": "RUNNING", "processedRows": 5000})
+            self._cb(
+                {
+                    "state": "RUNNING",
+                    "scheduled": True,
+                    "totalSplits": 11,
+                    "completedSplits": 6,
+                    "processedRows": 5000,
+                    "rootStage": {"stageId": "0"},
+                }
+            )
             mid_flight.update(progress.get("k") or {})
 
-        def fetchall(self):
-            return [[1]]
+        def fetchmany(self, size):
+            return [[1]] if size else []
 
         def cancel(self):
             pass
@@ -113,13 +122,58 @@ def test_trino_stats_reach_the_progress_store(monkeypatch):
             pass
 
     monkeypatch.setattr(trino_client, "_new_conn", lambda user: FakeConn())
-    asyncio.run(trino_client.execute("SELECT 1", user="alice", progress_key="k"))
+    asyncio.run(
+        trino_client.execute("SELECT 1", user="alice", progress_key="k", max_rows=1)
+    )
 
-    assert mid_flight == {"state": "RUNNING", "processedRows": 5000}
-    # Kept after the query returns, flagged, so the SPA can read final totals.
-    assert progress.get("k") == {
+    scan = {
         "state": "RUNNING",
+        "scheduled": True,
+        "totalSplits": 11,
+        "completedSplits": 6,
         "processedRows": 5000,
+    }
+    assert mid_flight == scan
+    # Kept after the query returns, flagged, so the SPA can read final totals.
+    assert progress.get("k") == {**scan, "fetchedRows": 1, "done": True}
+
+
+def test_rows_read_so_far_are_published_and_survive_later_stats(monkeypatch):
+    """Trino's counters stall while results are read, so the count of rows
+    read is what shows that phase moving; a later stats update must keep it."""
+    from scout_report_viewer import progress, trino_client
+
+    seen = []
+
+    class FakeCursor:
+        def __init__(self, stats_callback=None, **_):
+            self.description = [("n",)]
+            self._cb = stats_callback
+            self._left = 2500
+
+        def execute(self, sql, params=None):
+            self._cb({"state": "RUNNING"})
+
+        def fetchmany(self, size):
+            n = min(size, self._left)
+            self._left -= n
+            seen.append((progress.get("rows") or {}).get("fetchedRows"))
+            self._cb({"state": "FINISHING"})
+            return [[i] for i in range(n)]
+
+        def cancel(self):
+            pass
+
+    _fake_trino_conn(monkeypatch, FakeCursor)
+    columns, rows = asyncio.run(
+        trino_client.execute("SELECT 1", user="alice", progress_key="rows")
+    )
+
+    assert len(rows) == 2500
+    assert seen == [None, 1000, 2000]
+    assert progress.get("rows") == {
+        "state": "FINISHING",
+        "fetchedRows": 2500,
         "done": True,
     }
 

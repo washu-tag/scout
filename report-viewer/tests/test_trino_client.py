@@ -165,6 +165,53 @@ def _run_with_cursor(monkeypatch, cursor: _RowsCursor, **kwargs):
     return asyncio.run(trino_client.execute("SELECT n", user="alice", **kwargs))
 
 
+def test_turning_trino_values_into_rows_is_timed(monkeypatch) -> None:
+    from prometheus_client import REGISTRY
+
+    def count() -> float:
+        return (
+            REGISTRY.get_sample_value(
+                "scout_report_viewer_step_duration_seconds_count", {"step": "to_rows"}
+            )
+            or 0.0
+        )
+
+    before = count()
+    _run_with_cursor(monkeypatch, _RowsCursor(3))
+    assert count() == before + 1
+
+
+def test_turning_a_large_result_into_rows_leaves_the_event_loop_free(
+    monkeypatch,
+) -> None:
+    """Other requests are served while a large result is converted."""
+    import asyncio
+    import time as _t
+
+    real = trino_client._normalize
+
+    def slow(value):
+        _t.sleep(0.05)
+        return real(value)
+
+    monkeypatch.setattr(trino_client, "_normalize", slow)
+    conn = MagicMock()
+    conn.cursor.return_value = _RowsCursor(6)
+    monkeypatch.setattr(trino_client, "_new_conn", lambda user: conn)
+
+    async def scenario():
+        ticks = 0
+        query = asyncio.ensure_future(trino_client.execute("SELECT n", user="alice"))
+        while not query.done():
+            ticks += 1
+            await asyncio.sleep(0.01)
+        return ticks, await query
+
+    ticks, (_, rows) = asyncio.run(scenario())
+    assert len(rows) == 6
+    assert ticks > 10
+
+
 def test_max_rows_reads_only_that_many_and_cancels_the_rest(monkeypatch) -> None:
     cursor = _RowsCursor(10)
     _, rows = _run_with_cursor(monkeypatch, cursor, max_rows=4)

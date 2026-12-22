@@ -132,7 +132,7 @@ export function People({ ctx, project }: { ctx: Ctx; project: Project }) {
                             </>
                           )}
                         </div>
-                        <div className="muted" style={{ fontSize: '12.5px' }}>
+                        <div className="muted" style={{ fontSize: '13px' }}>
                           {p.login}
                         </div>
                       </div>
