@@ -111,20 +111,23 @@ export function ExplainSqlModal(props: {
             No plain-language explanation was attached to this search.
           </p>
         )}
+        {props.keptRows !== undefined && (
+          <p style={NOTE_STYLE}>
+            <strong>
+              Only {props.keptRows.toLocaleString()} of the matching reports are shown.
+            </strong>{' '}
+            Your search matches more than {props.keptRows.toLocaleString()} reports, and because
+            results are not sorted, repeating the search may show a different{' '}
+            {props.keptRows.toLocaleString()}. Refine your search to ensure complete and consistent
+            results.
+          </p>
+        )}
         {matchesText && (
           <p style={NOTE_STYLE}>
             <strong>Text matching is approximate.</strong> Reports were picked by matching words in
             the report text, so unusual phrasing can be missed and a mention meant to be ruled out
             can slip through. A language model writes these patterns, so be specific about what you
             want, and expect results to shift a little if you ask again.
-          </p>
-        )}
-        {props.keptRows !== undefined && (
-          <p style={NOTE_STYLE}>
-            Your search matches more than {props.keptRows.toLocaleString()} reports. Only the first{' '}
-            {props.keptRows.toLocaleString()} returned are displayed. Because results are not
-            sorted, repeating the search may return a different subset of reports. Refine your
-            search to ensure complete and consistent results.
           </p>
         )}
         {showStats && <MatchStats rows={props.rows} onFilter={props.onFilter} />}

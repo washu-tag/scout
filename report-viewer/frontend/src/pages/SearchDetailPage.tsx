@@ -735,8 +735,8 @@ export default function SearchDetailPage() {
                 borderRadius: 4,
               }}
             >
-              Showing the first {rowsQ.data?.total.toLocaleString()} rows. Refine your search to
-              narrow the cohort.
+              Showing {rowsQ.data?.total.toLocaleString()} of the matching reports. Refine your
+              search to see them all.
             </div>
           )}
           {/* Containing block for the review panel. The box inside scrolls,
