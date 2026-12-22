@@ -15,6 +15,7 @@ _MAX_AGE_SECONDS = 600
 
 _lock = threading.Lock()
 _entries: dict[str, dict[str, Any]] = {}
+_first: dict[str, tuple[list[str], list[list[Any]]]] = {}
 
 _FIELDS = (
     "state",
@@ -66,6 +67,23 @@ def get(key: str) -> dict[str, Any] | None:
     with _lock:
         entry = _entries.get(key)
         return dict(entry["stats"]) if entry else None
+
+
+def first_rows(key: str, columns: list[str], rows: list[list[Any]]) -> None:
+    """A query's first rows as read, for a caller that shares them before the
+    rest arrive. Kept until `drop_first`."""
+    with _lock:
+        _first.setdefault(key, (columns, rows))
+
+
+def first(key: str) -> tuple[list[str], list[list[Any]]] | None:
+    with _lock:
+        return _first.get(key)
+
+
+def drop_first(key: str) -> None:
+    with _lock:
+        _first.pop(key, None)
 
 
 def finish(key: str) -> None:
