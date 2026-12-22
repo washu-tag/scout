@@ -29,6 +29,11 @@ def _expiry(token: str) -> int:
 
 
 def _get_json(request: urllib.request.Request) -> dict:
+    if urllib.parse.urlsplit(request.full_url).scheme not in ("http", "https"):
+        raise RuntimeError(
+            f"refusing a non-HTTP JupyterHub API URL: {request.full_url}"
+        )
+    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.load(response)
 

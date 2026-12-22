@@ -101,6 +101,15 @@ def test_hub_token_reads_the_users_auth_state(monkeypatch):
     assert seen == {"url": "http://hub/hub/api/users/alice", "auth": "token hub-token"}
 
 
+def test_hub_token_refuses_a_non_http_api_url(monkeypatch):
+    monkeypatch.setenv("JUPYTERHUB_API_URL", "file:///etc")
+    monkeypatch.setenv("JUPYTERHUB_API_TOKEN", "t")
+    monkeypatch.setenv("JUPYTERHUB_USER", "alice")
+
+    with pytest.raises(RuntimeError, match="non-HTTP"):
+        git_credential.hub_token()
+
+
 def test_hub_token_fails_without_auth_state(monkeypatch):
     monkeypatch.setenv("JUPYTERHUB_API_URL", "http://hub/hub/api")
     monkeypatch.setenv("JUPYTERHUB_API_TOKEN", "t")
