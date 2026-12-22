@@ -75,7 +75,7 @@
         task_model_external_id: '{{ open_webui_task_model_external_id | default("") }}'
         enable_tags_generation: '{{ open_webui_enable_tags_generation | bool }}'
         enable_follow_up_generation: '{{ open_webui_enable_follow_up_generation | bool }}'
-        browser_session_max_age: 4w
+        browser_session_max_age: '{{ keycloak_token_lifespan }}s'
       knowledge:
         configMap: scout-knowledge
         checksum: '{{ scout_knowledge_checksum }}'

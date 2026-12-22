@@ -286,6 +286,7 @@ def push_persistent_config(token):
             )
             print(f"  {key}: {cfg[key]}")
 
+    # Cap chat's browser session to the Keycloak SSO lifetime.
     if cfg.get("browser_session_max_age"):
         get_merge_post(
             "/api/v1/auths/admin/config",

@@ -63,7 +63,7 @@ persistentConfig:
   # true/false; null = skip.
   enable_tags_generation: null
   enable_follow_up_generation: null
-  # OWUI's browser session lifetime, e.g. '4w'. Empty = skip.
+  # OWUI's browser session lifetime, e.g. '28800s'. Empty = skip.
   browser_session_max_age: ''
 
 # OWUI Functions (filter / pipe / action). Each entry mirrors the inventory
