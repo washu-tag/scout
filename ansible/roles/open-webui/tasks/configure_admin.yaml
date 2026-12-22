@@ -4,7 +4,7 @@
 #   1. Migrates the bootstrap user's bcrypt hash to match the derived password.
 #   2. Mints an admin JWT via /signin or (on fresh DB) /signup.
 #   3. Re-pushes env-var-seeded PersistentConfig (tool servers, RAG template,
-#      DEFAULT_MODELS, TASK_MODEL, JWT expiry) — OWUI is seed-only for these
+#      DEFAULT_MODELS, SYSTEM_MODEL, browser session lifetime) — OWUI is seed-only for these
 #      otherwise.
 #   4. Creates/updates filter functions + sets valves + toggles global/active.
 #   5. Replaces OpenAI-compatible connections; a CronJob refreshes OAuth2 keys.
@@ -75,7 +75,7 @@
         task_model_external_id: '{{ open_webui_task_model_external_id | default("") }}'
         enable_tags_generation: '{{ open_webui_enable_tags_generation | bool }}'
         enable_follow_up_generation: '{{ open_webui_enable_follow_up_generation | bool }}'
-        jwt_expires_in: 4w
+        browser_session_max_age: 4w
       knowledge:
         configMap: scout-knowledge
         checksum: '{{ scout_knowledge_checksum }}'

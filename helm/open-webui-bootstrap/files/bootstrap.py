@@ -12,7 +12,7 @@ Phases:
 2. Signin or signup. Mint an admin JWT against OWUI's in-cluster Service.
    Falls through to /signup on a truly empty DB (gated by ENABLE_INITIAL_ADMIN_SIGNUP).
 3. PersistentConfig re-push. Tool servers (full overwrite); DEFAULT_MODELS
-   + TASK_MODEL + JWT_EXPIRES_IN (GET-merge-POST to preserve siblings). RAG
+   + SYSTEM_MODEL + BROWSER_SESSION_MAX_AGE (GET-merge-POST to preserve siblings). RAG
    template is not pushed — Scout Explorer models inject no RAG context
    (native function calling skips knowledge; capability file_context: false
    skips attachments). Also force-disables chat sharing (chat.share)
@@ -50,7 +50,7 @@ Inputs (from /app/config/, mounted from a ConfigMap the chart renders):
   persistent_config.json — dict with tool_server_connections / default_model_id
                            / task_model_id / task_model_external_id
                            / enable_tags_generation / enable_follow_up_generation
-                           / jwt_expires_in (any subset)
+                           / browser_session_max_age (any subset)
   filters.json           — list of filter-function specs; each entry's
                            `content_file` names a sibling file in /app/config/
                            whose contents are inlined as the filter `content`.
@@ -254,9 +254,9 @@ def push_persistent_config(token):
 
     if cfg.get("task_model_id"):
         get_merge_post(
-            "/api/v1/tasks/config",
-            "/api/v1/tasks/config/update",
-            "TASK_MODEL",
+            "/api/v1/system_model/config",
+            "/api/v1/system_model/config/update",
+            "SYSTEM_MODEL",
             cfg["task_model_id"],
             token,
         )
@@ -264,9 +264,9 @@ def push_persistent_config(token):
 
     if cfg.get("task_model_external_id"):
         get_merge_post(
-            "/api/v1/tasks/config",
-            "/api/v1/tasks/config/update",
-            "TASK_MODEL_EXTERNAL",
+            "/api/v1/system_model/config",
+            "/api/v1/system_model/config/update",
+            "SYSTEM_MODEL_EXTERNAL",
             cfg["task_model_external_id"],
             token,
         )
@@ -278,23 +278,23 @@ def push_persistent_config(token):
     ):
         if cfg.get(key) is not None:
             get_merge_post(
-                "/api/v1/tasks/config",
-                "/api/v1/tasks/config/update",
+                "/api/v1/system_model/config",
+                "/api/v1/system_model/config/update",
                 owui_key,
                 bool(cfg[key]),
                 token,
             )
             print(f"  {key}: {cfg[key]}")
 
-    if cfg.get("jwt_expires_in"):
+    if cfg.get("browser_session_max_age"):
         get_merge_post(
             "/api/v1/auths/admin/config",
             "/api/v1/auths/admin/config",
-            "JWT_EXPIRES_IN",
-            cfg["jwt_expires_in"],
+            "BROWSER_SESSION_MAX_AGE",
+            cfg["browser_session_max_age"],
             token,
         )
-        print(f'  jwt_expires_in: {cfg["jwt_expires_in"]}')
+        print(f'  browser_session_max_age: {cfg["browser_session_max_age"]}')
 
     # Force chat sharing off (issue #506). An OWUI shared chat re-runs its
     # report-viewer search live under the *recipient's* identity, but searches

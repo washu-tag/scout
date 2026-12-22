@@ -145,8 +145,8 @@ open_webui_csp_enabled: true
 # fields through OWUI's REST API on every deploy:
 #   - tool_server_connections   → POST /api/v1/configs/tool_servers
 #   - open_webui_default_model_id  → POST /api/v1/configs/models
-#   - open_webui_task_model_id     → POST /api/v1/tasks/config/update
-#   - open_webui_task_model_external_id → POST /api/v1/tasks/config/update
+#   - open_webui_task_model_id     → POST /api/v1/system_model/config/update
+#   - open_webui_task_model_external_id → POST /api/v1/system_model/config/update
 #   - open_webui_enable_tags_generation, open_webui_enable_follow_up_generation → same
 # So these ARE fully declarative — change inventory, re-run make install-chat,
 # done. No SQL surgery on the `config` table needed.
