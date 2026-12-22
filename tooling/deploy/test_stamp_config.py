@@ -3,6 +3,7 @@ both hl7-transformer image literals move, and an absent haul component fails clo
 """
 
 import hashlib
+import re
 import shutil
 from collections import Counter
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+import stamp_config
 from stamp_config import (
     StampError,
     compute_config_hash,
@@ -156,12 +158,27 @@ def test_keycloak_and_superset_images_stamped(haul, copy_deploy):
 
 def test_config_hash_mirrors_ansible_formula():
     """8-char truncated sha256 of the realm bytes (roles/keycloak configure.yaml)."""
-    expected = hashlib.sha256(REALM.read_bytes()).hexdigest()[:8]
+    expected = "sha256-" + hashlib.sha256(REALM.read_bytes()).hexdigest()[:8]
     got = compute_config_hash(REALM)
     assert got == expected
-    assert len(got) == 8
     # empty-content fallback is deterministic and non-zero.
-    assert compute_config_hash("") == hashlib.sha256(b"").hexdigest()[:8]
+    assert compute_config_hash("") == "sha256-" + hashlib.sha256(b"").hexdigest()[:8]
+
+
+class _FixedDigest:
+    def __init__(self, _content):
+        pass
+
+    def hexdigest(self):
+        return "62729e12" + "0" * 56
+
+
+def test_config_hash_is_never_a_yaml_number(monkeypatch):
+    """Flux drops the quotes, so a hash like 62729e12 must not read as a float."""
+    go_yaml_number = re.compile(r"[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?")
+    assert go_yaml_number.fullmatch("62729e12")
+    monkeypatch.setattr(stamp_config.hashlib, "sha256", _FixedDigest)
+    assert not go_yaml_number.fullmatch(compute_config_hash(""))
 
 
 def test_haul_preserves_image_and_chart_digests(haul):

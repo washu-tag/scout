@@ -480,9 +480,13 @@ def verify_clean(deploy_dir) -> list:
 
 
 def compute_config_hash(realm_file) -> str:
-    """8-char truncated sha256 of the realm content (empty bytes if no file)."""
+    """8-char truncated sha256 of the realm content (empty bytes if no file).
+
+    Prefixed so YAML never reads it as a number: Flux's substitution drops the
+    quotes, and a hash like 62729e12 would become a float annotation.
+    """
     content = Path(realm_file).read_bytes() if realm_file else b""
-    return hashlib.sha256(content).hexdigest()[:CONFIG_HASH_TRUNC]
+    return "sha256-" + hashlib.sha256(content).hexdigest()[:CONFIG_HASH_TRUNC]
 
 
 def main(argv=None) -> None:
