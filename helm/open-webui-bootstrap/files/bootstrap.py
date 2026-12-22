@@ -286,7 +286,6 @@ def push_persistent_config(token):
             )
             print(f"  {key}: {cfg[key]}")
 
-    # Cap OWUI's session JWT to the Keycloak SSO lifetime.
     if cfg.get("jwt_expires_in"):
         get_merge_post(
             "/api/v1/auths/admin/config",

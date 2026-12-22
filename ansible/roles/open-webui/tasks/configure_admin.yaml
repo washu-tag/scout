@@ -75,7 +75,7 @@
         task_model_external_id: '{{ open_webui_task_model_external_id | default("") }}'
         enable_tags_generation: '{{ open_webui_enable_tags_generation | bool }}'
         enable_follow_up_generation: '{{ open_webui_enable_follow_up_generation | bool }}'
-        jwt_expires_in: '{{ keycloak_token_lifespan }}s'
+        jwt_expires_in: 4w
       knowledge:
         configMap: scout-knowledge
         checksum: '{{ scout_knowledge_checksum }}'
