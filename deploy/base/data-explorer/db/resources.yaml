@@ -1,8 +1,5 @@
-# The role and database the Ansible role creates (create_db_with_owner), as the CNPG
-# objects a Pluggable App's database uses (docs/source/customize/install.md): beside the
-# Cluster, since spec.cluster is a LocalObjectReference. retain keeps both in Postgres
-# when the component goes, as Ansible's removal does. An existing role and database,
-# an adopted Ansible site's, are taken over in place.
+# The role's database as a Pluggable App's CNPG objects (docs/source/customize/install.md),
+# beside the Cluster; retain keeps both when the component goes, as Ansible's removal does.
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:

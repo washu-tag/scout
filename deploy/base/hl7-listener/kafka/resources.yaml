@@ -1,8 +1,5 @@
-# The KRaft Kafka cluster between the listener and the batcher, and its two topics (the
-# Ansible hl7-listener role). The cluster is named kafka, which the monitoring base's
-# scrape and the listener's brokers address assume. Kafka is a transport buffer: the
-# hl7-raw bucket is the durable record, so retention is a short replay window, and
-# retention.bytes (per partition) keeps a busy feed from filling the volume.
+# The Ansible role's KRaft cluster `kafka` (the name monitoring and the listener assume) and
+# its topics: a transport buffer, since hl7-raw is the durable record.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool
 metadata:
@@ -23,15 +20,15 @@ spec:
       # keeps the volume.
       - id: 0
         type: persistent-claim
-        size: ${kafka_storage_size}
+        size: ${sq}${kafka_storage_size}${sq}
         deleteClaim: false
   resources:
     requests:
-      cpu: ${kafka_cpu_request}
-      memory: ${kafka_memory_request}
+      cpu: ${sq}${kafka_cpu_request}${sq}
+      memory: ${sq}${kafka_memory_request}${sq}
     limits:
-      cpu: ${kafka_cpu_limit}
-      memory: ${kafka_memory_limit}
+      cpu: ${sq}${kafka_cpu_limit}${sq}
+      memory: ${sq}${kafka_memory_limit}${sq}
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: Kafka

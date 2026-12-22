@@ -1,7 +1,5 @@
-# The listener (MLLP -> Kafka hl7-messages) and batcher (Kafka -> zipped batches in the
-# hl7-raw bucket, each archive's key to hl7-batches): the Scout chart helm/hl7-listener,
-# as the Ansible hl7-listener role installs it. spec.values is the wiring to Kafka and
-# MinIO, which hl7-listener-site-values can't override.
+# The listener (MLLP -> Kafka) and batcher (Kafka -> hl7-raw), as the Ansible role installs
+# them; spec.values is the wiring hl7-listener-site-values can't override.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:

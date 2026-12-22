@@ -102,12 +102,9 @@ def component_lists(base_list) -> list:
 
 def component_requires(base_list, name: str) -> list:
     """The components <name>'s requires.txt names, one per line: a site that enables
-    <name> enables those too. None without the file."""
+    <name> enables those too. Empty without the file."""
     path = Path(base_list).parent / "components" / name / "requires.txt"
-    if not path.is_file():
-        return []
-    lines = (ln.strip() for ln in path.read_text().splitlines())
-    return [ln for ln in lines if ln and not ln.startswith("#")]
+    return load_required(path) if path.is_file() else []
 
 
 def unrequired(base_list, names: list) -> list:

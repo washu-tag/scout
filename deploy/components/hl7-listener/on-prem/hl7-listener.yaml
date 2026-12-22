@@ -1,7 +1,5 @@
-# The hl7-listener component (deploy/README.md, "Optional components"): the Ansible
-# hl7-listener role, on-prem. The operator, then the Kafka cluster it runs, then the
-# listener and batcher: one Kustomization each, because a Kafka CR can't apply before its
-# CRD exists.
+# The Ansible hl7-listener role, on-prem: operator, Kafka, listener, one Kustomization each
+# because a Kafka CR can't apply before its CRD exists.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -41,6 +39,9 @@ spec:
     kind: OCIRepository
     name: scout-config
   postBuild:
+    # sq keeps the Kafka sizes strings (a CPU of 1.5 would be a float).
+    substitute:
+      sq: "'"
     substituteFrom:
       - kind: ConfigMap
         name: cluster-vars

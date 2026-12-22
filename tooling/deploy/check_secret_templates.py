@@ -423,30 +423,25 @@ def check_cnpg_roles(env: dict) -> list:
         for d in templates()
         if d["metadata"]["namespace"] == "${postgres_cluster_namespace}"
     }
-    problems, want = [], []
-    for cluster in (
-        d for d in kustomize_build("base/postgres/cluster") if d["kind"] == "Cluster"
-    ):
-        want.append((cluster["spec"]["superuserSecret"]["name"], "postgres"))
-        for role in cluster["spec"]["managed"]["roles"]:
-            secret = (role.get("passwordSecret") or {}).get("name")
-            if not secret:
-                problems.append(
-                    "CNPG role {} has no passwordSecret".format(role["name"])
-                )
-                continue
-            want.append((secret, subst(role["name"], env)))
+    problems, want, roles = [], [], []
     for path in sorted({path for path, _ in kustomizations("on-prem")}):
-        for role in kustomize_build(path):
-            if role["kind"] != "DatabaseRole":
-                continue
-            secret = (role["spec"].get("passwordSecret") or {}).get("name")
-            if not secret:
-                problems.append(
-                    "DatabaseRole {} has no passwordSecret".format(role["spec"]["name"])
-                )
-                continue
-            want.append((secret, subst(role["spec"]["name"], env)))
+        text = kustomize_text(path)
+        if "kind: Cluster" not in text and "kind: DatabaseRole" not in text:
+            continue
+        for d in kustomize_build(path):
+            # The base Cluster's managed roles and a component's DatabaseRoles share a
+            # {name, passwordSecret} shape.
+            if d["kind"] == "Cluster" and path == "base/postgres/cluster":
+                want.append((d["spec"]["superuserSecret"]["name"], "postgres"))
+                roles += d["spec"]["managed"]["roles"]
+            elif d["kind"] == "DatabaseRole":
+                roles.append(d["spec"])
+    for role in roles:
+        secret = (role.get("passwordSecret") or {}).get("name")
+        if not secret:
+            problems.append("CNPG role {} has no passwordSecret".format(role["name"]))
+            continue
+        want.append((secret, subst(role["name"], env)))
     for secret, user in want:
         tpl = by_name.get(secret)
         got = intended(tpl["stringData"]["username"], env) if tpl else None

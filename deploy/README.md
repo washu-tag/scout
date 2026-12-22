@@ -341,7 +341,9 @@ Turning it off removes the releases and the Kafka cluster; Kafka's volume
 volume (`data-0-kafka-kafka-pool-0` in `${scout_extractor_namespace}`) once the batcher
 has archived what it holds: the new cluster refuses the old cluster's ID and the broker
 crash-loops (`Invalid cluster.id in .../meta.properties`). If it already does, delete the
-volume and then the pod `kafka-kafka-pool-0`; Strimzi makes a new volume.
+volume and then the pod `kafka-kafka-pool-0`; Strimzi makes a new volume. A KafkaTopic
+left `Terminating` after turning it off (its operator went first) needs its
+`strimzi.io/topic-operator` finalizer removed.
 
 | Ansible variable | Where |
 | --- | --- |
@@ -379,7 +381,8 @@ its Keycloak client as a realm fragment, its launchpad chip and a deep-link Ingr
 oauth2-proxy), the `data_explorer` role and database on the CNPG cluster, and the Secret
 with the database URL. It requires the `xnat` component, which the app browses as the
 signed-in user. The fragment reconciler offers the `xnat-audience` and `legacy-xnat`
-scopes the app's client asks for, as Ansible does with `enable_xnat`. Turning it off
+scopes the app's client asks for on every site (Ansible only with `enable_xnat`); a
+fragment that names one fails on a site without XNAT. Turning it off
 removes the release (the fragment reconciler then deletes the client); the namespace,
 the Secrets, and the role and database (`retain`) stay, as with Ansible's removal.
 

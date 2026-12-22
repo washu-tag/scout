@@ -58,10 +58,7 @@ spec:
     # as a deletion.
     watchedNamespaces:
       - ALL
-    # Lets an app call Trino as its signed-in user; xnat-audience and legacy-xnat, XNAT
-    # as its signed-in user (Data Explorer asks for both). Ansible offers those two with
-    # enable_xnat; the realm has them while keycloak_enable_xnat is "true", and a
-    # fragment that names one on a site without them fails when the reconciler links it.
+    # Trino, and XNAT, as the app's signed-in user (deploy/README.md, Data Explorer).
     offeredClientScopes:
       - trino-audience
       - xnat-audience

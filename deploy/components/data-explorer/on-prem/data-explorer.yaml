@@ -78,8 +78,8 @@ spec:
     - name: data-explorer-secrets
     - name: postgres-ready
 ---
-# The release. xnat, after which Ansible installs it; edge-on-prem for the
-# oauth2-proxy Middlewares its Ingress names.
+# The release, after the realm's xnat-audience and legacy-xnat scopes its client asks for
+# and edge-on-prem's oauth2-proxy Middlewares. It needs no running XNAT to start.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -100,5 +100,5 @@ spec:
         name: cluster-vars
   dependsOn:
     - name: data-explorer-db
-    - name: xnat
+    - name: keycloak-realm
     - name: edge-on-prem

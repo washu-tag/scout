@@ -293,13 +293,62 @@ def test_the_gpu_and_data_generator_defaults_are_the_roles(values, required):
     assert defaults("data-generator/defaults.yaml") == want
 
 
-def test_the_hl7_listener_component_defaults_are_the_ansible_roles(values, required):
-    path = component_list(REQUIRED, "hl7-listener")
-    hl7, rules = load_required(path), load_rules(path)
-    data = build(values, required + hl7, rules)
-    assert check(data, required + hl7) == ([], [])
+@pytest.mark.parametrize(
+    "component, role_name",
+    [("hl7-listener", "hl7-listener"), ("data-explorer", "data_explorer")],
+)
+def test_component_cluster_var_defaults_are_the_roles(
+    values, required, component, role_name
+):
+    path = component_list(REQUIRED, component)
+    own = load_required(path)
+    data = build(values, required + own, load_rules(path))
+    assert check(data, required + own) == ([], [])
+    role = ar.defaults(role_name)
+    assert {k: data[k] for k in own} == {k: str(role[k]) for k in own}
+
+
+def test_the_hl7_listener_defaults_are_the_roles():
+    cm = yaml.safe_load(
+        (REQUIRED.parent / "base/hl7-listener/listener/defaults.yaml").read_text()
+    )
+    ours = yaml.safe_load(cm["data"]["values.yaml"])
     role = ar.defaults("hl7-listener")
-    assert {k: data[k] for k in hl7} == {k: str(role[k]) for k in hl7}
+
+    def resources(prefix):
+        return {
+            "requests": {
+                "cpu": role[prefix + "_cpu_request"],
+                "memory": role[prefix + "_memory_request"],
+            },
+            "limits": {
+                "cpu": role[prefix + "_cpu_limit"],
+                "memory": role[prefix + "_memory_limit"],
+            },
+        }
+
+    assert ours == {
+        "listener": {
+            "port": role["hl7_listener_port"],
+            "service": {
+                "type": role["hl7_listener_service_type"],
+                "nodePort": role["hl7_listener_node_port"],
+            },
+            "resources": resources("hl7_listener"),
+        },
+        "batcher": {
+            "enabled": role["hl7_batcher_enabled"],
+            "maxPollRecords": role["hl7_batcher_max_poll_records"],
+            "pollTimeoutMs": role["hl7_batcher_poll_timeout_ms"],
+            "batchingIntervalMs": role["hl7_batcher_batching_interval_ms"],
+            "resources": resources("hl7_batcher"),
+        },
+        "testSender": {
+            "enabled": role["hl7_test_sender_enabled"],
+            "period": role["hl7_test_sender_period"],
+            "resources": resources("hl7_test_sender"),
+        },
+    }
 
 
 def test_component_option_adds_its_list_and_its_rules_hold(values, tmp_path):
@@ -339,33 +388,27 @@ def test_every_required_component_exists():
     assert component_requires(REQUIRED, "xnat") == []
 
 
-def test_data_explorer_defaults_are_the_roles(values, required):
-    path = component_list(REQUIRED, "data-explorer")
-    data = build(values, required + load_required(path), load_rules(path))
-    role = ar.defaults("data_explorer")
-    assert data["data_explorer_namespace"] == role["data_explorer_namespace"]
-
-
 def test_data_explorer_site_values_default_to_the_roles():
     # The settings a site sets in data-explorer-site-values are left at the chart's
     # defaults, which must stay the role's.
-    import yaml
-
     chart = yaml.safe_load(
         (REQUIRED.parents[1] / "helm/data-explorer/values.yaml").read_text()
     )
     role = ar.defaults("data_explorer")
-    assert chart["subdomain"] == role["data_explorer_subdomain"]
-    assert chart["llm"]["url"] == role["data_explorer_llm_url"]
-    assert chart["llm"]["model"] == role["data_explorer_llm_model"]
-    assert chart["llm"]["api"] == role["data_explorer_llm_api"]
-    assert chart["downloads"]["show"] == role["data_explorer_show_downloads"]
-    assert (
-        chart["inactiveProjects"]["mergeSubjectsByLabel"]
-        == role["data_explorer_merge_inactive_subjects"]
-    )
-    assert chart["maxJsonBytes"] == role["data_explorer_max_json_bytes"]
-    assert chart["resources"] == role["data_explorer_resources_default"]
+    for dotted, key in {
+        "subdomain": "subdomain",
+        "llm.url": "llm_url",
+        "llm.model": "llm_model",
+        "llm.api": "llm_api",
+        "downloads.show": "show_downloads",
+        "inactiveProjects.mergeSubjectsByLabel": "merge_inactive_subjects",
+        "maxJsonBytes": "max_json_bytes",
+        "resources": "resources_default",
+    }.items():
+        value = chart
+        for part in dotted.split("."):
+            value = value[part]
+        assert value == role["data_explorer_" + key], dotted
 
 
 def test_component_rules_parse_fail_closed(tmp_path):

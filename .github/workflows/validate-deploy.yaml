@@ -181,9 +181,8 @@ jobs:
           # requires, which a site without it needs none of.
           def own(f):
               parts = os.path.relpath(f, "deploy").split(os.sep)
-              names = [parts[1]] if parts[0] == "components" else []
-              for n in names:
-                  names += [r for r in component_requires(bases[("ConfigMap", "cluster-vars")], n) if r not in names]
+              names = ([parts[1], *component_requires("deploy/required-vars.txt", parts[1])]
+                       if parts[0] == "components" else [])
               return {k: set().union(*(load_required(component_list(p, n)) for n in names))
                       for k, p in bases.items()}
           def used(text):
@@ -334,12 +333,9 @@ jobs:
                   print(f"::error::{d}: a component's subdirs are its on-prem/ and aws/ Flux sets"); rc = 1
           sys.path.insert(0, "tooling/deploy")
           from gen_cluster_vars import component_requires
-          requires = {os.path.basename(c.rstrip("/")): component_requires("deploy/required-vars.txt", os.path.basename(c.rstrip("/")))
-                      for c in glob.glob("deploy/components/*/")}
-          for c, needs in sorted(requires.items()):
-              unknown = sorted(set(needs) - (set(requires) - {c}))
-              if unknown:
-                  print(f"::error::components/{c}/requires.txt: {unknown} is not another component"); rc = 1
+          # test_gen_cluster_vars.py checks that each requires.txt names other components.
+          requires = {c: component_requires("deploy/required-vars.txt", c)
+                      for c in (os.path.basename(d.rstrip("/")) for d in glob.glob("deploy/components/*/"))}
           for mode in ("on-prem", "aws"):
               optional = glob.glob(f"deploy/components/*/{mode}/*.yaml")
               nodes, edges, names = load(shared + glob.glob(f"deploy/modes/{mode}/*.yaml") + optional)
