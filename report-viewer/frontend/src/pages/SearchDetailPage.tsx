@@ -735,8 +735,8 @@ export default function SearchDetailPage() {
                 borderRadius: 4,
               }}
             >
-              Showing {rowsQ.data?.total.toLocaleString()} of the matching reports. Refine your
-              search to see them all.
+              More than {rowsQ.data?.total.toLocaleString()} reports match, exceeding the display
+              limit. Narrow your search to view all matching reports.
             </div>
           )}
           {/* Containing block for the review panel. The box inside scrolls,
