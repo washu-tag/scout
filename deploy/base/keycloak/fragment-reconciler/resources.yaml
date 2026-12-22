@@ -58,9 +58,14 @@ spec:
     # as a deletion.
     watchedNamespaces:
       - ALL
-    # Lets an app call Trino as its signed-in user.
+    # Lets an app call Trino as its signed-in user; xnat-audience and legacy-xnat, XNAT
+    # as its signed-in user (Data Explorer asks for both). Ansible offers those two with
+    # enable_xnat; the realm has them while keycloak_enable_xnat is "true", and a
+    # fragment that names one on a site without them fails when the reconciler links it.
     offeredClientScopes:
       - trino-audience
+      - xnat-audience
+      - legacy-xnat
     # App views offered to every app principal: ALL, comma-separated
     # view names, or empty for none. No default, because Flux substitutes a
     # default for an empty value too.

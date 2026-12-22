@@ -23,15 +23,21 @@ import re
 import sys
 from pathlib import Path
 
-from gen_cluster_vars import component_list, load_rules, unmet, yaml_double_quoted
+from gen_cluster_vars import (
+    component_list,
+    load_rules,
+    unmet,
+    unrequired,
+    yaml_double_quoted,
+)
 
 _REPO = Path(__file__).resolve().parents[2]
 DEFAULT_REQUIRED = _REPO / "deploy" / "required-secret-values.txt"
 
 # One set for every value, safe in the single-quoted templates, the realm JSON and the
 # sourced config.env. The superset chart and the launchpad-db-secret template paste
-# URL_VALUES into redis:// and postgresql:// URLs (report-viewer-env's database_url
-# too), so those also leave out + / =.
+# URL_VALUES into redis:// and postgresql:// URLs (report-viewer-env's and
+# data-explorer-database's too), so those also leave out + / =.
 SAFE_CHARS = re.compile(r"[A-Za-z0-9._~+/=-]+")
 URL_CHARS = re.compile(r"[A-Za-z0-9._~-]+")
 URL_VALUES = {
@@ -39,6 +45,7 @@ URL_VALUES = {
     "superset_postgres_password",
     "launchpad_postgres_password",
     "report_viewer_db_password",
+    "data_explorer_db_password",
 }
 
 # ansible/inventory.example.yaml placeholders, never real credentials (its generated
@@ -286,6 +293,7 @@ def main(argv=None) -> None:
 
     problems, warnings = validate(values, cluster_vars, contract)
     problems += unmet({k: str(v) for k, v in cluster_vars.items()}, rules)
+    problems += unrequired(args.required_secret_values, args.component)
     for w in warnings:
         sys.stderr.write("warning: {}\n".format(w))
     if problems:

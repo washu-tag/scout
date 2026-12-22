@@ -388,6 +388,28 @@ def test_a_component_adds_its_secret_values(values, cluster_vars, tmp_path, caps
     assert 'keycloak_enable_xnat must be "true"' in capsys.readouterr().err
 
 
+def test_a_component_needs_the_components_it_requires(
+    values, cluster_vars, tmp_path, capsys
+):
+    fixture = json.loads((FIXTURES / "components.values.json").read_text())
+    flags = dict(cluster_vars, **fixture["xnat"]["cluster_vars"])
+    secrets = {
+        **values,
+        **fixture["xnat"]["secret_values"],
+        **fixture["data-explorer"]["secret_values"],
+    }
+    out = tmp_path / "scout-secret-values.yaml"
+    src, cv = tmp_path / "values.json", tmp_path / "cluster-vars.json"
+    cv.write_text(json.dumps(flags))
+    src.write_text(json.dumps(secrets))
+    args = ["--values", str(src), "--cluster-vars-values", str(cv), "-o", str(out)]
+    with pytest.raises(SystemExit):
+        main(args + ["--component", "data-explorer"])
+    assert "component data-explorer requires component xnat" in capsys.readouterr().err
+    main(args + ["--component", "data-explorer", "--component", "xnat"])
+    assert "data_explorer_db_password" in yaml.safe_load(out.read_text())["stringData"]
+
+
 def test_every_component_has_a_fixture():
     # Its flags and secret values, which check_secret_templates.py and the kind
     # rehearsal merge for an enabled component.

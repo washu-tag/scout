@@ -122,6 +122,18 @@ None of its own. The batcher signs in to MinIO with lake-writer's keys from the 
 `hl7-batcher-s3-creds` is not rendered. A rotated `s3_lake_writer_secret` reaches it when
 the `hl7-batcher` Deployment restarts.
 
+## data-explorer (the optional Data Explorer component, on-prem only)
+Rendered by the component's `data-explorer-secrets` Kustomization from the same
+`scout-secret-values`, plus its own `components/data-explorer/required-secret-values.txt`
+(`data_explorer_db_password`, Ansible's name).
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `cnpg-role-data-explorer` (in `${postgres_cluster_namespace}`) | `username` (`data_explorer`), `password` | the `data-explorer` DatabaseRole; `cnpg.io/reload` applies a new password at once |
+| `data-explorer-database` (in `${data_explorer_namespace}`) | `database-url` | the app: `postgresql://data_explorer:<password>@${postgres_host}:${db_port}/data_explorer?sslmode=require` |
+
+The chart makes its own Keycloak client Secret (`data-explorer-keycloak-client`) and
+session Secret, and keeps them across upgrades.
+
 ## Not site-provided (generated in-cluster or shipped, listed so they aren't double-provisioned)
 - `trino-tls`: cert-manager `Certificate`
 - `superset-config`: rendered config (CI / chart), not credentials
@@ -152,9 +164,10 @@ the tool's validation on the values first is the simplest way.
 - every value uses only `A-Z a-z 0-9 . _ ~ + / = -`, which passes intact through the
   single-quoted templates, Flux substitution, the realm JSON config-cli parses and the
   `config.env` sh sources (`openssl rand -hex` and `-base64` output fits);
-- `valkey_password`, `superset_postgres_password`, `launchpad_postgres_password` and
-  `report_viewer_db_password` also leave out `+ / =`, because the superset chart and the
-  `launchpad-db-secret` and `report-viewer-env` templates build connection URLs from them
+- `valkey_password`, `superset_postgres_password`, `launchpad_postgres_password`,
+  `report_viewer_db_password` and `data_explorer_db_password` also leave out `+ / =`,
+  because the superset chart and the `launchpad-db-secret`, `report-viewer-env` and
+  `data-explorer-database` templates build connection URLs from them
   (and valkey's also sits in the exporter's `password-file` JSON);
 - MinIO: `s3_password` and each `s3_*_secret` at least 8 characters. `config.env` also
   reads two cluster-vars: `s3_username` (default `minio`) follows the same character

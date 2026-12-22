@@ -38,6 +38,7 @@ EXPECTED_CHART_PLACEHOLDERS = {
     "launchpad",
     "report-viewer",
     "xnat-role-reconciler",
+    "data-explorer",
 }
 
 # Every washu-tag values.image in deploy/base, by owning component. Counted,
@@ -53,6 +54,7 @@ EXPECTED_IMAGE_VALUES_TAGS = {
     "report-viewer": 1,
     "scout-notebook": 1,
     "xnat-role-reconciler": 1,
+    "data-explorer": 1,
 }
 
 # Every washu-tag image literal written inline rather than through values.image.

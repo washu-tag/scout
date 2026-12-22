@@ -48,6 +48,9 @@ on:
       # The data-generator and gpu components' defaults mirror these (test_gen_cluster_vars.py).
       - ansible/roles/data-generator/defaults/**
       - ansible/roles/gpu-operator/defaults/**
+      # The data-explorer component's defaults test reads the role's and the chart's.
+      - ansible/roles/data_explorer/defaults/**
+      - helm/data-explorer/values.yaml
       - scout-knowledge/**
 
 permissions:
@@ -165,7 +168,7 @@ jobs:
           import yaml
           sys.path.insert(0, "tooling/deploy")
           from check_secret_templates import flux_files, flux_kustomizations, kustomize_build
-          from gen_cluster_vars import component_list, load_required
+          from gen_cluster_vars import component_list, component_requires, load_required
           # Each scout-config Kustomization's render may use only its own postBuild
           # sources (StrictPostBuildSubstitutions fails on the rest), and the Flux files
           # themselves only cluster-vars, which the site's parent substitutes. Unbraced
@@ -174,10 +177,14 @@ jobs:
                    ("Secret", "scout-secret-values"): "deploy/required-secret-values.txt"}
           lists = {k: set(load_required(p)) for k, p in bases.items()}
           cluster_vars = lists[("ConfigMap", "cluster-vars")]
-          # A component's Flux files also have its own lists, which a site without it needs none of.
+          # A component's Flux files also have its own lists, and those of the components it
+          # requires, which a site without it needs none of.
           def own(f):
               parts = os.path.relpath(f, "deploy").split(os.sep)
-              return {k: set(load_required(component_list(p, parts[1]))) if parts[0] == "components" else set()
+              names = [parts[1]] if parts[0] == "components" else []
+              for n in names:
+                  names += [r for r in component_requires(bases[("ConfigMap", "cluster-vars")], n) if r not in names]
+              return {k: set().union(*(load_required(component_list(p, n)) for n in names))
                       for k, p in bases.items()}
           def used(text):
               text = text.replace("$$", "\x00")  # drop $$-escaped literals before matching
@@ -325,14 +332,27 @@ jobs:
           for d in glob.glob("deploy/components/*/*/"):
               if os.path.basename(d.rstrip("/")) not in ("on-prem", "aws"):
                   print(f"::error::{d}: a component's subdirs are its on-prem/ and aws/ Flux sets"); rc = 1
+          sys.path.insert(0, "tooling/deploy")
+          from gen_cluster_vars import component_requires
+          requires = {os.path.basename(c.rstrip("/")): component_requires("deploy/required-vars.txt", os.path.basename(c.rstrip("/")))
+                      for c in glob.glob("deploy/components/*/")}
+          for c, needs in sorted(requires.items()):
+              unknown = sorted(set(needs) - (set(requires) - {c}))
+              if unknown:
+                  print(f"::error::components/{c}/requires.txt: {unknown} is not another component"); rc = 1
           for mode in ("on-prem", "aws"):
               optional = glob.glob(f"deploy/components/*/{mode}/*.yaml")
               nodes, edges, names = load(shared + glob.glob(f"deploy/modes/{mode}/*.yaml") + optional)
-              # A site may leave a component out, so only components may depend on one.
-              in_component = {n for n, f in nodes.items() if f in optional}
-              bad = sorted({(a, b) for a, b in edges if b in in_component and a not in in_component})
+              # A site may leave a component out, so only a component may depend on one, and
+              # only on one its requires.txt names (which the site then enables too).
+              component = {n: f.split("/")[2] for n, f in nodes.items() if f in optional}
+              bad = sorted({(a, b) for a, b in edges if b in component and a not in component})
               if bad:
                   print(f"::error::[{mode}] the base dependsOn an optional component: {bad}"); rc = 1
+              bad = sorted({(a, b) for a, b in edges if a in component and b in component
+                            and component[b] not in [component[a]] + requires[component[a]]})
+              if bad:
+                  print(f"::error::[{mode}] a component dependsOn one its requires.txt does not name: {bad}"); rc = 1
               dups = sorted(n for n, c in names.items() if c > 1)
               if dups:
                   print(f"::error::[{mode}] duplicate Kustomization metadata.name (collide in "

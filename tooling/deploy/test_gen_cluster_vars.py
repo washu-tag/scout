@@ -14,6 +14,8 @@ from gen_cluster_vars import (
     build,
     check,
     component_list,
+    component_lists,
+    component_requires,
     derive,
     load_required,
     load_rules,
@@ -315,6 +317,55 @@ def test_component_option_adds_its_list_and_its_rules_hold(values, tmp_path):
     src.write_text(json.dumps(dict(values, keycloak_enable_xnat="false")))
     with pytest.raises(SystemExit):
         main(args + ["--component", "xnat"])
+
+
+def test_a_component_needs_the_components_it_requires(values, tmp_path):
+    src = tmp_path / "values.json"
+    out = tmp_path / "cluster-vars.yaml"
+    args = ["--values", str(src), "--required-vars", str(REQUIRED), "-o", str(out)]
+    src.write_text(json.dumps(dict(values, keycloak_enable_xnat="true")))
+    with pytest.raises(SystemExit):
+        main(args + ["--component", "data-explorer"])
+    assert not out.exists()
+    main(args + ["--component", "xnat", "--component", "data-explorer"])
+    assert 'data_explorer_namespace: "data-explorer"' in out.read_text()
+
+
+def test_every_required_component_exists():
+    names = {f.parent.name for f in component_lists(REQUIRED)}
+    for name in names:
+        assert set(component_requires(REQUIRED, name)) <= names - {name}, name
+    assert component_requires(REQUIRED, "data-explorer") == ["xnat"]
+    assert component_requires(REQUIRED, "xnat") == []
+
+
+def test_data_explorer_defaults_are_the_roles(values, required):
+    path = component_list(REQUIRED, "data-explorer")
+    data = build(values, required + load_required(path), load_rules(path))
+    role = ar.defaults("data_explorer")
+    assert data["data_explorer_namespace"] == role["data_explorer_namespace"]
+
+
+def test_data_explorer_site_values_default_to_the_roles():
+    # The settings a site sets in data-explorer-site-values are left at the chart's
+    # defaults, which must stay the role's.
+    import yaml
+
+    chart = yaml.safe_load(
+        (REQUIRED.parents[1] / "helm/data-explorer/values.yaml").read_text()
+    )
+    role = ar.defaults("data_explorer")
+    assert chart["subdomain"] == role["data_explorer_subdomain"]
+    assert chart["llm"]["url"] == role["data_explorer_llm_url"]
+    assert chart["llm"]["model"] == role["data_explorer_llm_model"]
+    assert chart["llm"]["api"] == role["data_explorer_llm_api"]
+    assert chart["downloads"]["show"] == role["data_explorer_show_downloads"]
+    assert (
+        chart["inactiveProjects"]["mergeSubjectsByLabel"]
+        == role["data_explorer_merge_inactive_subjects"]
+    )
+    assert chart["maxJsonBytes"] == role["data_explorer_max_json_bytes"]
+    assert chart["resources"] == role["data_explorer_resources_default"]
 
 
 def test_component_rules_parse_fail_closed(tmp_path):

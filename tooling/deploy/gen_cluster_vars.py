@@ -100,6 +100,28 @@ def component_lists(base_list) -> list:
     return sorted(Path(base_list).parent.glob("components/*/" + Path(base_list).name))
 
 
+def component_requires(base_list, name: str) -> list:
+    """The components <name>'s requires.txt names, one per line: a site that enables
+    <name> enables those too. None without the file."""
+    path = Path(base_list).parent / "components" / name / "requires.txt"
+    if not path.is_file():
+        return []
+    lines = (ln.strip() for ln in path.read_text().splitlines())
+    return [ln for ln in lines if ln and not ln.startswith("#")]
+
+
+def unrequired(base_list, names: list) -> list:
+    """A problem for each component that names requires but leaves out."""
+    return [
+        "component {} requires component {}: pass --component {} too".format(
+            name, need, need
+        )
+        for name in names
+        for need in component_requires(base_list, name)
+        if need not in names
+    ]
+
+
 def load_rules(path) -> dict:
     """{name: rule} from a component's required-vars.txt. After a name, `default=<the
     rest of the line>` is what this tool fills in when the site's values leave the var
@@ -288,6 +310,10 @@ def main(argv=None) -> None:
     args = ap.parse_args(argv)
 
     values = json.loads(Path(args.values).read_text())
+    problems = unrequired(args.required_vars, args.component)
+    if problems:
+        sys.stderr.write("".join(p + "\n" for p in problems))
+        raise SystemExit(1)
     required, rules = load_required(args.required_vars), {}
     for name in args.component:
         required += load_required(component_list(args.required_vars, name))

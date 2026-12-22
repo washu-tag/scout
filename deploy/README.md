@@ -30,7 +30,8 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   mode-agnostic `storage-ready` name, supplied by whichever mode the site selects.
 - `components/<name>/{on-prem,aws}/`: an optional component's Flux set per mode it
   supports, with its own `required-vars.txt` and `required-secret-values.txt` beside
-  them. See [Optional components](#optional-components).
+  them, and a `requires.txt` if it needs another. See
+  [Optional components](#optional-components).
 
 ## Conventions
 - **Site scalars are `${var}` postBuild substitutions** from a `cluster-vars`
@@ -196,6 +197,9 @@ cluster-vars and secret values beside its Flux sets: pass `--component <name>` t
 `gen_cluster_vars.py` and `gen_secret_values.py` for each one the site enables. In its
 `required-vars.txt`, `default=<value>` after a name is what `gen_cluster_vars.py` fills in
 when the site's values leave it out, and `must=<value>` is a value the component needs.
+A component that needs another lists it in its `requires.txt`, one name per line: a site
+enables both, both generators refuse one without the other, and only then may the
+component's Kustomizations depend on the other's or use its cluster-vars.
 
 ### XNAT (`components/xnat`, on-prem)
 What the Ansible `xnat` and `xnat_role_reconciler` roles deploy: the chart release `xnat`,
@@ -368,6 +372,36 @@ at the live volume's size and the topics' partition counts at the live ones (Kaf
 shrinks them). Afterwards delete the Secret `hl7-batcher-s3-creds`, which the batcher no
 longer reads. A site that renamed anything fixed above, or set `kafka_storage_class`,
 can't adopt yet.
+
+### Data Explorer (`components/data-explorer`, on-prem)
+What the Ansible `data_explorer` role deploys: the chart release `data-explorer` (the app,
+its Keycloak client as a realm fragment, its launchpad chip and a deep-link Ingress behind
+oauth2-proxy), the `data_explorer` role and database on the CNPG cluster, and the Secret
+with the database URL. It requires the `xnat` component, which the app browses as the
+signed-in user. The fragment reconciler offers the `xnat-audience` and `legacy-xnat`
+scopes the app's client asks for, as Ansible does with `enable_xnat`. Turning it off
+removes the release (the fragment reconciler then deletes the client); the namespace,
+the Secrets, and the role and database (`retain`) stay, as with Ansible's removal.
+
+| Ansible variable | Where |
+| --- | --- |
+| `data_explorer_namespace` | the cluster-var of the same name (default `data-explorer`) |
+| `data_explorer_db_password` | `scout-secret-values` ([required-secrets.md](required-secrets.md)); a URL value, so only `A-Z a-z 0-9 . _ ~ -` |
+| `enable_notifications` | the base cluster-var, as for the launchpad |
+| `data_explorer_subdomain` | `subdomain` in `data-explorer-site-values` |
+| `data_explorer_llm_url`, `data_explorer_llm_model`, `data_explorer_llm_api` | `llm.url`, `llm.model`, `llm.api` |
+| `data_explorer_show_downloads`, `data_explorer_merge_inactive_subjects`, `data_explorer_max_json_bytes`, `data_explorer_resources` | `downloads.show`, `inactiveProjects.mergeSubjectsByLabel`, `maxJsonBytes`, `resources` |
+| `data_explorer_trust_traefik_ca` | a `data-explorer-trusted-ca` Secret (key `ca.crt`, Ansible's copy works as is) and `trustedCa.secretName: data-explorer-trusted-ca` |
+
+`data-explorer-site-values` is an optional ConfigMap (key `values.yaml`) in the
+component's namespace; each value above defaults to the role's. The database URL Secret
+reaches the app when its pod restarts (`kubectl -n <namespace> rollout restart deployment
+data-explorer`); the role's password changes in Postgres at once (`cnpg.io/reload`).
+
+**Adopting an Ansible site.** Flux takes over the release `data-explorer` in place, and
+the DatabaseRole and Database take over the existing role and database. Copy
+`data_explorer_db_password` from the live `data-explorer-database` Secret, rotating it
+first if it uses characters outside the URL set.
 
 ## Site apps
 A site's own Pluggable Apps live in its site repo, in a Kustomization beside the two site

@@ -1,4 +1,10 @@
 {
+  "data-explorer": {
+    "cluster_vars": {},
+    "secret_values": {
+      "data_explorer_db_password": "fixture-data-explorer-db-password"
+    }
+  },
   "data-generator": {
     "cluster_vars": {},
     "secret_values": {}
