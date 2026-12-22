@@ -253,6 +253,9 @@ class SearchMeta(BaseModel):
     sql: str
     # The sql as rewritten to project evidence. Empty when there is none.
     executed_sql: str = ""
+    # Whether the sql sets its own row order. Without one, a search cut off at
+    # the row cap can keep different rows each time it runs.
+    ordered: bool = False
     owner_sub: str
     created_at: datetime
     match_terms: list[str] = []

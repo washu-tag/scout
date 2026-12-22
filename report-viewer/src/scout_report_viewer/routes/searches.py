@@ -9,7 +9,7 @@ Endpoints:
   POST /api/searches/from-file                  - upload CSV of IDs, save contains(?, col) SQL and bind the ID list on every read
   GET  /api/searches/{id}                       - metadata
   GET  /api/searches/{id}/rows                  - full cohort (lean cols) for client-side browsing
-  GET  /api/searches/{id}/accessions            - DISTINCT accession_number list
+  GET  /api/searches/{id}/accessions            - DISTINCT accession_number list of those rows
 
 Single-report reads go through POST /api/reports/read (see routes/reports.py).
 """
@@ -23,6 +23,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
+import sqlglot
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -148,6 +149,15 @@ def _wrap_sql(sql: str) -> str:
     return sql.rstrip().rstrip(";")
 
 
+def _sets_order(sql: str) -> bool:
+    """Whether the outermost query has its own ORDER BY."""
+    try:
+        tree = sqlglot.parse_one(_wrap_sql(sql), read="trino")
+    except sqlglot.errors.ParseError:
+        return False
+    return tree is not None and tree.args.get("order") is not None
+
+
 def _meta_from_row(r: dict[str, Any], *, with_executed: bool = False) -> SearchMeta:
     # Off by default: the list view shows no sql, so parsing every row is waste.
     scored, rewritten = with_evidence(r["sql"]) if with_executed else ("", False)
@@ -155,6 +165,7 @@ def _meta_from_row(r: dict[str, Any], *, with_executed: bool = False) -> SearchM
         id=r["id"],
         sql=r["sql"],
         executed_sql=scored if rewritten else "",
+        ordered=_sets_order(r["sql"]) if with_executed else False,
         owner_sub=r["owner_sub"],
         created_at=r["created_at"],
         match_terms=r.get("match_terms") or [],
@@ -1036,39 +1047,19 @@ async def get_search_progress(
 @router.get("/{search_id}/accessions")
 async def get_search_accessions(
     search_id: str,
+    request: Request,
     user: User = Depends(get_current_user),
     store: SearchStore = Depends(get_store),
 ) -> dict[str, Any]:
+    """The accession numbers of the rows `GET /rows` serves."""
     ds = await store.get_search(search_id, owner_sub=user.sub)
     if ds is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="search not found",
         )
-    sql = ds["sql"]
-    uploaded_ids = ds.get("uploaded_ids")
-    found = await cache.lookup(
-        "accessions", user.sub, sql, uploaded_ids, item_id=search_id
+    _cols, rows, _truncated = await _cohort(request, search_id, ds, user, None)
+    accessions = sorted(
+        {str(r["accession_number"]) for r in rows if r.get("accession_number")}
     )
-    if found.value is not None:
-        return {"search_id": search_id, "accessions": found.value}
-    sql = (
-        f"SELECT DISTINCT s.accession_number "
-        f"FROM ({sql}) s "
-        f"WHERE s.accession_number IS NOT NULL "
-        f"ORDER BY s.accession_number"
-    )
-    try:
-        with metrics.time_trino("accessions_query"):
-            _cols, rows = await trino_client.execute(
-                sql, user=user.sub, params=[uploaded_ids] if uploaded_ids else None
-            )
-    except Exception as exc:
-        log.exception("trino accessions query failed")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"trino accessions query failed: {exc}",
-        )
-    accessions = [r["accession_number"] for r in rows if r.get("accession_number")]
-    cache.remember(found, accessions)
     return {"search_id": search_id, "accessions": accessions}

@@ -190,6 +190,35 @@ function sortBy(key: SortKey): SortingFn<Row> {
   };
 }
 
+/** Patient, then date: how Scout lists reports. Empty values go last, and
+ *  ties keep the order the rows came back in. */
+function inPatientOrder(rows: Row[], columns: string[]): Row[] {
+  const patient = columns.includes('scout_patient_id')
+    ? ['scout_patient_id']
+    : ['epic_mrn', 'patient_mpi'].filter((c) => columns.includes(c));
+  const keys = columns.includes('message_dt') ? [...patient, 'message_dt'] : patient;
+  if (!keys.length) return rows;
+  const empty = (v: unknown) => v === null || v === undefined || v === '';
+  const compare = (key: string, x: unknown, y: unknown): number => {
+    if (empty(x) || empty(y)) return empty(x) === empty(y) ? 0 : empty(x) ? 1 : -1;
+    if (key === 'message_dt') {
+      const a = toTimestamp(x);
+      const b = toTimestamp(y);
+      if (a !== undefined && b !== undefined) return a - b;
+    }
+    const a = String(x);
+    const b = String(y);
+    return a < b ? -1 : a > b ? 1 : 0;
+  };
+  return [...rows].sort((a, b) => {
+    for (const key of keys) {
+      const c = compare(key, a[key], b[key]);
+      if (c) return c;
+    }
+    return 0;
+  });
+}
+
 const columnHelper = createColumnHelper<Row>();
 
 // Lets the empty table render its headers before the first fetch returns.
@@ -476,13 +505,14 @@ export default function SearchDetailPage() {
     ];
   }, [available, extraFields, rowsQ.data]);
 
-  // Filter the full in-memory cohort in fetch order (the order the search SQL
-  // returned) so the initial view preserves the LLM's ORDER BY; TanStack then
-  // sorts/paginates on demand.
-  const data = useMemo(
-    () => filterRows(rowsQ.data?.rows ?? [], appliedFilters),
-    [rowsQ.data, appliedFiltersKey],
-  );
+  // A search that sets its own order opens in it; any other opens by patient,
+  // then date. TanStack then sorts/paginates on demand.
+  const ordered = meta.data?.ordered;
+  const cohort = useMemo(() => {
+    const rows = rowsQ.data?.rows ?? [];
+    return rowsQ.data && ordered === false ? inPatientOrder(rows, rowsQ.data.columns) : rows;
+  }, [rowsQ.data, ordered]);
+  const data = useMemo(() => filterRows(cohort, appliedFilters), [cohort, appliedFiltersKey]);
 
   const table = useReactTable({
     data,
@@ -1319,6 +1349,9 @@ export default function SearchDetailPage() {
           sql={meta.data?.sql ?? ''}
           executedSql={meta.data?.executed_sql ?? ''}
           rows={rowsQ.data?.rows ?? []}
+          keptRows={
+            rowsQ.data?.truncated && meta.data?.ordered === false ? rowsQ.data.total : undefined
+          }
           onFilter={(patch) => {
             setAppliedFilters((f) => ({ ...f, ...patch }));
             setSqlModalOpen(false);
