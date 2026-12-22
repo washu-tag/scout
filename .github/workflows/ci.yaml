@@ -479,6 +479,9 @@ jobs:
       - name: 'Unit tests: filter plugins'
         shell: bash
         run: cd ansible && pytest tests/unit/filter_plugins/ -v
+      - name: 'Unit tests: JupyterHub hooks'
+        shell: bash
+        run: cd ansible && PYTHONPATH=roles/jupyter/files/hub pytest tests/unit/jupyter_hub/ -v
       - name: 'Ansible tests: staging CA, Ollama model storage, Squid config, staging guard, site names, XNAT role reconciler, XNAT REST API calls, Helm chart download retry'
         shell: bash
         run: |

@@ -1,18 +1,39 @@
 {% raw %}
 {% extends "templates/spawn.html" %}
-{% block heading %}
-{{ super() }}
+{% block main %}
+<style>
+  .scout-spawn { max-width: 780px; padding-top: 32px; padding-bottom: 40px; }
+  .scout-spawn h1 { font-size: 26px; font-weight: 600; margin: 0 0 6px; }
+  .scout-spawn-actions { display: flex; justify-content: flex-end; align-items: center; margin-top: 22px; }
+  .scout-spawn-actions .btn { padding: 8px 28px; font-weight: 600; }
+</style>
+<div class="container scout-spawn">
+  <h1>Server Options</h1>
+  {% if for_user and user.name != for_user.name -%}
+    <p>Spawning server for {{ for_user.name }}</p>
+  {% endif -%}
+  {% if error_message %}
+    <p class="spawn-error-msg alert alert-danger">Error: {{ error_message }}</p>
+  {% elif error_html_message %}
+    <p class="spawn-error-msg alert alert-danger">{{ error_html_message | safe }}</p>
+  {% endif %}
 {% endraw %}
-<div class="row justify-content-center">
-  <div class="col-md-8">
-{% if jupyter_cull_max_age is defined and jupyter_cull_max_age > 0 %}
-    <div style="margin-bottom: 20px; padding: 12px 16px; background-color: light-dark(#fff3cd, #4a4000); border-left: 4px solid light-dark(#ffc107, #ffd700); border-radius: 4px; font-size: 14px; color: light-dark(#856404, #ffd700);">
-      <strong>⚠️</strong> All servers are automatically stopped after <strong>{{ '%d' | format((jupyter_cull_max_age / 3600) | int) }} hours</strong> regardless of activity to help manage compute resources.
-      <a href="{{ scout_docs_url }}/user/tips.html#notebooks-jupyterhub" target="_blank" style="text-decoration: underline; color: inherit;">Learn more</a>
-    </div>
-{% endif %}
+{% if not jupyter_server_lifetime_enabled | bool and jupyter_cull_enabled | bool %}
+  <div style="margin: 12px 0 20px; padding: 12px 16px; background-color: light-dark(#fff3cd, #4a4000); border-left: 4px solid light-dark(#ffc107, #ffd700); border-radius: 4px; font-size: 14px; color: light-dark(#856404, #ffd700);">
+    <strong>⚠️</strong> All servers are automatically stopped after <strong>{{ (jupyter_cull_max_age | int) // 3600 }} hours</strong> regardless of activity to help manage compute resources.
+    <a href="{{ scout_docs_url }}/user/tips.html#saving-intermediate-results" target="_blank" style="text-decoration: underline; color: inherit;">Learn more</a>
   </div>
-</div>
+{% endif %}
 {% raw %}
-{% endblock %}
+  <form enctype="multipart/form-data" id="spawn_form" action="{{ url }}" method="post" role="form">
+    {{ spawner_options_form | safe }}
+    <div class="feedback-container scout-spawn-actions">
+      <button type="submit" class="btn btn-jupyter">Start</button>
+      <div class="feedback-widget hidden">
+        <i class="fa fa-spinner"></i>
+      </div>
+    </div>
+  </form>
+</div>
+{% endblock main %}
 {% endraw %}

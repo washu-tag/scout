@@ -37,11 +37,25 @@ hub:
       admin: false
       # Secret would be preferred, but not clear how to do that in this chart
       api_token: '{{ jupyter_metrics_api_token }}'
+{% if jupyter_server_lifetime_enabled | bool %}
+  extraEnv:
+    SERVER_LIFETIME_HUB_TOKEN:
+      valueFrom:
+        secretKeyRef:
+          name: server-lifetime-hub-token
+          key: token
+{% endif %}
   loadRoles:
     metrics:
       description: 'Read JupyterHub metrics'
       scopes: [read:metrics]
       services: [prometheus]
+{% if jupyter_server_lifetime_enabled | bool %}
+    server-lifetime:
+      description: 'Stop servers at their Stop after time'
+      scopes: [list:users, read:servers, delete:servers]
+      services: [server-lifetime]
+{% endif %}
     # Override built-in `user` and `server` roles so a spawned kernel's
     # JUPYTERHUB_API_TOKEN can read its own user's auth_state via
     # GET {JUPYTERHUB_API_URL}/users/{JUPYTERHUB_USER}. The scout SDK reads
@@ -87,6 +101,18 @@ hub:
       c.JupyterHub.logo_file = '/usr/local/share/jupyterhub/static/images/scout.png'
     templates: |
       c.JupyterHub.template_paths = ['/usr/local/share/jupyterhub/custom-templates']
+      c.KubeSpawner.additional_profile_form_template_paths = ['/usr/local/share/jupyterhub/custom-templates']
+    spawnOptions: |
+      {{ lookup('file', 'hub/spawn_options.py') | indent(6) }}
+
+      c.KubeSpawner.apply_user_options = record_spawn_options
+{% if jupyter_server_lifetime_enabled | bool %}
+    serverLifetime: |
+      # Not in hub.services, which would keep a second token in the chart's Secret.
+      import os
+
+      c.JupyterHub.services.append({"name": "server-lifetime", "api_token": os.environ["SERVER_LIFETIME_HUB_TOKEN"]})
+{% endif %}
     eagerTokenRefresh: |
       # Rotate (rather than just re-validate) the user's Keycloak access
       # token whenever refresh_user runs past the token's half-life.
@@ -227,11 +253,9 @@ singleuser:
       ephemeral-storage: 10Mi
     limits:
       ephemeral-storage: '{{ jupyter_singleuser_ephemeral_storage_limit }}'
-{% set _profiles = [] %}
-{% for _profile in jupyter_profiles %}
-{%   set _ = _profiles.append(_profile | combine({'profile_options': jupyter_interfaces | combine(_profile.profile_options | default({}), recursive=True)})) %}
-{% endfor %}
-  profileList: {{ _profiles | to_json }}
+{% set _shared_options = jupyter_interfaces
+     | combine(jupyter_stop_after if (jupyter_server_lifetime_enabled | bool) else {}) %}
+  profileList: {{ jupyter_profiles | jupyter_profile_list(_shared_options) | to_json }}
 {% if jupyter_target_node_name is defined %}
   nodeSelector:
     kubernetes.io/hostname: '{{ jupyter_target_node_name }}'

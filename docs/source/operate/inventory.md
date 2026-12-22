@@ -667,6 +667,40 @@ jupyter_user_starter_files:
 # jupyter_vscode_keybindings: []
 ```
 
+Each profile also gets a **Stop after** option: the server stops at that time after it starts, even if it is busy, and the user's home folder is kept. The `server-lifetime` service in the Jupyter namespace stops the servers and sends the launchpad notices before it does. The choices are `jupyter_stop_after`, 8 hours, 1 day and 2 days by default, with 2 days preselected. Each choice key is the duration (`8h`, `7d`), and exactly one choice must be the default, or the deploy fails. To change them for every profile, set the whole option:
+
+```yaml
+jupyter_stop_after:
+  stop_after:
+    display_name: 'Stop after'
+    hint: 'Stops then, even if busy.'
+    choices:
+      12h:
+        display_name: '12 hours'
+        default: true
+      7d:
+        display_name: '1 week'
+```
+
+A profile's own `profile_options.stop_after.choices` replace these for that profile rather than adding to them, so a GPU profile can offer shorter times:
+
+```yaml
+jupyter_profiles:
+  - '{{ jupyter_cpu_profile }}'
+  - display_name: 'GPU'
+    # ...
+    profile_options:
+      stop_after:
+        choices:
+          4h:
+            display_name: '4 hours'
+          8h:
+            display_name: '8 hours'
+            default: true
+```
+
+The idle culler stays as a backstop. `jupyter_cull_max_age` defaults to the longest Stop after choice across all profiles, in seconds; a value set in inventory must be at least that long, or the deploy fails. Set `jupyter_server_lifetime_enabled: false` to leave out the service and the Stop after option, so that only the culler stops servers, after `jupyter_cull_max_age` (2 days by default).
+
 #### Other Services
 
 ```yaml

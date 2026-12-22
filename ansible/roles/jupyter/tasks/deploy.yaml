@@ -11,6 +11,31 @@
       Use vault encryption. Example: openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
     quiet: true
 
+- name: Validate Stop after choices
+  ansible.builtin.assert:
+    that: _jupyter_stop_after_errors | length == 0
+    fail_msg: "Fix jupyter_stop_after or jupyter_profiles in inventory.yaml: {{ _jupyter_stop_after_errors | join('; ') }}"
+    quiet: true
+  vars:
+    _jupyter_stop_after_errors: >-
+      {{ (jupyter_stop_after if jupyter_server_lifetime_enabled | bool else {})
+         | jupyter_stop_after_errors(jupyter_profiles) }}
+
+- name: Validate the idle culler's maximum age
+  when: jupyter_cull_enabled | bool
+  ansible.builtin.assert:
+    that: jupyter_cull_max_age | int >= _jupyter_longest_stop_after | int
+    fail_msg: >-
+      jupyter_cull_max_age ({{ jupyter_cull_max_age }}) is less than the longest Stop after
+      choice ({{ _jupyter_longest_stop_after }} seconds), so the culler would stop servers
+      before the time their users picked. Raise it, or remove it from inventory.yaml to use
+      the longest choice.
+    quiet: true
+  vars:
+    _jupyter_longest_stop_after: >-
+      {{ (jupyter_stop_after if jupyter_server_lifetime_enabled | bool else {})
+         | jupyter_longest_stop_after(jupyter_profiles) }}
+
 # JupyterHub's singleuser network policy blocks these ranges unless jupyter_egress_allow_cidr opens one.
 # With the staging guard, notebooks get the staging node's ports from their own rule instead.
 - name: Check whether notebook pods can reach the Squid proxy
@@ -111,7 +136,39 @@
         namespace: '{{ jupyter_namespace }}'
       data:
         spawn.html: '{{ lookup("template", "spawn.html.j2") }}'
+        form.html: '{{ lookup("template", "profile-form.html.j2") }}'
     kubeconfig: '{{ local_kubeconfig_yaml }}'
+
+- name: Keep the server-lifetime service's hub token
+  when: jupyter_server_lifetime_enabled | bool
+  block:
+    - name: Read the server-lifetime hub token Secret
+      delegate_to: localhost
+      no_log: true
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: server-lifetime-hub-token
+        namespace: '{{ jupyter_namespace }}'
+        kubeconfig: '{{ local_kubeconfig_yaml }}'
+      register: _server_lifetime_hub_token
+
+    - name: Create the server-lifetime hub token Secret
+      when: _server_lifetime_hub_token.resources | length == 0
+      delegate_to: localhost
+      no_log: true
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: server-lifetime-hub-token
+            namespace: '{{ jupyter_namespace }}'
+          type: Opaque
+          stringData:
+            token: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['ascii_lowercase', 'digits'], length=64) }}"
+        kubeconfig: '{{ local_kubeconfig_yaml }}'
 
 # Staging cert distribution for package proxy TLS trust (per ADR-0015)
 # When package_proxy_mode is 'nexus' and the staging node uses a self-signed cert,
