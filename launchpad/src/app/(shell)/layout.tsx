@@ -1,4 +1,5 @@
 import ShellClient from '@/components/shell/ShellClient';
+import { codeServerControls } from '@/lib/codeServer/service';
 import { requestModel, requestOrigin, unframedHosts } from '@/lib/catalog/request';
 import { shellSections } from '@/lib/catalog/shell';
 import { getDocsUrl } from '@/lib/docsUrl';
@@ -16,6 +17,7 @@ export default async function ShellLayout({ children }: { children: React.ReactN
       siteName={siteName()}
       docsUrl={getDocsUrl()}
       notices={notificationsEnabled()}
+      codeServer={codeServerControls()}
     >
       {children}
     </ShellClient>

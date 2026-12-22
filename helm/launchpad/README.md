@@ -59,5 +59,11 @@ ConfigMaps labelled `launchpad.scout.xnat.org/notifications: "true"` into
 auth tokens instead of a password (`deploy/required-secrets.md`). Sender guide:
 `docs/source/customize/launchpad-notifications.md`.
 
+`serverLifetimeUrl` points the launchpad at the JupyterHub server lifetime service. Set, the
+rail's Code item and the Code chip's card show the user's Code server, with Open and Stop
+controls; empty hides them. Ansible sets it when `jupyter_server_lifetime_enabled` is on.
+For `npm run dev`, `LAUNCHPAD_SERVER_LIFETIME_URL=mock` serves canned states
+(`launchpad/.env.example`).
+
 Everything else (`auth.*`, ingress, favicon route, image, probes) is conventional and
 documented inline in `values.yaml`.

@@ -92,6 +92,10 @@ spec:
             - name: SCOUT_DOCS_URL
               value: {{ .Values.docsUrl | quote }}
             {{- end }}
+            {{- with .Values.serverLifetimeUrl }}
+            - name: LAUNCHPAD_SERVER_LIFETIME_URL
+              value: {{ . | quote }}
+            {{- end }}
             {{- if include "launchpad.notificationsEnabled" . }}
             - name: LAUNCHPAD_DATABASE_URL
               valueFrom:

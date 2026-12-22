@@ -8,6 +8,14 @@ import { FaBars, FaBook, FaMoon, FaSignOutAlt, FaSun, FaTimes } from 'react-icon
 import { HiArrowRight, HiOutlineExternalLink } from 'react-icons/hi';
 import { ChipIcon } from '@/components/catalog/CatalogSections';
 import { ChipAnchor } from '@/components/shell/ChipAnchor';
+import {
+  CODE_CHIP,
+  CodeRailItem,
+  CodeServerProvider,
+  RailDetail,
+  RailDot,
+  useCodeServer,
+} from '@/components/shell/CodeServer';
 import { NoticeBell, NoticesPanel, useNoticeSummary } from '@/components/shell/Notices';
 import { DEFAULT_ICON, ICONS } from '@/lib/catalog/icons';
 import {
@@ -39,6 +47,7 @@ interface ShellClientProps {
   siteName: string;
   docsUrl: string;
   notices: boolean;
+  codeServer: boolean;
   children: React.ReactNode;
 }
 
@@ -125,31 +134,46 @@ function RailLabel({
   label,
   active,
   tone,
+  dot,
+  detail,
 }: {
   icon: React.ReactNode;
   label: string;
   active: boolean;
   tone?: ToneName;
+  dot?: React.ReactNode;
+  detail?: React.ReactNode;
 }) {
   const colors = !tone
     ? 'border-transparent text-slate-500 dark:text-slate-400'
     : active
       ? `${TONES[tone].iconBg} ${TONES[tone].icon}`
       : `border-transparent ${TONES[tone].icon}`;
+  const text = (
+    <span
+      className={`line-clamp-3 w-full break-words text-center text-[11px] font-medium leading-tight max-sm:flex-1 max-sm:text-left max-sm:text-sm ${
+        active ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'
+      }`}
+    >
+      {label}
+    </span>
+  );
   return (
     <>
       <span
-        className={`flex h-9 w-9 items-center justify-center rounded-lg border text-xl ${colors}`}
+        className={`relative flex h-9 w-9 items-center justify-center rounded-lg border text-xl ${colors}`}
       >
         {icon}
+        {dot}
       </span>
-      <span
-        className={`line-clamp-3 w-full break-words text-center text-[11px] font-medium leading-tight max-sm:flex-1 max-sm:text-left max-sm:text-sm ${
-          active ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'
-        }`}
-      >
-        {label}
-      </span>
+      {detail ? (
+        <span className="flex w-full flex-col items-center gap-0.5 max-sm:flex-1 max-sm:items-start">
+          {text}
+          {detail}
+        </span>
+      ) : (
+        text
+      )}
     </>
   );
 }
@@ -176,6 +200,7 @@ export default function ShellClient({
   siteName,
   docsUrl,
   notices,
+  codeServer,
   children,
 }: ShellClientProps) {
   const pathname = usePathname();
@@ -439,6 +464,19 @@ export default function ShellClient({
     [sections, router, reopen],
   );
 
+  const openAddress = useCallback(
+    (address: string) => {
+      openInShell(window.location.origin, new URL(address, window.location.origin).href);
+    },
+    [openInShell],
+  );
+  const [codeControl, stopDialog] = useCodeServer({
+    enabled: codeServer && !ended && (skipAuth || Boolean(lastSession.current)),
+    checkSession,
+    openAddress,
+  });
+  const codeServerControl = codeServer ? codeControl : null;
+
   // Apps report their own address with a `scout:location` message, and where a
   // navigation is headed with `scout:leaving`. Only the app's own frame, from the
   // chip's origin, is believed; content an app nests inside its frame has a
@@ -623,12 +661,13 @@ export default function ShellClient({
   const isCurrent = (chip: RenderChip) => isCurrentChip(chip, pathname);
 
   const railChip = (chip: RenderChip, current = isCurrent(chip)) => {
-    return (
+    const server = chip.id === CODE_CHIP ? codeServerControl : null;
+    const anchor = (
       <ChipAnchor
         key={chip.id}
         chip={chip}
         onClick={closeMenus}
-        title={chip.description || chip.title}
+        title={server ? undefined : chip.description || chip.title}
         aria-current={current ? 'page' : undefined}
         className={railItemClass(current)}
       >
@@ -637,8 +676,17 @@ export default function ShellClient({
           label={chip.title}
           active={current}
           tone={chip.tone}
+          dot={server?.view && <RailDot phase={server.view.phase} highlighted={current} />}
+          detail={server?.view && <RailDetail view={server.view} />}
         />
       </ChipAnchor>
+    );
+    return server ? (
+      <CodeRailItem key={chip.id} control={server}>
+        {anchor}
+      </CodeRailItem>
+    ) : (
+      anchor
     );
   };
 
@@ -970,6 +1018,7 @@ export default function ShellClient({
               }
               markLoaded(frameKey(chip.id, load));
               checkSession();
+              if (chip.id === CODE_CHIP) codeServerControl?.follow();
             }}
             className={`absolute inset-0 h-full w-full border-0 bg-white ${
               chip.id === active?.id ? 'visible' : 'invisible'
@@ -981,9 +1030,12 @@ export default function ShellClient({
             <Spinner />
           </div>
         )}
-        <div className={`h-full overflow-y-auto ${appId ? 'hidden' : ''}`}>{children}</div>
+        <div className={`h-full overflow-y-auto ${appId ? 'hidden' : ''}`}>
+          <CodeServerProvider value={codeServerControl}>{children}</CodeServerProvider>
+        </div>
       </main>
       {ended && <SessionEnded siteName={siteName} onSignIn={signInAgain} />}
+      {stopDialog}
     </div>
   );
 }

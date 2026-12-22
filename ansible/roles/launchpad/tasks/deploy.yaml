@@ -106,6 +106,7 @@
           existingSecret: launchpad-db-secret
         disabledSenders: '{{ launchpad_notification_disabled_senders }}'
         rateLimit: '{{ launchpad_notification_rate_limit }}'
+      serverLifetimeUrl: '{{ launchpad_server_lifetime_url }}'
       productName: '{{ scout_product_name }}'
       scoutEnv: '{{ scout_site_name }}'
       deployerName: '{{ deployer_name }}'
