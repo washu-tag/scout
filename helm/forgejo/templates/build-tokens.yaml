@@ -21,6 +21,7 @@ spec:
   # Only one pod may hold tokens: an old pod would write back the ones a new pod replaced.
   strategy:
     type: Recreate
+    rollingUpdate: null
   selector:
     matchLabels:
       app.kubernetes.io/name: forgejo-build-tokens
