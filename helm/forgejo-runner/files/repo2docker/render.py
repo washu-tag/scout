@@ -24,6 +24,7 @@ bundle = "/etc/ssl/certs/ca-certificates.crt"
 
 class Capture:
     def build(self, *, fileobj, **kwargs):
+        # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
         with tarfile.open(fileobj=fileobj) as tar:
             tar.extractall(out, filter="data")
         yield from ()

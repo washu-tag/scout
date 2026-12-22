@@ -101,7 +101,13 @@ scout_monitoring_namespace: scout-monitoring
 
 # System namespaces (kept separate)
 traefik_namespace: kube-system
-# Container port of Traefik's internal listener (traefik role, traefik_internal_hosts).
+# Hostnames that only machines in the cluster use, e.g. the Forgejo Pluggable App's
+# git.<domain> for build runners and image pulls. When set, Traefik gets an `internal`
+# listener that the load balancer doesn't publish, with its own ClusterIP Service, and
+# every node resolves these names to that Service. Only routes that name the listener
+# are served on it.
+traefik_internal_hosts: []
+# Container port of Traefik's internal listener.
 traefik_internal_port: 8444
 harbor_namespace: harbor
 

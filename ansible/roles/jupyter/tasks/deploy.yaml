@@ -15,6 +15,7 @@
 # pin its host to that listener's Service.
 - name: Look up Traefik's internal listener for notebook git
   when: jupyter_forgejo_url | length > 0
+  delegate_to: localhost
   kubernetes.core.k8s_info:
     kind: Service
     name: traefik-internal

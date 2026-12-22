@@ -146,38 +146,8 @@
              | combine(traefik_internal_values if traefik_internal_hosts | length > 0 else {}, recursive=true)
              | to_nice_yaml(indent=2) }}
 
-# Image pulls run on the node, outside cluster DNS, so the node's own resolver has to
-# send internal hosts to the internal listener.
-- name: Resolve internal hosts to Traefik's internal listener on every node
-  when: inventory_hostname in groups.get('server', [])
-  block:
-    - name: Wait for Traefik's internal Service
-      kubernetes.core.k8s_info:
-        kind: Service
-        name: traefik-internal
-        namespace: '{{ traefik_namespace }}'
-      register: traefik_internal_service
-      until: traefik_internal_service.resources | length > 0
-      retries: 30
-      delay: 10
-      when:
-        - traefik_internal_hosts | length > 0
-        - not ansible_check_mode
-
-    - name: Write internal hosts to /etc/hosts
-      become: true
-      ansible.builtin.blockinfile:
-        path: /etc/hosts
-        marker: '# {mark} Scout internal hosts (traefik role)'
-        block: '{{ _traefik_internal_ip }} {{ traefik_internal_hosts | join(" ") }}'
-        state: "{{ 'present' if traefik_internal_hosts | length > 0 else 'absent' }}"
-      vars:
-        _traefik_internal_ip: >-
-          {{ (traefik_internal_service.resources | default([{'spec': {'clusterIP': '<traefik-internal IP>'}}]))[0].spec.clusterIP
-             if traefik_internal_hosts | length > 0 else '' }}
-      delegate_to: '{{ item }}'
-      loop: "{{ groups['k3s_cluster'] }}"
-      run_once: true
+- name: Resolve internal hosts on every node
+  ansible.builtin.include_tasks: internal_hosts.yaml
 
 - name: Apply global security headers middleware
   kubernetes.core.k8s:

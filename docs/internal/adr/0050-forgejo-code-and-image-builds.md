@@ -67,7 +67,8 @@ Requirements:
 - **`git-credential-scout`**, in the scout SDK, gives git the user's Scout token
   from JupyterHub, which keeps it refreshed (ADR 0024). The jupyter role sets it as
   the only credential helper for Forgejo's host (`jupyter_forgejo_url`), so nothing
-  is stored in the notebook.
+  is stored in the notebook. After sign-out JupyterHub refuses to hand out the token,
+  and the helper then stops git rather than letting it prompt for a password.
 - **The git challenge.** git asks for credentials only after a 401 offering Basic
   auth. A git request with no credentials, or with any credential that isn't a
   Scout token, goes to Forgejo's machine route, where Forgejo checks it itself.
@@ -78,7 +79,8 @@ Requirements:
   it.
 - **Image push.** Forgejo's built-in Actions token can't push packages, an upstream
   limit still present in the newest release. A loop gives every user a personal
-  `REGISTRY_TOKEN` Actions secret instead. Token rotation isn't handled yet.
+  `REGISTRY_TOKEN` Actions secret instead, made fresh each time the loop restarts
+  and written again if a user deletes it. See Build tokens under Open Questions.
 - **Publishing to XNAT** uses the user's own XNAT token, so XNAT's permission checks
   apply.
 - **Claude** uses the REST API directly with the user's token. There is no Scout
@@ -116,10 +118,13 @@ Requirements:
   keeps releasing. Forgejo fetches on its mirror interval or when a user presses
   Synchronize now. A mirror is read-only and comes with Actions off, so it can't
   build: a user forks it to change or build it, and brings later upstream changes
-  into the fork.
+  into the fork. Forgejo won't fork into the mirror's own owner, so the fork goes
+  to an organization. Until the fork has its own `.forgejo/workflows/`, Forgejo
+  runs the project's `.github/workflows/`, whose `ubuntu-latest` jobs wait forever
+  for a runner Scout doesn't have.
 - **Nothing is pushed out.** Push mirrors are off (`DISABLE_NEW_PUSH`), and since
   their API still created them with mirrors on, Traefik refuses that API on every
-  listener. Webhooks are off, and runners can't reach GitHub. Squid can't tell a
+  listener. The settings page offers no push-mirror form. Webhooks are off, and runners can't reach GitHub. Squid can't tell a
   fetch from a push inside HTTPS, so this rests on nothing that can reach the
   Forgejo port ever pushing.
 - **The import page** shows only the Git and GitHub sources. A CSS rule in Forgejo's
@@ -206,12 +211,23 @@ Nothing above is settled. These are the known gaps.
   start.
 - **Forgejo tokens inside the cluster.** The internal listener is reachable from any
   pod, and its machine route takes Forgejo's own tokens, so a notebook could use a
-  personal access token there. Turning off personal access tokens, or a
-  NetworkPolicy on Traefik limiting the machine route to runners and nodes, would
-  close it.
-- **Push mirrors through the web UI.** Only the API is blocked at Traefik. That the
-  settings page refuses them with `DISABLE_NEW_PUSH` still needs checking on a
-  running site.
+  personal access token there. Such a token skips the git gate's session and group
+  checks: it keeps working after its owner signs out of Scout or leaves Scout's
+  groups, until it is deleted. Builds depend on these tokens (`REGISTRY_TOKEN`), so
+  turning them off needs another way to push images first. A NetworkPolicy on
+  Traefik limiting the machine route to runners and nodes would narrow it.
+- **Build tokens.** `REGISTRY_TOKEN` is a long-lived user token that every workflow
+  in the user's repos receives, so anyone who can push a workflow to one of them can
+  read it. Organizations get none, so their repos, including forks of mirrors, can't
+  push images. The planned fix is a broker that gives each build a short-lived
+  token for the repo's owner and deletes it afterwards, perhaps later a registry
+  proxy that checks each push's target so jobs hold no token at all.
+- **Node pull credentials.** With `REQUIRE_SIGNIN_VIEW`, Forgejo refuses anonymous
+  pulls, so nodes can't pull users' images without credentials (tested on a node:
+  the route and TLS work, the anonymous token request gets 401). Users' personal
+  tokens shouldn't fill that gap. A read-only pull account that Scout owns and
+  rotates, in K3s `registries.yaml` or a pull Secret, is the likely shape; it would
+  let anything on a node pull any image.
 - **The mirror interval.** Forgejo's default is eight hours. A site may want it
   longer, so that most updates come from Synchronize now.
 - **Coding agents, the Container Service and HuggingFace** (issue #1124). Claude in a
@@ -221,17 +237,18 @@ Nothing above is settled. These are the known gaps.
   and sign-in stop working for them.
 - **git-gate logging.** What it logs per request, and whether to trim it before
   production.
-- **GitHub imports and mirrors on air-gapped sites.** Squid's Forgejo port is built
-  but not yet tested end to end. Squid tells clients apart only by node address, so
-  pods' egress policies decide which reach the port.
+- **GitHub imports and mirrors on air-gapped sites.** Squid tells clients apart only
+  by node address, so pods' egress policies decide which reach Forgejo's port.
 - **Images.** Visibility beyond "any signed-in user", cleanup rules, and more
   flexible tag and branch rules.
+- **Publishing the charts.** `helm/forgejo` and `helm/forgejo-runner` aren't in CI's
+  chart catalog yet, so they're deployed from the repo, not published.
 - **Docker-in-Docker** as an option.
 - **A starter repo** and Scout base images with the proxies preset.
 - **The staging CA** in place of `PIP_TRUSTED_HOST`.
 - **The registry race** between two different builds pushing the same base layer
   hasn't been tested.
-- **XNAT.** Turning on Container Service, a pull secret for private images, a
+- **XNAT.** Turning on Container Service, its pull credentials (above), a
   NetworkPolicy for its pods, a publish step in the SDK, an end-to-end test, and
   XNAT's own launchpad chip.
 - **Notebooks.** Opening repos in Scout's VS Code, and starting a notebook from a

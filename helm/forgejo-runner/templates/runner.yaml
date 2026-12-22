@@ -9,7 +9,7 @@ spec:
   enableServiceLinks: false
   hostAliases:
     - ip: {{ required "forgejoAddress is required" .Values.forgejoAddress | quote }}
-      hostnames: [{{ get (urlParse .Values.forgejoUrl) "host" | quote }}]
+      hostnames: [{{ get (urlParse .Values.forgejoUrl) "host" | splitList ":" | first | quote }}]
   securityContext:
     runAsUser: 1000
     runAsGroup: 1000

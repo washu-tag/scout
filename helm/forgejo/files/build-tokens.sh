@@ -1,24 +1,25 @@
 #!/bin/sh
 # Forgejo job tokens cannot push images, so every user gets a package-only
-# token as their REGISTRY_TOKEN Actions secret.
+# token as their REGISTRY_TOKEN Actions secret. Tokens are made fresh when this
+# starts and kept here, so a secret a user deletes is written again.
 set -u
 api="$FORGEJO_URL/api/v1"
 name=scout-build
+tokens=$(mktemp -d)
 
 call() { curl -sf -u "$ADMIN_USER:$ADMIN_PASSWORD" -H 'Content-Type: application/json' "$@"; }
 
 provision() {
   user=$1
-  tokens=$(call "$api/users/$user/tokens?limit=50") || { echo "listing tokens for $user failed"; return; }
-  echo "$tokens" | grep -q "\"name\":\"$name\"" && return
-  token=$(call -X POST "$api/users/$user/tokens" -d "{\"name\":\"$name\",\"scopes\":[\"write:package\"]}" | sed -n 's/.*"sha1":"\([^"]*\)".*/\1/p')
-  [ -n "$token" ] || { echo "creating token for $user failed"; return; }
-  if call -X PUT "$api/user/actions/secrets/REGISTRY_TOKEN?sudo=$user" -d "{\"data\":\"$token\"}" >/dev/null; then
-    echo "provisioned $user"
-  else
-    echo "saving secret for $user failed"
-    call -X DELETE "$api/users/$user/tokens/$name" >/dev/null
+  if [ ! -s "$tokens/$user" ]; then
+    call -X DELETE "$api/users/$user/tokens/$name" >/dev/null 2>&1
+    token=$(call -X POST "$api/users/$user/tokens" -d "{\"name\":\"$name\",\"scopes\":[\"write:package\"]}" | sed -n 's/.*"sha1":"\([^"]*\)".*/\1/p')
+    [ -n "$token" ] || { echo "creating token for $user failed"; return; }
+    printf '%s' "$token" > "$tokens/$user"
+    echo "created token for $user"
   fi
+  call -X PUT "$api/user/actions/secrets/REGISTRY_TOKEN?sudo=$user" -d "{\"data\":\"$(cat "$tokens/$user")\"}" >/dev/null ||
+    echo "saving secret for $user failed"
 }
 
 while :; do

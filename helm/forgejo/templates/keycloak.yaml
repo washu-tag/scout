@@ -39,7 +39,7 @@ data:
         description: {{ .Values.launchpad.description }}
         appUrl: https://{{ $host }}
         redirectUris:
-          - https://{{ $host }}/user/oauth2/Scout/callback
+          - https://{{ $host }}/user/oauth2/{{ (index .Values.upstream.gitea.oauth 0).name }}/callback
         roles: [forgejo-user, forgejo-admin]
         grants:
           scout-user: [forgejo-user]

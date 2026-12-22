@@ -69,7 +69,15 @@ def main(argv: list[str] | None = None) -> int:
         print("git-credential-scout: works only in a Scout notebook", file=sys.stderr)
         return 0
 
-    token = hub_token()
+    try:
+        token = hub_token()
+    except (OSError, RuntimeError) as error:
+        print(
+            f"git-credential-scout: no Scout token ({error}); sign in to Scout again",
+            file=sys.stderr,
+        )
+        print("quit=1")
+        return 0
     print(f"username={USERNAME}")
     print(f"password={token}")
     if _expiry(token):

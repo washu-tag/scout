@@ -92,7 +92,8 @@ spec:
         {{- end }}
       ports:
         - protocol: TCP
-          port: {{ (urlParse .Values.importProxy.url).host | splitList ":" | last | int }}
+          {{- $proxy := urlParse .Values.importProxy.url }}
+          port: {{ if contains ":" $proxy.host }}{{ $proxy.host | splitList ":" | last | int }}{{ else if eq $proxy.scheme "https" }}443{{ else }}80{{ end }}
     {{- end }}
     {{- with $np.importCIDRs }}
     - to:

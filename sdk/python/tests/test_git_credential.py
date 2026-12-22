@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import time
+import urllib.error
 
 import pytest
 
@@ -50,6 +51,27 @@ def test_get_answers_nothing_outside_a_notebook(monkeypatch, capsys):
     monkeypatch.delenv("JUPYTERHUB_API_TOKEN", raising=False)
 
     assert _run(monkeypatch, capsys, ["get"]) == {}
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        urllib.error.HTTPError("http://hub", 403, "Forbidden", None, None),
+        urllib.error.URLError("unreachable"),
+        RuntimeError("no access token"),
+    ],
+)
+def test_get_stops_git_without_a_prompt_when_the_hub_refuses(
+    monkeypatch, capsys, error
+):
+    monkeypatch.setenv("JUPYTERHUB_API_TOKEN", "hub")
+
+    def refuse():
+        raise error
+
+    monkeypatch.setattr(git_credential, "hub_token", refuse)
+
+    assert _run(monkeypatch, capsys, ["get"]) == {"quit": "1"}
 
 
 @pytest.mark.parametrize("action", ["store", "erase"])

@@ -42,9 +42,12 @@ spec:
             {{- include "forgejo.apiClientEnv" . | nindent 12 }}
           volumeMounts:
             - { name: scripts, mountPath: /scripts, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
           {{- include "forgejo.apiClientContainer" . | nindent 10 }}
       volumes:
         - name: scripts
           configMap:
             name: forgejo-build-tokens
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
 {{- end }}
