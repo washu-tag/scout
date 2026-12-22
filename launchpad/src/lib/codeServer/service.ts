@@ -7,6 +7,8 @@ import { UNKNOWN, type CodeServer } from './status';
 
 const NO_STORE = { 'Cache-Control': 'no-store' };
 const TIMEOUT_MS = 5_000;
+// The service waits for the hub, which can take up to its slow_stop_timeout (10 s) to stop a server.
+const STOP_TIMEOUT_MS = 35_000;
 
 // The server lifetime service's base URL, or `mock` (development only) for canned states.
 export function serverLifetimeUrl(): string | undefined {
@@ -66,12 +68,18 @@ async function accessToken(req: NextRequest): Promise<Token> {
   return token ? { token } : { response: reauth() };
 }
 
-async function callService(base: string, path: string, token: string, method: 'GET' | 'POST') {
+async function callService(
+  base: string,
+  path: string,
+  token: string,
+  method: 'GET' | 'POST',
+  timeoutMs = TIMEOUT_MS,
+) {
   return fetch(`${base}${path}`, {
     method,
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
     cache: 'no-store',
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 }
 
@@ -119,7 +127,7 @@ export async function stopServer(req: NextRequest): Promise<NextResponse> {
   if ('response' in auth) return auth.response;
   let upstream: Response;
   try {
-    upstream = await callService(base, '/api/server/stop', auth.token, 'POST');
+    upstream = await callService(base, '/api/server/stop', auth.token, 'POST', STOP_TIMEOUT_MS);
   } catch (err) {
     console.warn('[code-server] server lifetime service unreachable', String(err));
     return json({ error: 'unavailable' }, 503);

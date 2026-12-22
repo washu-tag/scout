@@ -12,6 +12,7 @@ import {
   CODE_CHIP,
   CodeRailItem,
   CodeServerProvider,
+  codeStartAddress,
   RailDetail,
   RailDot,
   useCodeServer,
@@ -470,10 +471,24 @@ export default function ShellClient({
     },
     [openInShell],
   );
+  // A stopped server's pages only look alive, so an open Code frame goes to the hub's start page.
+  const leaveStoppedServer = useCallback(() => {
+    const request = openRequest(
+      sections,
+      new URL(window.location.href),
+      window.location.origin,
+      new URL(codeStartAddress(), window.location.origin).href,
+    );
+    if (!request) return;
+    setLocations((current) => ({ ...current, [request.chip.id]: request.address }));
+    reopen(request.chip.id, request.href);
+    if (activeId === CODE_CHIP) router.replace(request.address);
+  }, [sections, reopen, router, activeId]);
   const [codeControl, stopDialog] = useCodeServer({
     enabled: codeServer && !ended && (skipAuth || Boolean(lastSession.current)),
     checkSession,
     openAddress,
+    onStopped: leaveStoppedServer,
   });
   const codeServerControl = codeServer ? codeControl : null;
 

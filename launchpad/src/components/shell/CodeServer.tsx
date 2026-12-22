@@ -34,6 +34,10 @@ const LINKS = {
 };
 
 const STALE_MS = 15_000;
+
+export function codeStartAddress(): string {
+  return `${shellPath(CODE_CHIP)}${LINKS.start}`;
+}
 const TICK_MS = 30_000;
 const CLOSE_DELAY_MS = 150;
 const PANEL_MARGIN = 12;
@@ -62,10 +66,12 @@ export function useCodeServer({
   enabled,
   checkSession,
   openAddress,
+  onStopped,
 }: {
   enabled: boolean;
   checkSession: () => void;
   openAddress: (address: string) => void;
+  onStopped: () => void;
 }): [CodeServerControl, React.ReactNode] {
   const [server, setServer] = useState<CodeServer | null>(null);
   const [now, setNow] = useState(0);
@@ -75,9 +81,13 @@ export function useCodeServer({
   const followUntil = useRef(0);
   const stopTrigger = useRef<HTMLElement | null>(null);
   const check = useRef(checkSession);
+  const stopped = useRef(onStopped);
+  const lastState = useRef<CodeServer['state'] | null>(null);
+  const deadlineChecked = useRef<string | null>(null);
   useEffect(() => {
     check.current = checkSession;
-  }, [checkSession]);
+    stopped.current = onStopped;
+  }, [checkSession, onStopped]);
 
   const refresh = useCallback(
     async (force = false) => {
@@ -127,6 +137,23 @@ export function useCodeServer({
     refresh(true);
   }, [refresh]);
 
+  useEffect(() => {
+    const state = server?.state;
+    if (!state || state === 'unknown') return;
+    if (state === 'stopped' && lastState.current && lastState.current !== 'stopped') {
+      stopped.current();
+    }
+    lastState.current = state;
+  }, [server]);
+
+  // The service stops the server at stopAt, so look once then and follow it to stopped.
+  useEffect(() => {
+    const stopAt = server?.state === 'running' ? server.stopAt : null;
+    if (!stopAt || deadlineChecked.current === stopAt || now < Date.parse(stopAt)) return;
+    deadlineChecked.current = stopAt;
+    follow();
+  }, [server, now, follow]);
+
   const running = server?.state === 'running';
   useEffect(() => {
     if (!enabled || !running) return;
@@ -160,15 +187,15 @@ export function useCodeServer({
       }
       if (!response.ok) throw new Error(String(response.status));
       const { state } = (await response.json()) as { state: CodeServer['state'] };
-      last.current = Date.now();
-      followUntil.current = Date.now() + FOLLOW_MS;
       setServer((current) => ({ ...(current ?? UNKNOWN), state }));
       setNow(Date.now());
+      followUntil.current = Date.now() + FOLLOW_MS;
       closeStop();
+      refresh(true);
     } catch {
       setStop({ pending: false, failed: true });
     }
-  }, [closeStop]);
+  }, [closeStop, refresh]);
 
   const open = useCallback(
     (path: string) => {
