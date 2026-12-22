@@ -14,3 +14,4 @@ deploy/base/monitoring/grafana-content/**
 deploy/base/jupyter/files/**
 deploy/base/xnat/secrets/**
 deploy/base/xnat/edge/**
+deploy/base/xnat/grafana-alerts/**

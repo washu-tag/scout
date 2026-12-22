@@ -36,6 +36,7 @@ EXPECTED_CHART_PLACEHOLDERS = {
     "keycloak-fragment-reconciler",
     "launchpad",
     "report-viewer",
+    "xnat-role-reconciler",
 }
 
 # Every washu-tag values.image in deploy/base, by owning component. Counted,
@@ -49,12 +50,15 @@ EXPECTED_IMAGE_VALUES_TAGS = {
     "launchpad": 1,
     "report-viewer": 1,
     "scout-notebook": 1,
+    "xnat-role-reconciler": 1,
 }
 
 # Every washu-tag image literal written inline rather than through values.image.
 EXPECTED_INLINE_IMAGES = {
     "hl7-transformer": 1,
     "keycloak": 1,
+    # The xnat-setup Job runs its script on this image.
+    "keycloak-fragment-reconciler": 1,
 }
 
 

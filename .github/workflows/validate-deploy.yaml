@@ -38,6 +38,11 @@ on:
       - ansible/roles/xnat/tasks/bearer_route.yaml
       - ansible/roles/xnat/templates/prefs-init.ini.j2
       - ansible/roles/xnat/templates/plugin-properties.j2
+      # The xnat-setup Job's plans are tested against these (test_xnat_setup.py).
+      - ansible/roles/xnat/templates/dicom-scp-plan.json.j2
+      - ansible/roles/xnat/templates/site-anon-changes.json.j2
+      - ansible/roles/xnat/templates/cs-config.json.j2
+      - ansible/filter_plugins/xnat_role_reconciler.py
       - scout-knowledge/**
 
 permissions:

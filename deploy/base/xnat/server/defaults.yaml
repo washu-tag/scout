@@ -8,6 +8,7 @@ metadata:
 data:
   values.yaml: |
     replicaCount: 1
+    # On, the xnat-setup Job also points the container service at Kubernetes.
     containerService: false
     podSecurityContext:
       fsGroup: 1000
@@ -17,8 +18,8 @@ data:
         enabled: false
     mail:
       enabled: false
-    # One Service port per receiver port, named <ae_title>-dicom; XNAT itself starts
-    # with receiver XNAT:8104. The NodePort is the cluster's pick unless one is set.
+    # One Service port per receiver port, named <ae_title>-dicom, for each port in
+    # scout.dicomScpReceivers. The NodePort is the cluster's pick unless one is set.
     dicom_scp:
       serviceType: NodePort
       annotations: {}
@@ -70,3 +71,19 @@ data:
           drop: ['ALL']
         seccompProfile:
           type: RuntimeDefault
+    # Not the chart's: the xnat-setup Job (base/xnat/setup) applies these through XNAT's
+    # REST API, as the Ansible role's xnat_dicom_scp_receivers, xnat_site_anon_* and
+    # xnat_cs_* do. Rerun it with xnat_setup_revision after a change.
+    scout:
+      # Each {ae_title, port, enabled (default true), settings (other /xapi/dicomscp
+      # fields)}. XNAT keeps receivers this does not list.
+      dicomScpReceivers:
+        - ae_title: XNAT
+          port: 8104
+      # {script: <DicomEdit text>, enabled: <bool>}; unset leaves XNAT's value alone.
+      siteAnonymization: {}
+      # With containerService on: Kubernetes tolerations and swarm constraints for the
+      # container service's Jobs.
+      containerService:
+        kubernetesTolerations: []
+        swarmConstraints: []

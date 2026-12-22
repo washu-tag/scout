@@ -261,7 +261,9 @@ def test_a_component_adds_its_vars_with_the_ansible_role_defaults(values, requir
         if key in role and key not in want:
             want[key] = str(role[key])
     assert {k: data[k] for k in want} == want
-    assert set(want) == set(xnat) - {"keycloak_enable_xnat"}
+    # GitOps-only: the realm flag, and the xnat-setup Job's rerun knob.
+    assert data["xnat_setup_revision"] == "1"
+    assert set(want) == set(xnat) - {"keycloak_enable_xnat", "xnat_setup_revision"}
 
 
 def test_component_option_adds_its_list_and_its_rules_hold(values, tmp_path):

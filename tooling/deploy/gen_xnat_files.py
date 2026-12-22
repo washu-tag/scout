@@ -5,7 +5,9 @@ The role (ansible/roles/xnat) stays their source until Ansible retires (Phase 5)
 renders, with Flux ${var}s for the site values:
   * deploy/base/xnat/secrets/: the role's Secrets (tasks/create_secrets.yaml), with
     prefs-init.ini (templates/prefs-init.ini.j2) and the openid provider properties
-    (scout_common's xnat_plugins_default through templates/plugin-properties.j2);
+    (scout_common's xnat_plugins_default through templates/plugin-properties.j2), plus
+    the xnat_role_reconciler role's two (tasks/deploy.yaml) and admin's password for
+    the xnat-setup Job;
   * deploy/base/xnat/edge/: the Traefik Middlewares and bearer IngressRoute the role
     applies (tasks/deploy.yaml, tasks/bearer_route.yaml).
 
@@ -71,7 +73,35 @@ metadata:
 type: Opaque
 stringData:
   @provider@-provider-properties: |
-@properties@"""
+@properties@---
+# admin's password, for the xnat-setup Job's REST API calls (the role's k8s_exec ones).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: xnat-admin
+  namespace: ${xnat_namespace}
+type: Opaque
+stringData:
+  password: ${sq}${xnat_admin_password}${sq}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: xnat-role-reconciler-xnat
+  namespace: ${xnat_namespace}
+type: Opaque
+stringData:
+  password: ${sq}${xnat_role_reconciler_xnat_password}${sq}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: xnat-role-reconciler-keycloak
+  namespace: ${xnat_namespace}
+type: Opaque
+stringData:
+  client-secret: ${sq}${keycloak_xnat_role_reconciler_svc_client_secret}${sq}
+"""
 
 
 def env():

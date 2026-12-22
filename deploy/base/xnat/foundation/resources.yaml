@@ -15,3 +15,14 @@ spec:
   type: oci
   interval: 1h
   url: oci://ghcr.io/nrgxnat/charts
+---
+# The role reconciler's chart (Scout-owned, ADR 0030).
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: scout-charts
+  namespace: '${xnat_namespace}'
+spec:
+  type: oci
+  interval: 1h
+  url: oci://ghcr.io/washu-tag/charts

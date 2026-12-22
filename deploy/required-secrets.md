@@ -102,6 +102,9 @@ the same `scout-secret-values`, plus its own `components/xnat/required-secret-va
 | `xnat-postgres-credentials` | `username` (`xnat`), `password` | the `xnat-postgres` Cluster's initdb owner, and XNAT's datasource |
 | `xnat-prefs-init` | `prefs-init.ini` | XNAT's first boot: site ID, admin email and `defaultAdminPassword` (= `xnat_admin_password`) |
 | `xnat-plugin-keycloak` | `openid-provider-properties` | the openid plugin's provider (`openid.keycloak.clientSecret` = the realm's `xnat` value in `keycloak-client-secrets`) |
+| `xnat-admin` | `password` (= `xnat_admin_password`) | the `xnat-setup` Job's REST API calls as admin |
+| `xnat-role-reconciler-xnat` | `password` (= `xnat_role_reconciler_xnat_password`) | the role reconciler's local XNAT account, which the `xnat-setup` Job creates and keeps at this password |
+| `xnat-role-reconciler-keycloak` | `client-secret` (= `keycloak_xnat_role_reconciler_svc_client_secret`, the realm's `xnat_role_reconciler_svc` value) | the role reconciler's Keycloak client |
 
 ## Not site-provided (generated in-cluster or shipped, listed so they aren't double-provisioned)
 - `trino-tls`: cert-manager `Certificate`

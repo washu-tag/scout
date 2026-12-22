@@ -198,11 +198,13 @@ cluster-vars and secret values beside its Flux sets: pass `--component <name>` t
 when the site's values leave it out, and `must=<value>` is a value the component needs.
 
 ### XNAT (`components/xnat`, on-prem)
-What the Ansible `xnat` role deploys: the chart release `xnat`, its CNPG Cluster
-`xnat-postgres`, the Secrets the role made, the Traefik routes (the oauth2-proxy-guarded
-Ingress, and the bearer-token route that skips it) and the launchpad chip. It also needs
+What the Ansible `xnat` and `xnat_role_reconciler` roles deploy: the chart release `xnat`,
+its CNPG Cluster `xnat-postgres`, the Secrets the roles made, the Traefik routes (the
+oauth2-proxy-guarded Ingress, and the bearer-token route that skips it), the launchpad
+chip, the `xnat-setup` Job (the roles' REST API steps, below), the role reconciler
+(release `xnat-role-reconciler`, ADR 0044) and its 17 alert rules. It also needs
 `keycloak_enable_xnat: "true"`, which adds XNAT's clients to the realm and requires the
-`keycloak_xnat_*` secret values. Turning it off removes the release, but the namespace,
+`keycloak_xnat_*` secret values. Turning it off removes the releases, but the namespace,
 the Secrets, the database and the archive volumes stay, as with Ansible's `enable_xnat`.
 
 | Ansible variable | Where |
@@ -211,30 +213,65 @@ the Secrets, the database and the archive volumes stay, as with Ansible's `enabl
 | `xnat_postgres_resources`, `xnat_postgres_parameters` | `xnat_postgres_{cpu,memory}_{request,limit}`, `xnat_postgres_max_connections`, `xnat_postgres_shared_buffers` |
 | `xnat_replica_count`, `xnat_startup_failure_threshold` | `replicaCount`, `probes.startup.failureThreshold` in `xnat-site-values` |
 | `xnat_volume_sizes`, `xnat_storage_class` | `volumes.<volume>.size`, `volumes.<volume>.storageClass` (`''` is the cluster default) |
-| `xnat_dicom_scp_service_type`, `xnat_dicom_scp_annotations`, `xnat_dicom_scp_receivers` | `dicom_scp.serviceType`, `dicom_scp.annotations`, `dicom_scp.recievers` (one entry per port; set `nodePort` to keep a published port) |
+| `xnat_dicom_scp_receivers` | `scout.dicomScpReceivers` (same fields: `ae_title`, `port`, `enabled`, `settings`), and a `dicom_scp.recievers` entry per port they use (the Service; set `nodePort` to keep a published port). The Job refuses a receiver whose port has no Service entry |
+| `xnat_dicom_scp_service_type`, `xnat_dicom_scp_annotations` | `dicom_scp.serviceType`, `dicom_scp.annotations` |
+| `xnat_site_anon_script_file`, `xnat_site_anon_enabled` | `scout.siteAnonymization.script` (the script's text), `scout.siteAnonymization.enabled` |
+| `xnat_container_service`, `xnat_cs_kubernetes_tolerations`, `xnat_cs_swarm_constraints` | `containerService`, `scout.containerService.kubernetesTolerations`, `scout.containerService.swarmConstraints` |
 | `xnat_extra_config`, `xnat_extra_env` | `extraConfig`, `extraEnv` |
 | `xnat_plugins` (`coordinates` and `url` sources) | `plugins.<name>` |
+| `xnat_role_reconciler_mappings`, `_dry_run`, `_account_sync`, `_account_sync_dry_run`, `_resources` | `mappings`, `dryRun`, `accountSync.enabled`, `accountSync.dryRun`, `resources` in ConfigMap `xnat-role-reconciler-site-values` (key `values.yaml`). Its login is fixed: `xnat-role-reconciler` |
 
-Not in the artifact yet, so still Ansible's: the post-install API steps (site
-anonymization, DICOM receiver settings, the container service), the role reconciler and
-its alerts, notice senders, `file` and `s3` plugins and other `xnat_prefs`, air-gapped
-sites (the openid plugin comes from nrgxnat.jfrog.io at every start; a Nexus proxy also
-needs the staging CA and NetworkPolicy), `xnat_postgres_storage_class` (the Cluster takes
-the cluster default) and the dev options. XNAT's session timeout is Scout's fixed 8 hours.
+All but the last row go in `xnat-site-values`. Not in the artifact yet, so still
+Ansible's: notice senders, `file` and `s3` plugins and other `xnat_prefs` (including
+`xnat_dicom_file_name_template`), air-gapped sites (the openid plugin comes from
+nrgxnat.jfrog.io at every start; a Nexus proxy also needs the staging CA and
+NetworkPolicy), `xnat_postgres_storage_class` (the Cluster takes the cluster default) and
+the dev options. XNAT's session timeout is Scout's fixed 8 hours.
+
+**The `xnat-setup` Job** does what the roles do over XNAT's REST API after each deploy,
+changing only what differs: it registers the container service's Kubernetes backend
+when `containerService` is on, sets the site anonymization script and switch, creates or
+updates the DICOM SCP receivers (it leaves unlisted ones alone), and creates or repairs
+the reconciler's own XNAT account, restarting the reconciler after a repair. It reads
+the settings from `xnat-defaults` and `xnat-site-values`, merged as Helm merges them. It
+runs when XNAT first comes up and again when the artifact changes it, but not when only
+`xnat-site-values` changes: after changing a `scout.*` setting, bump the cluster-var
+`xnat_setup_revision` (default `1`). It signs in as admin at most 5 times a run, and a
+failed run stays failed rather than retrying into XNAT's lock (20 refused sign-ins); read
+`kubectl -n <xnat namespace> logs job/xnat-setup`, fix, then bump the revision.
 
 **Rotation.** The Secrets reach XNAT only when its pod restarts (`kubectl -n <xnat
 namespace> rollout restart statefulset xnat`). `xnat_postgres_password` seeds the
 database once, so changing it also needs `ALTER ROLE xnat`. `xnat_admin_password` must
-equal the live admin password once XNAT has booted.
+equal the live admin password once XNAT has booted. After changing
+`xnat_role_reconciler_xnat_password`, bump `xnat_setup_revision`: the Job sets it in XNAT
+and restarts the reconciler.
 
-**Adopting an Ansible site.** Flux takes over the release `xnat`, the Cluster and the
-Secrets in place, and the first reconcile restarts XNAT. Set each `volumes.<volume>.size`
-to the live PVC's request exactly (the chart refuses a difference) and `storageClass` to
-its class (a PVC's class can't change; Ansible's empty default rendered the class
-`default`). Afterwards delete the Secret `xnat-prefs-override`, now a ConfigMap, and any
-`security-headers-sameorigin` Middleware left in Traefik's namespace. Rehearse on a copy
-of the site first: helm-controller taking over the Ansible release, and server-side
-apply adopting the Cluster, are not yet proven.
+**Adopting an Ansible site.** Flux takes over the releases `xnat` and
+`xnat-role-reconciler`, the Cluster and the Secrets in place, and the first reconcile
+restarts XNAT. Before it:
+- Set each `volumes.<volume>.size` to the live PVC's request exactly (the chart refuses a
+  difference) and `storageClass` to its class (a PVC's class can't change; Ansible's
+  empty default rendered the class `default`).
+- Carry the receivers, anonymization and container service settings into
+  `xnat-site-values`, and the reconciler's mappings and dry-run switches into
+  `xnat-role-reconciler-site-values`. The chart's defaults are live, so a site adopted
+  without its dry-run goes live at once.
+- Delete the 17 `xnat-role-reconciler-*-alert` ConfigMaps in the monitoring namespace
+  (Ansible's hold `binaryData`, which the API server rejects next to `data`). The rules
+  stay in Grafana until the artifact's upsert them under the same uids.
+
+Afterwards delete the Secret `xnat-prefs-override`, now a ConfigMap, and any
+`security-headers-sameorigin` Middleware left in Traefik's namespace, and never run `make
+install-xnat` or `make install-monitor` on the site again (each rewrites what Flux now
+owns). Rehearse on a copy of the site first: helm-controller taking over the Ansible
+releases, and server-side apply adopting the Cluster, are not yet proven.
+
+**Removing it** leaves two things behind. Grafana never deletes a provisioned rule whose
+file goes away, so the 17 rules stay, and "Checks Stopped" fires until they are deleted
+(apply a `deleteRules` file for their uids, as Ansible's disabled branch does). The
+reconciler's XNAT account stays enabled with Administrator; if XNAT keeps running,
+disable it (`PUT /xapi/users/xnat-role-reconciler/enabled/false` as admin).
 
 ## Site apps
 A site's own Pluggable Apps live in its site repo, in a Kustomization beside the two site
@@ -284,8 +321,8 @@ none; an aws site brings its own. Release names are Ansible's (`prometheus`, `lo
 - **Adopting an Ansible site.** Before the first reconcile, delete in the monitoring
   namespace the ConfigMaps labeled `grafana_dashboard=1` or `grafana_alert=1` that
   Ansible made (they hold the same keys as `binaryData`, which the API server rejects
-  next to `data`; keep `notification-policy` and the `xnat-role-reconciler-*` alerts,
-  which stay with XNAT until it is in the artifact), and the `postgres-ingest-db-secret`
+  next to `data`; keep `notification-policy`, and the `xnat-role-reconciler-*` alerts
+  unless the site adopts the XNAT component), and the `postgres-ingest-db-secret`
   Secret (its datasource has the uid the artifact's now uses).
 
 ## Status

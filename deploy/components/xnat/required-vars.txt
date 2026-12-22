@@ -12,6 +12,7 @@ xnat_postgres_memory_limit default=2Gi
 xnat_postgres_memory_request default=1Gi
 xnat_postgres_shared_buffers default=256MB
 xnat_postgres_storage_size default=10Gi
+xnat_setup_revision default=1
 xnat_site_id default=XNAT
 xnat_site_name default=
 xnat_smtp_enabled default=false

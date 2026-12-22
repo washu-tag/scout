@@ -19,6 +19,7 @@ spec:
     - name: ghcr.io/washu-tag/report-viewer:0.20260813.6@sha256:3109641270f1db5f108c98867c80e220f5d272e5f04b9c9525681f41229a8833
     - name: ghcr.io/washu-tag/keycloak-fragment-reconciler:0.20260813.7@sha256:cbe1e9d2b9aee76f00084c17c31aa9bee18c43bf6d3ba8e7979fbb56ad944f82
     - name: ghcr.io/washu-tag/hive-metastore:0.20260813.8@sha256:6e9066b17f6a3985bc27af498dbb47badbd995bcba4a4e3fa0a423c4953dde61
+    - name: ghcr.io/washu-tag/xnat-role-reconciler:0.20260813.26@sha256:0d96006d702f36fb828beec74ea0087905465c105004281fefc99eaf2d2b9d7d
     - name: ghcr.io/washu-tag/charts/hl7-transformer:0.20260813.11@sha256:9c40f67914068787fff9dcc74d2f60120fb0290ccb1cf3b051101785c612b63f
     - name: ghcr.io/washu-tag/charts/dcm4chee:0.20260813.12@sha256:c183b0a9f46ef0f1d2be8990da846e3338c11d0d4c69e9f9c2cc8126311ae096
     - name: ghcr.io/washu-tag/charts/hive-metastore:0.20260813.13@sha256:aabc5a60f6a07afb6612558ee17c40e7a1d1d112973a99f36931d10b7637d578
@@ -34,3 +35,4 @@ spec:
     - name: ghcr.io/washu-tag/charts/scout-opa:0.20260813.22@sha256:914976c3f1623cdbd68eff301786cab0d4835f4ad4e448cbd321bd5421a5596d
     - name: ghcr.io/washu-tag/charts/temporal-bootstrap:0.20260813.23@sha256:26849a42ee8559547c330b0d15326d98146941c754136e361fcde1499b5ba3ce
     - name: ghcr.io/washu-tag/charts/voila:0.20260813.24@sha256:5c756aa81f9126b84c83987d20eb2a3c251e42517da59e7a6e0a1d572b5f2135
+    - name: ghcr.io/washu-tag/charts/xnat-role-reconciler:0.20260813.27@sha256:0504ada63f11ed7afb9a8cb077ba7c5ecb00e6480f52cd993147b4838d7687b3
