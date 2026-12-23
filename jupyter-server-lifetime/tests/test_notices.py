@@ -1,5 +1,4 @@
 import httpx2 as httpx
-import jwt
 import pytest
 
 from conftest import ISSUER, NOW, ago
@@ -25,19 +24,19 @@ def test_one_session_collapses_into_one_notice_with_a_key_per_kind():
     assert restarted["collapseKey"] != bodies[0]["collapseKey"]
 
 
-@pytest.mark.parametrize(
-    ("iss", "ok"),
-    [(ISSUER, True), ("http://keycloak.scout.test:8080/realms/scout", False)],
-)
-def test_the_sender_token_must_name_the_public_issuer(iss, ok):
+@pytest.mark.parametrize(("expires_in", "fetches"), [(300, 1), (10, 2)])
+def test_the_sender_token_is_reused_until_shortly_before_it_expires(
+    expires_in, fetches
+):
     seen = {}
+    calls = []
 
     def keycloak(request: httpx.Request) -> httpx.Response:
         seen.update(request.headers)
-        access = jwt.encode(
-            {"iss": iss, "exp": 2_000_000_000}, "k" * 32, algorithm="HS256"
+        calls.append(request)
+        return httpx.Response(
+            200, json={"access_token": f"token-{len(calls)}", "expires_in": expires_in}
         )
-        return httpx.Response(200, json={"access_token": access})
 
     client = httpx.Client(transport=httpx.MockTransport(keycloak))
     tokens = ClientToken(
@@ -47,19 +46,17 @@ def test_the_sender_token_must_name_the_public_issuer(iss, ok):
         "jupyter-server-lifetime",
         "secret",
     )
-    if ok:
-        assert tokens.get() == tokens.get()
-    else:
-        with pytest.raises(ValueError):
-            tokens.get()
+    tokens.get()
+    tokens.get()
+    assert len(calls) == fetches
     assert seen["x-forwarded-host"] == "keycloak.scout.test"
     assert seen["x-forwarded-proto"] == "https"
 
 
-def test_a_token_that_wont_decode_fails_only_that_notice():
+def test_a_failed_token_fails_only_that_notice():
     class BadToken:
         def get(self):
-            raise jwt.DecodeError("not a JWT")
+            raise RuntimeError("Keycloak is down")
 
     client = httpx.Client(base_url="http://launchpad")
     assert Notifier(client, BadToken()).send(server(ago(hours=7)), "1h") is False
