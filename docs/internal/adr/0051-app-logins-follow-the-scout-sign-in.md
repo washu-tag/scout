@@ -23,7 +23,8 @@ exceptions.
 
 Requirements:
 
-1. After a user signs in to Scout, every app that the launchpad opens signs in as that user.
+1. When a user opens an app from the launchpad, the app uses the login of the user who is signed in to Scout now, never the
+   login of an earlier user. An app is not signed in until the app is opened.
 2. Requirement 1 also holds when the previous Scout sign-in expired, or ended without Sign out.
 3. The user does not have to enter a password again for each app.
 4. When clearing an app login fails, Scout does not open that app with the old app login.
