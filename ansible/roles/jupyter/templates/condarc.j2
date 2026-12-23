@@ -10,3 +10,7 @@ default_channels:
   - {{ conda_channel_alias }}/defaults
 envs_dirs:
   - /home/jovyan/.conda/envs
+{% if _package_proxy_needs_staging_cert | default(false) | bool %}
+# mamba ignores REQUESTS_CA_BUNDLE and SSL_CERT_FILE, so it needs ssl_verify for the staging CA.
+ssl_verify: /etc/pki/staging/ca-bundle.crt
+{% endif %}
