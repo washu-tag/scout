@@ -430,7 +430,8 @@
           "https://jupyter.$(env:server_hostname)"
         ],
         {{- /* The hub exchanges the user's token for one addressed to XNAT
-            to get the user an XNAT token for their notebook server. */}}
+            to get the user an XNAT token for their notebook server and ask the
+            XNAT JupyterHub plugin what to mount. */}}
         "attributes": {
           "standard.token.exchange.enabled": "{{ .Values.enableXnat | toString }}"
         },

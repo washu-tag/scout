@@ -169,14 +169,18 @@ jupyter_zones:
     choices:
       research:
         display_name: 'Research'
-        description: 'Query access to XNAT image sessions, scans and DICOM headers.'
+        description: >-
+          {{ 'Query access to XNAT image sessions, scans and DICOM headers.'
+             ~ (' Your XNAT imaging projects are mounted read-only.' if jupyter_xnat_archive_claim | length > 0 else '') }}
         default: true
         kubespawner_override:
           environment:
             SCOUT_ZONE: research
       clinical:
         display_name: 'Clinical'
-        description: 'Query access to radiology reports.'
+        description: >-
+          {{ 'Query access to radiology reports.'
+             ~ (' No XNAT imaging projects are mounted.' if jupyter_xnat_archive_claim | length > 0 else '') }}
         kubespawner_override:
           environment:
             SCOUT_ZONE: clinical
@@ -224,3 +228,12 @@ jupyter_cull_max_age: >-
       | jupyter_longest_stop_after(jupyter_profiles)) or 172800 }}
 jupyter_cull_remove_named_servers: true
 jupyter_cull_concurrency: 10
+
+# A PVC in jupyter_namespace with XNAT's archive at its root. With XNAT enabled and this set,
+# research servers mount the XNAT projects their user can read from it, read-only.
+jupyter_xnat_archive_claim: ''
+# Where XNAT itself mounts the archive.
+jupyter_xnat_archive_path: /data/xnat/archive
+# Profile slugs whose servers get the mounts, for when only some nodes can reach the
+# archive. Empty means every profile.
+jupyter_xnat_archive_profiles: []
