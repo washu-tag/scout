@@ -47,8 +47,8 @@ in the `report-viewer-site-secret-values` Secret (same key) instead; see "Report
 site values" in `deploy/README.md`.
 
 ```{warning}
-**This entire feature — and report-viewer's browser-facing UI in general — is on-prem
-only**, though the reason has shifted. Visibility, `requiredRole`, and every button in
+**This entire feature, and report-viewer's browser-facing UI in general, is on-prem
+only when deployed through Ansible**, though the reason has shifted. Visibility, `requiredRole`, and every button in
 the toolbar are gated by a Bearer JWT report-viewer validates against Keycloak; Traefik's
 report-viewer-scoped forwardAuth middleware injects that bearer on every request through
 the ingress, including the SPA's own, so the auth mechanism itself no longer structurally

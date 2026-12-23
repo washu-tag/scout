@@ -4,6 +4,9 @@ kind: ConfigMap
 metadata:
   name: loki-defaults
   namespace: '${prometheus_namespace}'
+  # helm-controller rolls the release when a repin changes only this ConfigMap.
+  labels:
+    reconcile.fluxcd.io/watch: Enabled
 data:
   values.yaml: |
     loki:

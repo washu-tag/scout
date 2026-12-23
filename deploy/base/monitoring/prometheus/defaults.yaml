@@ -4,6 +4,9 @@ kind: ConfigMap
 metadata:
   name: prometheus-defaults
   namespace: '${prometheus_namespace}'
+  # helm-controller rolls the release when a repin changes only this ConfigMap.
+  labels:
+    reconcile.fluxcd.io/watch: Enabled
 data:
   values.yaml: |
     alertmanager:

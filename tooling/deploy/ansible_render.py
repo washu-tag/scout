@@ -29,6 +29,8 @@ def ansible_bool(value) -> bool:
 
 def environment(**options) -> jinja2.Environment:
     """Jinja as Ansible's template lookup sets it up (``options``: loader, delimiters)."""
+    # No autoescape, as Ansible: it renders the repo's own templates into committed files.
+    # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2, python.jinja2.security.audit.missing-autoescape-disabled.missing-autoescape-disabled
     env = jinja2.Environment(
         trim_blocks=True,
         keep_trailing_newline=True,
