@@ -99,7 +99,7 @@ Contact points and the notification policy are site-provided, not templated here
 - `superset-config`: rendered config (CI / chart), not credentials
 - `oauth2-proxy-logo`: the sign-in logo, a `secretGenerator` in `base/oauth2-proxy`
 - `${postgres_cluster_name}-{ca,server,replication,app}`: minted by the CNPG operator
-- `hub` (in `${scout_analytics_namespace}`): the jupyterhub chart's own Secret, holding the cookie secret and the auth-state CryptKeeper key it generates once and keeps (adapt-dev's `jupyterhub-secrets` `cryptKey` is unused here)
+- `hub` (in `${scout_analytics_namespace}`): the jupyterhub chart's own Secret, holding the cookie secret and the auth-state CryptKeeper key it generates once and keeps (a `cryptKey` in `jupyterhub-secrets` is not read)
 
 ## On-prem: the values Secret
 `scout-secret-values` (Secret, `flux-system`) holds the keys in
