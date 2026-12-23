@@ -139,22 +139,22 @@
         form.html: '{{ lookup("template", "profile-form.html.j2") }}'
     kubeconfig: '{{ local_kubeconfig_yaml }}'
 
-- name: Keep the server-lifetime service's hub token
+- name: Keep the jupyter-server-lifetime service's hub token
   when: jupyter_server_lifetime_enabled | bool
   block:
-    - name: Read the server-lifetime hub token Secret
+    - name: Read the jupyter-server-lifetime hub token Secret
       delegate_to: localhost
       no_log: true
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: server-lifetime-hub-token
+        name: jupyter-server-lifetime-hub-token
         namespace: '{{ jupyter_namespace }}'
         kubeconfig: '{{ local_kubeconfig_yaml }}'
-      register: _server_lifetime_hub_token
+      register: _jupyter_server_lifetime_hub_token
 
-    - name: Create the server-lifetime hub token Secret
-      when: _server_lifetime_hub_token.resources | length == 0
+    - name: Create the jupyter-server-lifetime hub token Secret
+      when: _jupyter_server_lifetime_hub_token.resources | length == 0
       delegate_to: localhost
       no_log: true
       kubernetes.core.k8s:
@@ -163,7 +163,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: server-lifetime-hub-token
+            name: jupyter-server-lifetime-hub-token
             namespace: '{{ jupyter_namespace }}'
           type: Opaque
           stringData:

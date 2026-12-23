@@ -120,10 +120,10 @@ update_file "ansible/roles/xnat_role_reconciler/defaults/main.yaml" \
     "\\1 $DOCKER_TAG" \
     "xnat_role_reconciler_image_tag"
 
-update_file "ansible/roles/server_lifetime/defaults/main.yaml" \
-    "^(server_lifetime_image_tag:) .+$" \
+update_file "ansible/roles/jupyter_server_lifetime/defaults/main.yaml" \
+    "^(jupyter_server_lifetime_image_tag:) .+$" \
     "\\1 $DOCKER_TAG" \
-    "server_lifetime_image_tag"
+    "jupyter_server_lifetime_image_tag"
 
 update_file "ansible/roles/data_explorer/defaults/main.yaml" \
     "^(data_explorer_image_tag:) .+$" \
@@ -156,7 +156,7 @@ update_file "xnat-role-reconciler/pyproject.toml" \
     "\\1$PYTHON_VERSION\\2" \
     "pyproject.toml version"
 
-update_file "server-lifetime/pyproject.toml" \
+update_file "jupyter-server-lifetime/pyproject.toml" \
     '^(version = ")[^"]+(")'  \
     "\\1$PYTHON_VERSION\\2" \
     "pyproject.toml version"
@@ -183,8 +183,8 @@ echo "  - VERSION file: keycloak-fragment-reconciler/VERSION"
 echo "$DOCKER_TAG" > "xnat-role-reconciler/VERSION"
 echo "  - VERSION file: xnat-role-reconciler/VERSION"
 
-echo "$DOCKER_TAG" > "server-lifetime/VERSION"
-echo "  - VERSION file: server-lifetime/VERSION"
+echo "$DOCKER_TAG" > "jupyter-server-lifetime/VERSION"
+echo "  - VERSION file: jupyter-server-lifetime/VERSION"
 
 echo "$DOCKER_TAG" > "data-explorer/VERSION"
 echo "  - VERSION file: data-explorer/VERSION"

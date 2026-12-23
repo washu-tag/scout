@@ -39,10 +39,10 @@ hub:
       api_token: '{{ jupyter_metrics_api_token }}'
 {% if jupyter_server_lifetime_enabled | bool %}
   extraEnv:
-    SERVER_LIFETIME_HUB_TOKEN:
+    JUPYTER_SERVER_LIFETIME_HUB_TOKEN:
       valueFrom:
         secretKeyRef:
-          name: server-lifetime-hub-token
+          name: jupyter-server-lifetime-hub-token
           key: token
 {% endif %}
   loadRoles:
@@ -51,10 +51,10 @@ hub:
       scopes: [read:metrics]
       services: [prometheus]
 {% if jupyter_server_lifetime_enabled | bool %}
-    server-lifetime:
+    jupyter-server-lifetime:
       description: 'Stop servers at the end of their server lifetime'
       scopes: [list:users, read:servers, delete:servers]
-      services: [server-lifetime]
+      services: [jupyter-server-lifetime]
 {% endif %}
     # Override built-in `user` and `server` roles so a spawned kernel's
     # JUPYTERHUB_API_TOKEN can read its own user's auth_state via
@@ -107,11 +107,11 @@ hub:
 
       c.KubeSpawner.apply_user_options = record_spawn_options
 {% if jupyter_server_lifetime_enabled | bool %}
-    serverLifetime: |
+    jupyterServerLifetime: |
       # Not in hub.services, which would keep a second token in the chart's Secret.
       import os
 
-      c.JupyterHub.services.append({"name": "server-lifetime", "api_token": os.environ["SERVER_LIFETIME_HUB_TOKEN"]})
+      c.JupyterHub.services.append({"name": "jupyter-server-lifetime", "api_token": os.environ["JUPYTER_SERVER_LIFETIME_HUB_TOKEN"]})
 {% endif %}
     eagerTokenRefresh: |
       # Rotate (rather than just re-validate) the user's Keycloak access

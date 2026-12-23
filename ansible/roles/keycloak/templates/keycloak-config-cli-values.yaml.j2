@@ -20,7 +20,7 @@ lifespans:
 
 enableXnat: '{{ enable_xnat | default(false) | bool | lower }}'
 
-enableServerLifetime: '{{ jupyter_server_lifetime_enabled | bool | lower }}'
+enableJupyterServerLifetime: '{{ jupyter_server_lifetime_enabled | bool | lower }}'
 
 # A configured client id is what enables a broker in this lane, so the chart
 # takes the conclusion rather than re-deriving it from a credential.

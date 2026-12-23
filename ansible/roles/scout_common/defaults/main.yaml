@@ -405,7 +405,7 @@ enable_xnat: false
 
 # Stop each Code server at the time its user picked on the spawn page, with bell
 # notices before and after (ADR 0052). Read by the jupyter role (the Server lifetime
-# choice, the hub service) and the server_lifetime and keycloak roles. Off, the Server
+# choice, the hub service) and the jupyter_server_lifetime and keycloak roles. Off, the Server
 # lifetime option is left out and only the idle culler stops servers.
 jupyter_server_lifetime_enabled: true
 

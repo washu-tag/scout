@@ -1,0 +1,2 @@
+# The Jupyter server lifetime service's audience on the launchpad's tokens.
+enableJupyterServerLifetime: 'true'

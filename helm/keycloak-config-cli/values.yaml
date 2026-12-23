@@ -70,8 +70,8 @@ lifespans:
   trinoServiceToken: '14400'
 # Provision the XNAT client, role, and group binding.
 enableXnat: 'false'
-# Address the launchpad's tokens to the server lifetime service as well (ADR 0052).
-enableServerLifetime: 'false'
+# Address the launchpad's tokens to the Jupyter server lifetime service as well (ADR 0052).
+enableJupyterServerLifetime: 'false'
 # Identity providers (creds come via envFrom; see required-secrets.md). The browser
 # flow redirects to defaultProvider (an enabled IdP); empty shows the login page with every IdP.
 github:

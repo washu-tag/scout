@@ -1,0 +1,92 @@
+{{- $realmPath := printf "/realms/%s/protocol/openid-connect" .Values.keycloak.realm }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "jupyter-server-lifetime.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "jupyter-server-lifetime.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "jupyter-server-lifetime.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "jupyter-server-lifetime.selectorLabels" . | nindent 8 }}
+        hub.jupyter.org/network-access-hub: "true"
+        scout.xnat.org/own-egress-policy: "true"
+    spec:
+      serviceAccountName: {{ include "jupyter-server-lifetime.fullname" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: jupyter-server-lifetime
+          image: '{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}'
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: JUPYTER_SERVER_LIFETIME_HUB_API_URL
+              value: {{ .Values.hub.apiUrl | quote }}
+            - name: JUPYTER_SERVER_LIFETIME_HUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hub.existingSecret | quote }}
+                  key: {{ .Values.hub.existingSecretKey | quote }}
+            - name: JUPYTER_SERVER_LIFETIME_ISSUER
+              value: {{ include "jupyter-server-lifetime.issuer" . | quote }}
+            - name: JUPYTER_SERVER_LIFETIME_JWKS_URL
+              value: {{ printf "%s%s/certs" .Values.keycloak.url $realmPath | quote }}
+            {{- if include "jupyter-server-lifetime.notices" . }}
+            - name: JUPYTER_SERVER_LIFETIME_NOTICES_URL
+              value: {{ .Values.notifications.launchpadUrl | quote }}
+            - name: JUPYTER_SERVER_LIFETIME_TOKEN_URL
+              value: {{ printf "%s%s/token" .Values.keycloak.url $realmPath | quote }}
+            - name: JUPYTER_SERVER_LIFETIME_CLIENT_ID
+              value: {{ .Values.notifications.clientId | quote }}
+            - name: JUPYTER_SERVER_LIFETIME_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.notifications.secretName | quote }}
+                  key: client-secret
+            {{- end }}
+            - name: JUPYTER_SERVER_LIFETIME_INTERVAL_SECONDS
+              value: {{ .Values.intervalSeconds | quote }}
+            - name: JUPYTER_SERVER_LIFETIME_PORT
+              value: {{ .Values.port | quote }}
+            - name: JUPYTER_SERVER_LIFETIME_LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 5
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 15
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

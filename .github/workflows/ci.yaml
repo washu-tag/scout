@@ -72,7 +72,7 @@ jobs:
       xnat-explore-poc: ${{ steps.plan.outputs.xnat-explore-poc }}
       keycloak-fragment-reconciler: ${{ steps.plan.outputs.keycloak-fragment-reconciler }}
       xnat-role-reconciler: ${{ steps.plan.outputs.xnat-role-reconciler }}
-      server-lifetime: ${{ steps.plan.outputs.server-lifetime }}
+      jupyter-server-lifetime: ${{ steps.plan.outputs.jupyter-server-lifetime }}
       data-explorer: ${{ steps.plan.outputs.data-explorer }}
       hive-metastore: ${{ steps.plan.outputs.hive-metastore }}
       hl7-transformer-chart: ${{ steps.plan.outputs.hl7-transformer-chart }}
@@ -83,7 +83,7 @@ jobs:
       keycloak-config-cli-chart: ${{ steps.plan.outputs.keycloak-config-cli-chart }}
       keycloak-fragment-reconciler-chart: ${{ steps.plan.outputs.keycloak-fragment-reconciler-chart }}
       xnat-role-reconciler-chart: ${{ steps.plan.outputs.xnat-role-reconciler-chart }}
-      server-lifetime-chart: ${{ steps.plan.outputs.server-lifetime-chart }}
+      jupyter-server-lifetime-chart: ${{ steps.plan.outputs.jupyter-server-lifetime-chart }}
       data-explorer-chart: ${{ steps.plan.outputs.data-explorer-chart }}
       launchpad-chart: ${{ steps.plan.outputs.launchpad-chart }}
       open-webui-bootstrap-chart: ${{ steps.plan.outputs.open-webui-bootstrap-chart }}
@@ -186,8 +186,8 @@ jobs:
               - 'keycloak-fragment-reconciler/**'
             xnat-role-reconciler:
               - 'xnat-role-reconciler/**'
-            server-lifetime:
-              - 'server-lifetime/**'
+            jupyter-server-lifetime:
+              - 'jupyter-server-lifetime/**'
             data-explorer:
               - 'data-explorer/**'
             hive-metastore:
@@ -209,8 +209,8 @@ jobs:
               - 'helm/keycloak-fragment-reconciler/**'
             xnat-role-reconciler-chart:
               - 'helm/xnat-role-reconciler/**'
-            server-lifetime-chart:
-              - 'helm/server-lifetime/**'
+            jupyter-server-lifetime-chart:
+              - 'helm/jupyter-server-lifetime/**'
             data-explorer-chart:
               - 'helm/data-explorer/**'
             launchpad-chart:
@@ -350,7 +350,7 @@ jobs:
       xnat-explore-poc: ${{ matrix.image-name == 'xnat-explore-poc' && steps.build.outputs.artifact-id || '' }}
       keycloak-fragment-reconciler: ${{ matrix.image-name == 'keycloak-fragment-reconciler' && steps.build.outputs.artifact-id || '' }}
       xnat-role-reconciler: ${{ matrix.image-name == 'xnat-role-reconciler' && steps.build.outputs.artifact-id || '' }}
-      server-lifetime: ${{ matrix.image-name == 'server-lifetime' && steps.build.outputs.artifact-id || '' }}
+      jupyter-server-lifetime: ${{ matrix.image-name == 'jupyter-server-lifetime' && steps.build.outputs.artifact-id || '' }}
       data-explorer: ${{ matrix.image-name == 'data-explorer' && steps.build.outputs.artifact-id || '' }}
       hive-metastore: ${{ matrix.image-name == 'hive-metastore' && steps.build.outputs.artifact-id || '' }}
     permissions:
@@ -388,8 +388,8 @@ jobs:
             subproject: keycloak-fragment-reconciler
           - image-name: xnat-role-reconciler
             subproject: xnat-role-reconciler
-          - image-name: server-lifetime
-            subproject: server-lifetime
+          - image-name: jupyter-server-lifetime
+            subproject: jupyter-server-lifetime
           - image-name: data-explorer
             subproject: data-explorer
           - image-name: hive-metastore
@@ -529,9 +529,9 @@ jobs:
       - name: 'Unit tests: xnat-role-reconciler'
         shell: bash
         run: cd xnat-role-reconciler && pip install -e '.[test]' && pytest -v --cov
-      - name: 'Unit tests: server-lifetime'
+      - name: 'Unit tests: jupyter-server-lifetime'
         shell: bash
-        run: cd server-lifetime && pip install -e '.[test]' && pytest -v
+        run: cd jupyter-server-lifetime && pip install -e '.[test]' && pytest -v
       - name: 'Unit tests: data-explorer'
         shell: bash
         env:
@@ -1459,14 +1459,14 @@ jobs:
           subproject: helm/scout-notebook
           image-name: scout-notebook
           artifact-required: ${{ needs.changes.outputs['scout-notebook'] }}
-      - name: 'Push image to k3s - server-lifetime'
+      - name: 'Push image to k3s - jupyter-server-lifetime'
         if: matrix.side == 'notebooks'
         uses: ./.github/actions/k3s-image-import-or-pull
         with:
-          artifact-id: ${{ needs.build-and-upload.outputs['server-lifetime'] }}
-          subproject: server-lifetime
-          image-name: server-lifetime
-          artifact-required: ${{ needs.changes.outputs['server-lifetime'] }}
+          artifact-id: ${{ needs.build-and-upload.outputs['jupyter-server-lifetime'] }}
+          subproject: jupyter-server-lifetime
+          image-name: jupyter-server-lifetime
+          artifact-required: ${{ needs.changes.outputs['jupyter-server-lifetime'] }}
       - name: 'Install helm and helm diff'
         shell: bash
         run: cd ansible && sudo -E /opt/pipx_bin/ansible-playbook -v -i inventory.yaml --diff playbooks/helm.yaml
@@ -1953,10 +1953,10 @@ jobs:
             image-name: xnat-role-reconciler
             chart-dir: helm/xnat-role-reconciler
             changed: xnat-role-reconciler-chart
-          - chart-name: server-lifetime
-            image-name: server-lifetime
-            chart-dir: helm/server-lifetime
-            changed: server-lifetime-chart
+          - chart-name: jupyter-server-lifetime
+            image-name: jupyter-server-lifetime
+            chart-dir: helm/jupyter-server-lifetime
+            changed: jupyter-server-lifetime-chart
           - chart-name: data-explorer
             image-name: data-explorer
             chart-dir: helm/data-explorer
@@ -2121,12 +2121,12 @@ jobs:
         with:
           artifact-id: ${{ needs.build-and-upload.outputs['xnat-role-reconciler'] }}
           image-name: xnat-role-reconciler
-      - name: 'Push Image - server-lifetime'
-        if: needs.changes.outputs.server-lifetime == 'true'
+      - name: 'Push Image - jupyter-server-lifetime'
+        if: needs.changes.outputs.jupyter-server-lifetime == 'true'
         uses: ./.github/actions/docker-push
         with:
-          artifact-id: ${{ needs.build-and-upload.outputs['server-lifetime'] }}
-          image-name: server-lifetime
+          artifact-id: ${{ needs.build-and-upload.outputs['jupyter-server-lifetime'] }}
+          image-name: jupyter-server-lifetime
       - name: 'Push Image - data-explorer'
         if: needs.changes.outputs.data-explorer == 'true'
         uses: ./.github/actions/docker-push

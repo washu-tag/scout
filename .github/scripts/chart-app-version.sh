@@ -66,7 +66,7 @@ from_versions_yaml() {
 }
 
 case "$CHART" in
-    hl7-transformer|hl7log-extractor|hl7-listener|launchpad|report-viewer|keycloak-fragment-reconciler|xnat-role-reconciler|server-lifetime|data-explorer|hive-metastore)
+    hl7-transformer|hl7log-extractor|hl7-listener|launchpad|report-viewer|keycloak-fragment-reconciler|xnat-role-reconciler|jupyter-server-lifetime|data-explorer|hive-metastore)
         scout_image_tag "$CHART" ;;
     scout-opa)            from_versions_yaml opa_image_tag ;;
     temporal-bootstrap)   from_versions_yaml temporal_admin_tools_image_tag ;;
