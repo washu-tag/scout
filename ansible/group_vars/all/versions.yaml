@@ -102,7 +102,7 @@ opa_image_tag: 1.21.4
 # Renovate customManager also bumps keycloak/VERSION + keycloak/Dockerfile FROM in
 # the same PR (with an SPI-compat reminder); see renovate.json5.
 # renovate: datasource=docker depName=quay.io/keycloak/keycloak
-keycloak_version: 26.8.2
+keycloak_version: 26.8.4
 
 # Data Visualization & BI - Superset
 # renovate: datasource=helm registryUrl=https://apache.github.io/superset depName=superset
@@ -131,9 +131,9 @@ jupyter_helm_chart_version: 4.4.5
 # OWUI image tag = the OWUI chart's appVersion (the bootstrap Job discovers the
 # running Pod); open_webui_image_tag pins it for the haul, Renovate bumps the pair.
 # renovate: datasource=docker depName=ghcr.io/open-webui/helm-charts/open-webui
-open_webui_helm_chart_version: 18.0.0
+open_webui_helm_chart_version: 19.3.0
 # renovate: datasource=docker depName=ghcr.io/open-webui/open-webui
-open_webui_image_tag: 0.13.0
+open_webui_image_tag: 0.14.3
 # renovate: datasource=docker depName=ollama/ollama
 ollama_image_tag: 0.40.21
 

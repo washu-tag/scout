@@ -69,6 +69,7 @@ export interface SearchMeta {
   owner_sub: string;
   created_at: string;
   executed_sql: string;
+  ordered: boolean;
   match_terms: string[];
   match_diagnoses: string[];
   sql_explanation: string;

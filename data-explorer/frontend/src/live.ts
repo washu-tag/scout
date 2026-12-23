@@ -262,8 +262,15 @@ export function liveApi(): Api {
           note: r.note,
         }),
       ),
-    setMember: (pid, login, role) =>
-      changed(pid, send('PUT', `/api/projects/${enc(pid)}/members/${enc(login)}`, { role })),
+    setMember: (pid, login, role, add) =>
+      changed(
+        pid,
+        send(
+          'PUT',
+          `/api/projects/${enc(pid)}/members/${enc(login)}`,
+          add ? { role, add } : { role },
+        ),
+      ),
     removeMember: (pid, login) =>
       changed(pid, send('DELETE', `/api/projects/${enc(pid)}/members/${enc(login)}`)),
     requestAccess: (pid, role, note) =>

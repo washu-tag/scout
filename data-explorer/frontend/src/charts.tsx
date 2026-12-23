@@ -311,6 +311,7 @@ export function Timeline({
   const ticks = Array.from({ length: y1 - y0 + 1 }, (_, i) => y0 + i);
   const kinds = [...new Set(dated.map(({ s }) => modColor(s.modality)))];
   const hit = dated.find(({ s }) => s.id === on);
+  const note = (s: Session) => s.type || s.label;
   return (
     <div className="dates">
       <div className="dates-plot" onPointerLeave={() => setOn(null)}>
@@ -330,7 +331,7 @@ export function Timeline({
             key={s.id}
             className={`dates-dot${s.id === current ? ' on' : ''}`}
             style={{ left: `${x(t.getTime())}%`, ['--dot' as string]: modColor(s.modality) }}
-            aria-label={`${fmt.date(s.date)}, ${s.modality || 'no modality'}${s.type ? ', ' + s.type : ''}`}
+            aria-label={`${fmt.date(s.date)}, ${s.modality || 'no modality'}${note(s) ? ', ' + note(s) : ''}`}
             onPointerEnter={() => setOn(s.id)}
             onFocus={() => setOn(s.id)}
             onBlur={() => setOn(null)}
@@ -344,7 +345,7 @@ export function Timeline({
             <TipLine
               color={modColor(hit.s.modality)}
               value={fmt.date(hit.s.date)}
-              label={[hit.s.modality, hit.s.type].filter(Boolean).join(' · ')}
+              label={[hit.s.modality, note(hit.s)].filter(Boolean).join(' · ')}
             />
           </Tip>
         )}

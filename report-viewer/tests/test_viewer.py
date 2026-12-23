@@ -31,12 +31,27 @@ def _make_search(client, auth_headers, fake_trino) -> str:
 def test_accessions_returns_deduped_list(client, auth_headers, fake_trino):
     dsid = _make_search(client, auth_headers, fake_trino)
     fake_trino(
-        ["accession_number"],
-        [{"accession_number": "ACC100"}, {"accession_number": "ACC200"}],
+        _SAMPLE_COLS,
+        [
+            {
+                "primary_report_identifier": "s3://bucket/2",
+                "accession_number": "ACC200",
+            },
+            {
+                "primary_report_identifier": "s3://bucket/1",
+                "accession_number": "ACC100",
+            },
+            {
+                "primary_report_identifier": "s3://bucket/3",
+                "accession_number": "ACC100",
+            },
+        ],
     )
     r = client.get(f"/api/searches/{dsid}/accessions", headers=auth_headers)
     assert r.status_code == 200
     assert r.json()["accessions"] == ["ACC100", "ACC200"]
+    # The viewer's capped read, not a query of its own.
+    assert f"LIMIT {settings.max_cohort_rows + 1}" in fake_trino.calls[-1][0]
 
 
 def test_rows_strips_report_bodies(client, auth_headers, fake_trino):
@@ -385,3 +400,28 @@ def test_a_cancel_while_the_query_starts_is_reapplied(monkeypatch):
     # Cancelled once the query had an id, and never fetched.
     assert True in cancels
     assert fetched == []
+
+
+@pytest.mark.parametrize(
+    "sql,ordered",
+    [
+        (_SQL, False),
+        (_SQL + " ORDER BY accession_number DESC LIMIT 10;", True),
+        (
+            "WITH t AS (SELECT * FROM reports_latest ORDER BY message_dt LIMIT 5) "
+            "SELECT primary_report_identifier, accession_number, "
+            "row_number() OVER (ORDER BY message_dt) AS n FROM t",
+            False,
+        ),
+    ],
+)
+def test_a_search_says_whether_it_sets_its_own_order(
+    client, auth_headers, fake_trino, sql, ordered
+):
+    fake_trino(_SAMPLE_COLS, _sample_rows(1))
+    dsid = client.post("/api/searches", json={"sql": sql}, headers=auth_headers).json()[
+        "id"
+    ]
+    r = client.get(f"/api/searches/{dsid}", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["ordered"] is ordered

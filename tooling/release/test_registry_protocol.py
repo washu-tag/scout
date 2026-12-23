@@ -101,6 +101,8 @@ def test_real_registry_signatures_exact_aliases_and_recovery(
     registry, monkeypatch, tmp_path
 ):
     root, host = registry
+    # The wrong key and wrong revision below fail on every retry.
+    monkeypatch.setattr(p, "OCI_RETRY_DELAYS", (0, 0))
     monkeypatch.setenv("COSIGN_PASSWORD", "")
     tool(["cosign", "generate-key-pair", "--output-key-prefix", str(root / "cosign")])
     monkeypatch.setenv("COSIGN_PRIVATE_KEY", (root / "cosign.key").read_text())

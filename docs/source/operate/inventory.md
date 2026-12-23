@@ -1301,6 +1301,8 @@ So does `xnat_admin_password`, which seeds XNAT's built-in `admin` account on fi
 xnat_admin_password: $(openssl rand -hex 16 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
 ```
 
+XNAT itself is sized for development too: it requests 500m CPU and 2Gi of memory, with no limits. For production, set `xnat_resources` with requests near what XNAT uses and a memory limit, because XNAT's heap can grow to 66% of that limit, or of the node's memory when there is none. `inventory.example.yaml` has a starting point.
+
 XNAT's outbound email is off by default (`xnat_smtp_enabled: false`). It covered account welcome emails and new-user emails to XNAT administrators, which duplicate Scout's own approval emails; error emails, for which Scout uses Grafana alerts; and project access-request and invitation emails from XNAT's own interface, and plugin emails, for which Scout uses its in-app notifications. XNAT reapplies the setting every time it starts, so an existing XNAT stops sending mail on its next deploy. To turn mail on, set `xnat_smtp_enabled: true`. XNAT then sends through the relay set by `xnat_smtp_host` and `xnat_smtp_port` (below), from `xnat_admin_email`; set that to a real address, because the default placeholder `admin@{{ server_hostname }}` may not exist.
 
 XNAT site roles such as `Administrator`, and roles that XNAT plugins define, follow Keycloak groups through the XNAT role reconciler (ADR 0044), which
