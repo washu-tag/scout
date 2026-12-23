@@ -10,9 +10,9 @@ const TIMEOUT_MS = 5_000;
 // The service waits for the hub, which can take up to its slow_stop_timeout (10 s) to stop a server.
 const STOP_TIMEOUT_MS = 35_000;
 
-// The server lifetime service's base URL, or `mock` (development only) for canned states.
-export function serverLifetimeUrl(): string | undefined {
-  const value = process.env.LAUNCHPAD_SERVER_LIFETIME_URL?.trim();
+// The Jupyter server lifetime service's base URL, or `mock` (development only) for canned states.
+export function jupyterServerLifetimeUrl(): string | undefined {
+  const value = process.env.LAUNCHPAD_JUPYTER_SERVER_LIFETIME_URL?.trim();
   if (!value) return undefined;
   if (value === 'mock' || value.startsWith('mock:')) {
     return process.env.NODE_ENV === 'development' ? value : undefined;
@@ -21,7 +21,7 @@ export function serverLifetimeUrl(): string | undefined {
 }
 
 export function codeServerControls(): boolean {
-  return serverLifetimeUrl() !== undefined;
+  return jupyterServerLifetimeUrl() !== undefined;
 }
 
 const nullableString = z
@@ -87,7 +87,7 @@ async function callService(
 // The caller's own server. Anything wrong on the service's side answers "unknown", never an
 // error the page has to handle; only a lost session answers REAUTH_REQUIRED.
 export async function getServer(req: NextRequest): Promise<NextResponse> {
-  const base = serverLifetimeUrl();
+  const base = jupyterServerLifetimeUrl();
   if (!base) return notFound();
   if (base.startsWith('mock')) {
     const server = mockServer(base, req.nextUrl.searchParams.get('mock'));
@@ -100,11 +100,11 @@ export async function getServer(req: NextRequest): Promise<NextResponse> {
   try {
     upstream = await callService(base, '/api/server', auth.token, 'GET');
   } catch (err) {
-    console.warn('[code-server] server lifetime service unreachable', String(err));
+    console.warn('[code-server] Jupyter server lifetime service unreachable', String(err));
     return unknown(503);
   }
   if (!upstream.ok) {
-    console.warn(`[code-server] server lifetime service answered ${upstream.status}`);
+    console.warn(`[code-server] Jupyter server lifetime service answered ${upstream.status}`);
     return unknown(502);
   }
   const parsed = serverSchema.safeParse(await upstream.json().catch(() => null));
@@ -117,7 +117,7 @@ export async function getServer(req: NextRequest): Promise<NextResponse> {
 
 // Stops the caller's own server. JSON only, so another Scout origin can't post a form here.
 export async function stopServer(req: NextRequest): Promise<NextResponse> {
-  const base = serverLifetimeUrl();
+  const base = jupyterServerLifetimeUrl();
   if (!base) return notFound();
   if (!req.headers.get('content-type')?.startsWith('application/json')) {
     return json({ error: 'unsupported_media_type' }, 415);
@@ -130,7 +130,7 @@ export async function stopServer(req: NextRequest): Promise<NextResponse> {
   try {
     upstream = await callService(base, '/api/server/stop', auth.token, 'POST', STOP_TIMEOUT_MS);
   } catch (err) {
-    console.warn('[code-server] server lifetime service unreachable', String(err));
+    console.warn('[code-server] Jupyter server lifetime service unreachable', String(err));
     return json({ error: 'unavailable' }, 503);
   }
   if (upstream.status === 202) return json({ state: 'stopping' }, 202);

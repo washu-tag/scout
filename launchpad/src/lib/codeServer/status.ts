@@ -1,4 +1,4 @@
-// The user's Code server as the server lifetime service reports it, and what the rail and the
+// The user's Code server as the Jupyter server lifetime service reports it, and what the rail and the
 // Code card show for it.
 
 export type ServerState = 'stopped' | 'starting' | 'running' | 'stopping';

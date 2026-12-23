@@ -7,7 +7,7 @@ import { getServer, stopServer } from './service';
 const ORIGIN = 'https://launchpad.test';
 const SECRET = 'code-server-test-secret-code-server';
 const ISSUER = 'https://keycloak.invalid/realms/scout';
-const SERVICE = 'http://server-lifetime.test:8080';
+const SERVICE = 'http://jupyter-server-lifetime.test:8080';
 const SESSION_TOKEN = '__Secure-next-auth.session-token';
 
 type Upstream = (url: string, init?: RequestInit) => Response | Promise<Response>;
@@ -56,7 +56,7 @@ before(async () => {
 });
 
 beforeEach(() => {
-  process.env.LAUNCHPAD_SERVER_LIFETIME_URL = `${SERVICE}/`;
+  process.env.LAUNCHPAD_JUPYTER_SERVER_LIFETIME_URL = `${SERVICE}/`;
   mock.method(console, 'warn', () => {});
 });
 
@@ -88,7 +88,7 @@ describe('GET /api/code-server', () => {
   });
 
   it('is not found when no service is configured', async () => {
-    delete process.env.LAUNCHPAD_SERVER_LIFETIME_URL;
+    delete process.env.LAUNCHPAD_JUPYTER_SERVER_LIFETIME_URL;
     fakeFetch(() => Response.json(running));
 
     assert.equal((await getServer(request('/api/code-server'))).status, 404);
@@ -96,7 +96,7 @@ describe('GET /api/code-server', () => {
   });
 
   it('ignores the mock outside development', async () => {
-    process.env.LAUNCHPAD_SERVER_LIFETIME_URL = 'mock';
+    process.env.LAUNCHPAD_JUPYTER_SERVER_LIFETIME_URL = 'mock';
 
     assert.equal((await getServer(request('/api/code-server'))).status, 404);
   });

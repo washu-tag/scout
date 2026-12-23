@@ -37,10 +37,10 @@ launchpad_trust_traefik_ca: false
 # Launchpad nextauth cookie secret, override from inventory for production
 launchpad_nextauth_secret: changeme-nextauth-secret
 
-# The server lifetime service, for the Code server controls on the rail and the Code card.
+# The Jupyter server lifetime service, for the Code server controls on the rail and the Code card.
 # Empty hides them.
-launchpad_server_lifetime_url: >-
-  {{ 'http://server-lifetime.' ~ jupyter_namespace ~ '.svc:8080'
+launchpad_jupyter_server_lifetime_url: >-
+  {{ 'http://jupyter-server-lifetime.' ~ jupyter_namespace ~ '.svc:8080'
   if jupyter_server_lifetime_enabled | default(true) | bool else '' }}
 
 # In-app notices (enable_notifications). The database and role are created on

@@ -1,6 +1,6 @@
 import { UNKNOWN, type CodeServer } from './status';
 
-// Canned servers for `npm run dev` with LAUNCHPAD_SERVER_LIFETIME_URL=mock or mock:<phase>.
+// Canned servers for `npm run dev` with LAUNCHPAD_JUPYTER_SERVER_LIFETIME_URL=mock or mock:<phase>.
 // GET /api/code-server?mock=<phase> switches phase; a stop goes through stopping to stopped.
 const PHASES = ['stopped', 'starting', 'running', 'soon', 'stopping', 'unknown'] as const;
 type MockPhase = (typeof PHASES)[number];

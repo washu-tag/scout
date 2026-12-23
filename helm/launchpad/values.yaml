@@ -103,9 +103,9 @@ notifications:
   # keeps the launchpad's default, 60.
   rateLimit: ''
 
-# The server lifetime service's base URL. Set, the rail and the Code chip's card show the
+# The Jupyter server lifetime service's base URL. Set, the rail and the Code chip's card show the
 # user's Code server with Open and Stop controls; empty hides them.
-serverLifetimeUrl: ''
+jupyterServerLifetimeUrl: ''
 # The platform's name, beside scoutEnv on the home page. Empty is XNAT.
 productName: XNAT
 
