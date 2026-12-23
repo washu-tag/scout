@@ -370,3 +370,6 @@
 
 - name: Configure the DICOM SCP receivers
   ansible.builtin.include_tasks: configure_dicom_scp.yaml
+
+- name: Keep admin's password from expiring
+  ansible.builtin.include_tasks: configure_admin.yaml
