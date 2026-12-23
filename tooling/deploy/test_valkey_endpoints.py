@@ -140,6 +140,8 @@ def superset_config(monkeypatch, scheme):
         "\n" + overrides[k] for k in sorted(overrides) if k.startswith("valkey_")
     )
     conf = {}
+    # Runs the repo's own rendered superset_config.py, as Superset imports it; no outside input.
+    # nosemgrep: python.lang.security.audit.exec-detected.exec-detected
     exec(compile(source, "superset_config.py", "exec"), conf)
     return conf
 
