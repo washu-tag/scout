@@ -363,6 +363,9 @@ def test_component_option_adds_its_list_and_its_rules_hold(values, tmp_path):
     assert 'xnat_site_id: "SCOUT"' in out.read_text()
     with pytest.raises(SystemExit, match="no component nope"):
         main(args + ["--component", "nope"])
+    # A folder inside a component is not a component.
+    with pytest.raises(SystemExit, match="no component xnat/on-prem"):
+        main(args + ["--component", "xnat/on-prem"])
     # The realm's XNAT clients come with the flag.
     src.write_text(json.dumps(dict(values, keycloak_enable_xnat="false")))
     with pytest.raises(SystemExit):

@@ -98,10 +98,13 @@ def component_names(base_list) -> list:
 def component_list(base_list, name: str) -> Path:
     """Component <name>'s list named like base_list, in deploy/components/<name>/ beside
     it. The component may leave the list out: it then adds nothing."""
-    folder = Path(base_list).parent / "components" / name
-    if not folder.is_dir():
-        raise SystemExit("no component {}: {} is missing".format(name, folder))
-    return folder / Path(base_list).name
+    if name not in component_names(base_list):
+        raise SystemExit(
+            "no component {}: not one of {}".format(
+                name, ", ".join(component_names(base_list))
+            )
+        )
+    return Path(base_list).parent / "components" / name / Path(base_list).name
 
 
 def component_lists(base_list, names=None) -> list:

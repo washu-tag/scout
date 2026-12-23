@@ -73,6 +73,10 @@ FIXED_NAMES = {
     "superset_database": "superset",
     "report_viewer_db_user": "report_viewer",
     "report_viewer_database": "report_viewer",
+    "data_explorer_db_user": "data_explorer",
+    "data_explorer_database": "data_explorer",
+    "xnat_postgres_user": "xnat",
+    "xnat_postgres_db": "xnat",
 }
 
 

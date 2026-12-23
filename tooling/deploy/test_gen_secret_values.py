@@ -261,10 +261,15 @@ def test_cluster_var_layout_checks(values, cluster_vars):
         keycloak_postgres_user="kc",
         superset_postgres_user="superset",
         superset_database="superset_meta",
+        data_explorer_database="explorer",
+        xnat_postgres_user="xnat",
+        xnat_postgres_db="xnatdb",
     )
     assert sorted(p.split(":")[0] for p in problems_for(values, renamed)) == [
+        "data_explorer_database",
         "keycloak_postgres_user",
         "superset_database",
+        "xnat_postgres_db",
     ]
 
 
