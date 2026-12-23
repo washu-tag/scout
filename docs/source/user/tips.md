@@ -51,7 +51,7 @@ This page provides helpful tips for using Scout services effectively.
 
 ### Installing Additional Packages
 
-The base Jupyter environment includes Trino client, pandas, matplotlib, seaborn, scikit-learn, statsmodels, pyarrow, and other core data analysis packages. For ML, NLP, or other specialized libraries, create a conda environment:
+The base Jupyter environment includes Trino client, pandas, matplotlib, seaborn, scikit-learn, statsmodels, pyarrow, and other core data analysis packages. It also has common XNAT and imaging tools: xnatpy, pydicom, SimpleITK, and highdicom. For ML, NLP, or other specialized libraries, create a conda environment:
 
 ```bash
 # Create an environment with specific packages

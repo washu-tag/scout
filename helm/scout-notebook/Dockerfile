@@ -102,6 +102,9 @@ RUN mamba install -y -n base \
     jupyterlab-nvdashboard \
     jupyter-resource-usage \
     nb_conda_kernels \
+    xnat \
+    pydicom \
+    simpleitk \
     'gitpython>=3.1.59' \
     'jupyterlab>=4.6.4' \
     'notebook>=7.6.3' \
@@ -121,7 +124,8 @@ RUN mamba install -y -n base \
 # sdk/python is outside this directory, so the image builds from the repo root.
 # setuptools writes egg-info into the source tree, so the build user must own it.
 COPY --chown=${NB_UID}:${NB_GID} sdk/python /tmp/scout-sdk
-RUN pip install --no-cache-dir /tmp/scout-sdk && rm -rf /tmp/scout-sdk
+RUN pip install --no-cache-dir /tmp/scout-sdk highdicom \
+    && rm -rf /tmp/scout-sdk
 
 # The CLI is root-owned, and the pod may have no route to Anthropic's update
 # and telemetry endpoints.
