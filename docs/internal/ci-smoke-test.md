@@ -107,6 +107,9 @@ The test expects **401** for protected endpoints (the Errors middleware replaces
 
 HTTP requests are expected to get a 301/308 redirect to HTTPS; the test follows the redirect and checks the final HTTPS status.
 
+> **Planned change.** [ADR 0051](adr/0051-app-logins-follow-the-scout-sign-in.md) (Proposed) puts one proxy, the guard (`app-login-guard`), behind this middleware chain. An unauthenticated request
+> still gets 401 from OAuth2 Proxy before the request reaches the guard, so the expected status codes stay the same.
+
 ## Resource constraints
 
 The GitHub Actions runner has ~7 GB RAM. The CI inventory reduces resource requests for memory-heavy services:

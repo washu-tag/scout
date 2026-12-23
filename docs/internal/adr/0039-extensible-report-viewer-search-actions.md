@@ -1,8 +1,10 @@
 # ADR 0039: Extensible Report-Viewer Search Actions
 
 **Date:** 2026-09 (published actions added 2026-10)
-**Status:** Accepted
+**Status:** Accepted (partially superseded by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md))
 **Decision Owner:** TAG Team
+
+**Superseded in part by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md).** The `groups-mapper` of the `oauth2-proxy` Keycloak client and the header `X-Auth-Request-Groups`, which this ADR removed, return for a new proxy, the guard (`app-login-guard`). Report-viewer still authorizes on the Bearer JWT only.
 
 ## Context
 
@@ -265,6 +267,7 @@ The `oauth2-proxy` client's own `groups-mapper` (`oidc-group-membership-mapper`,
 introduced by this effort for the groups-based design and never had any other consumer —
 confirmed by diff against `origin/main`, where none of the three existed at all. All
 three were removed outright rather than left in place once that was confirmed.
+(Superseded by ADR 0051: the mapper and `X-Auth-Request-Groups` return for the guard.)
 
 ## Consequences
 

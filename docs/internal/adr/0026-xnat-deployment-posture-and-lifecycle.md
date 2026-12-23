@@ -21,6 +21,10 @@
 > oauth2-proxy, and XNAT checks the token itself. The `security-headers-sameorigin`
 > middleware moved to XNAT's namespace (#1034); see the XNAT role README.
 
+> **Amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md):** §5's browser ingress moves to the namespace of
+> a proxy, the guard (`app-login-guard`), which passes requests to XNAT. The middlewares and the bearer-token route stay
+> the same.
+
 > **Amended:** Section 1's account of `enable_xnat: false` no longer holds in two
 > ways (#1103). First, Scout runs keycloak-config-cli in no-delete mode, so the
 > next auth deploy does not delete the Keycloak clients `xnat` and

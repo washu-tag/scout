@@ -1,9 +1,11 @@
 # ADR 0035: Cloud vs On-Prem Service Mode for the GitOps Deploy Base
 
 **Date**: 2026-08
-**Status**: Accepted. Both the storage/identity and ingress/auth edges are
+**Status**: Accepted (amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md)). Both the storage/identity and ingress/auth edges are
 implemented on branch `feat/deploy-service-mode` (#679).
 **Decision Owner**: TAG Team
+
+**Amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md).** Both modes get a proxy, the guard (`app-login-guard`), between the edge and the apps, and the apps' Ingresses move to the guard's namespace. In mode `aws`, the ALB keeps TLS and the OIDC login, and security headers stay app-side.
 
 ## Context
 

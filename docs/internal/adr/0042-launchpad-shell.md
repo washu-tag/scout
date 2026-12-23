@@ -1,8 +1,10 @@
 # ADR 0042: Launchpad Shell for Scout Services
 
 **Date:** 2026-11
-**Status:** Accepted
+**Status:** Accepted (amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md))
 **Decision Owner:** TAG Team
+
+**Amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md).** A proxy, the guard (`app-login-guard`), checks each request before a framed service answers, and discards a service's session that was made for another user or other groups. The framed services' Ingresses move to the guard's namespace and keep the deep-link label and rules.
 
 ## Context
 
@@ -52,7 +54,9 @@ A top-level navigation to a service URL goes through the launchpad:
   `https://<launchpad host>/open/<service host>/<path>?<query>`.
   - Everything else reaches the service: frame loads, form posts, same-origin
     navigation, fetch and XHR, and clients that send no `Sec-Fetch-*` headers. The
-    identity hosts (Keycloak, oauth2-proxy) are never redirected.
+    identity hosts (Keycloak, oauth2-proxy) are never redirected. (Amended by ADR 0051: the guard
+    checks these requests before the service answers. Each framed service's
+    Ingress moves to the guard's namespace and keeps the deep-link label and rules.)
   - A service page opened on its own by same-origin navigation (a new tab from inside
     the service) reopens inside the launchpad if it runs the shared address-bar
     script, which sends an unframed page to `/open`.
@@ -218,7 +222,8 @@ controls limit where it can send data.
     the edge's session has ended (when an app frame loads, when the tab becomes
     visible, and each minute while it is visible) and sends the whole window to sign
     in. A service's own session ending inside its frame is for that service to
-    handle.
+    handle. (Amended by ADR 0051: the guard discards a service's session that was made for
+    another user or other groups.)
 - On edges without a header middleware (ADR 0035), the framing headers above are the
   service's own. The deep-link redirect is an exception to ADR 0035's shared edge:
   each site's edge adds it, since it depends on the edge's request matching. ADR 0035

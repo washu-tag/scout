@@ -179,6 +179,9 @@ Artemis broker (`xnat-activemq`) and points every replica at it via
 > multi-replica login doesn't bounce between pods). A genuine multi-node run
 > additionally needs RWX `archive`/`build` storage — see the role README.
 
+> **Planned change.** [ADR 0051](adr/0051-app-logins-follow-the-scout-sign-in.md) (Proposed) puts a proxy, the guard (`app-login-guard`), between Traefik and XNAT. The guard then has to keep a
+> browser on one replica, instead of Traefik's sticky-session cookie.
+
 Confirm a broadcast is actually delivered (once per node, no redelivery) from the
 broker's own counters. XNAT's cluster events ride the `dist-events` MULTICAST
 address, one subscription per node:
