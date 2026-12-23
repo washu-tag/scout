@@ -80,7 +80,7 @@ spec:
       REPORT_VIEWER_OIDC_JWKS_URL: '${keycloak_internal_url}/realms/${keycloak_realm_name}/protocol/openid-connect/certs'
       # Query-result cache (#806), as the cache Valkey's report-viewer ACL user, kept
       # for the app's default 4h (REPORT_VIEWER_CACHE_TTL_SECONDS in site values).
-      REPORT_VIEWER_VALKEY_URL: 'redis://valkey-cache.${valkey_namespace}:6379'
+      REPORT_VIEWER_VALKEY_URL: '${valkey_scheme:=redis}://${valkey_cache_host:=valkey-cache.${valkey_namespace}}:6379'
       REPORT_VIEWER_VALKEY_USERNAME: report-viewer
       # OPA, for each user's permissions fingerprint; the headless Service reaches
       # every replica, and a result is cached only when they all agree.
