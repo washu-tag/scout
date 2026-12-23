@@ -365,24 +365,43 @@ class Worklists:
                 )
                 await self._event(conn, wid, username, "task", detail={"kind": kind})
 
-    async def delete(self, username: str, worklist_id: str) -> None:
+    async def delete(self, username: str, worklist_id: str) -> list[str]:
+        """Deletes the worklist; the people it was shared with."""
         wid = _id(worklist_id)
-        async with self.connection() as conn, conn.transaction():
-            await self._owner(conn, wid, username)
-            await conn.execute("DELETE FROM worklists WHERE id = %s", (wid,))
-            await self._event(conn, wid, username, "deleted")
-
-    async def share(self, username: str, worklist_id: str, who: str, role: str) -> None:
-        wid, who = _id(worklist_id), _username(who)
-        if role not in ROLES:
-            raise _bad("That is not a valid role.")
         async with self.connection() as conn, conn.transaction():
             await self._owner(conn, wid, username)
             await conn.execute(
                 "SELECT 1 FROM worklists WHERE id = %s FOR UPDATE", (wid,)
             )
+            people = await (
+                await conn.execute(
+                    "SELECT username FROM members WHERE worklist_id = %s", (wid,)
+                )
+            ).fetchall()
+            await conn.execute("DELETE FROM worklists WHERE id = %s", (wid,))
+            await self._event(conn, wid, username, "deleted")
+        return [p["username"] for p in people]
+
+    async def share(self, username: str, worklist_id: str, who: str, role: str) -> dict:
+        """Shares the worklist; its name, and the role `who` had before, if any."""
+        wid, who = _id(worklist_id), _username(who)
+        if role not in ROLES:
+            raise _bad("That is not a valid role.")
+        async with self.connection() as conn, conn.transaction():
+            await self._owner(conn, wid, username)
+            w = await (
+                await conn.execute(
+                    "SELECT name FROM worklists WHERE id = %s FOR UPDATE", (wid,)
+                )
+            ).fetchone()
             if role != "owner":
                 await self._keep_an_owner(conn, wid, who)
+            was = await (
+                await conn.execute(
+                    "SELECT role FROM members WHERE worklist_id = %s AND username = %s",
+                    (wid, who),
+                )
+            ).fetchone()
             await conn.execute(
                 "INSERT INTO members (worklist_id, username, role, added_by)"
                 " VALUES (%s, %s, %s, %s) ON CONFLICT (worklist_id, username)"
@@ -392,6 +411,61 @@ class Worklists:
             await self._event(
                 conn, wid, username, "shared", detail={"with": who, "role": role}
             )
+        return {"name": w["name"], "was": was["role"] if was else None}
+
+    async def progress(self, worklist_id: str) -> dict | None:
+        """The worklist's name, owners, sessions in each state, and how many to do each person
+        has assigned; None once it is deleted."""
+        wid = _id(worklist_id)
+        async with self.connection() as conn:
+            w = await (
+                await conn.execute(
+                    "SELECT name, (SELECT array_agg(username ORDER BY username) FROM members"
+                    " WHERE worklist_id = w.id AND role = 'owner') AS owners"
+                    " FROM worklists w WHERE id = %s",
+                    (wid,),
+                )
+            ).fetchone()
+            rows = await (
+                await conn.execute(
+                    "SELECT state, assignee, count(*) AS n FROM items WHERE worklist_id = %s"
+                    " GROUP BY state, assignee",
+                    (wid,),
+                )
+            ).fetchall()
+        if not w:
+            return None
+        counts = dict.fromkeys(STATES, 0)
+        for r in rows:
+            counts[r["state"]] += r["n"]
+        return {
+            "name": w["name"],
+            "owners": list(w["owners"] or []),
+            **counts,
+            "assigned": {
+                r["assignee"]: r["n"]
+                for r in rows
+                if r["state"] == "todo" and r["assignee"]
+            },
+        }
+
+    async def spans(self, username: str, worklist_id: str) -> tuple[str, list[str]]:
+        """For an owner: the worklist's task, and the projects its sessions are in, the
+        project with the most sessions first."""
+        wid = _id(worklist_id)
+        async with self.connection() as conn:
+            await self._owner(conn, wid, username)
+            w = await (
+                await conn.execute("SELECT kind FROM worklists WHERE id = %s", (wid,))
+            ).fetchone()
+            rows = await (
+                await conn.execute(
+                    "SELECT project FROM items WHERE worklist_id = %s"
+                    " GROUP BY project ORDER BY count(*) DESC, project",
+                    (wid,),
+                )
+            ).fetchall()
+        return w["kind"], [r["project"] for r in rows]
 
     async def _keep_an_owner(self, conn, wid: UUID, leaving: str) -> None:
         others = await (
@@ -428,9 +502,10 @@ class Worklists:
 
     async def assign(
         self, username: str, worklist_id: str, body: dict, visible: Visible
-    ) -> int:
+    ) -> tuple[int, set[str], set[str]]:
         """Assigns to-do items to one member, unassigns them, or splits the unassigned ones
-        the owner can see evenly among the readers (every member when there are none).
+        the owner can see evenly among the readers (every member when there are none). How
+        many items it changed, the people who were given items, and the people who lost them.
         """
         wid = _id(worklist_id)
         split = bool(body.get("split"))
@@ -493,10 +568,20 @@ class Worklists:
                     "split",
                     detail={"items": len(pairs), "among": readers},
                 )
-                return len(pairs)
+                return len(pairs), {p[0] for p in pairs}, set()
             who = body.get("assignee")
             if who is not None and who not in {m["username"] for m in members}:
                 raise _bad("Share the worklist with that person first.")
+            had = [
+                r["assignee"]
+                for r in await (
+                    await conn.execute(
+                        "SELECT assignee FROM items WHERE worklist_id = %s AND state = 'todo'"
+                        " AND session_id = ANY(%s) FOR UPDATE",
+                        (wid, sessions),
+                    )
+                ).fetchall()
+            ]
             result = await conn.execute(
                 "UPDATE items SET assignee = %s, assigned_at = CASE WHEN %s::text IS NULL THEN NULL"
                 " ELSE now() END WHERE worklist_id = %s AND state = 'todo'"
@@ -510,7 +595,8 @@ class Worklists:
                 "assigned",
                 detail={"to": who, "items": result.rowcount},
             )
-            return result.rowcount
+            gained = {who} if who and any(h != who for h in had) else set()
+            return result.rowcount, gained, {h for h in had if h and h != who}
 
     async def set_item(
         self,
@@ -531,8 +617,8 @@ class Worklists:
             role = await self._role(conn, wid, username)
             item = await (
                 await conn.execute(
-                    "SELECT assignee, result FROM items WHERE worklist_id = %s AND session_id = %s"
-                    " FOR UPDATE",
+                    "SELECT assignee, result, state FROM items WHERE worklist_id = %s"
+                    " AND session_id = %s FOR UPDATE",
                     (wid, session),
                 )
             ).fetchone()
@@ -579,6 +665,8 @@ class Worklists:
             "assignee": row["assignee"],
             "doneBy": row["done_by"],
             "doneAt": iso(row["done_at"]),
+            "closed": item["state"] == "todo" and done,
+            "reopened": item["state"] != "todo" and not done,
         }
 
     async def take_next(

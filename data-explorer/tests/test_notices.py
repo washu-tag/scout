@@ -234,8 +234,15 @@ def test_every_notice_fits_the_senders_launchpad_registration(scout, people):
     asyncio.run(
         notices.added(SETTINGS, scout["oidc"], "P1", "bob", "member", Directory())
     )
+    asyncio.run(worklist_notices(scout))
     sent = [json.loads(r.content) for r in scout["launchpad"] if r.method == "POST"]
-    assert {n["category"] for n in sent} == {notices.CATEGORY, notices.DECISION}
+    assert {n["category"] for n in sent} == {
+        notices.CATEGORY,
+        notices.DECISION,
+        notices.SHARED,
+        notices.ASSIGNED,
+        notices.COMPLETE,
+    }
     for notice in sent:
         assert notice["category"] in categories
         path = urlsplit(notice["link"]).path
@@ -243,3 +250,99 @@ def test_every_notice_fits_the_senders_launchpad_registration(scout, people):
             path == p.rstrip("/") or path.startswith(p.rstrip("/") + "/")
             for p in prefixes
         ), notice["link"]
+
+
+WID = "0b4e8f2a-3c1d-4e5f-8a9b-0c1d2e3f4a5b"
+
+
+async def worklist_notices(scout, name="Chest CTs", wid=WID):
+    oidc = scout["oidc"]
+    await notices.worklist_shared(
+        SETTINGS, oidc, wid, name, "bob", "reader", "Alice Adams"
+    )
+    await notices.worklist_assigned(
+        SETTINGS, oidc, wid, name, {"bob": 3, "carol": 0}, "Alice Adams"
+    )
+    await notices.worklist_complete(SETTINGS, oidc, wid, name, ["dana", "alice"], 3, 1)
+
+
+def test_worklist_notices_name_the_worklist_and_count_its_sessions(scout):
+    asyncio.run(worklist_notices(scout, wid=WID.upper()))
+    calls = [
+        (r.method, json.loads(r.content) if r.content else dict(r.url.params))
+        for r in scout["launchpad"]
+    ]
+    key = notices.collapse_key
+
+    def complete(who):
+        return {
+            "recipients": {"users": [who]},
+            "category": "worklist-complete",
+            "title": "Worklist complete: Chest CTs",
+            "detail": "3 done, 1 skipped.",
+            "link": f"/w/{WID}",
+            "collapseKey": key(WID, who, "complete"),
+        }
+
+    assert calls == [
+        (
+            "POST",
+            {
+                "recipients": {"users": ["bob"]},
+                "category": "worklist-shared",
+                "title": "Worklist shared with you: Chest CTs",
+                "detail": "Role: reader. Shared by Alice Adams.",
+                "link": f"/w/{WID}",
+                "collapseKey": key(WID, "bob", "shared"),
+            },
+        ),
+        (
+            "POST",
+            {
+                "recipients": {"users": ["bob"]},
+                "category": "worklist-assigned",
+                "title": "Sessions assigned to you: Chest CTs",
+                "detail": "3 to do. Assigned by Alice Adams.",
+                "link": f"/w/{WID}",
+                "collapseKey": key(WID, "bob", "assigned"),
+            },
+        ),
+        ("DELETE", {"collapseKey": key(WID, "carol", "assigned")}),
+        ("POST", complete("alice")),
+        ("POST", complete("dana")),
+    ]
+
+
+def test_a_long_worklist_name_fits_the_launchpads_limits(scout):
+    asyncio.run(worklist_notices(scout, name="N" * 200))
+    titles = [json.loads(r.content)["title"] for r in scout["launchpad"] if r.content]
+    assert titles and all(len(t) <= 120 for t in titles)
+
+
+def test_leaving_or_deleting_a_worklist_withdraws_what_its_people_were_told(scout):
+    oidc = scout["oidc"]
+    asyncio.run(notices.worklist_left(SETTINGS, oidc, WID, "bob"))
+    asyncio.run(notices.worklist_incomplete(SETTINGS, oidc, WID, ["dana", "alice"]))
+    asyncio.run(notices.worklist_deleted(SETTINGS, oidc, WID, ["alice"]))
+    key = notices.collapse_key
+    assert [(r.method, r.url.params["collapseKey"]) for r in scout["launchpad"]] == [
+        ("DELETE", key(WID, "bob", "shared")),
+        ("DELETE", key(WID, "bob", "assigned")),
+        ("DELETE", key(WID, "bob", "complete")),
+        ("DELETE", key(WID, "alice", "complete")),
+        ("DELETE", key(WID, "dana", "complete")),
+        ("DELETE", key(WID, "alice", "shared")),
+        ("DELETE", key(WID, "alice", "assigned")),
+        ("DELETE", key(WID, "alice", "complete")),
+    ]
+
+
+def test_worklist_notices_are_off_unless_the_launchpad_is_set(scout):
+    off = Settings(client_secret="x" * 32)
+    oidc = scout["oidc"]
+    asyncio.run(notices.worklist_shared(off, oidc, WID, "W", "bob", "reader", "A"))
+    asyncio.run(notices.worklist_assigned(off, oidc, WID, "W", {"bob": 1}, "A"))
+    asyncio.run(notices.worklist_complete(off, oidc, WID, "W", ["alice"], 1, 0))
+    asyncio.run(notices.worklist_incomplete(off, oidc, WID, ["alice"]))
+    asyncio.run(notices.worklist_deleted(off, oidc, WID, ["bob"]))
+    assert scout["launchpad"] == []

@@ -23,7 +23,7 @@ data:
         "task_model_external_id" (.Values.persistentConfig.task_model_external_id | default "")
         "enable_tags_generation" .Values.persistentConfig.enable_tags_generation
         "enable_follow_up_generation" .Values.persistentConfig.enable_follow_up_generation
-        "jwt_expires_in" (.Values.persistentConfig.jwt_expires_in | default "")
+        "browser_session_max_age" (.Values.persistentConfig.browser_session_max_age | default "")
     | toJson }}
 
   # Filter function payloads — bootstrap.py inlines each entry's content_file

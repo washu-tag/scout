@@ -905,34 +905,10 @@ function SubjectDetail({
           )}
         </div>
       </div>
-      {sessions.length > 0 && (
+      {sessions.some((s) => parseDate(s.date)) && (
         <section className="panel">
           <h3>Sessions over time</h3>
-          {sessions.length > 1 && <Timeline sessions={sessions} onOpen={open} />}
-          <ol className="tline" aria-label="Sessions over time">
-            {sessions.map((s, i) => {
-              const note = s.type || s.label;
-              return (
-                <li key={s.id} className={s === latest ? 'last' : ''}>
-                  {i > 0 && (
-                    <span className="tline-gap">{fmt.gap(sessions[i - 1].date, s.date)}</span>
-                  )}
-                  <button className="tline-stop" onClick={() => open(s)}>
-                    <span
-                      className="tline-dot"
-                      style={{ background: modColor(s.modality) }}
-                      aria-hidden="true"
-                    />
-                    <span className="tline-date num">{fmt.date(s.date)}</span>
-                    {s.modality && <Mod m={s.modality} />}
-                    <span className="tline-note" title={note}>
-                      {note}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
+          <Timeline sessions={sessions} onOpen={open} />
         </section>
       )}
       {latest && <LatestSession ctx={ctx} session={latest} />}
