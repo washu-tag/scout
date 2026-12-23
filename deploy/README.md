@@ -223,14 +223,17 @@ the Secrets, the database and the archive volumes stay, as with Ansible's `enabl
 | `xnat_container_service`, `xnat_cs_kubernetes_tolerations`, `xnat_cs_swarm_constraints` | `containerService`, `scout.containerService.kubernetesTolerations`, `scout.containerService.swarmConstraints` |
 | `xnat_extra_config`, `xnat_extra_env` | `extraConfig`, `extraEnv` |
 | `xnat_plugins` (`coordinates` and `url` sources) | `plugins.<name>` |
-| `xnat_role_reconciler_mappings`, `_dry_run`, `_account_sync`, `_account_sync_dry_run`, `_resources` | `mappings`, `dryRun`, `accountSync.enabled`, `accountSync.dryRun`, `resources` in ConfigMap `xnat-role-reconciler-site-values` (key `values.yaml`). Its login is fixed: `xnat-role-reconciler` |
+| `xnat_role_reconciler_mappings`, `_dry_run`, `_account_sync`, `_account_sync_dry_run`, `_resources` | `mappings`, `dryRun`, `accountSync.enabled`, `accountSync.dryRun`, `resources` in ConfigMap `xnat-role-reconciler-site-values` (key `values.yaml`). The chart refuses a top-level key it doesn't know, so a misspelled `dry_run` fails the release instead of leaving dry-run off. Its login is fixed: `xnat-role-reconciler` |
 
 All but the last row go in `xnat-site-values`. Not in the artifact yet, so still
 Ansible's: notice senders, `file` and `s3` plugins and other `xnat_prefs` (including
 `xnat_dicom_file_name_template`), air-gapped sites (the openid plugin comes from
 nrgxnat.jfrog.io at every start; a Nexus proxy also needs the staging CA and
 NetworkPolicy), `xnat_postgres_storage_class` (the Cluster takes the cluster default) and
-the dev options. XNAT's session timeout is Scout's fixed 8 hours.
+the dev options. XNAT's session timeout is Scout's fixed 8 hours. Two role variables
+are fixed and have no site value: `traefik_sameorigin_frame_ancestors` (XNAT may be
+framed only by itself and `https://<server_hostname>`) and `xnat_enabled_providers`
+(only "Sign in with Scout"; the admin still signs in over the REST API).
 
 **The `xnat-setup` Job** does what the roles do over XNAT's REST API after each deploy,
 changing only what differs: it registers the container service's Kubernetes backend
@@ -238,9 +241,10 @@ when `containerService` is on, sets the site anonymization script and switch, cr
 updates the DICOM SCP receivers (it leaves unlisted ones alone), and creates or repairs
 the reconciler's own XNAT account, then restarts the reconciler. It reads the settings
 from `xnat-defaults` and `xnat-site-values`, merged as Helm merges them. It runs when XNAT
-first comes up and again when the artifact changes it, but not when only
-`xnat-site-values` changes: after changing a `scout.*` setting, bump the cluster-var
-`xnat_setup_revision` (default `1`). XNAT locks an account after 20 refused sign-ins, so
+first comes up, and again on a change to its script or to its image
+(keycloak-fragment-reconciler) or a bump of the cluster-var `xnat_setup_revision`
+(default `1`). A package that changes neither, or a change to `xnat-site-values` alone,
+does not rerun it: after changing a `scout.*` setting, bump the revision. XNAT locks an account after 20 refused sign-ins, so
 the Job signs in as admin at most 5 times a run, a failed run stays failed, and after a
 refused admin sign-in no run tries again until the revision changes. Read
 `kubectl -n <xnat namespace> logs job/xnat-setup`, fix, then bump the revision. A
@@ -253,7 +257,26 @@ namespace> rollout restart statefulset xnat`). `xnat_postgres_password` seeds th
 database once, so changing it also needs `ALTER ROLE xnat`. `xnat_admin_password` must
 equal the live admin password once XNAT has booted. After changing
 `xnat_role_reconciler_xnat_password`, bump `xnat_setup_revision`: the Job sets it in XNAT
-and restarts the reconciler.
+and restarts the reconciler. The two changes reach the cluster separately, so bump the
+revision only once the `xnat-secrets` Kustomization has applied the new value
+(`flux get kustomization xnat-secrets` shows a reconcile after your change): a Job that
+runs first signs in with the old password, finds nothing to change, and spends the
+revision.
+
+**The reconciler's runbook on Flux.** `ansible/roles/xnat_role_reconciler/README.md` is
+written for Ansible; on a Flux site its `make` steps become:
+- Repair the reconciler's XNAT account or password (A12, or after an administrator
+  removed its `Administrator`): bump `xnat_setup_revision`. If the alert still fires a
+  few minutes after the Job succeeds, restart the reconciler
+  (`kubectl -n <xnat namespace> rollout restart deployment xnat-role-reconciler`).
+- A refused Keycloak token or group read: re-import the realm (`flux reconcile hr
+  keycloak-config-cli -n <keycloak namespace> --force`); the reconciler reads its client
+  secret file at each token request, so it needs no restart.
+- Rotate a credential: change `xnat_role_reconciler_xnat_password` as above, or
+  `keycloak_xnat_role_reconciler_svc_client_secret` followed by the realm re-import.
+- Stop all changes now: set `dryRun: true` in `xnat-role-reconciler-site-values`. With
+  the ConfigMap labelled `reconcile.fluxcd.io/watch: Enabled` the release rolls at once;
+  otherwise run `flux reconcile hr xnat-role-reconciler -n <xnat namespace>`.
 
 **Adopting an Ansible site.** Flux takes over the releases `xnat` and
 `xnat-role-reconciler`, the Cluster and the Secrets in place, and the first reconcile
@@ -275,11 +298,15 @@ install-xnat` or `make install-monitor` on the site again (each rewrites what Fl
 owns). Rehearse on a copy of the site first: helm-controller taking over the Ansible
 releases, and server-side apply adopting the Cluster, are not yet proven.
 
-**Removing it** leaves two things behind. Grafana never deletes a provisioned rule whose
-file goes away, so the 17 rules stay, and "Checks Stopped" fires until they are deleted
-(apply a `deleteRules` file for their uids, as Ansible's disabled branch does). The
-reconciler's XNAT account stays enabled with Administrator; if XNAT keeps running,
-disable it (`PUT /xapi/users/xnat-role-reconciler/enabled/false` as admin).
+**Removing it.** A site that only wants role sync to stop keeps the component and sets
+`dryRun: true` (above). To remove it, first disable the reconciler's XNAT account while
+XNAT still runs (`PUT /xapi/users/xnat-role-reconciler/enabled/false` as admin): the kept
+database would otherwise keep an enabled account with `Administrator`. Then remove the
+root. Left behind: the namespace, the database, the archive volumes and the Secrets,
+the reconciler's two (`xnat-role-reconciler-xnat` and `xnat-role-reconciler-keycloak`)
+among them (all prune disabled). Grafana never deletes a provisioned rule
+whose file goes away, so the 17 rules stay, and "Checks Stopped" fires until they are
+deleted (apply a `deleteRules` file for their uids, as Ansible's disabled branch does).
 
 ### GPU (`components/gpu`, on-prem)
 What the Ansible `gpu-operator` role deploys for a site with `gpu_workers`: the NVIDIA GPU
@@ -423,6 +450,9 @@ database and the volumes stay.
 Ollama's values are in `open-webui-site-values` and the bootstrap's in
 `open-webui-bootstrap-site-values`. Maps merge into the defaults
 (`base/chat/server/files/`); lists replace them, so restate a whole list to change it.
+`ollama.extraEnv` is one: a site that sets it restates the defaults'
+`OLLAMA_KEEP_ALIVE: "-1"` (models stay loaded) and `OLLAMA_NO_CLOUD: "1"` (no Ollama
+cloud models), or loses both.
 
 | Ansible variable | Where |
 | --- | --- |
@@ -459,7 +489,9 @@ changes, which reruns the bootstrap.
 restart Open WebUI. A rotated
 `open_webui_bootstrap_password` is taken at the bootstrap Job's next run, which a
 Secret change does not start: `flux reconcile helmrelease open-webui-bootstrap -n
-<analytics namespace> --force`. A new `open_webui_secret_key` signs every user out.
+<analytics namespace> --force`. The same forced run takes a rotated key in the site's
+`open-webui-connection-secrets` into Open WebUI's connections. A new
+`open_webui_secret_key` signs every user out.
 
 **Adopting an Ansible site.** Flux takes over the releases, `open-webui-secrets`,
 `scout-knowledge` and `open-webui-launchpad` in place, and the CNPG objects take over the

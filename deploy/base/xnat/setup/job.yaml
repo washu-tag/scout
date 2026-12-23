@@ -1,7 +1,8 @@
 # The Ansible xnat and xnat_role_reconciler roles' post-deploy REST API steps
-# (xnat_setup.py), set under `scout:` in xnat-site-values. A new package or a bump of
-# xnat_setup_revision reruns it; backoffLimit 0 keeps a failed run from retrying into
-# XNAT's sign-in lock (deploy/README.md, XNAT).
+# (xnat_setup.py), set under `scout:` in xnat-site-values. A change to the script or to
+# its image (keycloak-fragment-reconciler), or a bump of xnat_setup_revision, reruns it;
+# a package that changes neither does not. backoffLimit 0 keeps a failed run from
+# retrying into XNAT's sign-in lock (deploy/README.md, XNAT).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
