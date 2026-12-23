@@ -22,7 +22,7 @@ from pathlib import Path
 import yaml
 
 from gen_cluster_vars import build as build_cluster_vars
-from gen_cluster_vars import component_contract
+from gen_cluster_vars import component_contract, component_names, component_requires
 
 HERE = Path(__file__).resolve().parent
 DEPLOY = HERE.parents[1] / "deploy"
@@ -39,20 +39,23 @@ SIBLING_KEYS = ("secretKey", "existingSecretKey")
 OBJECT_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?")
 
 
-def flux_files(mode: str) -> list:
-    """The shared Flux files plus one mode set's and every optional component's for
-    that mode (as if a site enabled them all), without the kustomization.yaml."""
+def flux_files(mode: str, components=None) -> list:
+    """The shared Flux files plus one mode set's and the named optional components' for
+    that mode (default: every one, as if a site enabled them all), without the
+    kustomization.yaml."""
     files = sorted((DEPLOY / "flux").glob("*.yaml"))
     files += sorted((DEPLOY / "modes" / mode).glob("*.yaml"))
-    files += sorted(DEPLOY.glob("components/*/{}/*.yaml".format(mode)))
+    for name in sorted(component_names(DEPLOY / "required-vars.txt")):
+        if components is None or name in components:
+            files += sorted((DEPLOY / "components" / name / mode).glob("*.yaml"))
     return [f for f in files if f.name != "kustomization.yaml"]
 
 
-def flux_kustomizations(mode: str) -> list:
+def flux_kustomizations(mode: str, components=None) -> list:
     """(Flux file, path relative to deploy/, doc) of each Flux Kustomization in that
     set that renders the scout-config artifact."""
     out = []
-    for f in flux_files(mode):
+    for f in flux_files(mode, components):
         for d in yaml.safe_load_all(f.read_text()):
             spec = (d or {}).get("spec", {})
             if (
@@ -64,8 +67,8 @@ def flux_kustomizations(mode: str) -> list:
     return out
 
 
-def kustomizations(mode: str) -> list:
-    return [(path, d) for _, path, d in flux_kustomizations(mode)]
+def kustomizations(mode: str, components=None) -> list:
+    return [(path, d) for _, path, d in flux_kustomizations(mode, components)]
 
 
 @functools.lru_cache(maxsize=None)
@@ -83,12 +86,13 @@ def kustomize_build(path: str) -> list:
 
 
 @functools.lru_cache(maxsize=None)
-def gates() -> tuple:
+def gates(components=None) -> tuple:
     """(path, Kustomization) of each on-prem one that substitutes scout-secret-values:
-    secrets-ready and each optional component's own. Their paths hold the templates."""
+    secrets-ready and each named optional component's own (default: every one). Their
+    paths hold the templates. components is a tuple, so the result can be cached."""
     return tuple(
         (path, d)
-        for path, d in kustomizations("on-prem")
+        for path, d in kustomizations("on-prem", components)
         if SECRET_VALUES
         in {
             (s["kind"], s["name"])
@@ -98,9 +102,9 @@ def gates() -> tuple:
 
 
 @functools.lru_cache(maxsize=None)
-def templates() -> tuple:
+def templates(components=None) -> tuple:
     docs = []
-    for path, _ in gates():
+    for path, _ in gates(components):
         for f in sorted((DEPLOY / path).glob("*.yaml")):
             if f.name != "kustomization.yaml":
                 docs.extend(d for d in yaml.safe_load_all(f.read_text()) if d)
@@ -303,9 +307,10 @@ def split_namespaces(cluster_vars: dict) -> dict:
     }
 
 
-def check_coverage(cluster_vars: dict, label: str) -> list:
+def check_coverage(cluster_vars: dict, label: str, components=None) -> list:
     """Every (namespace, name[, key]) a base on the on-prem Flux paths references is
-    provided, and every template has a consumer."""
+    provided, and every template has a consumer, for the base plus the named components
+    (a tuple; default: every one)."""
     refs = collections.defaultdict(set)  # (ns, name) -> {(key or None, where)}
     required = set()  # refs not marked optional, which something must provide
     provided, configmaps, helmreleases = set(), {}, []
@@ -351,7 +356,8 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
             walk(v, ns, where)
 
     on_prem = sorted(
-        {path for path, _ in kustomizations("on-prem")} - {path for path, _ in gates()}
+        {path for path, _ in kustomizations("on-prem", components)}
+        - {path for path, _ in gates(components)}
     )
     for path in on_prem:
         for d in kustomize_build(path):
@@ -384,7 +390,7 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
             subst(d["metadata"]["namespace"], cluster_vars),
             subst(d["metadata"]["name"], cluster_vars),
         ): set(d["stringData"])
-        for d in templates()
+        for d in templates(components)
     }
     problems = []
     for ident, uses in sorted(refs.items()):
@@ -476,6 +482,14 @@ def main() -> None:
     problems += check_metadata()
     problems += check_coverage(cluster_vars, "fixture")
     problems += check_coverage(split_namespaces(cluster_vars), "split namespaces")
+    # A site enables any subset, so the base alone and each component (with the ones it
+    # requires) must stand on their own: a base release may not read a component's
+    # Secret, nor a component another's it doesn't require.
+    base_list = DEPLOY / "required-vars.txt"
+    problems += check_coverage(cluster_vars, "base alone", ())
+    for name in component_names(base_list):
+        names = tuple(sorted({name, *component_requires(base_list, name)}))
+        problems += check_coverage(cluster_vars, "with " + "+".join(names), names)
     problems += check_cnpg_roles(env)
     for p in problems:
         print("::error::" + p)

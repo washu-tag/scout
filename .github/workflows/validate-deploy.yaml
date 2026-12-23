@@ -33,8 +33,9 @@ on:
       # The hl7-listener component's cluster-var defaults are the role's (a tooling test).
       - ansible/roles/hl7-listener/defaults/**
       # The xnat component's copies of the role's files (gen_xnat_files.py), and the
-      # xnat-setup Job's plans, tested against it (test_xnat_setup.py).
+      # xnat-setup Job's plans, tested against both roles (test_xnat_setup.py).
       - ansible/roles/xnat/**
+      - ansible/roles/xnat_role_reconciler/**
       - ansible/filter_plugins/xnat_role_reconciler.py
       # The data-generator and gpu components' defaults mirror these (test_gen_cluster_vars.py).
       - ansible/roles/data-generator/defaults/**
@@ -119,7 +120,7 @@ jobs:
             else
               echo "::error file=$d::kustomize build failed for $d"; fail=1
             fi
-          done < <(find deploy/base deploy/bootstrap -name kustomization.yaml -exec dirname {} \; | sort)
+          done < <(find deploy/base deploy/bootstrap deploy/components -name kustomization.yaml -exec dirname {} \; | sort)
           exit $fail
 
       - name: S3A SSE renders only for aws + s3_sse_type=S3
@@ -236,7 +237,7 @@ jobs:
           while read -r d; do
             grep -qx 'kind: Component' "$d/kustomization.yaml" && continue
             kustomize build "$d" >/dev/null || { echo "::error file=$d::stamped base failed to build"; fail=1; }
-          done < <(find /tmp/stamped/base /tmp/stamped/bootstrap -name kustomization.yaml -exec dirname {} \; | sort)
+          done < <(find /tmp/stamped/base /tmp/stamped/bootstrap /tmp/stamped/components -name kustomization.yaml -exec dirname {} \; | sort)
           exit $fail
 
       - name: OPA data document and reserved usernames match the Ansible source
