@@ -268,6 +268,28 @@ role), so its role needs no S3 grant; it needs the role only under RDS IAM auth.
 - **report-viewer.** Create a `report_viewer` role owning a `report_viewer` database in
   RDS, as for the other app databases, and materialize `report-viewer-env` with its URL
   and `report-viewer-valkey-auth` with the cache Valkey's `report-viewer-password`.
+- **Valkey can be managed in aws (ADR 0050).** Consumers reach Valkey through the
+  `${valkey_host}` (shared instance) and `${valkey_cache_host}` (query cache) site vars over
+  `${valkey_scheme}`; the defaults are the in-cluster Services over `redis`. A site moving to
+  ElastiCache provides two node-based replication groups, Valkey engine, cluster mode
+  disabled, with in-transit encryption on:
+  - shared: `maxmemory-policy noeviction` (it holds Superset's Celery queue);
+  - query cache: `maxmemory-policy allkeys-lru`;
+  - port 6379 reachable from the cluster's nodes or pods;
+  - a `VALKEY` RBAC user group per replication group that mirrors the in-cluster ACL users
+    (`default` on the shared one; `default`, `superset` and `report-viewer` on the query
+    cache), with the passwords the Secrets above already carry.
+
+  It then sets the two host vars to the replication groups' primary endpoints and
+  `${valkey_scheme}` to `rediss`, and `superset-env` to `REDIS_HOST` = the shared primary
+  endpoint and `REDIS_PROTO` = `rediss`. In aws mode nothing reads `${valkey_host}`:
+  Superset's shared connection (its Celery broker and results) moves only through the
+  site's `superset-env`. Update that Secret first, then restart Superset once it has
+  refreshed, since Superset reads it only at startup; a stale Secret leaves Celery on the
+  in-cluster Valkey without any error. Superset checks the server's certificate and hostname
+  on every Valkey connection. Clients the site configures itself (such as Open WebUI's
+  `REDIS_URL`) use the same `rediss://` endpoints, with `?ssl_check_hostname=true` for
+  redis-py clients.
 - **Launchpad notices (`enable_notifications`).** Off by default, and nothing reads
   `launchpad-db-secret` until a site turns them on. An aws site that does creates a
   `launchpad` role owning a `launchpad` database in RDS, as it does the other app

@@ -89,7 +89,7 @@ spec:
         # oauth2-proxy-auth-report-viewer (base/edge-on-prem), for report-viewer.
         set_authorization_header = true
     # Redis-backed sessions in shared Valkey; password via fixed-name
-    # oauth2-proxy-redis Secret, standalone client to valkey.${valkey_namespace}.
+    # oauth2-proxy-redis Secret, standalone client to the shared Valkey.
     sessionStorage:
       type: redis
       redis:
@@ -97,7 +97,7 @@ spec:
         passwordKey: redis-password
         clientType: standalone
         standalone:
-          connectionUrl: 'redis://valkey.${valkey_namespace}:6379'
+          connectionUrl: '${valkey_scheme:=redis}://${valkey_host:=valkey.${valkey_namespace}}:6379'
     ingress:
       enabled: true
       className: traefik
