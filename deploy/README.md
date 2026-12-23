@@ -176,7 +176,12 @@ File knobs (`jupyter_claude_managed_settings`, `jupyter_claude_available_models`
 `jupyter_vscode_keybindings`) and the Scout knowledge (`scout_knowledge_site_dir`,
 `scout_knowledge_exclude`; ConfigMap `jupyter-scout-knowledge`) ship as the role-default
 ConfigMaps under `base/jupyter/files/`: a site ships its own ConfigMap and points the volume at it
-(`singleuser.storage.extraVolumes.<volume>.configMap.name`). The hub and notebook logo is
+(`singleuser.storage.extraVolumes.<volume>.configMap.name`). Three volumes take more:
+`claude-code-managed` is `projected` (a `configMap` key beside it fails at spawn), and
+`vscode-knowledge` and `codex-skills` name every default skill file in `items`. A site
+that changes the Scout knowledge or the Claude settings restates that volume's whole
+`projected.sources` or `items` list, as `base/jupyter/files/knowledge-values.yaml` writes
+it: a values list replaces, it doesn't merge. The hub and notebook logo is
 the `favicon.ico` key of the site's `scout-logo` ConfigMap (the one Superset reads), as
 under Ansible; without one JupyterHub keeps its stock logo.
 
@@ -204,9 +209,10 @@ none; an aws site brings its own. Release names are Ansible's (`prometheus`, `lo
   substitution, write Grafana's `$__file{...}` as `$$__file{...}`.
 - **Dashboards and alert rules** are `base/monitoring/grafana-content`, generated from
   `ansible/roles/grafana/templates` by `tooling/deploy/gen_grafana_content.py`. Edit the
-  templates and re-run it; CI fails on drift. Every rule ships unpaused (Ansible's
-  `grafana_disabled_alerts` has no equivalent yet), with no receiver: routing is the
-  site's, see `required-secrets.md` (Grafana alert routing).
+  templates and re-run it; CI fails on drift. Every rule ships unpaused except
+  `staging-guard-missing-alert`, paused as Ansible ships it without a staging guard
+  (Ansible's `grafana_disabled_alerts` has no equivalent yet). No rule has a receiver:
+  routing is the site's, see `required-secrets.md` (Grafana alert routing).
 - **Email.** Set `grafana_smtp_password` in `scout-secret-values`, and in
   `grafana-site-values`:
   ```yaml
