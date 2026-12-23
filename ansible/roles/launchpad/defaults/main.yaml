@@ -7,7 +7,7 @@ launchpad_helm_chart_ref: '{{ scout_repo_dir }}/helm/launchpad'
 
 # Custom Launchpad image (override from inventory for CI/CD)
 launchpad_image_repository: ghcr.io/washu-tag/launchpad
-launchpad_image_tag: 6.2.0
+launchpad_image_tag: latest
 launchpad_image_pull_policy: IfNotPresent
 
 # Institution/organization name shown as "Deployed by" in the Launchpad's home

@@ -10,7 +10,7 @@ data_explorer_helm_release_name: data-explorer
 
 # Image
 data_explorer_image_repository: ghcr.io/washu-tag/data-explorer
-data_explorer_image_tag: 6.2.0
+data_explorer_image_tag: latest
 
 # The app answers at https://<subdomain>.<server_hostname>.
 data_explorer_subdomain: data-explorer
