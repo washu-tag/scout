@@ -59,6 +59,9 @@ spec:
             - name: BOOTSTRAP_NAME
               value: {{ .Values.bootstrap.name | quote }}
             {{- include "open-webui-bootstrap.proxyEnv" . | nindent 12 }}
+            {{- with .Values.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           # All sensitive values come from a Secret (matches the upstream OWUI
           # chart's `extraEnvFrom` pattern). The bootstrap script reads
           # BOOTSTRAP_PASSWORD and DATABASE_URL directly; WEBUI_SECRET_KEY and
@@ -81,6 +84,9 @@ spec:
               mountPath: /app/knowledge
               readOnly: true
             {{- end }}
+            {{- with .Values.volumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
@@ -91,4 +97,7 @@ spec:
         - name: knowledge
           configMap:
             name: {{ .Values.knowledge.configMap }}
+        {{- end }}
+        {{- with .Values.volumes }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
