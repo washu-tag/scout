@@ -1,0 +1,53 @@
+---
+# The Forgejo the runners take jobs from, e.g. https://git.<domain>. Required.
+forgejoUrl: ''
+# Pins the Forgejo host to the ClusterIP of Traefik's internal listener
+# (`kubectl -n kube-system get svc traefik-internal`), the only place runners reach it.
+forgejoAddress: ''
+# Secret with the instance runner registration token under `token`, from
+# `forgejo actions generate-runner-token` in the Forgejo pod.
+registrationSecret: forgejo-runner-registration
+
+# Workflows pick these runners with `runs-on: <label>`.
+label: scout-build
+# Idle runners waiting for a job. Each runs one job in a fresh pod.
+replicas: 2
+
+runnerImage: code.forgejo.org/forgejo/runner:13.2.2
+# Rootless, so nodes must allow unprivileged user namespaces. Ubuntu 23.10 and later
+# block them by default: set the sysctl kernel.apparmor_restrict_unprivileged_userns=0.
+buildkitImage: moby/buildkit:v0.35.1-rootless
+# ephemeral-storage covers the build's volumes; a build over it is evicted.
+resources:
+  requests: { cpu: 500m, memory: 1Gi, ephemeral-storage: 2Gi }
+  limits: { memory: 8Gi, ephemeral-storage: 30Gi }
+
+# Pulls through a mirror per registry, e.g. docker.io: harbor.example.org/dockerhub-proxy.
+registryMirrors: {}
+# PEM of an extra CA to trust, e.g. a staging node's self-signed certificate.
+caCert: ''
+# Environment for build steps. The shared build passes PIP_INDEX_URL, PIP_TRUSTED_HOST,
+# CONDA_CHANNEL_ALIAS, APT_MIRROR and APT_SECURITY_MIRROR to builds as build args, and
+# points repo2docker builds at them.
+buildEnv: {}
+
+# Deletes finished runner pods. Each run deletes the pods the previous run marked and
+# marks the pods that have finished since, so a finished pod and its logs stay one to
+# two schedule intervals.
+cleanup:
+  enabled: true
+  schedule: '17 3 * * *'
+  image: registry.k8s.io/kubectl:v1.37.4
+  # The Kubernetes API's addresses (/32) and port, for the cleanup pod's egress. Empty
+  # reads them from the default/kubernetes Service and EndpointSlice when installing.
+  apiServerCIDRs: []
+  apiServerPort: 0
+
+networkPolicy:
+  enabled: true
+  traefikNamespace: kube-system
+  # The internal listener's container port (traefik_internal_port).
+  traefikPort: 8444
+  # Other destinations builds may reach on 443, e.g. a staging node's registry and
+  # package proxies.
+  egressCIDRs: []

@@ -1,0 +1,105 @@
+{{- if .Values.ingress.enabled }}
+{{- $host := include "forgejo.host" . }}
+{{- /* Forgejo trusts a username header from any source, so the strip comes after every auth middleware. */}}
+{{- $middlewares := concat .Values.ingress.middlewares .Values.ingress.authMiddlewares }}
+{{- $middlewares = append $middlewares (printf "%s-forgejo-strip-user@kubernetescrd" .Release.Namespace) }}
+{{- if .Values.ingress.ssoRedirect }}
+{{- $middlewares = append $middlewares (printf "%s-forgejo-sso-redirect@kubernetescrd" .Release.Namespace) }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: forgejo-sso-redirect
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo.labels" . | nindent 4 }}
+spec:
+  redirectRegex:
+    regex: ^https?://[^/]+/user/login/?(\?.*)?$
+    replacement: https://{{ $host }}/user/oauth2/{{ (index .Values.upstream.gitea.oauth 0).name }}${1}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: forgejo
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo.labels" . | nindent 4 }}
+    launchpad.scout.xnat.org/deep-link: 'true'
+  annotations:
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- with $middlewares }}
+    traefik.ingress.kubernetes.io/router.middlewares: {{ join ", " . | quote }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "forgejo.serviceName" . }}
+                port:
+                  name: http
+---
+# Push mirrors would send code out to GitHub. With mirrors on, Forgejo's API creates
+# them despite DISABLE_NEW_PUSH, so their API is refused on every listener.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: forgejo-deny
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo.labels" . | nindent 4 }}
+spec:
+  ipAllowList:
+    sourceRange: [127.0.0.1/32]
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: forgejo-push-mirrors
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo.labels" . | nindent 4 }}
+spec:
+  entryPoints: [websecure, {{ .Values.ingress.internalEntryPoint }}]
+  routes:
+    - kind: Rule
+      match: Host(`{{ $host }}`) && PathRegexp(`^/api/v1/repos/[^/]+/[^/]+/push_mirrors`)
+      priority: 2000
+      middlewares:
+        - name: forgejo-deny
+      services:
+        - name: {{ include "forgejo.serviceName" . }}
+          port: http
+---
+# Machines inside the cluster, on Traefik's internal listener that the load balancer
+# doesn't publish: runners taking jobs, cloning with their Actions token and pushing
+# images, and nodes pulling images. Forgejo authenticates each of them itself. Notebook
+# git with a Scout token takes forgejo-git (templates/git-gate.yaml) instead.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: forgejo-internal
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo.labels" . | nindent 4 }}
+spec:
+  entryPoints: [{{ required "ingress.internalEntryPoint is required" .Values.ingress.internalEntryPoint }}]
+  routes:
+    - kind: Rule
+      match: Host(`{{ $host }}`) && (PathPrefix(`/v2/`) || PathPrefix(`/api/actions/`) || PathPrefix(`/api/packages/`) || PathRegexp(`^/[^/]+/[^/]+/(info/refs|git-upload-pack|git-receive-pack|info/lfs/.*)$`))
+      priority: 900
+      middlewares:
+        - name: forgejo-strip-user
+      services:
+        - name: {{ include "forgejo.serviceName" . }}
+          port: http
+{{- end }}

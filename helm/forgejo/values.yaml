@@ -1,0 +1,261 @@
+---
+# Forgejo answers at `<subdomain>.<domain>`. The container registry needs the root of a
+# host, so Forgejo cannot live under a path. `domain` has no default; pass the site's.
+domain: ''
+subdomain: git
+
+clientId: forgejo
+
+reconcilerServiceAccount: scout-keycloak-fragment-reconciler
+reconcilerNamespace: scout-core
+
+database:
+  host: ''
+  port: 5432
+  name: forgejo
+  user: forgejo
+  sslMode: require
+
+launchpad:
+  # Keeps the launchpad's address bar on the Forgejo page shown in its frame (ADR 0042).
+  frameLocation: true
+  title: Git
+  description: Code repositories, container images and build pipelines
+  icon: git
+  tone: slate
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations: {}
+  middlewares:
+    - kube-system-security-headers@kubernetescrd
+  # Scout's oauth2-proxy, in front of everything served on the public listener.
+  authMiddlewares:
+    - kube-system-oauth2-proxy-error@kubernetescrd
+    - kube-system-oauth2-proxy-auth@kubernetescrd
+  # Sends /user/login straight to Scout sign-in, so users never see Forgejo's login page.
+  ssoRedirect: true
+  # Traefik's listener for machines inside the cluster (the traefik role's
+  # traefik_internal_hosts). git, the registry, runners and package uploads are served
+  # only there.
+  internalEntryPoint: internal
+
+# Where Sign Out lands after Forgejo ends its own session, e.g. Scout's
+# https://auth.<domain>/oauth2/sign_out. Empty keeps Forgejo's default.
+signOutUrl: ''
+
+gitGate:
+  # Keycloak groups (full paths, from the token's scout_groups claim) that may use
+  # git. Keep in step with the groups whose tier roles the fragment grants
+  # forgejo-user (templates/keycloak.yaml).
+  allowedGroups: [/scout-user, /scout-admin]
+  # Asks Keycloak on every git request whether the token's sign-in session is still
+  # live, so signing out of Scout cuts git off.
+  sessionCheck: true
+
+# Keeps container images and other packages in an S3/MinIO bucket instead of on
+# Forgejo's volume. Changing it needs a restart of the Forgejo pod.
+packageStorage:
+  enabled: false
+  endpoint: ''
+  bucket: forgejo-packages
+  accessKey: ''
+  secretKey: ''
+  useSSL: false
+
+# A forward proxy for repository imports, e.g. the staging node's Squid port for Forgejo
+# on an air-gapped site. Used only for the hosts migrations.ALLOWED_DOMAINS allows.
+importProxy:
+  url: ''
+
+networkPolicy:
+  enabled: true
+  traefikNamespace: kube-system
+  traefikPort: 8443
+  database:
+    namespace: scout-core
+    podLabels:
+      cnpg.io/cluster: postgresql-cluster
+  packageStorage:
+    namespace: scout-data
+    podLabels:
+      v1.min.io/tenant: scout
+    port: 9000
+  # The proxy's addresses, required with importProxy.url.
+  importProxyCIDRs: []
+  # Where imports may connect directly on 443, for a site without importProxy. Empty
+  # blocks direct imports.
+  importCIDRs: []
+
+# Runs the jobs below, which call the Forgejo API as its admin.
+apiClientImage: curlimages/curl:8.23.0
+
+# Gives every user a package-push token as their REGISTRY_TOKEN Actions secret
+# (templates/build-tokens.yaml).
+buildTokens:
+  enabled: true
+  intervalSeconds: 60
+
+# Keeps files/ci/build.yml in <org>/<repo>, public so any repo can `uses:` it. Its
+# `runs-on` matches the forgejo-runner chart's label.
+sharedWorkflow:
+  enabled: true
+  org: scout
+  repo: ci
+
+upstream:
+  nameOverride: forgejo
+  fullnameOverride: forgejo
+  test:
+    enabled: false
+  # Forgejo and its git gate fetch Keycloak's discovery document at its public host,
+  # and forgejo-egress allows that only through Traefik. Where the cluster's DNS
+  # answers that host with an address outside the cluster (a VPN or split-horizon
+  # resolver), pin it to Traefik's Service ClusterIP:
+  #   global:
+  #     hostAliases:
+  #       - ip: <kubectl -n kube-system get svc traefik -o jsonpath='{.spec.clusterIP}'>
+  #         hostnames: [keycloak.<domain>]
+  strategy:
+    type: Recreate
+  extraVolumes:
+    - name: scout-templates
+      configMap:
+        name: forgejo-scout-templates
+  extraContainerVolumeMounts:
+    - name: scout-templates
+      mountPath: /data/gitea/templates/custom/header.tmpl
+      subPath: header.tmpl
+      readOnly: true
+  # Validates Scout tokens on git requests and names the user (templates/git-gate.yaml).
+  extraContainers:
+    - name: git-gate
+      image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+      args:
+        - --provider=keycloak-oidc
+        - --skip-jwt-bearer-tokens=true
+        - --set-xauthrequest=true
+        # Fills X-Auth-Request-Email, the header Forgejo trusts, with the Forgejo
+        # username. X-Auth-Request-User is always the token's `sub`.
+        - --oidc-email-claim=nickname
+        - --email-domain=*
+        - --upstream=static://202
+        - --http-address=0.0.0.0:4180
+        - --reverse-proxy=true
+      envFrom:
+        - configMapRef:
+            name: forgejo-git-gate
+      env:
+        - name: OAUTH2_PROXY_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef: { name: forgejo-oidc, key: secret }
+        - name: OAUTH2_PROXY_COOKIE_SECRET
+          valueFrom:
+            secretKeyRef: { name: forgejo-git-gate, key: cookie-secret }
+      ports:
+        - name: git-gate
+          containerPort: 4180
+      readinessProbe:
+        httpGet: { path: /ping, port: git-gate }
+      resources:
+        requests: { cpu: 10m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      securityContext:
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
+  persistence:
+    size: 20Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  gitea:
+    # app.ini. A site overrides single keys here; the host and database come from
+    # `domain` and `database` above.
+    config:
+      APP_NAME: Scout Git
+      server:
+        DISABLE_SSH: true
+        START_SSH_SERVER: false
+        OFFLINE_MODE: true
+        LFS_START_SERVER: true
+        LANDING_PAGE: login
+      service:
+        DISABLE_REGISTRATION: false
+        ALLOW_ONLY_EXTERNAL_REGISTRATION: true
+        ENABLE_INTERNAL_SIGNIN: false
+        SHOW_REGISTRATION_BUTTON: false
+        REQUIRE_SIGNIN_VIEW: true
+        ENABLE_NOTIFY_MAIL: false
+        DEFAULT_KEEP_EMAIL_PRIVATE: true
+        # Forgejo trusts the username header from any source. Only the git-gate
+        # route may set it; every other route strips it (templates/git-gate.yaml).
+        ENABLE_REVERSE_PROXY_AUTHENTICATION: true
+        ENABLE_REVERSE_PROXY_AUTHENTICATION_API: true
+        ENABLE_REVERSE_PROXY_AUTO_REGISTRATION: false
+      oauth2_client:
+        ENABLE_AUTO_REGISTRATION: true
+        # Scout's Keycloak puts a Forgejo-safe username in `nickname` (forgejo-audience
+        # scope), so Microsoft sign-ins, whose usernames are email addresses, work.
+        USERNAME: nickname
+        # Never attach a sign-in to an existing account by matching name or email,
+        # which could hand someone the admin account.
+        ACCOUNT_LINKING: disabled
+        UPDATE_AVATAR: false
+      openid:
+        ENABLE_OPENID_SIGNIN: false
+        ENABLE_OPENID_SIGNUP: false
+      repository:
+        DEFAULT_PRIVATE: private
+        ENABLE_PUSH_CREATE_USER: true
+        ENABLE_PUSH_CREATE_ORG: true
+        DISABLE_MIGRATIONS: false
+      # Pull mirrors from GitHub keep imported code up to date. Push mirrors stay off:
+      # DISABLE_NEW_PUSH doesn't stop their API, so Traefik refuses it
+      # (templates/ingress.yaml).
+      mirror:
+        ENABLED: true
+        DISABLE_NEW_PULL: false
+        DISABLE_NEW_PUSH: true
+      # Imports and pull mirrors from GitHub only.
+      migrations:
+        ALLOWED_DOMAINS: github.com,*.github.com,*.githubusercontent.com
+        ALLOW_LOCALNETWORKS: false
+      security:
+        DISABLE_WEBHOOKS: true
+        REVERSE_PROXY_AUTHENTICATION_USER: X-Auth-Request-Email
+      packages:
+        ENABLED: true
+      actions:
+        ENABLED: true
+        DEFAULT_ACTIONS_URL: self
+      picture:
+        DISABLE_GRAVATAR: true
+        ENABLE_FEDERATED_AVATAR: false
+    # A site sets autoDiscoverUrl to its realm's
+    # https://keycloak.<domain>/realms/scout/.well-known/openid-configuration.
+    oauth:
+      - name: Scout
+        provider: openidConnect
+        existingSecret: forgejo-oidc
+        autoDiscoverUrl: ''
+        scopes: openid profile email forgejo-audience
+        groupClaimName: groups
+        adminGroup: forgejo-admin
+        requiredClaimName: groups
+        requiredClaimValue: forgejo-user
+    admin:
+      username: forgejo-admin
+      email: forgejo-admin@localhost
+      passwordMode: initialOnlyNoReset
+    additionalConfigSources:
+      - secret:
+          secretName: forgejo-scout-config
+    additionalConfigFromEnvs:
+      - name: FORGEJO__DATABASE__PASSWD
+        valueFrom:
+          secretKeyRef:
+            name: forgejo-database
+            key: password

@@ -48,6 +48,7 @@ Secrets and database in place.
 | `database` | no | `{name, owner, password}`. Creates the role and database in Scout's Postgres, as Scout's own services do. `name` and `owner` may contain only lowercase letters, digits and underscores. |
 | `registry` | no | `{username, password}` for an `oci://` chart in a private registry. Covers the chart and every image on its registry host. See [Private registries](#private-registries). |
 | `registries` | no | In place of `registry`: a list of `{prefixes, username, password}` logins, each covering the images under its prefixes. See [Private registries](#private-registries). |
+| `own_egress_policy` | no | `true` when the chart's NetworkPolicies limit egress for every pod in `namespace`. On an air-gapped site the namespace then gets no [staging guard](../operate/air-gapped.md#staging-guard), which would widen them, so the chart must also keep its pods off the staging node except the ports they need. Only for a namespace of the app's own. Default `false`. |
 | `timeout` | no | Helm wait timeout, default `5m`. |
 | `state` | no | `present` (default) or `absent`, which uninstalls the release. The namespace, Secrets and database are left in place. |
 

@@ -13,5 +13,8 @@ dependencies = [
     "trino>=0.330",
 ]
 
+[project.scripts]
+git-credential-scout = "scout.git_credential:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]

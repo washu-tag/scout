@@ -253,6 +253,7 @@ the ADR itself before changing anything it covers.
 - **0048** site groups — a site declares its own Keycloak groups in inventory, and admins add and remove their members in the launchpad user console. Read before adding a group that grants access, or changing which groups the user console can manage
 - **0049** XNAT accounts follow Keycloak approval — the role reconciler creates, disables and enables XNAT accounts so that each is enabled while its user is an enabled approved Scout user. Read before changing when XNAT accounts are created, disabled or enabled
 - **0050** managed Valkey in aws — aws mode uses the site's ElastiCache instead of in-cluster Valkey, and consumers find Valkey through cluster-vars. Read before connecting a service to Valkey or changing how Valkey is deployed
+- **0051** Forgejo builds (proposed) — users' code and images live in a Forgejo Pluggable App that builds on locked-down runners and takes imports and pull mirrors from GitHub only. Read before changing Forgejo's auth routes, builds or what it can reach outside Scout
 
 For 0030/0031 start with `docs/internal/adr/0030-0031-tldr.md`; the phased migration plan
 is `docs/internal/gitops-implementation-plan.md`.

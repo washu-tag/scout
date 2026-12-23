@@ -1,0 +1,132 @@
+{{- if .Values.cleanup.enabled }}
+{{- $name := "forgejo-runner-cleanup" }}
+{{- $mark := "forgejo-runner.scout.xnat.org/finished" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo-runner.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo-runner.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ['']
+    resources: [pods]
+    verbs: [get, list, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo-runner.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo-runner.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.cleanup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: {{ $name }}
+            app.kubernetes.io/instance: {{ .Release.Name }}
+        spec:
+          serviceAccountName: {{ $name }}
+          automountServiceAccountToken: true
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: { type: RuntimeDefault }
+          # The image is kubectl alone, with no shell, so each step is one command.
+          initContainers:
+            - name: delete-marked
+              image: {{ .Values.cleanup.image }}
+              args: [delete, pods, --selector, 'app.kubernetes.io/name=forgejo-runner,{{ $mark }}', --ignore-not-found, --wait=false]
+              {{- include "forgejo-runner.cleanupContainer" . | nindent 14 }}
+          containers:
+            - name: mark-finished
+              image: {{ .Values.cleanup.image }}
+              args: [label, pods, --selector, app.kubernetes.io/name=forgejo-runner, --field-selector, 'status.phase!=Pending,status.phase!=Running,status.phase!=Unknown', '{{ $mark }}=true', --overwrite]
+              {{- include "forgejo-runner.cleanupContainer" . | nindent 14 }}
+          volumes:
+            - { name: home, emptyDir: { sizeLimit: 64Mi } }
+{{- if .Values.networkPolicy.enabled }}
+{{- $cidrs := .Values.cleanup.apiServerCIDRs }}
+{{- $port := .Values.cleanup.apiServerPort | int }}
+{{- $service := lookup "v1" "Service" "default" "kubernetes" }}
+{{- $slice := lookup "discovery.k8s.io/v1" "EndpointSlice" "default" "kubernetes" }}
+{{- if not $cidrs }}
+{{- range ($slice.endpoints | default list) }}{{- range .addresses }}{{- $cidrs = append $cidrs (printf "%s/%s" . (ternary "128" "32" (contains ":" .))) }}{{- end }}{{- end }}
+{{- end }}
+{{- if not $port }}
+{{- range ($slice.ports | default list) }}{{- $port = .port | int }}{{- end }}
+{{- end }}
+---
+# The cleanup pod also gets forgejo-runner's rules, which apply to every pod here.
+# Traffic to the API's Service may be matched before or after it is sent on to an API
+# server, depending on the network plugin, so both are allowed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo-runner.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  policyTypes: [Egress]
+  egress:
+    {{- with $service }}
+    - to:
+        {{- range .spec.clusterIPs }}
+        - ipBlock: { cidr: {{ printf "%s/%s" . (ternary "128" "32" (contains ":" .)) | quote }} }
+        {{- end }}
+      ports:
+        {{- range .spec.ports }}
+        - { protocol: TCP, port: {{ .port }} }
+        {{- end }}
+    {{- end }}
+    {{- if and $cidrs $port }}
+    - to:
+        {{- range $cidrs }}
+        - ipBlock: { cidr: {{ . | quote }} }
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: {{ $port }} }
+    {{- end }}
+{{- end }}
+{{- end }}

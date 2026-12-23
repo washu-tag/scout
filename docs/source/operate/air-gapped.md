@@ -321,7 +321,7 @@ Harbor acts as a transparent caching proxy for container registries:
 
 ### Squid Forward Proxy
 
-Squid is installed as a system service on the staging node to provide outbound HTTPS access for services on the air-gapped production cluster that need to reach external APIs: Keycloak's calls to external identity providers (IdPs), cert-manager's ACME certificate requests, and notebooks' and Open WebUI's calls to model gateways.
+Squid is installed as a system service on the staging node to provide outbound HTTPS access for services on the air-gapped production cluster that need to reach external APIs: Keycloak's calls to external identity providers (IdPs), cert-manager's ACME certificate requests, notebooks' and Open WebUI's calls to model gateways, and Forgejo's repository imports and pull mirrors.
 
 **How it works:**
 
@@ -337,6 +337,7 @@ Squid is installed as a system service on the staging node to provide outbound H
 | 3128 (`squid_port`) | Keycloak | `login.microsoftonline.com` and `graph.microsoft.com` when `keycloak_microsoft_client_id` is set; `github.com` and `api.github.com` when `keycloak_gh_client_id` is set; plus `squid_extra_allowed_domains` |
 | 3129 (`squid_acme_port`) | cert-manager | The Let's Encrypt ACME hosts and your acme-dns host, when `tls_mode: cert_manager` |
 | 3131 (`squid_llm_port`) | Notebooks, Open WebUI | `squid_llm_domains` |
+| 3132 (`squid_forgejo_port`) | Forgejo, for repository imports and pull mirrors | `squid_forgejo_domains` |
 
 Squid opens a port only when its allowlist has domains.
 
@@ -357,6 +358,20 @@ staging:
 
 A model gateway listed in `squid_extra_allowed_domains` before Squid had separate ports must move to `squid_llm_domains`; `make install-staging` warns when `squid_extra_allowed_domains` is set and `squid_llm_domains` isn't.
 
+**Forgejo repository imports and pull mirrors:**
+
+Forgejo imports and mirrors repositories from GitHub only, and never pushes to it. To allow them on an air-gapped site, list GitHub's domains for Forgejo's port, then set the Forgejo chart's `importProxy.url` to that port and `networkPolicy.importProxyCIDRs` to the staging node's addresses:
+
+```yaml
+staging:
+  vars:
+    squid_forgejo_domains:
+      - .github.com
+      - .githubusercontent.com
+```
+
+A leading dot allows the domain and its subdomains. With the list empty, the port stays closed, and imports and mirror syncs fail.
+
 **Allowed clients:**
 
 Squid serves only the production cluster's nodes; pods reach Squid from their node's IP. `make install-staging` finds each `k3s_cluster` node's address by running `ip route get` on it towards the staging node, so the cluster's machines must be reachable over SSH, though k3s needn't be installed yet. If a node can't be reached, the deploy stops and names it. After adding a node or changing a node's IP, rerun `make install-staging`; until then Squid refuses that node, and its log shows `TCP_DENIED` from the node's new address.
@@ -373,7 +388,7 @@ staging:
 
 **Network requirements:**
 
-Production cluster nodes must be able to reach the staging node on each port Squid opens (TCP): 3128, plus 3129 when cert-manager uses ACME and 3131 when `squid_llm_domains` is set. Add these to the network connectivity requirements alongside the existing Harbor registry access.
+Production cluster nodes must be able to reach the staging node on each port Squid opens (TCP): 3128, plus 3129 when cert-manager uses ACME, 3131 when `squid_llm_domains` is set and 3132 when `squid_forgejo_domains` is set. Add these to the network connectivity requirements alongside the existing Harbor registry access.
 
 (staging-guard)=
 ### Staging Guard
@@ -390,6 +405,8 @@ Every pod reaches Squid from its node's address, so Squid can't tell pods apart.
 | Grafana | Harbor (443), for its plugins |
 
 Squid keeps a port closed when its allowlist is empty. Image pulls are made by the nodes, not pods, so they need no port.
+
+NetworkPolicies add up, so in a namespace whose own policies limit egress more tightly, the guard would widen them to everywhere but the staging node. A Pluggable App whose chart limits egress for every pod in its namespace, as Forgejo's and its runners' do, sets `own_egress_policy: true` in its `pluggable_apps` entry, and its namespace gets no guard. Its chart then decides which staging ports its pods reach, such as Squid's Forgejo port.
 
 **Staging node addresses:** the guard has to block every address pods could reach the staging node at, not just the one its names resolve to. The deploy blocks, and prints:
 
