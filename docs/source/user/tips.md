@@ -83,6 +83,11 @@ The **Terminal** option opens a full-window terminal instead. It runs in a tmux
 session that keeps running if you close the tab, so you can reopen it and pick up
 where you left off.
 
+If your site runs XNAT, picking **Research** under **Data** gives your server an XNAT token
+for your account in `XNAT_USER` and `XNAT_PASS`, so xnatpy connects without your password:
+`xnat.connect(os.environ["XNAT_HOST"], user=os.environ["XNAT_USER"],
+password=os.environ["XNAT_PASS"])`. The token stops working when your server stops.
+
 The Claude Code extension, the Claude Code CLI (`claude`), and the
 [Codex CLI](https://github.com/openai/codex) (`codex`) are preinstalled. Point them at
 an LLM gateway your organization provides. Their settings live in your home directory,
