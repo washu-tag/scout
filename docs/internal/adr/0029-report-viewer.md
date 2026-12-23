@@ -1,7 +1,7 @@
 # ADR 0029: Report Viewer Service for Chat
 
 **Date**: 2026-07-07
-**Status**: Accepted (partially superseded by [ADR 0046](0046-trino-for-pluggable-apps.md), amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md))
+**Status**: Accepted (partially superseded by [ADR 0046](0046-trino-for-pluggable-apps.md))
 **Decision Owner**: TAG Team
 **Supersedes**: Open WebUI's Trino-access parts of ADR 0019, ADR 0020, and ADR 0022 (the MCP Trino tool, openwebui_mcp_svc, and the interim PASSWORD authenticator)
 
@@ -62,7 +62,7 @@ There are two inbound callers and one outbound Trino pattern.
 
 Both resolve to the same `User`, but are trusted differently. The bearer is cryptographically verified against Keycloak's JWKS, so a forged or tampered token is rejected no matter which pod sends it. The header can't be verified. `X-Auth-Request-Preferred-Username` is plaintext, only as trustworthy as its sender, and NetworkPolicy lets the OWUI and Prometheus pods reach `/api` directly, so either could send a forged username with no token (OWUI most of all, since it can run tool-driven server-side code). report-viewer therefore honors the header only when the request also carries `X-Report-Viewer-Gateway`, a secret Traefik injects at the ingress. A pod can't obtain that secret without passing through oauth2-proxy, which overwrites the username with the caller's real identity, so no caller can hold both a forged name and the secret. NetworkPolicy is defense-in-depth, not the gate.
 
-In aws mode (ADR 0035) there is no oauth2-proxy or Traefik, so the browser path has neither the header nor the secret. The ALB authenticates the browser against Keycloak itself, reusing the `oauth2-proxy` client, and forwards the user's access token in `X-Amzn-Oidc-Accesstoken`. Setting `REPORT_VIEWER_FORWARDED_TOKEN_HEADER` to that header makes report-viewer validate the token exactly like a bearer, which is why the `oauth2-proxy` client also carries the `report-viewer-audience` scope. It is unset by default. (Amended by ADR 0051: on aws, a proxy, the guard (`app-login-guard`), between the ALB and report-viewer checks that the ALB names the user who is signed in to Scout now. Report-viewer still reads the ALB's token header.)
+In aws mode (ADR 0035) there is no oauth2-proxy or Traefik, so the browser path has neither the header nor the secret. The ALB authenticates the browser against Keycloak itself, reusing the `oauth2-proxy` client, and forwards the user's access token in `X-Amzn-Oidc-Accesstoken`. Setting `REPORT_VIEWER_FORWARDED_TOKEN_HEADER` to that header makes report-viewer validate the token exactly like a bearer, which is why the `oauth2-proxy` client also carries the `report-viewer-audience` scope. It is unset by default.
 
 **Outbound.** Report-viewer follows the impersonation pattern from ADR 0022, same as Superset and Voila. It authenticates to Trino as `report_viewer_svc` (a confidential Keycloak client with `trino-audience` in `defaultClientScopes`), mints a Bearer via `client_credentials`, caches it in-process, and refreshes when ⅕ of the lifetime remains (ADR 0024 ratio, single-flight under a lock). Every Trino call goes out as `Authorization: Bearer <svc-token>` plus `X-Trino-User: <user.sub>`. OPA's service-principal set grants `report_viewer_svc` `ImpersonateUser`; the per-user row filters and column masks evaluate against the impersonated identity. JWT pass-through is not used because report-viewer has no fresh-user-token custodian; impersonation is the established fallback for services in that position.
 

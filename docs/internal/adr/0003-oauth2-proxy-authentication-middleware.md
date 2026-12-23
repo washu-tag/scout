@@ -1,10 +1,8 @@
 # ADR 0003: OAuth2 Proxy as Authentication Middleware
 
 **Date**: 2025-10-29  
-**Status**: Accepted (amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md))  
+**Status**: Accepted  
 **Decision Owner**: TAG Team
-
-**Amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md).** A proxy, the guard (`app-login-guard`), sits between the OAuth2 Proxy check and each service, and discards a service's own session when that session was made for another user or other groups. The OAuth2 Proxy cookie ends with the browser. Services still keep their own sessions.
 
 ## Context
 

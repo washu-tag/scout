@@ -84,9 +84,10 @@ Add this middleware stack to any new service ingress to enable authentication wi
 - MinIO console: `/api/` (the UI reads the JSON 401 to detect a lapsed login)
 - Open WebUI: `/api/`, `/ollama/`, `/openai/`, `/cache/` (the UI re-runs the OAuth login when its JWT is rejected)
 
-> **Planned change.** [ADR 0051](adr/0051-app-logins-follow-the-scout-sign-in.md) (Proposed) puts one proxy, the guard (`app-login-guard`), between the edge and the services. The middleware stack
-> stays, and runs before the guard. Each service's Ingress moves to the guard's namespace. The guard compares the user and
-> groups of the service's own login with the current sign-in on every request. This page describes Scout without the guard.
+> **Planned change.** [ADR 0051](adr/0051-app-logins-follow-the-scout-sign-in.md) (Proposed) lets the launchpad clear each service's own login in the
+> browser at Sign out and after each new sign-in, through one path on every service host. The middleware stack
+> stays, and the `/api/` paths of Grafana and Superset join the list above. This page describes Scout
+> without that change.
 
 ## Components
 

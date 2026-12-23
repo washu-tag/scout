@@ -1,10 +1,8 @@
 # ADR 0012: Security Scan Response and Hardening
 
 **Date**: 2026-02  
-**Status**: Proposed (amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md))  
+**Status**: Proposed  
 **Decision Owner**: TAG Team
-
-**Amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md).** The OAuth2 Proxy cookie of Appendix A ends with the browser, and Keycloak's session limit ends the sign-in after 8 hours.
 
 ## Context
 
@@ -478,7 +476,7 @@ docker run -v $(pwd)/zap:/zap/wrk/:rw \
     --hook /zap/wrk/auth-hook.py
 ```
 
-The cookie is valid for 8 hours (default `oauth2_proxy_cookie_expire`). (Amended by ADR 0051: Keycloak's session limit sets the 8 hours.)
+The cookie is valid for 8 hours (default `oauth2_proxy_cookie_expire`).
 
 ### TLS Testing
 

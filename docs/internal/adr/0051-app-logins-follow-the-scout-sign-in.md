@@ -3,274 +3,240 @@
 **Date:** 2026-12
 **Status:** Proposed
 **Decision Owner:** TAG Team
-**Supersedes:** the part of ADR 0039 that removed the groups mapper and `X-Auth-Request-Groups`
-**Amends:** ADRs 0003, 0012, 0026, 0029, 0035 and 0042, each with a note that names ADR 0051
+**Amends:** ADRs 0035 and 0042, each with a note that names ADR 0051
+
+**Open question:** On AWS, each app host needs its own ALB group (section "The clear route"). On EKS Auto Mode, every
+app host therefore moves once to a new Application Load Balancer (ALB), with a short interruption. Is that acceptable
+for every AWS site?
 
 ## Context
 
-A user signs in to Scout once, through Keycloak. The **launchpad** is Scout's start page and shows
-most apps inside a frame (ADR 0042). The **edge** checks every browser request: Traefik with
-oauth2-proxy on-prem, an Application Load Balancer (ALB) on AWS.
+A user signs in to Scout through Keycloak. The **Scout sign-in** is the session that starts then. The **launchpad** is
+Scout's start page and shows the apps inside frames (ADR 0042). The **edge** is the proxy in front of Scout that checks
+every browser request: Traefik with oauth2-proxy on-prem, an ALB on AWS. The edge and the launchpad each keep a session
+of their own.
 
-Behind the edge, most apps keep an **app login** of their own. The edge only decides whether a user
-may enter. An app also needs to know who the user is and which roles the user has, so the app asks
-Keycloak itself and remembers the answer (ADR 0003), usually in a cookie. Each app sets its own lifetime
-for its app login, separate from the Scout sign-in. Scout wants one rule for all apps: an app login is
-valid only while it matches the current Scout sign-in.
+Behind the edge, most apps also keep an **app login**, usually in a cookie on the app's host (ADR 0003). Each app sets
+its own lifetime for its app login, so an app login can stay in the browser after its Scout sign-in has ended. Scout
+wants one rule for all apps: an app login does not outlive its Scout sign-in. Section "Consequences" lists the
+exceptions.
 
 Requirements:
 
-1. An app answers only for the **current sign-in**: the user signed in to Scout in this browser, with
-   that user's Keycloak groups. Section Consequences lists the exceptions.
-2. After Sign out, or when another user signs in, an app stops answering for the old user at the next
-   request.
-3. When a Keycloak group changes or the Keycloak session ends, an app follows within 5 minutes. The
-   user does not have to sign out and in again. Scout's access tokens have the same delay.
-4. When Scout replaces an app login, the user does not have to sign in again, as long as the browser stays
-   open and the Keycloak session is alive.
-5. For a request that matches the current sign-in, the check adds no Keycloak call, except once a
-   minute per Keycloak session and guard replica on AWS.
-6. One rule covers every app, on-prem and on AWS, with as few new services as possible.
-7. Requirement 1 also holds when a user edits, copies or restores cookies in the browser.
+1. After a user signs in to Scout, every app that the launchpad opens signs in as that user.
+2. Requirement 1 also holds when the previous Scout sign-in expired, or ended without Sign out.
+3. The user does not have to enter a password again for each app.
+4. When clearing an app login fails, Scout does not open that app with the old app login.
+5. One rule covers every app, on-prem and on AWS, without a new service and without a change to the apps' code.
+
+A Keycloak group change reaches an app at the next Scout sign-in. Scout's Keycloak realm ends a session after 8 hours by
+default, which limits the delay.
 
 ## Decision
 
-On every app request, Scout compares the user and groups that the app login was made for with the
-user and groups of the current sign-in. When they differ, Scout discards the app login, and the app
-signs the current user in through Keycloak without a password.
+The launchpad **clears** the app logins at Sign out, and after every new Scout sign-in before the launchpad opens an
+app. To clear an app host means to delete that host's cookies in the browser and, when the user changed, that host's
+browser storage. The app then finds no app login and signs the current user in through Keycloak, without a password.
 
-### The guard
+### The clear route
 
-The **guard** (`app-login-guard`) is one small new service, a proxy between the edge and the apps. The guard does not
-sign users in and does not decide roles. The code of the apps does not change.
-
-```
-On-prem:  browser → Traefik (oauth2-proxy check) → guard → app
-AWS:      browser → ALB (OIDC login)             → guard → app
-```
-
-The guard runs in one namespace, `scout-core`. An Ingress can name only a Service in its own
-namespace, so each app gets a new Ingress there, and the app's own Ingress is removed. The
-guard answers 403 for an app without an entry in the guard's configuration. The ALB keeps TLS, the OIDC login
-and the deep-link rules, which open a service's page inside the launchpad (ADR 0042).
-
-The guard trusts the edge's headers. On-prem, a NetworkPolicy therefore lets only Traefik reach the guard. On AWS,
-the guard refuses a request without a valid signature of the ALB (`x-amzn-oidc-data`). Health checks and metrics have a
-separate port, which serves no app, needs no signature, and admits the load balancer's health check and Prometheus. The apps get no
-new NetworkPolicies; an app that already has one admits the guard instead of Traefik. XNAT's bearer-token route
-(ADR 0026) does not pass through the guard, because that route drops all cookies.
-
-### Sealed cookies
-
-A **sealed cookie** is an app's cookie that the guard has encrypted together with its **owner**. The owner is the
-user who was signed in when the app set the cookie: the Keycloak user ID and a hash of the user's groups. The hash
-keeps the cookie small, and the guard only needs to know whether the groups changed. The sealed cookie also names the
-app host, so the cookie works only for that app, and holds the cookie's Path and Domain, so the guard can delete the cookie.
+A browser lets only an app's own host delete that host's cookies. Each app host therefore gets the **clear route**: the
+path `/.scout/clear-login`, which the edge sends to the launchpad server instead of the app.
 
 ```
-Grafana answers:   grafana_session = abc123
-Browser stores:    grafana_session = <encrypted: abc123, Alice, groups hash, grafana host>
-Next request:      the owner matches the current sign-in, so Grafana receives abc123
+launchpad page in the browser  --POST-->  grafana.<scout host>/.scout/clear-login
+                                          edge -> launchpad server
+                               <--------  "delete these cookies, clear this host's browser storage"
 ```
 
-- The guard's configuration has two lists of cookies for each app. The guard seals the **login cookies**. The guard does
-  not touch the **unsealed cookies**, because the app does not accept them as a sign-in.
-- The second list exists so that the guard can recognize an unknown cookie, for example after an app upgrade. An unknown
-  cookie can be a new login cookie, so the guard seals the cookie and raises an alert, until someone adds the cookie to
-  one of the lists.
-- The guard removes a cookie from the request when the cookie is not listed as unsealed, and is not
-  sealed or cannot be decrypted.
-- On each app host, the guard also sets an **owner marker**: a sealed cookie that holds no app cookie, only the owner.
-  The owner marker covers app logins in browser storage, and gives no access. The owner marker stays in the
-  browser for 400 days, because browser storage also outlives the sign-in.
-- The guard uses AES-256-GCM, with a list of keys in a Kubernetes Secret and a separate derived key per host and kind
-  of cookie. A new key first reaches every replica, and only then seals cookies, so a key change does
-  not interrupt open work. On a page load, the guard seals the owner marker again with the newest key. An old key
-  stays for reading only. When an old key is removed, a user loses, once, the browser
-  storage of each app that the user has not opened since the key change.
-  A sealed app cookie is too old for a page load 8 hours after the app login started, and for any other request
-  after 16 hours. A user who signs in again shortly before the 8 hours can then still save open work.
-- The guard needs no database, because the owner is inside the cookie.
+- **The call comes from the browser**, because only an answer to the browser can delete the browser's cookies. The
+  launchpad's Content-Security-Policy gets `connect-src 'self' https://*.<scout host>`.
+- **CORS.** The answer carries `Access-Control-Allow-Origin` with the launchpad's exact origin, from the launchpad's
+  configuration, and `Access-Control-Allow-Credentials: true`. Without these headers the browser hides the answer, and
+  the launchpad would count every clear as failed. The `POST` has no custom header, so the browser sends no preflight
+  request.
+- **Cookies.** The answer expires every cookie that the browser sent, with `Path=/` and `Secure`. A cookie that an app
+  upgrade renames is therefore cleared too. Two kinds of cookies are named in the launchpad: JupyterHub's, which have
+  other paths, and the ALB's, which the ALB may hold back.
+- **Browser storage.** Temporal keeps its login in the browser storage. The answer therefore carries `Clear-Site-Data:
+  "cache", "storage"` when the launchpad page asks for it: when the user changed since the last complete clear, or when
+  the last user is unknown. `Clear-Site-Data: "cookies"` is never sent, because a browser applies that value to the
+  whole registered domain, which can hold websites outside Scout.
+- **No sign-in check.** The route must also work when nobody is signed in. The launchpad server accepts only a `POST`
+  whose `Origin` header is the launchpad, so another website cannot clear a user's app logins.
+- **Not on the hosts of Keycloak, oauth2-proxy or the launchpad.** oauth2-proxy's cookie belongs to the whole Scout
+  domain, so the browser sends that cookie to app hosts too. The answer names only app hosts as cookie domain, never the
+  whole Scout domain, and therefore does not delete the oauth2-proxy cookie.
 
-A **page load** is a request for a whole page, also inside a frame. A **background request** is a
-request that a page's script sends.
+**On-prem**, one Traefik IngressRoute in the launchpad's namespace covers all app hosts, including JupyterHub's hosts
+per user. Its priority is above `open-in-launchpad`, the Traefik route that sends app links to the launchpad.
 
-| Case | Page load | Background request, form POST, new WebSocket |
-|---|---|---|
-| The owner marker and every sealed cookie name the current sign-in | pass | pass |
-| The owner marker is missing or cannot be decrypted, or the owner marker or a sealed cookie names another owner, or a sealed app cookie is too old | discard the app login (a single wrong cookie: see below) | 409 |
-| AWS: nobody signed in | redirect to the Scout sign-in; 440 inside a launchpad frame | 440 |
+**On AWS**, the launchpad's namespace gets one Ingress per app host, without the OIDC login, for the clear route only.
 
-When the owner marker names the current sign-in and only one sealed cookie does not, a page load loses just that
-cookie, and the app login stays.
+- **One ALB group per app.** Both the app's Ingress and the launchpad's Ingress for that host must be on the same ALB,
+  which an **ALB group** does. Each app keeps an ALB of its own, because some settings of an ALB apply to all of its
+  hosts, for example the framing header that a site sets for Temporal or XNAT. EKS Auto Mode ignores the annotation
+  `alb.ingress.kubernetes.io/group.name`, which Scout's Ingresses set today, and reads `group.name` only from the
+  IngressClassParams. Each app host therefore gets an IngressClass of its own there.
+- **Rule order.** The clear route must come before the app's own rules, through a lower `group.order`. A test must still
+  show that EKS Auto Mode follows `group.order`.
+- **ALB cookies.** The ALB keeps a login per host in the cookies `AWSELBAuthSessionCookie-0` to `-3`. The answer expires
+  all four on the app host.
+- **A public path without a login.** A site whose cluster policy refuses a public Ingress without a login must allow
+  these Ingresses.
+- An app host without such an Ingress cannot be cleared, so the launchpad does not open that host.
 
-409 tells the page that the app login belongs to another user or other groups. 440 tells the page that nobody is
-signed in; the launchpad already uses 440 for that.
+### When the launchpad clears
 
-**Discarding an app login.** The guard sends the page load to the app without the sealed cookies, so
-the app starts a new sign-in. In the answer, the guard expires the old sealed cookies and sets a new owner
-marker. When the old owner marker names another user, is missing or cannot be decrypted, the guard also clears
-the host's browser storage and browser cache (`Clear-Site-Data: "cache", "storage"`). For the same user, after a
-group change or after 8 hours, the storage stays, so the user keeps an app's preferences and drafts. The
-exception is an app with the rule **check** (below): its login is in the storage, so every discard clears the storage.
+- **After every new Scout sign-in.** The launchpad stores an ID for each sign-in in its session, and keeps a **clear
+  marker**: an encrypted `HttpOnly` cookie on the launchpad's host with the sign-in ID, the last user, and the clears
+  that failed. When the marker does not name the current Scout sign-in, the launchpad clears every app host in its
+  catalog (the list of apps, ADR 0034), also the hosts of apps that this user cannot see. The launchpad writes the
+  marker before it shows the first frame. The marker stays for 400 days, so the launchpad still knows months later whose
+  browser storage remains.
+- **When the edge and the launchpad name different users.** One of the two sessions can outlast the other, for example
+  after a browser restart. The launchpad opens no app before it has compared the two users, and compares them again
+  every minute. When they differ, both sessions end and the user signs in again, which clears the app hosts.
+  - On-prem, the launchpad compares the username with `X-Auth-Request-Preferred-Username`, and ends both sessions with
+    the launchpad's Sign out, which already ends the oauth2-proxy session.
+  - On AWS, the launchpad compares the Keycloak user ID with `x-amzn-oidc-identity`. The launchpad server first expires
+    the four ALB cookies on its own host, and then goes to Keycloak's logout. Without that step, the ALB would keep the
+    old user, and the two users would differ again after each sign-in. Sign out on AWS does the same.
+- **At Sign out.** The launchpad removes its frames, clears the app hosts for at most 5 seconds, and then ends the Scout
+  sign-in. A failed clear does not stop Sign out, because the next Scout sign-in clears again.
+- **For a host outside the catalog**, which the launchpad's `/open` path can also show in a frame: before the launchpad
+  first opens that host in each Scout sign-in, always with the browser storage, because the marker does not record such
+  hosts.
 
-**Browser cache.** The guard sets `Cache-Control: no-store` on every page, and on every answer that the app marks
-as `private` or sends without a caching rule. Any other answer gets `no-cache`, unless the app marks the answer
-as `public` or `immutable`. The browser then asks the guard before showing a stored answer.
+**Failure.** The launchpad tries to clear a host three times. When the clear still fails, the launchpad does not open
+that app and shows a message with a Retry button. The other apps open. When the launchpad cannot read or write the clear
+marker, it opens no app and shows the same button. The marker keeps the name of the failed host, so a Retry or the next
+page load clears only that host.
 
-**Headers that carry a login.** The guard removes `Authorization` and `x-api-key`, which also stops API
-keys that a browser request sends in these headers. An app's entry can change this rule to:
+**Several tabs.** One tab clears at a time. Before clearing, the launchpad tells its other tabs to remove their frames.
+An open launchpad tab reloads when its sign-in ID is no longer the current one, so the tab does not keep showing the
+previous user.
 
-- **check**: the guard verifies the Keycloak token in the header, and answers 409 when the token names
-  another user or other groups. The guard removes a header whose token is expired or invalid;
-- **pass**: only for a header that the edge itself sets.
+### Every app opens through the launchpad
 
-**Open connections.** While a WebSocket or a streamed answer is open, the guard checks the current
-sign-in every minute, with the cookies from the request that opened the connection. The guard closes the
-connection when the user or groups differ, when nobody is signed in, or after 5 minutes without an
-answer from oauth2-proxy or Keycloak.
+The launchpad clears only when the launchpad is the way in. On-prem, the Traefik route `open-in-launchpad` already sends
+a bookmark or a link of an app to the launchpad (ADR 0042). On AWS, ADR 0042 leaves this redirect to each site. The
+redirect becomes **required** on AWS, and `deploy/base/edge-aws` adds the redirect to the Ingresses of Superset and
+Temporal, the two framed apps that Scout itself routes on AWS. The rules of ADR 0042 stay as they are, because each ALB
+still has only one app host.
 
-**401 on-prem.** The guard never answers 401, because the `oauth2-proxy-error` middleware then ends the
-sign-in for all of Scout. An app that answers 401 to a background request without an app login, such as
-Grafana, needs those paths on a route without that middleware, as Chat (Open WebUI) and Lake (the MinIO
-console) have today.
+### Background requests after a clear
 
-### Where the current sign-in comes from
+On-prem, the Traefik middleware `oauth2-proxy-error` answers every 401 of an app with oauth2-proxy's sign-in page, and
+loading that page ends the user's whole Scout sign-in. An app page that is still open after a clear has no app login, so
+its next background request can get a 401. In a local test, one such request of Grafana signed the user out of Scout. An
+open page that repeats its requests would do so after every sign-in.
 
-- **On-prem, from oauth2-proxy**, in the headers `X-Auth-Request-User` and `X-Auth-Request-Groups`.
-  oauth2-proxy renews both when a request arrives more than 4 minutes after the last renewal. The groups
-  need the Keycloak mapper that ADR 0039 removed, for the ID token only. The guard ignores the `role:`
-  entries that oauth2-proxy adds. The guard answers 403 when a header is missing. When no group is left, the groups
-  are unknown, for example because the mapper is missing: the guard answers 503 and raises an alert, because every
-  approved user has at least one group.
-- **On AWS, from a new cookie `__Secure-scout-current-user`**, because the ALB keeps a separate login per host. The
-  launchpad sets this signed cookie, with the Keycloak user ID and session ID, on every page it serves,
-  and deletes the cookie at Sign out. Superset's own logout deletes
-  the cookie too, and the guard passes this deletion and the ALB's own cookies unchanged. The guard reads the session and groups from Keycloak with a service
-  account (role `view-users`) and caches the answer for 1 minute per Keycloak session. When an owner differs, the guard reads
-  Keycloak again before discarding.
-- **On AWS, the guard also checks the ALB's user**, because the ALB keeps its own login per host, and Report
-  Viewer in mode `aws`, once it has an AWS route, reads the user from the ALB's token (ADR 0029). When the signed header `x-amzn-oidc-data` names another user, a
-  page load expires that host's ALB cookies and redirects once, so the ALB signs the current user in. Other
-  requests get 409.
-
-**The sign-in ends with the browser.** The Keycloak and launchpad cookies already do.
-
-- The oauth2-proxy setting `cookie_expire` changes from `8h` to `0`, and `__Secure-scout-current-user` also ends with
-  the browser. In an open browser, Keycloak still ends the session after 8 hours.
-- With `0`, oauth2-proxy stores session records in Valkey without an expiry, so a scheduled job sets a limit
-  of 24 hours on each record that has none.
-- On-prem, the launchpad compares its own user with `X-Auth-Request-User` on each page load and in its
-  session check every minute. When they differ, both sign-ins end and the user signs in again.
+- For the launchpad's own frames, removing the frames before the clear prevents that sign-out.
+- For an app page in a browser tab of its own, the `/api/` paths of Grafana and Superset move to a route without that
+  middleware, as Chat and the MinIO console have today. Both apps answered 401 in the local test. Temporal follows when
+  a test shows the same.
+- Data Explorer answers 440 instead of 401, which the middleware ignores. The background requests of JupyterHub and XNAT
+  are not tested yet.
 
 ### Per app
 
-The guard's configuration holds one entry per app. The entries are in the Scout repository, so every site uses
-the same ones. A site sets the hosts and can add entries for its own apps. An exception that a site makes to
-an entry needs a reason, and the guard reports the exception in a metric.
+"Tested" means a local test with two users in one browser, Chromium only: after the clear, the app signed the second
+user in.
 
-The table names the login cookies and the unsealed cookies found so far, in a local sign-in or in the source code. An
-app can have no login cookie, one or several. The guard also seals the short-lived cookies that an app uses only during
-its sign-in, such as Grafana's `oauth_state`; the table leaves these out. Two checks find a wrong
-list. The guard does not start when a cookie is in both lists. An automatic test sends only the unsealed cookies to each
-app, and fails when the app accepts them as a sign-in or sets a cookie that is in neither list. An app
-without an app login relies on the Scout sign-in alone. The column AWS shows which apps `deploy/base/edge-aws` routes today. An app that gets an
-AWS route later uses the same entry.
+| App | Where the app login is | Special handling | Tested |
+|---|---|---|---|
+| Analytics (Superset) | cookie `session` | none | yes |
+| Monitor (Grafana) | cookie `grafana_session` | none | yes |
+| Chat (Open WebUI 0.14.3) | cookies `token`, `oauth_session_id`, `oauth_id_token` | none | yes |
+| Orchestrator (Temporal UI) | cookie `refresh`, and browser storage | needs the browser storage cleared | yes |
+| Notebooks (JupyterHub) | `jupyterhub-hub-login` with path `/hub/`; `jupyterhub-user-<name>` with path `/user/<name>/` | the route expires these names with their paths, and `jupyterhub-session-id` with its domain | yes |
+| Lake (MinIO console) | cookies `token`, `idp-refresh-token` | none | first user cleared; the second test user has no MinIO access |
+| XNAT | cookie `JSESSIONID` | none | no |
+| Data Explorer | cookie `data_explorer_session` | none | no |
+| Report Viewer, dcm4chee's archive page | none; the edge decides | on AWS, the ALB's cookies | no |
 
-| App | Login cookies | Unsealed cookies | Extra rule | AWS |
-|---|---|---|---|---|
-| Analytics (Superset) | `session` | none found | none | yes |
-| Orchestrator (Temporal UI) | `refresh` | `_csrf`, and `user0`, `user1`, …, which hand the Keycloak token to the page after the sign-in. Temporal's server ignores them, and the guard checks the token that the page sends | `Authorization` and `Authorization-Extras`: check, because the page keeps its token in browser storage. The `temporal` Keycloak client needs a groups mapper. Temporal starts its sign-in by itself only with the setting `TEMPORAL_AUTH_REDIRECT_TO_PROVIDER` | yes |
-| Notebooks (JupyterHub) | `jupyterhub-hub-login`, and `jupyterhub-user-<name>` for each user server | `jupyterhub-session-id`, `_xsrf` | on-prem, each user server has its own host, so the entry needs a host pattern | no |
-| Report Viewer | no app login | none found | on-prem, `Authorization`: pass (ADR 0039) | no |
-| Monitor (Grafana) | `grafana_session` | `grafana_session_expiry` | none | no |
-| Chat (Open WebUI 0.14.3) | `token`, `refresh_token`, `oauth_session_id`, `oauth_id_token` | none found | older versions keep a token in browser storage and do not fit | no |
-| XNAT | `JSESSIONID` | `OPENID_AUTOLOGIN_TRIED`, `OPENID_NO_AUTOLOGIN`, `guest`, and six `SESSION_…` cookies for the timeout dialog of the page | refuse a session ID in the URL (`;jsessionid=`). With more than one replica, the guard must keep a browser on one replica, as Traefik's sticky cookie does today | no |
-| Data Explorer | `data_explorer_session` | none found | none | no |
-| Lake (MinIO console) | `token`, `idp-refresh-token` | none found | none | no |
-| dcm4chee | the archive UI has no app login | none found | the management console gets no route (below) | no |
+**JupyterHub keeps a second login per user**, in the cookie `jupyterhub-user-<name>`. On-prem, that cookie is on a host
+per user, `<name>.jupyter.<scout host>`. A site without JupyterHub's setting `subdomain_host` has the cookie on
+JupyterHub's main host, with path `/user/<name>/`. Clearing only the main host's own login is therefore not enough. The
+launchpad also clears the login of the last user in the clear marker and of the current user, on the host per user or
+with that path, according to a launchpad setting. The host and cookie name follow JupyterHub's own rule (its default
+`subdomain_hook`). A test must cover a username with `.`, `_` and `@`. The clear does not call JupyterHub, so a running
+notebook server keeps running.
 
-dcm4chee's management console uses the browser's own login prompt, which sends the login in the `Authorization`
-header, and the guard cannot seal that login. The console therefore gets no route through the edge, and
-administrators reach it with `kubectl port-forward`.
+A **Pluggable App** (an app that a site installs separately) is covered through its tile in the launchpad when its app
+login is in cookies with `Path=/` or in the browser storage. On AWS, it also needs its ALB group with a clear route, and
+the redirect.
 
-The launchpad has no guard, because the launchpad checks its own session. Orthanc, Harbor and Nexus are not
-behind the Scout sign-in. A **Pluggable App** (an app that a site installs separately) adds its own entry. A
-Pluggable App that keeps its app login in browser storage fits only when the app sends a Keycloak token.
-
-### Failure cases
+### Edge cases
 
 | Case | Result |
 |---|---|
-| Guard down | The edge answers 502 or 503 for every app. |
-| Keycloak down | On AWS, the guard uses its last answer for up to 5 minutes, then answers 503. On-prem, oauth2-proxy decides, as today. |
-| The guard cannot fetch the ALB's public key (AWS) | The guard keeps using the keys it has. For an unknown key, the guard answers 503 and raises an alert. The pods need outbound access to the AWS key endpoint. |
-| A guard pod is replaced | The pod takes no new requests and lets open uploads and downloads finish, up to a fixed limit: Traefik's upload limit of 1 hour on-prem, the ALB's deregistration delay on AWS. WebSockets close, and the page connects again. |
-| Encryption key lost | Every app signs its users in again, and the apps' browser storage is cleared. |
-| Open page sends a background request after a change | 409 until a page of that app is loaded again, in any tab. A page with the rule **check** gets 409 until that page itself has a new token. Scout shows no notice of its own. |
+| The same user signs in again | The app cookies are cleared, and each app signs the user in without a password. Browser storage stays, so the user keeps drafts and display settings. Unsaved text on an open app page is lost. |
+| The browser restarts | The edge's cookie (oauth2-proxy or ALB) can stay valid, as today, and the launchpad's session ends. The launchpad's next sign-in clears the app hosts, and the comparison of the two users finds a different user. |
+| The browser closes during a clear | The clear marker still names the old sign-in and no app was opened, so the next page load clears again. |
+| An answer that was under way sets an app cookie after the clear | The old app login could return. The launchpad removes the frames first, and clears a second time before it writes the clear marker. An app page in a tab of its own could still set such a cookie. |
+| An app is down | The clear works, because the launchpad server answers, not the app. |
+| Keycloak is down | Nobody can sign in, as today. |
 | The user changes while an app's sign-in is under way | The app shows a sign-in error. Opening the app again works. |
-| Keycloak has newer groups than the guard | The guard discards the app login once more when the guard sees the newer groups. Temporal's page gets 409 until then, for up to 5 minutes. |
-| A sealed cookie exceeds the browser's limit of 4,096 bytes | The guard logs an error and shows an error page, instead of a sign-in loop. |
-| The browser is set to reopen its last tabs | The browser can keep the cookies, so the user is still signed in after a restart. |
+| A browser without support for `Clear-Site-Data` | Cookies are cleared, browser storage is not, so Temporal could keep the old login. Scout supports only browsers with `Clear-Site-Data`. A test must cover Firefox and Safari. |
+
+### Rollout
+
+| Case | On-prem | AWS |
+|---|---|---|
+| First install | The clear route and the launchpad are installed together. | Each app host has its ALB group from the start. |
+| Existing site | First the `/api/` routes, the launchpad version with clearing off, and the clear route. Then clearing is turned on. | First the launchpad version with clearing off. Then, one app at a time, the ALB group, the clear route and the redirect. Then clearing is turned on. |
+| Rollback | A launchpad setting turns clearing off. The launchpad then deletes the clear marker, so the next activation starts with a full clear. The new routes can stay, because they work without clearing. | The same. The ALB groups stay. |
+
+When clearing is turned on, each user signs in to each app once more, without a password. The first clear also removes
+the apps' browser storage, such as drafts, because the launchpad does not know the last user yet. The same happens
+whenever the clear marker is lost.
 
 ## Consequences
 
-- A new app needs an entry in the guard's configuration, and its Ingress is in the guard's namespace.
-- The guard is in the path of every app request, so the guard needs replicas, monitoring and a load test.
-- Users sign in again after they close the browser.
-- A group change discards every app login of that user. Text that is typed on an open page and not yet saved is lost
-  at the reload. Browser storage stays, except for an app with the rule **check**.
-- An app upgrade can change how the app keeps its login or its data, and the guard cannot detect every such change.
-  Each upgrade must therefore pass an automatic test with two users in one browser. The test checks the unsealed cookies,
-  browser storage, answers marked `public`, and service workers (scripts that can answer page loads inside the browser).
-- An Ingress or a Traefik IngressRoute that points directly at an app skips the guard. A Kubernetes admission policy in the namespaces of Scout's
-  apps therefore refuses such a route, except for a short list of exceptions, such as Keycloak, the launchpad and XNAT's bearer-token route.
+- No new service, no new key, and no app traffic through a new component.
+- The launchpad becomes part of every sign-in. A failed clear blocks opening that app until a retry works.
+- Each new sign-in costs one short request per app host, and each app signs the user in again when it is opened.
+- The launchpad's page may now send requests to all Scout hosts. ADR 0042 allowed only the launchpad's own host.
+- An automatic test with two users in one browser will cover each app: Sign out, an expired sign-in, and a browser
+  restart. The test will also run when an app version changes.
+- On AWS nothing is tested yet: the ALB groups, the rule order, the ALB cookies and the redirect need a test on a real
+  ALB before the rollout.
 - Not covered:
-  - a person using the browser while another user is still signed in, and content already on the screen;
-  - an old page of the previous user in another tab. After the next user opens the same app, requests from the old page
-    run as the next user, so an unsaved edit can be saved under the next user's name. The old page gets no access
-    as the previous user. An app with the rule **check** refuses such requests while the page sends the old token;
-  - a copy of another user's Scout sign-in itself;
-  - role changes that leave the user's groups the same;
-  - the launchpad's own admin view and app tiles, which change at the next sign-in, as today (ADRs 0025 and
-    0034). The delay affects only what the launchpad shows: Keycloak checks the group on each admin action;
-  - an open connection, for up to about a minute after Sign out;
-  - a group that a user has for less than 8 hours: an app login made in the first minutes can keep the role for
-    up to 16 hours. Closing this gap would need a Keycloak service account on-prem;
-  - a Keycloak session that belongs to another user than the current sign-in: an app login made then can
-    belong to the Keycloak user. On-prem, the launchpad's comparison ends this state within a minute while
-    its tab is visible;
-  - a Pluggable App that keeps its own Ingress, until the app moves behind the guard;
-  - a login that an app accepts in the URL, unless the app's entry refuses it, as for XNAT. JupyterHub accepts an
-    API token in the URL of a WebSocket (`?token=`);
+  - JupyterHub's login per user from before the first clear, or from before the clear marker was lost, because the
+    launchpad does not know the earlier users. This login expires after 14 days, JupyterHub's default;
+  - an app login that somebody copied out of the browser, because clearing does not end the login on the app's server;
+  - a person who uses the browser while another user is still signed in, and content already on the screen;
+  - an app page of the previous user in a tab of its own. After the clear, its requests fail, or run as the next user
+    once that user opens the same app;
+  - a request from an app page that is already open, sent before the clear has run;
+  - a browser that sends no `Sec-Fetch` headers, because the redirect to the launchpad needs them;
+  - dcm4chee's management console, which uses the browser's own login prompt;
+  - Orthanc, Harbor and Nexus, which are not behind the Scout sign-in;
   - requests without a browser login (XNAT bearer tokens, S3, in-cluster calls).
 
 ## Alternatives considered
 
-- **Clear the app logins at Sign out or sign-in** (by calling every app's logout). No new service. Rejected: one
-  failed cleanup leaves the app login in place, and group changes are not covered.
-- **One guard per app namespace.** Each app's Ingress could stay in place. Rejected: the apps are in six
-  namespaces, so Scout would run six guards, each with its own copy of the encryption key, instead of one.
-- **Label cookie.** The guard only answers yes or no to Traefik, and a separate signed cookie records the owner.
-  App traffic then skips the guard on-prem. Rejected: the label is not tied to the login cookie, so requirement 7
-  fails, and AWS needs a proxy anyway.
-- **Sign the app's cookie instead of encrypting it.** Smaller cookies. Rejected: the app's own cookie value stays
-  readable, and works on any route that skips the guard.
-- **App cookies kept on the server.** As strong as sealed cookies, with small cookies in the browser. Rejected: every app request
-  would depend on Valkey, which would also hold every app login.
-- **Keycloak front-channel or back-channel logout.** Every app must implement the receiving side, and Keycloak does
-  not announce group changes.
-- **Apps take the user from the edge and keep no app login.** Several apps cannot (ADR 0003).
-- **Shorter app sessions, or a check inside each app.** The first only shortens the delay. The second means a patch
-  for every third-party app.
-- **On AWS, Traefik or oauth2-proxy in front of the guard.** One login design for both edges. Rejected: one or two
-  more services, and every AWS site would move to a new login.
-- **On AWS, only the ALB's login as the current sign-in.** No launchpad cookie is needed. Rejected: the ALB
-  keeps a login per host and checks that login with Keycloak only about every 5 minutes, so an app host could
-  still name the previous user after another user signs in. Requirement 2 allows no delay for a change of user;
-  the 5 minutes of requirement 3 apply only to the same user's groups and session.
+- **On AWS, one shared ALB for all apps.** Fewer ALBs. Rejected: settings such as the framing header of one app would
+  apply to every app, and one fault would affect all apps.
+- **A guard: a proxy that checks every app request** and compares the user of the app login with the current sign-in.
+  Covers group changes within minutes, copied cookies and open tabs too. Rejected for now: a new service in the path of
+  every app request, an encryption key, and a move of every app's Ingress. The guard remains an option when group
+  changes, copied cookies or open tabs become requirements.
+- **Call each app's own logout.** Ends the login on the app's server too. Rejected: each app needs its own logout call,
+  a logout can fail when the app is down, some logouts end the Keycloak session, and JupyterHub's logout stops running
+  notebook servers.
+- **Clear only at Sign out.** Rejected: does not cover a sign-in that expired or a closed browser (requirement 2).
+- **Keycloak front-channel or back-channel logout.** Would also cover a logout from an app's own menu. Rejected: every
+  app must implement the receiving side. A back-channel call reaches the app's server and not the browser, and a
+  front-channel logout needs an open browser page at the moment the session ends, so an expired session is not covered.
+- **`Clear-Site-Data: "cookies"` from the launchpad's host.** One answer instead of a route per host. Rejected: also
+  deletes cookies of websites outside Scout under the same registered domain.
+- **Apps take the user from the edge and keep no app login.** Rejected: several apps cannot (ADR 0003).
+- **Shorter app logins.** Rejected: only shortens the time in which an old app login remains.
 
 ## Related
 
-- ADR 0003 (oauth2-proxy and app logins), ADR 0026 (XNAT), ADR 0029 (Report Viewer), ADR 0035 (modes `on-prem` and
-  `aws`), ADR 0039 (groups mapper), ADR 0042 (launchpad frames)
+- ADR 0003 (oauth2-proxy and app logins), ADR 0034 (launchpad catalog), ADR 0035 (modes `on-prem` and `aws`), ADR 0042
+  (launchpad frames and links)
