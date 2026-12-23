@@ -499,6 +499,12 @@ If an initialized site uses a rejected password, rotate it through XNAT's admin
 UI or REST API and update inventory to match before rerunning provisioning.
 Editing the first-boot seed does not rotate the existing administrator account.
 
+After each deploy the role gives `admin` XNAT's `non_expiring` role when it lacks
+it. XNAT expires local passwords, by default a year after they are set, and then
+redirects the account's API calls to its change-password page, which would stop
+the role's own calls. An `admin` whose password has already expired gets the same
+redirect, so change its password in XNAT before the deploy.
+
 > **Set `enable_xnat` AND `xnat_plugins` in `all.vars`, not a cluster group.** In
 > air-gapped deployments the staging Nexus role derives one `scout-maven` Maven
 > proxy per distinct coordinate-plugin `repo_url` (from the shared plugin list,
