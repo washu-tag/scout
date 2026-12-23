@@ -1,4 +1,4 @@
-# ADR 0050: Forgejo for Code and Image Builds
+# ADR 0051: Forgejo for Code and Image Builds
 
 **Date:** 2026-11
 **Status:** Proposed.
@@ -198,9 +198,8 @@ Forgejo opens framed beside the rail with deep links (ADR 0042).
   upstream changes. Pull mirrors are on instead, with the push-mirror API blocked.
 - **A Claude skill for builds.** Not needed. Claude can use the REST API directly.
 - **git from laptops with a Scout token.** Built and tested on dev02 in December
-  2026, then deferred: the team chose to keep git inside the cluster for now. The
-  work is on the `feat/forgejo-main` branch (commits `c11ee503`, `53bb9326`) for when
-  it comes back. What was tested:
+  2026, then deferred: the team chose to keep git inside the cluster for now. What
+  was tested:
   - *A token page* on Forgejo's host, behind oauth2-proxy, issuing a short Keycloak
     token (public client, PKCE, no refresh token, audience `forgejo` only) to paste
     as git's password. Clone and push worked; the git gate's group check, revoking a

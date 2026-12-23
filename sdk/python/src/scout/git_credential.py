@@ -1,5 +1,5 @@
 """git credential helper for Scout's Forgejo in notebooks: sends the user's Scout
-token from JupyterHub as the password, which Forgejo's git gate checks (ADR 0050).
+token from JupyterHub as the password, which Forgejo's git gate checks (ADR 0051).
 
 The user name is always `scout`: Traefik sends a Basic credential to the git gate only
 when it starts with `scout:` and a JWT, and the gate names the user from the token.
