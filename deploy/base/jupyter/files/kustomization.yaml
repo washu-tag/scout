@@ -46,6 +46,9 @@ configMapGenerator:
 - name: jupyter-knowledge-values
   files:
   - values.yaml=knowledge-values.yaml
+  options:
+    labels:
+      reconcile.fluxcd.io/watch: Enabled
 - name: scout-codex-requirements
   files:
   - requirements.toml

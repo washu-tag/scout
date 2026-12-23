@@ -3,6 +3,7 @@ security-headers Middleware) match what gen_jupyter_files.py renders from the An
 role and scout-knowledge/.
 """
 
+import jinja2
 import pytest
 import yaml
 
@@ -36,3 +37,23 @@ def test_every_notebook_skill_file_is_mounted(outputs):
     codex = {i["key"] for i in volumes["codex-skills"]["configMap"]["items"]}
     skills = {k for k in data if k.startswith(("skills__", "notebook-skills__"))}
     assert skills and codex == skills
+
+
+@pytest.mark.parametrize("max_age", [0, 7200, 172800])
+def test_spawn_banner_follows_the_hubs_cull_age(outputs, max_age):
+    """The hub's render of spawn.html says what the role's render does at that cull age."""
+
+    def hub(page, **context):
+        base = "{% block heading %}{% endblock %}"
+        loader = jinja2.DictLoader({"templates/spawn.html": base, "page": page})
+        text = jinja2.Environment(loader=loader).get_template("page").render(**context)
+        return " ".join(text.split())
+
+    role = gen.render(
+        gen.ROLE / "templates" / "spawn.html.j2",
+        jupyter_cull_max_age=max_age,
+        scout_docs_url=gen.FLUX["scout_docs_url"],
+    )
+    page = outputs[gen.OUT + "/spawn.html"]
+    # cull_max_age_hours as the templates extraConfig sets it.
+    assert hub(page, cull_max_age_hours=max_age // 3600) == hub(role)

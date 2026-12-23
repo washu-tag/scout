@@ -107,6 +107,9 @@ spec:
               c.JupyterHub.logo_file = '/usr/local/share/jupyterhub/static/images/scout.png'
         templates: |
           c.JupyterHub.template_paths = ['/usr/local/share/jupyterhub/custom-templates']
+          # spawn.html's cull banner: the hours this hub's culler stops servers after.
+          _cull_age = get_config("cull.maxAge", 0) if get_config("cull.enabled") else 0
+          c.JupyterHub.template_vars.update({"cull_max_age_hours": int(_cull_age) // 3600})
         eagerTokenRefresh: |
           # Rotate (rather than just re-validate) the user's Keycloak access
           # token whenever refresh_user runs past the token's half-life.

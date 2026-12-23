@@ -44,6 +44,9 @@ TOOL = "gen_jupyter_files.py"
 SUBSTITUTE = "kustomize.toolkit.fluxcd.io/substitute"
 # Need ${scout_docs_url}; the other ConfigMaps carry literal $ (shell, JS, TOML) and opt out.
 SUBSTITUTED = ("jupyterhub-custom-templates", "scout-quickstart-samples")
+# Read through the HelmRelease's valuesFrom: the label rolls the release when it changes.
+WATCHED = ("jupyter-knowledge-values",)
+WATCH = {"reconcile.fluxcd.io/watch": "Enabled"}
 # The skill folders scout_common's scout_knowledge tasks read, in their order, less the
 # chat's owui/skills: the role's ConfigMap is shared with chat, this one isn't.
 SKILL_DIRS = ("skills", "notebook/skills")
@@ -52,6 +55,16 @@ VSCODE_FRONT_MATTER = (
     "---\ndescription: Scout tables, query rules and notebook guidance\n"
     "applyTo: '**'\n---\n\n"
 )
+# spawn.html's cull banner, Ansible side -> hub side: the hub fills cull_max_age_hours
+# from its own cull settings (the templates extraConfig), so a site's cull.maxAge shows.
+# The newlines stand in for the ones Ansible's trim_blocks drops after a block tag.
+SPAWN_CULL = {
+    "{% if jupyter_cull_max_age is defined and jupyter_cull_max_age > 0 %}": (
+        "{% if cull_max_age_hours %}\n"
+    ),
+    "{{ '%d' | format((jupyter_cull_max_age / 3600) | int) }}": "{{ cull_max_age_hours }}",
+    "{% endif %}": "{% endif %}\n",
+}
 # Flux values for the Ansible vars the two templates read.
 FLUX = {
     "server_hostname": "${server_hostname}",
@@ -69,6 +82,18 @@ def lookup_file(path: Path) -> str:
 
 def render(template: Path, **context) -> str:
     return ar.environment().from_string(template.read_text()).render(**context)
+
+
+def spawn_page() -> str:
+    """The role's spawn.html.j2, its cull banner left to the hub's own Jinja."""
+    text = (ROLE / "templates" / "spawn.html.j2").read_text()
+    for ansible, hub in SPAWN_CULL.items():
+        if text.count(ansible) != 1:
+            raise SystemExit("spawn.html.j2: expected one " + ansible)
+        text = text.replace(ansible, "{% raw %}" + hub + "{% endraw %}")
+    return (
+        ar.environment().from_string(text).render(scout_docs_url=FLUX["scout_docs_url"])
+    )
 
 
 def knowledge() -> dict:
@@ -174,6 +199,8 @@ def kustomization(generators: dict) -> str:
         entries.append({"name": name, "files": files})
         if name in SUBSTITUTED:
             entries[-1]["options"] = {"annotations": {SUBSTITUTE: "enabled"}}
+        if name in WATCHED:
+            entries[-1]["options"] = {"labels": WATCH}
     doc = {
         "apiVersion": "kustomize.config.k8s.io/v1beta1",
         "kind": "Kustomization",
@@ -221,15 +248,7 @@ def outputs() -> dict:
     for f in sorted((src / "samples").iterdir()):
         text = ar.flux_escape(f.read_text()).replace(latest, "${scout_docs_url}")
         put("scout-quickstart-samples", "samples/" + f.name, text)
-    put(
-        "jupyterhub-custom-templates",
-        "spawn.html",
-        render(
-            ROLE / "templates" / "spawn.html.j2",
-            jupyter_cull_max_age=d["jupyter_cull_max_age"],
-            scout_docs_url=FLUX["scout_docs_url"],
-        ),
-    )
+    put("jupyterhub-custom-templates", "spawn.html", spawn_page())
 
     data = knowledge()
     for key, text in data.items():
