@@ -253,7 +253,7 @@ the ADR itself before changing anything it covers.
 - **0048** site groups — a site declares its own Keycloak groups in inventory, and admins add and remove their members in the launchpad user console. Read before adding a group that grants access, or changing which groups the user console can manage
 - **0049** XNAT accounts follow Keycloak approval — the role reconciler creates, disables and enables XNAT accounts so that each is enabled while its user is an enabled approved Scout user. Read before changing when XNAT accounts are created, disabled or enabled
 - **0050** managed Valkey in aws — aws mode uses the site's ElastiCache instead of in-cluster Valkey, and consumers find Valkey through cluster-vars. Read before connecting a service to Valkey or changing how Valkey is deployed
-- **0051** app logins follow the sign-in — the launchpad clears each app's own login (cookies and browser storage) at Sign out and after every new sign-in, through one path on each app host that the edge sends to the launchpad. Read before adding an app with its own login, or changing Sign out, app sessions, the deep-link redirect, the edge middlewares, or the aws ingress path
+- **0051** app logins follow the sign-in — the launchpad clears each app's own login (cookies and browser storage) at Sign out and before each launchpad sign-in, through one path on each app host that the edge sends to the launchpad. Read before adding an app with its own login, or changing Sign out, app sessions, the deep-link redirect, the edge middlewares, or the aws ingress path
 
 For 0030/0031 start with `docs/internal/adr/0030-0031-tldr.md`; the phased migration plan
 is `docs/internal/gitops-implementation-plan.md`.

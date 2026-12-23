@@ -4,7 +4,7 @@
 **Status:** Accepted (amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md))
 **Decision Owner:** TAG Team
 
-**Amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md).** The launchpad clears the services' own sessions in the browser at Sign out and after each new sign-in, before it opens a service. The deep-link redirect becomes required on AWS, and the launchpad's `connect-src` also allows Scout's subdomains.
+**Amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md).** The launchpad clears the services' own sessions in the browser at Sign out and before each sign-in of the launchpad. The deep-link redirect becomes required on AWS, and the launchpad's `connect-src` also allows Scout's subdomains.
 
 ## Context
 
@@ -87,7 +87,7 @@ A top-level navigation to a service URL goes through the launchpad:
     (an ALB rule holds five conditions, and the host would leave no room for the
     `GET` check). A rule without a host matches every host on its listener, so this
     suits only an ALB that serves that one service; a shared ALB needs the host
-    condition back.  A framed service's chart, Pluggable Apps included, must accept
+    condition back. A framed service's chart, Pluggable Apps included, must accept
     extra Ingress annotations and paths so the site can add the rules.
 
 ### Messages between the launchpad and services
@@ -222,7 +222,7 @@ controls limit where it can send data.
     visible, and each minute while it is visible) and sends the whole window to sign
     in. A service's own session ending inside its frame is for that service to
     handle. (Amended by ADR 0051: the launchpad clears
-    the service's session after each new sign-in.)
+    the service's session before each sign-in of the launchpad.)
 - On edges without a header middleware (ADR 0035), the framing headers above are the
   service's own. The deep-link redirect is an exception to ADR 0035's shared edge:
   each site's edge adds it, since it depends on the edge's request matching. ADR 0035

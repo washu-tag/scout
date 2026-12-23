@@ -18,26 +18,27 @@ of their own.
 
 Behind the edge, most apps also keep an **app login**, usually in a cookie on the app's host (ADR 0003). Each app sets
 its own lifetime for its app login, so an app login can stay in the browser after its Scout sign-in has ended. Scout
-wants one rule for all apps: an app login does not outlive its Scout sign-in. Section "Consequences" lists the
-exceptions.
+wants one rule for all apps: an app login does not outlive its Scout sign-in.
 
 Requirements:
 
-1. When a user opens an app from the launchpad, the app uses the login of the user who is signed in to Scout now, never the
-   login of an earlier user. An app is not signed in until the app is opened.
-2. Requirement 1 also holds when the previous Scout sign-in expired, or ended without Sign out.
-3. The user does not have to enter a password again for each app.
-4. When clearing an app login fails, Scout does not open that app with the old app login.
-5. One rule covers every app, on-prem and on AWS, without a new service and without a change to the apps' code.
+1. When a user opens an app from the launchpad, a bookmark or a link, the app uses the login of the user who is signed
+   in to Scout now, never the login of an earlier user. An app signs the user in only when the user opens the app.
+2. Requirement 1 also holds when the earlier user did not use Sign out, for example because the Scout sign-in expired or
+   the browser was closed.
+3. While the Scout sign-in lasts, opening an app does not ask the user to sign in again.
+4. When Scout cannot remove an app login that may belong to another user, Scout shows a message and does not open that
+   app until the removal succeeds. A failure for one app does not stop the other apps from opening.
+5. Requirements 1 to 4 apply to every app that the launchpad opens, on-prem and on AWS.
+6. The solution adds no new service and does not change the apps' code.
 
-A Keycloak group change reaches an app at the next Scout sign-in. Scout's Keycloak realm ends a session after 8 hours by
-default, which limits the delay.
+Section "Consequences" lists the cases that these requirements do not cover.
 
 ## Decision
 
-The launchpad **clears** the app logins at Sign out, and after every new Scout sign-in before the launchpad opens an
-app. To clear an app host means to delete that host's cookies in the browser and, when the user changed, that host's
-browser storage. The app then finds no app login and signs the current user in through Keycloak, without a password.
+The launchpad **clears** the app logins at Sign out, and before the launchpad signs a user in. To clear an app host
+means to delete that host's cookies in the browser and, when the user changed, that host's browser storage. The app then
+finds no app login and signs the current user in through Keycloak, without a password.
 
 ### The clear route
 
@@ -89,12 +90,14 @@ per user. Its priority is above `open-in-launchpad`, the Traefik route that send
 
 ### When the launchpad clears
 
-- **After every new Scout sign-in.** The launchpad stores an ID for each sign-in in its session, and keeps a **clear
-  marker**: an encrypted `HttpOnly` cookie on the launchpad's host with the sign-in ID, the last user, and the clears
-  that failed. When the marker does not name the current Scout sign-in, the launchpad clears every app host in its
-  catalog (the list of apps, ADR 0034), also the hosts of apps that this user cannot see. The launchpad writes the
-  marker before it shows the first frame. The marker stays for 400 days, so the launchpad still knows months later whose
-  browser storage remains.
+- **Before every sign-in of the launchpad.** The edge signs the user in first. When the browser then has no launchpad
+  session, the launchpad clears every app host in its catalog (the list of apps, ADR 0034), also the hosts of apps that
+  this user cannot see. Only then does the launchpad start its own sign-in, which needs no user input. When the browser
+  closes during a clear, no launchpad session exists, so the next page load clears again.
+- **The clear marker** is an encrypted `HttpOnly` cookie on the launchpad's host. The cookie holds the last user, the
+  time of the last clear, and the clears that failed. The launchpad opens no app while the marker is missing or names
+  another user than the launchpad session, and clears first. The marker stays for 400 days, so the launchpad still knows
+  months later whose browser storage remains.
 - **When the edge and the launchpad name different users.** One of the two sessions can outlast the other, for example
   after a browser restart. The launchpad opens no app before it has compared the two users, and compares them again
   every minute. When they differ, both sessions end and the user signs in again, which clears the app hosts.
@@ -104,19 +107,25 @@ per user. Its priority is above `open-in-launchpad`, the Traefik route that send
     the four ALB cookies on its own host, and then goes to Keycloak's logout. Without that step, the ALB would keep the
     old user, and the two users would differ again after each sign-in. Sign out on AWS does the same.
 - **At Sign out.** The launchpad removes its frames, clears the app hosts for at most 5 seconds, and then ends the Scout
-  sign-in. A failed clear does not stop Sign out, because the next Scout sign-in clears again.
-- **For a host outside the catalog**, which the launchpad's `/open` path can also show in a frame: before the launchpad
-  first opens that host in each Scout sign-in, always with the browser storage, because the marker does not record such
-  hosts.
+  sign-in. A failed clear does not stop Sign out, because the launchpad clears again before the next sign-in.
+- **For a host that the last clear did not cover:** a host outside the catalog, which the launchpad's `/open` path can
+  also show in a frame, or an app added to the catalog later. The launchpad clears that host before the first opening
+  in each Scout sign-in, always with the browser storage, because the marker does not record who used the host.
 
-**Failure.** The launchpad tries to clear a host three times. When the clear still fails, the launchpad does not open
-that app and shows a message with a Retry button. The other apps open. When the launchpad cannot read or write the clear
-marker, it opens no app and shows the same button. The marker keeps the name of the failed host, so a Retry or the next
-page load clears only that host.
+**Failure.** The launchpad tries to clear a host three times.
+
+- **Another user's login may remain:** the user changed since that host was last cleared, or the last user is unknown.
+  The launchpad does not open that app until a clear succeeds, and shows a message with a Retry button. The other apps
+  open. The marker keeps the failed host, so a Retry or the next page load clears only that host.
+- **Only the same user used this browser:** the app opens. An old app login can then be only the user's own.
+- **The launchpad cannot read or write the clear marker:** the launchpad opens no app and shows the same button.
+
+The page reports each failed clear to the launchpad server, which writes the app host to its log.
 
 **Several tabs.** One tab clears at a time. Before clearing, the launchpad tells its other tabs to remove their frames.
-An open launchpad tab reloads when its sign-in ID is no longer the current one, so the tab does not keep showing the
-previous user.
+A second tab does not clear again when the last clear for the same user is less than two minutes old. Otherwise the
+second tab could delete an app login that the first tab has just created. An open launchpad tab reloads when the user
+changes, so the tab does not keep showing the previous user.
 
 ### Every app opens through the launchpad
 
@@ -130,40 +139,36 @@ still has only one app host.
 
 On-prem, the Traefik middleware `oauth2-proxy-error` answers every 401 of an app with oauth2-proxy's sign-in page, and
 loading that page ends the user's whole Scout sign-in. An app page that is still open after a clear has no app login, so
-its next background request can get a 401. In a local test, one such request of Grafana signed the user out of Scout. An
-open page that repeats its requests would do so after every sign-in.
+its next background request can get a 401. One such request signs the user out of Scout. An open page that repeats its
+requests would do so after every sign-in.
 
 - For the launchpad's own frames, removing the frames before the clear prevents that sign-out.
 - For an app page in a browser tab of its own, the `/api/` paths of Grafana and Superset move to a route without that
-  middleware, as Chat and the MinIO console have today. Both apps answered 401 in the local test. Temporal follows when
-  a test shows the same.
+  middleware, as Chat and the MinIO console have today. Both apps answer 401. Temporal follows when it does the same.
 - Data Explorer answers 440 instead of 401, which the middleware ignores. The background requests of JupyterHub and XNAT
   are not tested yet.
 
 ### Per app
 
-"Tested" means a local test with two users in one browser, Chromium only: after the clear, the app signed the second
-user in.
-
-| App | Where the app login is | Special handling | Tested |
-|---|---|---|---|
-| Analytics (Superset) | cookie `session` | none | yes |
-| Monitor (Grafana) | cookie `grafana_session` | none | yes |
-| Chat (Open WebUI 0.14.3) | cookies `token`, `oauth_session_id`, `oauth_id_token` | none | yes |
-| Orchestrator (Temporal UI) | cookie `refresh`, and browser storage | needs the browser storage cleared | yes |
-| Notebooks (JupyterHub) | `jupyterhub-hub-login` with path `/hub/`; `jupyterhub-user-<name>` with path `/user/<name>/` | the route expires these names with their paths, and `jupyterhub-session-id` with its domain | yes |
-| Lake (MinIO console) | cookies `token`, `idp-refresh-token` | none | first user cleared; the second test user has no MinIO access |
-| XNAT | cookie `JSESSIONID` | none | no |
-| Data Explorer | cookie `data_explorer_session` | none | no |
-| Report Viewer, dcm4chee's archive page | none; the edge decides | on AWS, the ALB's cookies | no |
+| App | Where the app login is | Special handling |
+|---|---|---|
+| Analytics (Superset) | cookie `session` | none |
+| Monitor (Grafana) | cookie `grafana_session` | none |
+| Chat (Open WebUI 0.14.3) | cookies `token`, `oauth_session_id`, `oauth_id_token` | none |
+| Orchestrator (Temporal UI) | cookie `refresh`, and browser storage | needs the browser storage cleared |
+| Notebooks (JupyterHub) | `jupyterhub-hub-login` with path `/hub/`; `jupyterhub-user-<name>` with path `/user/<name>/` | the route expires these names with their paths, and `jupyterhub-session-id` with its domain |
+| Lake (MinIO console) | cookies `token`, `idp-refresh-token` | none |
+| XNAT | cookie `JSESSIONID` | none |
+| Data Explorer | cookie `data_explorer_session` | none |
+| Report Viewer, dcm4chee's archive page | none; the edge decides | on AWS, the ALB's cookies |
 
 **JupyterHub keeps a second login per user**, in the cookie `jupyterhub-user-<name>`. On-prem, that cookie is on a host
 per user, `<name>.jupyter.<scout host>`. A site without JupyterHub's setting `subdomain_host` has the cookie on
 JupyterHub's main host, with path `/user/<name>/`. Clearing only the main host's own login is therefore not enough. The
-launchpad also clears the login of the last user in the clear marker and of the current user, on the host per user or
-with that path, according to a launchpad setting. The host and cookie name follow JupyterHub's own rule (its default
-`subdomain_hook`). A test must cover a username with `.`, `_` and `@`. The clear does not call JupyterHub, so a running
-notebook server keeps running.
+launchpad therefore also clears the login of the last user in the clear marker, on the host per user or with that path,
+according to a launchpad setting. The host and cookie name follow JupyterHub's own rule (its default `subdomain_hook`).
+A test must cover a username with `.`, `_` and `@`. The clear does not call JupyterHub, so a running notebook server
+keeps running.
 
 A **Pluggable App** (an app that a site installs separately) is covered through its tile in the launchpad when its app
 login is in cookies with `Path=/` or in the browser storage. On AWS, it also needs its ALB group with a clear route, and
@@ -173,10 +178,10 @@ the redirect.
 
 | Case | Result |
 |---|---|
-| The same user signs in again | The app cookies are cleared, and each app signs the user in without a password. Browser storage stays, so the user keeps drafts and display settings. Unsaved text on an open app page is lost. |
-| The browser restarts | The edge's cookie (oauth2-proxy or ALB) can stay valid, as today, and the launchpad's session ends. The launchpad's next sign-in clears the app hosts, and the comparison of the two users finds a different user. |
-| The browser closes during a clear | The clear marker still names the old sign-in and no app was opened, so the next page load clears again. |
-| An answer that was under way sets an app cookie after the clear | The old app login could return. The launchpad removes the frames first, and clears a second time before it writes the clear marker. An app page in a tab of its own could still set such a cookie. |
+| The same user signs in again | The app cookies are cleared, unless a clear ran in the last two minutes, and each app signs the user in without a password. Browser storage stays, so the user keeps drafts and display settings. Unsaved text on an open app page is lost. |
+| The browser restarts | The edge's cookie (oauth2-proxy or ALB) can stay valid, as today, and the launchpad's session ends. The launchpad clears before its next sign-in, and the comparison of the two users finds a different user. |
+| The browser closes during a clear | The browser has no launchpad session yet, so the next page load clears again. |
+| An answer that was under way sets an app cookie after the clear | The old app login could return. The launchpad removes the frames before the clear, which cancels their requests. An app page in a tab of its own could still set such a cookie. |
 | An app is down | The clear works, because the launchpad server answers, not the app. |
 | Keycloak is down | Nobody can sign in, as today. |
 | The user changes while an app's sign-in is under way | The app shows a sign-in error. Opening the app again works. |
@@ -197,8 +202,10 @@ whenever the clear marker is lost.
 ## Consequences
 
 - No new service, no new key, and no app traffic through a new component.
-- The launchpad becomes part of every sign-in. A failed clear blocks opening that app until a retry works.
-- Each new sign-in costs one short request per app host, and each app signs the user in again when it is opened.
+- The launchpad becomes part of every sign-in. In a browser that several users share, a failed clear blocks that app
+  until a clear succeeds.
+- Each sign-in and each Sign out costs one short request per app host, and one more for the login per user of
+  JupyterHub. After a clear, each app signs the user in again when the user opens the app.
 - The launchpad's page may now send requests to all Scout hosts. ADR 0042 allowed only the launchpad's own host.
 - An automatic test with two users in one browser will cover each app: Sign out, an expired sign-in, and a browser
   restart. The test will also run when an app version changes.

@@ -85,7 +85,7 @@ Add this middleware stack to any new service ingress to enable authentication wi
 - Open WebUI: `/api/`, `/ollama/`, `/openai/`, `/cache/` (the UI re-runs the OAuth login when its JWT is rejected)
 
 > **Planned change.** [ADR 0051](adr/0051-app-logins-follow-the-scout-sign-in.md) (Proposed) lets the launchpad clear each service's own login in the
-> browser at Sign out and after each new sign-in, through one path on every service host. The middleware stack
+> browser at Sign out and before each sign-in of the launchpad, through one path on every service host. The middleware stack
 > stays, and the `/api/` paths of Grafana and Superset join the list above. This page describes Scout
 > without that change.
 
