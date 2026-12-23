@@ -48,8 +48,8 @@ spec:
                 port:
                   name: http
 ---
-# Push mirrors would send code out to GitHub. With mirrors on, Forgejo's API creates
-# them despite DISABLE_NEW_PUSH, so their API is refused on every listener.
+# Refused on every listener: the push-mirror API, which creates mirrors that send code
+# out to GitHub despite DISABLE_NEW_PUSH, and /metrics, which only Prometheus reads.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -64,7 +64,7 @@ spec:
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
-  name: forgejo-push-mirrors
+  name: forgejo-refused
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "forgejo.labels" . | nindent 4 }}
@@ -72,7 +72,7 @@ spec:
   entryPoints: [websecure, {{ .Values.ingress.internalEntryPoint }}]
   routes:
     - kind: Rule
-      match: Host(`{{ $host }}`) && PathRegexp(`^/api/v1/repos/[^/]+/[^/]+/push_mirrors`)
+      match: Host(`{{ $host }}`) && (PathRegexp(`^/api/v1/repos/[^/]+/[^/]+/push_mirrors`) || PathRegexp(`^/+metrics(/|$)`))
       priority: 2000
       middlewares:
         - name: forgejo-deny

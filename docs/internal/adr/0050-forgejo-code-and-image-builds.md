@@ -156,6 +156,14 @@ Requirements:
 
 Forgejo opens framed beside the rail with deep links (ADR 0042).
 
+### Monitoring
+
+Forgejo and its runners follow ADR 0038: Prometheus scrapes Forgejo's `/metrics`, and
+the chart ships a Grafana dashboard. Traefik refuses `/metrics` on every listener, so
+only Prometheus reads it. Forgejo's metrics are only counts (users, repositories,
+mirrors), so the dashboard takes requests and git gate decisions from the logs, and
+runner activity from the cluster's Job metrics. The runner has no metrics of its own.
+
 ## Consequences
 
 - Forgejo is GPLv3 and the forgejo-helm chart is MIT. Scout ships Forgejo's images

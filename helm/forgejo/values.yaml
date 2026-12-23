@@ -87,6 +87,15 @@ networkPolicy:
   # Where imports may connect directly on 443, for a site without importProxy. Empty
   # blocks direct imports.
   importCIDRs: []
+  prometheus:
+    namespace: scout-monitoring
+    podLabels:
+      app.kubernetes.io/name: prometheus
+      app.kubernetes.io/component: server
+
+# A Grafana dashboard for Forgejo and its runners, found by Scout's Grafana sidecar.
+dashboard:
+  enabled: true
 
 # Runs the jobs below, which call the Forgejo API as its admin.
 apiClientImage: curlimages/curl:8.23.0
@@ -172,6 +181,14 @@ upstream:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 1Gi }
   gitea:
+    # Served on the web port; Traefik refuses /metrics on every listener
+    # (templates/ingress.yaml), so only Prometheus reads it, from inside the cluster.
+    metrics:
+      enabled: true
+    podAnnotations:
+      prometheus.io/scrape: 'true'
+      prometheus.io/port: '3000'
+      prometheus.io/path: /metrics
     # app.ini. A site overrides single keys here; the host and database come from
     # `domain` and `database` above.
     config:

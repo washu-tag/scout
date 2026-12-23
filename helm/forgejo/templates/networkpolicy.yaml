@@ -34,6 +34,18 @@ spec:
       ports:
         - protocol: TCP
           port: http
+    {{- if .Values.upstream.gitea.metrics.enabled }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.prometheus.namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $np.prometheus.podLabels | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+    {{- end }}
 ---
 # Forgejo and its git-gate reach Keycloak at its public address, so through Traefik.
 # Repository imports and pull-mirror syncs leave only through importProxy or importCIDRs.
