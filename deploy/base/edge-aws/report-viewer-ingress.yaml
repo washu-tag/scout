@@ -5,7 +5,8 @@
 # NOTE: a site must list report-viewer.${server_hostname} in keycloak_alb_oidc_hosts, or
 # login fails on redirect_uri mismatch.
 # Own ALB (no group.name): its 300s idle timeout for long cohort loads would apply to the
-# whole group, outlasting the other backends' keep-alives.
+# whole group, outlasting the other backends' keep-alives, and its listener's security
+# headers cover only report-viewer.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -22,8 +23,18 @@ metadata:
     alb.ingress.kubernetes.io/certificate-arn: ${acm_cert_arn}
     # Keep below report-viewer's REPORT_VIEWER_TIMEOUT_KEEP_ALIVE (310).
     alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=300
-    # /metrics is for the in-cluster scrape only, as on-prem's /api + /spa routes leave it.
-    alb.ingress.kubernetes.io/actions.deny-metrics: |
+    # On-prem's embeddable-security-headers policy (CSP, nosniff): the app sets none.
+    alb.ingress.kubernetes.io/listener-attributes.HTTPS-443: >-
+      routing.http.response.content_security_policy.header_value=default-src 'self';
+      script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline';
+      img-src 'self' data: blob:; font-src 'self' data:;
+      connect-src 'self' https://keycloak.${server_hostname};
+      form-action 'self' https://keycloak.${server_hostname};
+      frame-ancestors https://chat.${server_hostname} https://${server_hostname},
+      routing.http.response.x_content_type_options.header_value=nosniff
+    # /metrics and FastAPI's docs are off the public edge, as on-prem's /api + /spa routes
+    # leave them.
+    alb.ingress.kubernetes.io/actions.deny: |
       {"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404","messageBody":"Not Found"}}
     alb.ingress.kubernetes.io/auth-type: oidc
     alb.ingress.kubernetes.io/auth-on-unauthenticated-request: authenticate
@@ -50,7 +61,28 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: deny-metrics
+                name: deny
+                port:
+                  name: use-annotation
+          - path: /docs
+            pathType: Prefix
+            backend:
+              service:
+                name: deny
+                port:
+                  name: use-annotation
+          - path: /redoc
+            pathType: Prefix
+            backend:
+              service:
+                name: deny
+                port:
+                  name: use-annotation
+          - path: /openapi.json
+            pathType: Prefix
+            backend:
+              service:
+                name: deny
                 port:
                   name: use-annotation
           - path: /
