@@ -199,9 +199,14 @@ role), so its role needs no S3 grant; it needs the role only under RDS IAM auth.
 
   It then sets the two host vars to the replication groups' primary endpoints and
   `${valkey_scheme}` to `rediss`, and `superset-env` to `REDIS_HOST` = the shared primary
-  endpoint and `REDIS_PROTO` = `rediss`. Superset verifies the server certificate on every
-  Valkey connection. Clients the site configures itself (such as Open WebUI's `REDIS_URL`)
-  use the same `rediss://` endpoints.
+  endpoint and `REDIS_PROTO` = `rediss`. In aws mode nothing reads `${valkey_host}`:
+  Superset's shared connection (its Celery broker and results) moves only through the
+  site's `superset-env`. Update that Secret first, then restart Superset once it has
+  refreshed, since Superset reads it only at startup; a stale Secret leaves Celery on the
+  in-cluster Valkey without any error. Superset checks the server's certificate and hostname
+  on every Valkey connection. Clients the site configures itself (such as Open WebUI's
+  `REDIS_URL`) use the same `rediss://` endpoints, with `?ssl_check_hostname=true` for
+  redis-py clients.
 - **Launchpad notices (`enable_notifications`).** Off by default, and nothing reads
   `launchpad-db-secret` until a site turns them on. An aws site that does creates a
   `launchpad` role owning a `launchpad` database in RDS, as it does the other app
