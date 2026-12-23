@@ -155,11 +155,9 @@ Use these for targeted text analysis instead of parsing `report_text`.
 
 ### Saving Intermediate Results
 
-Jupyter notebook servers automatically shut down after a configurable period of runtime (2 days by default). You'll see the specific timeout for your deployment displayed in a notification banner when you start your server:
+When you start your server, **Server lifetime** sets how long it runs: 8 hours, 1 day or 2 days by default, though your site may offer other times. The server stops then, even if it is busy, and Scout sends you a notice before it does.
 
-![Jupyter Server Timeout Notification](../images/JupyterServerTimeoutNotification.png)
-
-Your notebook files and home directory (`/home/jovyan/`) persist, but in-memory variables are lost. To avoid potentially losing any important work, save notebooks frequently (Ctrl+S / Cmd+S) and save large DataFrames and intermediate results to disk.
+Your notebook files and home directory (`/home/jovyan/`) are kept, but in-memory variables are lost. To avoid potentially losing any important work, save notebooks frequently (Ctrl+S / Cmd+S) and save large DataFrames and intermediate results to disk.
 
 **Pandas DataFrames:**
 ```python

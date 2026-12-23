@@ -51,11 +51,11 @@ radiology reports.
 
 ![Scout Quickstart Notebook](../images/ScoutQuickstartNotebook.png)
 
-**Important:** Servers automatically shut down after a period of
-inactivity (default: 2 days) to conserve resources. Files in `/home/jovyan/`
-are preserved, but in-memory variables (DataFrames, models, etc.) are lost —
-save your work and checkpoint intermediate results. See [Tips & Tricks](tips.md)
-for checkpointing strategies.
+**Important:** Your server stops at the end of the **Server lifetime** you pick when you
+start it (2 days unless you choose otherwise), even if it is busy. Files in
+`/home/jovyan/` are kept, but in-memory variables (DataFrames, models, etc.) are
+lost, so save your work and checkpoint intermediate results. See
+[Tips & Tricks](tips.md) for checkpointing strategies.
 
 ## Next steps
 

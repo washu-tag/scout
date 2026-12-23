@@ -735,7 +735,22 @@
               "introspection.token.claim": "true",
               "lightweight.claim": "false"
             }
-          }
+          }{{- if eq (.Values.enableJupyterServerLifetime | toString) "true" }},
+          {{- /* aud=jupyter-server-lifetime: the Jupyter server lifetime service takes the launchpad's
+              user tokens for the user's own Code server (ADR 0052). */}}
+          {
+            "name": "jupyter-server-lifetime-audience-mapper",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-audience-mapper",
+            "consentRequired": false,
+            "config": {
+              "included.custom.audience": "jupyter-server-lifetime",
+              "id.token.claim": "false",
+              "access.token.claim": "true",
+              "introspection.token.claim": "true",
+              "lightweight.claim": "false"
+            }
+          }{{- end }}
         ],
         "defaultClientScopes": [
           "web-origins",

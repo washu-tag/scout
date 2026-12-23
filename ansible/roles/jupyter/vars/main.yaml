@@ -1,0 +1,6 @@
+---
+# The Server lifetime option offered with every profile, built from the site's choices.
+_jupyter_stop_after:
+  stop_after:
+    display_name: 'Server lifetime'
+    choices: '{{ jupyter_stop_after_choices }}'

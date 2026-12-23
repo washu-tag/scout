@@ -1,0 +1,70 @@
+{% raw %}
+<style>
+  .scout-profiles { display: flex; flex-direction: column; gap: 10px; }
+  .scout-profile { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; padding: 14px 16px; border: 1px solid var(--bs-border-color); border-radius: 10px; background: var(--bs-body-bg); }
+  .scout-profile:has(> .scout-profile-radio:checked) { padding: 13px 15px; border: 2px solid #c2410c; background: light-dark(#fff7ed, #2b1a10); }
+  .scout-profile-radio { margin: 3px 0 0; width: 16px; height: 16px; accent-color: #c2410c; }
+  .scout-profile-head { display: flex; flex-direction: column; gap: 2px; margin: 0; cursor: pointer; font-weight: normal; }
+  .scout-profile-name { font-size: 15px; font-weight: 600; }
+  .scout-profile-description { font-size: 13px; color: var(--bs-secondary-color); }
+  .scout-options { grid-column: 2; display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+  .scout-profile-radio:not(:checked) ~ .scout-options { display: none; }
+  .scout-option { display: flex; flex-direction: column; gap: 6px; }
+  .scout-option > label { margin: 0; font-size: 13px; font-weight: 600; }
+  .scout-option-hint { font-size: 12px; color: var(--bs-secondary-color); }
+  .scout-choice-hint { display: none; }
+  @media (max-width: 575px) { .scout-options { grid-column: 1 / -1; } }
+</style>
+{%- set saved = user_options or {} %}
+{%- set saved_profile = saved.get('profile') if saved.get('profile') in profile_list | map(attribute='slug') | list else none %}
+<div id="kubespawner-profiles-list" class="scout-profiles" role="radiogroup" aria-label="Profile">
+{%- for profile in profile_list %}
+  {%- set picked = saved if saved_profile == profile.slug else {} %}
+  {%- set options = profile.profile_options or {} %}
+  <div class="scout-profile">
+    <input type="radio" name="profile" value="{{ profile.slug }}" id="profile-item-{{ profile.slug }}"
+           class="scout-profile-radio"
+           {%- if saved_profile == profile.slug or (not saved_profile and profile.default) %} checked{% endif %}>
+    <label class="scout-profile-head" for="profile-item-{{ profile.slug }}">
+      <span class="scout-profile-name">{{ profile.display_name }}</span>
+      {%- if profile.description %}
+      <span class="scout-profile-description">{{ profile.description }}</span>
+      {%- endif %}
+    </label>
+    {%- if options %}
+    <div class="scout-options">
+      {%- for key, option in options.items() | sort(attribute='1.display_order') %}
+      {%- set field = 'profile-option-' ~ profile.slug ~ '--' ~ key %}
+      {%- set choices = option.choices or {} %}
+      {%- set current = picked.get(key) if picked.get(key) in choices else none %}
+      <div class="scout-option">
+        <label for="{{ field }}">{{ option.display_name }}</label>
+        {%- if choices %}
+        <select name="{{ field }}" id="{{ field }}" data-option="{{ key }}" class="form-select">
+          {%- for choice_key, choice in choices.items() | sort(attribute='1.display_order') %}
+          <option value="{{ choice_key }}"{% if choice_key == current or (current is none and choice.default) %} selected{% endif %}>{{ choice.display_name }}</option>
+          {%- endfor %}
+        </select>
+        {%- for choice_key, choice in choices.items() | sort(attribute='1.display_order') if choice.description %}
+        <style>#{{ field }}:has(option[value="{{ choice_key }}"]:checked) ~ .scout-choice-hint[data-choice="{{ choice_key }}"] { display: block; }</style>
+        <span class="scout-option-hint scout-choice-hint" data-choice="{{ choice_key }}">{{ choice.description }}</span>
+        {%- endfor %}
+        {%- endif %}
+        {%- if option.unlisted_choice and option.unlisted_choice.enabled %}
+        <input name="{{ field }}--unlisted-choice" id="{{ field }}--unlisted-choice" class="form-control"
+               aria-label="{{ option.unlisted_choice.display_name }}" placeholder="{{ option.unlisted_choice.display_name }}"
+               value="{{ picked.get(key ~ '--unlisted-choice', '') | e }}"
+               {%- if option.unlisted_choice.validation_regex %} pattern="{{ option.unlisted_choice.validation_regex }}"{% endif %}
+               {%- if option.unlisted_choice.validation_message %} title="{{ option.unlisted_choice.validation_message }}"{% endif %}>
+        {%- endif %}
+        {%- if option.hint %}
+        <span class="scout-option-hint">{{ option.hint }}</span>
+        {%- endif %}
+      </div>
+      {%- endfor %}
+    </div>
+    {%- endif %}
+  </div>
+{%- endfor %}
+</div>
+{% endraw %}

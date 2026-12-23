@@ -146,19 +146,31 @@ jupyter_interfaces:
   interface:
     display_name: 'Interface'
     choices:
-      jupyterlab:
-        display_name: 'JupyterLab'
-        kubespawner_override:
-          default_url: '/lab'
       vscode:
         display_name: 'VS Code'
         default: true
         kubespawner_override:
           default_url: '/vscode/'
+      jupyterlab:
+        display_name: 'JupyterLab'
+        kubespawner_override:
+          default_url: '/lab'
       terminal:
         display_name: 'Terminal'
         kubespawner_override:
           default_url: '/terminal/'
+
+# The Server lifetime choices offered with every profile when the Jupyter server lifetime
+# service is on. Each key is the duration, like 30m, 8h or 7d, and one choice is the
+# default. A profile's own profile_options.stop_after choices replace these rather than merge.
+jupyter_stop_after_choices:
+  8h:
+    display_name: '8 hours'
+  24h:
+    display_name: '1 day'
+  48h:
+    display_name: '2 days'
+    default: true
 
 # Egress network policy: allow singleuser pods to reach an external CIDR
 # By default, JupyterHub's network policy blocks egress to private IP ranges
@@ -183,6 +195,9 @@ jupyter_egress_allow_ports: >-
 # jupyterhub-idle-culler settings
 jupyter_cull_enabled: true
 jupyter_cull_every: 600
-jupyter_cull_max_age: 172800
+# The longest Server lifetime choice, so the culler stops only servers the service missed.
+jupyter_cull_max_age: >-
+  {{ ((_jupyter_stop_after if jupyter_server_lifetime_enabled | bool else {})
+      | jupyter_longest_stop_after(jupyter_profiles)) or 172800 }}
 jupyter_cull_remove_named_servers: true
 jupyter_cull_concurrency: 10
