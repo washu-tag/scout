@@ -29,7 +29,7 @@ Requirements:
 4. When Scout replaces an app login, the user does not have to sign in again, as long as the browser stays
    open and the Keycloak session is alive.
 5. For a request that matches the current sign-in, the check adds no Keycloak call, except once a
-   minute per user and guard replica on AWS.
+   minute per Keycloak session and guard replica on AWS.
 6. One rule covers every app, on-prem and on AWS, with as few new services as possible.
 7. Requirement 1 also holds when a user edits, copies or restores cookies in the browser.
 
@@ -37,7 +37,7 @@ Requirements:
 
 On every app request, Scout compares the user and groups that the app login was made for with the
 user and groups of the current sign-in. When they differ, Scout discards the app login, and the app
-signs the current user in through Keycloak without a prompt.
+signs the current user in through Keycloak without a password.
 
 ### The guard
 
@@ -55,7 +55,8 @@ guard answers 403 for an app without an entry in the guard's configuration. The 
 and the deep-link rules, which open a service's page inside the launchpad (ADR 0042).
 
 The guard trusts the edge's headers. On-prem, a NetworkPolicy therefore lets only Traefik reach the guard. On AWS,
-the guard refuses a request without a valid signature of the ALB (`x-amzn-oidc-data`). The apps get no
+the guard refuses a request without a valid signature of the ALB (`x-amzn-oidc-data`). Health checks and metrics have a
+separate port, which serves no app, needs no signature, and admits the load balancer's health check and Prometheus. The apps get no
 new NetworkPolicies; an app that already has one admits the guard instead of Traefik. XNAT's bearer-token route
 (ADR 0026) does not pass through the guard, because that route drops all cookies.
 
@@ -64,7 +65,7 @@ new NetworkPolicies; an app that already has one admits the guard instead of Tra
 A **sealed cookie** is an app's cookie that the guard has encrypted together with its **owner**. The owner is the
 user who was signed in when the app set the cookie: the Keycloak user ID and a hash of the user's groups. The hash
 keeps the cookie small, and the guard only needs to know whether the groups changed. The sealed cookie also names the
-app host, so the cookie works only for that app.
+app host, so the cookie works only for that app, and holds the cookie's Path and Domain, so the guard can delete the cookie.
 
 ```
 Grafana answers:   grafana_session = abc123
@@ -84,7 +85,9 @@ Next request:      the owner matches the current sign-in, so Grafana receives ab
   browser for 400 days, because browser storage also outlives the sign-in.
 - The guard uses AES-256-GCM, with a list of keys in a Kubernetes Secret and a separate derived key per host and kind
   of cookie. A new key first reaches every replica, and only then seals cookies, so a key change does
-  not interrupt open work.
+  not interrupt open work. On a page load, the guard seals the owner marker again with the newest key. An old key
+  stays for reading only. When an old key is removed, a user loses, once, the browser
+  storage of each app that the user has not opened since the key change.
   A sealed app cookie is too old for a page load 8 hours after the app login started, and for any other request
   after 16 hours. A user who signs in again shortly before the 8 hours can then still save open work.
 - The guard needs no database, because the owner is inside the cookie.
@@ -137,11 +140,14 @@ console) have today.
 - **On-prem, from oauth2-proxy**, in the headers `X-Auth-Request-User` and `X-Auth-Request-Groups`.
   oauth2-proxy renews both when a request arrives more than 4 minutes after the last renewal. The groups
   need the Keycloak mapper that ADR 0039 removed, for the ID token only. The guard ignores the `role:`
-  entries that oauth2-proxy adds, and answers 403 when a header is missing.
+  entries that oauth2-proxy adds. The guard answers 403 when a header is missing. When no group is left, the groups
+  are unknown, for example because the mapper is missing: the guard answers 503 and raises an alert, because every
+  approved user has at least one group.
 - **On AWS, from a new cookie `__Secure-scout-current-user`**, because the ALB keeps a separate login per host. The
   launchpad sets this signed cookie, with the Keycloak user ID and session ID, on every page it serves,
-  and deletes the cookie at Sign out. The guard reads the session and groups from Keycloak with a service
-  account (role `view-users`) and caches the answer for 1 minute. When an owner differs, the guard reads
+  and deletes the cookie at Sign out. Superset's own logout deletes
+  the cookie too, and the guard passes this deletion and the ALB's own cookies unchanged. The guard reads the session and groups from Keycloak with a service
+  account (role `view-users`) and caches the answer for 1 minute per Keycloak session. When an owner differs, the guard reads
   Keycloak again before discarding.
 - **On AWS, the guard also checks the ALB's user**, because the ALB keeps its own login per host, and Report
   Viewer in mode `aws`, once it has an AWS route, reads the user from the ALB's token (ADR 0029). When the signed header `x-amzn-oidc-data` names another user, a
@@ -174,12 +180,12 @@ AWS route later uses the same entry.
 | App | Login cookies | Unsealed cookies | Extra rule | AWS |
 |---|---|---|---|---|
 | Analytics (Superset) | `session` | none found | none | yes |
-| Orchestrator (Temporal UI) | `refresh` | `_csrf`, and `user0`, `user1`, …, which hand the Keycloak token to the page after the sign-in. Temporal's server ignores them, and the guard checks the token that the page sends | `Authorization` and `Authorization-Extras`: check, because the page keeps its token in browser storage. The `temporal` Keycloak client needs a groups mapper | yes |
+| Orchestrator (Temporal UI) | `refresh` | `_csrf`, and `user0`, `user1`, …, which hand the Keycloak token to the page after the sign-in. Temporal's server ignores them, and the guard checks the token that the page sends | `Authorization` and `Authorization-Extras`: check, because the page keeps its token in browser storage. The `temporal` Keycloak client needs a groups mapper. Temporal starts its sign-in by itself only with the setting `TEMPORAL_AUTH_REDIRECT_TO_PROVIDER` | yes |
 | Notebooks (JupyterHub) | `jupyterhub-hub-login`, and `jupyterhub-user-<name>` for each user server | `jupyterhub-session-id`, `_xsrf` | on-prem, each user server has its own host, so the entry needs a host pattern | no |
 | Report Viewer | no app login | none found | on-prem, `Authorization`: pass (ADR 0039) | no |
 | Monitor (Grafana) | `grafana_session` | `grafana_session_expiry` | none | no |
 | Chat (Open WebUI 0.14.3) | `token`, `refresh_token`, `oauth_session_id`, `oauth_id_token` | none found | older versions keep a token in browser storage and do not fit | no |
-| XNAT | `JSESSIONID` | `OPENID_AUTOLOGIN_TRIED`, `guest`, and six `SESSION_…` cookies for the timeout dialog of the page | refuse a session ID in the URL (`;jsessionid=`). With more than one replica, the guard must keep a browser on one replica, as Traefik's sticky cookie does today | no |
+| XNAT | `JSESSIONID` | `OPENID_AUTOLOGIN_TRIED`, `OPENID_NO_AUTOLOGIN`, `guest`, and six `SESSION_…` cookies for the timeout dialog of the page | refuse a session ID in the URL (`;jsessionid=`). With more than one replica, the guard must keep a browser on one replica, as Traefik's sticky cookie does today | no |
 | Data Explorer | `data_explorer_session` | none found | none | no |
 | Lake (MinIO console) | `token`, `idp-refresh-token` | none found | none | no |
 | dcm4chee | the archive UI has no app login | none found | the management console gets no route (below) | no |
@@ -198,8 +204,10 @@ Pluggable App that keeps its app login in browser storage fits only when the app
 |---|---|
 | Guard down | The edge answers 502 or 503 for every app. |
 | Keycloak down | On AWS, the guard uses its last answer for up to 5 minutes, then answers 503. On-prem, oauth2-proxy decides, as today. |
+| The guard cannot fetch the ALB's public key (AWS) | The guard keeps using the keys it has. For an unknown key, the guard answers 503 and raises an alert. The pods need outbound access to the AWS key endpoint. |
+| A guard pod is replaced | The pod takes no new requests and lets open uploads and downloads finish, up to a fixed limit: Traefik's upload limit of 1 hour on-prem, the ALB's deregistration delay on AWS. WebSockets close, and the page connects again. |
 | Encryption key lost | Every app signs its users in again, and the apps' browser storage is cleared. |
-| Open page sends a background request after a change | 409 until the user reloads the page. Scout shows no notice of its own. |
+| Open page sends a background request after a change | 409 until a page of that app is loaded again, in any tab. A page with the rule **check** gets 409 until that page itself has a new token. Scout shows no notice of its own. |
 | The user changes while an app's sign-in is under way | The app shows a sign-in error. Opening the app again works. |
 | Keycloak has newer groups than the guard | The guard discards the app login once more when the guard sees the newer groups. Temporal's page gets 409 until then, for up to 5 minutes. |
 | A sealed cookie exceeds the browser's limit of 4,096 bytes | The guard logs an error and shows an error page, instead of a sign-in loop. |
@@ -210,14 +218,18 @@ Pluggable App that keeps its app login in browser storage fits only when the app
 - A new app needs an entry in the guard's configuration, and its Ingress is in the guard's namespace.
 - The guard is in the path of every app request, so the guard needs replicas, monitoring and a load test.
 - Users sign in again after they close the browser.
-- A group change discards every app login of that user. Text that an app kept only in the browser is lost.
+- A group change discards every app login of that user. Text that is typed on an open page and not yet saved is lost
+  at the reload. Browser storage stays, except for an app with the rule **check**.
 - An app upgrade can change how the app keeps its login or its data, and the guard cannot detect every such change.
   Each upgrade must therefore pass an automatic test with two users in one browser. The test checks the unsealed cookies,
   browser storage, answers marked `public`, and service workers (scripts that can answer page loads inside the browser).
-- An Ingress that points directly at an app skips the guard. A Kubernetes admission policy in the namespaces of Scout's
-  apps therefore refuses such an Ingress, except for a short list of exceptions, such as Keycloak and the launchpad.
+- An Ingress or a Traefik IngressRoute that points directly at an app skips the guard. A Kubernetes admission policy in the namespaces of Scout's
+  apps therefore refuses such a route, except for a short list of exceptions, such as Keycloak, the launchpad and XNAT's bearer-token route.
 - Not covered:
   - a person using the browser while another user is still signed in, and content already on the screen;
+  - an old page of the previous user in another tab. After the next user opens the same app, requests from the old page
+    run as the next user, so an unsaved edit can be saved under the next user's name. The old page gets no access
+    as the previous user. An app with the rule **check** refuses such requests while the page sends the old token;
   - a copy of another user's Scout sign-in itself;
   - role changes that leave the user's groups the same;
   - the launchpad's own admin view and app tiles, which change at the next sign-in, as today (ADRs 0025 and
