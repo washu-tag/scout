@@ -45,6 +45,7 @@ export function remoteLists(): ListStore {
       ).session,
     assign: (id, body) => send('POST', `${W}/${enc(id)}/assign`, body),
     share: (id, who, role) => send('PUT', `${W}/${enc(id)}/members/${enc(who)}`, { role }),
+    shareAccess: (id, who) => getJson(`${W}/${enc(id)}/access/${enc(who)}`),
     unshare: (id, who) => send('DELETE', `${W}/${enc(id)}/members/${enc(who)}`),
     findPeople: async (q) =>
       (await getJson<{ people: Person[] }>(`/api/people?q=${enc(q)}`)).people,

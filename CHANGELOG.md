@@ -1,5 +1,47 @@
 # Changelog
 
+## [6.2.0](https://github.com/washu-tag/scout/compare/v6.1.0...v6.2.0) (2026-12-23)
+
+
+### Features
+
+* **data-explorer:** share Data Explorer's stylesheet with Pluggable Apps as a package ([#1240](https://github.com/washu-tag/scout/issues/1240)) ([081d35a](https://github.com/washu-tag/scout/commit/081d35a2a4109dcfb1df2adef5d08e62151322d5))
+* **data-explorer:** tell people about worklists in the launchpad bell, and warn when they may not open its sessions ([#1239](https://github.com/washu-tag/scout/issues/1239)) ([4fc5eaa](https://github.com/washu-tag/scout/commit/4fc5eaac9d92e64b96a753cfad3368398db6bea4))
+* **open-webui:** upgrade Open WebUI to 0.14.3 ([#1249](https://github.com/washu-tag/scout/issues/1249)) ([a97267a](https://github.com/washu-tag/scout/commit/a97267a98d5dd31ab9f711576619416bdba290b6))
+* **report-viewer:** show the viewer while a search loads, with one shared load ([#1244](https://github.com/washu-tag/scout/issues/1244)) ([d4ba11f](https://github.com/washu-tag/scout/commit/d4ba11f3795b68aee9af23ffad64a4d3327d547f))
+* **xnat:** size the XNAT container from inventory with xnat_resources ([#1234](https://github.com/washu-tag/scout/issues/1234)) ([4d0ca41](https://github.com/washu-tag/scout/commit/4d0ca419bfa4780d45fa29a921d8c97f8c90d76d))
+
+
+### Bug Fixes
+
+* **ci:** retry release steps that read GHCR and GitHub right after writing ([#1243](https://github.com/washu-tag/scout/issues/1243)) ([10ecf15](https://github.com/washu-tag/scout/commit/10ecf157467762e55c38c3accf3002722c6917bb))
+* **data-explorer:** one subject timeline, read-only quality on a session's page, and no password-manager fill in people search ([#1238](https://github.com/washu-tag/scout/issues/1238)) ([25eda2a](https://github.com/washu-tag/scout/commit/25eda2a001df260464a782c19faf61031860d9d4))
+* **security:** update Keycloak to 26.8.4 and the HL7 listener's Tomcat to 11.0.30 ([#1255](https://github.com/washu-tag/scout/issues/1255)) ([5be558a](https://github.com/washu-tag/scout/commit/5be558a7d0641ab531cef8a3d3d69d4b55985110))
+
+## [6.1.0](https://github.com/washu-tag/scout/compare/v6.0.0...v6.1.0) (2026-12-21)
+
+
+### Features
+
+* **chat:** ask for a date range before searching every year ([#1221](https://github.com/washu-tag/scout/issues/1221)) ([fb9e4d4](https://github.com/washu-tag/scout/commit/fb9e4d4b88e1e92609da0be97a5ae19228de577c))
+* **chat:** give the report viewer more room in chat ([#1220](https://github.com/washu-tag/scout/issues/1220)) ([ab61163](https://github.com/washu-tag/scout/commit/ab61163cfd1c21e968022c963ff48c14a8805aad))
+* **report-viewer:** show real search progress and speed up large loads ([#1241](https://github.com/washu-tag/scout/issues/1241)) ([6704803](https://github.com/washu-tag/scout/commit/6704803fe49b2cb0cd59bf2007f881d5861ccf0c))
+
+
+### Bug Fixes
+
+* **data-explorer:** keep a scan's images in one order in the viewer ([#1218](https://github.com/washu-tag/scout/issues/1218)) ([d9f3f1b](https://github.com/washu-tag/scout/commit/d9f3f1ba71a86288c4c86ec00d7288cf7930b558))
+* keep a project page's session counts in step, and show apps in the launchpad as they load ([#1236](https://github.com/washu-tag/scout/issues/1236)) ([9694ac2](https://github.com/washu-tag/scout/commit/9694ac223ce618cbea7aa4f3f72612cb35826216))
+* **launchpad:** end the launchpad session when the browser quits ([#1233](https://github.com/washu-tag/scout/issues/1233)) ([e94e4d5](https://github.com/washu-tag/scout/commit/e94e4d543f4472283208e5f257579933f00b495b))
+* **xnat-role-reconciler:** address the [#1209](https://github.com/washu-tag/scout/issues/1209) follow-ups ([#1226](https://github.com/washu-tag/scout/issues/1226)) ([07d85cd](https://github.com/washu-tag/scout/commit/07d85cd39f5f59ee4dad39122355887a008bdd82))
+
+
+### Performance Improvements
+
+* **data-explorer:** load only as much of a series as the image viewer needs ([#1225](https://github.com/washu-tag/scout/issues/1225)) ([6705605](https://github.com/washu-tag/scout/commit/670560501f93be7edc5ffdf15e2941c0c09635ac))
+* **data-explorer:** share connections to XNAT across requests ([#1224](https://github.com/washu-tag/scout/issues/1224)) ([9011f7c](https://github.com/washu-tag/scout/commit/9011f7c265c08a1e24931fbda08b95c7c7895370))
+* **report-viewer:** scan each search once and test each evidence pattern once ([#1222](https://github.com/washu-tag/scout/issues/1222)) ([63f0e8b](https://github.com/washu-tag/scout/commit/63f0e8b38b5e6f57240bbd37bdd85e36ccca6a7e))
+
 ## [6.0.0](https://github.com/washu-tag/scout/compare/v5.3.0...v6.0.0) (2026-12-17)
 
 

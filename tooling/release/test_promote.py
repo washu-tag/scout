@@ -320,6 +320,70 @@ def test_draft_creation_may_create_tag(tmp_path):
     assert "move-tag" not in api.events
 
 
+def lagging_tag_reads(monkeypatch, api, reads):
+    """GitHub answers the first tag reads after the move with `reads` in turn:
+    the old tag ("stale"), a 404 ("missing") or a 502 ("unavailable")."""
+    request, sleeps, reads = api.request, [], list(reads)
+
+    def lagging(path, **kwargs):
+        if (
+            reads
+            and "move-tag" in api.events
+            and path.endswith("/git/ref/tags/v" + VERSION)
+        ):
+            read = reads.pop(0)
+            if read == "missing":
+                if kwargs.get("missing_ok"):
+                    return None
+                raise p.PromotionError("GitHub API request failed (HTTP 404)")
+            if read == "unavailable":
+                raise p.TransientRead("GitHub API read failed (HTTP 502)")
+            return {"object": {"type": "commit", "sha": BOUNDARY}}
+        return request(path, **kwargs)
+
+    monkeypatch.setattr(api, "request", lagging)
+    monkeypatch.setattr(p.time, "sleep", sleeps.append)
+    return sleeps
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        [],
+        ["stale"],
+        ["stale"] * 4,
+        ["missing"],
+        ["unavailable"],
+        ["missing", "unavailable", "stale", "missing"],
+    ],
+)
+def test_tag_read_after_move_is_reread(tmp_path, monkeypatch, reads):
+    api, oci = fixture()
+    sleeps = lagging_tag_reads(monkeypatch, api, reads)
+    promote(api, oci, tmp_path)
+    assert api.release["draft"] is False
+    assert sleeps == [5, 15, 30, 60][: len(reads)]
+
+
+@pytest.mark.parametrize(
+    "read,error,message",
+    [
+        ("stale", p.PromotionError, "source tag verification failed"),
+        ("missing", p.PromotionError, r"HTTP 404"),
+        ("unavailable", p.TransientRead, r"HTTP 502"),
+    ],
+)
+def test_tag_read_that_keeps_failing_fails_after_every_reread(
+    tmp_path, monkeypatch, read, error, message
+):
+    api, oci = fixture()
+    sleeps = lagging_tag_reads(monkeypatch, api, [read] * 5)
+    with pytest.raises(error, match=message):
+        promote(api, oci, tmp_path)
+    assert sleeps == [5, 15, 30, 60]
+    assert api.release["draft"] is True and "publish" not in api.events
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -613,6 +677,65 @@ def test_read_and_release_credentials_are_separate(monkeypatch, tmp_path):
     github.upload("a/b", 303, tmp_path / "record")
     assert seen[0] is None
     assert seen[1]["GH_TOKEN"] == seen[2]["GH_TOKEN"] == "writer"
+
+
+ALIAS = p.REGISTRIES["configDigest"] + ":" + VERSION
+ALIAS_DIGEST = p.digest(b"alias")
+NOT_FOUND = b"Error: " + ALIAS.encode() + b": not found"
+OCI_CALLS = {
+    "resolve": lambda oci: oci.resolve(ALIAS),
+    "tag": lambda oci: oci.tag(
+        p.REGISTRIES["configDigest"] + "@" + ALIAS_DIGEST, VERSION
+    ),
+    "verify": lambda oci: oci.verify(
+        p.REGISTRIES["configDigest"] + "@" + ALIAS_DIGEST, revision=SHA
+    ),
+}
+
+
+def registry_results(monkeypatch, failures):
+    """Each oras/cosign call fails with the next stderr in `failures`, then succeeds."""
+    calls, sleeps = [], []
+
+    def cli(args, **kwargs):
+        calls.append(args)
+        if failures:
+            return subprocess.CompletedProcess(args, 1, b"", failures.pop(0))
+        stdout = json.dumps({"digest": ALIAS_DIGEST}).encode()
+        return subprocess.CompletedProcess(args, 0, stdout, b"")
+
+    monkeypatch.setattr(subprocess, "run", cli)
+    monkeypatch.setattr(p.time, "sleep", sleeps.append)
+    return calls, sleeps
+
+
+@pytest.mark.parametrize("operation", OCI_CALLS)
+def test_oci_call_retries_registry_read_after_write(monkeypatch, operation):
+    calls, sleeps = registry_results(monkeypatch, [NOT_FOUND])
+    result = OCI_CALLS[operation](p.OCI("cosign.pub"))
+    assert result == (ALIAS_DIGEST if operation == "resolve" else None)
+    assert len(calls) == 2 and sleeps == [5]
+
+
+@pytest.mark.parametrize("operation", OCI_CALLS)
+def test_oci_call_still_fails_when_registry_keeps_failing(monkeypatch, operation):
+    calls, sleeps = registry_results(monkeypatch, [NOT_FOUND] * 3)
+    with pytest.raises(p.PromotionError):
+        OCI_CALLS[operation](p.OCI("cosign.pub"))
+    assert len(calls) == 3 and sleeps == [5, 15]
+
+
+@pytest.mark.parametrize(
+    "stderr,expected,attempts",
+    [(NOT_FOUND, None, 1), (b"Error: connection reset by peer", ALIAS_DIGEST, 2)],
+    ids=["absent", "transport"],
+)
+def test_optional_oci_lookup_retries_only_real_failures(
+    monkeypatch, stderr, expected, attempts
+):
+    calls, _ = registry_results(monkeypatch, [stderr])
+    assert p.OCI("cosign.pub").resolve(ALIAS, missing_ok=True) == expected
+    assert len(calls) == attempts
 
 
 @pytest.mark.parametrize("name", p.REQUIRED_JOBS)

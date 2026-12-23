@@ -360,11 +360,27 @@ spec:
             "CACHE_TYPE": "RedisCache",
             "CACHE_DEFAULT_TIMEOUT": 300,
             "CACHE_KEY_PREFIX": "superset_",
-            "CACHE_REDIS_URL": "redis://superset:{}@valkey-cache.${valkey_namespace}:6379/0".format(
-                quote(os.environ.get("VALKEY_CACHE_PASSWORD", ""), safe="")
+            "CACHE_REDIS_URL": "${valkey_scheme:=redis}://superset:{}@${valkey_cache_host:=valkey-cache.${valkey_namespace}}:6379/0{}".format(
+                quote(os.environ.get("VALKEY_CACHE_PASSWORD", ""), safe=""),
+                "?ssl_cert_reqs=required&ssl_check_hostname=true" if "${valkey_scheme:=redis}" == "rediss" else "",
             ),
         }
         DATA_CACHE_CONFIG = CACHE_CONFIG
+      valkey_tls: |
+        # The chart's redis_ssl switch is fixed at render time; follow REDIS_PROTO instead.
+        if env("REDIS_PROTO") == "rediss":
+            CELERY_REDIS_URL = f"{CELERY_REDIS_URL}?ssl_cert_reqs=required&ssl_check_hostname=true"
+            CeleryConfig.broker_url = CELERY_REDIS_URL
+            CeleryConfig.result_backend = CELERY_REDIS_URL
+            RESULTS_BACKEND = RedisCache(
+                host=env("REDIS_HOST"),
+                password=env("REDIS_PASSWORD"),
+                port=env("REDIS_PORT"),
+                key_prefix="superset_results",
+                ssl=True,
+                ssl_cert_reqs="required",
+                ssl_check_hostname=True,
+            )
       statsd_logging: |
         from superset.stats_logger import StatsdStatsLogger
         STATS_LOGGER = StatsdStatsLogger(

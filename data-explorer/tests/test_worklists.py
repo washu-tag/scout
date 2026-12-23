@@ -853,3 +853,248 @@ def test_a_database_outage_answers_503_but_spares_what_is_only_recorded(
         assert response.json() == {"detail": UNAVAILABLE}
     assert alice.get("/api/me").status_code == 200
     assert alice.get("/api/projects").status_code == 200
+
+
+@pytest.fixture
+def told(as_user, monkeypatch):
+    """The launchpad notices the app sends, with alice signed in as Alice Adams."""
+    sent = []
+
+    async def send(settings, oidc, method, **request):
+        sent.append((method, request))
+
+    monkeypatch.setattr(notices, "_send", send)
+    alice = as_user("alice")
+    alice.app.state.settings.notifications_url = "http://launchpad"
+    alice.cookies.set(
+        SESSION_COOKIE,
+        alice.app.state.cookies.seal({"rt": "r", "name": "Alice Adams"}),
+    )
+    return sent
+
+
+def posted(sent, category):
+    return [
+        (r["json"]["recipients"]["users"], r["json"].get("detail"))
+        for m, r in sent
+        if m == "POST" and r["json"]["category"] == category
+    ]
+
+
+def withdrawn(sent):
+    return [r["params"]["collapseKey"] for m, r in sent if m == "DELETE"]
+
+
+def test_people_are_told_when_a_worklist_is_shared_or_assigned_to_them(as_user, told):
+    alice = as_user("alice")
+    wid = make(alice)
+    for who, role in [
+        ("bob", "reader"),
+        ("bob", "reader"),
+        ("carol", "reader"),
+        ("alice", "owner"),
+    ]:
+        shared = alice.put(f"/api/worklists/{wid}/members/{who}", json={"role": role})
+        assert shared.status_code == 200, shared.text
+    assert posted(told, "worklist-shared") == [
+        (["bob"], "Role: reader. Shared by Alice Adams."),
+        (["carol"], "Role: reader. Shared by Alice Adams."),
+    ]
+    [shared] = [r["json"] for m, r in told if m == "POST"][:1]
+    assert (shared["title"], shared["link"]) == (
+        "Worklist shared with you: Chest CTs",
+        f"/w/{wid}",
+    )
+
+    def assign(**body):
+        response = as_user("alice").post(f"/api/worklists/{wid}/assign", json=body)
+        assert response.status_code == 200, response.text
+
+    def key(who, kind="assigned"):
+        return notices.collapse_key(wid, who, kind)
+
+    told.clear()
+    assign(sessions=["E1", "E2"], assignee="bob")
+    assign(sessions=["E4"], assignee="alice")
+    assign(sessions=["E2"], assignee="carol")
+    assert posted(told, "worklist-assigned") == [
+        (["bob"], "2 to do. Assigned by Alice Adams."),
+        (["carol"], "1 to do. Assigned by Alice Adams."),
+    ]
+    assert withdrawn(told) == []
+    told.clear()
+    assign(sessions=["E1"], assignee=None)
+    assign(sessions=["E4"], assignee=None)
+    assert withdrawn(told) == [key("bob"), key("alice")]
+    told.clear()
+    assign(split=True)
+    assert posted(told, "worklist-assigned") == [
+        (["bob"], "2 to do. Assigned by Alice Adams."),
+        (["carol"], "2 to do. Assigned by Alice Adams."),
+    ]
+    told.clear()
+    assign(split=True)
+    assert told == []
+
+    def finish(who, session):
+        response = as_user(who).put(
+            f"/api/worklists/{wid}/items/{session}", json={"state": "done"}
+        )
+        assert response.status_code == 200, response.text
+
+    finish("bob", "E1")
+    assert told == []
+    finish("bob", "E4")
+    assert withdrawn(told) == [key("bob")]
+
+    told.clear()
+    alice = as_user("alice")
+    assert (
+        alice.delete(f"/api/worklists/{wid.upper()}/members/carol").status_code == 200
+    )
+    assert withdrawn(told) == [
+        key("carol", k) for k in ("shared", "assigned", "complete")
+    ]
+    told.clear()
+    assert alice.delete(f"/api/worklists/{wid}").status_code == 200
+    assert set(withdrawn(told)) == {
+        key(who, kind)
+        for who in ("alice", "bob")
+        for kind in ("shared", "assigned", "complete")
+    }
+
+
+def test_owners_are_told_once_every_session_is_done_until_one_reopens(as_user, told):
+    alice = as_user("alice")
+    wid = make(alice, items=[{"session": s} for s in ("E1", "E2", "E3")])
+    for who, role in [("carol", "owner"), ("bob", "reader"), ("dana", "owner")]:
+        alice.put(f"/api/worklists/{wid}/members/{who}", json={"role": role})
+    told.clear()
+    key = {
+        who: notices.collapse_key(wid, who, "complete")
+        for who in ("alice", "carol", "dana")
+    }
+
+    def work(who, session, state):
+        response = as_user(who).put(
+            f"/api/worklists/{wid}/items/{session}", json={"state": state}
+        )
+        assert response.status_code == 200, response.text
+        assert set(response.json()) == {"assignee", "doneBy", "doneAt"}
+
+    def completion():
+        return [k for k in withdrawn(told) if k in key.values()]
+
+    work("alice", "E1", "done")
+    work("alice", "E2", "skipped")
+    assert posted(told, "worklist-complete") == completion() == []
+    work("carol", "E3", "done")
+    complete = [
+        r["json"]
+        for m, r in told
+        if m == "POST" and r["json"]["category"] == notices.COMPLETE
+    ]
+    assert [
+        (n["recipients"], n["title"], n["detail"], n["collapseKey"]) for n in complete
+    ] == [
+        (
+            {"users": [who]},
+            "Worklist complete: Chest CTs",
+            "2 done, 1 skipped.",
+            key[who],
+        )
+        for who in ("alice", "dana")
+    ]
+    told.clear()
+    work("carol", "E3", "done")
+    assert told == []
+    work("alice", "E3", "todo")
+    assert completion() == [key["alice"], key["carol"], key["dana"]]
+    told.clear()
+    work("alice", "E2", "todo")
+    assert completion() == [key["alice"], key["carol"], key["dana"]]
+    work("alice", "E2", "done")
+    work("alice", "E3", "done")
+    assert posted(told, "worklist-complete") == [
+        (["carol"], "3 done, 0 skipped."),
+        (["dana"], "3 done, 0 skipped."),
+    ]
+
+    told.clear()
+    alice = as_user("alice")
+    alice.put(f"/api/worklists/{wid}/members/dana", json={"role": "reader"})
+    assert completion() == [key["dana"]]
+    told.clear()
+    alice.delete(f"/api/worklists/{wid}/members/carol")
+    assert completion() == [key["carol"]]
+    told.clear()
+    added = alice.post(f"/api/worklists/{wid}/items", json={"sessions": ["E4"]})
+    assert added.json() == {"added": 1}
+    assert completion() == [key["alice"]]
+
+
+def test_a_failed_read_for_notices_leaves_the_save_and_notices_off_skip_it(
+    as_user, told, monkeypatch
+):
+    alice = as_user("alice")
+    wid = make(alice)
+    alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
+    told.clear()
+    reads = []
+
+    async def progress(self, worklist_id):
+        reads.append(worklist_id)
+        raise psycopg.OperationalError("down")
+
+    monkeypatch.setattr(Worklists, "progress", progress)
+    saved = alice.put(f"/api/worklists/{wid}/items/E1", json={"state": "done"})
+    assert saved.status_code == 200, saved.text
+    assert reads == [wid]
+    alice.app.state.settings.notifications_url = ""
+    alice.put(f"/api/worklists/{wid}/items/E2", json={"state": "done"})
+    alice.post(
+        f"/api/worklists/{wid}/assign", json={"sessions": ["E3"], "assignee": "bob"}
+    )
+    assert reads == [wid]
+    assert told == []
+
+
+def test_an_owner_sees_the_projects_someone_may_not_be_able_to_open(as_user, groups):
+    alice = as_user("alice")
+    wid = make(alice)
+    got = alice.get(f"/api/worklists/{wid}/access/dave")
+    assert got.status_code == 200, got.text
+    assert got.json() == {
+        "account": False,
+        "role": "member",
+        "projects": [
+            {"id": "P1", "name": "P1", "canAdd": True, "owners": ["Alice"]},
+            {"id": "P2", "name": "P2", "canAdd": False, "owners": []},
+        ],
+        "unchecked": 0,
+    }
+    assert [
+        p["id"]
+        for p in alice.get(f"/api/worklists/{wid}/access/bob").json()["projects"]
+    ] == ["P2"]
+    other = make(alice, kind="annotate")
+    assert alice.get(f"/api/worklists/{other}/access/dave").json()["role"] == "member"
+    assert alice.get(f"/api/worklists/{wid}/access/no%20one").status_code == 400
+
+    alice.put(f"/api/worklists/{wid}/members/bob", json={"role": "reader"})
+    assert as_user("bob").get(f"/api/worklists/{wid}/access/dave").status_code == 403
+
+    as_user("dave").get("/api/projects")
+    alice = as_user("alice")
+    assert alice.get(f"/api/worklists/{wid}/access/dave").json()["account"] is True
+    add = {"role": "member", "add": True}
+    added = alice.put("/api/projects/P1/members/dave", json=add)
+    assert added.status_code == 200, added.text
+    assert [
+        p["id"]
+        for p in alice.get(f"/api/worklists/{wid}/access/dave").json()["projects"]
+    ] == ["P2"]
+    alice.put("/api/projects/P1/members/dave", json={"role": "owner"})
+    again = alice.put("/api/projects/P1/members/dave", json=add)
+    assert again.status_code == 409
+    assert groups.held("P1")["dave"] == {"owner"}

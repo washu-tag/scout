@@ -493,12 +493,12 @@ function Overview({ ctx, wl, known }: { ctx: Ctx; wl: OpenWorklist; known: Known
                   <td style={{ fontWeight: 600 }}>
                     {s ? s.label : <span className="mono">{it.id}</span>}
                     {s && (
-                      <div className="muted" style={{ fontSize: '12.5px', fontWeight: 400 }}>
+                      <div className="muted" style={{ fontSize: '13px', fontWeight: 400 }}>
                         {s.subjectLabel}
                       </div>
                     )}
                     {gone && (
-                      <div className="muted" style={{ fontSize: '12.5px', fontWeight: 400 }}>
+                      <div className="muted" style={{ fontSize: '13px', fontWeight: 400 }}>
                         No longer visible to you
                       </div>
                     )}

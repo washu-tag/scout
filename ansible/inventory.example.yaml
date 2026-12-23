@@ -488,6 +488,15 @@ k3s_cluster:
     # xnat_role_reconciler_account_sync: true
     # xnat_role_reconciler_account_sync_dry_run: true
     #
+    # XNAT's container. Role defaults are sized for dev; XNAT's heap can grow
+    # to 66% of the memory limit, or of the node's memory without one:
+    # xnat_resources:
+    #   requests:
+    #     cpu: 4
+    #     memory: 32Gi
+    #   limits:
+    #     memory: 48Gi
+    #
     # XNAT's Postgres cluster. Role defaults are sized for dev; a production
     # starting point (storage can't be enlarged later on local-path):
     # xnat_postgres_storage_size: 50Gi

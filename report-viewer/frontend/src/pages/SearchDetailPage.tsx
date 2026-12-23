@@ -190,6 +190,41 @@ function sortBy(key: SortKey): SortingFn<Row> {
   };
 }
 
+/** Patient, then date: how Scout lists reports. Dates that parse sort by time
+ *  before any that don't, empty values go last, and ties keep the order the
+ *  rows came back in. */
+function inPatientOrder(rows: Row[], columns: string[]): Row[] {
+  const patient = columns.includes('scout_patient_id')
+    ? ['scout_patient_id']
+    : ['epic_mrn', 'patient_mpi'].filter((c) => columns.includes(c));
+  const keys = columns.includes('message_dt') ? [...patient, 'message_dt'] : patient;
+  if (!keys.length) return rows;
+  type Key = [rank: number, value: number | string];
+  const keyOf = (column: string, v: unknown): Key => {
+    if (v === null || v === undefined || v === '') return [2, ''];
+    if (column === 'message_dt') {
+      const t = toTimestamp(v);
+      if (t !== undefined) return [0, t];
+    }
+    return [1, typeof v === 'object' ? JSON.stringify(v) : String(v)];
+  };
+  const compare = (a: Key, b: Key): number => {
+    if (a[0] !== b[0]) return a[0] - b[0];
+    if (a[1] === b[1]) return 0;
+    return a[1] < b[1] ? -1 : 1;
+  };
+  return rows
+    .map((row) => ({ row, keys: keys.map((k) => keyOf(k, row[k])) }))
+    .sort((a, b) => {
+      for (let i = 0; i < keys.length; i++) {
+        const c = compare(a.keys[i], b.keys[i]);
+        if (c) return c;
+      }
+      return 0;
+    })
+    .map((d) => d.row);
+}
+
 const columnHelper = createColumnHelper<Row>();
 
 // Lets the empty table render its headers before the first fetch returns.
@@ -476,13 +511,14 @@ export default function SearchDetailPage() {
     ];
   }, [available, extraFields, rowsQ.data]);
 
-  // Filter the full in-memory cohort in fetch order (the order the search SQL
-  // returned) so the initial view preserves the LLM's ORDER BY; TanStack then
-  // sorts/paginates on demand.
-  const data = useMemo(
-    () => filterRows(rowsQ.data?.rows ?? [], appliedFilters),
-    [rowsQ.data, appliedFiltersKey],
-  );
+  // A search that sets its own order opens in it; any other opens by patient,
+  // then date. TanStack then sorts/paginates on demand.
+  const ordered = meta.data?.ordered;
+  const cohort = useMemo(() => {
+    const rows = rowsQ.data?.rows ?? [];
+    return rowsQ.data && ordered === false ? inPatientOrder(rows, rowsQ.data.columns) : rows;
+  }, [rowsQ.data, ordered]);
+  const data = useMemo(() => filterRows(cohort, appliedFilters), [cohort, appliedFiltersKey]);
 
   const table = useReactTable({
     data,
@@ -705,8 +741,8 @@ export default function SearchDetailPage() {
                 borderRadius: 4,
               }}
             >
-              Showing the first {rowsQ.data?.total.toLocaleString()} rows. Refine your search to
-              narrow the cohort.
+              More than {rowsQ.data?.total.toLocaleString()} reports match, exceeding the display
+              limit. Narrow your search to view all matching reports.
             </div>
           )}
           {/* Containing block for the review panel. The box inside scrolls,
@@ -1319,6 +1355,9 @@ export default function SearchDetailPage() {
           sql={meta.data?.sql ?? ''}
           executedSql={meta.data?.executed_sql ?? ''}
           rows={rowsQ.data?.rows ?? []}
+          keptRows={
+            rowsQ.data?.truncated && meta.data?.ordered === false ? rowsQ.data.total : undefined
+          }
           onFilter={(patch) => {
             setAppliedFilters((f) => ({ ...f, ...patch }));
             setSqlModalOpen(false);

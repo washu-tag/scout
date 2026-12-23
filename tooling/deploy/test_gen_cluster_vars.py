@@ -114,6 +114,30 @@ def test_superset_init_image_defaults_and_overrides(values, required, repository
     assert check(data, required) == ([], [])
 
 
+def test_valkey_endpoints_default_to_the_in_cluster_services(values, required):
+    """On-prem (ADR 0050): no site override renders today's in-cluster URLs."""
+    for key in ("valkey_host", "valkey_cache_host", "valkey_scheme"):
+        values.pop(key, None)
+    data = build(values, required)
+    assert data["valkey_host"] == "valkey.scout-core"
+    assert data["valkey_cache_host"] == "valkey-cache.scout-core"
+    assert data["valkey_scheme"] == "redis"
+    assert check(data, required) == ([], [])
+
+
+def test_valkey_endpoints_take_site_overrides(values, required):
+    """aws (ADR 0050): a site points both endpoints at ElastiCache over rediss."""
+    values.update(
+        valkey_host="main.abc123.use1.cache.amazonaws.com",
+        valkey_cache_host="cache.abc123.use1.cache.amazonaws.com",
+        valkey_scheme="rediss",
+    )
+    data = build(values, required)
+    assert data["valkey_host"] == "main.abc123.use1.cache.amazonaws.com"
+    assert data["valkey_cache_host"] == "cache.abc123.use1.cache.amazonaws.com"
+    assert data["valkey_scheme"] == "rediss"
+
+
 def test_rendered_configmap_keys_match_required(values, required, tmp_path):
     """End-to-end via main(): the emitted ConfigMap data keys == required-vars."""
     out = tmp_path / "cluster-vars.yaml"

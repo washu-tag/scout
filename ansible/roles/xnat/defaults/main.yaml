@@ -31,6 +31,15 @@ xnat_image_repository: ghcr.io/nrgxnat/xnat
 # node.
 xnat_replica_count: 1
 
+# --- Resources -------------------------------------------------------------
+# The xnat container's requests and limits, sized for dev; inventory's
+# xnat_resources is merged over them. XNAT's image caps its heap at 66% of the
+# memory limit, or of the node's memory when there is no limit.
+xnat_resources_default:
+  requests:
+    cpu: 500m
+    memory: 2Gi
+
 # --- Storage --------------------------------------------------------------
 # Empty storage class = cluster default (dynamic provisioning per ADR 0004).
 xnat_storage_class: ''

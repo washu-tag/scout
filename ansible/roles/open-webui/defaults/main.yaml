@@ -145,8 +145,8 @@ open_webui_csp_enabled: true
 # fields through OWUI's REST API on every deploy:
 #   - tool_server_connections   → POST /api/v1/configs/tool_servers
 #   - open_webui_default_model_id  → POST /api/v1/configs/models
-#   - open_webui_task_model_id     → POST /api/v1/tasks/config/update
-#   - open_webui_task_model_external_id → POST /api/v1/tasks/config/update
+#   - open_webui_task_model_id     → POST /api/v1/system_model/config/update
+#   - open_webui_task_model_external_id → POST /api/v1/system_model/config/update
 #   - open_webui_enable_tags_generation, open_webui_enable_follow_up_generation → same
 # So these ARE fully declarative — change inventory, re-run make install-chat,
 # done. No SQL surgery on the `config` table needed.
@@ -268,6 +268,10 @@ open_webui_event_functions:
       show_release_notes: '{{ open_webui_show_release_notes | bool | string | lower }}'
       show_update_toast: '{{ open_webui_enable_version_update_check | bool | string | lower }}'
 
+# How long chat's report-viewer tool waits for one call (a search's whole scan),
+# in seconds; the tool accepts 10 to 600.
+open_webui_report_viewer_timeout_seconds: 300
+
 open_webui_tool_functions:
   - id: scout_report_viewer_tool
     name: Scout Report Viewer Tool
@@ -275,7 +279,7 @@ open_webui_tool_functions:
     source_file: scout_report_viewer_tool.py
     valves:
       report_viewer_internal_url: 'http://report-viewer.{{ report_viewer_namespace | default(chatbot_namespace) }}:8000'
-      request_timeout_seconds: 300
+      request_timeout_seconds: '{{ open_webui_report_viewer_timeout_seconds | int }}'
 
 # ----------------------------------------------------------------------------
 # Scout Explorer custom model UI config
@@ -399,7 +403,9 @@ open_webui_scout_default_capabilities:
 open_webui_scout_default_builtin_tools:
   web_search: false # requires internet
   image_generation: false # requires internet (DALL-E etc.)
+  video_generation: false # OWUI 0.14+: requires internet, like image_generation
   code_interpreter: false # arbitrary code execution; already blocked via capabilities, kept here for defense in depth
   knowledge: false # no knowledge collections attached; would inject empty discovery tools
   tools: false # OWUI 0.13+: create_tool writes Python tools that run in the OWUI server
   skills: true # create_skill still needs admin or the workspace.skills permission
+  users: false # OWUI 0.14+: search_users gives the model other users' names and emails

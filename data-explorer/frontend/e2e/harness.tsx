@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import type { Ctx } from '../src/ctx';
 import type { Scan, Session } from '../src/types';
 import { ImageViewer } from '../src/viewer';
+import '../ui/base.css';
 import '../src/style.css';
 
 const name = new URLSearchParams(location.search).get('fixture') ?? '';
