@@ -4,6 +4,7 @@ import { assemble, resolveHref, type Origin } from './assemble';
 import {
   CATALOG_API_VERSION,
   CATALOG_API_VERSION_V1ALPHA2,
+  CATALOG_API_VERSION_V1ALPHA3,
   CATALOG_KIND,
   validateDocument,
 } from './schema';
@@ -292,6 +293,7 @@ describe('assemble mechanics', () => {
             group: 'mine',
             users: ['Alice'],
             badge: { text: 'Draft' },
+            stage: 'beta',
           },
           { id: 'b', title: 'B', link: { path: '/b' }, group: 'mine', users: ['alice', 'bob'] },
           { id: 'nobody', title: 'Nobody', link: { path: '/n' }, group: 'mine', users: [] },
@@ -309,6 +311,11 @@ describe('assemble mechanics', () => {
         .chips[0].badge,
       { text: 'Draft', tone: 'slate' },
     );
+    assert.strictEqual(
+      assemble(catalog, { origin: ORIGIN, isAdmin: false, username: 'alice' }).rows[0].groups[0]
+        .chips[0].stage,
+      'beta',
+    );
     assert.deepStrictEqual(idsFor('bob'), ['b']);
     // With nothing visible, the group itself disappears.
     assert.deepStrictEqual(idsFor('carol'), []);
@@ -318,6 +325,33 @@ describe('assemble mechanics', () => {
       assemble(catalog, { origin: ORIGIN, isAdmin: true, username: 'carol' }).rows.length,
       0,
     );
+  });
+
+  it('shows a chip with roles only to users holding one of them', () => {
+    const catalog = validateDocument(
+      {
+        apiVersion: CATALOG_API_VERSION_V1ALPHA3,
+        kind: CATALOG_KIND,
+        groups: [{ id: 'mine', title: 'Mine', weight: 5 }],
+        chips: [
+          { id: 'a', title: 'A', link: { path: '/a' }, group: 'mine', roles: ['legacy-xnat'] },
+          { id: 'b', title: 'B', link: { path: '/b' }, group: 'mine', roles: ['x', 'legacy-xnat'] },
+          { id: 'open', title: 'Open', link: { path: '/o' }, group: 'mine' },
+        ],
+      },
+      'test/mine.yaml',
+    );
+    const idsFor = (roles?: string[], isAdmin = false) =>
+      assemble(catalog, { origin: ORIGIN, isAdmin, username: 'alice', roles }).rows.flatMap((row) =>
+        row.groups.flatMap((group) => group.chips.map((chip) => chip.id)),
+      );
+    assert.deepStrictEqual(idsFor(['legacy-xnat']), ['a', 'b', 'open']);
+    assert.deepStrictEqual(idsFor(['x']), ['b', 'open']);
+    assert.deepStrictEqual(idsFor([]), ['open']);
+    assert.deepStrictEqual(idsFor(undefined), ['open']);
+    // Role names are exact, and being an admin doesn't widen it.
+    assert.deepStrictEqual(idsFor(['Legacy-XNAT']), ['open']);
+    assert.deepStrictEqual(idsFor([], true), ['open']);
   });
 
   it('reports a chip whose audience is wider than its group', () => {

@@ -12,8 +12,6 @@ This page covers imaging data only. For report data, query the data lake from a 
 ## Before You Start
 
 - **You need access to XNAT Core Services.** If you can open it from the launchpad, you have it.
-- **Open XNAT Core Services in your browser once first.** It creates your account the first time you
-  open it, and turns scripts away until then.
 - **Run the script on a computer with a web browser,** such as your laptop. Sign-in comes back to
   the computer the script runs on, so the script doesn't work in a Scout notebook.
 - **Python 3.10 or later, with `requests`** (`pip install requests`).
@@ -39,6 +37,7 @@ Save this as `xnat_session.py` and set `XNAT` to your site's XNAT Core Services 
 import base64
 import hashlib
 import http.server
+import json
 import secrets
 import threading
 import time
@@ -48,6 +47,16 @@ import webbrowser
 import requests
 
 XNAT = "https://xnat.scout.example.edu"
+
+
+def check_audience(access_token, xnat_url):
+    """Refuse a token whose audience names a server other than XNAT."""
+    payload = access_token.split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    audience = claims.get("aud", [])
+    for value in [audience] if isinstance(audience, str) else audience:
+        if value.startswith(("https://", "http://")) and value.rstrip("/") != xnat_url:
+            raise RuntimeError(f"Scout issued this sign-in for {value}, not {xnat_url}")
 
 
 class XnatSession(requests.Session):
@@ -65,6 +74,7 @@ class XnatSession(requests.Session):
         self._store(tokens)
 
     def _store(self, tokens):
+        check_audience(tokens["access_token"], self.base_url)
         self._access_token = tokens["access_token"]
         self._refresh_token = tokens["refresh_token"]
         self._expires_at = time.time() + tokens["expires_in"]
@@ -128,9 +138,11 @@ def sign_in(xnat_url):
     class Callback(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
-            params = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+            query = urllib.parse.parse_qs(parsed.query)
+            params = {k: v[0] for k, v in query.items()}
             # Ignore anything but this sign-in's answer, such as an old tab reloading.
-            if parsed.path != "/callback" or params.get("state") != state:
+            repeated = any(len(query.get(k, [])) > 1 for k in ("state", "code", "iss"))
+            if parsed.path != "/callback" or repeated or params.get("state") != state:
                 self.send_response(404)
                 self.end_headers()
                 return
@@ -167,6 +179,9 @@ def sign_in(xnat_url):
     if "code" not in result:
         reason = result.get("error_description") or result.get("error") or "no answer within 10 minutes"
         raise RuntimeError(f"Sign-in failed: {reason}")
+    # Scout's sign-in server names itself in its answer (RFC 9207).
+    if result.get("iss") != issuer:
+        raise RuntimeError(f"The sign-in answer came from {result.get('iss') or 'an unnamed server'}, not {issuer}")
 
     response = requests.post(endpoints["token_endpoint"], timeout=30, data={
         "grant_type": "authorization_code",
@@ -193,7 +208,9 @@ To use another OAuth library instead, set it up for the authorization code flow 
 and no client secret. Take the authorization server from `authorization_servers` and the client ID
 from `xnat_clients.default.client_id` in the document above, ask for scope `openid`, and redirect to
 `http://127.0.0.1:<port>/callback` on any free port. Scout refuses other redirect addresses, which
-may mean changing the library's default.
+may mean changing the library's default. Also have it refuse a sign-in answer whose `iss` isn't the
+authorization server, and an access token whose `aud` names an address other than XNAT Core
+Services', as the example script does.
 
 ## Using the Session
 

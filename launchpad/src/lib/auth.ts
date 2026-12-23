@@ -1,3 +1,4 @@
+import { decodeJwt } from 'jose';
 import { NextAuthOptions } from 'next-auth';
 import KeycloakProvider from 'next-auth/providers/keycloak';
 
@@ -33,6 +34,7 @@ export const authOptions: NextAuthOptions = {
       // access token from the refresh token per request instead.
       if (account) {
         token.refreshToken = account.refresh_token;
+        token.roles = realmRoles(account.access_token);
       }
       if (profile) {
         token.username = profile.preferred_username as string;
@@ -44,6 +46,7 @@ export const authOptions: NextAuthOptions = {
     async session({ session, token }) {
       session.user.username = token.username as string;
       session.user.isAdmin = token.isAdmin as boolean;
+      session.user.roles = token.roles ?? [];
       return session;
     },
   },
@@ -52,4 +55,17 @@ export const authOptions: NextAuthOptions = {
 export function isAdminUser(groups?: string[]): boolean {
   if (!groups || groups.length === 0) return false;
   return groups.includes('launchpad-admin');
+}
+
+// The realm roles in the launchpad's scope, from the access token the token endpoint just
+// returned (so not verified again). Only roles some client scope maps for the launchpad
+// appear, which keeps the list, and the session cookie, short.
+export function realmRoles(accessToken?: string): string[] {
+  if (!accessToken) return [];
+  try {
+    const roles = (decodeJwt(accessToken).realm_access as { roles?: unknown } | undefined)?.roles;
+    return Array.isArray(roles) ? roles.filter((r): r is string => typeof r === 'string') : [];
+  } catch {
+    return [];
+  }
 }

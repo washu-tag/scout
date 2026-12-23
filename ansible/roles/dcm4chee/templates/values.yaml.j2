@@ -97,6 +97,8 @@ versions:
 
 timezone: '{{ dcm4chee_timezone }}'
 
+javaMaxHeap: '{{ dcm4chee_java_max_heap }}'
+
 # Reverse-proxy / browser-facing URL settings. The archive runs behind the Traefik ingress on
 # 443, so keep every UI link and redirect on a standard port (no :8443, no :9993).
 httpProxyAddressForwarding: {{ dcm4chee_http_proxy_address_forwarding | to_json }}

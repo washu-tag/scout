@@ -1,0 +1,19 @@
+{
+  "name": "@washu-tag/scout-ui",
+  "version": "0.0.0",
+  "description": "The tokens and shared components of Scout's research apps, as one stylesheet.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/washu-tag/scout",
+    "directory": "data-explorer/frontend/ui"
+  },
+  "files": [
+    "base.css",
+    "LICENSE"
+  ],
+  "exports": {
+    "./base.css": "./base.css"
+  },
+  "style": "base.css"
+}

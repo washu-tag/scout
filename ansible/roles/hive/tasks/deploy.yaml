@@ -8,13 +8,11 @@
     db_owner_pass: '{{ hive_postgres_password }}'
 
 - name: Create Hive namespace
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: v1
-      kind: Namespace
-      metadata:
-        name: '{{ hive_namespace }}'
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: namespace
+  vars:
+    ns: '{{ hive_namespace }}'
 
 - name: Create lake-writer ServiceAccount for Hive
   when: aws_deployment
@@ -81,3 +79,4 @@
       hive_fullname_override: '{{ hive_metastore_instance_readonly }}'
       hive_metastore_db_user: '{{ hive_readonly_postgres_user }}'
       hive_s3_access_key: '{{ s3_lake_reader }}'
+      hive_readonly: true

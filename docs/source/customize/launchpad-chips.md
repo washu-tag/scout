@@ -55,8 +55,9 @@ groups: [] # section definitions (only when introducing a section)
 
 A document with any other `apiVersion` or `kind` is skipped. Unknown fields inside a
 known version are ignored (with a logged warning), so a newer document still renders its
-basics on an older launchpad. The one exception is [`users`](#chips-for-named-users),
-which needs `apiVersion: launchpad.scout.xnat.org/v1alpha2`.
+basics on an older launchpad. The exceptions are [`users`](#chips-for-named-users),
+which needs `apiVersion: launchpad.scout.xnat.org/v1alpha2` or later, and
+[`roles`](#chips-for-role-holders), which needs `v1alpha3`.
 
 ## Chip fields
 
@@ -70,6 +71,7 @@ which needs `apiVersion: launchpad.scout.xnat.org/v1alpha2`.
 | `iconData`       | no       | —         | `data:image/(png\|jpeg\|svg+xml);base64,…`, max 16 KiB. Wins over `icon`.                                                                        |
 | `tone`           | no       | `indigo`  | One of `indigo emerald amber violet rose cyan red orange slate`.                                                                                 |
 | `badge`          | no       | —         | `{text, tone}`: a short status beside the title, such as "Draft". `text` max 24 characters; `tone` as above, default `slate`.                   |
+| `stage`          | no       | —         | `early-access` or `beta`: how far along the app is, shown as a pill on the chip's top edge (after the title in rows). Not a status; that's `badge`. |
 | `newTab`         | no       | `true`    | Open a `url` destination in a new tab. Other destinations open inside the launchpad — see [links](#links).                                       |
 | `sandbox`        | no       | `false`   | Open the framed app in a sandbox that can't open popups or navigate the launchpad window. For apps that render untrusted content, such as chat. |
 | `crossOriginClipboard` | no | `false` | Let the framed app use the clipboard and fullscreen on any Scout subdomain its frame moves to, not only its own. For apps that redirect to per-user subdomains, such as JupyterHub. |
@@ -77,13 +79,19 @@ which needs `apiVersion: launchpad.scout.xnat.org/v1alpha2`.
 | `weight`         | no       | `100`     | Lower renders first; ties break by title, then id.                                                                                               |
 | `audience`       | no       | `user`    | `user` (any authenticated user) or `admin`. This is display filtering only — your service must still enforce its own access.                     |
 | `enabled`        | no       | `true`    | Set `false` to hide a shipped chip without deleting the ConfigMap (useful when your chart gates the chip on a value).                            |
-| `users`          | no       | —         | `v1alpha2` documents only. Usernames that see the chip; nobody else does. See [chips for named users](#chips-for-named-users).                  |
+| `users`          | no       | —         | `v1alpha2` or later documents only. Usernames that see the chip; nobody else does. See [chips for named users](#chips-for-named-users).         |
+| `roles`          | no       | —         | `v1alpha3` documents only. Keycloak realm roles; only users holding one of them see the chip. See [chips for role holders](#chips-for-role-holders). |
+
+A `stage` sits on the top edge of a card or tile, and after the title in a row; a `badge`
+stays beside the title:
+
+![An "Early access" stage on a card, a row and a tile, beside two status badges](../images/launchpad/stage.png)
 
 Invalid values in the optional presentation fields fall back to their defaults (the
 chip still renders, and the problem is reported — see
 [troubleshooting](#troubleshooting)). A chip without a valid `id`, `title`, and `link`
-is skipped entirely — and so is a chip with an invalid `audience`, `enabled`, `users`
-or `sandbox`: visibility and the sandbox fail closed, because a typo there must not
+is skipped entirely — and so is a chip with an invalid `audience`, `enabled`, `users`,
+`roles` or `sandbox`: visibility and the sandbox fail closed, because a typo there must not
 widen who sees the chip or drop its sandbox.
 
 ### Chips for named users
@@ -100,7 +108,7 @@ kind: Catalog
 groups:
   - id: my-drafts
     title: My drafts
-    weight: 5 # above Core Services
+    weight: 5 # above Clinical
 chips:
   - id: draft-chest-ct
     title: Chest CT review
@@ -109,11 +117,33 @@ chips:
     users: [alice, bob]
 ```
 
-`users` is only valid in a `v1alpha2` document: a launchpad from before `users` existed
-skips the whole document instead of showing its chips to everyone, and a `v1alpha1`
+`users` is only valid in a `v1alpha2` or later document: a launchpad from before `users`
+existed skips the whole document instead of showing its chips to everyone, and a `v1alpha1`
 chip that sets `users` is skipped. Keep a service's other chips in a `v1alpha1` document
 (a separate data key) so they still render on older launchpads. Like `audience`, this
 only decides who sees the chip; your service must still check who may open the link.
+
+### Chips for role holders
+
+A chip with `roles` shows only to users holding one of the listed Keycloak realm roles,
+matched exactly. The launchpad reads a user's realm roles from their access token when they
+sign in, so a role shows up only if the realm puts it in the launchpad's token scope, and a
+change takes effect at the next sign-in. XNAT's own chip works this way, with the role
+`legacy-xnat`:
+
+```yaml
+apiVersion: launchpad.scout.xnat.org/v1alpha3
+kind: Catalog
+chips:
+  - id: xnat
+    title: Legacy XNAT
+    link: { subdomain: xnat }
+    group: imaging
+    roles: [legacy-xnat]
+```
+
+`roles` needs a `v1alpha3` document, for the same reason `users` needs `v1alpha2`. Being an
+admin doesn't widen it, and like `audience` it only decides who sees the chip.
 
 ### Links
 
@@ -134,9 +164,10 @@ validate; anything else (e.g. `javascript:`) rejects the whole chip. A rooted pa
 means exactly one leading slash — protocol-relative `//host` values, which the browser
 would resolve off-site, are rejected too.
 
-Every chip also appears in the launchpad's navigation rail: Core Services' chips at the
-top, then one entry per other group, a menu when it has more than one chip, with
-admin-only groups last. A group with `railMenu` is listed in that group's menu instead. A subdomain
+Every chip also appears in the launchpad's navigation rail: the `core` group's chips at
+the top, then one entry per other group, a menu when it has more than one chip, with
+admin-only groups last. A group with a `railTitle` lists its chips one by one under that
+title instead, and a group with `railMenu` is listed in that group's menu. A subdomain
 destination opens inside the launchpad, framed next to the rail, so your service must allow the
 launchpad to frame it. On-prem, the `security-headers` middleware from
 [service authentication](service-authentication.md) does that. A path destination is a
@@ -225,12 +256,14 @@ Chips are grouped on the page into sections called Groups. A chip references a g
 if it references an undefined group the launchpad creates a new one with that id.
 
 The launchpad defines these sections itself, so any chip can join one by its id. The ids
-are stable: a site may rename the Imaging section, but its id stays `imaging`.
+are stable, but a site can change any other field of these sections, such as a title,
+width or weight ({ref}`Launchpad Sections <launchpad-sections>`). The table shows the
+defaults:
 
 | Group id  | Section       | Weight | For                                                      |
 | --------- | ------------- | ------ | -------------------------------------------------------- |
-| `core`    | Core Services | 10     | Scout's main tools                                       |
-| `imaging` | Imaging       | 15     | XNAT and other imaging services                          |
+| `core`    | Clinical      | 10     | Tools on the identified radiology reports                |
+| `imaging` | Research      | 15     | XNAT and other research imaging services                 |
 | `admin`   | Admin Tools   | 30     | Administrators' tools; the section shows only to admins |
 | `more`    | More          | 40     | Chips that don't name a group                            |
 
@@ -257,13 +290,14 @@ groups:
 | `maxColumns`  | no       | `cards` and `carousel` 3, `tiles` 2, `rows` 1 | Rendered columns = `min(visible chips, maxColumns)`; for `carousel`, the cards shown across before the row scrolls. |
 | `width`       | no       | `full`                         | Consecutive `half` groups pair side by side; an unpaired `half` renders full.                       |
 | `audience`    | no       | `user`                         | A group also hides automatically whenever it has no visible chips.                                  |
-| `railMenu`    | no       | —                              | Another group's id: the rail lists this group in that group's menu, under its own heading, rather than as its own entry. Ignored when that group isn't shown. |
+| `railMenu`    | no       | —                              | Another group's id: the rail lists this group in that group's menu, under its own heading, rather than as its own entry. Ignored when that group isn't shown or has a `railTitle`. |
+| `railTitle`   | no       | —                              | A short label, max 24 characters: the rail lists the group's chips one by one under it, rather than as one entry. |
 | `footerLink`  | no       | —                              | A link in the section heading, and beside the group's heading in a rail menu: `{text, url}`, opened in a new tab, or `{text, link}` with a chip destination (see [links](#links)), so a Scout service opens inside the launchpad under the section's rail entry. A launchpad from before `link` drops a `{text, link}` footerLink with a diagnostic. |
 
 Several documents may define the same group id (two services can both put chips in
 `research` and both ship the definition). The launchpad's own catalog wins a definition
 conflict, then the lowest `weight`, deterministically; chips from all sources land in
-the group regardless.
+the group regardless. So a ConfigMap can't redefine the launchpad's own sections.
 
 ## Icons and tones
 
@@ -338,8 +372,9 @@ and reports the rest. Checks, in the order problems actually occur:
 2. **YAML syntax error** — the whole document is skipped and the diagnostic includes
    line and column.
 3. **Wrong `apiVersion` or `kind`** — the document is skipped.
-4. **Chip missing `id`/`title`/valid `link`, with an invalid `audience`, `enabled` or
-   `users`, or with `users` in a `v1alpha1` document** — that chip is skipped.
+4. **Chip missing `id`/`title`/valid `link`, with an invalid `audience`, `enabled`,
+   `users` or `roles`, or with `users` or `roles` in a document older than they need** —
+   that chip is skipped.
 5. **Bad optional presentation field** (unknown icon or tone, overlong text) — the
    chip renders with defaults and the coercion is reported.
 

@@ -117,6 +117,14 @@ staging:
     # harbor_dockerhub_proxy_username: <account>
     # harbor_dockerhub_proxy_password: $(echo $DOCKERHUB_TOKEN | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
 
+    # Model gateways that notebooks and Open WebUI call through Squid's LLM port:
+    # squid_llm_domains:
+    #   - aiapi.wustl.edu
+    # Squid serves only the production cluster nodes, found from each node's route to the
+    # staging node. Set this to override them, e.g. behind NAT:
+    # squid_client_cidrs:
+    #   - 10.27.107.11/32
+
     # Traefik
     tls_cert_path: ''
     tls_key_path: ''
@@ -191,6 +199,16 @@ k3s_cluster:
     # Best practice for upgrades: Test version upgrades in your staging
     # environment before applying them to production. For example:
     #   ansible-playbook -e "k3s_version=v1.35.0+k3s1" playbooks/k3s.yaml
+
+    # Air-gapped, every namespace's staging guard blocks pods from the staging node: the
+    # addresses its names resolve to on the first server node, and its own addresses.
+    # Add any other route to it, such as a NAT address:
+    # staging_guard_addresses:
+    #   - 203.0.113.10
+
+    # Optional Superset init-image pin or registry override outside the K3s mirrors.
+    # superset_init_image_repository: harbor.example.edu/scout/docker.io/apache/superset
+    # superset_init_image_tag: dockerize@sha256:<mirrored-digest>
 
     # Namespaces - Scout uses 6 consolidated namespaces by default
     # Core infrastructure (PostgreSQL, Valkey, Keycloak, OAuth2-Proxy, Launchpad)
@@ -377,6 +395,14 @@ k3s_cluster:
     keycloak_smtp_ssl: ''
     keycloak_smtp_starttls: ''
 
+    # Groups this site declares. Admins add and remove their members from the
+    # launchpad user console. A group grants nothing by itself: map it where it
+    # is read, for example in xnat_role_reconciler_mappings.
+    # keycloak_site_groups:
+    #   - name: xnat-form-manager
+    #     display_name: Form managers
+    #     description: Can build and publish custom forms in XNAT
+    #
     # Terms of Use text — override the body with your institution's HTML blob.
     # Leave unset to use the WashU defaults baked into the scout login theme.
     # termsBody is rendered inside the terms page between the title and the
@@ -450,6 +476,19 @@ k3s_cluster:
     # xnat_role_reconciler_mappings:
     #   - { keycloak_group: /scout-admin, xnat_role: Administrator }
     #   - { keycloak_group: /xnat-form-manager, xnat_role: CustomFormManager }
+    # Account sync (ADR 0049): XNAT accounts follow Keycloak approval. Run its
+    # own dry-run first and review the planned account changes.
+    # xnat_role_reconciler_account_sync: true
+    # xnat_role_reconciler_account_sync_dry_run: true
+    #
+    # XNAT's container. Role defaults are sized for dev; XNAT's heap can grow
+    # to 66% of the memory limit, or of the node's memory without one:
+    # xnat_resources:
+    #   requests:
+    #     cpu: 4
+    #     memory: 32Gi
+    #   limits:
+    #     memory: 48Gi
     #
     # XNAT's Postgres cluster. Role defaults are sized for dev; a production
     # starting point (storage can't be enlarged later on local-path):
@@ -479,8 +518,10 @@ k3s_cluster:
     # xnat_site_id: SCOUT
     # xnat_admin_email: admin@your-org.example
     #
-    # Outbound mail relay; defaults to in-cluster MailHog. Point at your org relay
-    # for prod:
+    # XNAT's outbound mail is off by default: Scout's approval emails, in-app
+    # notifications and Grafana alerts cover what it sends. To turn it on, through
+    # in-cluster MailHog by default or your org relay for prod:
+    # xnat_smtp_enabled: true
     # xnat_smtp_host: mailhog-service.mailhog
     # xnat_smtp_port: '1025'
     #
@@ -493,6 +534,19 @@ k3s_cluster:
     # (xnat_chart_version, xnat_image_tag and the openid plugin version are pinned in
     # group_vars/all/versions.yaml, which outranks inventory — use -e to test
     # a different version, like every other Scout component.)
+
+    #---------------------------------------------------------------------------
+    # Data Explorer (optional — disabled by default)
+    #---------------------------------------------------------------------------
+    # Browse XNAT projects, subjects, sessions and scans, find sessions and work
+    # through them in worklists (`make install-data-explorer`, or part of `make
+    # all`). Needs enable_xnat (roles/data_explorer/README.md).
+    # enable_data_explorer: true
+    # data_explorer_db_password: $(openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh)
+    #
+    # Read Find requests with a language model, here Scout's Ollama (enable_chat):
+    # data_explorer_llm_url: http://ollama.scout-analytics:11434
+    # data_explorer_llm_model: <a model your Ollama serves>
 
     #---------------------------------------------------------------------------
     # PostgreSQL
@@ -752,11 +806,10 @@ k3s_cluster:
     # jupyter_cull_remove_named_servers: true    # Remove all server types
     # jupyter_cull_concurrency: 10               # Parallel culling operations
 
-    # Egress network policy: allow notebook pods to reach a private IP range
-    # Required when package_proxy_mode is 'nexus' and the staging node is on
-    # a private network (10.x, 172.16.x, 192.168.x). Must be in CIDR notation;
-    # use /32 for a single IP (e.g. '10.27.107.145/32') or a broader range
-    # for a subnet (e.g. '10.27.107.0/24').
+    # Egress network policy: allow notebook pods to reach a private IP range.
+    # Air-gapped, notebooks reach the staging node's ports without it, and it never
+    # opens the staging node. Must be in CIDR notation; use /32 for a single IP
+    # (e.g. '10.27.107.145/32') or a broader range for a subnet (e.g. '10.27.107.0/24').
     # jupyter_egress_allow_cidr: '10.27.107.0/24'
 
     #---------------------------------------------------------------------------

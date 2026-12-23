@@ -18,6 +18,7 @@ k3s_cluster:
     launchpad_image_repository: docker.io/local/washu-tag/launchpad
     report_viewer_image_repository: docker.io/local/washu-tag/report-viewer
     keycloak_fragment_reconciler_image_repository: docker.io/local/washu-tag/keycloak-fragment-reconciler
+    hive_metastore_image_repository: docker.io/local/washu-tag/hive-metastore
 
     # Custom image repositories (for k3s-image-import-or-pull)
     superset_image_repository: docker.io/local/washu-tag/superset
@@ -39,7 +40,10 @@ k3s_cluster:
     # (below) moves the local-path PVs there too. K3S_DATA_DIR is templated in
     # by the "Prepare inventory.yaml" workflow step. CI-only: production keeps
     # the default data-dir (/var/lib/rancher/k3s).
-    k3s_extra_args: '--data-dir K3S_DATA_DIR'
+    # etcd-compaction-interval=0 stops the API server's datastore compaction
+    # requests: k3s can exit when one compaction step reaches its 5 s limit, and a
+    # CI cluster does not live long enough to need compaction. CI-only.
+    k3s_extra_args: '--data-dir K3S_DATA_DIR --kube-apiserver-arg=etcd-compaction-interval=0'
 
     # CoreDNS: resolve *.scout.test to the node IP inside the cluster
     coredns_extra_server_blocks:
@@ -131,6 +135,8 @@ k3s_cluster:
     trino_coordinator_max_heap: 512M
     trino_coordinator_cpu_limit: 4
     trino_worker_cpu_limit: 4
+    # Nothing in CI scrapes the jmx-exporter sidecars; keep them request-free.
+    trino_jmx_exporter_resources: {}
     # RW Trino kept on so the NetworkPolicy tests have a real service to
     # probe, with small requests, half the heap, and no jmx-exporter sidecar
     # so the seed/test Jobs still schedule on the 4-CPU runner. Limits stay

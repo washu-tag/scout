@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     xnat_password_file: str = ""
     mappings: str = "[]"
     dry_run: bool = False
+    account_sync: bool = False
+    account_sync_dry_run: bool = False
     port: int = Field(default=8080, ge=1024, le=65535)
 
     check_interval_seconds: float = Field(default=_DEFAULTS.check_interval, gt=0)
@@ -37,7 +39,7 @@ class Settings(BaseSettings):
     list_retry_seconds: float = Field(default=_DEFAULTS.list_retry, gt=0)
     credentials_stop_seconds: float = Field(default=_DEFAULTS.credentials_stop, gt=0)
 
-    @field_validator("dry_run", mode="before")
+    @field_validator("dry_run", "account_sync", "account_sync_dry_run", mode="before")
     @classmethod
     def _strict_bool(cls, value: object) -> object:
         if isinstance(value, str):

@@ -5,6 +5,7 @@ declare module 'next-auth' {
     user: {
       username?: string;
       isAdmin?: boolean;
+      roles?: string[];
     } & DefaultSession['user'];
   }
 
@@ -24,5 +25,6 @@ declare module 'next-auth/jwt' {
     refreshToken?: string;
     username?: string;
     isAdmin?: boolean;
+    roles?: string[];
   }
 }

@@ -1,0 +1,24 @@
+# Lets {{ staging_client }} reach its own ports on the staging node, which
+# the namespace's staging-guard blocks.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: 'staging-client-{{ staging_client }}'
+  namespace: '{{ ns }}'
+  labels:
+    app.kubernetes.io/managed-by: ansible
+spec:
+  podSelector:
+    matchLabels: {{ staging_client_pod_labels | to_json }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+{% for cidr in staging_guard_cidrs %}
+        - ipBlock:
+            cidr: '{{ cidr }}'
+{% endfor %}
+      ports:
+{% for port in staging_client_ports %}
+        - port: {{ port }}
+          protocol: TCP
+{% endfor %}

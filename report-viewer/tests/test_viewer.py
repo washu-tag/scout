@@ -31,12 +31,27 @@ def _make_search(client, auth_headers, fake_trino) -> str:
 def test_accessions_returns_deduped_list(client, auth_headers, fake_trino):
     dsid = _make_search(client, auth_headers, fake_trino)
     fake_trino(
-        ["accession_number"],
-        [{"accession_number": "ACC100"}, {"accession_number": "ACC200"}],
+        _SAMPLE_COLS,
+        [
+            {
+                "primary_report_identifier": "s3://bucket/2",
+                "accession_number": "ACC200",
+            },
+            {
+                "primary_report_identifier": "s3://bucket/1",
+                "accession_number": "ACC100",
+            },
+            {
+                "primary_report_identifier": "s3://bucket/3",
+                "accession_number": "ACC100",
+            },
+        ],
     )
     r = client.get(f"/api/searches/{dsid}/accessions", headers=auth_headers)
     assert r.status_code == 200
     assert r.json()["accessions"] == ["ACC100", "ACC200"]
+    # The viewer's capped read, not a query of its own.
+    assert f"LIMIT {settings.max_cohort_rows + 1}" in fake_trino.calls[-1][0]
 
 
 def test_rows_strips_report_bodies(client, auth_headers, fake_trino):
@@ -96,11 +111,20 @@ def test_trino_stats_reach_the_progress_store(monkeypatch):
 
         def execute(self, sql, params=None):
             self._cb({"state": "RUNNING", "processedRows": 1000})
-            self._cb({"state": "RUNNING", "processedRows": 5000})
+            self._cb(
+                {
+                    "state": "RUNNING",
+                    "scheduled": True,
+                    "totalSplits": 11,
+                    "completedSplits": 6,
+                    "processedRows": 5000,
+                    "rootStage": {"stageId": "0"},
+                }
+            )
             mid_flight.update(progress.get("k") or {})
 
-        def fetchall(self):
-            return [[1]]
+        def fetchmany(self, size):
+            return [[1]] if size else []
 
         def cancel(self):
             pass
@@ -113,13 +137,58 @@ def test_trino_stats_reach_the_progress_store(monkeypatch):
             pass
 
     monkeypatch.setattr(trino_client, "_new_conn", lambda user, zone: FakeConn())
-    asyncio.run(trino_client.execute("SELECT 1", user="alice", progress_key="k"))
+    asyncio.run(
+        trino_client.execute("SELECT 1", user="alice", progress_key="k", max_rows=1)
+    )
 
-    assert mid_flight == {"state": "RUNNING", "processedRows": 5000}
-    # Kept after the query returns, flagged, so the SPA can read final totals.
-    assert progress.get("k") == {
+    scan = {
         "state": "RUNNING",
+        "scheduled": True,
+        "totalSplits": 11,
+        "completedSplits": 6,
         "processedRows": 5000,
+    }
+    assert mid_flight == scan
+    # Kept after the query returns, flagged, so the SPA can read final totals.
+    assert progress.get("k") == {**scan, "fetchedRows": 1, "done": True}
+
+
+def test_rows_read_so_far_are_published_and_survive_later_stats(monkeypatch):
+    """Trino's counters stall while results are read, so the count of rows
+    read is what shows that phase moving; a later stats update must keep it."""
+    from scout_report_viewer import progress, trino_client
+
+    seen = []
+
+    class FakeCursor:
+        def __init__(self, stats_callback=None, **_):
+            self.description = [("n",)]
+            self._cb = stats_callback
+            self._left = 2500
+
+        def execute(self, sql, params=None):
+            self._cb({"state": "RUNNING"})
+
+        def fetchmany(self, size):
+            n = min(size, self._left)
+            self._left -= n
+            seen.append((progress.get("rows") or {}).get("fetchedRows"))
+            self._cb({"state": "FINISHING"})
+            return [[i] for i in range(n)]
+
+        def cancel(self):
+            pass
+
+    _fake_trino_conn(monkeypatch, FakeCursor)
+    columns, rows = asyncio.run(
+        trino_client.execute("SELECT 1", user="alice", progress_key="rows")
+    )
+
+    assert len(rows) == 2500
+    assert seen == [None, 1000, 2000]
+    assert progress.get("rows") == {
+        "state": "FINISHING",
+        "fetchedRows": 2500,
         "done": True,
     }
 
@@ -331,6 +400,31 @@ def test_a_cancel_while_the_query_starts_is_reapplied(monkeypatch):
     # Cancelled once the query had an id, and never fetched.
     assert True in cancels
     assert fetched == []
+
+
+@pytest.mark.parametrize(
+    "sql,ordered",
+    [
+        (_SQL, False),
+        (_SQL + " ORDER BY accession_number DESC LIMIT 10;", True),
+        (
+            "WITH t AS (SELECT * FROM reports_latest ORDER BY message_dt LIMIT 5) "
+            "SELECT primary_report_identifier, accession_number, "
+            "row_number() OVER (ORDER BY message_dt) AS n FROM t",
+            False,
+        ),
+    ],
+)
+def test_a_search_says_whether_it_sets_its_own_order(
+    client, auth_headers, fake_trino, sql, ordered
+):
+    fake_trino(_SAMPLE_COLS, _sample_rows(1))
+    dsid = client.post("/api/searches", json={"sql": sql}, headers=auth_headers).json()[
+        "id"
+    ]
+    r = client.get(f"/api/searches/{dsid}", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["ordered"] is ordered
 
 
 def test_trino_connections_name_the_zone(monkeypatch):

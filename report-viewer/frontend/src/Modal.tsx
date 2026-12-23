@@ -67,6 +67,8 @@ export function Modal(props: {
           maxWidth: props.maxWidth,
           maxHeight: props.maxHeight,
           overflowY: props.maxHeight ? 'auto' : undefined,
+          // So maxHeight bounds the whole dialog, padding included.
+          boxSizing: 'border-box',
           boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
           outline: 'none',
         }}

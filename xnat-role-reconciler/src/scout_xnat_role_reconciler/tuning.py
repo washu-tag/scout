@@ -14,6 +14,8 @@ class Tuning:
     # failed auth-link read of a login that holds no mapped role.
     pending_read_interval: float = 900.0
     daily_refresh_interval: float = 86400.0
+    # Fraction of XNAT time that background work takes while check work waits.
+    background_share: float = 0.25
     xnat_request_delay: float = 0.1
     credentials_stop: float = 21600.0
     list_retry: float = 900.0
@@ -28,6 +30,10 @@ class Tuning:
     max_pages: int = 1000
     token_refresh_fraction: float = 0.2
     default_token_lifetime: float = 60.0
+    # ADR 0049: a create call or an enable that fails this often within the
+    # window makes a blocked user.
+    account_failures_before_block: int = 3
+    account_failure_window: float = 1800.0
 
 
 HIDDEN = (

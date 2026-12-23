@@ -146,4 +146,5 @@ A bar for the **Reviews** page of an app called **My App**, with the indigo tone
 ```
 
 The launchpad's own pages use the `AppBar` component in
-`launchpad/src/components/shell/AppBar.tsx`.
+`launchpad/src/components/shell/AppBar.tsx`. An app that loads
+[the shared stylesheet](shared-stylesheet.md) gets the bar from its `topbar` class.

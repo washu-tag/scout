@@ -3,6 +3,7 @@
    blocks (initContainers / plugins / authplugins / extraConfig / extraVolumes)
    are generated from xnat_plugins_all. #}
 replicaCount: {{ xnat_replica_count | int }}
+resources: {{ xnat_resources_default | combine(xnat_resources | default({}), recursive=true) | to_json }}
 
 {# Container-service on a Kubernetes backend: provisions the CS RBAC + SA token.
    The DockerServer (backend=kubernetes) is registered post-deploy by the role's
@@ -33,7 +34,7 @@ activemq:
   broker:
     enabled: false
 # XNAT routes outbound mail through Scout's shared relay (see [notifications] in
-# prefs-init.ini), so the chart's bundled Postfix subchart stays off.
+# prefs-override.ini), so the chart's bundled Postfix subchart stays off.
 mail:
   enabled: false
 
@@ -239,6 +240,14 @@ extraConfig:
 {% for k, v in extra.items() %}
   {{ k | string | to_json }}: {{ v | string | to_json }}
 {% endfor %}
+{% endif %}
+
+{% set extra_env = xnat_extra_env | list %}
+{% for sender in xnat_notice_senders %}
+{%   set _ = extra_env.append({'name': sender.secret_env, 'valueFrom': {'secretKeyRef': {'name': sender.client_id ~ '-keycloak', 'key': 'client-secret'}}}) %}
+{% endfor %}
+{% if extra_env | length %}
+extraEnv: {{ extra_env | to_json }}
 {% endif %}
 
 {# --- extraVolumes: prefs-init/-override + file-config Secrets. Plugin jar Secrets

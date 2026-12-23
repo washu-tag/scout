@@ -284,6 +284,9 @@ async def test_unrenewable_session_raises_and_offers_a_sign_in(monkeypatch):
     await _drain_prompts()
     assert caller.types() == ["execute", "confirmation", "execute"]
     assert "window.location.assign" in caller.code()
+    prompt = next(e for e in caller.events if e["type"] == "confirmation")["data"]
+    assert prompt["title"] == "Session ended"
+    assert _SESSION_EXPIRED_MESSAGE.startswith("Your sign-in expired ")
 
 
 @pytest.mark.asyncio
@@ -474,6 +477,8 @@ def test_render_chart_data_includes_sql_explanation_and_rows():
     assert "| modality | n |" in text
     assert "CT" in text and "MRI" in text
     assert "do not call" in text.lower()
+    assert "Reply with your analysis" in text
+    assert "Showing" not in text
 
 
 def test_render_chart_data_handles_no_rows():
@@ -875,6 +880,286 @@ async def test_file_mode_query_forwards_the_column_choice(monkeypatch):
     assert "chat-9" in seen["body"]
     assert 'the CSV column "Patient ID"' in out
     assert "| 3 |" in out
+
+
+def _patient_rows(n):
+    return [{"epic_mrn": f"M{i:07d}", "exams": 3} for i in range(n)]
+
+
+def test_small_query_result_is_the_whole_table():
+    out = Tools._format_aggregate(
+        {"columns": ["epic_mrn", "exams"], "rows": _patient_rows(3)}
+    )
+    assert out.count("\n| M") == 3
+    assert "Showing" not in out
+
+
+def test_a_thousand_narrow_rows_fit_whole():
+    out = Tools._format_aggregate(
+        {"columns": ["epic_mrn", "exams"], "rows": _patient_rows(1000)}
+    )
+    assert out.count("\n| M") == 1000
+    assert "Showing" not in out
+
+
+def test_long_query_result_is_cut_at_the_character_budget_with_the_total():
+    out = Tools._format_aggregate(
+        {"columns": ["epic_mrn", "exams"], "rows": _patient_rows(5000)}
+    )
+    assert len(out) < _mod._TABLE_MAX_CHARS + 500
+    shown = out.count("\n| M")
+    assert 0 < shown < 5000
+    assert out.startswith(f"Showing {shown} of 5000 rows. They're in the query's order")
+
+
+def test_rows_the_service_cut_are_reported_as_more():
+    out = Tools._format_aggregate(
+        {
+            "columns": ["epic_mrn", "exams"],
+            "rows": _patient_rows(1000),
+            "truncated": True,
+        }
+    )
+    assert out.count("\n| M") == 1000
+    assert "Showing 1000 of more than 1000 rows." in out
+    assert "count(*) OVER ()" in out
+
+
+def test_wide_query_result_is_cut_at_the_character_budget():
+    rows = [{"text": "x" * 1000} for _ in range(150)]
+    out = Tools._format_aggregate({"columns": ["text"], "rows": rows})
+    assert len(out) < _mod._TABLE_MAX_CHARS + 500
+    shown = out.count("\n| x")
+    assert 0 < shown < 150
+    assert f"Showing {shown} of 150 rows." in out
+
+
+@pytest.mark.asyncio
+async def test_query_sql_returns_the_cut_table(monkeypatch):
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "columns": ["epic_mrn", "exams"],
+                "rows": _patient_rows(1000),
+                "truncated": True,
+            },
+        )
+
+    tool = _tool_with_transport(handler, monkeypatch)
+    out = await tool.scout_query_sql(
+        sql="SELECT epic_mrn, count(*) exams FROM reports_latest GROUP BY 1",
+        __oauth_token__="tok",
+    )
+    assert out.count("\n| M") == 1000
+    assert "of more than 1000 rows" in out
+
+
+def _daily_rows(n):
+    return [{"day": f"D{i:05d}", "modality": "CT", "n": 12} for i in range(n)]
+
+
+def test_chart_data_is_cut_at_the_character_budget():
+    plot = {"sql": "SELECT 1", "sql_explanation": "", "rows": _daily_rows(50_000)}
+    text = Tools._render_chart_data(plot)
+    assert len(text) < _mod._TABLE_MAX_CHARS + 1000
+    shown = text.count("\n| D")
+    assert 0 < shown < 50_000
+    assert f"Showing {shown} of 50000 rows. They're in no particular order." in text
+    assert "only part of the data" in text
+    assert "scout_query_sql aggregates over the chart's SQL" in text
+    assert "Reply with your analysis" not in text
+    assert "do not call" in text.lower()
+
+
+def test_chart_data_says_when_the_service_cut_it():
+    plot = {"sql": "SELECT 1", "rows": _daily_rows(3), "truncated": True}
+    text = Tools._render_chart_data(plot)
+    assert text.count("\n| D") == 3
+    assert "Showing 3 of more than 3 rows" in text
+    assert "only part of the data" in text
+
+
+def _report_rows(n, text_len, fields=0):
+    return [
+        {
+            "primary_report_identifier": f"R{i}",
+            "report_text": "y" * text_len,
+            **{f"field_{f}": f"value {f}" for f in range(fields)},
+        }
+        for i in range(n)
+    ]
+
+
+def test_reports_that_fit_are_returned_as_is():
+    result = {"columns": ["report_text"], "rows": _report_rows(3, 100)}
+    assert _mod._fit_reports(result) == json.dumps(result, default=str, indent=2)
+
+
+def test_one_oversized_report_is_still_returned():
+    result = {"columns": ["report_text"], "rows": _report_rows(1, 200_000)}
+    assert "Showing" not in _mod._fit_reports(result)
+
+
+@pytest.mark.asyncio
+async def test_get_reports_is_cut_at_the_character_budget(monkeypatch):
+    rows = _report_rows(60, 5000, fields=55)
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "columns": list(rows[0].keys()),
+                "rows": rows,
+                "highlights": [[] for _ in rows],
+            },
+        )
+
+    tool = _tool_with_transport(handler, monkeypatch)
+    out = await tool.scout_get_reports(
+        ids=["M1"], id_column="epic_mrn", __oauth_token__="tok"
+    )
+    body, note = out.rsplit("\n\n", 1)
+    parsed = json.loads(body)
+    kept = len(parsed["rows"])
+    assert 0 < kept < 60
+    assert len(parsed["highlights"]) == kept
+    assert len(body) <= _mod._REPORTS_MAX_CHARS
+    assert note.startswith(f"Showing {kept} of 60 reports. The other")
+    rest = [r["primary_report_identifier"] for r in rows[kept:]]
+    assert (
+        f"The other {60 - kept}, by primary_report_identifier: {json.dumps(rest)}"
+        in note
+    )
+    assert f"Read them {kept} at a time" in note
+
+
+def test_the_suggested_batch_of_reports_comes_back_whole():
+    small = _report_rows(30, 2000, fields=55)
+    large = [dict(r, report_text="z" * 9000) for r in _report_rows(30, 0, fields=55)]
+    for i, r in enumerate(large):
+        r["primary_report_identifier"] = f"L{i}"
+    out = _mod._fit_reports({"columns": [], "rows": small + large})
+    body, note = out.rsplit("\n\n", 1)
+    kept = len(json.loads(body)["rows"])
+    batch = int(note.split("Read them ", 1)[1].split(" ", 1)[0])
+    assert 0 < batch < kept
+    rest = (small + large)[kept:]
+    for start in range(0, len(rest), batch):
+        follow_up = _mod._fit_reports(
+            {"columns": [], "rows": rest[start : start + batch]}
+        )
+        assert "Showing" not in follow_up
+
+
+def test_a_long_remainder_lists_only_the_first_ids():
+    rows = _report_rows(400, 5000, fields=55)
+    out = _mod._fit_reports({"columns": [], "rows": rows})
+    body, note = out.rsplit("\n\n", 1)
+    kept = len(json.loads(body)["rows"])
+    listed = json.loads(note.split(": ", 1)[1].split("]", 1)[0] + "]")
+    assert f"The other {400 - kept}, first {_mod._REPORTS_MAX_LISTED} listed" in note
+    assert (
+        listed
+        == [r["primary_report_identifier"] for r in rows[kept:]][
+            : _mod._REPORTS_MAX_LISTED
+        ]
+    )
+
+
+def _deferred_handler(sample_response, log):
+    """Answers a deferred search: POST saves it with the sample pending, and
+    GET .../sample answers with `sample_response`."""
+
+    def handler(request):
+        log.append((request.method, request.url.path))
+        if request.method == "POST":
+            body = json.loads(request.content)
+            assert body["defer_sample"] is True
+            return httpx.Response(
+                201,
+                json={
+                    "id": "ds_1",
+                    "view_url": "https://rv/spa/searches/ds_1",
+                    "columns": ["primary_report_identifier"],
+                    "sample": [],
+                    "evidence": [],
+                    "sample_pending": True,
+                },
+            )
+        if isinstance(sample_response, Exception):
+            raise sample_response
+        return sample_response
+
+    return handler
+
+
+class _OrderedEmitter(_Emitter):
+    def __init__(self, log):
+        super().__init__()
+        self._log = log
+
+    async def __call__(self, event):
+        if event["type"] == "embeds":
+            self._log.append(("embed",))
+        await super().__call__(event)
+
+
+@pytest.mark.asyncio
+async def test_a_deferred_search_shows_the_viewer_before_its_sample(monkeypatch):
+    log = []
+    sample = httpx.Response(
+        200,
+        json={
+            "id": "ds_1",
+            "id_column": "primary_report_identifier",
+            "columns": ["primary_report_identifier"],
+            "sample": [{"primary_report_identifier": "s3://bucket/1"}],
+            "evidence": [],
+        },
+    )
+    tool = _tool_with_transport(_deferred_handler(sample, log), monkeypatch)
+
+    result = await _cohort(tool, _OrderedEmitter(log))
+
+    assert log == [
+        ("POST", "/api/searches"),
+        ("embed",),
+        ("GET", "/api/searches/ds_1/sample"),
+    ]
+    assert "s3://bucket/1" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response,expected",
+    [
+        (httpx.Response(409, json={"detail": "cancelled"}), "cancelled this search"),
+        (
+            httpx.Response(
+                400,
+                json={"detail": "trino query failed: unmatched close parenthesis"},
+            ),
+            "unmatched close parenthesis\n\nFix the SQL and call scout_find_reports again.",
+        ),
+        (httpx.ReadTimeout("slow"), "still running"),
+        (
+            httpx.Response(200, json={"id": "ds_1", "columns": [], "sample": []}),
+            "No reports matched",
+        ),
+    ],
+)
+async def test_a_deferred_search_keeps_its_viewer_when_the_sample_does_not_come(
+    monkeypatch, response, expected
+):
+    log = []
+    tool = _tool_with_transport(_deferred_handler(response, log), monkeypatch)
+    emitter = _Emitter()
+
+    result = await _cohort(tool, emitter)
+
+    assert expected in result
+    assert emitter.last_embeds == ["https://rv/spa/searches/ds_1"]
 
 
 # --- zones ---------------------------------------------------------------------

@@ -10,6 +10,8 @@ export interface ChipLink {
   url?: string;
 }
 
+export type ChipStage = 'early-access' | 'beta';
+
 export interface ChipBadge {
   text: string;
   tone: ToneName;
@@ -36,6 +38,7 @@ export interface Chip {
   iconData?: string;
   tone: ToneName;
   badge?: ChipBadge;
+  stage?: ChipStage;
   link: ChipLink;
   newTab: boolean;
   sandbox: boolean;
@@ -46,6 +49,8 @@ export interface Chip {
   enabled: boolean;
   // Lowercased usernames: when set, only these users see the chip.
   users?: string[];
+  // Keycloak realm roles: when set, only users holding one of them see the chip.
+  roles?: string[];
   source: string;
 }
 
@@ -60,6 +65,8 @@ export interface Group {
   width: GroupWidth;
   audience: Audience;
   railMenu?: string;
+  // When set, the rail lists the group's chips one by one under this label.
+  railTitle?: string;
   footerLink?: FooterLink;
   source: string;
   // Lower ranks win when two documents define the same group id. The mounted
@@ -101,6 +108,7 @@ export interface RenderChip {
   tone: ToneName;
   kind: ChipKind;
   badge?: ChipBadge;
+  stage?: ChipStage;
   href: string;
   newTab: boolean;
   sandbox: boolean;
@@ -117,6 +125,7 @@ export interface RenderGroup {
   width: GroupWidth;
   audience: Audience;
   railMenu?: string;
+  railTitle?: string;
   chips: RenderChip[];
   footerLink?: RenderFooterLink;
 }

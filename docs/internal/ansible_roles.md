@@ -57,7 +57,8 @@ Variables are resolved in order of precedence (lowest to highest):
 
 Shared role providing common tasks used by multiple services:
 
-- **namespace.yaml**: Creates Kubernetes namespaces
+- **namespace.yaml**: Creates Kubernetes namespaces, and air-gapped, their staging guard. The only way roles create a namespace; `deploy_helm_chart.yaml` calls it too
+- **staging_client.yaml**: Lets one client's pods reach their ports on the staging node, past the guard
 - **storage_dir.yaml**: Creates directories on cluster nodes for persistent storage
 - **storage_setup.yaml**: Configures Kubernetes PersistentVolumes and StorageClasses
 
@@ -103,6 +104,16 @@ restore the pre-upgrade backup with the previous chart and images; a Helm rollba
 alone is unsupported. See [Harbor's Helm upgrade guide](https://goharbor.io/docs/2.15.0/administration/upgrade/helm-upgrade/).
 
 Used by: Staging node deployment when `use_staging_node: true`
+
+### hive
+
+Deploys the write and readonly Hive metastores from Scout's `hive-metastore` image.
+
+The write metastore upgrades the `hive` database schema when it starts, and the
+upgrade can't be reversed, so the role disables Helm's atomic failure handling, as
+the Harbor role does. Back up the `hive` database before upgrading Scout to a release
+with a new Hive version. If the upgrade fails, restore that backup with the previous
+release; a Helm rollback alone leaves the old metastore on the new schema.
 
 ### nexus
 

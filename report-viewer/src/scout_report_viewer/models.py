@@ -126,6 +126,15 @@ class CreateSearchRequest(BaseModel):
             "reading raw SQL."
         ),
     )
+    defer_sample: bool = Field(
+        default=False,
+        description=(
+            "Return as soon as the SQL is checked and saved, with "
+            "`sample_pending` set, and read the sample from "
+            "`GET /searches/{id}/sample`. The search's rows load in the "
+            "background meanwhile, and the viewer shows that load."
+        ),
+    )
     owui_chat_id: str | None = Field(
         default=None,
         description=(
@@ -171,11 +180,13 @@ class QueryRequest(BaseModel):
 class QueryResponse(BaseModel):
     columns: list[str]
     rows: list[dict[str, Any]]
+    truncated: bool = False
 
 
 class QueryFromFileResponse(BaseModel):
     columns: list[str]
     rows: list[dict[str, Any]]
+    truncated: bool = False
     id_column: str
     id_header: str | None = None
     column_inferred: bool
@@ -245,6 +256,8 @@ class CreateSearchResponse(BaseModel):
     # Parallel-indexed to `sample`. Each item is {id_column: value,
     # matched_on, positive_evidence, negative_evidence, matched_diagnoses}.
     evidence: list[dict[str, Any]]
+    # The sample is to be read from GET /searches/{id}/sample.
+    sample_pending: bool = False
 
 
 class SearchMeta(BaseModel):
@@ -252,6 +265,9 @@ class SearchMeta(BaseModel):
     sql: str
     # The sql as rewritten to project evidence. Empty when there is none.
     executed_sql: str = ""
+    # Whether the sql sets its own row order. Without one, a search cut off at
+    # the row cap can keep different rows each time it runs.
+    ordered: bool = False
     owner_sub: str
     created_at: datetime
     match_terms: list[str] = []

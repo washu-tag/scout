@@ -102,13 +102,7 @@ opa_image_tag: 1.21.4
 # Renovate customManager also bumps keycloak/VERSION + keycloak/Dockerfile FROM in
 # the same PR (with an SPI-compat reminder); see renovate.json5.
 # renovate: datasource=docker depName=quay.io/keycloak/keycloak
-keycloak_version: 26.8.2
-
-# Analytics & Query Engines - Hive
-# regex versioning restricts to the plain multi-arch tags (loose ranked -x64/-arm64 above).
-# A new Hadoop in the image moves helm/hive-metastore coreSitePath.
-# renovate: datasource=docker depName=starburstdata/hive versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?<compatibility>-e\.)(?<build>\d+)$
-hive_image_tag: 3.1.3-e.15
+keycloak_version: 26.8.4
 
 # Data Visualization & BI - Superset
 # renovate: datasource=helm registryUrl=https://apache.github.io/superset depName=superset
@@ -136,12 +130,12 @@ jupyter_helm_chart_version: 4.4.5
 # AI & ML
 # OWUI image tag = the OWUI chart's appVersion (the bootstrap Job discovers the
 # running Pod); open_webui_image_tag pins it for the haul, Renovate bumps the pair.
-# renovate: datasource=helm registryUrl=https://helm.openwebui.com/ depName=open-webui
-open_webui_helm_chart_version: 18.0.0
+# renovate: datasource=docker depName=ghcr.io/open-webui/helm-charts/open-webui
+open_webui_helm_chart_version: 19.3.0
 # renovate: datasource=docker depName=ghcr.io/open-webui/open-webui
-open_webui_image_tag: 0.13.0
+open_webui_image_tag: 0.14.3
 # renovate: datasource=docker depName=ollama/ollama
-ollama_image_tag: 0.40.16
+ollama_image_tag: 0.40.21
 
 # Monitoring & Observability - Prometheus
 # Deployed chart is prometheus-community/prometheus (NOT kube-prometheus-stack);
@@ -211,8 +205,9 @@ xnat_openid_plugin_version: 2.0.0
 # XNAT Helm chart, OCI artifact on GHCR (Renovate-monitored, ADR 0015).
 # renovate: datasource=docker depName=ghcr.io/nrgxnat/charts/xnat
 xnat_chart_version: 5.0.1
-# The AWS CLI the XNAT chart runs for S3 plugins and the dev side-load. Docker Hub's
-# copy, not the chart's public.ecr.aws default, which Harbor doesn't proxy.
+# The AWS CLI the XNAT chart runs for S3 plugins and the dev side-load, also the Temporal
+# RDS IAM token sidecar (deploy/). Docker Hub's copy, not the chart's public.ecr.aws
+# default, which Harbor doesn't proxy.
 xnat_awscli_image: docker.io/amazon/aws-cli
 # renovate: datasource=docker depName=amazon/aws-cli
 xnat_awscli_image_tag: 2.40.1

@@ -3,7 +3,8 @@
 # postBuild.substituteFrom. Run the kustomize-controller with
 # StrictPostBuildSubstitutions so a missing key fails the build; without it a missing
 # key renders empty. The exceptions are keys the bases use as ${key:=default}, such
-# as s3_sse_type and scheduled_ingest_cron, which take that default. Auto-derived from the
+# as s3_sse_type, scheduled_ingest_cron and the superset_init_image_* pair, which
+# take that default. Auto-derived from the
 # ${...} vars used across deploy/ and enforced by validate-deploy.yaml; regenerate
 # with the snippet in that workflow when bases add
 # or drop a substitution. Site-repo CI (Phase 4) and the staging reconciler
@@ -55,6 +56,7 @@ launchpad_imaging_group_description
 launchpad_imaging_group_title
 launchpad_notification_disabled_senders
 launchpad_notification_rate_limit
+launchpad_show_developer_credit
 loki_admin_bucket
 loki_chunks_bucket
 loki_ruler_bucket
@@ -87,6 +89,7 @@ postgres_storage_size
 postgres_user
 postgres_wal_buffers
 postgres_work_mem
+product_name
 prometheus_namespace
 report_delta_table_name
 s3_endpoint
@@ -113,6 +116,9 @@ scratch_path
 server_hostname
 service_mode
 spark_sql_shuffle_partitions
+superset_init_image_repository
+superset_init_image_tag
+temporal_db_auth
 temporal_web_auth
 timezone
 trino_https_port

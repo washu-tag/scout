@@ -320,6 +320,70 @@ def test_draft_creation_may_create_tag(tmp_path):
     assert "move-tag" not in api.events
 
 
+def lagging_tag_reads(monkeypatch, api, reads):
+    """GitHub answers the first tag reads after the move with `reads` in turn:
+    the old tag ("stale"), a 404 ("missing") or a 502 ("unavailable")."""
+    request, sleeps, reads = api.request, [], list(reads)
+
+    def lagging(path, **kwargs):
+        if (
+            reads
+            and "move-tag" in api.events
+            and path.endswith("/git/ref/tags/v" + VERSION)
+        ):
+            read = reads.pop(0)
+            if read == "missing":
+                if kwargs.get("missing_ok"):
+                    return None
+                raise p.PromotionError("GitHub API request failed (HTTP 404)")
+            if read == "unavailable":
+                raise p.TransientRead("GitHub API read failed (HTTP 502)")
+            return {"object": {"type": "commit", "sha": BOUNDARY}}
+        return request(path, **kwargs)
+
+    monkeypatch.setattr(api, "request", lagging)
+    monkeypatch.setattr(p.time, "sleep", sleeps.append)
+    return sleeps
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        [],
+        ["stale"],
+        ["stale"] * 4,
+        ["missing"],
+        ["unavailable"],
+        ["missing", "unavailable", "stale", "missing"],
+    ],
+)
+def test_tag_read_after_move_is_reread(tmp_path, monkeypatch, reads):
+    api, oci = fixture()
+    sleeps = lagging_tag_reads(monkeypatch, api, reads)
+    promote(api, oci, tmp_path)
+    assert api.release["draft"] is False
+    assert sleeps == [5, 15, 30, 60][: len(reads)]
+
+
+@pytest.mark.parametrize(
+    "read,error,message",
+    [
+        ("stale", p.PromotionError, "source tag verification failed"),
+        ("missing", p.PromotionError, r"HTTP 404"),
+        ("unavailable", p.TransientRead, r"HTTP 502"),
+    ],
+)
+def test_tag_read_that_keeps_failing_fails_after_every_reread(
+    tmp_path, monkeypatch, read, error, message
+):
+    api, oci = fixture()
+    sleeps = lagging_tag_reads(monkeypatch, api, [read] * 5)
+    with pytest.raises(error, match=message):
+        promote(api, oci, tmp_path)
+    assert sleeps == [5, 15, 30, 60]
+    assert api.release["draft"] is True and "publish" not in api.events
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -615,6 +679,65 @@ def test_read_and_release_credentials_are_separate(monkeypatch, tmp_path):
     assert seen[1]["GH_TOKEN"] == seen[2]["GH_TOKEN"] == "writer"
 
 
+ALIAS = p.REGISTRIES["configDigest"] + ":" + VERSION
+ALIAS_DIGEST = p.digest(b"alias")
+NOT_FOUND = b"Error: " + ALIAS.encode() + b": not found"
+OCI_CALLS = {
+    "resolve": lambda oci: oci.resolve(ALIAS),
+    "tag": lambda oci: oci.tag(
+        p.REGISTRIES["configDigest"] + "@" + ALIAS_DIGEST, VERSION
+    ),
+    "verify": lambda oci: oci.verify(
+        p.REGISTRIES["configDigest"] + "@" + ALIAS_DIGEST, revision=SHA
+    ),
+}
+
+
+def registry_results(monkeypatch, failures):
+    """Each oras/cosign call fails with the next stderr in `failures`, then succeeds."""
+    calls, sleeps = [], []
+
+    def cli(args, **kwargs):
+        calls.append(args)
+        if failures:
+            return subprocess.CompletedProcess(args, 1, b"", failures.pop(0))
+        stdout = json.dumps({"digest": ALIAS_DIGEST}).encode()
+        return subprocess.CompletedProcess(args, 0, stdout, b"")
+
+    monkeypatch.setattr(subprocess, "run", cli)
+    monkeypatch.setattr(p.time, "sleep", sleeps.append)
+    return calls, sleeps
+
+
+@pytest.mark.parametrize("operation", OCI_CALLS)
+def test_oci_call_retries_registry_read_after_write(monkeypatch, operation):
+    calls, sleeps = registry_results(monkeypatch, [NOT_FOUND])
+    result = OCI_CALLS[operation](p.OCI("cosign.pub"))
+    assert result == (ALIAS_DIGEST if operation == "resolve" else None)
+    assert len(calls) == 2 and sleeps == [5]
+
+
+@pytest.mark.parametrize("operation", OCI_CALLS)
+def test_oci_call_still_fails_when_registry_keeps_failing(monkeypatch, operation):
+    calls, sleeps = registry_results(monkeypatch, [NOT_FOUND] * 3)
+    with pytest.raises(p.PromotionError):
+        OCI_CALLS[operation](p.OCI("cosign.pub"))
+    assert len(calls) == 3 and sleeps == [5, 15]
+
+
+@pytest.mark.parametrize(
+    "stderr,expected,attempts",
+    [(NOT_FOUND, None, 1), (b"Error: connection reset by peer", ALIAS_DIGEST, 2)],
+    ids=["absent", "transport"],
+)
+def test_optional_oci_lookup_retries_only_real_failures(
+    monkeypatch, stderr, expected, attempts
+):
+    calls, _ = registry_results(monkeypatch, [stderr])
+    assert p.OCI("cosign.pub").resolve(ALIAS, missing_ok=True) == expected
+    assert len(calls) == attempts
+
+
 @pytest.mark.parametrize("name", p.REQUIRED_JOBS)
 @pytest.mark.parametrize("conclusion", ["skipped", "failure", "cancelled"])
 def test_each_required_ci_job_must_succeed_in_the_selected_attempt(
@@ -713,13 +836,36 @@ def test_partial_rerun_promotes_original_digests(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "failed_job", ["record-ci-artifacts", "deploy-and-test-flux (auth)"]
+    "failed_job",
+    [
+        "record-ci-artifacts",
+        "deploy-and-test-flux (auth)",
+        "deploy-and-test-flux (ingest, queries)",
+        "deploy-and-test-flux (ingest, status-db)",
+    ],
 )
 def test_rerun_cannot_authorize_failed_required_job(failed_job):
     api, _ = rerun_fixture()
     next(job for job in api.jobs if job["name"] == failed_job)["conclusion"] = "failure"
     with pytest.raises(p.PromotionError, match="required CI job did not succeed"):
         p.evidence(api, p.REPOSITORY, SHA, 101, 3)
+
+
+def ingest_jobs_replaced(api, names):
+    """Replace the two ingest test jobs of the fixture run with jobs named `names`."""
+    template = next(job for job in api.jobs if job["name"] in p.INGEST_TEST_JOBS)
+    api.jobs = [job for job in api.jobs if job["name"] not in p.INGEST_TEST_JOBS]
+    api.jobs += [dict(template, name=name) for name in names]
+
+
+def test_both_ingest_test_jobs_are_required():
+    assert set(p.INGEST_TEST_JOBS) <= set(p.TEST_JOBS)
+    assert "deploy-and-test-flux (ingest)" not in p.TEST_JOBS
+    for kept in p.INGEST_TEST_JOBS:
+        api, _ = rerun_fixture()
+        ingest_jobs_replaced(api, [kept])
+        with pytest.raises(p.PromotionError, match="missing or ambiguous"):
+            p.evidence(api, p.REPOSITORY, SHA, 101, 3)
 
 
 def test_rerun_cannot_substitute_new_generation_for_tested_manifests(tmp_path):

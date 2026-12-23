@@ -1,0 +1,6 @@
+# Site groups: one with a display name and description, one with only a name.
+siteGroups:
+  - name: xnat-form-manager
+    display_name: Form managers
+    description: Can build and publish custom forms in XNAT
+  - name: data-manager

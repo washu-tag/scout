@@ -58,6 +58,8 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
+MAX_QUERY_ROWS = 1000
+
 
 @router.post(
     "/query",
@@ -69,13 +71,13 @@ async def query_reports(
     user: User = Depends(get_current_user),
     chats: ChatZoneStore = Depends(get_chat_zone_store),
 ) -> QueryResponse:
-    """Run SQL once, return rows directly. No search persisted, no
-    iframe rendered. Backs `scout_query_sql` in the OWUI tool."""
+    """Run SQL once, return up to MAX_QUERY_ROWS rows directly. No search
+    persisted, no iframe rendered. Backs `scout_query_sql` in the OWUI tool."""
     zone = await resolve_zone(chats, user, body.owui_chat_id, body.zone)
     try:
         with metrics.time_trino("query_reports"):
             columns, rows = await trino_client.execute(
-                body.sql, user=user.sub, zone=zone
+                body.sql, user=user.sub, max_rows=MAX_QUERY_ROWS + 1, zone=zone
             )
     except Exception as exc:
         log.exception("trino query failed")
@@ -84,8 +86,9 @@ async def query_reports(
             detail=f"trino query failed: {exc}",
         )
     await pin_zone(chats, user, body.owui_chat_id, zone)
+    rows, truncated = _cap(rows)
     metrics.RESULT_ROWS.labels(op="query_reports").observe(len(rows))
-    return QueryResponse(columns=columns, rows=rows)
+    return QueryResponse(columns=columns, rows=rows, truncated=truncated)
 
 
 @router.post(
@@ -133,7 +136,10 @@ async def query_from_file(
     try:
         with metrics.time_trino("query_from_file"):
             columns, rows = await trino_client.execute(
-                query_sql, user=user.sub, params=[cleaned]
+                query_sql,
+                user=user.sub,
+                params=[cleaned],
+                max_rows=MAX_QUERY_ROWS + 1,
             )
     except Exception as exc:
         log.exception("trino query-from-file failed")
@@ -146,16 +152,22 @@ async def query_from_file(
         )
 
     await pin_zone(chats, user, owui_chat_id, zone)
+    rows, truncated = _cap(rows)
     metrics.RESULT_ROWS.labels(op="query_from_file").observe(len(rows))
     background_tasks.add_task(save_choice, cleaned)
     return QueryFromFileResponse(
         columns=columns,
         rows=rows,
+        truncated=truncated,
         id_column=parsed.id_column,
         id_header=parsed.id_header,
         column_inferred=parsed.column_inferred,
         notes=parsed.notes,
     )
+
+
+def _cap(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+    return rows[:MAX_QUERY_ROWS], len(rows) > MAX_QUERY_ROWS
 
 
 @router.post(

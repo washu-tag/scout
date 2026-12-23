@@ -27,6 +27,9 @@ log = logging.getLogger(__name__)
 
 _MAX_GET_IDS = 100
 _MD_CELL_MAX = 400
+_TABLE_MAX_CHARS = 40_000
+_REPORTS_MAX_CHARS = 100_000
+_REPORTS_MAX_LISTED = 100
 _MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 EmbedKind = Literal["cohort", "chart"]
 _EMBED_COHORT: EmbedKind = "cohort"
@@ -36,7 +39,7 @@ _MAX_TURNS_TRACKED = 64
 # turn key -> {"embeds": [(kind, url)], "lock": asyncio.Lock()}, LRU by write.
 _TURN_EMBEDS: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _SESSION_EXPIRED_MESSAGE = (
-    "Your Scout sign-in expired and could not be renewed automatically. "
+    "Your sign-in expired and could not be renewed automatically. "
     "Sign in again, then regenerate this response."
 )
 _RENEW_EVENT_TIMEOUT = 20
@@ -177,7 +180,9 @@ class Tools:
         if not sql:
             return "Error: scout_find_reports requires either `sql` or `file_id`."
 
-        payload: dict[str, Any] = {"sql": sql}
+        # The viewer shows as soon as the search is saved, and its loading line
+        # follows the search while this call waits for the sample.
+        payload: dict[str, Any] = {"sql": sql, "defer_sample": True}
         if sql_explanation:
             payload["sql_explanation"] = sql_explanation
         chat_id = _chat_id(__metadata__)
@@ -191,7 +196,51 @@ class Tools:
             await self._emit(
                 __event_emitter__, self._status_error(exc, "Search failed"), done=True
             )
-            return self._error_text(exc, "Error fetching reports")
+            return self._search_error(exc)
+
+        if created.get("sample_pending"):
+            await self._emit_embed(
+                __event_emitter__,
+                created["view_url"],
+                kind=_EMBED_COHORT,
+                message_id=__message_id__,
+                metadata=__metadata__,
+            )
+            try:
+                created = await self._request(
+                    "GET", f"/api/searches/{created['id']}/sample", auth
+                )
+            except ServiceTimeoutError:
+                await self._emit(
+                    __event_emitter__, "Still searching, see the viewer", done=True
+                )
+                return (
+                    "The search is still running. The viewer above shows its "
+                    "progress and will show the reports when it finishes. You have "
+                    "no rows from it: don't describe the results; tell the user the "
+                    "viewer is still loading them."
+                )
+            except ReportViewerServiceError as exc:
+                if exc.status == 409:
+                    await self._emit(__event_emitter__, "Search cancelled", done=True)
+                    return (
+                        "The user cancelled this search in the viewer. Don't "
+                        "describe results; ask what they would like instead."
+                    )
+                await self._emit(
+                    __event_emitter__,
+                    self._status_error(exc, "Search failed"),
+                    done=True,
+                )
+                return self._search_error(exc)
+            if not created.get("sample"):
+                await self._emit(__event_emitter__, "No matching reports", done=True)
+                return (
+                    "No reports matched. Try scouting the data or broadening the "
+                    "criteria."
+                )
+            await self._emit(__event_emitter__, "Found matching reports", done=True)
+            return self._render_search_summary(created)
 
         if not created.get("sample"):
             await self._emit(__event_emitter__, "No matching reports", done=True)
@@ -704,7 +753,7 @@ class Tools:
             )
         except ReportViewerServiceError as exc:
             return self._error_text(exc, "Error reading reports")
-        return json.dumps(result, default=str, indent=2)
+        return _fit_reports(result)
 
     @staticmethod
     def _token_from_owui(oauth: Any) -> Optional[str]:
@@ -918,13 +967,22 @@ class Tools:
     def _format_aggregate(agg: dict) -> str:
         """Render an aggregate result as a small markdown table so the
         LLM can drop it straight into its prose reply. Service returns
-        `{columns, rows}`. Empty result → a literal "no rows" marker the
-        LLM can phrase around."""
+        `{columns, rows, truncated}`. Empty result → a literal "no rows"
+        marker the LLM can phrase around."""
         cols: list[str] = agg.get("columns") or []
         rows: list[dict] = agg.get("rows") or []
         if not rows:
             return "Aggregate query returned no rows."
-        return "\n".join(_md_table(cols, rows))
+        lines, _ = _fit_table(
+            cols,
+            rows,
+            bool(agg.get("truncated")),
+            "They're in the query's order, which is arbitrary without ORDER "
+            "BY. To summarise, aggregate further; for the top rows, ORDER BY "
+            "and LIMIT; for a list of reports the user can browse, use "
+            "scout_find_reports.",
+        )
+        return "\n".join(lines)
 
     @staticmethod
     def _render_chart_data(plot: dict) -> str:
@@ -939,20 +997,37 @@ class Tools:
             parts.append(explanation)
             parts.append("")
         parts.append(f"SQL:\n```sql\n{sql}\n```")
+        whole = True
         if rows:
             parts.append("")
-            parts.extend(_md_table(list(rows[0].keys()), rows))
+            table, whole = _fit_table(
+                list(rows[0].keys()),
+                rows,
+                bool(plot.get("truncated")),
+                "They're in no particular order.",
+            )
+            parts.extend(table)
         else:
             parts.append("")
             parts.append("Query returned no rows.")
         parts.append("")
-        parts.append(
-            "This is the data behind the chart the user is already looking at. "
-            "Do not restate it as a table or JSON, and do not call "
-            "scout_chart_sql again unless the user asks for a new or revised "
-            "chart. Reply with your analysis: patterns, outliers, anything "
-            "worth flagging."
-        )
+        if whole:
+            parts.append(
+                "This is the data behind the chart the user is already looking "
+                "at. Do not restate it as a table or JSON, and do not call "
+                "scout_chart_sql again unless the user asks for a new or "
+                "revised chart. Reply with your analysis: patterns, outliers, "
+                "anything worth flagging."
+            )
+        else:
+            parts.append(
+                "This is only part of the data behind the chart the user is "
+                "already looking at, so it can't show totals, extremes or "
+                "trends. Get those with scout_query_sql aggregates over the "
+                "chart's SQL before you describe them. Do not restate these "
+                "rows as a table or JSON, and do not call scout_chart_sql "
+                "again unless the user asks for a new or revised chart."
+            )
         return "\n".join(parts)
 
     @staticmethod
@@ -965,6 +1040,13 @@ class Tools:
         if exc.status == 409 and exc.detail:
             return exc.detail
         return f"{prefix}: {exc}"
+
+    @classmethod
+    def _search_error(cls, exc: ReportViewerServiceError) -> str:
+        error = cls._error_text(exc, "Error fetching reports")
+        if exc.status == 400:
+            return f"{error}\n\nFix the SQL and call scout_find_reports again."
+        return error
 
     @staticmethod
     def _status_error(exc: ReportViewerServiceError, what: str) -> str:
@@ -1107,7 +1189,7 @@ class _Auth:
             {
                 "type": "confirmation",
                 "data": {
-                    "title": "Scout session ended",
+                    "title": "Session ended",
                     "message": (
                         "Your sign-in expired. Sign in again to keep working "
                         "- this chat is saved."
@@ -1237,6 +1319,68 @@ def _md_table(columns: list[str], rows: list[dict]) -> list[str]:
             cells.append(v)
         out.append("| " + " | ".join(cells) + " |")
     return out
+
+
+def _fit_table(
+    columns: list[str], rows: list[dict], truncated: bool, hint: str
+) -> tuple[list[str], bool]:
+    """`_md_table` of the rows that fit in _TABLE_MAX_CHARS, and whether
+    that is the whole result. If not, a line above the table gives the
+    total, then `hint`."""
+    lines = _md_table(columns, rows)
+    size = len(lines[0]) + len(lines[1]) + 2
+    shown = 0
+    for line in lines[2:]:
+        size += len(line) + 1
+        if size > _TABLE_MAX_CHARS:
+            break
+        shown += 1
+    if shown == len(rows) and not truncated:
+        return lines, True
+    total = f"more than {len(rows)}" if truncated else str(len(rows))
+    note = f"Showing {shown} of {total} rows. {hint}"
+    if truncated:
+        note += " For the exact total, use count(*) OVER ()."
+    return [note, ""] + lines[: shown + 2], False
+
+
+def _fit_reports(result: dict) -> str:
+    """`result` as JSON, keeping the reports that fit in _REPORTS_MAX_CHARS
+    (at least one), with a closing line when any are left out. The line's
+    batch size fits even the largest report, so a follow-up read comes back
+    whole."""
+    rows: list[dict] = result.get("rows") or []
+    base = len(json.dumps(dict(result, rows=[], highlights=[]), default=str, indent=2))
+    sizes = [len(json.dumps({"rows": [row]}, default=str, indent=2)) for row in rows]
+    size = base
+    kept = 0
+    for row_size in sizes:
+        size += row_size
+        if kept and size > _REPORTS_MAX_CHARS:
+            break
+        kept += 1
+    if kept == len(rows):
+        return json.dumps(result, default=str, indent=2)
+    cut = dict(
+        result,
+        rows=rows[:kept],
+        highlights=(result.get("highlights") or [])[:kept],
+    )
+    rest = [r.get("primary_report_identifier") for r in rows[kept:]]
+    listed = (
+        f", first {_REPORTS_MAX_LISTED} listed"
+        if len(rest) > _REPORTS_MAX_LISTED
+        else ""
+    )
+    batch = max(1, (_REPORTS_MAX_CHARS - base) // max(sizes))
+    return (
+        json.dumps(cut, default=str, indent=2)
+        + f"\n\nShowing {kept} of {len(rows)} reports. The other "
+        f"{len(rest)}{listed}, by primary_report_identifier: "
+        f"{json.dumps(rest[:_REPORTS_MAX_LISTED])}. Read them {batch} at a time "
+        'with id_column="primary_report_identifier", and don\'t ask for the '
+        "reports above again."
+    )
 
 
 def _service_error(resp: httpx.Response) -> ReportViewerServiceError:

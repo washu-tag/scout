@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     # Rendered into GET /api/config; empty disables cross-frame messaging.
     chat_origin: str = ""
 
+    # The platform's name in the SPA's title and text.
+    product_name: str = "XNAT"
+
     # Max rows returned by the full-cohort fetch (GET /rows). The SPA holds
     # these in memory and does sort/filter/paginate client-side. A larger cohort
     # is truncated and the SPA shows a "showing first N" banner.

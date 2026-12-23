@@ -8,6 +8,7 @@ import pytest
 
 from gen_cluster_vars import (
     DOUBLE_QUOTED,
+    bad_site_names,
     build,
     check,
     derive,
@@ -90,6 +91,29 @@ def test_output_key_set_equals_required_vars(values, required):
     assert set(data) == set(required)
 
 
+@pytest.mark.parametrize(
+    "repository,tag",
+    [
+        (None, None),
+        (
+            "registry.example.test:5000/scout/apache/superset",
+            "dockerize@sha256:" + "a" * 64,
+        ),
+    ],
+)
+def test_superset_init_image_defaults_and_overrides(values, required, repository, tag):
+    values.pop("superset_init_image_repository", None)
+    values.pop("superset_init_image_tag", None)
+    if repository is not None:
+        values.update(
+            superset_init_image_repository=repository, superset_init_image_tag=tag
+        )
+    data = build(values, required)
+    assert data["superset_init_image_repository"] == (repository or "apache/superset")
+    assert data["superset_init_image_tag"] == (tag or "dockerize")
+    assert check(data, required) == ([], [])
+
+
 def test_rendered_configmap_keys_match_required(values, required, tmp_path):
     """End-to-end via main(): the emitted ConfigMap data keys == required-vars."""
     out = tmp_path / "cluster-vars.yaml"
@@ -158,6 +182,50 @@ def test_yaml_significant_free_text_allowed(values, required):
 def test_unquotable_free_text_fails_closed(values, tmp_path, value):
     src = tmp_path / "values.json"
     src.write_text(json.dumps(dict(values, launchpad_imaging_group_title=value)))
+    out = tmp_path / "cluster-vars.yaml"
+    with pytest.raises(SystemExit):
+        main(["--values", str(src), "--required-vars", str(REQUIRED), "-o", str(out)])
+    assert not out.exists()
+
+
+def test_omitted_later_settings_take_their_defaults(values, required):
+    del values["product_name"], values["launchpad_show_developer_credit"]
+    data = build(values, required)
+    assert data["product_name"] == "XNAT"
+    assert data["launchpad_show_developer_credit"] == "true"
+    assert check(data, required) == ([], [])
+
+
+@pytest.mark.parametrize("name", ["XNAT", "Example Imaging", "Site (Synthetic)"])
+def test_site_names_within_the_rule_pass(values, required, name):
+    data = build(dict(values, product_name=name, scout_env=name), required)
+    assert (data["product_name"], data["scout_env"]) == (name, name)
+    assert bad_site_names(data) == []
+
+
+def test_site_names_are_trimmed_and_a_blank_product_name_is_xnat(values, required):
+    data = build(
+        dict(values, product_name="  ", scout_env=" Site (Synthetic) "), required
+    )
+    assert data["product_name"] == "XNAT"
+    assert data["scout_env"] == "Site (Synthetic)"
+    assert build(dict(values, scout_env=""), required)["scout_env"] == ""
+
+
+@pytest.mark.parametrize("key", ["product_name", "scout_env"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Dr. Smith's Lab",
+        "$(KEYCLOAK_CLIENT_SECRET)",
+        "<b>Lab</b>",
+        "{{.Title}}",
+        "A" * 65,
+    ],
+)
+def test_site_names_outside_the_rule_fail_closed(values, tmp_path, key, name):
+    src = tmp_path / "values.json"
+    src.write_text(json.dumps(dict(values, **{key: name})))
     out = tmp_path / "cluster-vars.yaml"
     with pytest.raises(SystemExit):
         main(["--values", str(src), "--required-vars", str(REQUIRED), "-o", str(out)])

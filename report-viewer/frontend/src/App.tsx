@@ -1,6 +1,7 @@
 import { Outlet } from 'react-router-dom';
 import { isEmbedded } from './embed';
 import { ChatPromptProvider } from './ChatPrompt';
+import { productName } from './productName';
 
 function App() {
   return (
@@ -49,7 +50,7 @@ function FullShell() {
           flex: '0 0 auto',
         }}
       >
-        <h1 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 600 }}>Scout Reports</h1>
+        <h1 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 600 }}>{productName()} Reports</h1>
       </header>
       <main
         style={{

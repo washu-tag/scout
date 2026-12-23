@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { requestModel, requestOrigin, unframedHosts } from '@/lib/catalog/request';
 import { shellApp, shellSections } from '@/lib/catalog/shell';
 import { ReloadHome } from '@/components/shell/ReloadHome';
+import { siteName } from '@/lib/site';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +18,7 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
     await requestOrigin(),
     unframedHosts(),
   );
-  return chip ? { title: `${chip.title} · Scout` } : {};
+  return chip ? { title: `${chip.title} · ${siteName()}` } : {};
 }
 
 // The shell layout renders the app's frame; this route only guards the id. Without a

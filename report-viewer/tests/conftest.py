@@ -113,10 +113,15 @@ def fake_trino(monkeypatch) -> Callable[[list[str], list[dict[str, Any]]], None]
         progress_key: str | None = None,
         handle: object | None = None,
         zone: str | None = None,
+        max_rows: int | None = None,
     ):
         calls.append((sql, params))
         zones.append(zone)
-        return take(sql)
+        result = take(sql)
+        if max_rows is None:
+            return result
+        columns, rows = result
+        return columns, rows[:max_rows]
 
     async def fake_stream(
         sql: str,

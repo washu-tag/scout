@@ -65,6 +65,34 @@
       volume, and init-container names. Offending values: {{ _bad_names }}
     quiet: true
 
+# Looped by index so a failure never prints an entry's client_secret.
+- name: Validate the launchpad notice senders
+  vars:
+    _sender: '{{ xnat_notice_senders[item] }}'
+  ansible.builtin.assert:
+    that:
+      - _sender.client_id | default('') is match('^[a-z0-9]([a-z0-9-]{0,52}[a-z0-9])?$')
+      - _sender.client_secret | default('') | length > 0
+      - _sender.secret_env | default('') is match('^[A-Za-z_][A-Za-z0-9_]*$')
+      - _sender.display_name | default('') | length > 0
+      - _sender.categories | default('') is sequence
+      - _sender.categories | default('') is not string
+      - _sender.categories | default('') is not mapping
+      - _sender.categories | default('') | length > 0
+      - _sender.path_prefixes | default(['/']) is sequence
+      - _sender.path_prefixes | default(['/']) is not string
+      - _sender.path_prefixes | default(['/']) is not mapping
+      - _sender.path_prefixes | default(['/']) | length > 0
+    fail_msg: >-
+      Each xnat_notice_senders entry needs a lowercase client_id (a-z, 0-9, '-')
+      of at most 54 characters, a client_secret, the secret_env variable XNAT
+      gets it in, a display_name, and categories as a list. path_prefixes, if
+      set, is a list too.
+    quiet: true
+  loop: '{{ range(xnat_notice_senders | length) | list }}'
+  loop_control:
+    label: '{{ xnat_notice_senders[item].client_id | default(item) }}'
+
 - name: Locate the site-wide anonymization script
   when: xnat_site_anon_script_file | default('', true) | length > 0
   ansible.builtin.set_fact:
@@ -168,6 +196,10 @@
 - name: Create Kubernetes Secrets
   ansible.builtin.include_tasks: create_secrets.yaml
 
+- name: Register plugins as launchpad notice senders
+  ansible.builtin.include_tasks: notice_senders.yaml
+  when: xnat_notice_senders | length > 0
+
 - name: Deploy the XNAT Postgres cluster
   ansible.builtin.include_tasks: postgres.yaml
 
@@ -236,6 +268,24 @@
   ansible.builtin.set_fact:
     xnat_helm_chart_values: "{{ lookup('template', 'values.yaml.j2') | from_yaml }}"
 
+# Init containers download coordinates and s3 plugins from Nexus.
+- name: Let XNAT reach Nexus
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: staging_client
+  vars:
+    ns: '{{ xnat_namespace }}'
+    staging_client: xnat
+    staging_client_pod_labels:
+      app.kubernetes.io/name: xnat
+      app.kubernetes.io/instance: '{{ xnat_helm_release_name }}'
+    staging_client_ports: >-
+      {{ [maven_proxy_url | urlsplit('port') | default(443, true)]
+         if package_proxy_mode | default('none') == 'nexus'
+            and (xnat_plugins_all | selectattr('source.type', 'equalto', 'coordinates') | list | length > 0
+                 or xnat_s3_plugin_sources | length > 0)
+         else [] }}
+
 - name: Deploy XNAT using Helm
   ansible.builtin.include_role:
     name: scout_common
@@ -296,17 +346,18 @@
     catalog_configmap_name: xnat-launchpad
     catalog_namespace: '{{ xnat_namespace }}'
     catalog_document:
-      apiVersion: launchpad.scout.xnat.org/v1alpha1
+      apiVersion: launchpad.scout.xnat.org/v1alpha3
       kind: Catalog
       chips:
         - id: xnat
-          title: "{{ xnat_site_name | default('', true) | trim or 'XNAT Core Services' }}"
+          title: "{{ xnat_site_name | default('', true) | trim or 'Legacy XNAT' }}"
           description: '{{ xnat_launchpad_description }}'
           icon: archive
-          tone: cyan
+          tone: rose
           link: { subdomain: xnat }
           group: imaging
-          weight: 10
+          weight: 30
+          roles: [legacy-xnat]
 
 # Point container-service at the Kubernetes backend (not the local Docker
 # socket). Post-deploy + idempotent; no-op unless CS is enabled.

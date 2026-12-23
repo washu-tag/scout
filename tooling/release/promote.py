@@ -53,9 +53,14 @@ VERSION = re.compile(r"[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 DRAFT_INPUTS = "<!-- scout-release-inputs: "
 MAX_JSON = 16384
 MAX_MANIFEST = 1024 * 1024
+# ci.yaml splits the Flux ingest leg's test suite across these two jobs.
+INGEST_TEST_JOBS = (
+    "deploy-and-test-flux (ingest, queries)",
+    "deploy-and-test-flux (ingest, status-db)",
+)
 TEST_JOBS = (
     "prepare-flux-artifacts",
-    "deploy-and-test-flux (ingest)",
+    *INGEST_TEST_JOBS,
     "deploy-and-test-flux (auth)",
 )
 REQUIRED_JOBS = TEST_JOBS + (
@@ -394,6 +399,23 @@ def find_evidence(api, repository, revision, branch="main"):
     )
 
 
+# GHCR can briefly 404 content it just accepted.
+OCI_RETRY_DELAYS = (5, 15)
+
+
+def oci_retry(method):
+    def retried(*args, **kwargs):
+        for delay in OCI_RETRY_DELAYS:
+            try:
+                return method(*args, **kwargs)
+            except PromotionError as exc:
+                print(f"::warning::{exc}, retrying in {delay}s", file=sys.stderr)
+                time.sleep(delay)
+        return method(*args, **kwargs)
+
+    return retried
+
+
 class OCI:
     def __init__(self, public_key):
         self.public_key = str(public_key)
@@ -401,6 +423,7 @@ class OCI:
     def manifest(self, reference):
         return command(["oras", "manifest", "fetch", reference])
 
+    @oci_retry
     def resolve(self, reference, *, missing_ok=False):
         result = subprocess.run(
             ["oras", "manifest", "fetch", "--descriptor", reference],
@@ -424,6 +447,7 @@ class OCI:
         )
         return value
 
+    @oci_retry
     def verify(self, reference, *, revision=None):
         command(
             [
@@ -462,6 +486,7 @@ class OCI:
         )
         return raw
 
+    @oci_retry
     def tag(self, reference, version):
         command(["oras", "tag", reference, version])
 
@@ -996,7 +1021,22 @@ def promote(
             method="PATCH",
             data={"sha": revision, "force": False},
         )
-    final_tag = api.request(tag_path)
+    # GitHub can serve the old ref, a 404 or a 5xx for a short time after a move.
+    for delay in (5, 15, 30, 60):
+        try:
+            final_tag = api.request(tag_path, missing_ok=True)
+        except TransientRead as exc:
+            problem = str(exc)
+        else:
+            if final_tag and final_tag.get("object", {}).get("sha") == revision:
+                break
+            problem = (
+                "release tag read is stale" if final_tag else "release tag not found"
+            )
+        print(f"::warning::{problem}, rereading in {delay}s", file=sys.stderr)
+        time.sleep(delay)
+    else:
+        final_tag = api.request(tag_path)
     require(
         final_tag.get("object", {}).get("sha") == revision,
         "release source tag verification failed",

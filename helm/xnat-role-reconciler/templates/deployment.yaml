@@ -24,6 +24,8 @@ spec:
         {{- end }}
       labels:
         {{- include "xnat-role-reconciler.selectorLabels" . | nindent 8 }}
+        # networkpolicy.yaml limits egress; keeps Scout's staging guard from widening it.
+        scout.xnat.org/own-egress-policy: "true"
     spec:
       serviceAccountName: {{ include "xnat-role-reconciler.fullname" . }}
       automountServiceAccountToken: false
@@ -55,6 +57,10 @@ spec:
               value: {{ include "xnat-role-reconciler.mappingsJson" . | quote }}
             - name: XNAT_ROLE_RECONCILER_DRY_RUN
               value: {{ include "xnat-role-reconciler.dryRun" . | quote }}
+            - name: XNAT_ROLE_RECONCILER_ACCOUNT_SYNC
+              value: {{ include "xnat-role-reconciler.accountSync" . | quote }}
+            - name: XNAT_ROLE_RECONCILER_ACCOUNT_SYNC_DRY_RUN
+              value: {{ include "xnat-role-reconciler.accountSyncDryRun" . | quote }}
             - name: XNAT_ROLE_RECONCILER_PORT
               value: {{ .Values.port | quote }}
             - name: XNAT_ROLE_RECONCILER_LOG_LEVEL

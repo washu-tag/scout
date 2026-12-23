@@ -42,6 +42,18 @@ class UserApprovalEmailEventListenerProviderTest {
     }
 
     @Test
+    void productName_is_the_realm_display_name_trimmed() {
+        assertEquals("Example Imaging",
+                UserApprovalEmailEventListenerProvider.productName(" Example Imaging "));
+    }
+
+    @Test
+    void productName_is_xnat_when_the_realm_has_no_display_name() {
+        assertEquals("XNAT", UserApprovalEmailEventListenerProvider.productName(null));
+        assertEquals("XNAT", UserApprovalEmailEventListenerProvider.productName(" "));
+    }
+
+    @Test
     void approvalUrl_builds_launchpad_deep_link() {
         assertEquals("https://scout.example.edu/admin/users?user=u-123",
                 UserApprovalEmailEventListenerProvider.approvalUrl("https://scout.example.edu", "u-123"));
@@ -80,6 +92,11 @@ class UserApprovalEmailEventListenerProviderTest {
         // A different group in the representation -> not routed.
         assertFalse(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
                 groupEvent(OperationType.CREATE, ResourceType.GROUP_MEMBERSHIP, "{\"name\":\"scout-admin\"}")));
+        // A site group whose name contains scout-user -> not routed.
+        assertFalse(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
+                groupEvent(OperationType.CREATE, ResourceType.GROUP_MEMBERSHIP, "{\"name\":\"xnat-scout-users\"}")));
+        assertFalse(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
+                groupEvent(OperationType.DELETE, ResourceType.GROUP_MEMBERSHIP, "{\"name\":\"xnat-scout-users\"}")));
         // UPDATE is neither an add nor a remove.
         assertFalse(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
                 groupEvent(OperationType.UPDATE, ResourceType.GROUP_MEMBERSHIP, "{\"name\":\"scout-user\"}")));
@@ -89,8 +106,17 @@ class UserApprovalEmailEventListenerProviderTest {
     }
 
     @Test
-    void ignores_event_with_no_representation() {
+    void routes_the_representation_keycloak_sends() {
+        assertTrue(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
+                groupEvent(OperationType.CREATE, ResourceType.GROUP_MEMBERSHIP,
+                        "{\"id\":\"g1\",\"name\":\"scout-user\",\"path\":\"/scout-user\",\"subGroupCount\":0}")));
+    }
+
+    @Test
+    void ignores_event_with_no_or_unreadable_representation() {
         assertFalse(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
                 groupEvent(OperationType.CREATE, ResourceType.GROUP_MEMBERSHIP, null)));
+        assertFalse(UserApprovalEmailEventListenerProvider.isScoutUserGroupMembershipEvent(
+                groupEvent(OperationType.CREATE, ResourceType.GROUP_MEMBERSHIP, "scout-user")));
     }
 }

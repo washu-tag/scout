@@ -76,6 +76,13 @@ class ScoutUsersResourceTest {
         return g;
     }
 
+    private GroupModel managedGroup(String name, String displayName) {
+        GroupModel g = group(name);
+        when(g.getFirstAttribute("scoutManagedBy")).thenReturn("site");
+        when(g.getFirstAttribute("scoutDisplayName")).thenReturn(displayName);
+        return g;
+    }
+
     // allowed_facilities (multivalued, options incl. wildcard) + redact_select_identifiers
     // (single-valued, true/false) are scoutAuthz; email is not.
     private UPConfig profileConfig() {
@@ -146,7 +153,7 @@ class ScoutUsersResourceTest {
 
         resource.applyApproval(new ScoutUsersResource.ApproveRequest("u1",
                 Map.of("allowed_facilities", List.of("WUSM"),
-                        "redact_select_identifiers", List.of("false"))));
+                        "redact_select_identifiers", List.of("false")), null));
 
         verify(target).setAttribute("allowed_facilities", List.of("WUSM"));
         verify(target).setAttribute("redact_select_identifiers", List.of("false"));
@@ -160,7 +167,7 @@ class ScoutUsersResourceTest {
 
         assertThrows(IllegalArgumentException.class, () -> resource.applyApproval(
                 new ScoutUsersResource.ApproveRequest("u1",
-                        Map.of("not_an_authz_attr", List.of("x")))));
+                        Map.of("not_an_authz_attr", List.of("x")), null)));
         verify(target, never()).setAttribute(any(), any());
         verify(target, never()).joinGroup(any());
     }
@@ -172,7 +179,7 @@ class ScoutUsersResourceTest {
 
         assertThrows(IllegalArgumentException.class, () -> resource.applyApproval(
                 new ScoutUsersResource.ApproveRequest("u1",
-                        Map.of("allowed_facilities", List.of("NOPE")))));
+                        Map.of("allowed_facilities", List.of("NOPE")), null)));
         verify(target, never()).joinGroup(any());
     }
 
@@ -183,7 +190,7 @@ class ScoutUsersResourceTest {
 
         assertThrows(IllegalArgumentException.class, () -> resource.applyApproval(
                 new ScoutUsersResource.ApproveRequest("u1",
-                        Map.of("redact_select_identifiers", List.of("true", "false")))));
+                        Map.of("redact_select_identifiers", List.of("true", "false")), null)));
         verify(target, never()).joinGroup(any());
     }
 
@@ -191,7 +198,7 @@ class ScoutUsersResourceTest {
     void approve_unknown_user_is_not_found() {
         when(users.getUserById(realm, "ghost")).thenReturn(null);
         assertThrows(NoSuchElementException.class, () -> resource.applyApproval(
-                new ScoutUsersResource.ApproveRequest("ghost", Map.of())));
+                new ScoutUsersResource.ApproveRequest("ghost", Map.of(), null)));
     }
 
     @Test
@@ -201,7 +208,7 @@ class ScoutUsersResourceTest {
         when(users.getUserById(realm, "sa")).thenReturn(account);
 
         assertThrows(NoSuchElementException.class, () -> resource.applyApproval(
-                new ScoutUsersResource.ApproveRequest("sa", Map.of())));
+                new ScoutUsersResource.ApproveRequest("sa", Map.of(), null)));
         assertThrows(NoSuchElementException.class, () -> resource.promote("sa"));
         assertThrows(NoSuchElementException.class, () -> resource.setAttributes("sa", Map.of()));
         verify(account, never()).joinGroup(any());
@@ -220,7 +227,7 @@ class ScoutUsersResourceTest {
         // grant event + welcome email). The adapter maps this to 409.
         assertThrows(IllegalStateException.class, () -> resource.applyApproval(
                 new ScoutUsersResource.ApproveRequest("u1",
-                        Map.of("allowed_facilities", List.of("WUSM")))));
+                        Map.of("allowed_facilities", List.of("WUSM")), null)));
         verify(target, never()).setAttribute(any(), any());
         verify(target, never()).joinGroup(any());
     }
@@ -238,7 +245,7 @@ class ScoutUsersResourceTest {
         attrs.put("allowed_facilities", List.of("WUSM"));
         attrs.put("redact_select_identifiers", List.of("bogus"));
         assertThrows(IllegalArgumentException.class, () -> resource.applyApproval(
-                new ScoutUsersResource.ApproveRequest("u1", attrs)));
+                new ScoutUsersResource.ApproveRequest("u1", attrs, null)));
         verify(target, never()).setAttribute(any(), any());
         verify(target, never()).joinGroup(any());
     }
@@ -421,6 +428,135 @@ class ScoutUsersResourceTest {
         verify(users, never()).getUserById(any(), any());
     }
 
+    @Test
+    void offboard_removes_managed_groups_and_reports_them() {
+        GroupModel formManagers = managedGroup("xnat-form-manager", "Form managers");
+        UserModel target = mock(UserModel.class);
+        when(target.getUsername()).thenReturn("bob");
+        when(target.getGroupsStream()).thenAnswer(i -> Stream.of(scoutUserGroup, formManagers));
+        when(users.getUserById(realm, "u2")).thenReturn(target);
+
+        ScoutUsersResource.OffboardResult result = resource.offboard("actor", "u2");
+
+        verify(target).leaveGroup(formManagers);
+        assertEquals(List.of("xnat-form-manager"), result.managedGroups());
+    }
+
+    // --- managed groups -----------------------------------------------------
+
+    @Test
+    void lists_only_marked_top_level_groups_outside_scout_names() {
+        GroupModel formManagers = managedGroup("xnat-form-manager", "Form managers");
+        GroupModel unnamed = managedGroup("readers", null);
+        GroupModel markedTier = managedGroup("scout-admin", "Admins");
+        GroupModel nested = managedGroup("nested", "Nested");
+        when(nested.getParentId()).thenReturn("parent-id");
+        when(realm.getTopLevelGroupsStream()).thenAnswer(i ->
+                Stream.of(scoutUserGroup, unnamed, formManagers, markedTier, nested));
+
+        List<ScoutUsersResource.ManagedGroup> groups = resource.listManagedGroups();
+
+        assertEquals(List.of("xnat-form-manager", "readers"),
+                groups.stream().map(ScoutUsersResource.ManagedGroup::name).toList());
+        assertEquals("Form managers", groups.get(0).displayName());
+        assertEquals("readers", groups.get(1).displayName(), "the name stands in for a missing display name");
+        assertEquals("site", groups.get(0).managedBy());
+    }
+
+    @Test
+    void join_managed_group_adds_an_approved_user() {
+        GroupModel formManagers = managedGroup("xnat-form-manager", "Form managers");
+        when(realm.getTopLevelGroupsStream()).thenAnswer(i -> Stream.of(scoutUserGroup, formManagers));
+        UserModel target = mock(UserModel.class);
+        when(target.getUsername()).thenReturn("bob");
+        when(target.getGroupsStream()).thenAnswer(i -> Stream.of(scoutUserGroup));
+        when(users.getUserById(realm, "u2")).thenReturn(target);
+
+        assertEquals("bob", resource.joinManagedGroup("u2", "xnat-form-manager"));
+
+        verify(target).joinGroup(formManagers);
+    }
+
+    @Test
+    void join_managed_group_refuses_an_unapproved_user() {
+        GroupModel formManagers = managedGroup("xnat-form-manager", "Form managers");
+        when(realm.getTopLevelGroupsStream()).thenAnswer(i -> Stream.of(formManagers));
+        UserModel target = mock(UserModel.class);
+        when(target.getGroupsStream()).thenAnswer(i -> Stream.<GroupModel>of());
+        when(users.getUserById(realm, "u2")).thenReturn(target);
+
+        assertThrows(IllegalStateException.class, () -> resource.joinManagedGroup("u2", "xnat-form-manager"));
+        verify(target, never()).joinGroup(any());
+    }
+
+    @Test
+    void approve_joins_the_requested_managed_groups() {
+        GroupModel formManagers = managedGroup("xnat-form-manager", "Form managers");
+        when(realm.getTopLevelGroupsStream()).thenAnswer(i -> Stream.of(scoutUserGroup, formManagers));
+        UserModel target = mock(UserModel.class);
+        when(target.getUsername()).thenReturn("pat");
+        when(target.getGroupsStream()).thenAnswer(i -> Stream.<GroupModel>of());
+        when(users.getUserById(realm, "u3")).thenReturn(target);
+
+        resource.applyApproval(new ScoutUsersResource.ApproveRequest("u3", Map.of(),
+                List.of("xnat-form-manager", "xnat-form-manager")));
+
+        verify(target).joinGroup(scoutUserGroup);
+        verify(target).joinGroup(formManagers);
+    }
+
+    @Test
+    void approve_with_an_unmanaged_group_changes_nothing() {
+        when(realm.getTopLevelGroupsStream()).thenAnswer(i -> Stream.of(scoutUserGroup, scoutAdminGroup));
+        UserModel target = mock(UserModel.class);
+        when(target.getGroupsStream()).thenAnswer(i -> Stream.<GroupModel>of());
+        when(users.getUserById(realm, "u3")).thenReturn(target);
+
+        assertThrows(IllegalArgumentException.class, () -> resource.applyApproval(
+                new ScoutUsersResource.ApproveRequest("u3",
+                        Map.of("allowed_facilities", List.of("WUSM")), List.of("scout-admin"))));
+        verify(target, never()).joinGroup(any());
+        verify(target, never()).setAttribute(any(), any());
+    }
+
+    @Test
+    void membership_of_an_unmanaged_group_is_not_found() {
+        GroupModel markedTier = managedGroup("scout-admin", "Admins");
+        GroupModel plain = group("operators");
+        when(realm.getTopLevelGroupsStream()).thenAnswer(i -> Stream.of(markedTier, plain));
+        UserModel target = adminUser();
+        when(users.getUserById(realm, "u1")).thenReturn(target);
+
+        for (String name : List.of("scout-admin", "operators", "missing")) {
+            assertThrows(NoSuchElementException.class, () -> resource.joinManagedGroup("u1", name));
+            assertThrows(NoSuchElementException.class, () -> resource.leaveManagedGroup("u1", name));
+        }
+        verify(target, never()).joinGroup(any());
+        verify(target, never()).leaveGroup(any());
+    }
+
+    @Test
+    void leave_managed_group_removes_the_member() {
+        GroupModel formManagers = managedGroup("xnat-form-manager", "Form managers");
+        when(realm.getTopLevelGroupsStream()).thenAnswer(i -> Stream.of(formManagers));
+        UserModel target = mock(UserModel.class);
+        when(target.getUsername()).thenReturn("bob");
+        when(users.getUserById(realm, "u2")).thenReturn(target);
+
+        assertEquals("bob", resource.leaveManagedGroup("u2", "xnat-form-manager"));
+
+        verify(target).leaveGroup(formManagers);
+    }
+
+    @Test
+    void console_projection_lists_only_managed_groups() {
+        GroupModel formManagers = managedGroup("xnat-form-manager", "Form managers");
+        UserModel u = mock(UserModel.class);
+        when(u.getGroupsStream()).thenAnswer(i -> Stream.of(scoutUserGroup, formManagers, group("operators")));
+
+        assertEquals(List.of("xnat-form-manager"), resource.toScoutUser(u).groups());
+    }
+
     // --- console projection -------------------------------------------------
 
     @Test
@@ -479,6 +615,6 @@ class ScoutUsersResourceTest {
     }
 
     private ScoutUsersResource.ScoutUser scoutUser(String status, boolean isAdmin) {
-        return new ScoutUsersResource.ScoutUser("id", "u", null, null, status, isAdmin, Map.of());
+        return new ScoutUsersResource.ScoutUser("id", "u", null, null, status, isAdmin, Map.of(), List.of());
     }
 }

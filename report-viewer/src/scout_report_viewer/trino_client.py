@@ -214,12 +214,39 @@ def _connect(user: str | None, zone: str | None = None) -> Iterator[Any]:
             log.debug("trino connection close failed (ignored)", exc_info=True)
 
 
+_FETCH_BATCH = 1000
+
+
+def _fetch(
+    cur: Any, max_rows: int | None, progress_key: str | None, first_rows: int = 0
+) -> list[list[Any]]:
+    """Read up to `max_rows`, publishing the count read so far to `progress_key`,
+    and with `first_rows`, the first that many rows as soon as they are read."""
+    rows: list[list[Any]] = []
+    while max_rows is None or len(rows) < max_rows:
+        want = first_rows if first_rows and not rows else _FETCH_BATCH
+        if max_rows is not None:
+            want = min(want, max_rows - len(rows))
+        batch = cur.fetchmany(want)
+        rows.extend(batch)
+        if progress_key and first_rows and len(rows) == len(batch):
+            columns = [d[0] for d in cur.description] if cur.description else []
+            progress.first_rows(progress_key, columns, rows[:first_rows])
+        if progress_key and batch:
+            progress.fetched(progress_key, len(rows))
+        if len(batch) < want:
+            break
+    return rows
+
+
 def _execute_sync(
     sql: str,
     user: str | None,
     params: list | tuple | None,
     progress_key: str | None = None,
     handle: QueryHandle | None = None,
+    max_rows: int | None = None,
+    first_rows: int = 0,
     zone: str | None = None,
 ) -> tuple[list[str], list[list[Any]]]:
     with _connect(user, zone) as conn:
@@ -243,7 +270,16 @@ def _execute_sync(
             if handle is not None and handle.cancelled:
                 cur.cancel()
                 raise ClientDisconnected
-            rows = cur.fetchall()
+            if max_rows is None and progress_key is None:
+                rows = cur.fetchall()
+            else:
+                rows = _fetch(cur, max_rows, progress_key, first_rows)
+                if max_rows is not None and len(rows) == max_rows:
+                    # Stop the rest of the scan; nothing will read it.
+                    try:
+                        cur.cancel()
+                    except Exception:
+                        log.debug("trino cancel failed (ignored)", exc_info=True)
             columns = [d[0] for d in cur.description] if cur.description else []
             return columns, rows
         finally:
@@ -291,14 +327,20 @@ async def execute(
     params: list | tuple | None = None,
     progress_key: str | None = None,
     handle: QueryHandle | None = None,
+    max_rows: int | None = None,
+    first_rows: int = 0,
     zone: str | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Run `sql` against Trino. `params` is bound positionally (`?`).
 
     `zone` is the zone the connection reads; None means `settings.trino_zone`.
 
+    With `max_rows`, at most that many rows are read and the query is
+    cancelled after them.
+
     With `progress_key`, live Trino stats are published there for the
-    duration of the query (see `progress`).
+    duration of the query (see `progress`), and with `first_rows`, the
+    first that many rows as soon as they are read (`progress.first`).
 
     Lists/tuples bind as Trino ARRAY values, so prefer
     `WHERE contains(?, col)` over `WHERE col IN (...)` for matching a
@@ -307,16 +349,33 @@ async def execute(
     """
     try:
         columns, raw_rows = await asyncio.to_thread(
-            _execute_sync, sql, user, params, progress_key, handle, zone
+            _execute_sync,
+            sql,
+            user,
+            params,
+            progress_key,
+            handle,
+            max_rows,
+            first_rows,
+            zone,
         )
     finally:
         if progress_key:
             progress.finish(progress_key)
-    dict_rows = [
+    from . import metrics  # metrics imports this module
+
+    with metrics.time_step("to_rows"):
+        # Seconds of CPU on a large result; off the event loop, so other
+        # requests are served meanwhile.
+        dict_rows = await asyncio.to_thread(_to_rows, columns, raw_rows)
+    return columns, dict_rows
+
+
+def _to_rows(columns: list[str], raw_rows: list[list[Any]]) -> list[dict[str, Any]]:
+    return [
         {col: _normalize(raw_rows[i][j]) for j, col in enumerate(columns)}
         for i in range(len(raw_rows))
     ]
-    return columns, dict_rows
 
 
 async def execute_with_timeout(

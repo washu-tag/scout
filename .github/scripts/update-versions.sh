@@ -120,6 +120,15 @@ update_file "ansible/roles/xnat_role_reconciler/defaults/main.yaml" \
     "\\1 $DOCKER_TAG" \
     "xnat_role_reconciler_image_tag"
 
+update_file "ansible/roles/data_explorer/defaults/main.yaml" \
+    "^(data_explorer_image_tag:) .+$" \
+    "\\1 $DOCKER_TAG" \
+    "data_explorer_image_tag"
+update_file "ansible/roles/hive/defaults/main.yaml" \
+    "^(hive_metastore_image_tag:) .+$" \
+    "\\1 $DOCKER_TAG" \
+    "hive_metastore_image_tag"
+
 echo ""
 echo "Python packages..."
 update_file "extractor/hl7-transformer/pyproject.toml" \
@@ -138,6 +147,11 @@ update_file "keycloak-fragment-reconciler/pyproject.toml" \
     "pyproject.toml version"
 
 update_file "xnat-role-reconciler/pyproject.toml" \
+    '^(version = ")[^"]+(")'  \
+    "\\1$PYTHON_VERSION\\2" \
+    "pyproject.toml version"
+
+update_file "data-explorer/pyproject.toml" \
     '^(version = ")[^"]+(")'  \
     "\\1$PYTHON_VERSION\\2" \
     "pyproject.toml version"
@@ -163,6 +177,11 @@ echo "  - VERSION file: keycloak-fragment-reconciler/VERSION"
 
 echo "$DOCKER_TAG" > "xnat-role-reconciler/VERSION"
 echo "  - VERSION file: xnat-role-reconciler/VERSION"
+
+echo "$DOCKER_TAG" > "data-explorer/VERSION"
+echo "  - VERSION file: data-explorer/VERSION"
+echo "$DOCKER_TAG" > "hive-metastore/VERSION"
+echo "  - VERSION file: hive-metastore/VERSION"
 
 echo "$DOCKER_TAG" > "extractor/xnat-lake-loader/VERSION"
 echo "  - VERSION file: extractor/xnat-lake-loader/VERSION"

@@ -120,7 +120,7 @@ Keycloak's own [roles and groups guide](https://www.keycloak.org/docs/latest/ser
 3. An administrator approves their account, which adds them to the `scout-user` group. Promoting a user to administrator adds `scout-admin` on top.
 4. Access begins on their next login.
 
-Administrators do this from the user console on the Scout launchpad. The same console sets the per-user data-access attributes described in [Data Authorization](../operate/data_authorization.md).
+Administrators do this from the user console on the Scout launchpad. The same console sets the per-user data-access attributes described in [Data Authorization](../operate/data_authorization.md), and adds and removes users from the groups a site declares in `keycloak_site_groups` ([inventory](../operate/inventory.md)).
 
 ## Sessions and expiry
 

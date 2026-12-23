@@ -26,6 +26,14 @@ interface AttrSchema {
   defaultValue: string | null;
 }
 
+// A group whose members this console manages (ADR 0048).
+interface ManagedGroup {
+  name: string;
+  displayName: string;
+  description: string;
+  managedBy: string;
+}
+
 // Wire shapes from the SPI: /pending returns PendingUser (carries requestedAt);
 // /users returns ScoutUser (carries status + isAdmin + current attributes). Both
 // normalize into Row so one table + one drawer serve every tab.
@@ -45,6 +53,7 @@ interface ScoutUser {
   status: string;
   isAdmin: boolean;
   attributes: Record<string, string[]> | null;
+  groups: string[] | null;
 }
 
 interface Row {
@@ -56,12 +65,13 @@ interface Row {
   status: string;
   isAdmin: boolean;
   attributes: Record<string, string[]>;
+  groups: string[];
 }
 
 type Tab = 'pending' | 'active' | 'admin';
 
 function pendingToRow(p: PendingUser): Row {
-  return { ...p, status: 'pending', isAdmin: false, attributes: {} };
+  return { ...p, status: 'pending', isAdmin: false, attributes: {}, groups: [] };
 }
 
 function scoutToRow(u: ScoutUser): Row {
@@ -74,6 +84,7 @@ function scoutToRow(u: ScoutUser): Row {
     status: u.status,
     isAdmin: u.isAdmin,
     attributes: u.attributes ?? {},
+    groups: u.groups ?? [],
   };
 }
 
@@ -178,8 +189,10 @@ function sortRows(list: Row[], col: SortCol, dir: SortDir): Row[] {
 type Confirm = null | 'promote' | 'demote' | 'offboard';
 
 interface DrawerProps {
+  siteName: string;
   user: Row;
   schema: AttrSchema[];
+  groups: ManagedGroup[];
   position?: { index: number; total: number };
   onNavigate?: (delta: number) => void;
   onClose: () => void;
@@ -235,8 +248,10 @@ async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
 }
 
 function UserDrawer({
+  siteName,
   user,
   schema,
+  groups,
   position,
   onNavigate,
   onClose,
@@ -250,6 +265,7 @@ function UserDrawer({
   const [confirm, setConfirm] = useState<Confirm>(null);
 
   const [values, setValues] = useState<Record<string, string[]>>(() => seedValues(user, schema));
+  const [memberOf, setMemberOf] = useState<string[]>(user.groups);
 
   useEffect(() => {
     const id = requestAnimationFrame(() => setShown(true));
@@ -261,6 +277,7 @@ function UserDrawer({
   // and swaps content in place rather than re-animating.
   useEffect(() => {
     setValues(seedValues(user, schema));
+    setMemberOf(user.groups);
     setConfirm(null);
     setError(null);
     setSubmitting(false);
@@ -286,20 +303,24 @@ function UserDrawer({
     });
   };
 
+  const send = async (method: string, path: string, body?: object) => {
+    const r = await apiFetch(path, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!r.ok) {
+      throw new Error((await r.text()) || `${r.status} ${r.statusText}`);
+    }
+  };
+
   // Run an action against the proxy; surface the server's message (e.g. the
   // self-offboard 409) in the error slot rather than assuming success.
-  const run = async (method: string, path: string, successMsg: string, body?: object) => {
+  const submit = async (action: () => Promise<void>, successMsg: string) => {
     setSubmitting(true);
     setError(null);
     try {
-      const r = await apiFetch(path, {
-        method,
-        headers: body ? { 'Content-Type': 'application/json' } : {},
-        body: body ? JSON.stringify(body) : undefined,
-      });
-      if (!r.ok) {
-        throw new Error((await r.text()) || `${r.status} ${r.statusText}`);
-      }
+      await action();
       onDone(successMsg);
     } catch (e) {
       if ((e as Error).message === SESSION_EXPIRED) {
@@ -311,6 +332,12 @@ function UserDrawer({
       setError((e as Error).message);
     }
   };
+
+  const run = (method: string, path: string, successMsg: string, body?: object) =>
+    submit(() => send(method, path, body), successMsg);
+
+  const toggleGroup = (name: string) =>
+    setMemberOf((cur) => (cur.includes(name) ? cur.filter((g) => g !== name) : [...cur, name]));
 
   const collectAttributes = () => {
     const attributes: Record<string, string[]> = {};
@@ -334,10 +361,24 @@ function UserDrawer({
       ? run('POST', '/api/users/approve', `Approved ${display}`, {
           userId: user.id,
           attributes: collectAttributes(),
+          ...(memberOf.length > 0 ? { groups: memberOf } : {}),
         })
-      : run('POST', `/api/users/users/${user.id}/attributes`, `Updated ${display}`, {
-          attributes: collectAttributes(),
-        });
+      : submit(async () => {
+          await send('POST', `/api/users/users/${user.id}/attributes`, {
+            attributes: collectAttributes(),
+          });
+          // Each group change is its own idempotent request, so a retry after a
+          // failure part-way repeats nothing harmful.
+          for (const { name } of groups) {
+            const member = memberOf.includes(name);
+            if (member !== user.groups.includes(name)) {
+              await send(
+                member ? 'POST' : 'DELETE',
+                `/api/users/users/${user.id}/groups/${encodeURIComponent(name)}`,
+              );
+            }
+          }
+        }, `Updated ${display}`);
 
   const confirmAction = () => {
     if (confirm === 'promote') {
@@ -411,6 +452,34 @@ function UserDrawer({
             </div>
           )}
 
+          {groups.length > 0 && (
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-3">
+              <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Groups
+              </span>
+              {groups.map((group) => (
+                <label key={group.name} className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={memberOf.includes(group.name)}
+                    onChange={() => toggleGroup(group.name)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-sm text-slate-700 dark:text-slate-200">
+                      {group.displayName}
+                    </span>
+                    {group.description && (
+                      <span className="block text-xs text-slate-500 dark:text-slate-400">
+                        {group.description}
+                      </span>
+                    )}
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+
           {mode === 'edit' && (
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-3">
               <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -446,6 +515,7 @@ function UserDrawer({
         {/* Footer: confirm prompt, or the primary save/approve action */}
         {confirm ? (
           <ConfirmFooter
+            siteName={siteName}
             confirm={confirm}
             display={display}
             error={error}
@@ -504,7 +574,7 @@ function UserDrawer({
                   : 'Saving…'
                 : mode === 'approve'
                   ? 'Approve'
-                  : 'Save attributes'}
+                  : 'Save changes'}
             </button>
           </div>
         )}
@@ -515,6 +585,7 @@ function UserDrawer({
 
 // Confirm prompt shown in the drawer footer for the privileged actions.
 function ConfirmFooter({
+  siteName,
   confirm,
   display,
   error,
@@ -522,6 +593,7 @@ function ConfirmFooter({
   onCancel,
   onConfirm,
 }: {
+  siteName: string;
   confirm: Exclude<Confirm, null>;
   display: string;
   error: string | null;
@@ -531,17 +603,17 @@ function ConfirmFooter({
 }) {
   const copy = {
     promote: {
-      text: `Promote ${display} to admin? This grants full Keycloak realm-admin, not just Scout app admin.`,
+      text: `Promote ${display} to admin? This grants full Keycloak realm-admin, not just ${siteName} admin.`,
       label: 'Promote',
       danger: false,
     },
     demote: {
-      text: `Remove ${display}'s admin role? They keep their Scout access.`,
+      text: `Remove ${display}'s admin role? They keep their ${siteName} access.`,
       label: 'Demote',
       danger: false,
     },
     offboard: {
-      text: `Remove all of ${display}'s Scout access? They return to the Pending list.`,
+      text: `Remove all of ${display}'s ${siteName} access? They return to the Pending list.`,
       label: 'Remove access',
       danger: true,
     },
@@ -700,9 +772,10 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'admin', label: 'Admins' },
 ];
 
-export default function UsersClient() {
+export default function UsersClient({ siteName }: { siteName: string }) {
   const { data: session, status } = useSession();
   const [schema, setSchema] = useState<AttrSchema[]>([]);
+  const [groups, setGroups] = useState<ManagedGroup[]>([]);
   const [tab, setTab] = useState<Tab>('pending');
   const [rows, setRows] = useState<Row[] | null>(null);
   const [selected, setSelected] = useState<Row | null>(null);
@@ -774,6 +847,18 @@ export default function UsersClient() {
           ? recoverFromExpiry()
           : setError('Could not load the attribute schema. You may not have the scout-admin role.'),
       );
+  }, [isAdmin, recoverFromExpiry]);
+
+  // Managed groups once. Without them the drawer shows no Groups section, so a
+  // failure here (a Keycloak without the endpoint, say) is not an error.
+  useEffect(() => {
+    if (!isAdmin) return;
+    apiFetch('/api/users/groups')
+      .then((r) => (r.ok ? r.json() : []))
+      .then((g) => setGroups(g as ManagedGroup[]))
+      .catch((e) => {
+        if ((e as Error).message === SESSION_EXPIRED) recoverFromExpiry();
+      });
   }, [isAdmin, recoverFromExpiry]);
 
   // Pending uses /pending (carries requestedAt for the queue sort); active and
@@ -1013,8 +1098,10 @@ export default function UsersClient() {
 
       {selected && (
         <UserDrawer
+          siteName={siteName}
           user={selected}
           schema={schema}
+          groups={groups}
           position={selectedIndex >= 0 ? { index: selectedIndex, total: sorted.length } : undefined}
           onNavigate={(delta) => {
             const next = sorted[selectedIndex + delta];

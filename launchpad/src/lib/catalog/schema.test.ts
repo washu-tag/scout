@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   CATALOG_API_VERSION,
   CATALOG_API_VERSION_V1ALPHA2,
+  CATALOG_API_VERSION_V1ALPHA3,
   CATALOG_KIND,
   parseCatalogText,
   validateDocument,
@@ -199,6 +200,24 @@ describe('validateDocument', () => {
     assert.match(result.diagnostics[0].message, /invalid footerLink/);
   });
 
+  it('accepts a railTitle, and drops an invalid one with a diagnostic', () => {
+    const result = validateDocument(
+      doc({
+        groups: [
+          { id: 'a', title: 'A', railTitle: ' Clinical ' },
+          { id: 'b', title: 'B', railTitle: 'x'.repeat(25) },
+        ],
+      }),
+      SOURCE,
+    );
+    assert.deepStrictEqual(
+      result.groups.map((g) => g.railTitle),
+      ['Clinical', undefined],
+    );
+    assert.strictEqual(result.diagnostics.length, 1);
+    assert.match(result.diagnostics[0].message, /invalid railTitle/);
+  });
+
   it('takes a footerLink with a chip destination instead of a url, not both', () => {
     const footer = (footerLink: Record<string, unknown>) =>
       validateDocument(doc({ groups: [{ id: 'a', title: 'A', footerLink }] }), SOURCE);
@@ -277,6 +296,31 @@ describe('validateDocument', () => {
     }
   });
 
+  it('accepts a stage, and drops an unknown one with a diagnostic', () => {
+    const result = validateDocument(
+      doc({
+        chips: [
+          chip({ id: 'a', stage: 'early-access' }),
+          chip({ id: 'b', stage: 'beta' }),
+          chip({ id: 'c' }),
+        ],
+      }),
+      SOURCE,
+    );
+    assert.deepStrictEqual(result.diagnostics, []);
+    assert.deepStrictEqual(
+      result.chips.map((c) => c.stage),
+      ['early-access', 'beta', undefined],
+    );
+
+    for (const stage of ['Early access', 'alpha', { text: 'Beta' }]) {
+      const invalid = validateDocument(doc({ chips: [chip({ stage })] }), SOURCE);
+      assert.strictEqual(invalid.chips.length, 1, JSON.stringify(stage));
+      assert.strictEqual(invalid.chips[0].stage, undefined, JSON.stringify(stage));
+      assert.match(invalid.diagnostics[0].message, /stage/);
+    }
+  });
+
   it('falls back to a slate badge for an unknown badge tone, with a diagnostic', () => {
     const result = validateDocument(
       doc({ chips: [chip({ badge: { text: 'Draft', tone: 'pink' } })] }),
@@ -339,6 +383,45 @@ describe('validateDocument', () => {
         SOURCE,
       );
       assert.strictEqual(result.chips.length, 0, JSON.stringify(users));
+      assert.match(result.diagnostics[0].message, /chip skipped/);
+    }
+  });
+
+  it('accepts roles and users in a v1alpha3 document', () => {
+    const result = validateDocument(
+      doc({
+        apiVersion: CATALOG_API_VERSION_V1ALPHA3,
+        chips: [chip({ roles: [' legacy-xnat '], users: ['Alice'] })],
+      }),
+      SOURCE,
+    );
+    assert.deepStrictEqual(result.diagnostics, []);
+    assert.deepStrictEqual(result.chips[0].roles, ['legacy-xnat']);
+    assert.deepStrictEqual(result.chips[0].users, ['alice']);
+  });
+
+  it('rejects a chip with roles in a v1alpha1 or v1alpha2 document, keeping its siblings', () => {
+    for (const apiVersion of [CATALOG_API_VERSION, CATALOG_API_VERSION_V1ALPHA2]) {
+      const result = validateDocument(
+        doc({ apiVersion, chips: [chip({ roles: ['legacy-xnat'] }), chip({ id: 'other' })] }),
+        SOURCE,
+      );
+      assert.deepStrictEqual(
+        result.chips.map((c) => c.id),
+        ['other'],
+        apiVersion,
+      );
+      assert.match(result.diagnostics[0].message, /roles needs apiVersion .*v1alpha3/);
+    }
+  });
+
+  it('rejects a chip whose roles is invalid (visibility fails closed)', () => {
+    for (const roles of ['legacy-xnat', [''], ['  '], [42], null]) {
+      const result = validateDocument(
+        doc({ apiVersion: CATALOG_API_VERSION_V1ALPHA3, chips: [chip({ roles })] }),
+        SOURCE,
+      );
+      assert.strictEqual(result.chips.length, 0, JSON.stringify(roles));
       assert.match(result.diagnostics[0].message, /chip skipped/);
     }
   });

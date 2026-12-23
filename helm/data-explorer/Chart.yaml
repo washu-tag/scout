@@ -1,0 +1,6 @@
+apiVersion: v2
+name: data-explorer
+description: Data Explorer - browse XNAT projects, subjects, sessions and scans inside Scout
+type: application
+version: 0.0.0-dev
+appVersion: "latest"

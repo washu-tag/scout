@@ -16,6 +16,7 @@ import {
   isHeadingLink,
   openRequest,
   openTarget,
+  railBlocks,
   railSections,
   recentApps,
   routableChips,
@@ -141,6 +142,47 @@ describe('shellSections', () => {
     assert.deepStrictEqual(railFor([chat, draft, book]), [['books', ['mine']]]);
     // Without a visible Books section, Mine gets its own entry.
     assert.deepStrictEqual(railFor([chat, draft]), [['mine', []]]);
+  });
+
+  it('lists a section with a railTitle under its title, and never as a railMenu host', () => {
+    const groups = [
+      { id: 'core', title: 'Clinical data', weight: 10, railTitle: 'Clinical' },
+      { id: 'imaging', title: 'Research data', weight: 15, railTitle: 'Research' },
+      { id: 'mine', title: 'Mine', weight: 16, railMenu: 'imaging' },
+      { id: 'books', title: 'Books', weight: 20 },
+      { id: 'docs', title: 'Docs', weight: 25 },
+      { id: 'admin', title: 'Admin', weight: 30, audience: 'admin' },
+    ];
+    const chips = [
+      { id: 'chat', title: 'Chat', link: { subdomain: 'chat' }, group: 'core' },
+      { id: 'xnat', title: 'XNAT', link: { subdomain: 'xnat' }, group: 'imaging', weight: 30 },
+      { id: 'de', title: 'DE', link: { subdomain: 'de' }, group: 'imaging', weight: 20 },
+      { id: 'draft', title: 'Draft', link: { subdomain: 'drafts' }, group: 'mine' },
+      { id: 'book', title: 'Book', link: { subdomain: 'books' }, group: 'books' },
+      { id: 'guide', title: 'Guide', link: { subdomain: 'docs' }, group: 'docs' },
+      {
+        id: 'users',
+        title: 'Users',
+        link: { path: '/admin/users' },
+        group: 'admin',
+        audience: 'admin',
+      },
+    ];
+    const { pinned, rest, admin } = railSections(
+      shellSections(assemble(catalogFrom({ groups, chips }), { origin: ORIGIN, isAdmin: true })),
+    );
+    assert.strictEqual(pinned?.railTitle, 'Clinical');
+    const summary = (sections: typeof rest) =>
+      railBlocks(sections).map((block) =>
+        'listed' in block
+          ? [block.listed.railTitle, block.listed.chips.map((chip) => chip.id)]
+          : block.entries.map((section) => section.id),
+      );
+    assert.deepStrictEqual(summary(rest), [
+      ['Research', ['de', 'xnat']],
+      ['mine', 'books', 'docs'],
+    ]);
+    assert.deepStrictEqual(summary(admin), [['admin']]);
   });
 
   it("routes a heading link to a Scout service like a chip, under its section's rail entry", () => {

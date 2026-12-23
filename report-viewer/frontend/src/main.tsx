@@ -9,6 +9,7 @@ import SearchDetailPage from './pages/SearchDetailPage';
 import PlotPage from './pages/PlotPage';
 import { ApiError, getConfig } from './api/client';
 import { setChatOrigin } from './chat';
+import { productName, setProductName } from './productName';
 import { postHeight } from './iframeHeight';
 import './theme.css';
 
@@ -41,12 +42,16 @@ const queryClient = new QueryClient({
   },
 });
 
-// Fetch chat origin from the backend before mounting; a failure leaves
-// _chatOrigin empty and cross-frame postMessages no-op silently.
+// Fetch chat origin and the platform's name from the backend before mounting; a
+// failure leaves _chatOrigin empty, so cross-frame postMessages no-op silently.
 getConfig()
-  .then((c) => setChatOrigin(c.chatOrigin))
+  .then((c) => {
+    setChatOrigin(c.chatOrigin);
+    setProductName(c.productName);
+  })
   .catch(() => {})
   .finally(() => {
+    document.title = `${productName()} Reports`;
     createRoot(document.getElementById('root')!).render(
       <StrictMode>
         <QueryClientProvider client={queryClient}>{router}</QueryClientProvider>
