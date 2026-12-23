@@ -75,7 +75,7 @@ def duration_seconds(choice):
 def _stop_after_lists(shared_options, profiles):
     shared = (shared_options or {}).get(STOP_AFTER)
     if shared:
-        yield "jupyter_stop_after", shared
+        yield "jupyter_stop_after_choices", shared
     for profile in profiles or []:
         own = ((profile or {}).get("profile_options") or {}).get(STOP_AFTER)
         if own and ("choices" in own or not shared):

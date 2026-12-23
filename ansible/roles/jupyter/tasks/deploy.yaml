@@ -14,11 +14,11 @@
 - name: Validate Server lifetime choices
   ansible.builtin.assert:
     that: _jupyter_stop_after_errors | length == 0
-    fail_msg: "Fix jupyter_stop_after or jupyter_profiles in inventory.yaml: {{ _jupyter_stop_after_errors | join('; ') }}"
+    fail_msg: "Fix jupyter_stop_after_choices or jupyter_profiles in inventory.yaml: {{ _jupyter_stop_after_errors | join('; ') }}"
     quiet: true
   vars:
     _jupyter_stop_after_errors: >-
-      {{ (jupyter_stop_after if jupyter_server_lifetime_enabled | bool else {})
+      {{ (_jupyter_stop_after if jupyter_server_lifetime_enabled | bool else {})
          | jupyter_stop_after_errors(jupyter_profiles) }}
 
 - name: Validate the idle culler's maximum age
@@ -33,7 +33,7 @@
     quiet: true
   vars:
     _jupyter_longest_stop_after: >-
-      {{ (jupyter_stop_after if jupyter_server_lifetime_enabled | bool else {})
+      {{ (_jupyter_stop_after if jupyter_server_lifetime_enabled | bool else {})
          | jupyter_longest_stop_after(jupyter_profiles) }}
 
 # JupyterHub's singleuser network policy blocks these ranges unless jupyter_egress_allow_cidr opens one.

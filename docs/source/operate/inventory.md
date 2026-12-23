@@ -667,18 +667,15 @@ jupyter_user_starter_files:
 # jupyter_vscode_keybindings: []
 ```
 
-Each profile also gets a **Server lifetime** option (`stop_after`): the server stops that long after it starts, even if it is busy, and the user's home folder is kept. The `jupyter-server-lifetime` service in the Jupyter namespace stops the servers and sends the launchpad notices before it does. The choices are `jupyter_stop_after`, 8 hours, 1 day and 2 days by default, with 2 days preselected. Each choice key is the duration (`30m`, `8h`, `7d`), and exactly one choice must be the default, or the deploy fails. To change them for every profile, set the whole option:
+Each profile also gets a **Server lifetime** option (`stop_after`): the server stops that long after it starts, even if it is busy, and the user's home folder is kept. The `jupyter-server-lifetime` service in the Jupyter namespace stops the servers and sends the launchpad notices before it does. The choices are `jupyter_stop_after_choices`, 8 hours, 1 day and 2 days by default, with 2 days preselected. Each choice key is the duration (`30m`, `8h`, `7d`), and exactly one choice must be the default, or the deploy fails. To change them for every profile:
 
 ```yaml
-jupyter_stop_after:
-  stop_after:
-    display_name: 'Server lifetime'
-    choices:
-      12h:
-        display_name: '12 hours'
-        default: true
-      7d:
-        display_name: '1 week'
+jupyter_stop_after_choices:
+  12h:
+    display_name: '12 hours'
+    default: true
+  7d:
+    display_name: '1 week'
 ```
 
 A profile's own `profile_options.stop_after.choices` replace these for that profile rather than adding to them, so a GPU profile can offer shorter times:

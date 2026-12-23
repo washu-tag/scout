@@ -144,7 +144,7 @@ class TestStopAfterErrors:
     def test_bad_duration(self):
         shared = {"stop_after": {"choices": {"2days": {"default": True}}}}
         [error] = jupyter_stop_after_errors(shared, [])
-        assert "jupyter_stop_after" in error and "'2days'" in error
+        assert "jupyter_stop_after_choices" in error and "'2days'" in error
 
     @pytest.mark.parametrize("defaults", [0, 2])
     def test_profile_needs_exactly_one_default(self, defaults):
