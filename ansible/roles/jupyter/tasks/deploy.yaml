@@ -287,6 +287,11 @@
         package.json: "{{ lookup('file', 'code-server-scout/package.json') }}"
         extension.js: "{{ lookup('file', 'code-server-scout/extension.js') }}"
         chat-models.js: "{{ lookup('file', 'code-server-scout/chat-models.js') }}"
+    - name: scout-code-server-config
+      data:
+        config.yaml: |
+          disable-workspace-trust: true
+          disable-proxy: true
     - name: scout-gateway-key
       data:
         scout-set-key: "{{ lookup('file', 'scout-set-key.py') }}"

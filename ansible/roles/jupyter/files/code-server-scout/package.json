@@ -27,6 +27,7 @@
         ".bashrc": true,
         ".cache": true,
         ".claude.json": true,
+        ".claude.json.*": true,
         ".conda": true,
         ".config": true,
         ".copilot": true,
