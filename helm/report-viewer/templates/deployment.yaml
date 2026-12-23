@@ -130,6 +130,9 @@ spec:
               mountPath: /etc/pki/trust
               readOnly: true
             {{- end }}
+            {{- with .Values.volumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
@@ -164,6 +167,9 @@ spec:
             items:
               - key: {{ .Values.trustedCaConfigMap.key | quote }}
                 path: {{ .Values.trustedCaConfigMap.key | quote }}
+        {{- end }}
+        {{- with .Values.volumes }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

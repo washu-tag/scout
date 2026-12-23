@@ -18,7 +18,8 @@ tasks/deploy.yaml, NOT the stale defaults); postgres_parameters.* /
 postgres_resources_default.* / hl7log_extractor_resources_default.* flattenings;
 and the string composites (hive_metastore_endpoint[_readonly], delta_lake_path,
 scratch_path, hl7_path, keycloak_realm_url, keycloak_internal_url,
-trino_rw_endpoint_host).
+trino_rw_endpoint_host), plus the Valkey host defaults (valkey_host,
+valkey_cache_host).
 
 Fail closed: emitted ``data`` key set must equal ``deploy/required-vars.txt``
 EXACTLY; any missing/extra key exits non-zero. Dependency-free (stdlib only).
@@ -52,7 +53,11 @@ DOUBLE_QUOTED = (
 _UNQUOTABLE = re.compile(r'["\\\x00-\x1f\x7f]')
 
 # Keys added after sites wrote their values: an omitted one takes the Ansible default.
-DEFAULTS = {"product_name": "XNAT", "launchpad_show_developer_credit": "true"}
+DEFAULTS = {
+    "product_name": "XNAT",
+    "launchpad_show_developer_credit": "true",
+    "valkey_scheme": "redis",
+}
 
 # Names people see, trimmed as scout_common does, with an empty product_name XNAT. Each
 # must be empty or follow ansible/roles/scout_common/tasks/site_names.yaml's rule.
@@ -156,6 +161,16 @@ def derive(values: dict) -> dict:
     )
     out["trino_rw_endpoint_host"] = "{}.{}".format(
         values["trino_rw_release_name"], values["trino_rw_namespace"]
+    )
+
+    # Same defaults as the bases' ${valkey_*:=...} (ADR 0050).
+    out["valkey_host"] = str(
+        values.get("valkey_host", "valkey.{}".format(values["valkey_namespace"]))
+    )
+    out["valkey_cache_host"] = str(
+        values.get(
+            "valkey_cache_host", "valkey-cache.{}".format(values["valkey_namespace"])
+        )
     )
 
     return out
