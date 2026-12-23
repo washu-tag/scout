@@ -85,8 +85,11 @@ spec:
           port: {{ $np.packageStorage.port }}
     {{- end }}
     {{- if .Values.importProxy.url }}
+    {{- if not $np.importProxyCIDRs }}
+    {{- fail "networkPolicy.importProxyCIDRs is required with importProxy.url" }}
+    {{- end }}
     - to:
-        {{- range (required "networkPolicy.importProxyCIDRs is required with importProxy.url" $np.importProxyCIDRs) }}
+        {{- range $np.importProxyCIDRs }}
         - ipBlock:
             cidr: {{ . | quote }}
         {{- end }}

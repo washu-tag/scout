@@ -74,7 +74,10 @@ jobs:
             echo "pushed $name@$(sed -n 's/.*"containerimage.digest": *"\([^"]*\)".*/\1/p' metadata.json)"
           }
           push "$repo:$GITHUB_SHA" "$@"
-          if [ "$(git ls-remote "$remote" "$GITHUB_REF" | cut -f1)" = "$GITHUB_SHA" ]; then
+          refs=$(git ls-remote "$remote" "$GITHUB_REF" "$GITHUB_REF^{}")
+          tip=$(printf '%s\n' "$refs" | grep '\^{}$' | cut -f1)
+          [ -n "$tip" ] || tip=$(printf '%s\n' "$refs" | head -1 | cut -f1)
+          if [ "$tip" = "$GITHUB_SHA" ]; then
             push "$image" "$@"
           else
             echo "$GITHUB_REF has moved on; leaving $image as it is"

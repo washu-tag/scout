@@ -195,7 +195,9 @@ upstream:
       oauth2_client:
         ENABLE_AUTO_REGISTRATION: true
         USERNAME: nickname
-        ACCOUNT_LINKING: auto
+        # Never attach a sign-in to an existing account by matching name or email,
+        # which could hand someone the admin account.
+        ACCOUNT_LINKING: disabled
         UPDATE_AVATAR: false
       openid:
         ENABLE_OPENID_SIGNIN: false

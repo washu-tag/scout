@@ -1,8 +1,7 @@
 # ADR 0050: Forgejo for Code and Image Builds
 
 **Date:** 2026-11
-**Status:** Proposed. Work in progress: this records the decisions made so far in a
-spike, and none of them is final.
+**Status:** Proposed.
 **Decision Owner:** TAG Team
 
 ## Context
@@ -55,7 +54,9 @@ Requirements:
   a header. Forgejo trusts that header (reverse-proxy auth). The route covers git,
   `GET` on the API and build-log downloads, so Claude in a notebook can push and
   read builds. Writes through the API are refused. Forgejo trusts the header from
-  any source, so every other route strips it.
+  any source, so every other route strips it, after oauth2-proxy, which sets it
+  too. The admin account's name is reserved in Keycloak, and Forgejo never links a
+  sign-in to an existing account.
 - **What the gate checks.** The token must carry audience `forgejo` and be in one
   of the groups whose tier roles grant `forgejo-user` (a `scout_groups` claim from
   the `forgejo-audience` scope; group membership needs no scope mappings). Then a
@@ -205,10 +206,8 @@ Forgejo opens framed beside the rail with deep links (ADR 0042).
 
 ## Open Questions
 
-Nothing above is settled. These are the known gaps.
+These are left for follow-up work. Nothing here changes the decisions above.
 
-- **Auth review.** Check the decisions against the goal: users and Claude push code,
-  read build logs and create the Container Service command easily.
 - **Tracing a token.** The gate can log the user but not the token's session ID,
   and Keycloak doesn't save userinfo events by default.
 - **Sites whose DNS answers Keycloak's host from outside the cluster** need the

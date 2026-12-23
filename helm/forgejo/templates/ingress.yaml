@@ -1,7 +1,8 @@
 {{- if .Values.ingress.enabled }}
 {{- $host := include "forgejo.host" . }}
-{{- $middlewares := append .Values.ingress.middlewares (printf "%s-forgejo-strip-user@kubernetescrd" .Release.Namespace) }}
-{{- $middlewares = concat $middlewares .Values.ingress.authMiddlewares }}
+{{- /* oauth2-proxy sets the username header that Forgejo trusts, so the strip comes after it. */}}
+{{- $middlewares := concat .Values.ingress.middlewares .Values.ingress.authMiddlewares }}
+{{- $middlewares = append $middlewares (printf "%s-forgejo-strip-user@kubernetescrd" .Release.Namespace) }}
 {{- if .Values.ingress.ssoRedirect }}
 {{- $middlewares = append $middlewares (printf "%s-forgejo-sso-redirect@kubernetescrd" .Release.Namespace) }}
 ---

@@ -1180,9 +1180,11 @@
     {{- /* A person may not take a service account's name or a view owner's
         (ADR 0046): Trino's identity is the username, so a collision is an
         impersonation. Keycloak creates service-account users without this
-        validation. */}}
+        validation. Forgejo trusts a username header, so its admin's name is
+        reserved too. */}}
     {{- $reserved := list }}
     {{- range splitList "," (.Values.reservedUsernames | default "") }}{{- if trim . }}{{- $reserved = append $reserved (trim . | regexQuoteMeta) }}{{- end }}{{- end }}
+    {{- if eq (toString .Values.forgejoAudience) "true" }}{{- $reserved = append $reserved "forgejo-admin" }}{{- end }}
     {{- $usernamePattern := "(?i)^(?!service-account-)" }}
     {{- if $reserved }}{{- $usernamePattern = printf "%s(?!(?:%s)$)" $usernamePattern (join "|" $reserved) }}{{- end }}
     "userProfile": {
