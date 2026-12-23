@@ -136,3 +136,15 @@
     helm_chart_values: "{{ pluggable_app.get('values', {}) }}"
     helm_chart_timeout: "{{ pluggable_app.timeout | default('5m') }}"
     helm_chart_state: "{{ pluggable_app.state | default('present') }}"
+
+# Only now that the app's own policies are installed (scout_common/tasks/namespace.yaml).
+- name: Remove the staging guard from {{ pluggable_app.namespace }}
+  kubernetes.core.k8s:
+    state: absent
+    api_version: networking.k8s.io/v1
+    kind: NetworkPolicy
+    name: staging-guard
+    namespace: '{{ pluggable_app.namespace }}'
+  when:
+    - pluggable_app.own_egress_policy | default(false) | bool
+    - pluggable_app.state | default('present') == 'present'

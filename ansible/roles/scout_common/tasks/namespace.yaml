@@ -9,7 +9,9 @@
 # Air-gapped, pods may reach the staging node only through a client policy
 # (staging_client.yaml). Not on the staging node's own cluster. A Pluggable App whose
 # chart limits egress for every pod in its namespace sets ns_owns_egress, and gets no
-# guard: NetworkPolicies add up, so the guard would widen the chart's own.
+# guard: NetworkPolicies add up, so the guard would widen the chart's own. Its guard is
+# left in place here and removed once its release is installed (pluggable_apps), so a
+# failed upgrade never leaves the namespace with neither.
 - name: Guard namespace {{ ns }} from the staging node
   when:
     - staging_guard_enabled | bool
@@ -20,7 +22,8 @@
 
     # Replaced, not merged: a merge can't remove a selector or address the template dropped.
     - name: Apply the staging guard to {{ ns }}
+      when: not (ns_owns_egress | default(false) | bool)
       kubernetes.core.k8s:
-        state: "{{ 'absent' if ns_owns_egress | default(false) | bool else 'present' }}"
+        state: present
         force: true
         definition: "{{ lookup('template', 'staging-guard.yaml.j2') | from_yaml }}"

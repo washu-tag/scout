@@ -62,6 +62,8 @@ metadata:
 spec:
   headers:
     customRequestHeaders:
+      X-Auth-Request-User: ''
+      X-Auth-Request-Email: ''
       X-Auth-Request-Preferred-Username: ''
 ---
 apiVersion: traefik.io/v1alpha1
@@ -76,7 +78,7 @@ spec:
     address: http://forgejo-git-gate.{{ .Release.Namespace }}.svc.cluster.local:4180/oauth2/auth
     trustForwardHeader: false
     authResponseHeaders:
-      - X-Auth-Request-Preferred-Username
+      - X-Auth-Request-Email
       {{- if .Values.gitGate.sessionCheck }}
       - Authorization
       {{- end }}

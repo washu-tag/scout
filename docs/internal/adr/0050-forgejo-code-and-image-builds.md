@@ -42,6 +42,12 @@ Requirements:
   login page redirects straight to Scout sign-in, and Forgejo's own password login
   is off. A Forgejo user is created on first sign-in, for members of `forgejo-user`.
   Members of `forgejo-admin` are Forgejo admins.
+- **Usernames.** Forgejo usernames can't hold `@`, and Microsoft sign-in makes the
+  Scout username an email address. A Scout Keycloak mapper issues the Forgejo
+  username, with `@` replaced by `-` (`jdoe@wustl.edu` becomes `jdoe-wustl.edu`),
+  which Forgejo's sign-in and the git gate both use. A GitHub login is unchanged.
+  The Forgejo client links that mapper's scope, so the fragment reconciler turns
+  on token exchange for it; an exchanged token is still addressed only to Forgejo.
 - **Only the web UI from outside.** Everything on the public listener is behind
   oauth2-proxy. git, the registry, the runner API and package uploads are served
   only on Traefik's internal listener, which the load balancer doesn't publish. No
@@ -54,9 +60,9 @@ Requirements:
   a header. Forgejo trusts that header (reverse-proxy auth). The route covers git,
   `GET` on the API and build-log downloads, so Claude in a notebook can push and
   read builds. Writes through the API are refused. Forgejo trusts the header from
-  any source, so every other route strips it, after oauth2-proxy, which sets it
-  too. The admin account's name is reserved in Keycloak, and Forgejo never links a
-  sign-in to an existing account.
+  any source, so every other route strips the username headers after its auth
+  middlewares. The admin account's name is reserved in
+  Keycloak, and Forgejo never links a sign-in to an existing account.
 - **What the gate checks.** The token must carry audience `forgejo` and be in one
   of the groups whose tier roles grant `forgejo-user` (a `scout_groups` claim from
   the `forgejo-audience` scope; group membership needs no scope mappings). Then a
@@ -97,6 +103,10 @@ Requirements:
 - **One shared workflow** in a public `scout/ci` repo that each user repo calls.
   Users can also write their own workflows. It builds the repo's root Dockerfile,
   or uses repo2docker when there is none.
+- **Shell steps only.** Job steps run in the BuildKit image, which has no Node, and
+  actions resolve only from this Forgejo, so JavaScript actions such as
+  `actions/checkout` and `actions/upload-artifact` don't run. Artifacts aren't
+  supported, and their API isn't routed on the internal listener.
 - **Tags.** A push to `main` builds `:main`, and a `v*` tag builds `:vX`. Every build is
   also tagged with its commit SHA. Forgejo cancels a branch's unfinished runs when a
   newer push starts one, and the branch tag moves only if the commit is still the

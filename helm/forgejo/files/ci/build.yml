@@ -10,8 +10,10 @@
 #       secrets: inherit
 #
 # Pushes to main build <repo>:main, tags build <repo>:<tag>, and every build is also
-# <repo>:<commit sha>. The branch tag moves only while the commit is still the branch
-# tip, so a slower run for an older commit can't replace a newer image. A repo without a Dockerfile
+# <repo>:<commit sha>. Characters an image tag can't hold become `-` (feature/x builds
+# :feature-x). The branch tag moves only while the commit is still the branch
+# tip, so a slower run for an older commit can't replace a newer image. The Dockerfile is
+# the root one, else binder/ or .binder/'s with the repo root as context. A repo with none
 # is built with repo2docker (requirements.txt, environment.yml, apt.txt, postBuild, ...).
 # An xnat-command.json goes into the image as its org.nrg.commands label, for XNAT.
 # Every build gets a fresh runner, so the image carries its own layer cache for the next build.
@@ -31,7 +33,9 @@ jobs:
           set -eu
           host="${GITHUB_SERVER_URL#https://}"
           repo="$host/$(echo "$GITHUB_REPOSITORY" | tr A-Z a-z)"
-          image="$repo:$GITHUB_REF_NAME"
+          tag=$(printf '%s' "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9_.-' '-' | sed 's/^[.-]/_/' | cut -c1-128)
+          [ "$tag" = "$GITHUB_REF_NAME" ] || echo "$GITHUB_REF_NAME is tagged :$tag"
+          image="$repo:$tag"
           remote="https://${GITHUB_ACTOR}:${TOKEN}@${host}/${GITHUB_REPOSITORY}.git"
           git init -q src
           git -C src fetch -q --depth 1 "$remote" "$GITHUB_SHA"
@@ -44,7 +48,13 @@ jobs:
             [ -z "$value" ] || set -- "$@" --opt "build-arg:$arg=$value"
           done
           context=src
+          dockerfile=src
           if [ ! -f src/Dockerfile ]; then
+            for dir in binder .binder; do
+              [ -f "src/$dir/Dockerfile" ] && dockerfile="src/$dir" && echo "building $dir/Dockerfile" && break
+            done
+          fi
+          if [ ! -f "$dockerfile/Dockerfile" ]; then
             echo "no Dockerfile, rendering one with repo2docker"
             tools=$(mktemp -d)
             cp -L /opt/scout-build/repo2docker/* "$tools"
@@ -52,6 +62,7 @@ jobs:
               --local dockerfile="$tools" --local tools="$tools" --opt context:tools=local:tools "$@" \
               --output type=local,dest=repo2docker
             context=repo2docker
+            dockerfile=repo2docker
             set -- "$@" --opt build-arg:NB_USER=jovyan --opt build-arg:NB_UID=1000
           fi
           if [ -f src/xnat-command.json ]; then
@@ -69,7 +80,7 @@ jobs:
           push() {
             name=$1
             shift
-            buildctl-daemonless.sh build --frontend dockerfile.v0 --local context="$context" --local dockerfile="$context" "$@" \
+            buildctl-daemonless.sh build --frontend dockerfile.v0 --local context="$context" --local dockerfile="$dockerfile" "$@" \
               --output "type=image,name=$name,push=true" --metadata-file metadata.json
             echo "pushed $name@$(sed -n 's/.*"containerimage.digest": *"\([^"]*\)".*/\1/p' metadata.json)"
           }

@@ -44,6 +44,8 @@ data:
         grants:
           scout-user: [forgejo-user]
           scout-admin: [forgejo-user, forgejo-admin]
+        # Carries the Forgejo username as `nickname`, the same one the git gate reads.
+        clientScopes: [forgejo-audience]
         secretRef:
           name: forgejo-oidc
           key: secret

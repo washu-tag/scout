@@ -1613,10 +1613,12 @@
           credential helper can present the user's token to Forgejo's git gate.
           scout_groups lets the gate require the groups that grant forgejo-user.
           Group membership isn't filtered by client scope, so this needs no
-          scope mappings, which keycloak-config-cli would manage realm-wide. */}}
+          scope mappings, which keycloak-config-cli would manage realm-wide.
+          nickname is the Forgejo username, which both Forgejo's sign-in (its
+          client links this scope) and the git gate read. */}}
       {
         "name": "forgejo-audience",
-        "description": "Adds aud=forgejo to access tokens for clients pushing to Forgejo",
+        "description": "Adds aud=forgejo and the Forgejo username to tokens for Forgejo",
         "protocol": "openid-connect",
         "attributes": {
           "include.in.token.scope": "false",
@@ -1647,6 +1649,20 @@
               "id.token.claim": "false",
               "access.token.claim": "true",
               "userinfo.token.claim": "false",
+              "introspection.token.claim": "true",
+              "lightweight.claim": "false"
+            }
+          },
+          {
+            "name": "forgejo-username-mapper",
+            "protocol": "openid-connect",
+            "protocolMapper": "scout-forgejo-username-mapper",
+            "consentRequired": false,
+            "config": {
+              "claim.name": "nickname",
+              "id.token.claim": "true",
+              "access.token.claim": "true",
+              "userinfo.token.claim": "true",
               "introspection.token.claim": "true",
               "lightweight.claim": "false"
             }

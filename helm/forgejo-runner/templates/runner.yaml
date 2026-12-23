@@ -3,6 +3,9 @@ metadata:
   labels:
     app.kubernetes.io/name: forgejo-runner
     app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    # In the pod spec, so a config change also renames the Job and replaces idle runners.
+    checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }}
 spec:
   restartPolicy: Never
   automountServiceAccountToken: false
@@ -14,8 +17,9 @@ spec:
     runAsUser: 1000
     runAsGroup: 1000
     fsGroup: 1000
-    # Rootless BuildKit needs user namespaces, which the default profile blocks.
+    # Rootless BuildKit needs user namespaces, which the default profiles block.
     seccompProfile: { type: Unconfined }
+    appArmorProfile: { type: Unconfined }
   initContainers:
     # Registers a one-job runner. The registration token stays in this container,
     # out of reach of the job.
@@ -54,9 +58,14 @@ spec:
         {{- end }}
       resources:
         {{- toYaml .Values.resources | nindent 8 }}
+      # HOME holds BuildKit's state, the job's workspace and the registry login. On
+      # volumes they go when the pod finishes; in the container's own layer they would
+      # stay on the node until the pod is deleted.
       volumeMounts:
         - { name: tools, mountPath: /tools, readOnly: true }
         - { name: data, mountPath: /data }
+        - { name: home, mountPath: /home/user }
+        - { name: tmp, mountPath: /home/user/.local/tmp }
         - { name: config, mountPath: /home/user/.config/buildkit/buildkitd.toml, subPath: buildkitd.toml }
         {{- if .Values.caCert }}
         - { name: ca, mountPath: /etc/forgejo-runner/ca, readOnly: true }
@@ -65,6 +74,8 @@ spec:
   volumes:
     - { name: tools, emptyDir: {} }
     - { name: data, emptyDir: {} }
+    - { name: home, emptyDir: {} }
+    - { name: tmp, emptyDir: {} }
     - name: config
       configMap: { name: forgejo-runner }
     - name: repo2docker

@@ -136,6 +136,9 @@ upstream:
         - --provider=keycloak-oidc
         - --skip-jwt-bearer-tokens=true
         - --set-xauthrequest=true
+        # Fills X-Auth-Request-Email, the header Forgejo trusts, with the Forgejo
+        # username. X-Auth-Request-User is always the token's `sub`.
+        - --oidc-email-claim=nickname
         - --email-domain=*
         - --upstream=static://202
         - --http-address=0.0.0.0:4180
@@ -194,6 +197,8 @@ upstream:
         ENABLE_REVERSE_PROXY_AUTO_REGISTRATION: false
       oauth2_client:
         ENABLE_AUTO_REGISTRATION: true
+        # Scout's Keycloak puts a Forgejo-safe username in `nickname` (forgejo-audience
+        # scope), so Microsoft sign-ins, whose usernames are email addresses, work.
         USERNAME: nickname
         # Never attach a sign-in to an existing account by matching name or email,
         # which could hand someone the admin account.
@@ -220,7 +225,7 @@ upstream:
         ALLOW_LOCALNETWORKS: false
       security:
         DISABLE_WEBHOOKS: true
-        REVERSE_PROXY_AUTHENTICATION_USER: X-Auth-Request-Preferred-Username
+        REVERSE_PROXY_AUTHENTICATION_USER: X-Auth-Request-Email
       packages:
         ENABLED: true
       actions:
@@ -236,7 +241,7 @@ upstream:
         provider: openidConnect
         existingSecret: forgejo-oidc
         autoDiscoverUrl: ''
-        scopes: openid profile email
+        scopes: openid profile email forgejo-audience
         groupClaimName: groups
         adminGroup: forgejo-admin
         requiredClaimName: groups
