@@ -300,6 +300,27 @@ singleuser:
               printf '\n%s\n' "$codex_key_hook" >> /home/$NB_USER/.bashrc
             fi
 
+            # VS Code reads port auto-forwarding only from its machine settings, so Scout sets it
+            # there on every start. A file that is not plain JSON is left alone.
+            code_machine=/home/$NB_USER/.local/share/code-server/Machine
+            for d in /home/$NB_USER/.local /home/$NB_USER/.local/share /home/$NB_USER/.local/share/code-server "$code_machine"; do
+              [ -d "$d" ] || install -d -o $NB_USER -g $NB_GID "$d"
+            done
+            python3 - "$code_machine/settings.json" <<'PY' || true
+            import json, sys
+            path = sys.argv[1]
+            try:
+                with open(path) as f:
+                    settings = json.load(f)
+            except FileNotFoundError:
+                settings = {}
+            if settings.get("remote.autoForwardPorts") is not False:
+                settings["remote.autoForwardPorts"] = False
+                with open(path, "w") as f:
+                    json.dump(settings, f, indent=2)
+            PY
+            [ -e "$code_machine/settings.json" ] && chown $NB_USER:$NB_GID "$code_machine/settings.json"
+
             # #496: surface branding into ~/.jupyter/custom via symlink instead
             # of mounting there. A subPath mount under ~/.jupyter makes kubelet
             # create the dir as root on first spawn, blocking ~/.jupyter/lab and
@@ -344,6 +365,7 @@ singleuser:
 {% if jupyter_extension_manager_mode != 'enabled' %}
 {% set _scout_env = _scout_env | combine({'CODE_EXTENSIONSDIR': '/opt/code-server/extensions'}) %}
 {% endif %}
+{% set _scout_env = _scout_env | combine({'CODE_SERVER_CONFIG': '/etc/scout/code-server/config.yaml'}) %}
   # Site values in jupyter_singleuser_environment override Scout's.
   extraEnv:
 {% for _name, _value in (_scout_env | combine(jupyter_singleuser_environment)).items() %}
@@ -475,6 +497,11 @@ singleuser:
         configMap:
           name: scout-code-server-extension
           defaultMode: 0644
+      code-server-config:
+        name: code-server-config
+        configMap:
+          name: scout-code-server-config
+          defaultMode: 0644
       gateway-key:
         name: gateway-key
         configMap:
@@ -551,6 +578,11 @@ singleuser:
       user-starter:
         name: user-starter
         mountPath: /opt/scout/user-starter
+        readOnly: true
+      code-server-config:
+        name: code-server-config
+        mountPath: /etc/scout/code-server/config.yaml
+        subPath: config.yaml
         readOnly: true
       code-server-extension-package:
         name: code-server-extension
