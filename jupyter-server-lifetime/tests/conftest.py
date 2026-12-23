@@ -20,8 +20,8 @@ from scout_jupyter_server_lifetime.hub import Hub
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
 ISSUER = "https://keycloak.scout.test/realms/scout"
 AUDIENCE = "jupyter-server-lifetime"
-KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=3072)
 
 
 def iso(value: datetime) -> str:

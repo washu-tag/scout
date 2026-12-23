@@ -10,7 +10,6 @@ import time
 from urllib.parse import urlsplit
 
 import httpx2 as httpx
-import jwt
 
 from .deadline import STOP, Server, isoformat
 
@@ -81,14 +80,10 @@ class ClientToken:
                 headers=self.headers,
             )
             response.raise_for_status()
-            token = response.json()["access_token"]
-            claims = jwt.decode(token, options={"verify_signature": False})
-            if claims.get("iss") != self.issuer:
-                raise ValueError(
-                    f"Keycloak issued a token for {claims.get('iss')!r}, not {self.issuer!r}"
-                )
-            self.token, self.expires = token, float(claims["exp"])
-            return token
+            body = response.json()
+            self.token = body["access_token"]
+            self.expires = time.time() + float(body["expires_in"])
+            return self.token
 
 
 def forwarded_headers(token_url: str, issuer: str) -> dict[str, str]:
