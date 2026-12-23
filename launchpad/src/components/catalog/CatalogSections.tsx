@@ -6,6 +6,7 @@ import { DEFAULT_ICON, ICONS } from '@/lib/catalog/icons';
 import { ChipBadge } from '@/components/catalog/ChipBadge';
 import { ChipStage } from '@/components/catalog/ChipStage';
 import { ChipAnchor } from '@/components/shell/ChipAnchor';
+import { CODE_CHIP, CodeCardFooter, useCodeServerControl } from '@/components/shell/CodeServer';
 import { TONES } from '@/lib/catalog/tones';
 import type { RenderChip, RenderGroup, RenderModel } from '@/lib/catalog/types';
 
@@ -63,21 +64,27 @@ const ToneIcon = ({ chip, size }: { chip: RenderChip; size: string }) => {
 // when their cards stack in a single column.
 type CardSize = 'large' | 'wide' | 'small';
 
-const CARD_SIZES: Record<CardSize, { card: string; icon: string; title: string; text: string }> = {
+const CARD_SIZES: Record<
+  CardSize,
+  { body: string; shape: string; icon: string; title: string; text: string }
+> = {
   large: {
-    card: 'items-start gap-x-4 gap-y-3 p-5 rounded-2xl shadow-sm',
+    body: 'items-start gap-x-4 gap-y-3 p-5',
+    shape: 'rounded-2xl shadow-sm',
     icon: 'w-[42px] h-[42px] rounded-xl',
     title: 'text-lg',
     text: 'text-sm',
   },
   wide: {
-    card: 'items-center gap-x-4 gap-y-2.5 px-5 py-4 rounded-[14px] shadow-sm',
+    body: 'items-center gap-x-4 gap-y-2.5 px-5 py-4',
+    shape: 'rounded-[14px] shadow-sm',
     icon: 'w-10 h-10 rounded-xl',
     title: 'text-[17px]',
     text: 'text-sm',
   },
   small: {
-    card: 'items-start gap-x-3 gap-y-2.5 p-4 rounded-[14px]',
+    body: 'items-start gap-x-3 gap-y-2.5 p-4',
+    shape: 'rounded-[14px]',
     icon: 'w-9 h-9 rounded-[10px]',
     title: 'text-[15px]',
     text: 'text-[13px]',
@@ -86,13 +93,44 @@ const CARD_SIZES: Record<CardSize, { card: string; icon: string; title: string; 
 
 const ChipCard = ({ chip, size }: { chip: RenderChip; size: CardSize }) => {
   const tone = TONES[chip.tone];
-  const large = size === 'large';
   const sizes = CARD_SIZES[size];
+  const server = useCodeServerControl();
+  if (chip.id === CODE_CHIP && server) {
+    const soon = server.view?.phase === 'soon';
+    return (
+      <div
+        className={`flex flex-col border bg-white transition-shadow duration-200 hover:shadow-md dark:bg-slate-900 ${tone.hoverShadow} ${sizes.shape} ${
+          soon
+            ? 'border-amber-200 dark:border-amber-900/60'
+            : `border-slate-200 dark:border-slate-800 ${tone.hoverBorder}`
+        }`}
+      >
+        <ChipAnchor
+          chip={chip}
+          className={`group relative flex flex-1 flex-wrap content-between no-underline ${sizes.body}`}
+        >
+          <ChipCardBody chip={chip} size={size} />
+        </ChipAnchor>
+        <CodeCardFooter control={server} />
+      </div>
+    );
+  }
   return (
     <ChipAnchor
       chip={chip}
-      className={`group relative flex flex-wrap content-between no-underline transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${SURFACE} ${tone.hoverBorder} ${tone.hoverShadow} ${sizes.card}`}
+      className={`group relative flex flex-wrap content-between no-underline transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${SURFACE} ${tone.hoverBorder} ${tone.hoverShadow} ${sizes.body} ${sizes.shape}`}
     >
+      <ChipCardBody chip={chip} size={size} />
+    </ChipAnchor>
+  );
+};
+
+const ChipCardBody = ({ chip, size }: { chip: RenderChip; size: CardSize }) => {
+  const tone = TONES[chip.tone];
+  const large = size === 'large';
+  const sizes = CARD_SIZES[size];
+  return (
+    <>
       <ToneIcon chip={chip} size={sizes.icon} />
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span
@@ -113,7 +151,7 @@ const ChipCard = ({ chip, size }: { chip: RenderChip; size: CardSize }) => {
         </span>
       )}
       <ChipStage stage={chip.stage} edge="right-3.5" />
-    </ChipAnchor>
+    </>
   );
 };
 
