@@ -336,7 +336,7 @@ Squid is installed as a system service on the staging node to provide outbound H
 |------|---------|-----------------|
 | 3128 (`squid_port`) | Keycloak | `login.microsoftonline.com` and `graph.microsoft.com` when `keycloak_microsoft_client_id` is set; `github.com` and `api.github.com` when `keycloak_gh_client_id` is set; plus `squid_extra_allowed_domains` |
 | 3129 (`squid_acme_port`) | cert-manager | The Let's Encrypt ACME hosts and your acme-dns host, when `tls_mode: cert_manager` |
-| 3131 (`squid_llm_port`) | Notebooks, Open WebUI | `squid_llm_domains` |
+| 3131 (`squid_llm_port`) | JupyterHub servers, Open WebUI | `squid_llm_domains` |
 
 Squid opens a port only when its allowlist has domains.
 
@@ -385,7 +385,7 @@ Every pod reaches Squid from its node's address, so Squid can't tell pods apart.
 | Keycloak server, when an external IdP is set | Squid's IdP port (3128) |
 | cert-manager controller | Squid's ACME port (3129) |
 | Open WebUI, and its bootstrap Job and token-refresh CronJob | Squid's LLM port (3131) |
-| Notebooks | Squid's LLM port; Nexus (443), when `package_proxy_mode: nexus` |
+| JupyterHub servers | Squid's LLM port; Nexus (443), when `package_proxy_mode: nexus` |
 | XNAT, when plugins download from Nexus | Nexus (443) |
 | Grafana | Harbor (443), for its plugins |
 

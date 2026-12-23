@@ -26,14 +26,14 @@ This page provides helpful tips for using Scout services effectively.
 - **Check the SQL**: Click **Explain Search** in the report viewer to verify the AI generated the correct query
 - **Iterate**: Ask follow-up questions to refine results
 
-### When to Use Chat vs. Analytics vs. Notebooks
+### When to Use Chat vs. Analytics vs. Code
 
 - **Use Chat for**: Quick exploratory questions, ad-hoc analysis, learning about the data, building and exporting a cohort
 - **Use Analytics for**: Creating visualizations, building dashboards, sharing results with others
-- **Use Notebooks for**: Complex transformations, statistical analysis, machine learning, custom exports
+- **Use Code for**: Complex transformations, statistical analysis, machine learning, custom exports
 
 (notebooks_ref)=
-## Notebooks (JupyterHub)
+## Code (JupyterHub)
 
 ### Query Best Practices
 
@@ -214,8 +214,8 @@ model.load_state_dict(torch.load('/home/jovyan/models/checkpoint.pth'))
 ### Exporting Data
 
 - **From Analytics**: Click Export in query results (CSV, Excel, etc.)
-- **From Chat**: Use **Download CSV** in the report viewer for cohort searches, or take the SQL to Analytics/Notebooks
-- **From Notebooks**: Use `df.to_csv()`, `df.to_parquet()`, or other pandas export methods on the result of `pd.read_sql(...)`
+- **From Chat**: Use **Download CSV** in the report viewer for cohort searches, or take the SQL to Analytics/Code
+- **From Code**: Use `df.to_csv()`, `df.to_parquet()`, or other pandas export methods on the result of `pd.read_sql(...)`
 
 ### Getting Help
 

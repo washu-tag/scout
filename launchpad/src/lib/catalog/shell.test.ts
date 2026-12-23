@@ -44,8 +44,8 @@ const CATALOG = catalogFrom({
   ],
   chips: [
     {
-      id: 'notebooks',
-      title: 'Notebooks',
+      id: 'code',
+      title: 'Code',
       link: { subdomain: 'jupyter' },
       group: 'core',
       weight: 30,
@@ -75,7 +75,7 @@ describe('shellSections', () => {
     assert.deepStrictEqual(
       sections.map((section) => [section.id, section.chips.map((chip) => chip.id)]),
       [
-        ['core', ['chat', 'notebooks']],
+        ['core', ['chat', 'code']],
         ['docs', ['guide']],
         ['admin', ['users']],
       ],
@@ -636,8 +636,8 @@ describe('shellApp', () => {
   const sections = shellSections(assemble(CATALOG, { origin: ORIGIN, isAdmin: true }));
 
   it("prefers a chip's service and falls back to a host app", () => {
-    assert.strictEqual(shellApp(sections, 'notebooks', ORIGIN, [])?.source, 'test/apps.yaml');
-    assert.strictEqual(shellApp(sections, 'notebooks', ORIGIN, [])?.sandbox, false);
+    assert.strictEqual(shellApp(sections, 'code', ORIGIN, [])?.source, 'test/apps.yaml');
+    assert.strictEqual(shellApp(sections, 'code', ORIGIN, [])?.sandbox, false);
     assert.strictEqual(shellApp(sections, '~orthanc', ORIGIN, [])?.source, 'launchpad');
     assert.strictEqual(shellApp(sections, 'nonexistent', ORIGIN, []), undefined);
   });
@@ -657,32 +657,32 @@ describe('openRequest', () => {
     assert.strictEqual(request?.address, '/app/chat/c/1?x=1');
     assert.strictEqual(
       open('https://scout.example.edu', 'https://jupyter.scout.example.edu/')?.address,
-      '/app/notebooks',
+      '/app/code',
     );
   });
 
   it("opens the launchpad's own address for a chip's page in that chip", () => {
     const sender = 'https://report-viewer.scout.example.edu';
-    const request = open(sender, 'https://scout.example.edu/app/notebooks/user/alice/lab?x=1');
-    assert.strictEqual(request?.chip.id, 'notebooks');
+    const request = open(sender, 'https://scout.example.edu/app/code/user/alice/lab?x=1');
+    assert.strictEqual(request?.chip.id, 'code');
     assert.strictEqual(request?.href, 'https://jupyter.scout.example.edu/user/alice/lab?x=1');
-    assert.strictEqual(request?.address, '/app/notebooks/user/alice/lab?x=1');
+    assert.strictEqual(request?.address, '/app/code/user/alice/lab?x=1');
     assert.strictEqual(open(sender, 'https://scout.example.edu/app/chat')?.address, '/app/chat');
     assert.strictEqual(open(sender, 'https://scout.example.edu/app/nope/x'), null);
     assert.strictEqual(open(sender, 'https://scout.example.edu/app/~report-viewer/report/1'), null);
     assert.strictEqual(
-      open('https://chat.scout.example.edu', 'https://scout.example.edu/app/notebooks/'),
+      open('https://chat.scout.example.edu', 'https://scout.example.edu/app/code/'),
       null,
     );
   });
 
-  it("opens a page on a JupyterHub user's server in the notebooks app", () => {
+  it("opens a page on a JupyterHub user's server in the Code app", () => {
     assert.strictEqual(
       open(
         'https://report-viewer.scout.example.edu',
         'https://alice.jupyter.scout.example.edu/user/alice/lab',
       )?.address,
-      '/app/notebooks/user/alice/lab',
+      '/app/code/user/alice/lab',
     );
   });
 
@@ -697,7 +697,7 @@ describe('openRequest', () => {
     const page = 'https://jupyter.scout.example.edu/';
     assert.strictEqual(open('https://chat.scout.example.edu', page), null);
     assert.strictEqual(open('https://embed.chat.scout.example.edu', page), null);
-    assert.strictEqual(open('https://report-viewer.scout.example.edu', page)?.chip.id, 'notebooks');
+    assert.strictEqual(open('https://report-viewer.scout.example.edu', page)?.chip.id, 'code');
   });
 
   it('ignores senders and pages off the launchpad host, and pages no chip owns', () => {

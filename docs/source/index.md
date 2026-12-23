@@ -9,12 +9,12 @@ The first release of Scout is focused on HL7 radiology reports. Future versions 
 ```{admonition} New to Scout?
 :class: tip
 Start with the **[Quickstart](user/quickstart.md)** — a few-minute tour of
-Analytics, Chat, and Notebooks.
+Analytics, Chat, and Code.
 ```
 
 ## Documentation
 
-* **[Using Scout](user/index.md)** — explore and analyze data: logging in, Analytics, Chat, Notebooks, and understanding what data you can see.
+* **[Using Scout](user/index.md)** — explore and analyze data: logging in, Analytics, Chat, Code, and understanding what data you can see.
 * **[Operating Scout](operate/index.md)** — deploy and run Scout: the Ansible inventory, air-gapped installation, report ingestion, and per-user data-authorization configuration.
 * **[Customize and Extend Scout](customize/index.md)** — deploy your own playbooks and services into the Scout platform
 * **[Reference](reference/index.md)** — the report data schema, backend architecture, and supporting database schemas.

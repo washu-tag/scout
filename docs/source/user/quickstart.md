@@ -1,7 +1,7 @@
 # Quickstart
 
 After [logging in](authentication.md), your landing page is the Scout Launchpad.
-From here you can reach all Scout services — Analytics, Notebooks, Chat (if
+From here you can reach all Scout services — Analytics, Code, Chat (if
 enabled), and this documentation site.
 
 ![Scout Launchpad](../images/ScoutLaunchpad.png)
@@ -40,17 +40,18 @@ more in the [Chat guide](chat.md).
 **Note:** Chat is optional and may not be enabled in all deployments.
 
 (notebooks)=
-## Notebooks
+## Code
 
-Selecting **Notebooks** launches [JupyterHub](https://jupyterhub.readthedocs.io/)
-with a single-user notebook environment that queries the data lake through
-[Trino](https://trino.io/), returning results as pandas DataFrames. An example
-`Scout/Quickstart.ipynb` notebook ships with sample queries for searching,
-filtering, and exporting radiology reports.
+Selecting **Code** launches [JupyterHub](https://jupyterhub.readthedocs.io/)
+with your own server, which you can work in through VS Code, JupyterLab or a
+terminal. It queries the data lake through [Trino](https://trino.io/),
+returning results as pandas DataFrames. An example `Scout/Quickstart.ipynb`
+notebook ships with sample queries for searching, filtering, and exporting
+radiology reports.
 
 ![Scout Quickstart Notebook](../images/ScoutQuickstartNotebook.png)
 
-**Important:** Notebook servers automatically shut down after a period of
+**Important:** Servers automatically shut down after a period of
 inactivity (default: 2 days) to conserve resources. Files in `/home/jovyan/`
 are preserved, but in-memory variables (DataFrames, models, etc.) are lost —
 save your work and checkpoint intermediate results. See [Tips & Tricks](tips.md)
@@ -59,5 +60,5 @@ for checkpointing strategies.
 ## Next steps
 
 - [Data Schema](../reference/dataschema.md) — the structure of report data and the HL7 field mappings
-- [Tips & Tricks](tips.md) — using Analytics, Chat, and Notebooks effectively
+- [Tips & Tricks](tips.md) — using Analytics, Chat, and Code effectively
 - [Data Authorization](data_authorization.md) — what data you can see once logged in
