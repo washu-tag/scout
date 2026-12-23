@@ -149,7 +149,7 @@ Rendered by the component's `chat-secrets` Kustomization from the same
 - `oauth2-proxy-logo`: the sign-in logo, a `secretGenerator` in `base/oauth2-proxy`
 - `${postgres_cluster_name}-{ca,server,replication,app}`: minted by the CNPG operator
 - `data-generator-auth` (in `${scout_data_namespace}`): the data-generator chart's own Secret, rendered from `env.secrets` (above)
-- `hub` (in `${scout_analytics_namespace}`): the jupyterhub chart's own Secret, holding the cookie secret and the auth-state CryptKeeper key it generates once and keeps (adapt-dev's `jupyterhub-secrets` `cryptKey` is unused here)
+- `hub` (in `${scout_analytics_namespace}`): the jupyterhub chart's own Secret, holding the cookie secret and the auth-state CryptKeeper key it generates once and keeps (a `cryptKey` in `jupyterhub-secrets` is not read)
 
 ## On-prem: the values Secret
 `scout-secret-values` (Secret, `flux-system`) holds the keys in
