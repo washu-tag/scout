@@ -144,6 +144,20 @@ def cs_config(release: str, settings: dict) -> dict:
     }
 
 
+def create_body(password: str, host: str) -> dict:
+    """The reconciler account's POST /xapi/users body (the role's
+    _xnat_role_reconciler_create)."""
+    return {
+        "username": RECONCILER,
+        "password": password,
+        "email": "{}@{}".format(RECONCILER, host),
+        "firstName": "XNAT role",
+        "lastName": "reconciler",
+        "enabled": True,
+        "verified": True,
+    }
+
+
 def account_repairs(account, roles, signin_status: str) -> list:
     """The repairs the reconciler's account needs, by XNAT's answers (filter
     xnat_role_reconciler_needed_repairs). An answer that cannot be read keeps the
@@ -214,6 +228,9 @@ def http(
     content_type="application/json",
 ):
     """(status, text); status 0 when nothing answered."""
+    # Only the Job's own XNAT and API server URLs reach here; never a file:// one.
+    if not url.startswith(("http://", "https://")):
+        raise SetupError("not an HTTP URL: {}".format(url))
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
     if data is not None:
@@ -469,15 +486,7 @@ def reconciler_account(xnat: Xnat, kube: Kube, password: str, host: str) -> None
                 path="/xapi/users",
                 secret=True,
             ),
-            secret_body={
-                "username": RECONCILER,
-                "password": password,
-                "email": "{}@{}".format(RECONCILER, host),
-                "firstName": "XNAT role",
-                "lastName": "reconciler",
-                "enabled": True,
-                "verified": True,
-            },
+            secret_body=create_body(password, host),
         )
     account = xnat.get_json("", RECONCILER_PATH, dict, required=False)
     roles = xnat.get_json("", RECONCILER_PATH + "/roles", list, required=False)

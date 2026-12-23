@@ -24,6 +24,37 @@ filters = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(filters)
 
 
+RECONCILER_VARS = yaml.safe_load(
+    (ar.ROLES / "xnat_role_reconciler" / "vars" / "main.yaml").read_text()
+)
+HOST = "scout.example.org"
+
+
+def reconciler_var(name: str, password="pw"):
+    """A var of the xnat_role_reconciler role's vars/main.yaml, its strings rendered for
+    the Job's login, a host and a password."""
+    env = ar.environment()
+    ctx = {
+        "xnat_role_reconciler_xnat_username": setup.RECONCILER,
+        "server_hostname": HOST,
+        "_xnat_role_reconciler_xnat_password": password,
+    }
+    ctx["_xnat_role_reconciler_login_path"] = env.from_string(
+        RECONCILER_VARS["_xnat_role_reconciler_login_path"]
+    ).render(**ctx)
+
+    def render(v):
+        if isinstance(v, str):
+            return env.from_string(v).render(**ctx)
+        if isinstance(v, list):
+            return [render(x) for x in v]
+        if isinstance(v, dict):
+            return {k: render(x) for k, x in v.items()}
+        return v
+
+    return render(RECONCILER_VARS[name])
+
+
 def role_template(name: str, **ctx):
     env = ar.environment(
         loader=jinja2.FileSystemLoader(str(ar.ROLES / "xnat" / "templates"))
@@ -122,12 +153,7 @@ def test_cs_config_matches_the_role():
     ],
 )
 def test_account_repairs_match_the_role(account, roles, signin):
-    requests = [
-        {"repairs": "flags"},
-        {"repairs": "password"},
-        {"repairs": "role", "role": "Administrator"},
-        {"repairs": "role", "role": "non_expiring"},
-    ]
+    requests = reconciler_var("_xnat_role_reconciler_repair")
 
     def stdout(body):
         return "200\n" + json.dumps(body) if body is not None else "500\n"
@@ -136,17 +162,25 @@ def test_account_repairs_match_the_role(account, roles, signin):
         requests, stdout(account), stdout(roles), signin
     )
     ours = setup.account_repairs(account, roles, signin)
-    kinds = [r.get("role") or r["repairs"] for r in ansible]
+    # The same requests, in order: method, path and body, the password sent apart.
     assert [
         (
-            "flags"
-            if "enable" in r["label"]
-            else "password" if r.get("secret") else r["path"].rsplit("/", 1)[1]
+            r["method"],
+            r["path"],
+            {"password": "pw"} if r.get("secret") else r.get("body"),
         )
         for r in ours
-    ] == kinds
-    assert all(r["path"].startswith("/xapi/users/xnat-role-reconciler") for r in ours)
+    ] == [(r["method"], r["path"], r.get("body")) for r in ansible]
     assert not any("password" in json.dumps(r.get("body")) for r in ours)
+
+
+def test_account_create_and_restart_marker_match_the_role():
+    (create,) = reconciler_var("_xnat_role_reconciler_create")
+    assert (create["method"], create["path"]) == ("POST", "/xapi/users")
+    assert setup.create_body("pw", HOST) == create["body"]
+    assert (
+        setup.RESTART_PENDING == RECONCILER_VARS["_xnat_role_reconciler_restart_marker"]
+    )
 
 
 def test_merge_is_helms():
