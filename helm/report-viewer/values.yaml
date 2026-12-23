@@ -140,6 +140,10 @@ trustedCaConfigMap:
   name: ''
   key: 'ca.crt'
 
+# Extra pod volumes and container mounts.
+volumes: []
+volumeMounts: []
+
 nodeSelector: {}
 tolerations: []
 affinity: {}
