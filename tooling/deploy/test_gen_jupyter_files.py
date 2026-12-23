@@ -46,7 +46,10 @@ def test_spawn_banner_follows_the_hubs_cull_age(outputs, max_age):
     def hub(page, **context):
         base = "{% block heading %}{% endblock %}"
         loader = jinja2.DictLoader({"templates/spawn.html": base, "page": page})
-        text = jinja2.Environment(loader=loader).get_template("page").render(**context)
+        # JupyterHub's own options (app.py: autoescape=True); test-only, never served.
+        # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
+        env = jinja2.Environment(loader=loader, autoescape=True)
+        text = env.get_template("page").render(**context)
         return " ".join(text.split())
 
     role = gen.render(
