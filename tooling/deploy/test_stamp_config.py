@@ -215,6 +215,28 @@ def test_scout_chart_sources_pin_haul_bytes_in_the_existing_owner(haul, copy_dep
         assert "chart" not in release["spec"]
 
 
+def test_component_chart_source_stays_out_of_base_foundations(haul, copy_deploy):
+    """A base foundation waits on its sources, so it must not carry a component's chart
+    (a site mirroring only what it enables would stall); a component whose owner is its
+    own keeps it there."""
+    images, charts = haul
+    stamp_tree(copy_deploy, images, charts, "12345678")
+
+    def charts_in(rel):
+        return {
+            d["metadata"]["labels"]["scout.xnat.org/chart"]
+            for d in yaml.safe_load_all((copy_deploy / rel).read_text())
+            if isinstance(d, dict) and d.get("kind") == "OCIRepository"
+        }
+
+    assert charts_in("base/hl7-listener/listener/release.yaml") == {"hl7-listener"}
+    assert charts_in("base/chat/server/release.yaml") == {"open-webui-bootstrap"}
+    assert "xnat-role-reconciler" in charts_in("base/xnat/foundation/resources.yaml")
+    for foundation in ("scout-extractor-foundation", "scout-analytics-foundation"):
+        found = charts_in(f"base/{foundation}/resources.yaml")
+        assert not found & {"hl7-listener", "open-webui-bootstrap"}, foundation
+
+
 def test_mutating_chart_tag_cannot_retarget_stamped_config(haul, copy_deploy):
     images, charts = haul
     stamp_tree(copy_deploy, images, charts, "12345678")
