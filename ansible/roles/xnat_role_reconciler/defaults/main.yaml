@@ -26,7 +26,7 @@ xnat_role_reconciler_helm_chart_ref: '{{ scout_repo_dir }}/helm/xnat-role-reconc
 
 # Image
 xnat_role_reconciler_image_repository: ghcr.io/washu-tag/xnat-role-reconciler
-xnat_role_reconciler_image_tag: latest
+xnat_role_reconciler_image_tag: 6.2.0
 xnat_role_reconciler_image_pull_policy: IfNotPresent
 
 # The reconciler's own local XNAT account (never the account `admin`).
