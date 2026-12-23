@@ -1,5 +1,23 @@
 # Changelog
 
+## [6.2.0](https://github.com/washu-tag/scout/compare/v6.1.0...v6.2.0) (2026-12-23)
+
+
+### Features
+
+* **data-explorer:** share Data Explorer's stylesheet with Pluggable Apps as a package ([#1240](https://github.com/washu-tag/scout/issues/1240)) ([081d35a](https://github.com/washu-tag/scout/commit/081d35a2a4109dcfb1df2adef5d08e62151322d5))
+* **data-explorer:** tell people about worklists in the launchpad bell, and warn when they may not open its sessions ([#1239](https://github.com/washu-tag/scout/issues/1239)) ([4fc5eaa](https://github.com/washu-tag/scout/commit/4fc5eaac9d92e64b96a753cfad3368398db6bea4))
+* **open-webui:** upgrade Open WebUI to 0.14.3 ([#1249](https://github.com/washu-tag/scout/issues/1249)) ([a97267a](https://github.com/washu-tag/scout/commit/a97267a98d5dd31ab9f711576619416bdba290b6))
+* **report-viewer:** show the viewer while a search loads, with one shared load ([#1244](https://github.com/washu-tag/scout/issues/1244)) ([d4ba11f](https://github.com/washu-tag/scout/commit/d4ba11f3795b68aee9af23ffad64a4d3327d547f))
+* **xnat:** size the XNAT container from inventory with xnat_resources ([#1234](https://github.com/washu-tag/scout/issues/1234)) ([4d0ca41](https://github.com/washu-tag/scout/commit/4d0ca419bfa4780d45fa29a921d8c97f8c90d76d))
+
+
+### Bug Fixes
+
+* **ci:** retry release steps that read GHCR and GitHub right after writing ([#1243](https://github.com/washu-tag/scout/issues/1243)) ([10ecf15](https://github.com/washu-tag/scout/commit/10ecf157467762e55c38c3accf3002722c6917bb))
+* **data-explorer:** one subject timeline, read-only quality on a session's page, and no password-manager fill in people search ([#1238](https://github.com/washu-tag/scout/issues/1238)) ([25eda2a](https://github.com/washu-tag/scout/commit/25eda2a001df260464a782c19faf61031860d9d4))
+* **security:** update Keycloak to 26.8.4 and the HL7 listener's Tomcat to 11.0.30 ([#1255](https://github.com/washu-tag/scout/issues/1255)) ([5be558a](https://github.com/washu-tag/scout/commit/5be558a7d0641ab531cef8a3d3d69d4b55985110))
+
 ## [6.1.0](https://github.com/washu-tag/scout/compare/v6.0.0...v6.1.0) (2026-12-21)
 
 
