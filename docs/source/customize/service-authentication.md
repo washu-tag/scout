@@ -46,10 +46,6 @@ If your app requires any endpoints to be unauthenticated (e.g. favicons, any pub
 OAuth2 Proxy adds an `X-Auth-Request-Preferred-Username` header, naming the logged-in user, to every request it lets through. If your app trusts that header, you must also ship a NetworkPolicy that only admits traffic from Traefik. Otherwise any pod in the cluster can call your Service directly and set the header to any username it likes. See the example app's [networkpolicy.yaml](https://github.com/washu-tag/scout/tree/main/examples/on-prem-pluggable-app/templates/networkpolicy.yaml). As with the middleware names, the Traefik namespace is site-specific.
 :::
 
-:::{note}
-**Planned change.** [ADR 0051](https://github.com/washu-tag/scout/blob/main/docs/internal/adr/0051-app-logins-follow-the-scout-sign-in.md) proposes a proxy, the guard (`app-login-guard`), between the ingress and each service. A service would then define its Ingress in the guard's namespace, with the guard as the backend, and add an entry that lists its login cookies and the cookies that are not a login. The guard would remove the `Authorization` and `x-api-key` headers of browser requests unless the entry says otherwise. Until the guard ships, set up the Ingress as described above.
-:::
-
 ## 2. A Fragment ConfigMap: Register a Keycloak client
 
 In order for your app to be able to integrate with Scout's login system, you will need to define a Keycloak client for your app. Keycloak is how Scout manages user logins and service-level auth; see [Authentication Reference](../reference/authentication.md) for a more in-depth reference.

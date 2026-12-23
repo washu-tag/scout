@@ -126,10 +126,6 @@ Administrators do this from the user console on the Scout launchpad. The same co
 
 Keycloak holds one SSO session per user; each service holds its own session on top of it. A service session must not outlive the Keycloak session that produced it, or it will hold credentials it can no longer refresh.
 
-:::{note}
-**Planned change.** [ADR 0051](https://github.com/washu-tag/scout/blob/main/docs/internal/adr/0051-app-logins-follow-the-scout-sign-in.md) proposes one more step between the ingress and each service: a proxy, the guard (`app-login-guard`), that compares the user and groups of the service's own login with the current Scout sign-in. When they differ, the service signs the current user in again without a prompt. The Scout sign-in would also end when the browser closes. Scout does not do this yet.
-:::
-
 ## Where authentication ends
 
 A token says who the user is and what they may do inside a service. It says nothing about which rows and columns they may read — that is enforced at the query layer, per user, and is configured separately. See [Data Authorization](../operate/data_authorization.md).

@@ -199,10 +199,6 @@ does this for every single-label Scout subdomain. On other edges, the Ingresses 
 framed services carry the label `launchpad.scout.xnat.org/deep-link: "true"` so an edge
 overlay can find them.
 
-:::{note}
-**Planned change.** [ADR 0051](https://github.com/washu-tag/scout/blob/main/docs/internal/adr/0051-app-logins-follow-the-scout-sign-in.md) proposes to move the Ingresses of services, and with them this label, to the namespace of a new proxy between the ingress and the services. Until then, keep the label on your service's own Ingress.
-:::
-
 While your service is framed, the launchpad's address bar shows the page the service
 was opened at. To keep it in step as users move around, post the page's address to the
 launchpad whenever it changes:
