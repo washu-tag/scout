@@ -62,8 +62,8 @@ spec:
               set -eu
               # Ensure the namespace exists, then enforce retention. The temporal
               # chart's namespace job is create-only and can lag or, on a fresh
-              # cluster, fail to persist it (observed on adapt-dev), so create it if
-              # missing (idempotent) rather than only waiting.
+              # cluster, fail to persist it, so create it if missing (idempotent)
+              # rather than only waiting.
               temporal operator namespace describe -n {{ .Values.namespace.name | quote }} >/dev/null 2>&1 \
                 || temporal operator namespace create {{ .Values.namespace.name | quote }} \
                      --retention {{ .Values.namespace.retention | quote }}
