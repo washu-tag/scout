@@ -215,7 +215,7 @@ the Secrets, the database and the archive volumes stay, as with Ansible's `enabl
 | --- | --- |
 | `xnat_namespace`, `xnat_site_id`, `xnat_admin_email`, `xnat_site_name`, `xnat_launchpad_description`, `xnat_smtp_enabled`, `xnat_smtp_host`, `xnat_smtp_port`, `xnat_postgres_instances`, `xnat_postgres_storage_size` | the cluster-var of the same name (`gen_cluster_vars.py` defaults each to the role's, and refuses an `xnat_site_id` outside the role's rule) |
 | `xnat_postgres_resources`, `xnat_postgres_parameters` | `xnat_postgres_{cpu,memory}_{request,limit}`, `xnat_postgres_max_connections`, `xnat_postgres_shared_buffers` |
-| `xnat_replica_count`, `xnat_startup_failure_threshold` | `replicaCount`, `probes.startup.failureThreshold` in `xnat-site-values` |
+| `xnat_replica_count`, `xnat_resources`, `xnat_startup_failure_threshold` | `replicaCount`, `resources` (merged over the role's requests), `probes.startup.failureThreshold` in `xnat-site-values` |
 | `xnat_volume_sizes`, `xnat_storage_class` | `volumes.<volume>.size`, `volumes.<volume>.storageClass` (`''` is the cluster default) |
 | `xnat_dicom_scp_receivers` | `scout.dicomScpReceivers` (same fields: `ae_title`, `port`, `enabled`, `settings`), and a `dicom_scp.recievers` entry per port they use (the Service; set `nodePort` to keep a published port). The Job refuses a receiver whose port has no Service entry. A new receiver needs `settings.identifier` (XNAT's default is `dicomObjectIdentifier`), as under Ansible |
 | `xnat_dicom_scp_service_type`, `xnat_dicom_scp_annotations` | `dicom_scp.serviceType`, `dicom_scp.annotations` |

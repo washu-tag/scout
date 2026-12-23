@@ -11,10 +11,10 @@ persistentConfig:
   task_model_external_id: ''
   enable_tags_generation: false
   enable_follow_up_generation: false
-  jwt_expires_in: 28800s
+  browser_session_max_age: 28800s
 knowledge:
   configMap: scout-knowledge
-  checksum: b2ee476f7817d152944358fa87c56e0b660c7684c05cdd04d7628ed117ea01c6
+  checksum: ae2ba12b021f31165a601f716deace32ae855aa5f1e802025abeb171922e539f
 filterFunctions:
 - id: link_sanitizer_filter
   name: Link Sanitizer Filter
@@ -100,10 +100,12 @@ scoutDefaults:
   builtinTools:
     web_search: false
     image_generation: false
+    video_generation: false
     code_interpreter: false
     knowledge: false
     tools: false
     skills: true
+    users: false
   functionCalling: native
   reasoningEffort: high
   keepAliveResident: '-1'

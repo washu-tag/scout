@@ -68,6 +68,11 @@ extraResources:
       .max-w-\[58rem\] {
         max-width: max(58rem, 75%);
       }
+
+      /* Inside another, such as the message box on the new-chat page, it fills that column as in Open WebUI's own layout. */
+      .max-w-\[58rem\] .max-w-\[58rem\] {
+        max-width: 100%;
+      }
 - apiVersion: traefik.io/v1alpha1
   kind: Middleware
   metadata:
@@ -162,7 +167,7 @@ extraEnvVars:
   OAUTH_ADMIN_ROLES: open-webui-admin
   ENABLE_OAUTH_PERSISTENT_CONFIG: 'false'
   WEBUI_AUTH_SIGNOUT_REDIRECT_URL: https://${oauth2_proxy_subdomain}.${server_hostname}/oauth2/sign_out
-  JWT_EXPIRES_IN: 28800s
+  BROWSER_SESSION_MAX_AGE: 28800s
   ENABLE_INITIAL_ADMIN_SIGNUP: 'true'
   ENABLE_OTEL: 'true'
   ENABLE_OTEL_METRICS: 'true'
@@ -172,6 +177,5 @@ extraEnvVars:
   OTEL_METRICS_EXPORTER_OTLP_ENDPOINT: http://prometheus-server.${prometheus_namespace}:9090/api/v1/otlp/v1/metrics
   OTEL_EXPORTER_OTLP_ENDPOINT: http://prometheus-server.${prometheus_namespace}:9090/api/v1/otlp/v1/metrics
   OTEL_SERVICE_NAME: open-webui
-  GRPC_DEFAULT_SSL_ROOTS_FILE_PATH: /etc/ssl/certs/ca-certificates.crt
 podAnnotations:
-  checksum/custom-css: 03b046ca806dc8ea24f2a11deb45248e8b70085c0b8b79df77a887fb4c3bd170
+  checksum/custom-css: 318396f928fdfcaf93639eeb498091408ea48b2627e501420597ec228d06a512

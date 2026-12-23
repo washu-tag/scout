@@ -8,6 +8,12 @@ metadata:
 data:
   values.yaml: |
     replicaCount: 1
+    # The role's xnat_resources_default; XNAT caps its heap at 66% of the memory limit,
+    # or of the node's memory without one.
+    resources:
+      requests:
+        cpu: 500m
+        memory: 2Gi
     # On, the xnat-setup Job also points the container service at Kubernetes.
     containerService: false
     podSecurityContext:

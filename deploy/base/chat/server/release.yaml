@@ -32,7 +32,7 @@ spec:
     spec:
       chart: open-webui
       # renovate: datasource=docker depName=ghcr.io/open-webui/helm-charts/open-webui
-      version: '18.0.0'
+      version: '19.3.0'
       sourceRef:
         kind: HelmRepository
         name: open-webui
@@ -55,7 +55,7 @@ spec:
     image:
       repository: ghcr.io/open-webui/open-webui
       # renovate: datasource=docker depName=ghcr.io/open-webui/open-webui
-      tag: '0.13.0'
+      tag: '0.14.3'
     # The volumes outlive the release, as under Ansible, which never uninstalled it:
     # Open WebUI's uploads and Ollama's models.
     persistence:
@@ -116,4 +116,4 @@ spec:
     image:
       # Open WebUI's own image: the Job imports its modules.
       # renovate: datasource=docker depName=ghcr.io/open-webui/open-webui
-      ref: ghcr.io/open-webui/open-webui:0.13.0
+      ref: ghcr.io/open-webui/open-webui:0.14.3
