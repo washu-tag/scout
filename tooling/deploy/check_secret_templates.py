@@ -58,7 +58,10 @@ def kustomizations(mode: str) -> list:
                 and d["kind"] == "Kustomization"
                 and spec["sourceRef"]["name"] == "scout-config"
             ):
-                out.append((os.path.normpath(spec["path"].lstrip("/")), d))
+                # The site root substitutes ${service_mode} in the Flux files themselves
+                # (valkey's per-mode path, ADR 0050).
+                path = spec["path"].replace("${service_mode}", mode)
+                out.append((os.path.normpath(path.lstrip("/")), d))
     return out
 
 

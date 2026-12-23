@@ -1,5 +1,7 @@
 # Flux Kustomization for valkey (Phase 3 DAG). Pulls config artifact (OCIRepository
 # scout-config) + cluster-vars for ${...} subst; dependsOn reproduces Ansible order.
+# The path, not the object, is per-mode (ADR 0050): moving this Kustomization into a
+# mode set would let the shared root prune it, and the on-prem releases with it.
 
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -8,7 +10,7 @@ metadata:
   namespace: flux-system
 spec:
   interval: 30m
-  path: ./base/valkey
+  path: ./base/valkey/${service_mode}
   prune: true
   wait: true
   timeout: 10m

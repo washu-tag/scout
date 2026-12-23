@@ -1,0 +1,8 @@
+# aws runs the site's ElastiCache (ADR 0050); this inert marker gives wait:true a Ready object.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: valkey-ready
+  namespace: flux-system
+data:
+  mode: '${service_mode}'
