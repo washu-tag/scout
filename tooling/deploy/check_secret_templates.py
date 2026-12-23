@@ -28,7 +28,10 @@ HERE = Path(__file__).resolve().parent
 DEPLOY = HERE.parents[1] / "deploy"
 SECRET_VALUES = ("Secret", "scout-secret-values")
 # $$ is Flux's escape for a literal $; ${name} and ${name:=default} are substituted.
-VAR = re.compile(r"\$\$|\$\{([_A-Za-z][_A-Za-z0-9]*)(:=([^}]*))?\}")
+# A default may itself hold a ${var} (Flux resolves it), e.g. ${valkey_host:=valkey.${ns}}.
+VAR = re.compile(
+    r"\$\$|\$\{([_A-Za-z][_A-Za-z0-9]*)(:=((?:\$\{[_A-Za-z0-9]+\}|[^}])*))?\}"
+)
 SQ = "${sq}"
 # A base names a Secret under a key ending like these: {name, key?} refs, strings
 # (with the key in a secretKey/existingSecretKey sibling), or lists of {name}.
@@ -112,7 +115,12 @@ def templates(components=None) -> tuple:
 
 
 def var_names(text: str) -> set:
-    return {m[0] for m in VAR.findall(text) if m[0]}
+    names = set()
+    for name, _, default in VAR.findall(text):
+        if name:
+            names.add(name)
+            names |= var_names(default)
+    return names
 
 
 def subst(text: str, env: dict) -> str:
@@ -125,7 +133,7 @@ def subst(text: str, env: dict) -> str:
         if name in env and (env[name] != "" or has_default is None):
             return env[name]
         if has_default is not None:
-            return default
+            return subst(default, env)
         raise KeyError(name)
 
     return VAR.sub(rep, text)
