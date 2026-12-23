@@ -34,6 +34,15 @@ async function open() {
   return api;
 }
 
+// A field password managers should leave alone, each told by its own attribute.
+function expectNoFill(input: HTMLElement) {
+  expect(input).toHaveAttribute('autocomplete', 'off');
+  expect(input).toHaveAttribute('data-1p-ignore');
+  expect(input).toHaveAttribute('data-lpignore', 'true');
+  expect(input).toHaveAttribute('data-bwignore');
+  expect(input).toHaveAttribute('data-form-type', 'other');
+}
+
 async function openInWorklist(api: Api, me: Me, worklist: string, session: string) {
   render(<App api={api} me={me} />);
   const card = await screen.findByText(worklist, {}, { timeout: 3000 });
@@ -71,9 +80,7 @@ describe('the sample site', () => {
 
     await act(async () => fireEvent.click(within(subjects).getByText('PN-0022')));
     expect(await screen.findByText('Sessions over time')).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('list', { name: 'Sessions over time' })).getAllByText('CT').length,
-    ).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: /, CT, / }).length).toBeGreaterThan(0);
     expect(screen.getByText(about, { selector: '.p-about' })).toBeInTheDocument();
 
     const sessions = screen.getByRole('listbox', { name: 'Sessions' });
@@ -86,6 +93,35 @@ describe('the sample site', () => {
     expect(
       await screen.findByRole('region', { name: 'Files' }, { timeout: 3000 }),
     ).toBeInTheDocument();
+  });
+
+  it("lists a session's scans with their quality but no way to change it, which the scan page keeps", async () => {
+    history.pushState(null, '', '/');
+    await open();
+    const project = await screen.findByText('Pulmonary Nodule Cohort', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(project));
+    await screen.findByRole('region', { name: 'Latest exams' }, { timeout: 3000 });
+    const subjects = screen.getByRole('listbox', { name: 'Subjects' });
+    await act(async () =>
+      fireEvent.click(await within(subjects).findByText('PN-0022', {}, { timeout: 3000 })),
+    );
+    const sessions = await screen.findByRole('listbox', { name: 'Sessions' }, { timeout: 3000 });
+    const [session] = await within(sessions).findAllByRole('option', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(session));
+    const scans = await screen.findByRole('list', { name: 'Scans' }, { timeout: 3000 });
+    const rows = await within(scans).findAllByRole('listitem', {}, { timeout: 3000 });
+    expect(screen.queryByRole('combobox', { name: /^Quality of scan / })).toBeNull();
+    for (const row of rows) {
+      expect(within(row).getByText(/^(Usable|Questionable|Unusable)$/)).toBeInTheDocument();
+      expect(row.querySelector('.scan-name')).not.toHaveClass('trunc');
+    }
+
+    const first = within(rows[0]).getByRole('button', { name: /^Show scan / });
+    const id = first.getAttribute('aria-label')!.replace(/^Show scan (\S+), .*$/, '$1');
+    await act(async () => fireEvent.doubleClick(first));
+    expect(
+      await screen.findByRole('combobox', { name: `Quality of scan ${id}` }, { timeout: 3000 }),
+    ).toBeEnabled();
   });
 
   it("finds sessions from any page, in the open project's sessions on a project page", async () => {
@@ -580,6 +616,19 @@ describe('the sample site', () => {
     await within(panel).findAllByRole('button', { name: /^Scan \S+, / }, { timeout: 3000 });
     expect(screen.getAllByRole('list', { name: 'Scans' })).toHaveLength(1);
     expect(screen.queryByRole('tablist', { name: 'Session sections' })).not.toBeInTheDocument();
+  });
+
+  it("tells password managers to leave a worklist's Share field alone", async () => {
+    const api = sampleApi();
+    const me = await api.me();
+    const [s] = await someSessions(api, 1);
+    await api.createList({ name: 'Shared QC', kind: 'qc', items: [{ session: s.id }] });
+    render(<App api={api} me={me} />);
+    const card = await screen.findByText('Shared QC', {}, { timeout: 3000 });
+    await act(async () => fireEvent.click(card));
+    const share = await screen.findByRole('button', { name: /Share$/ }, { timeout: 3000 });
+    await act(async () => fireEvent.click(share));
+    expectNoFill(await screen.findByPlaceholderText('Add people by name or username'));
   });
 
   it("lists a session worked in scan QC among Home's recent sessions", async () => {
@@ -1091,7 +1140,7 @@ describe('the live site', () => {
         const r = routes[`${method} ${url.split('?')[0]}`];
         if (r === undefined)
           return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 });
-        const out = typeof r === 'function' ? r(body, url) : r;
+        const out = await (typeof r === 'function' ? r(body, url) : r);
         return out instanceof Response ? out : new Response(JSON.stringify(out));
       }),
     );
@@ -1488,6 +1537,21 @@ describe('the live site', () => {
     expect(within(found).queryByText('Jane Doe')).toBeNull();
   });
 
+  it("tells password managers to leave a project's Add people field alone", async () => {
+    server({
+      'GET /api/projects/P1/people': {
+        people: [{ login: 'jane_wustl.edu', name: 'Jane Doe', email: '', role: 'owner' }],
+      },
+      'GET /api/projects/P1/access': { requests: [] },
+    });
+    history.pushState(null, '', '/p/P1/people');
+    const jane = { ...me, username: 'jane@wustl.edu', xnatLogin: 'jane_wustl.edu' };
+    render(<App api={liveApi()} me={jane} />);
+    const add = await screen.findByRole('button', { name: 'Add people' }, { timeout: 3000 });
+    await act(async () => fireEvent.click(add));
+    expectNoFill(screen.getByPlaceholderText('Name or username'));
+  });
+
   it('names the session types XNAT could not search, in Find and a project', async () => {
     server({
       'POST /api/find': { ...found('t1', [E3]), partial: ['xnat:ctSessionData'] },
@@ -1619,6 +1683,157 @@ describe('the live site', () => {
       calls.find((c) => c.method === 'POST' && c.url === '/api/sessions/lookup')?.body,
     ).toEqual({ ids: ['E1', 'E404'] });
     noFullListing(calls);
+  });
+
+  const sharePeople = [
+    { username: 'dave@wustl.edu', login: 'dave_wustl.edu', name: 'Dave Diaz' },
+    { username: 'erin', login: 'erin', name: 'Erin Ek' },
+    { username: 'finn', login: 'finn', name: 'Finn Fox' },
+  ];
+  async function openShare(extra: Record<string, Route>) {
+    const counts = { total: 2, todo: 2, done: 0, skipped: 0, mine: 0 };
+    const item = (id: string) => ({
+      id,
+      project: 'P1',
+      state: 'todo',
+      assignee: null,
+      doneBy: null,
+      doneAt: null,
+      result: null,
+    });
+    const members = [{ username: 'u', name: 'U', role: 'owner' }];
+    const calls = server({
+      'GET /api/me': { ...me },
+      'GET /api/worklists': {
+        worklists: [
+          {
+            id: 'W1',
+            name: 'Shared review',
+            kind: 'qc',
+            role: 'owner',
+            createdBy: 'u',
+            createdByName: 'U',
+            created: '2026-12-01',
+            people: 1,
+            counts,
+          },
+        ],
+      },
+      'GET /api/worklists/W1': () => ({
+        id: 'W1',
+        name: 'Shared review',
+        kind: 'qc',
+        ask: '',
+        filter: {},
+        createdBy: 'u',
+        created: '2026-12-01',
+        role: 'owner',
+        members,
+        hidden: 0,
+        counts,
+        items: [item('E1'), item('E2')],
+        activity: [],
+      }),
+      'GET /api/people': { people: sharePeople },
+      ...Object.fromEntries(
+        sharePeople.map((p) => [
+          `PUT /api/worklists/W1/members/${encodeURIComponent(p.username)}`,
+          () => {
+            members.push({ username: p.username, name: p.name, role: 'reader' });
+            return { ok: true };
+          },
+        ]),
+      ),
+      ...extra,
+    });
+    const api = liveApi();
+    history.pushState(null, '', '/w/W1');
+    render(<App api={api} me={await api.me()} />);
+    await screen.findByText('2 sessions, created', { exact: false });
+    const share = screen.getAllByRole('button').find((b) => b.textContent?.endsWith('Share'));
+    await act(async () => fireEvent.click(share!));
+    return calls;
+  }
+  async function shareWith(name: string) {
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText('Add people by name or username'), {
+        target: { value: name.slice(0, 3).toLowerCase() },
+      });
+      await new Promise((ok) => setTimeout(ok, 300));
+    });
+    await act(async () => fireEvent.click(await screen.findByText(name, {}, { timeout: 3000 })));
+  }
+  const inP1 = {
+    account: true,
+    role: 'member',
+    projects: [{ id: 'P1', name: 'Project One', canAdd: true, owners: ['U'] }],
+    unchecked: 0,
+  };
+
+  it('warns whom a worklist is shared with may not open its projects, and adds them', async () => {
+    const calls = await openShare({
+      'GET /api/worklists/W1/access/dave%40wustl.edu': {
+        ...inP1,
+        projects: [
+          ...inP1.projects,
+          { id: 'P2', name: 'Project Two', canAdd: false, owners: ['Olga Ortiz'] },
+        ],
+        unchecked: 1,
+      },
+      'PUT /api/projects/P1/members/dave%40wustl.edu': { role: 'member' },
+    });
+    await shareWith('Dave Diaz');
+    expect(
+      await screen.findByText('Dave Diaz may not be able to open sessions in 2 projects'),
+    ).toBeVisible();
+    expect(screen.getByText('1 more project not checked')).toBeVisible();
+    const list = screen.getByRole('list', { name: 'Projects Dave Diaz may not be able to open' });
+    expect(within(list).getByText('Owners: Olga Ortiz')).toBeVisible();
+    await act(async () =>
+      fireEvent.click(within(list).getByRole('button', { name: 'Add as member' })),
+    );
+    expect(await within(list).findByText('Added as member')).toBeVisible();
+    expect(calls.filter((c) => c.method === 'PUT').map((c) => [c.url, c.body])).toEqual([
+      ['/api/worklists/W1/members/dave%40wustl.edu', { role: 'reader' }],
+      ['/api/projects/P1/members/dave%40wustl.edu', { role: 'member', add: true }],
+    ]);
+  });
+
+  it("keeps each share's warning and adds apart, and shows an access check that failed", async () => {
+    let checked: (r: Response) => void = () => {};
+    let added: (r: Response) => void = () => {};
+    await openShare({
+      'GET /api/worklists/W1/access/dave%40wustl.edu': () =>
+        new Promise<Response>((ok) => {
+          checked = ok;
+        }),
+      'GET /api/worklists/W1/access/erin': inP1,
+      'GET /api/worklists/W1/access/finn': () =>
+        new Response(JSON.stringify({ detail: 'XNAT did not answer.' }), { status: 502 }),
+      'PUT /api/projects/P1/members/dave%40wustl.edu': () =>
+        new Promise<Response>((ok) => {
+          added = ok;
+        }),
+    });
+    await shareWith('Dave Diaz');
+    await shareWith('Erin Ek');
+    expect(
+      await screen.findByText('Erin Ek may not be able to open sessions in 1 project'),
+    ).toBeVisible();
+    await act(async () => checked(new Response(JSON.stringify(inP1))));
+    const daves = await screen.findByRole('list', {
+      name: 'Projects Dave Diaz may not be able to open',
+    });
+    const erins = screen.getByRole('list', { name: 'Projects Erin Ek may not be able to open' });
+    await act(async () =>
+      fireEvent.click(within(daves).getByRole('button', { name: 'Add as member' })),
+    );
+    await act(async () => added(new Response(JSON.stringify({ role: 'member' }))));
+    expect(await within(daves).findByText('Added as member')).toBeVisible();
+    expect(within(erins).getByRole('button', { name: 'Add as member' })).toBeEnabled();
+    await shareWith('Finn Fox');
+    expect(await screen.findByText('Access for Finn Fox not checked')).toBeVisible();
+    expect(screen.getByText('XNAT did not answer.')).toBeVisible();
   });
 
   it('asks XNAT for subjects and sessions from the palette, after a pause in typing', async () => {
@@ -1759,6 +1974,7 @@ describe('each view reads its own data', () => {
     ).toBeInTheDocument();
     const dots = await screen.findAllByRole('button', { name: /, CT, CT CHEST WO CONTRAST$/ });
     expect(dots).toHaveLength(4);
+    expect(screen.queryByRole('list', { name: 'Sessions over time' })).not.toBeInTheDocument();
     await act(async () => fireEvent.click(dots[0]));
     expect(await screen.findByRole('list', { name: 'Scans' }, { timeout: 3000 })).toBeVisible();
   });

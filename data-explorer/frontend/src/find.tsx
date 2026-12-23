@@ -898,7 +898,7 @@ export function Find({ ctx }: { ctx: Ctx }) {
                 cell: (r) => (
                   <td>
                     <div style={{ fontWeight: 600 }}>{r.label}</div>
-                    <div className="muted" style={{ fontSize: '12.5px' }}>
+                    <div className="muted" style={{ fontSize: '13px' }}>
                       {r.subjectLabel}
                     </div>
                   </td>

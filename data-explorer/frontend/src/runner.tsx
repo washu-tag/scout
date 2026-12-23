@@ -387,7 +387,7 @@ function QcPanel({
           {' Scan QC'}
         </h3>
         {!readOnly && (
-          <span className="muted" style={{ fontSize: '12.5px' }}>
+          <span className="muted" style={{ fontSize: '13px' }}>
             <kbd>J</kbd> <kbd>K</kbd>
             {' move · '}
             <kbd>O</kbd>

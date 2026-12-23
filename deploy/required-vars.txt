@@ -127,5 +127,8 @@ trino_rw_endpoint_host
 trino_rw_endpoint_port
 trino_user
 trino_view_enabled
+valkey_cache_host
+valkey_host
 valkey_namespace
+valkey_scheme
 valkey_storage_size

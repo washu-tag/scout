@@ -75,6 +75,24 @@ XNAT site roles (`Administrator`, plugin roles) follow Keycloak groups through t
    `legacy-xnat` see it (the keycloak role's `keycloak_legacy_xnat_groups`), and only
    users with `xnat-access` can get in.
 
+## Resources
+
+The `xnat` container requests 500m CPU and 2Gi of memory and has no limits, which
+suits development. Size production in inventory with `xnat_resources`, merged over
+`xnat_resources_default`. XNAT's image caps its heap at 66% of the container's memory
+limit (`-XX:MaxRAMPercentage=66.0`), or of the node's memory when there is no limit, so
+give production a memory limit, and requests near what XNAT uses (`kubectl top pod
+xnat-0 -n xnat`):
+
+```yaml
+xnat_resources:
+  requests:
+    cpu: 4
+    memory: 32Gi
+  limits:
+    memory: 48Gi
+```
+
 ## Database
 
 XNAT uses its own CloudNativePG cluster, `xnat-postgres`, separate from Scout's
@@ -452,8 +470,8 @@ See `defaults/main.yaml`. Commonly set in inventory: `enable_xnat`,
 `keycloak_xnat_client_secret`, `xnat_postgres_password`, `xnat_admin_password`,
 `xnat_site_name`, `xnat_launchpad_description`, `xnat_site_id`, `xnat_admin_email`,
 `xnat_smtp_host`, `xnat_plugins`, `xnat_prefs`, `xnat_extra_env`, `xnat_notice_senders`,
-`xnat_dicom_scp_receivers`, `xnat_site_anon_script_file`, and the `xnat_postgres_*`
-sizing variables. Chart and image versions are pinned in
+`xnat_dicom_scp_receivers`, `xnat_site_anon_script_file`, `xnat_resources`, and the
+`xnat_postgres_*` sizing variables. Chart and image versions are pinned in
 `group_vars/all/versions.yaml`.
 
 Startup and readiness use the unauthenticated `/xapi/siteConfig/buildInfo`

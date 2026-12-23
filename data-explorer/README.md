@@ -84,6 +84,12 @@ and namespace use the `data-explorer` id too.
   refuses gives way to the scan's last rating XNAT took, and a verdict waits until every rating
   of the session is written and its scans are read), or **Annotate** (opens the session in XNAT Workstation and counts the SEG,
   RTSTRUCT and SR scans saved there).
+  Sharing a worklist warns the owner of the worklist's projects whose people, read from XNAT as
+  the owner, leave the new reader out (`GET /api/worklists/{id}/access/{user}`, up to 20 projects,
+  public ones skipped), so they may not be able to open those sessions: in a project the owner
+  owns it offers to add them as a member (an add leaves anyone already in the project as
+  they are), and otherwise names the project's owners. Site-wide access doesn't show in a project's people,
+  so the warning says "may".
 - Downloads: up to about 2 GB, one zip that XNAT builds from a download catalog
   (`/xapi/archive/downloadwithsize`, then `/xapi/archive/download/{id}/zip`). Larger ones open a
   download tab (`/downloads/<id>`, outside the launchpad's frame, since browsers refuse a folder
@@ -116,7 +122,11 @@ and namespace use the `data-explorer` id too.
   note). Once one of them answers, the notice is withdrawn and the requester is told whether they
   were added. The owners are read from XNAT as
   the requester, which XNAT allows unless the site restricts user lists to administrators; there
-  no notice is sent.
+  no notice is sent. Worklists send notices too: to someone a worklist is shared with, to someone
+  sessions in it are assigned to (with how many they have to do), and to its owners once every
+  session is done or skipped, never to the person who acted. Each names the worklist and links to
+  it, and is withdrawn once it no longer holds (unshared, no longer an owner, nothing left
+  assigned to them, a session reopened or added once all were done, the worklist deleted).
 - `helm/data-explorer` installs the app with a Keycloak realm fragment, a launchpad catalog chip (Apps
   menu) and a deep-link ingress.
 

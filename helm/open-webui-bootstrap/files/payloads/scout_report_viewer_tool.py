@@ -180,7 +180,9 @@ class Tools:
         if not sql:
             return "Error: scout_find_reports requires either `sql` or `file_id`."
 
-        payload: dict[str, Any] = {"sql": sql}
+        # The viewer shows as soon as the search is saved, and its loading line
+        # follows the search while this call waits for the sample.
+        payload: dict[str, Any] = {"sql": sql, "defer_sample": True}
         if sql_explanation:
             payload["sql_explanation"] = sql_explanation
         chat_id = _chat_id(__metadata__)
@@ -194,7 +196,51 @@ class Tools:
             await self._emit(
                 __event_emitter__, self._status_error(exc, "Search failed"), done=True
             )
-            return self._error_text(exc, "Error fetching reports")
+            return self._search_error(exc)
+
+        if created.get("sample_pending"):
+            await self._emit_embed(
+                __event_emitter__,
+                created["view_url"],
+                kind=_EMBED_COHORT,
+                message_id=__message_id__,
+                metadata=__metadata__,
+            )
+            try:
+                created = await self._request(
+                    "GET", f"/api/searches/{created['id']}/sample", auth
+                )
+            except ServiceTimeoutError:
+                await self._emit(
+                    __event_emitter__, "Still searching, see the viewer", done=True
+                )
+                return (
+                    "The search is still running. The viewer above shows its "
+                    "progress and will show the reports when it finishes. You have "
+                    "no rows from it: don't describe the results; tell the user the "
+                    "viewer is still loading them."
+                )
+            except ReportViewerServiceError as exc:
+                if exc.status == 409:
+                    await self._emit(__event_emitter__, "Search cancelled", done=True)
+                    return (
+                        "The user cancelled this search in the viewer. Don't "
+                        "describe results; ask what they would like instead."
+                    )
+                await self._emit(
+                    __event_emitter__,
+                    self._status_error(exc, "Search failed"),
+                    done=True,
+                )
+                return self._search_error(exc)
+            if not created.get("sample"):
+                await self._emit(__event_emitter__, "No matching reports", done=True)
+                return (
+                    "No reports matched. Try scouting the data or broadening the "
+                    "criteria."
+                )
+            await self._emit(__event_emitter__, "Found matching reports", done=True)
+            return self._render_search_summary(created)
 
         if not created.get("sample"):
             await self._emit(__event_emitter__, "No matching reports", done=True)
@@ -968,6 +1014,13 @@ class Tools:
         """A SessionExpiredError message is already complete and
         user-facing; other failures get the caller's context prefix."""
         return str(exc) if isinstance(exc, SessionExpiredError) else f"{prefix}: {exc}"
+
+    @classmethod
+    def _search_error(cls, exc: ReportViewerServiceError) -> str:
+        error = cls._error_text(exc, "Error fetching reports")
+        if exc.status == 400:
+            return f"{error}\n\nFix the SQL and call scout_find_reports again."
+        return error
 
     @staticmethod
     def _status_error(exc: ReportViewerServiceError, what: str) -> str:

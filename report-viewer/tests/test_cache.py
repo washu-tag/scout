@@ -36,11 +36,16 @@ class _FakeValkey:
             raise ConnectionError("valkey down")
         return self.data.get(key)
 
-    async def set(self, key: str, value: bytes, ex: int) -> None:
+    async def set(
+        self, key: str, value: bytes, ex: int, xx: bool = False
+    ) -> bool | None:
         if self.fail:
             raise ConnectionError("valkey down")
+        if xx and key not in self.data:
+            return None
         self.data[key] = value
         self.ttls[key] = ex
+        return True
 
     async def aclose(self) -> None:
         pass
@@ -434,13 +439,9 @@ def test_rows_and_accessions_repeat_without_trino(
     assert second.json() == first.json()
     assert "report_text" not in second.json()["columns"]
 
-    fake_trino(["accession_number"], [{"accession_number": "A1"}])
-    first = client.get(f"/api/searches/{sid}/accessions", headers=auth_headers)
-    client.portal.call(cache.wait_pending)
-    calls = len(fake_trino.calls)
-    second = client.get(f"/api/searches/{sid}/accessions", headers=auth_headers)
+    accessions = client.get(f"/api/searches/{sid}/accessions", headers=auth_headers)
     assert len(fake_trino.calls) == calls
-    assert second.json() == first.json() == {"search_id": sid, "accessions": ["A1"]}
+    assert accessions.json() == {"search_id": sid, "accessions": ["A0", "A1", "A2"]}
 
 
 def test_create_loads_the_cohort_once_for_the_viewer(
@@ -460,6 +461,45 @@ def test_create_loads_the_cohort_once_for_the_viewer(
     assert r.status_code == 200, r.text
     assert len(fake_trino.calls) == 1, "the viewer reads what creation loaded"
     assert len(r.json()["rows"]) == 12
+
+
+def test_a_cached_read_reports_its_rows_to_the_loading_line(
+    client, auth_headers, fake_trino, env
+):
+    rows = [{**_rows()[0], "primary_report_identifier": f"r{i}"} for i in range(12)]
+    fake_trino(_columns(), rows)
+    created = client.post(
+        "/api/searches", json={"sql": _SQL_SCORED}, headers=auth_headers
+    )
+    sid = created.json()["id"]
+
+    r = client.get(f"/api/searches/{sid}/rows?progress_id=p1", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert len(fake_trino.calls) == 1
+    progress = client.get(
+        f"/api/searches/{sid}/progress?progress_id=p1", headers=auth_headers
+    )
+    assert progress.json() == {"state": "FINISHED", "fetchedRows": 12, "done": True}
+
+
+def test_each_step_of_a_rows_load_is_timed(client, auth_headers, fake_trino, env):
+    from prometheus_client import REGISTRY
+
+    def count(step: str) -> float:
+        return (
+            REGISTRY.get_sample_value(
+                "scout_report_viewer_step_duration_seconds_count", {"step": step}
+            )
+            or 0.0
+        )
+
+    before = {s: count(s) for s in ("cache_unpack", "rows_handler")}
+    sid = _create(client, auth_headers, fake_trino, _SQL_SCORED)
+    r = client.get(f"/api/searches/{sid}/rows", headers=auth_headers)
+    assert r.status_code == 200, r.text
+
+    assert count("cache_unpack") == before["cache_unpack"] + 1
+    assert count("rows_handler") == before["rows_handler"] + 1
 
 
 def test_create_runs_its_query_even_when_the_same_search_is_cached(

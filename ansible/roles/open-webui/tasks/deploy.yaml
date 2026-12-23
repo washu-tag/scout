@@ -196,7 +196,7 @@
 # Deploy the open-webui-bootstrap Helm chart. Its post-install/post-upgrade
 # Job mints an admin JWT against OWUI's in-cluster Service and pushes filter
 # functions, custom models, and PersistentConfig (tool servers, RAG template,
-# DEFAULT_MODELS, TASK_MODEL) via the REST API — see helm/open-webui-bootstrap/
+# DEFAULT_MODELS, SYSTEM_MODEL) via the REST API — see helm/open-webui-bootstrap/
 # and configure_admin.yaml for details.
 - name: Bootstrap Open WebUI admin + push declarative config
   ansible.builtin.include_tasks: configure_admin.yaml

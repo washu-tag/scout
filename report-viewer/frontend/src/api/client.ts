@@ -69,6 +69,7 @@ export interface SearchMeta {
   owner_sub: string;
   created_at: string;
   executed_sql: string;
+  ordered: boolean;
   match_terms: string[];
   match_diagnoses: string[];
   sql_explanation: string;
@@ -104,8 +105,12 @@ export function getSearch(searchId: string): Promise<SearchMeta> {
 export interface QueryProgress {
   state?: string;
   queued?: boolean;
+  scheduled?: boolean;
+  totalSplits?: number;
+  completedSplits?: number;
   processedRows?: number;
   processedBytes?: number;
+  fetchedRows?: number;
   // Set once the query has returned, so these are the final totals.
   done?: boolean;
 }

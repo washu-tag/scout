@@ -11,6 +11,7 @@ import {
   Failed,
   Icon,
   Loading,
+  NOT_A_LOGIN,
   Notice,
   PeopleFound,
   RolePill,
@@ -131,7 +132,7 @@ export function People({ ctx, project }: { ctx: Ctx; project: Project }) {
                             </>
                           )}
                         </div>
-                        <div className="muted" style={{ fontSize: '12.5px' }}>
+                        <div className="muted" style={{ fontSize: '13px' }}>
                           {p.login}
                         </div>
                       </div>
@@ -292,7 +293,7 @@ function AddPeople({
               <input
                 id="people-q"
                 autoFocus
-                autoComplete="off"
+                {...NOT_A_LOGIN}
                 placeholder="Name or username"
                 value={q}
                 onChange={(ev) => setQ(ev.target.value)}

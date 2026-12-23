@@ -1065,3 +1065,98 @@ def test_a_long_remainder_lists_only_the_first_ids():
             : _mod._REPORTS_MAX_LISTED
         ]
     )
+
+
+def _deferred_handler(sample_response, log):
+    """Answers a deferred search: POST saves it with the sample pending, and
+    GET .../sample answers with `sample_response`."""
+
+    def handler(request):
+        log.append((request.method, request.url.path))
+        if request.method == "POST":
+            body = json.loads(request.content)
+            assert body["defer_sample"] is True
+            return httpx.Response(
+                201,
+                json={
+                    "id": "ds_1",
+                    "view_url": "https://rv/spa/searches/ds_1",
+                    "columns": ["primary_report_identifier"],
+                    "sample": [],
+                    "evidence": [],
+                    "sample_pending": True,
+                },
+            )
+        if isinstance(sample_response, Exception):
+            raise sample_response
+        return sample_response
+
+    return handler
+
+
+class _OrderedEmitter(_Emitter):
+    def __init__(self, log):
+        super().__init__()
+        self._log = log
+
+    async def __call__(self, event):
+        if event["type"] == "embeds":
+            self._log.append(("embed",))
+        await super().__call__(event)
+
+
+@pytest.mark.asyncio
+async def test_a_deferred_search_shows_the_viewer_before_its_sample(monkeypatch):
+    log = []
+    sample = httpx.Response(
+        200,
+        json={
+            "id": "ds_1",
+            "id_column": "primary_report_identifier",
+            "columns": ["primary_report_identifier"],
+            "sample": [{"primary_report_identifier": "s3://bucket/1"}],
+            "evidence": [],
+        },
+    )
+    tool = _tool_with_transport(_deferred_handler(sample, log), monkeypatch)
+
+    result = await _cohort(tool, _OrderedEmitter(log))
+
+    assert log == [
+        ("POST", "/api/searches"),
+        ("embed",),
+        ("GET", "/api/searches/ds_1/sample"),
+    ]
+    assert "s3://bucket/1" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response,expected",
+    [
+        (httpx.Response(409, json={"detail": "cancelled"}), "cancelled this search"),
+        (
+            httpx.Response(
+                400,
+                json={"detail": "trino query failed: unmatched close parenthesis"},
+            ),
+            "unmatched close parenthesis\n\nFix the SQL and call scout_find_reports again.",
+        ),
+        (httpx.ReadTimeout("slow"), "still running"),
+        (
+            httpx.Response(200, json={"id": "ds_1", "columns": [], "sample": []}),
+            "No reports matched",
+        ),
+    ],
+)
+async def test_a_deferred_search_keeps_its_viewer_when_the_sample_does_not_come(
+    monkeypatch, response, expected
+):
+    log = []
+    tool = _tool_with_transport(_deferred_handler(response, log), monkeypatch)
+    emitter = _Emitter()
+
+    result = await _cohort(tool, emitter)
+
+    assert expected in result
+    assert emitter.last_embeds == ["https://rv/spa/searches/ds_1"]

@@ -460,7 +460,7 @@ export function Palette({
                       <span className="trunc" style={{ fontWeight: 600 }}>
                         {it.title}
                       </span>
-                      <span className="trunc muted" style={{ fontSize: '12.5px' }}>
+                      <span className="trunc muted" style={{ fontSize: '13px' }}>
                         {it.sub}
                       </span>
                     </span>
@@ -857,6 +857,16 @@ export function usePoll(
     return () => clearInterval(t);
   }, [ms]);
 }
+
+/** For a field that searches people: password managers ignore autocomplete="off", so each is
+ * told by its own attribute (1Password, LastPass, Bitwarden, Dashlane) not to fill it. */
+export const NOT_A_LOGIN = {
+  autoComplete: 'off',
+  'data-1p-ignore': '',
+  'data-lpignore': 'true',
+  'data-bwignore': '',
+  'data-form-type': 'other',
+} as const;
 
 // How often to look again while waiting on XNAT: often at first, then now and then.
 export const WAIT_FAST_MS = 3000;

@@ -510,7 +510,7 @@ export function DownloadModal({
   );
   return (
     <Modal title={title} wide onClose={onClose} foot={foot}>
-      <div className="dl-summary">
+      <div className="summary">
         <div>
           <b className="num">{fmt.num(sessions.length)}</b>
           <span>
