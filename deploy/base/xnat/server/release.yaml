@@ -8,9 +8,17 @@ metadata:
   namespace: '${xnat_namespace}'
 spec:
   interval: 30m
-  # Ansible's, for a first boot's migrations. No remediation (Flux's default): a
-  # rollback leaves an OrderedReady StatefulSet's failed pod in place.
+  # Ansible's, for a first boot's migrations.
   timeout: 20m
+  # Retry a failed install or upgrade without remediating it: a rollback leaves an
+  # OrderedReady StatefulSet's failed pod in place, and with no retry one slow first
+  # boot would stall the release, and xnat-setup after it, for good.
+  install:
+    strategy:
+      name: RetryOnFailure
+  upgrade:
+    strategy:
+      name: RetryOnFailure
   releaseName: xnat
   chart:
     spec:

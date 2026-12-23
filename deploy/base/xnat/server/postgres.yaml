@@ -1,5 +1,7 @@
 # XNAT's database (ansible/roles/xnat/tasks/postgres.yaml), outside the chart so it
-# outlives the release.
+# outlives the release. resource-policy keep stands in for the role's "chart still owns
+# the database" guard: where the xnat release made this Cluster, the upgrade that turns
+# the chart's off would otherwise delete it.
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -7,6 +9,7 @@ metadata:
   namespace: '${xnat_namespace}'
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
+    helm.sh/resource-policy: keep
 spec:
   instances: ${xnat_postgres_instances}
   # postgres_image[_tag] in versions.yaml, as for base/postgres/cluster.
