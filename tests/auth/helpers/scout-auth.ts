@@ -48,11 +48,17 @@ export async function signInAtKeycloak(page: Page, user: TestUser): Promise<void
 }
 
 async function acceptScoutTermsIfPresent(page: Page): Promise<void> {
-  const heading = page.getByRole('heading', { name: /Terms of Use$/ });
-  if (!(await heading.isVisible({ timeout: 3000 }).catch(() => false))) {
+  const form = page.locator('#kc-terms-form');
+  // Sites can localize the heading. Wait for the stable form instead of its text.
+  if (
+    !(await form.waitFor({ state: 'visible', timeout: 3000 }).then(
+      () => true,
+      () => false,
+    ))
+  ) {
     return;
   }
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await form.locator('#kc-accept').click();
   await page.waitForLoadState('domcontentloaded', { timeout: 30000 });
 }
 

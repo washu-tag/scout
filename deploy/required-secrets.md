@@ -288,8 +288,12 @@ data:
         repeat_interval: 48h
 ```
 These are Ansible's `contact-points/` and `notification-policy.yaml.j2` in
-`ansible/roles/grafana/templates`, so an adopted Ansible site already has both objects
-(Flux doesn't own them). Move them into the site repo.
+`ansible/roles/grafana/templates`. Ansible creates a contact point only when its
+notifier credentials are configured, so an adopted site may have a policy without
+its receiver. Flux doesn't own these objects. Move a valid contact point and policy
+into the site repo. If no notifier is intended, preserve the policy without the
+`grafana_alert=1` label until a real contact point exists; otherwise Grafana fails
+to start while provisioning the orphan receiver.
 
 ## aws mode: IRSA roles
 Each aws-edge ServiceAccount is annotated `${irsa_role_prefix}-<suffix>`; the site's IaC

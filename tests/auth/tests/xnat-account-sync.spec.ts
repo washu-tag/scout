@@ -15,7 +15,9 @@ test.skip(!user.username, 'run by tests/xnat/account-sync-e2e.sh');
 
 test('XNAT account sync: the user signs in to XNAT through Keycloak', async ({ page }) => {
   await signInToScout(page, `https://${hostname}/`, user);
-  await openInFrame(page, `${xnat}/`);
+  const frame = await openInFrame(page, `${xnat}/`);
+  // An early API probe can replace the session carrying the OpenID callback.
+  await frame.locator('a[href*="Logout"], a[href*="logout"]').first().waitFor({ timeout: 60000 });
   // page.request shares the browser's cookies and sends no Sec-Fetch headers, so the
   // edge answers it directly instead of opening the launchpad (ADR 0042).
   await expect

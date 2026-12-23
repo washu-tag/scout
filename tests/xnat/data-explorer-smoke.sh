@@ -21,6 +21,8 @@
 #   WAIT_SECONDS         how long to wait for the rollout and for Keycloak (default: 240)
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/curl-config.sh"
+
 KUBECTL=${KUBECTL:-kubectl}
 NS=${NAMESPACE:-data-explorer}
 XNAT_NS=${XNAT_NAMESPACE:-xnat}
@@ -39,20 +41,28 @@ fail() {
 in_app() {
   local script=$1
   shift
-  $KUBECTL -n "$NS" exec deploy/data-explorer -- /app/.venv/bin/python -c "$script" "$@"
+  printf '%s\0' "$@" |
+    $KUBECTL -n "$NS" exec -i deploy/data-explorer -- /app/.venv/bin/python -c "$script"
 }
 
 kc_token() {
-  curl -fsS --max-time 30 "$KC_URL/realms/master/protocol/openid-connect/token" \
-    -d grant_type=password -d client_id=admin-cli -d username=admin \
-    --data-urlencode "password=$KC_ADMIN_PASSWORD" | jq -r .access_token
+  {
+    curl_config_line url "$KC_URL/realms/master/protocol/openid-connect/token"
+    curl_config_line data grant_type=password
+    curl_config_line data client_id=admin-cli
+    curl_config_line data username=admin
+    curl_config_line data-urlencode "password=$KC_ADMIN_PASSWORD"
+  } | curl -fsS --max-time 30 --config - | jq -r .access_token
 }
 
 # kc <method> <path> [json body]: call the Keycloak admin API for the realm.
 kc() {
-  local args=(-fsS --max-time 30 -X "$1" -H "authorization: Bearer $(kc_token)")
-  [ -z "${3:-}" ] || args+=(-H content-type:application/json --data "$3")
-  curl "${args[@]}" "$KC_URL/admin/realms/$REALM$2"
+  local token
+  token=$(kc_token)
+  {
+    curl_config_request '' '' "$1" "$KC_URL/admin/realms/$REALM$2" "${3:-}"
+    curl_config_line header "Authorization: Bearer $token"
+  } | curl -fsS --max-time 30 --config -
 }
 
 # form_action <form id>: the action of that form in the page on stdin.
@@ -71,7 +81,7 @@ for path in ("/healthz", "/readyz"):
     assert code == 200, f"{path} answered {code}"
 with psycopg.connect(os.environ["DATA_EXPLORER_DATABASE_URL"], connect_timeout=10) as c:
     c.execute("select 1")
-code = httpx.get(os.environ["DATA_EXPLORER_XNAT_API_URL"] + "/data/version", timeout=10).status_code
+code = httpx.get(os.environ["DATA_EXPLORER_XNAT_API_URL"] + "/xapi/siteConfig/buildInfo", timeout=10).status_code
 assert code in (200, 401), f"XNAT answered {code}"
 code = httpx.get(app + "/api/me", timeout=10).status_code
 assert code == 440, f"/api/me answered {code} without a session"
@@ -90,7 +100,7 @@ cleanup() {
 trap cleanup EXIT
 
 password=$(openssl rand -hex 16)
-kc POST /users "$(jq -nc --arg u "$user" --arg p "$password" '{
+kc POST /users "$(printf '%s' "$password" | jq -Rsc --arg u "$user" '. as $p | {
   username: $u, enabled: true, email: ($u + "@example.test"), emailVerified: true,
   firstName: "Smoke", lastName: "Test",
   credentials: [{type: "password", value: $p, temporary: false}]}')" >/dev/null
@@ -119,7 +129,7 @@ esac
 
 jar=$tmp/keycloak.cookies
 deadline=$((SECONDS + WAIT))
-until curl -sS --max-time 30 -c "$jar" -b "$jar" -o "$tmp/page" "$login" &&
+until curl_config_line url "$login" | curl -sS --max-time 30 -c "$jar" -b "$jar" -o "$tmp/page" --config - &&
   grep -q 'id="kc-form-login"' "$tmp/page"; do
   [ "$SECONDS" -lt "$deadline" ] || fail "Keycloak did not show its sign-in form for Data Explorer's client"
   sleep 5
@@ -127,10 +137,19 @@ done
 
 # keycloak <url> [curl args...]: POST a Keycloak form; prints the status and where it redirects.
 keycloak() {
-  local url=$1
+  local url=$1 option
   shift
-  curl -sS --max-time 30 -c "$jar" -b "$jar" -o "$tmp/page" -w '%{http_code} %{redirect_url}\n' \
-    "$@" "$url"
+  {
+    curl_config_line url "$url"
+    while [ "$#" -gt 0 ]; do
+      option=$1
+      case "$option" in
+        --data|--data-urlencode) curl_config_line "${option#--}" "$2"; shift 2 ;;
+        *) fail "unexpected Keycloak form option: $option" ;;
+      esac
+    done
+  } | curl -sS --max-time 30 -c "$jar" -b "$jar" -o "$tmp/page" \
+    -w '%{http_code} %{redirect_url}\n' --config -
 }
 
 action=$(form_action kc-form-login <"$tmp/page") || true
@@ -156,7 +175,7 @@ esac
 xnat_login=$(in_app '
 import sys, httpx
 app = "http://localhost:8001"
-callback, login_cookie, user = sys.argv[1:]
+callback, login_cookie, user = sys.stdin.buffer.read().decode().split("\0")[:-1]
 r = httpx.get(app + "/auth/callback?" + callback.split("?", 1)[1],
               headers={"cookie": login_cookie}, timeout=60)
 assert r.status_code == 303, f"/auth/callback answered {r.status_code}: {r.text[:300]}"
@@ -174,8 +193,8 @@ print(me.json()["xnatLogin"])
 ' "$next" "$login_cookie" "$user") || fail "the test user's sign-in did not reach their XNAT projects"
 
 # shellcheck disable=SC2016 # expanded by sh inside the pod
-code=$($KUBECTL exec -n "$XNAT_NS" xnat-0 -c xnat -- sh -c '
-  curl -s --max-time 30 -o /dev/null -w "%{http_code}" -u "admin:$1" "http://localhost:8080/xapi/users/$2"
-' _ "$XNAT_ADMIN_PASSWORD" "$xnat_login")
+code=$(curl_config_request admin "$XNAT_ADMIN_PASSWORD" GET "http://localhost:8080/xapi/users/$xnat_login" |
+  $KUBECTL exec -i -n "$XNAT_NS" xnat-0 -c xnat -- curl -s --max-time 30 \
+    --config - -o /dev/null -w '%{http_code}')
 [ "$code" = 200 ] || fail "XNAT has no account $xnat_login ($code) after the app read projects as $user"
 echo "Data Explorer smoke test passed: $user signed in and read their XNAT projects"

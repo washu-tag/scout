@@ -116,6 +116,13 @@ On-prem, the `security-headers*` Traefik Middlewares in `kube-system` that the b
 routes name come from Ansible's `make config-traefik`, not from this artifact. Re-run it
 when a release adds or changes one: Traefik drops a route whose Middleware is missing.
 
+If the OAuth2 Proxy's HTTPS endpoint uses a private CA, the site's `edge-on-prem`
+patches must set `spec.forwardAuth.tls.caSecret` on both `oauth2-proxy-auth` and
+`oauth2-proxy-auth-report-viewer` in `${oauth2_proxy_namespace}` (default `kube-system`).
+The named Secret supplies `ca.crt` in that same namespace;
+keep `insecureSkipVerify: false`. The report viewer has its own Middleware to forward
+the caller's ID token, so configuring only the general one leaves its API returning 500.
+
 Those two Kustomizations (the site roots) live in `flux-system`, next to `cluster-vars`
 and the `scout-config` source, because Flux substitutes only from its own namespace.
 The `scout-config` OCIRepository must select its `application/gzip` layer with
@@ -559,9 +566,14 @@ none; an aws site brings its own. Release names are Ansible's (`prometheus`, `lo
 - **Adopting an Ansible site.** Before the first reconcile, delete in the monitoring
   namespace the ConfigMaps labeled `grafana_dashboard=1` or `grafana_alert=1` that
   Ansible made (they hold the same keys as `binaryData`, which the API server rejects
-  next to `data`; keep `notification-policy`, and the `xnat-role-reconciler-*` alerts
+  next to `data`; keep a valid `notification-policy`, and the `xnat-role-reconciler-*` alerts
   unless the site adopts the XNAT component), and the `postgres-ingest-db-secret`
   Secret (its datasource has the uid the artifact's now uses).
+  Check that every receiver in `notification-policy` has a provisioned contact point
+  before keeping its `grafana_alert=1` label. Ansible can create the policy without a
+  contact point when notifier credentials are unset. If no notifier is intended,
+  preserve the policy but remove that label until a real contact point is configured;
+  an orphan receiver prevents Grafana from starting.
 
 ## Status
 **Bases + DAG done for the ingest slice + the auth/analytics layer** (the shared

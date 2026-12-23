@@ -43,6 +43,8 @@
 # run's own users.
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/curl-config.sh"
+
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 KUBECTL=${KUBECTL:-kubectl}
@@ -112,13 +114,13 @@ derived_login() { echo "${1//[!A-Za-z0-9_.\'-]/_}"; }
 # inside the XNAT pod. Prints the HTTP status on the first line, then the body.
 # shellcheck disable=SC2016 # expanded by sh inside the pod
 xnat_as() {
-  k exec -n "$NS" xnat-0 -c xnat -- sh -c '
-    user=$1 password=$2 method=$3 path=$4 body=$5
-    out=$(mktemp)
-    if [ -n "$body" ]; then set -- -H content-type:application/json --data "$body"; else set --; fi
-    curl -s --max-time 30 -o "$out" -w "%{http_code}\n" -u "$user:$password" -X "$method" "$@" \
-      "http://localhost:8080$path"
-    cat "$out"; rm -f "$out"' _ "$1" "$2" "$3" "$4" "${5:-}"
+  curl_config_request "$1" "$2" "$3" "http://localhost:8080$4" "${5:-}" |
+    k exec -i -n "$NS" xnat-0 -c xnat -- sh -c '
+      set -eu
+      out=$(mktemp)
+      trap "rm -f \"$out\"" EXIT
+      curl -s --max-time 30 --config - -o "$out" -w "%{http_code}\n"
+      cat "$out"'
 }
 
 xnat() { xnat_as admin "$XNAT_ADMIN_PASSWORD" "$@"; }
@@ -173,16 +175,23 @@ xnat_logins_starting() {
 }
 
 kc_token() {
-  curl -fsS --max-time 30 "$KC_URL/realms/master/protocol/openid-connect/token" \
-    -d grant_type=password -d client_id=admin-cli -d username=admin \
-    --data-urlencode "password=$KC_ADMIN_PASSWORD" | jq -r .access_token
+  {
+    curl_config_line url "$KC_URL/realms/master/protocol/openid-connect/token"
+    curl_config_line data grant_type=password
+    curl_config_line data client_id=admin-cli
+    curl_config_line data username=admin
+    curl_config_line data-urlencode "password=$KC_ADMIN_PASSWORD"
+  } | curl -fsS --max-time 30 --config - | jq -r .access_token
 }
 
 # kc <method> <path> [json body]: the Keycloak admin API for the realm.
 kc() {
-  local args=(-fsS --max-time 30 -X "$1" -H "authorization: Bearer $(kc_token)")
-  [ -z "${3:-}" ] || args+=(-H content-type:application/json --data "$3")
-  curl "${args[@]}" "$KC_URL/admin/realms/$REALM$2"
+  local token
+  token=$(kc_token)
+  {
+    curl_config_request '' '' "$1" "$KC_URL/admin/realms/$REALM$2" "${3:-}"
+    curl_config_line header "Authorization: Bearer $token"
+  } | curl -fsS --max-time 30 --config -
 }
 
 kc_user_id() { kc GET "/users?username=$(jq -rn --arg u "$1" '$u|@uri')&exact=true" | jq -r '.[0].id // empty'; }
@@ -192,8 +201,8 @@ kc_group_id() { kc GET "/groups?search=$1&exact=true" | jq -r --arg g "$1" '.[] 
 # password, names and email, in one top-level group.
 make_user() {
   local body user_id group_id first="Sync$NAME_TAG" last="Test$NAME_TAG" email="${1//@/-}@example.test"
-  body=$(jq -nc --arg u "$1" --arg p "$PASSWORD" --arg n "${3:-}" --arg f "$first" --arg l "$last" --arg e "$email" '
-    {username: $u, enabled: true, emailVerified: true, firstName: $f,
+  body=$(printf '%s' "$PASSWORD" | jq -Rsc --arg u "$1" --arg n "${3:-}" --arg f "$first" --arg l "$last" --arg e "$email" '
+    . as $p | {username: $u, enabled: true, emailVerified: true, firstName: $f,
      credentials: [{type: "password", value: $p, temporary: false}]}
     + (if $n == "no-last-name" then {} else {lastName: $l} end)
     + (if $n == "no-email" then {} else {email: $e} end)')
