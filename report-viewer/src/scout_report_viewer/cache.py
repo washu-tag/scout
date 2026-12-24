@@ -1,6 +1,6 @@
 """Query-result cache in Valkey (#806).
 
-A key covers the user and query plus the user's permissions fingerprint from OPA
+A key covers the user, zone and query plus the user's permissions fingerprint from OPA
 (their bundle record and the policy revision) and the Delta version of every
 table the query reads, so a permission, policy or data change makes older
 entries unreachable and the TTL removes them. Trino's planner names the input
@@ -205,7 +205,7 @@ def _spawn(coro: Any) -> asyncio.Task:
     return task
 
 
-def _data_version(user: str, sql: str) -> str | None:
+def _data_version(user: str, sql: str, zone: str) -> str | None:
     """The versions of `sql`'s input tables, from what's already known; anything
     missing or stale is looked up in the background, so no request waits on it.
     None while a lookup is outstanding or when the query can't be versioned."""
@@ -216,7 +216,7 @@ def _data_version(user: str, sql: str) -> str | None:
     if tables is None:
         retry = now - resolved_at > settings.cache_version_refresh_seconds
         if retry and sql not in _resolving:
-            _resolving[sql] = _spawn(_resolve_tables(user, sql))
+            _resolving[sql] = _spawn(_resolve_tables(user, sql, zone))
         return None
     # The timer keeps versions already read fresh; only never-read ones (or ones
     # whose first read failed) are fetched here.
@@ -233,7 +233,7 @@ def _data_version(user: str, sql: str) -> str | None:
     return _version_of(tables, _trusted_versions(now))
 
 
-async def _learn_tables(user: str, sql: str) -> None:
+async def _learn_tables(user: str, sql: str, zone: str) -> None:
     """Resolve `sql`'s input tables now, unless they're known or a recent
     attempt failed; joins a resolution already under way."""
     tables, resolved_at = _tables.get(sql, (None, -math.inf))
@@ -243,7 +243,7 @@ async def _learn_tables(user: str, sql: str) -> None:
     if task is None:
         if time.monotonic() - resolved_at <= settings.cache_version_refresh_seconds:
             return
-        task = _resolving[sql] = _spawn(_resolve_tables(user, sql))
+        task = _resolving[sql] = _spawn(_resolve_tables(user, sql, zone))
     await asyncio.wait([task])
 
 
@@ -272,14 +272,14 @@ def _explainable(sql: str) -> str:
     return sql
 
 
-async def _resolve_tables(user: str, sql: str) -> None:
+async def _resolve_tables(user: str, sql: str, zone: str) -> None:
     tables = None
     try:
         # safe: sql is this user's own saved search, which /rows also runs as
         # them; EXPLAIN only plans it, and OPA is the AuthZ boundary
         # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         _cols, rows = await trino_client.execute(
-            f"EXPLAIN (TYPE IO, FORMAT JSON) {_explainable(sql)}", user=user
+            f"EXPLAIN (TYPE IO, FORMAT JSON) {_explainable(sql)}", user=user, zone=zone
         )
         plan = json.loads(next(iter(rows[0].values())))
         names: set[_Table] = set()
@@ -455,22 +455,30 @@ def _decode(blob: bytes) -> Any:
 
 
 async def lookup(
-    op: str, user: str, sql: str, *parts: Any, item_id: str = "", fresh: bool = False
+    op: str,
+    user: str,
+    sql: str,
+    *parts: Any,
+    item_id: str = "",
+    zone: str | None = None,
+    fresh: bool = False,
 ) -> Lookup:
-    """Find a cached result for this user's `sql`; `parts` covers anything else
-    the result depends on. Call just before running the query: whether a result
-    may be stored depends on the user bundle's age at this point. A hit is
-    logged with `item_id`, since it never reaches Trino or OPA's decision log.
+    """Find a cached result for this user's `sql` run in `zone` (None means
+    `settings.trino_zone`); `parts` covers anything else the result depends on.
+    Call just before running the query: whether a result may be stored depends
+    on the user bundle's age at this point. A hit is logged with `item_id`,
+    since it never reaches Trino or OPA's decision log.
 
     `fresh` is for a caller that runs the query whatever is cached and must
     store its result before answering: nothing is read, and the query's input
     tables are learned first, so the result's key is known before it runs."""
-    found = Lookup(op=op, user=user, sql=sql, parts=parts)
+    zone = zone or settings.trino_zone
+    found = Lookup(op=op, user=user, sql=sql, parts=(zone, *parts))
     if enabled():
         fingerprint = await _fingerprint(user)
         if fresh:
-            await _learn_tables(user, sql)
-        version = _data_version(user, sql)
+            await _learn_tables(user, sql, zone)
+        version = _data_version(user, sql, zone)
         if fingerprint is None:
             metrics.CACHE_LOOKUPS.labels(op=op, result="unavailable").inc()
             return found
@@ -483,7 +491,7 @@ async def lookup(
             found.known = _trusted_versions(time.monotonic())
             metrics.CACHE_LOOKUPS.labels(op=op, result="cold").inc()
         else:
-            found.digest = _digest(user, found.fingerprint, version, sql, *parts)
+            found.digest = _digest(user, found.fingerprint, version, sql, *found.parts)
             if not fresh:
                 found.value = await _get(op, found.key)
             if found.value is not None:

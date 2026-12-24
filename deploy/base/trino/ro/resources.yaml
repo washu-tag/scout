@@ -79,13 +79,13 @@ metadata:
   namespace: '${scout_analytics_namespace}'
 spec:
   interval: 30m
-  # Upstream chart pinned in versions.yaml (trino_helm_chart_version ~1.42.2,
+  # Upstream chart pinned in versions.yaml (trino_helm_chart_version ~1.45.0,
   # Renovate-tracked there). Literal mirror (not stamped); keep in lockstep.
   chart:
     spec:
       chart: trino
       # renovate: datasource=helm registryUrl=https://trinodb.github.io/charts depName=trino
-      version: '1.42.2'
+      version: '1.45.0'
       sourceRef:
         kind: HelmRepository
         name: trino
@@ -137,6 +137,7 @@ spec:
         opa.policy.uri=http://opa-trino.${scout_analytics_namespace}:8181/v1/data/trino/allow
         opa.policy.row-filters-uri=http://opa-trino.${scout_analytics_namespace}:8181/v1/data/trino/rowFilters
         opa.policy.batch-column-masking-uri=http://opa-trino.${scout_analytics_namespace}:8181/v1/data/trino/batchColumnMasks
+        opa.identity.extra-credentials-keys=zone
     # TLS bundle mounted on every pod; workers don't read keystore.p12 (internal
     # comm runs over HTTP) but the mount is harmless and keeps the values simple.
     secretMounts:

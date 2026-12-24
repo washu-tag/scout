@@ -90,7 +90,7 @@ def test_filter_covers_the_in_repo_charts_the_roles_install():
     for role in playbook_roles():
         for path in role_files(role):
             for chart in re.findall(
-                r"scout_repo_dir \}\}/(helm/[\w.-]+)", path.read_text()
+                r"scout_repo_dir \}\}/(helm/[\w./-]+)", path.read_text()
             ):
                 paths[f"{chart}/**"] = f"chart installed by role {role}"
     assert_in_filter(paths)

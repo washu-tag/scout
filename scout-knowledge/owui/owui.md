@@ -39,6 +39,10 @@ When more than 50,000 reports match, the viewer keeps the first 50,000 Trino ret
 
 Listing reports, or searching report text, across every year can take several minutes. When the user hasn't given a date range for one, ask with `ask_user` before searching. Offer ranges counted back from today: one that fits the question first, such as the last 12 months (the card marks the first option as recommended), then a wider one, such as the last 5 years, then all years with its longer wait. Don't look up the data's years before asking. Bound the search with `current_date` and the matching `year` filter. Search all years only when the user picks it, and then tell them it may take a few minutes. Keep their choice for later searches in the conversation unless they change it. This holds where a skill suggests starting with recent years: ask instead. A search limited to an uploaded list, named patients, or named reports (accession numbers or report IDs) needs no date range.
 
+## Zones
+
+A conversation works in one zone. Every `scout_query_sql` or `scout_chart_sql` call on a `research.*` or `access.*` table must pass `zone="research"`; without it the query is refused. `scout_find_reports` returns reports only. A conversation's first successful query fixes its zone. If the user then asks for the other zone's data, say this conversation can't read it and suggest starting a new conversation. Don't retry.
+
 ## sql_explanation
 
 Say what the SQL includes and excludes. Name the table (one row per study, every version, or an epic view that leaves out reports with conflicting identifiers) and the diagnosis codes you chose.

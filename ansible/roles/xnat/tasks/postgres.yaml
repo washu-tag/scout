@@ -55,6 +55,16 @@
               name: xnat-postgres-credentials
         postgresql:
           parameters: '{{ xnat_postgres_parameters }}'
+        # The lake reader: a login role with no privileges of its own. The lake loader's
+        # contract install grants it the contract views and nothing else.
+        managed:
+          roles:
+            - name: '{{ xnat_lake_reader_role }}'
+              ensure: present
+              login: true
+              connectionLimit: 20
+              passwordSecret:
+                name: '{{ xnat_lake_reader_secret }}'
 
 - name: Expose the XNAT Postgres metrics for Prometheus
   kubernetes.core.k8s:

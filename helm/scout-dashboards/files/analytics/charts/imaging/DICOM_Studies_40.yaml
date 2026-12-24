@@ -1,0 +1,26 @@
+slice_name: DICOM Studies
+description: Distinct DICOM Study Instance UIDs in the projects you may read. A study stored
+  in several image sessions counts once.
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  datasource: 7__table
+  viz_type: big_number_total
+  slice_id: 40
+  metric: dicom_studies
+  adhoc_filters: []
+  subheader: DICOM studies
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  y_axis_format: ',d'
+  time_format: smart_date
+  extra_form_data: {}
+  dashboards:
+    - 3
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: d3d5c3a8-e60d-4d75-a316-b7292a702186
+version: 1.0.0
+dataset_uuid: 75e5e032-8aae-47e4-8b1b-1b343374792b

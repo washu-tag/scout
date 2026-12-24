@@ -58,6 +58,7 @@ accessControl:
     opa.policy.uri={{ trino_opa_endpoint }}/v1/data/trino/allow
     opa.policy.row-filters-uri={{ trino_opa_endpoint }}/v1/data/trino/rowFilters
     opa.policy.batch-column-masking-uri={{ trino_opa_endpoint }}/v1/data/trino/batchColumnMasks
+    opa.identity.extra-credentials-keys=zone
 
 # TLS bundle for the coordinator's HTTPS listener (keystore.p12). The
 # chart mounts on every pod (coordinator + workers); workers don't read

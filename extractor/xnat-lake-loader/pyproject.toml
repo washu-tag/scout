@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scout-xnat-lake-loader"
+version = "0.0.dev0"
+description = "Copies XNAT 1.x's catalog, DICOM headers and read grants into Scout's lake"
+requires-python = ">=3.12"
+dependencies = [
+  "deltalake>=1.7,<2",
+  "duckdb>=1.3,<2",
+  "psycopg[binary]>=3.2,<4",
+  "pyarrow>=20",
+  "pydicom>=3.0.2,<4",
+  "temporalio~=1.35.0",
+  "trino>=0.335",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=9.1,<10", "pytest-asyncio>=1.0,<2"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+xnatlake = ["contract/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "module"
+asyncio_default_test_loop_scope = "module"

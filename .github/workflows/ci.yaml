@@ -74,6 +74,8 @@ jobs:
       xnat-role-reconciler: ${{ steps.plan.outputs.xnat-role-reconciler }}
       data-explorer: ${{ steps.plan.outputs.data-explorer }}
       hive-metastore: ${{ steps.plan.outputs.hive-metastore }}
+      xnat-lake-loader: ${{ steps.plan.outputs.xnat-lake-loader }}
+      xnat-lake-integration: ${{ steps.filter.outputs.xnat-lake-integration }}
       hl7-transformer-chart: ${{ steps.plan.outputs.hl7-transformer-chart }}
       dcm4chee-chart: ${{ steps.plan.outputs.dcm4chee-chart }}
       hive-metastore-chart: ${{ steps.plan.outputs.hive-metastore-chart }}
@@ -87,6 +89,7 @@ jobs:
       open-webui-bootstrap-chart: ${{ steps.plan.outputs.open-webui-bootstrap-chart }}
       orthanc-chart: ${{ steps.plan.outputs.orthanc-chart }}
       report-viewer-chart: ${{ steps.plan.outputs.report-viewer-chart }}
+      xnat-lake-loader-chart: ${{ steps.plan.outputs.xnat-lake-loader-chart }}
       scout-dashboards-chart: ${{ steps.plan.outputs.scout-dashboards-chart }}
       scout-opa-chart: ${{ steps.plan.outputs.scout-opa-chart }}
       temporal-bootstrap-chart: ${{ steps.plan.outputs.temporal-bootstrap-chart }}
@@ -147,6 +150,8 @@ jobs:
               - 'helm/xnat-role-reconciler/**'
               - 'ansible/roles/xnat/**'
               - 'ansible/roles/xnat_role_reconciler/**'
+              - 'ansible/roles/xnat_lake_loader/**'
+              - 'helm/extractor/xnat-lake-loader/**'
               - 'ansible/playbooks/xnat.yaml'
               - 'data-explorer/**'
               - 'helm/data-explorer/**'
@@ -188,6 +193,14 @@ jobs:
               - 'data-explorer/**'
             hive-metastore:
               - 'hive-metastore/**'
+            xnat-lake-loader:
+              - 'extractor/xnat-lake-loader/**'
+            # What the loader's integration test runs: the loader, and the Trino
+            # policy it reads the lake through.
+            xnat-lake-integration:
+              - 'extractor/xnat-lake-loader/**'
+              - 'helm/scout-opa/files/**'
+              - '.github/workflows/ci.yaml'
             hl7-transformer-chart:
               - 'helm/extractor/hl7-transformer/**'
             dcm4chee-chart:
@@ -198,6 +211,8 @@ jobs:
               - 'helm/hl7-listener/**'
             hl7log-extractor-chart:
               - 'helm/extractor/hl7log-extractor/**'
+            xnat-lake-loader-chart:
+              - 'helm/extractor/xnat-lake-loader/**'
             keycloak-config-cli-chart:
               - 'helm/keycloak-config-cli/**'
               - 'ansible/group_vars/all/versions.yaml'
@@ -346,6 +361,7 @@ jobs:
       xnat-role-reconciler: ${{ matrix.image-name == 'xnat-role-reconciler' && steps.build.outputs.artifact-id || '' }}
       data-explorer: ${{ matrix.image-name == 'data-explorer' && steps.build.outputs.artifact-id || '' }}
       hive-metastore: ${{ matrix.image-name == 'hive-metastore' && steps.build.outputs.artifact-id || '' }}
+      xnat-lake-loader: ${{ matrix.image-name == 'xnat-lake-loader' && steps.build.outputs.artifact-id || '' }}
     permissions:
       contents: read
       packages: read
@@ -385,6 +401,8 @@ jobs:
             subproject: data-explorer
           - image-name: hive-metastore
             subproject: hive-metastore
+          - image-name: xnat-lake-loader
+            subproject: extractor/xnat-lake-loader
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 'Build/Cache Image - ${{ matrix.image-name }}'
@@ -528,6 +546,9 @@ jobs:
           cd data-explorer && uv sync --frozen
           uv run python -c "import psycopg; psycopg.connect('postgresql://postgres:test@localhost:5432/postgres', autocommit=True).execute('CREATE DATABASE data_explorer_test')"
           uv run pytest -v
+      - name: 'Unit tests: xnat-lake-loader'
+        shell: bash
+        run: cd extractor/xnat-lake-loader && pip install -e '.[test]' && pytest -v
       - name: 'Example pluggable app: fragment passes the reconciler'
         shell: bash
         run: .github/scripts/check-example-fragment.py
@@ -603,6 +624,25 @@ jobs:
         run: .github/scripts/check-chart-renders.py
       - name: 'Keycloak realm: what enableXnat adds'
         run: .github/scripts/check-realm-clients.py
+  # The loader against a real XNAT, Trino and OPA in Docker Compose; no cluster.
+  xnat-lake-loader-integration:
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.xnat-lake-integration == 'true' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: extractor/xnat-lake-loader/integration
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 'Integration test: xnat-lake-loader'
+        run: ./run.sh --keep
+      - name: 'Service logs'
+        if: failure()
+        run: docker compose logs --no-color --tail 300
   scan-images:
     runs-on: ubuntu-24.04
     needs: [changes, build-and-upload]
@@ -1674,6 +1714,8 @@ jobs:
       KUBECONFIG: /etc/rancher/k3s/k3s.yaml
       KC_URL: https://keycloak.scout.test
       KUBECTL: sudo -E kubectl
+      # This job deploys no lake, so the lake loader has nowhere to run.
+      ANSIBLE_SKIP_TAGS: xnat_lake_loader
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 'Generate TLS certificates and configure /etc/hosts'
@@ -1934,6 +1976,10 @@ jobs:
             image-name: data-explorer
             chart-dir: helm/data-explorer
             changed: data-explorer-chart
+          - chart-name: xnat-lake-loader
+            image-name: xnat-lake-loader
+            chart-dir: helm/extractor/xnat-lake-loader
+            changed: xnat-lake-loader-chart
           - chart-name: launchpad
             image-name: launchpad
             chart-dir: helm/launchpad
@@ -2106,6 +2152,12 @@ jobs:
         with:
           artifact-id: ${{ needs.build-and-upload.outputs['hive-metastore'] }}
           image-name: hive-metastore
+      - name: 'Push Image - xnat-lake-loader'
+        if: needs.changes.outputs.xnat-lake-loader == 'true'
+        uses: ./.github/actions/docker-push
+        with:
+          artifact-id: ${{ needs.build-and-upload.outputs['xnat-lake-loader'] }}
+          image-name: xnat-lake-loader
 
   haul-guard-canary:
     # publish-haul's sync fails closed by counting hauler's "signature verified for
@@ -2260,6 +2312,7 @@ jobs:
       - hl7-transformer-unit
       - ansible-and-python-tests
       - chart-render
+      - xnat-lake-loader-integration
       - scan-images
       - prepare-flux-artifacts
       - deploy-and-test-flux
