@@ -28,7 +28,8 @@ metadata:
       connect-src 'self' https://keycloak.${server_hostname};
       form-action 'self' https://keycloak.${server_hostname};
       frame-ancestors https://${server_hostname}
-    # /render serves markdown under its own nonce CSP, which the listener's would replace.
+    # /render serves markdown (workflow and event summaries and details, Nexus endpoint
+    # descriptions) under its own nonce CSP, which the listener's would replace.
     alb.ingress.kubernetes.io/actions.block-render: >-
       {"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404","messageBody":"Not found"}}
     alb.ingress.kubernetes.io/auth-type: oidc
