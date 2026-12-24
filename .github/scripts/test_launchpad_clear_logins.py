@@ -1,0 +1,96 @@
+"""The launchpad chart's settings for clearing app logins (ADR 0051)."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+BASE = {"catalog": {"discovery": {"image": {"tag": "test"}}}}
+# clearSettings.test.ts reads the same file, so the chart and the server agree on the format.
+LISTS = json.loads(
+    Path("launchpad/src/lib/clearSettings.fixture.json").read_text(encoding="utf-8")
+)
+ON = {"clearAppLogins": True, "edgeUserHeader": "X-User"}
+NAMES = [
+    "LAUNCHPAD_CLEAR_APP_LOGINS",
+    "LAUNCHPAD_EDGE_USER_HEADER",
+    "LAUNCHPAD_JUPYTER_HUBS",
+    "LAUNCHPAD_APP_COOKIES",
+    "LAUNCHPAD_CLEAR_HOSTS",
+    "LAUNCHPAD_CLEAR_MARKERS_SINCE",
+]
+
+
+def template(tmp_path, auth):
+    path = tmp_path / "values.yaml"
+    path.write_text(yaml.safe_dump({**BASE, "auth": auth}))
+    return subprocess.run(
+        ["helm", "template", "t", "helm/launchpad", "-f", str(path)],
+        capture_output=True,
+        text=True,
+    )
+
+
+def env(tmp_path, auth):
+    result = template(tmp_path, auth)
+    assert result.returncode == 0, result.stderr
+    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+    (pod,) = [d["spec"]["template"]["spec"] for d in docs if d["kind"] == "Deployment"]
+    return {
+        e["name"]: e.get("value")
+        for e in pod["containers"][0]["env"]
+        if e["name"] in NAMES
+    }
+
+
+def test_defaults_add_nothing(tmp_path):
+    assert env(tmp_path, {}) == {}
+
+
+def test_all_settings_reach_the_server(tmp_path):
+    since = "2026-01-15T14:30:00Z"
+    got = env(tmp_path, {**ON, **LISTS, "clearMarkersSince": since})
+    assert list(got) == NAMES
+    assert got["LAUNCHPAD_CLEAR_APP_LOGINS"] == "true"
+    assert got["LAUNCHPAD_EDGE_USER_HEADER"] == "X-User"
+    assert json.loads(got["LAUNCHPAD_JUPYTER_HUBS"]) == LISTS["jupyterHubs"]
+    assert json.loads(got["LAUNCHPAD_APP_COOKIES"]) == LISTS["appCookies"]
+    assert json.loads(got["LAUNCHPAD_CLEAR_HOSTS"]) == LISTS["clearHosts"]
+    assert got["LAUNCHPAD_CLEAR_MARKERS_SINCE"] == since
+
+
+@pytest.mark.parametrize("switch,on", [(True, True), ("true", True), ("false", False)])
+def test_switch_as_boolean_or_text(tmp_path, switch, on):
+    got = env(tmp_path, {**ON, "clearAppLogins": switch})
+    assert got.get("LAUNCHPAD_CLEAR_APP_LOGINS") == ("true" if on else None)
+
+
+@pytest.mark.parametrize(
+    "auth,message",
+    [
+        ({"clearAppLogins": True}, "auth.clearAppLogins needs auth.edgeUserHeader"),
+        ({"clearAppLogins": "yes"}, "auth.clearAppLogins must be true or false"),
+        (
+            {**ON, "keycloak": {"enabled": False}},
+            "auth.clearAppLogins needs auth.keycloak.enabled",
+        ),
+        (
+            {"jupyterHubs": [LISTS["jupyterHubs"][0], {"host": "a", "basePath": "/"}]},
+            "auth.jupyterHubs[1] needs host, basePath and userHosts (true or false)",
+        ),
+        (
+            {"jupyterHubs": [{"host": "a", "basePath": "/", "userHosts": "true"}]},
+            "auth.jupyterHubs[0] needs host, basePath and userHosts (true or false)",
+        ),
+        (
+            {"appCookies": [{"host": "a", "name": "b"}]},
+            "auth.appCookies[0] needs host, name and path",
+        ),
+    ],
+)
+def test_incomplete_settings_do_not_render(tmp_path, auth, message):
+    result = template(tmp_path, auth)
+    assert result.returncode != 0
+    assert message in result.stderr

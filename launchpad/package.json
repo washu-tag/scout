@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "cd .. && pre-commit run eslint --all-files",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "test:built": "node --import tsx --test scripts/built-server.test.ts",
     "docs-assets": "tsx scripts/generate-doc-assets.ts"
   },
   "dependencies": {

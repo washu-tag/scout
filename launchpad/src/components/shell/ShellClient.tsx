@@ -3,12 +3,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useSession, signIn, signOut } from 'next-auth/react';
+import { useSession } from 'next-auth/react';
 import { FaBars, FaBook, FaMoon, FaSignOutAlt, FaSun, FaTimes } from 'react-icons/fa';
 import { HiArrowRight, HiOutlineExternalLink } from 'react-icons/hi';
 import { ChipIcon } from '@/components/catalog/CatalogSections';
 import { ChipAnchor } from '@/components/shell/ChipAnchor';
 import { NoticeBell, NoticesPanel, useNoticeSummary } from '@/components/shell/Notices';
+import { clearFlow, onClearing, startSignIn, startSignOut } from '@/lib/browserClearFlow';
 import { DEFAULT_ICON, ICONS } from '@/lib/catalog/icons';
 import {
   chipTarget,
@@ -29,8 +30,18 @@ import {
 } from '@/lib/catalog/shell';
 import type { Origin } from '@/lib/catalog/assemble';
 import { TONES, type ToneName } from '@/lib/catalog/tones';
+import { EVERY_APP, type OpenResult } from '@/lib/clearFlow';
 import type { RenderChip } from '@/lib/catalog/types';
 import { edgeSessionGone, sessionGate, sessionRecovery } from '@/lib/sessionRecovery';
+import {
+  accessAfter,
+  accessOnRetry,
+  chipAccess,
+  claimOnce,
+  flowQueue,
+  userChanged,
+  type ShellAccess,
+} from '@/lib/shellAccess';
 
 interface ShellClientProps {
   sections: ShellSection[];
@@ -39,6 +50,7 @@ interface ShellClientProps {
   siteName: string;
   docsUrl: string;
   notices: boolean;
+  clearsAppLogins: boolean;
   children: React.ReactNode;
 }
 
@@ -48,9 +60,12 @@ const NOTICES_MENU = '@notices';
 const SESSION_CHECK_MS = 60_000;
 const RECOVERY_KEY = 'scout-shell-session-recovery';
 const RECOVERY_BACKOFF_MS = 60_000;
+const SIGN_OUT_KEY = 'scout-shell-mismatch-sign-out';
 const EDGE_SIGN_IN_KEY = 'scout-shell-edge-sign-in';
 const ARRIVAL_SIGN_IN_KEY = 'scout-shell-arrival-sign-in';
-const ARRIVAL_SIGN_IN_BACKOFF_MS = 5 * 60_000;
+// One automatic sign-in and one automatic Sign out per tab in this time, in case the launchpad's
+// session keeps failing right after one.
+const AUTOMATIC_STEP_BACKOFF_MS = 5 * 60_000;
 const LEAVING_TTL_MS = 30_000;
 const MAX_OPEN_APPS = 3;
 // A sandboxed app keeps scripts, its own origin, forms, dialogs and downloads, but
@@ -68,6 +83,9 @@ const MENU_ITEM =
 const MENU_ICON = 'text-base text-slate-500 dark:text-slate-400';
 const MENU_MARGIN = 12;
 
+const claimStep = (key: string) =>
+  claimOnce(() => sessionStorage, key, AUTOMATIC_STEP_BACKOFF_MS, Date.now());
+
 function railItemClass(highlighted: boolean) {
   return `flex w-16 flex-col items-center gap-1 rounded-xl px-1 py-1.5 no-underline transition-colors cursor-pointer max-sm:w-full max-sm:flex-row max-sm:gap-3 max-sm:px-2 ${
     highlighted ? 'bg-slate-100 dark:bg-slate-800' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -76,19 +94,6 @@ function railItemClass(highlighted: boolean) {
 
 // Shown when Scout's session ends while the launchpad is open. Sign-in starts on the click, so
 // an attempt never sits waiting on a sign-in page until it has expired.
-// One sign-in without asking per tab every few minutes, in case the launchpad's session keeps
-// failing right after one.
-function claimArrivalSignIn(): boolean {
-  try {
-    const last = Number(sessionStorage.getItem(ARRIVAL_SIGN_IN_KEY) ?? 0);
-    if (Date.now() - last < ARRIVAL_SIGN_IN_BACKOFF_MS) return false;
-    sessionStorage.setItem(ARRIVAL_SIGN_IN_KEY, String(Date.now()));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function SessionEnded({ siteName, onSignIn }: { siteName: string; onSignIn: () => void }) {
   return (
     <div
@@ -116,6 +121,26 @@ function SessionEnded({ siteName, onSignIn }: { siteName: string; onSignIn: () =
           Sign in again
         </button>
       </div>
+    </div>
+  );
+}
+
+function AppNotReady({ app, onRetry }: { app: string; onRetry: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-slate-50 p-4 text-center dark:bg-slate-950"
+    >
+      <p className="text-sm text-slate-600 dark:text-slate-400">
+        Scout couldn&apos;t prepare {app}. Try again.
+      </p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-700"
+      >
+        Retry
+      </button>
     </div>
   );
 }
@@ -176,6 +201,7 @@ export default function ShellClient({
   siteName,
   docsUrl,
   notices,
+  clearsAppLogins,
   children,
 }: ShellClientProps) {
   const pathname = usePathname();
@@ -295,6 +321,7 @@ export default function ShellClient({
   // A reload goes through the edge's sign-in when its session is gone. The page that comes back
   // finishes the launchpad's own sign-in too, instead of asking a second time. So does the first
   // check while the tab is seen: whoever opened it is there, and has just come through the edge.
+  const signOutRef = useRef<() => void>(() => {});
   const afterEdgeSignIn = useRef(false);
   const firstLook = useRef(true);
   const reloadThroughEdge = useCallback(() => {
@@ -305,6 +332,17 @@ export default function ShellClient({
     }
     window.location.reload();
   }, []);
+
+  const [signInFailed, setSignInFailed] = useState(false);
+  const signInToLaunchpad = useCallback(async () => {
+    setSignInFailed(false);
+    const started = await startSignIn(clearsAppLogins).catch(() => false);
+    if (started === 'session') reloadThroughEdge();
+    else if (started !== true) {
+      setSignInFailed(started === 'failed');
+      askToSignIn();
+    }
+  }, [clearsAppLogins, reloadThroughEdge, askToSignIn]);
 
   // The edge's sign-in when its session is gone, else the launchpad's.
   const signInAgain = useCallback(async () => {
@@ -318,8 +356,8 @@ export default function ShellClient({
       reloadThroughEdge();
       return;
     }
-    signIn('keycloak', { callbackUrl: window.location.href });
-  }, [reloadThroughEdge]);
+    signInToLaunchpad();
+  }, [reloadThroughEdge, signInToLaunchpad]);
 
   // Scout's sessions can end while an app is open in a frame, where the sign-in
   // pages cannot render, so the top window checks and recovers (sessionRecovery).
@@ -335,16 +373,21 @@ export default function ShellClient({
     } catch {
       return;
     }
-    if (endedRef.current) return;
+    if (endedRef.current || signingOut.current) return;
     const recovery = sessionRecovery(response, justArrived);
     if (recovery === 'none') return;
-    if (recovery === 'ask' || (recovery === 'sign-in' && !claimArrivalSignIn())) {
+    if (recovery === 'sign-out') {
+      if (claimStep(SIGN_OUT_KEY)) signOutRef.current();
+      else askToSignIn();
+      return;
+    }
+    if (recovery === 'ask' || (recovery === 'sign-in' && !claimStep(ARRIVAL_SIGN_IN_KEY))) {
       askToSignIn();
       return;
     }
     if (recovery === 'sign-in') {
       endedRef.current = true;
-      signIn('keycloak', { callbackUrl: window.location.href });
+      signInToLaunchpad();
       return;
     }
     try {
@@ -355,7 +398,7 @@ export default function ShellClient({
       // Without storage there is no loop guard; recover anyway.
     }
     reloadThroughEdge();
-  }, [skipAuth, askToSignIn, reloadThroughEdge]);
+  }, [skipAuth, askToSignIn, reloadThroughEdge, signInToLaunchpad]);
 
   useEffect(() => {
     try {
@@ -377,13 +420,58 @@ export default function ShellClient({
     : sessionGate(status, Boolean(session), Boolean(lastSession.current));
   useEffect(() => {
     if (signingOut.current) return;
-    if (gate === 'sign-in') signIn('keycloak', { callbackUrl: window.location.href });
+    if (gate === 'sign-in') signInToLaunchpad();
     else if (
       gate === 'verify' ||
       (gate === 'shell' && (afterEdgeSignIn.current || document.visibilityState === 'visible'))
     )
       checkSession();
-  }, [gate, checkSession]);
+  }, [gate, checkSession, signInToLaunchpad]);
+
+  // An app opens only on a host that holds no login or storage of an earlier sign-in (ADR 0051).
+  const [access, setAccess] = useState<ShellAccess>(
+    clearsAppLogins && !skipAuth ? 'pending' : EVERY_APP,
+  );
+  const closeApps = useCallback(() => {
+    setAccess('pending');
+    setLoaded([]);
+  }, []);
+  const settledRef = useRef<(result: OpenResult) => void>(() => {});
+  const [queue] = useState(() => flowQueue((result) => settledRef.current(result)));
+  useEffect(() => {
+    settledRef.current = (result) => {
+      if (signingOut.current) return;
+      setAccess((current) => accessAfter(current, result));
+      if (result === 'session') checkSession();
+    };
+  }, [checkSession]);
+  const openApps = useCallback(() => clearFlow.openApps(setAccess), []);
+  const followApps = useCallback(() => clearFlow.followApps(setAccess), []);
+  useEffect(() => {
+    if (clearsAppLogins && !skipAuth && gate === 'shell') queue.run(openApps);
+  }, [clearsAppLogins, skipAuth, gate, queue, openApps]);
+  useEffect(() => {
+    if (!clearsAppLogins || skipAuth) return;
+    return onClearing(closeApps, () => {
+      closeApps();
+      if (!signingOut.current && !endedRef.current) queue.restart(followApps);
+    });
+  }, [clearsAppLogins, skipAuth, closeApps, queue, followApps]);
+
+  const activeAccess = active ? chipAccess(access, active.href) : 'open';
+  const unknownHost =
+    active && activeAccess === 'unknown' ? new URL(active.href).hostname : undefined;
+  useEffect(() => {
+    if (unknownHost) queue.run(() => clearFlow.openHost(unknownHost));
+  }, [unknownHost, access, queue]);
+
+  const loadedFor = useRef<string | undefined>(undefined);
+  const username = session?.user?.username;
+  useEffect(() => {
+    if (!clearsAppLogins) return;
+    loadedFor.current ??= username;
+    if (userChanged(loadedFor.current, username)) window.location.reload();
+  }, [clearsAppLogins, username]);
 
   // next-auth refetches its session in every tab when another tab signs in. A tab still asking
   // to sign in checks again then, and reloads with its apps once the launchpad's session works.
@@ -595,7 +683,7 @@ export default function ShellClient({
   const signOutOfScout = async () => {
     setMenu(null);
     signingOut.current = true;
-    await signOut({ redirect: false });
+    await startSignOut(clearsAppLogins);
     try {
       const response = await fetch('/api/signout', { method: 'POST' });
       const { redirectUrl } = await response.json();
@@ -609,10 +697,20 @@ export default function ShellClient({
     window.location.assign('/');
   };
 
+  useEffect(() => {
+    signOutRef.current = signOutOfScout;
+  });
+
   if (gate === 'wait' || gate === 'sign-in') {
     return (
       <div className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
-        <Spinner />
+        {signInFailed ? (
+          <AppNotReady app="your apps" onRetry={signInToLaunchpad} />
+        ) : ended ? (
+          <SessionEnded siteName={siteName} onSignIn={signInAgain} />
+        ) : (
+          <Spinner />
+        )}
       </div>
     );
   }
@@ -949,34 +1047,45 @@ export default function ShellClient({
       )}
 
       <main className="relative flex-1 overflow-hidden">
-        {opened.map(({ chip, src, load }) => (
-          <iframe
-            key={frameKey(chip.id, load)}
-            ref={(element) => {
-              if (element) frames.current.set(chip.id, element);
-              else frames.current.delete(chip.id);
+        {opened
+          .filter(({ chip }) => chipAccess(access, chip.href) === 'open')
+          .map(({ chip, src, load }) => (
+            <iframe
+              key={frameKey(chip.id, load)}
+              ref={(element) => {
+                if (element) frames.current.set(chip.id, element);
+                else frames.current.delete(chip.id);
+              }}
+              src={src}
+              data-load={load}
+              title={chip.title}
+              sandbox={chip.sandbox ? FRAME_SANDBOX : undefined}
+              allow={chip.crossOriginClipboard ? CROSS_ORIGIN_FRAME_ALLOW : FRAME_ALLOW}
+              aria-hidden={chip.id !== active?.id}
+              onLoad={() => {
+                const next = leaving.current.get(chip.id);
+                leaving.current.delete(chip.id);
+                if (next && Date.now() - next.at < LEAVING_TTL_MS) {
+                  setLocations((current) => ({ ...current, [chip.id]: next.address }));
+                }
+                markLoaded(frameKey(chip.id, load));
+                checkSession();
+              }}
+              className={`absolute inset-0 h-full w-full border-0 bg-white ${
+                chip.id === active?.id ? 'visible' : 'invisible'
+              }`}
+            />
+          ))}
+        {active && (activeAccess === 'blocked' || activeAccess === 'failed') && (
+          <AppNotReady
+            app={activeAccess === 'blocked' ? active.title : 'your apps'}
+            onRetry={() => {
+              setAccess(accessOnRetry);
+              queue.run(openApps);
             }}
-            src={src}
-            data-load={load}
-            title={chip.title}
-            sandbox={chip.sandbox ? FRAME_SANDBOX : undefined}
-            allow={chip.crossOriginClipboard ? CROSS_ORIGIN_FRAME_ALLOW : FRAME_ALLOW}
-            aria-hidden={chip.id !== active?.id}
-            onLoad={() => {
-              const next = leaving.current.get(chip.id);
-              leaving.current.delete(chip.id);
-              if (next && Date.now() - next.at < LEAVING_TTL_MS) {
-                setLocations((current) => ({ ...current, [chip.id]: next.address }));
-              }
-              markLoaded(frameKey(chip.id, load));
-              checkSession();
-            }}
-            className={`absolute inset-0 h-full w-full border-0 bg-white ${
-              chip.id === active?.id ? 'visible' : 'invisible'
-            }`}
           />
-        ))}
-        {active && !activeReady && (
+        )}
+        {active && !activeReady && activeAccess !== 'blocked' && activeAccess !== 'failed' && (
           <div className="absolute inset-0 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
             <Spinner />
           </div>
