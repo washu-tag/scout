@@ -30,14 +30,14 @@ RECONCILER_VARS = yaml.safe_load(
 HOST = "scout.example.org"
 
 
-def reconciler_var(name: str, password="pw"):
+def reconciler_var(name: str):
     """A var of the xnat_role_reconciler role's vars/main.yaml, its strings rendered for
-    the Job's login, a host and a password."""
+    the Job's login, a host and a fake password."""
     env = ar.environment()
     ctx = {
         "xnat_role_reconciler_xnat_username": setup.RECONCILER,
         "server_hostname": HOST,
-        "_xnat_role_reconciler_xnat_password": password,
+        "_xnat_role_reconciler_xnat_password": "pw",
     }
     ctx["_xnat_role_reconciler_login_path"] = env.from_string(
         RECONCILER_VARS["_xnat_role_reconciler_login_path"]

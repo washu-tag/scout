@@ -236,6 +236,8 @@ def http(
     if data is not None:
         req.add_header("Content-Type", content_type)
     try:
+        # The scheme is checked above.
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
         with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
             return resp.status, resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as err:
