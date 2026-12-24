@@ -143,3 +143,7 @@ The JSON value of auth.jupyterHubs and auth.appCookies.
 {{- end -}}
 {{- toJson .Values.auth.appCookies -}}
 {{- end }}
+
+{{- define "launchpad.excludedHosts" -}}
+{{- range .Values.clearLoginRoute.excludedHosts }} && !Host(`{{ . }}`){{ end -}}
+{{- end }}

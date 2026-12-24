@@ -1,0 +1,31 @@
+---
+- name: Set up the stand-ins ({{ case.name }})
+  ansible.builtin.include_tasks: fake-cluster.yaml
+  vars:
+    _cluster: "{{ {'objects': case.objects} }}"
+
+- name: Run the check ({{ case.name }})
+  vars:
+    launchpad_clear_login_route: '{{ case.route | default(true) }}'
+  block:
+    - name: Run the role's check ({{ case.name }})
+      ansible.builtin.include_role:
+        name: '{{ playbook_dir }}/../../../roles/launchpad'
+        tasks_from: require_background_routes
+        apply:
+          environment:
+            FAKE_K8S: '{{ _fake_k8s.path }}'
+    - name: Note that the check passed ({{ case.name }})
+      ansible.builtin.set_fact:
+        _message: ''
+  rescue:
+    - name: Keep the check's message ({{ case.name }})
+      ansible.builtin.set_fact:
+        _message: "{{ ansible_failed_result.msg | default('') ~ (ansible_failed_result.results | default([]) | selectattr('failed', 'defined') | selectattr('failed') | map(attribute='msg') | join(' ')) }}"
+
+- name: Require the expected outcome ({{ case.name }})
+  ansible.builtin.assert:
+    that: "(case.fails in _message) if _stops else (_message == '')"
+    fail_msg: '{{ case.name }}: got "{{ _message }}"'
+  vars:
+    _stops: '{{ case.fails is defined and not (ansible_check_mode and case.reported_by_a_preview | default(false)) }}'

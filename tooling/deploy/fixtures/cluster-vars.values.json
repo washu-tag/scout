@@ -32,6 +32,7 @@
   "keycloak_namespace": "scout-core",
   "keycloak_realm_name": "scout",
   "lake_bucket": "lake",
+  "launchpad_clear_app_logins": "true",
   "launchpad_imaging_group_description": "",
   "launchpad_imaging_group_title": "",
   "launchpad_notification_disabled_senders": "",

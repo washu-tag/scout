@@ -493,6 +493,8 @@ jobs:
           ansible-playbook -i localhost, tests/unit/roles/superset-trusted-ca.yaml
           export ANSIBLE_COLLECTIONS_PATH=tests/unit/collections
           ansible-playbook -i localhost, tests/unit/roles/app-api-ingress.yaml
+          ansible-playbook -i localhost, tests/unit/roles/launchpad-clear-app-logins.yaml
+          ansible-playbook -i localhost, --check tests/unit/roles/launchpad-clear-app-logins.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler-tasks.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-api.yaml
@@ -1309,6 +1311,9 @@ jobs:
         include:
           - side: analytics
             subdomains: superset,chat,keycloak,auth,minio,report-viewer
+            # Tiles of apps this side does not install: the launchpad clears these hosts too.
+            clear_hosts: jupyter
+            notebook_users: ''
             san_extra: ''
             # '+' runs playbooks concurrently (.github/scripts/run-playbooks.sh).
             # lake follows auth here: with SSO on, MinIO's IAM waits for Keycloak.
@@ -1318,6 +1323,9 @@ jobs:
           - side: notebooks
             # testuser.jupyter is the per-user singleuser pod ingress
             subdomains: jupyter,grafana,keycloak,auth,testuser.jupyter
+            clear_hosts: superset,minio
+            # Users of the browser tests; the launchpad clears each one's notebook host.
+            notebook_users: scout-authorized-ci-user,app-login-admin,app-login-next,app-login-member
             san_extra: ',DNS:*.jupyter.scout.test'
             playbooks: k3s traefik postgres valkey auth+lake trino jupyter+monitor+launchpad
             netpol_include: '--include trino-rw,opa-trino,trino-https,staging-guard,staging-guard-jupyter'
@@ -1327,6 +1335,8 @@ jobs:
         shell: bash
         env:
           SUBDOMAINS: ${{ matrix.subdomains }}
+          CLEAR_HOSTS: ${{ matrix.clear_hosts }}
+          NOTEBOOK_USERS: ${{ matrix.notebook_users }}
           SAN_EXTRA: ${{ matrix.san_extra }}
         run: |
           # Self-signed wildcard cert for *.scout.test (+ *.jupyter.scout.test on
@@ -1342,14 +1352,18 @@ jobs:
           {
             echo "127.0.0.1 scout.test"
             echo "127.0.0.1 nonexistent.scout.test"
-            for sub in $(echo "$SUBDOMAINS" | tr ',' ' '); do
+            for sub in $(echo "$SUBDOMAINS,$CLEAR_HOSTS" | tr ',' ' '); do
               echo "127.0.0.1 ${sub}.scout.test"
+            done
+            for user in $(echo "$NOTEBOOK_USERS" | tr ',' ' '); do
+              echo "127.0.0.1 ${user}.jupyter.scout.test"
             done
           } | sudo tee -a /etc/hosts
       - name: 'Prepare inventory.yaml'
         shell: bash
         env:
           MINIO_SSO: ${{ matrix.minio_sso }}
+          SIDE: ${{ matrix.side }}
         run: |
           NODE_IP=$(hostname -I | awk '{print $1}')
           echo "Node IP for CoreDNS: $NODE_IP"
@@ -1360,6 +1374,9 @@ jobs:
           if [ "$MINIO_SSO" = true ]; then
             yq -i '.k3s_cluster.vars.minio_oidc_enabled = true
               | .k3s_cluster.vars.minio_trust_traefik_ca = true' ansible/inventory.yaml
+          fi
+          if [ "$SIDE" = analytics ]; then
+            yq -i '.k3s_cluster.vars.launchpad_jupyter_hubs = []' ansible/inventory.yaml
           fi
           # CI isn't air-gapped, so the staging guard blocks a stand-in address
           # (started before the NetworkPolicy tests).
@@ -1591,7 +1608,7 @@ jobs:
           export KEYCLOAK_ADMIN_PASSWORD=$(yq '.k3s_cluster.vars.keycloak_bootstrap_admin_password' ../../ansible/inventory.yaml)
           npm ci
           npm run test:unit
-          specs=(authorization.spec.ts browser-restart.spec.ts app-api-routes.spec.ts)
+          specs=(authorization.spec.ts browser-restart.spec.ts app-api-routes.spec.ts app-login-follows-sign-in.spec.ts)
           if [ "$SIDE" = analytics ]; then specs+=(owui-iframe-seed.spec.ts); fi
           npx playwright test "${specs[@]}"
       - name: 'Auth playwright report'

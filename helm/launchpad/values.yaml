@@ -182,6 +182,20 @@ ingress:
   #    hosts:
   #      - chart-example.local
 
+# Traefik IngressRoute that sends /.scout/clear-login of every host directly under `host`, and of
+# every user's host of auth.jupyterHubs, to the launchpad. auth.clearAppLogins needs it wherever
+# Traefik is the edge; it changes nothing while auth.clearAppLogins is off.
+clearLoginRoute:
+  enabled: false
+  # The launchpad's host. Empty takes the first host of `ingress.hosts`.
+  host: ''
+  # Hosts that never get the route: Keycloak and oauth2-proxy.
+  excludedHosts: []
+  # Above every other router of an app host, such as the open-in-launchpad redirect (10000).
+  priority: 20000
+  entryPoints:
+    - websecure
+
 # Public (unauthenticated) route for /favicon.ico. The launchpad is behind the
 # oauth2-proxy ForwardAuth gate, which blocks /favicon.ico for logged-out
 # visitors so their browser tab shows no icon (issue #557). When enabled, an

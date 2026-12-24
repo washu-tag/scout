@@ -30,6 +30,24 @@ launchpad_imaging_group_description: ''
 # unless imaging is null, which removes the group.
 launchpad_groups: {}
 
+# Remove each app's own login before a user signs in, so that an app never opens as the
+# browser's previous user (ADR 0051).
+launchpad_clear_app_logins: true
+# The Traefik route that clearing needs on every app host.
+launchpad_clear_login_route: true
+# JupyterHubs whose logins to remove. A site without JupyterHub sets [].
+launchpad_jupyter_hubs:
+  - host: 'jupyter.{{ server_hostname }}'
+    basePath: /
+    userHosts: true
+# Login cookies on a path of their own, by host.
+launchpad_app_cookies: >-
+  {{ [{'host': 'chat.' ~ server_hostname, 'name': 'refresh_token', 'path': '/api/v1/auths'}]
+  if enable_chat | bool else [] }}
+# When clearing is turned on again after a time without it, set the current time, such as
+# "2027-01-15T14:30:00Z": browsers last cleared before then are cleared in full.
+launchpad_clear_markers_since: ''
+
 # On envs where Traefik serves a self-signed cert (CI), the launchpad's server
 # needs to trust it to reach Keycloak over HTTPS. Off on envs with public certs.
 launchpad_trust_traefik_ca: false

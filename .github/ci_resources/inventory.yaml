@@ -95,6 +95,16 @@ k3s_cluster:
     jupyter_singleuser_storage_size: 1Gi
     jupyter_prepuller_hook: false
     jupyter_trust_traefik_ca: true
+    # The default size reserves 2 CPUs and 4G, more than the runner has left.
+    jupyter_profiles:
+      - display_name: CI
+        slug: ci
+        default: true
+        kubespawner_override:
+          cpu_guarantee: 0.1
+          cpu_limit: 2
+          mem_guarantee: 256M
+          mem_limit: 2G
 
     # Postgres config
     postgres_user: scout
@@ -260,6 +270,7 @@ k3s_cluster:
 
     # Launchpad
     launchpad_nextauth_secret: cilaunchpadnextauthsecretvalue1
+    launchpad_clear_app_logins: true
 
     # Chat (Open WebUI + Ollama)
     enable_chat: true

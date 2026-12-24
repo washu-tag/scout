@@ -8,6 +8,7 @@ This document provides technical details about Scout's authentication and author
   - [Authentication Flow](#authentication-flow)
   - [Subdomain Routing](#subdomain-routing)
   - [Middleware Stack](#middleware-stack)
+  - [App Logins](#app-logins)
 - [Components](#components)
   - [Keycloak](#keycloak)
   - [OAuth2 Proxy](#oauth2-proxy)
@@ -84,6 +85,14 @@ Add this middleware stack to any new service ingress to enable authentication wi
 - MinIO console: `/api/` (the UI reads the JSON 401 to detect a lapsed login)
 - Grafana: `/api/`, `/apis/`; Superset: `/api/`, `/superset/explore_json/`; Temporal: `/api/`, `/auth/refresh` (an app page that is still open after its app login ended keeps sending requests, which must not end the Scout sign-in)
 - Open WebUI: `/api/`, `/ollama/`, `/openai/`, `/cache/` (the UI re-runs the OAuth login when its JWT is rejected)
+
+### App Logins
+
+Each app keeps a login of its own in the browser, which can outlive the Scout sign-in (OAuth2 Proxy and Keycloak). The launchpad removes the app logins before it signs a user in, at Sign out, and before it opens an app on a host where it has not yet removed the previous user's login (ADR 0051).
+
+To remove an app's login, the launchpad page sends a request to the clear route, the path `/.scout/clear-login` on the app's own host. Traefik sends this path to the launchpad on every host directly under `server_hostname` except those of Keycloak and OAuth2 Proxy, and on every user's notebook host (`<username>.jupyter.{server_hostname}`). The clear route has no middleware, because it must also answer when nobody is signed in. The launchpad chart renders it as an IngressRoute (`clearLoginRoute` in `helm/launchpad/values.yaml`). Its priority is above that of the `open-in-launchpad` IngressRoute, which redirects page loads of an app's host to the launchpad.
+
+A new service needs no launchpad setting when its host is directly under `server_hostname` and it has a launchpad tile. Two cases need a value of the launchpad chart: a login cookie with a `Path` other than `/` goes into `auth.appCookies` (Ansible: `launchpad_app_cookies`), and a host without a tile goes into `auth.clearHosts`, which has no Ansible variable.
 
 ## Components
 
@@ -406,6 +415,8 @@ Install the [Playwright Test for VS Code](https://playwright.dev/docs/getting-st
 **Unauthorized User** — signs in as a user with no `scout-user` group membership. All protected services/paths return 403 (Access Pending).
 
 **Authorized Non-Admin User** — signs in as a user in `scout-user` group (no admin roles) and verifies restrictions on admin-only pages.
+
+**Two users in one browser** (`app-login-follows-sign-in.spec.ts`) — a second user signs in after the first one signed out, let the sign-in expire or restarted the browser, and every app must show the second user. The spec creates its own users: `app-login-admin` and `app-login-next`, both members of `scout-admin`, and `app-login-member`. The spec removes the users' passwords and groups when it ends, and the global setup and teardown remove them too, so users that a killed run left enabled stay enabled only until the next run of any spec starts. From the machine that runs the browser, the host of every launchpad tile must resolve, also the host of a tile whose app is not installed, and so must each user's notebook host (`<username>.jupyter.<hostname>`): the launchpad keeps trying to clear a host that does not answer. The tests of this spec run in one worker also when `WORKERS` is above 1.
 
 #### Test Infrastructure
 
