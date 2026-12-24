@@ -236,8 +236,9 @@ flips it as below.
   `R_iam` with no password, and point the client's username at it:
   `CREATE ROLE R_iam LOGIN; GRANT R TO R_iam; GRANT rds_iam TO R_iam; ALTER ROLE R_iam SET role = 'R';`.
   Sessions then act as `R`, so objects stay owned by `R`. `R` keeps its password during the
-  cutover, so rollback is switching the client's username back to `R`. After the soak, retire
-  it ([below](#after-the-soak-retire-the-owners-password)).
+  cutover, so rollback is switching the client's username back to `R`. Keeping it is a
+  supported setup; a site that wants IAM-only access can retire it after the soak
+  ([optional](#optional-retire-the-owners-password)).
 - **Never grant `rds_iam` to a role the RDS master user is a member of** (the owner roles,
   typically), and never make the master a member of an `R_iam`. RDS makes any login role
   that reaches `rds_iam` through membership IAM-only, so the master would lose its password
@@ -315,7 +316,7 @@ patch to the `keycloak-instance` Flux Kustomization's `spec.patches`:
   any change to the Secret). The flip is then the patch alone, one `keycloak-instance`
   reconcile, and rollback is dropping it. Changing `username` in place instead can't land
   atomically with the patch: either alone fails the login, and `keycloak-instance`
-  (`wait: true`) and everything after it stall until both are in. Keep `password` until
+  (`wait: true`) and everything after it stall until both are in. Keep `password` at least until
   the cutover soaks.
 - To stage the flip, first apply the patch with `wrapperPlugins=` (empty) and without the
   `usernameSecret` and `passwordSecret` ops. That proves the driver swap,
@@ -368,7 +369,7 @@ then proves TLS on password auth too. If the site already sets `serviceAccount`,
 
 The pod rolls and its replacement logs in as `launchpad_iam`; the schema and its tables stay
 the owner's. **Rollback** is removing those two ops. Keep `url` and the owner's password
-login until the cutover soaks.
+login at least until the cutover soaks.
 
 - RDS checks a token only at login, so pooled connections and the `LISTEN` connection
   outlive its 15 minutes, and each new connection (a reconnect after a restart or failover
@@ -442,7 +443,7 @@ substituted).
 
 The changed `configOverrides` rolls the server and worker and re-runs the init Job as
 `superset_iam`; the dashboards Job uses it on its next run. **Rollback** is removing that
-op. Keep `DB_USER`/`DB_PASS` (the owner's password login) until the cutover soaks.
+op. Keep `DB_USER`/`DB_PASS` (the owner's password login) at least until the cutover soaks.
 
 - TLS is always `verify-full`. `DB_SSLROOTCERT` in `superset-env` moves the CA file from
   `/etc/rds/global-bundle.pem`. Tokens are minted in `AWS_REGION` (set by the EKS pod
@@ -472,7 +473,7 @@ web UI keeps `default`.
   and a missing CA ConfigMap leaves the hook pending until the HelmRelease times out; either
   way the running pods stay on the password. Every Temporal pod then restarts once for the
   new ServiceAccount. Rollback is `temporal_db_auth: password`; keep `temporal-db-secret`
-  until the cutover has soaked.
+  at least until the cutover has soaked.
 - Don't add `require_auth` to the stores' `connectAttributes`: IAM auth sends the token as a
   cleartext password over TLS.
 
@@ -522,7 +523,7 @@ and append to the `hive-db` Flux Kustomization's `spec.patches`:
 - `postgres_host` must be the instance endpoint, not a CNAME: `verify-full` checks the
   certificate's RDS hostnames, and the wrapper takes the token's region from it.
 - Rollback is reverting both. Keep the owners' passwords, `HIVE_METASTORE_PASSWORD` and
-  `superuser-secret` until the cutover soaks; then nothing in `${hive_namespace}` reads
+  `superuser-secret` at least until the cutover soaks; then nothing in `${hive_namespace}` reads
   `superuser-secret`.
 
 ### hl7log-extractor and hl7-transformer
@@ -625,12 +626,14 @@ while it writes statuses (or in the connection log, with `log_connections` on).
 RDS checks a token only at login, so the extractor's pooled connections outlive its 15
 minutes. Keep `DB_PASSWORD` in `postgres-secret` (the extractor's `secretKeyRef` isn't
 optional; after its flip the wrapper replaces it with a token) and the owner's password login
-until the cutover soaks.
+at least until the cutover soaks.
 
-### After the soak: retire the owner's password
-Each flip above keeps the owner's password as its rollback. Once a client has soaked on
-`R_iam`, retire the owner's password in three steps. The extractor and the transformer share
-one owner (`${postgres_user}`), so retire it only after both have flipped and soaked.
+### Optional: retire the owner's password
+Password login stays supported. Each flip above keeps the owner's password, and a site can
+keep it for good: as the rollback, or for a client or tool that can't use IAM tokens. A site
+that wants IAM-only access to an owner can retire its password after the soak, in three
+steps. The extractor and the transformer share one owner (`${postgres_user}`), so retire it
+only after both have flipped and soaked.
 
 1. **Stop handing out the password.** After retirement these Secrets need only:
 
