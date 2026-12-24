@@ -40,6 +40,17 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   `scout_env` and rejects either unless it follows the rule in
   `ansible/roles/scout_common/tasks/site_names.yaml`; an omitted or empty
   `product_name` is XNAT, and an omitted `launchpad_show_developer_credit` is true.
+  `launchpad_clear_app_logins` (`"true"` or `"false"`) makes the launchpad remove each
+  app's own login before a user signs in (ADR 0051); an omitted one is true on-prem and
+  false on aws. The bases list no JupyterHub, because this artifact installs none. When a
+  site runs a JupyterHub that the launchpad's values do not list, the launchpad does not
+  remove JupyterHub's login cookie, whose path is `/hub/`, and shows no error: the next
+  user of the same browser opens Notebooks as the previous user. An entry for a JupyterHub
+  that does not run is also wrong: the launchpad then fails to remove a login at every
+  change of user. A site that runs a JupyterHub therefore adds the hub, for example
+  `{host: jupyter.<server_hostname>, basePath: /, userHosts: true}` when each user's
+  notebook server has a host of its own, to the value
+  `auth.jupyterHubs` with a patch of the `launchpad` HelmRelease.
   `keycloak_fragment_reconciler_offered_app_views` is the app views every Pluggable
   App's principal may read: `ALL`, which Ansible defaults to, a
   comma-separated list, or empty for none. It is a cluster-var because it is site

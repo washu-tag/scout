@@ -1,0 +1,55 @@
+---
+- name: Require the clear route
+  ansible.builtin.assert:
+    quiet: true
+    that: launchpad_clear_login_route | bool
+    fail_msg: >-
+      launchpad_clear_app_logins needs launchpad_clear_login_route: without the route no app
+      opens after a change of user.
+
+# Without its background route, an app's old tab ends the next user's Scout sign-in.
+- name: Look up the Ingresses of the apps
+  kubernetes.core.k8s_info:
+    api_version: networking.k8s.io/v1
+    kind: Ingress
+    namespace: '{{ item }}'
+  loop:
+    - '{{ grafana_namespace }}'
+    - '{{ superset_namespace }}'
+    - '{{ scout_extractor_namespace }}'
+  register: _launchpad_app_ingresses
+
+- name: Require the background route of each installed app
+  ansible.builtin.assert:
+    quiet: true
+    that: _pages | length == 0 or item.route in _names
+    fail_msg: >-
+      launchpad_clear_app_logins needs the Ingress {{ item.route }}. Run
+      `make {{ item.target }}` first, or set launchpad_clear_app_logins to false.
+  # In a --check run, the role that adds an app's Ingress has only reported it.
+  ignore_errors: '{{ ansible_check_mode }}'
+  vars:
+    _found: "{{ (_launchpad_app_ingresses.results | selectattr('item', 'equalto', item.namespace) | first).resources }}"
+    _names: "{{ _found | map(attribute='metadata.name') | list }}"
+    _pages: >-
+      {{ _found
+      | rejectattr('metadata.name', 'equalto', item.route)
+      | selectattr('spec.rules', 'search', "'" ~ item.app ~ '\.' ~ (server_hostname | regex_escape) ~ "'")
+      | selectattr('metadata.annotations', 'defined')
+      | selectattr('metadata.annotations', 'search', 'oauth2-proxy-error')
+      | list }}
+  loop:
+    - app: grafana
+      namespace: '{{ grafana_namespace }}'
+      route: grafana-api
+      target: install-monitor
+    - app: superset
+      namespace: '{{ superset_namespace }}'
+      route: superset-api
+      target: install-superset
+    - app: temporal
+      namespace: '{{ scout_extractor_namespace }}'
+      route: temporal-web-api
+      target: install-orchestrator
+  loop_control:
+    label: '{{ item.app }}'

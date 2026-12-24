@@ -94,3 +94,88 @@ def test_incomplete_settings_do_not_render(tmp_path, auth, message):
     result = template(tmp_path, auth)
     assert result.returncode != 0
     assert message in result.stderr
+
+
+ROUTE = {
+    "enabled": True,
+    "host": "scout.example.com",
+    "excludedHosts": ["keycloak.scout.example.com", "auth.scout.example.com"],
+}
+PATH = "Path(`/.scout/clear-login`) && (Method(`GET`) || Method(`POST`))"
+
+
+def render(tmp_path, values):
+    path = tmp_path / "values.yaml"
+    path.write_text(yaml.safe_dump({**BASE, **values}))
+    return subprocess.run(
+        ["helm", "template", "t", "helm/launchpad", "-n", "core", "-f", str(path)],
+        capture_output=True,
+        text=True,
+    )
+
+
+def clear_routes(tmp_path, values):
+    result = render(tmp_path, values)
+    assert result.returncode == 0, result.stderr
+    return [
+        d
+        for d in yaml.safe_load_all(result.stdout)
+        if d and d["kind"] == "IngressRoute"
+    ]
+
+
+@pytest.mark.parametrize("enabled", [False, "false"])
+def test_no_clear_route_unless_enabled(tmp_path, enabled):
+    assert clear_routes(tmp_path, {}) == []
+    route = {**ROUTE, "enabled": enabled}
+    assert clear_routes(tmp_path, {"clearLoginRoute": route}) == []
+
+
+@pytest.mark.parametrize("enabled", [True, "true"])
+def test_clear_route_of_the_app_hosts(tmp_path, enabled):
+    (route,) = clear_routes(
+        tmp_path, {"clearLoginRoute": {**ROUTE, "enabled": enabled}}
+    )
+    assert route["metadata"]["name"] == "t-launchpad-clear-login"
+    assert route["spec"]["entryPoints"] == ["websecure"]
+    assert route["spec"]["tls"] == {}
+    (rule,) = route["spec"]["routes"]
+    assert rule == {
+        "kind": "Rule",
+        "match": "HostRegexp(`^[a-z0-9-]+\\.scout\\.example\\.com$`)"
+        " && !Host(`keycloak.scout.example.com`) && !Host(`auth.scout.example.com`)"
+        f" && {PATH}",
+        "priority": 20000,
+        "services": [{"name": "t-launchpad", "port": 3000}],
+    }
+
+
+def test_clear_route_of_the_hosts_per_user(tmp_path):
+    hubs = [
+        {"host": "jupyter.scout.example.com", "basePath": "/", "userHosts": True},
+        {"host": "hub.scout.example.com", "basePath": "/", "userHosts": False},
+    ]
+    values = {"clearLoginRoute": ROUTE, "auth": {"jupyterHubs": hubs}}
+    (route,) = clear_routes(tmp_path, values)
+    apps, users = route["spec"]["routes"]
+    assert users == {
+        **apps,
+        "match": f"HostRegexp(`^[a-z0-9-]+\\.jupyter\\.scout\\.example\\.com$`) && {PATH}",
+    }
+
+
+def test_clear_route_takes_the_host_of_the_ingress(tmp_path):
+    values = {
+        "clearLoginRoute": {"enabled": True},
+        "ingress": {"hosts": [{"host": "home.example.com", "paths": []}]},
+    }
+    (route,) = clear_routes(tmp_path, values)
+    assert r"\.home\.example\.com$" in route["spec"]["routes"][0]["match"]
+
+
+def test_clear_route_without_a_host_does_not_render(tmp_path):
+    result = render(
+        tmp_path, {"clearLoginRoute": {"enabled": True}, "ingress": {"hosts": []}}
+    )
+    assert result.returncode != 0
+    assert "clearLoginRoute.enabled needs clearLoginRoute.host" in result.stderr

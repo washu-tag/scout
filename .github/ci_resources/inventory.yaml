@@ -258,6 +258,7 @@ k3s_cluster:
 
     # Launchpad
     launchpad_nextauth_secret: cilaunchpadnextauthsecretvalue1
+    launchpad_clear_app_logins: true
 
     # Chat (Open WebUI + Ollama)
     enable_chat: true

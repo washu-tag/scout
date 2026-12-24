@@ -138,3 +138,11 @@ export async function readUser(
   const user = await username(JSON.parse(answer.json), page, app);
   return user ? { user } : { nobody: 'the answer names no user' };
 }
+
+/** Open the app as a person does: in the launchpad's own frame, after the launchpad has cleared it. */
+export async function openInLaunchpad(page: Page, app: string): Promise<void> {
+  const { path } = appNamed(app);
+  await page.goto(
+    `https://${process.env.SCOUT_HOSTNAME}/open/${app}.${process.env.SCOUT_HOSTNAME}${path}`,
+  );
+}

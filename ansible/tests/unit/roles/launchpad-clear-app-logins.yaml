@@ -1,0 +1,113 @@
+---
+# Run from ansible/ with ANSIBLE_COLLECTIONS_PATH=tests/unit/collections, so that
+# kubernetes.core is the stand-in collection. Run a second time with --check: a preview
+# only reports a missing background route, because the role that adds the Ingress has
+# only reported the Ingress too.
+- name: Verify what the launchpad role requires before it clears app logins
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    server_hostname: scout.example.com
+    grafana_namespace: monitoring
+    superset_namespace: analytics
+    scout_extractor_namespace: extractor
+    grafana:
+      &grafana {
+        kind: Ingress,
+        metadata:
+          {
+            name: grafana,
+            annotations:
+              {
+                traefik.ingress.kubernetes.io/router.middlewares: kube-system-oauth2-proxy-error@kubernetescrd,
+              },
+          },
+        spec: { rules: [{ host: grafana.scout.example.com }] },
+      }
+    superset:
+      &superset {
+        kind: Ingress,
+        metadata:
+          {
+            name: superset,
+            annotations:
+              {
+                traefik.ingress.kubernetes.io/router.middlewares: kube-system-oauth2-proxy-error@kubernetescrd,
+              },
+          },
+        spec: { rules: [{ host: superset.scout.example.com }] },
+      }
+    temporal: &temporal
+      kind: Ingress
+      metadata:
+        name: temporal-web
+        annotations:
+          traefik.ingress.kubernetes.io/router.middlewares: kube-system-oauth2-proxy-error@kubernetescrd
+      spec: { rules: [{ host: temporal.scout.example.com }] }
+    temporal_without_sign_in:
+      &temporal_without_sign_in {
+        kind: Ingress,
+        metadata: { name: temporal-web },
+        spec: { rules: [{ host: temporal.scout.example.com }] },
+      }
+    other:
+      &other {
+        kind: Ingress,
+        metadata: { name: prometheus },
+        spec: { rules: [{ host: prometheus.scout.example.com }] },
+      }
+  tasks:
+    - name: Run the role's check against each cluster
+      ansible.builtin.include_tasks: launchpad-clear-app-logins-case.yaml
+      loop:
+        - name: no app installed
+          objects: { Ingress/monitoring/prometheus: *other }
+        - name: every app with its background route
+          objects:
+            Ingress/monitoring/grafana: *grafana
+            Ingress/monitoring/grafana-api:
+              { kind: Ingress, metadata: { name: grafana-api }, spec: { rules: [] } }
+            Ingress/analytics/superset: *superset
+            Ingress/analytics/superset-api:
+              { kind: Ingress, metadata: { name: superset-api }, spec: { rules: [] } }
+            Ingress/extractor/temporal-web: *temporal
+            Ingress/extractor/temporal-web-api:
+              { kind: Ingress, metadata: { name: temporal-web-api }, spec: { rules: [] } }
+        - name: Temporal without a sign-in of its own
+          objects: { Ingress/extractor/temporal-web: *temporal_without_sign_in }
+        - name: Grafana without
+          objects: { Ingress/monitoring/grafana: *grafana }
+          fails: make install-monitor
+          reported_by_a_preview: true
+        - name: Superset without
+          objects: { Ingress/analytics/superset: *superset }
+          fails: make install-superset
+          reported_by_a_preview: true
+        - name: Temporal without
+          objects: { Ingress/extractor/temporal-web: *temporal }
+          fails: make install-orchestrator
+          reported_by_a_preview: true
+        - name: no clear route
+          objects: {}
+          route: false
+          fails: launchpad_clear_login_route
+      loop_control:
+        loop_var: case
+        label: '{{ case.name }}'
+
+    - name: Require the check before the release, only while clearing is on
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _tasks.index(_check) < _tasks.index(_deploy)
+          - _check['ansible.builtin.include_tasks'] == 'require_background_routes.yaml'
+          - _check.when == 'launchpad_clear_app_logins | bool'
+          - _defaults.launchpad_clear_app_logins is true
+          - _defaults.launchpad_clear_login_route is true
+      vars:
+        _role: '{{ playbook_dir }}/../../../roles/launchpad'
+        _tasks: "{{ lookup('file', _role ~ '/tasks/deploy.yaml') | from_yaml }}"
+        _defaults: "{{ lookup('file', _role ~ '/defaults/main.yaml') | from_yaml }}"
+        _check: "{{ _tasks | selectattr('name', 'equalto', 'Require the routes that clearing app logins needs') | first }}"
+        _deploy: "{{ _tasks | selectattr('name', 'equalto', 'Deploy Launchpad') | first }}"

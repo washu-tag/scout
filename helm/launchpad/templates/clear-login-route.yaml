@@ -1,0 +1,41 @@
+{{- /*
+Sends /.scout/clear-login of every app host to the launchpad, which removes that host's app
+logins there (ADR 0051). No middleware: the path must answer when nobody is signed in.
+*/ -}}
+{{- if eq (toString .Values.clearLoginRoute.enabled) "true" -}}
+{{- $route := .Values.clearLoginRoute -}}
+{{- $host := $route.host -}}
+{{- if and (not $host) .Values.ingress.hosts -}}
+{{- $host = (first .Values.ingress.hosts).host -}}
+{{- end -}}
+{{- if not $host -}}
+{{- fail "clearLoginRoute.enabled needs clearLoginRoute.host or an entry of ingress.hosts" -}}
+{{- end -}}
+{{- $request := "Path(`/.scout/clear-login`) && (Method(`GET`) || Method(`POST`))" -}}
+{{- $label := "^[a-z0-9-]+\\." -}}
+{{- $rules := list (printf "HostRegexp(`%s%s$`)%s && %s" $label ($host | replace "." "\\.") (include "launchpad.excludedHosts" .) $request) -}}
+{{- range .Values.auth.jupyterHubs -}}
+{{- if .userHosts -}}
+{{- $rules = append $rules (printf "HostRegexp(`%s%s$`) && %s" $label (.host | replace "." "\\.") $request) -}}
+{{- end -}}
+{{- end -}}
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ include "launchpad.fullname" . }}-clear-login
+  labels:
+    {{- include "launchpad.labels" . | nindent 4 }}
+spec:
+  entryPoints:
+    {{- toYaml $route.entryPoints | nindent 4 }}
+  routes:
+    {{- range $rules }}
+    - kind: Rule
+      match: {{ . | quote }}
+      priority: {{ $route.priority }}
+      services:
+        - name: {{ include "launchpad.fullname" $ }}
+          port: {{ $.Values.service.port }}
+    {{- end }}
+  tls: {}
+{{- end }}
