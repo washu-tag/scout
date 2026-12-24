@@ -1,0 +1,16 @@
+# The gpu-operator release's site-changeable values, as ansible/roles/gpu-operator sets them
+# (gpu_operator_values): the toolkit's paths to k3s's containerd. A site overrides them in
+# gpu-operator-site-values; lists replace rather than merge.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gpu-operator-defaults
+  namespace: '${scout_operators_namespace}'
+data:
+  values.yaml: |
+    toolkit:
+      env:
+        - name: CONTAINERD_CONFIG
+          value: /var/lib/rancher/k3s/agent/etc/containerd/config.toml
+        - name: CONTAINERD_SOCKET
+          value: /run/k3s/containerd/containerd.sock

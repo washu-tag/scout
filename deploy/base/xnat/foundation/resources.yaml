@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: '${xnat_namespace}'
+  # Holds XNAT's database and archive; never cascade-delete it.
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: nrgxnat
+  namespace: '${xnat_namespace}'
+spec:
+  type: oci
+  interval: 1h
+  url: oci://ghcr.io/nrgxnat/charts
+---
+# The role reconciler's chart (Scout-owned, ADR 0030).
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: scout-charts
+  namespace: '${xnat_namespace}'
+spec:
+  type: oci
+  interval: 1h
+  url: oci://ghcr.io/washu-tag/charts

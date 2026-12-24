@@ -23,20 +23,30 @@ import re
 import sys
 from pathlib import Path
 
-from gen_cluster_vars import yaml_double_quoted
+from gen_cluster_vars import (
+    component_contract,
+    component_lists,
+    unmet,
+    unrequired,
+    yaml_double_quoted,
+)
 
 _REPO = Path(__file__).resolve().parents[2]
 DEFAULT_REQUIRED = _REPO / "deploy" / "required-secret-values.txt"
 
 # One set for every value, safe in the single-quoted templates, the realm JSON and the
 # sourced config.env. The superset chart and the launchpad-db-secret template paste
-# URL_VALUES into redis:// and postgresql:// URLs, so those also leave out + / =.
+# URL_VALUES into redis:// and postgresql:// URLs (report-viewer-env's,
+# data-explorer-database's and open-webui-secrets' too), so those also leave out + / =.
 SAFE_CHARS = re.compile(r"[A-Za-z0-9._~+/=-]+")
 URL_CHARS = re.compile(r"[A-Za-z0-9._~-]+")
 URL_VALUES = {
     "valkey_password",
     "superset_postgres_password",
     "launchpad_postgres_password",
+    "open_webui_postgres_password",
+    "report_viewer_db_password",
+    "data_explorer_db_password",
 }
 
 # ansible/inventory.example.yaml placeholders, never real credentials (its generated
@@ -57,8 +67,16 @@ FIXED_NAMES = {
     "hive_postgres_user": "hive",
     "hive_readonly_postgres_user": "hive_readonly",
     "keycloak_postgres_user": "keycloak",
+    "open_webui_postgres_user": "openwebui",
+    "open_webui_database": "openwebui",
     "superset_postgres_user": "superset",
     "superset_database": "superset",
+    "report_viewer_db_user": "report_viewer",
+    "report_viewer_database": "report_viewer",
+    "data_explorer_db_user": "data_explorer",
+    "data_explorer_database": "data_explorer",
+    "xnat_postgres_user": "xnat",
+    "xnat_postgres_db": "xnat",
 }
 
 
@@ -121,6 +139,9 @@ def value_problems(key: str, value: str) -> list:
         out.append("is shorter than {} characters".format(min_length(key)))
     if key == "oauth2_proxy_cookie_secret" and not cookie_secret_ok(value):
         out.append("must be 16, 24 or 32 bytes, raw or base64url-encoded")
+    # XNAT 1.10.1 takes a 64-hex-digit default password for a hash and stores it as is.
+    if key == "xnat_admin_password" and re.fullmatch(r"[0-9A-Fa-f]{64}", value):
+        out.append("may not be 64 hex digits, which XNAT reads as a password hash")
     return out
 
 
@@ -246,6 +267,12 @@ def main(argv=None) -> None:
         "--name", default="scout-secret-values", help="Secret metadata.name"
     )
     ap.add_argument(
+        "--component",
+        action="append",
+        default=[],
+        help="an optional component the site enables (deploy/components/<name>); repeatable",
+    )
+    ap.add_argument(
         "--namespace", default="flux-system", help="Secret metadata.namespace"
     )
     ap.add_argument(
@@ -260,11 +287,17 @@ def main(argv=None) -> None:
         values = load_json(args.values)
         cluster_vars = load_json(args.cluster_vars_values)
         contract = load_contract(args.required_secret_values)
+        for path in component_lists(args.required_secret_values, args.component):
+            contract.update(load_contract(path))
+        cv_list = Path(args.required_secret_values).with_name("required-vars.txt")
+        _, rules = component_contract(cv_list, args.component)
     except (OSError, ValueError) as exc:
         sys.stderr.write("cannot read the inputs: {}\n".format(exc))
         raise SystemExit(1)
 
     problems, warnings = validate(values, cluster_vars, contract)
+    problems += unmet({k: str(v) for k, v in cluster_vars.items()}, rules)
+    problems += unrequired(args.required_secret_values, args.component)
     for w in warnings:
         sys.stderr.write("warning: {}\n".format(w))
     if problems:

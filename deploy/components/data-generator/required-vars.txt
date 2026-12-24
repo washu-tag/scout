@@ -1,0 +1,3 @@
+# The data-generator component's cluster-vars (deploy/README.md, "Optional components").
+data_generator_output default=/beegfs/shared/data-generator
+data_generator_workspace default=/beegfs/shared/data-generator-input

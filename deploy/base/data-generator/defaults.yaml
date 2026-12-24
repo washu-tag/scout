@@ -1,0 +1,25 @@
+# The data-generator release's site-changeable values, as ansible/roles/data-generator sets
+# them. A site overrides them in data-generator-site-values; lists replace rather than merge.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: data-generator-defaults
+  namespace: '${scout_data_namespace}'
+data:
+  values.yaml: |
+    replicaCount: 1
+    resources:
+      requests:
+        cpu: 1
+        memory: 4Gi
+      limits:
+        memory: 16Gi
+    javaToolOptions: '-XX:MaxRAMPercentage=75.0'
+    # The node directories it reads and writes; the chart mounts them at /data and /output.
+    volumes:
+      - name: data
+        hostPath:
+          path: ${data_generator_workspace}
+      - name: output
+        hostPath:
+          path: ${data_generator_output}

@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# For a plain kustomize build only: the chat Kustomization's targetNamespace sets the
+# namespace, since scout-knowledge opts out of substitution.
+namespace: '${scout_analytics_namespace}'
+resources:
+  - release.yaml
+  - launchpad.yaml
+  # The role's values, CSP Middleware and the scout-knowledge ConfigMap, generated from
+  # ansible/roles/open-webui and scout-knowledge/ by tooling/deploy/gen_chat_files.py
+  # (validate-deploy fails while it is stale).
+  - files

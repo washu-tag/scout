@@ -1,3 +1,4 @@
+{{- include "xnat-role-reconciler.checkKeys" . }}
 {{- $credentialDir := "/var/run/secrets/xnat-role-reconciler" }}
 apiVersion: apps/v1
 kind: Deployment

@@ -29,29 +29,41 @@ EXPECTED_CHART_PLACEHOLDERS = {
     "temporal-bootstrap",
     "hl7log-extractor",
     "hl7-transformer",
+    "hl7-listener",
     "scout-opa",
     "hive-metastore",
     "scout-dashboards",
     "keycloak-config-cli",
     "keycloak-fragment-reconciler",
     "launchpad",
+    "open-webui-bootstrap",
+    "report-viewer",
+    "xnat-role-reconciler",
+    "data-explorer",
 }
 
 # Every washu-tag values.image in deploy/base, by owning component. Counted,
 # because a component may carry more than one (superset: server + dashboards).
 EXPECTED_IMAGE_VALUES_TAGS = {
+    "hl7-listener": 1,
     "hl7-transformer": 1,
     "hl7log-extractor": 1,
     "hive-metastore": 1,
     "keycloak-fragment-reconciler": 1,
     "superset": 2,
     "launchpad": 1,
+    "report-viewer": 1,
+    "scout-notebook": 1,
+    "xnat-role-reconciler": 1,
+    "data-explorer": 1,
 }
 
 # Every washu-tag image literal written inline rather than through values.image.
 EXPECTED_INLINE_IMAGES = {
     "hl7-transformer": 1,
     "keycloak": 1,
+    # The xnat-setup Job runs its script on this image.
+    "keycloak-fragment-reconciler": 1,
 }
 
 
@@ -203,6 +215,28 @@ def test_scout_chart_sources_pin_haul_bytes_in_the_existing_owner(haul, copy_dep
         assert "chart" not in release["spec"]
 
 
+def test_component_chart_source_stays_out_of_base_foundations(haul, copy_deploy):
+    """A base foundation waits on its sources, so it must not carry a component's chart
+    (a site mirroring only what it enables would stall); a component whose owner is its
+    own keeps it there."""
+    images, charts = haul
+    stamp_tree(copy_deploy, images, charts, "12345678")
+
+    def charts_in(rel):
+        return {
+            d["metadata"]["labels"]["scout.xnat.org/chart"]
+            for d in yaml.safe_load_all((copy_deploy / rel).read_text())
+            if isinstance(d, dict) and d.get("kind") == "OCIRepository"
+        }
+
+    assert charts_in("base/hl7-listener/listener/release.yaml") == {"hl7-listener"}
+    assert charts_in("base/chat/server/release.yaml") == {"open-webui-bootstrap"}
+    assert "xnat-role-reconciler" in charts_in("base/xnat/foundation/resources.yaml")
+    for foundation in ("scout-extractor-foundation", "scout-analytics-foundation"):
+        found = charts_in(f"base/{foundation}/resources.yaml")
+        assert not found & {"hl7-listener", "open-webui-bootstrap"}, foundation
+
+
 def test_mutating_chart_tag_cannot_retarget_stamped_config(haul, copy_deploy):
     images, charts = haul
     stamp_tree(copy_deploy, images, charts, "12345678")
@@ -296,6 +330,34 @@ def test_verify_clean_catches_reordered_residual(tmp_path):
     )
     problems = verify_clean(tmp_path)
     assert any("latest" in p for p in problems)
+
+
+def test_name_tag_image_stamped_and_verified(tmp_path, haul):
+    """jupyterhub spells singleuser.image as `name:` + `tag:`; it stamps like
+    `repository:`, a residual one fails verify_clean, and a plain `name:` (no `tag:`
+    sibling) is not an image."""
+    images, charts = haul
+    base = tmp_path / "base" / "jh"
+    base.mkdir(parents=True)
+    original = (
+        "metadata:\n"
+        "  name: ghcr.io/washu-tag/not-an-image\n"
+        "spec:\n"
+        "  values:\n"
+        "    singleuser:\n"
+        "      image:\n"
+        "        name: ghcr.io/washu-tag/scout-notebook\n"
+        "        tag: latest\n"
+    )
+    (base / "r.yaml").write_text(original)
+    assert any("not digest-pinned: latest" in p for p in verify_clean(tmp_path))
+    stamps = stamp_tree(tmp_path, images, charts, "0")
+    assert [(s.kind, s.name) for s in stamps] == [
+        ("image-values-tag", "scout-notebook")
+    ]
+    text = (base / "r.yaml").read_text()
+    assert "tag: '" + images["scout-notebook"] + "'" in text
+    assert verify_clean(tmp_path) == []
 
 
 def test_sequence_first_key_inline_image(tmp_path, haul):
