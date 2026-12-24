@@ -92,6 +92,11 @@ spec:
         login: true
         passwordSecret:
           name: cnpg-role-temporal
+      - name: report_viewer
+        ensure: present
+        login: true
+        passwordSecret:
+          name: cnpg-role-report-viewer
 ---
 apiVersion: v1
 kind: Service
@@ -109,7 +114,7 @@ spec:
 # App databases. databaseReclaimPolicy: retain so a pruned/deleted Database CR
 # never drops a PHI-bearing database. Reconciler retries until its owner role
 # (above) exists; postgres-ready's health gate (modes/on-prem/postgres.yaml) blocks
-# dependents until all six report status.applied. Must live in the Cluster's
+# dependents until every one reports status.applied. Must live in the Cluster's
 # namespace (spec.cluster is a LocalObjectReference), not the app bases.
 apiVersion: postgresql.cnpg.io/v1
 kind: Database
@@ -189,5 +194,20 @@ spec:
     name: '${postgres_cluster_name}'
   name: temporal_visibility
   owner: temporal
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# report-viewer's saved searches (Ansible: create_db_with_owner). Postgres 15+ makes the
+# owner own the public schema (pg_database_owner), which Ansible's ALTER SCHEMA did.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: report-viewer
+  namespace: '${postgres_cluster_namespace}'
+spec:
+  cluster:
+    name: '${postgres_cluster_name}'
+  name: report_viewer
+  owner: report_viewer
   ensure: present
   databaseReclaimPolicy: retain

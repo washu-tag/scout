@@ -37,6 +37,9 @@ SQ = "${sq}"
 # (with the key in a secretKey/existingSecretKey sibling), or lists of {name}.
 SECRET_KEY_SUFFIXES = ("secret", "secretname", "secretref", "secretkeyref", "secrets")
 SIBLING_KEYS = ("secretKey", "existingSecretKey")
+# A string under such a key names a Secret only if it is an object name; Grafana's
+# `client_secret: $__file{/etc/secrets/...}` provider values are not.
+OBJECT_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?")
 
 
 def flux_files(mode: str) -> list:
@@ -281,6 +284,7 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
     """Every (namespace, name[, key]) a base on the on-prem Flux paths references is
     provided, and every template has a consumer."""
     refs = collections.defaultdict(set)  # (ns, name) -> {(key or None, where)}
+    required = set()  # refs not marked optional, which something must provide
     provided, configmaps, helmreleases = set(), {}, []
 
     def ns_of(d):
@@ -289,8 +293,11 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
             ns = d["spec"].get("targetNamespace") or ns
         return subst(ns, cluster_vars)
 
-    def ref(ns, name, key, where):
-        refs[(ns, subst(name, cluster_vars))].add((key, where))
+    def ref(ns, name, key, where, optional=False):
+        ident = (ns, subst(name, cluster_vars))
+        refs[ident].add((key, where))
+        if not optional:
+            required.add(ident)
 
     def walk(node, ns, where):
         if isinstance(node, list):
@@ -306,12 +313,14 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
                     and not v.get("optional")
                 ):
                     ref(ns, v["name"], v.get("key"), where)
-                elif isinstance(v, str) and v:
+                elif isinstance(v, str) and OBJECT_NAME.fullmatch(
+                    subst(v, cluster_vars)
+                ):
                     key = next(
                         (node[s] for s in SIBLING_KEYS if isinstance(node.get(s), str)),
                         None,
                     )
-                    ref(ns, v, key, where)
+                    ref(ns, v, key, where, optional=node.get("optional") is True)
                 elif isinstance(v, list):
                     for item in v:
                         if isinstance(item, dict) and isinstance(item.get("name"), str):
@@ -335,9 +344,12 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
                 if d["kind"] == "HelmRelease":
                     helmreleases.append((ns, d, where))
                 walk(d, ns, where)
-    # Helm values a HelmRelease reads through valuesFrom (the per-mode edge ConfigMaps).
+    # Helm values a HelmRelease reads through valuesFrom: a Secret's key directly, a
+    # ConfigMap's (the per-mode edge ConfigMaps) by the Secret refs in its values.
     for ns, hr, where in helmreleases:
         for src in hr["spec"].get("valuesFrom", []):
+            if src["kind"] == "Secret" and not src.get("optional"):
+                ref(ns, src["name"], src.get("valuesKey", "values.yaml"), where)
             data = configmaps.get((ns, subst(src["name"], cluster_vars)))
             if src["kind"] == "ConfigMap" and data and not src.get("targetPath"):
                 walk(
@@ -359,7 +371,7 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
                 for key, where in sorted(uses, key=str)
                 if key and key not in templated[ident]
             ]
-        elif ident not in provided:
+        elif ident not in provided and ident in required:
             where = min(w for _, w in uses)
             problems.append(
                 "{}/{} is referenced on-prem but nothing provides it ({})".format(

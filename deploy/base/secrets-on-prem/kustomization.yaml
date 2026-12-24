@@ -13,3 +13,4 @@ resources:
   - scout-extractor.yaml
   - scout-analytics.yaml
   - oauth2-proxy.yaml
+  - scout-monitoring.yaml

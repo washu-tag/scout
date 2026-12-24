@@ -1,0 +1,35 @@
+# Flux Kustomization for JupyterHub (Phase 3 DAG). Source OCIRepository scout-config
+# + cluster-vars for ${...} subst; dependsOn reproduces Ansible order: the realm's
+# jupyterhub client, trino-ro for notebook queries, the frame-location extension the
+# notebooks mount, and the jupyterhub-secrets Secret (secrets-ready; on aws the site's
+# ExternalSecret). Not a dependsOn of either edge, so an image pull can't hold them up.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: jupyter
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/jupyter
+  # The base's file ConfigMaps opt out of substitution (literal $ in shell/JS/TOML), so
+  # their ${scout_analytics_namespace} would stay literal. targetNamespace sets every
+  # object's namespace at build time, before substitution; the site root substitutes it
+  # here, as for keycloak.
+  targetNamespace: ${scout_analytics_namespace}
+  prune: true
+  wait: true
+  # Above the HelmRelease's 15m, which covers the prePuller hook's image pulls.
+  timeout: 20m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  dependsOn:
+    - name: scout-analytics-foundation
+    - name: secrets-ready
+    - name: keycloak-realm
+    - name: trino-ro
+    - name: launchpad-frame-location

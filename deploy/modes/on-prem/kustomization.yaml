@@ -2,7 +2,8 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # on-prem mode-specific Flux set (ADR 0035): the Secret templates (named secrets-ready so
 # secret consumers wait on them), real MinIO (tenant named storage-ready so lake consumers
-# wait on it), oauth2-proxy, the launchpad's notices database, + the Traefik forwardAuth edge.
+# wait on it), oauth2-proxy, the launchpad's notices database, the Traefik forwardAuth edge, +
+# the in-cluster monitoring stack (aws sites bring their own observability).
 # Site-reconciled via ./modes/on-prem, a sibling of the shared deploy/flux/. Counterpart: ../aws.
 resources:
   - secrets.yaml
@@ -11,3 +12,4 @@ resources:
   - launchpad-db.yaml
   - oauth2-proxy.yaml
   - edge.yaml
+  - monitoring.yaml

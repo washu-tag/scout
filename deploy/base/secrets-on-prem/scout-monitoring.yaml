@@ -1,0 +1,60 @@
+# The on-prem monitoring stack (modes/on-prem/monitoring.yaml): Grafana's admin login,
+# Keycloak client, ingest-db datasource and SMTP password; Loki's MinIO user; the
+# JupyterHub metrics bearer Prometheus scrapes with.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grafana-admin-credentials
+  namespace: ${prometheus_namespace}
+type: Opaque
+stringData:
+  admin-user: admin
+  admin-password: ${sq}${grafana_admin_password}${sq}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: keycloak-grafana-client-secret
+  namespace: ${prometheus_namespace}
+type: Opaque
+stringData:
+  client-secret: ${sq}${keycloak_grafana_client_secret}${sq}
+---
+# The ingest database's ${postgres_user} role, for Grafana's ingest-db datasource.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grafana-ingest-db
+  namespace: ${prometheus_namespace}
+type: Opaque
+stringData:
+  password: ${sq}${postgres_password}${sq}
+---
+# Empty unless the site sets grafana_smtp_password; read only when the site turns SMTP on.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: smtp-grafana
+  namespace: ${prometheus_namespace}
+type: Opaque
+stringData:
+  password: ${sq}${grafana_smtp_password:=}${sq}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: loki-secrets
+  namespace: ${prometheus_namespace}
+type: Opaque
+stringData:
+  AWS_ACCESS_KEY_ID: ${sq}${s3_loki_writer}${sq}
+  AWS_SECRET_ACCESS_KEY: ${sq}${s3_loki_writer_secret}${sq}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: jupyterhub-metrics-api-token
+  namespace: ${prometheus_namespace}
+type: Opaque
+stringData:
+  metrics-api-token: ${sq}${jupyter_metrics_api_token}${sq}

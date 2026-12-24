@@ -74,6 +74,7 @@ def flux_render(flux_file, name, drop=(), **site):
     [
         ("flux/superset.yaml", "superset-server"),
         ("modes/on-prem/oauth2-proxy.yaml", "oauth2-proxy"),
+        ("flux/report-viewer.yaml", "report-viewer"),
         ("modes/on-prem/secrets.yaml", "secrets-ready"),
     ],
 )
@@ -180,3 +181,15 @@ def test_redis_has_no_tls_options(monkeypatch):
     for url in (celery.broker_url, celery.result_backend):
         assert urlsplit(url).scheme == "redis" and urlsplit(url).query == ""
     assert "ssl" not in conf["RESULTS_BACKEND"].kwargs
+
+
+def test_report_viewer_follows_the_cache_endpoint():
+    docs = flux_render(
+        "flux/report-viewer.yaml",
+        "report-viewer",
+        valkey_scheme="rediss",
+        valkey_cache_host="cache.example.test",
+    )
+    hr = next(d for d in docs if d["kind"] == "HelmRelease")
+    url = hr["spec"]["values"]["env"]["REPORT_VIEWER_VALKEY_URL"]
+    assert url == "rediss://cache.example.test:6379"
