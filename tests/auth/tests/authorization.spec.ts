@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { appUser, openApp } from '../helpers/app-user';
 import { openInFrame, signInToScout, TestUser } from '../helpers/scout-auth';
 
 const hostname = process.env.SCOUT_HOSTNAME!;
@@ -103,13 +104,14 @@ test.describe('Authorized Non-Admin User', () => {
         resp.url().includes(`temporal.${hostname}/api/v1/cluster-info`) && resp.status() === 403,
       { timeout: 90000 },
     );
-    await openInFrame(page, `https://temporal.${hostname}/auth/sso`);
+    await openApp(page, 'temporal');
     const [namespaceResp, clusterInfoResp] = await Promise.all([
       namespaceDenied,
       clusterInfoDenied,
     ]);
     expect(namespaceResp.status()).toBe(403);
     expect(clusterInfoResp.status()).toBe(403);
+    expect(await appUser(page, 'temporal')).toBe(authorizedUser.username);
   });
 
   test('MinIO denies access', async ({ page }) => {
@@ -141,14 +143,8 @@ test.describe('Authorized Non-Admin User', () => {
     // datasources API directly and assert the 403 status code instead of loading the UI.
     // Wait for the frame's Grafana sign-in first: a 401 from Grafana comes back as the
     // OAuth2 Proxy sign-in page, which clears the Scout session.
-    await openInFrame(page, url);
-    await expect
-      .poll(
-        async () =>
-          (await page.context().cookies(url)).some((cookie) => cookie.name === 'grafana_session'),
-        { timeout: 60000, message: 'Grafana signs the user in' },
-      )
-      .toBe(true);
+    await openApp(page, 'grafana');
+    expect(await appUser(page, 'grafana')).toBe(authorizedUser.username);
     const response = await page.request.get(`https://grafana.${hostname}/api/datasources/`);
     expect(response.status()).toBe(403);
   });
