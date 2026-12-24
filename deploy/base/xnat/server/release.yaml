@@ -1,0 +1,132 @@
+# XNAT (ansible/roles/xnat). Values, lowest precedence first: xnat-defaults, the
+# prefs-override content (a pod annotation, to roll XNAT on a change), the optional
+# xnat-site-values (deploy/README.md), then spec.values, which a site can't override.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: xnat
+  namespace: '${xnat_namespace}'
+spec:
+  interval: 30m
+  # Ansible's, for a first boot's migrations.
+  timeout: 20m
+  # Retry a failed install or upgrade without remediating it: a rollback leaves an
+  # OrderedReady StatefulSet's failed pod in place, and with no retry one slow first
+  # boot would stall the release, and xnat-setup after it, for good.
+  install:
+    strategy:
+      name: RetryOnFailure
+  upgrade:
+    strategy:
+      name: RetryOnFailure
+  releaseName: xnat
+  chart:
+    spec:
+      chart: xnat
+      # renovate: datasource=docker depName=ghcr.io/nrgxnat/charts/xnat
+      version: '5.0.1'
+      sourceRef:
+        kind: HelmRepository
+        name: nrgxnat
+  valuesFrom:
+    - kind: ConfigMap
+      name: xnat-defaults
+    - kind: ConfigMap
+      name: xnat-prefs-override
+      valuesKey: prefs-override.ini
+      targetPath: podAnnotations.content/prefs-override
+      literal: true
+    - kind: ConfigMap
+      name: xnat-site-values
+      optional: true
+  # Ansible patched these onto the chart's Service, which has no annotations value.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: Service
+              name: xnat
+            patch: |
+              apiVersion: v1
+              kind: Service
+              metadata:
+                name: xnat
+                annotations:
+                  traefik.ingress.kubernetes.io/service.sticky.cookie: 'true'
+                  traefik.ingress.kubernetes.io/service.sticky.cookie.name: xnat_lb
+  values:
+    image:
+      repository: ghcr.io/nrgxnat/xnat
+      # renovate: datasource=docker depName=ghcr.io/nrgxnat/xnat
+      tag: '1.10.2.1'
+    # The database is postgres.yaml's Cluster, not the chart's.
+    cnpg:
+      cluster:
+        enabled: false
+        credentials:
+          database: xnat
+          username: xnat
+          externalSecret: xnat-postgres-credentials
+    ingress:
+      enabled: true
+      annotations:
+        kubernetes.io/ingress.class: traefik
+        traefik.ingress.kubernetes.io/router.middlewares: >-
+          ${oauth2_proxy_namespace}-oauth2-proxy-error@kubernetescrd,
+          ${oauth2_proxy_namespace}-oauth2-proxy-auth@kubernetescrd,
+          ${xnat_namespace}-security-headers-sameorigin@kubernetescrd
+      hosts:
+        - host: 'xnat.${server_hostname}'
+          paths:
+            - path: /
+              pathType: Prefix
+    # Lists replace rather than merge, so these stay here, and a site can't add a
+    # volume yet. auth-openid is what the chart's authplugins.keycloak would mount.
+    extraVolumes:
+      - name: auth-openid
+        secret:
+          secretName: xnat-plugin-keycloak
+          items:
+            - key: openid-provider-properties
+              path: openid-provider.properties
+      - name: prefs-init
+        secret:
+          secretName: xnat-prefs-init
+      - name: prefs-override
+        configMap:
+          name: xnat-prefs-override
+      - name: frame-location
+        configMap:
+          name: xnat-frame-location
+    extraVolumeMounts:
+      - name: auth-openid
+        mountPath: /data/xnat/home/config/auth/openid-provider.properties
+        subPath: openid-provider.properties
+        readOnly: true
+      - name: prefs-init
+        mountPath: /data/xnat/home/config/prefs-init.ini
+        subPath: prefs-init.ini
+      - name: prefs-override
+        mountPath: /data/xnat/home/config/prefs-override.ini
+        subPath: prefs-override.ini
+      - name: frame-location
+        mountPath: /data/xnat/home/plugins/scout-frame-location.jar
+        subPath: scout-frame-location.jar
+        readOnly: true
+---
+# templates/prefs-override.ini.j2, re-applied at every XNAT start. sessionTimeout is
+# Scout's 8h session (oauth2-proxy's cookie_expire).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: xnat-prefs-override
+  namespace: '${xnat_namespace}'
+data:
+  prefs-override.ini: |
+    [notifications]
+    smtpEnabled=${xnat_smtp_enabled}
+    smtpHostname=${xnat_smtp_host}
+    smtpPort=${xnat_smtp_port}
+
+    [siteConfig]
+    sessionTimeout=28800 seconds

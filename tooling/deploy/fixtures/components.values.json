@@ -1,0 +1,28 @@
+{
+  "chat": {
+    "cluster_vars": {},
+    "secret_values": {
+      "open_webui_bootstrap_password": "fixture-open-webui-bootstrap-password",
+      "open_webui_postgres_password": "fixture-open-webui-postgres-password",
+      "open_webui_secret_key": "fixture-open-webui-secret-key"
+    }
+  },
+  "data-explorer": {
+    "cluster_vars": {},
+    "secret_values": {
+      "data_explorer_db_password": "fixture-data-explorer-db-password"
+    }
+  },
+  "xnat": {
+    "cluster_vars": {
+      "keycloak_enable_xnat": "true"
+    },
+    "secret_values": {
+      "keycloak_xnat_client_secret": "fixture-xnat-client-secret",
+      "keycloak_xnat_role_reconciler_svc_client_secret": "fixture-xnat-reconciler-svc-secret",
+      "xnat_admin_password": "fixture-xnat-admin-password",
+      "xnat_postgres_password": "fixture-xnat-postgres-password",
+      "xnat_role_reconciler_xnat_password": "fixture-xnat-reconciler-password"
+    }
+  }
+}

@@ -12,7 +12,9 @@ configMapGenerator:
       - scout-frame-location.js=frame-location.js
   - name: open-webui-frame-location
     files:
-      - loader.js=frame-location.js
+      # frame-location.js with ansible/roles/open-webui/files/viewer-fill.js after it,
+      # by tooling/deploy/gen_chat_files.py: Open WebUI loads one script.
+      - loader.js=open-webui-loader.js
   - name: jupyter-frame-location
     files:
       - package.json

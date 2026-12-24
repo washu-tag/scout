@@ -1,0 +1,90 @@
+# The Ansible role's KRaft cluster `kafka` (the name monitoring and the listener assume) and
+# its topics: a transport buffer, since hl7-raw is the durable record.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: kafka-pool
+  namespace: '${scout_extractor_namespace}'
+  labels:
+    strimzi.io/cluster: kafka
+spec:
+  replicas: ${kafka_replicas}
+  # One pool with both roles, as the role has it.
+  roles:
+    - controller
+    - broker
+  storage:
+    type: jbod
+    volumes:
+      # The cluster's default storage class. deleteClaim false: removing the component
+      # keeps the volume.
+      - id: 0
+        type: persistent-claim
+        size: ${sq}${kafka_storage_size}${sq}
+        deleteClaim: false
+  resources:
+    requests:
+      cpu: ${sq}${kafka_cpu_request}${sq}
+      memory: ${sq}${kafka_memory_request}${sq}
+    limits:
+      cpu: ${sq}${kafka_cpu_limit}${sq}
+      memory: ${sq}${kafka_memory_limit}${sq}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: kafka
+  namespace: '${scout_extractor_namespace}'
+spec:
+  kafka:
+    # Must be in the operator's supported set (versions.yaml kafka_version).
+    # renovate: datasource=docker depName=apache/kafka
+    version: 4.3.1
+    listeners:
+      - name: plain
+        port: 9092
+        type: internal
+        tls: false
+    metricsConfig:
+      type: strimziMetricsReporter
+      values:
+        allowList:
+          - '.*'
+    config:
+      offsets.topic.replication.factor: 1
+      transaction.state.log.replication.factor: 1
+      transaction.state.log.min.isr: 1
+      default.replication.factor: 1
+      min.insync.replicas: 1
+      log.retention.ms: ${kafka_retention_ms}
+      log.retention.bytes: ${kafka_retention_bytes}
+  entityOperator:
+    topicOperator: {}
+    userOperator: {}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: hl7-messages
+  namespace: '${scout_extractor_namespace}'
+  labels:
+    strimzi.io/cluster: kafka
+spec:
+  partitions: ${kafka_hl7_topic_partitions}
+  replicas: ${kafka_hl7_topic_replicas}
+  config:
+    retention.ms: ${kafka_retention_ms}
+---
+# The batcher's manifests: one message per archived batch.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: hl7-batches
+  namespace: '${scout_extractor_namespace}'
+  labels:
+    strimzi.io/cluster: kafka
+spec:
+  partitions: ${kafka_hl7_batches_topic_partitions}
+  replicas: ${kafka_hl7_batches_topic_replicas}
+  config:
+    retention.ms: ${kafka_retention_ms}

@@ -1,0 +1,14 @@
+[
+    {
+        "command": "-workbench.action.terminal.paste",
+        "key": "ctrl+v"
+    },
+    {
+        "command": "-workbench.action.terminal.paste",
+        "key": "cmd+v"
+    },
+    {
+        "command": "-workbench.action.terminal.paste",
+        "key": "ctrl+shift+v"
+    }
+]

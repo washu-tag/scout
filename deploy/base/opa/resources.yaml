@@ -34,9 +34,8 @@ spec:
   values:
     replicaCount: 2
     # Same-namespace NetworkPolicy locks OPA's unauthenticated API to the Trino
-    # coordinator and Report Viewer (its cache fingerprint). Report Viewer must
-    # share OPA's namespace until it's ported here; then select its namespace too,
-    # as the Ansible opa role does.
+    # coordinator and Report Viewer (its cache fingerprint). Report Viewer runs in
+    # OPA's namespace (base/report-viewer), so a podSelector reaches it.
     networkPolicy:
       enabled: true
       extraFrom:

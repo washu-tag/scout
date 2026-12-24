@@ -84,6 +84,10 @@ spec:
         upstreams = ["static://200"]
         # Emit X-Auth-Request-Preferred-Username so forwardAuth forwards it upstream.
         set_xauthrequest = true
+        # Also emit Authorization: Bearer <id_token> on /oauth2/auth responses. Only a
+        # Middleware listing it in authResponseHeaders copies it upstream:
+        # oauth2-proxy-auth-report-viewer (base/edge-on-prem), for report-viewer.
+        set_authorization_header = true
     # Redis-backed sessions in shared Valkey; password via fixed-name
     # oauth2-proxy-redis Secret, standalone client to the shared Valkey.
     sessionStorage:

@@ -1,0 +1,22 @@
+# The gpu component (deploy/README.md, "Optional components"): the Ansible gpu-operator
+# role, on-prem, for a site with GPU nodes (Ansible's gpu_workers group).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: gpu-operator
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/gpu-operator
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  dependsOn:
+    - name: scout-operators-foundation

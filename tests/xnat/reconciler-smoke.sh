@@ -27,6 +27,8 @@
 # on-again runs (STATE_FILE, default: $TMPDIR/xnat-reconciler-smoke.user).
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/curl-config.sh"
+
 KUBECTL=${KUBECTL:-kubectl}
 NS=${XNAT_NAMESPACE:-xnat}
 WAIT=${WAIT_SECONDS:-240}
@@ -58,12 +60,13 @@ wait_for() {
 # the XNAT pod. Prints the HTTP status on the first line, then the body.
 # shellcheck disable=SC2016 # expanded by sh inside the pod
 xnat() {
-  $KUBECTL exec -n "$NS" xnat-0 -c xnat -- sh -c '
-    password=$1 method=$2 path=$3 body=$4
-    if [ -n "$body" ]; then set -- -H content-type:application/json --data "$body"; else set --; fi
-    curl -s --max-time 30 -o /tmp/smoke.out -w "%{http_code}\n" -u "admin:$password" -X "$method" "$@" \
-      "http://localhost:8080$path"
-    cat /tmp/smoke.out; rm -f /tmp/smoke.out' _ "$XNAT_ADMIN_PASSWORD" "$1" "$2" "${3:-}"
+  curl_config_request admin "$XNAT_ADMIN_PASSWORD" "$1" "http://localhost:8080$2" "${3:-}" |
+    $KUBECTL exec -i -n "$NS" xnat-0 -c xnat -- sh -c '
+      set -eu
+      out=$(mktemp)
+      trap "rm -f \"$out\"" EXIT
+      curl -s --max-time 30 --config - -o "$out" -w "%{http_code}\n"
+      cat "$out"'
 }
 
 xnat_ok() {
@@ -88,16 +91,23 @@ xnat_sql() {
 }
 
 kc_token() {
-  curl -fsS --max-time 30 "$KC_URL/realms/master/protocol/openid-connect/token" \
-    -d grant_type=password -d client_id=admin-cli -d username=admin \
-    --data-urlencode "password=$KC_ADMIN_PASSWORD" | jq -r .access_token
+  {
+    curl_config_line url "$KC_URL/realms/master/protocol/openid-connect/token"
+    curl_config_line data grant_type=password
+    curl_config_line data client_id=admin-cli
+    curl_config_line data username=admin
+    curl_config_line data-urlencode "password=$KC_ADMIN_PASSWORD"
+  } | curl -fsS --max-time 30 --config - | jq -r .access_token
 }
 
 # kc <method> <path> [json body]: call the Keycloak admin API for the realm.
 kc() {
-  local args=(-fsS --max-time 30 -X "$1" -H "authorization: Bearer $(kc_token)")
-  [ -z "${3:-}" ] || args+=(-H content-type:application/json --data "$3")
-  curl "${args[@]}" "$KC_URL/admin/realms/$REALM$2"
+  local token
+  token=$(kc_token)
+  {
+    curl_config_request '' '' "$1" "$KC_URL/admin/realms/$REALM$2" "${3:-}"
+    curl_config_line header "Authorization: Bearer $token"
+  } | curl -fsS --max-time 30 --config -
 }
 
 kc_user_id() { kc GET "/users?username=$1&exact=true" | jq -r '.[0].id // empty'; }
@@ -151,7 +161,7 @@ phase_off() {
   [ "$enabled" = false ] || fail "XNAT account $RECONCILER_LOGIN: enabled=${enabled:-unreadable}, want false"
   log "ok: XNAT account $RECONCILER_LOGIN disabled"
 
-  local user group_id user_id
+  local user group_id user_id password
   user="xnat-smoke-$(date +%s)"
   kc POST /users "$(jq -nc --arg u "$user" '{username: $u, enabled: true, email: ($u + "@example.test"), emailVerified: true, firstName: "Smoke", lastName: "Test"}')" >/dev/null
   user_id=$(kc_user_id "$user")
@@ -159,8 +169,9 @@ phase_off() {
   [ -n "$user_id" ] || fail "Keycloak user $user not found after creating it"
   [ -n "$group_id" ] || fail "Keycloak group $GROUP not found"
   kc PUT "/users/$user_id/groups/$group_id" >/dev/null
-  xnat_ok POST /xapi/users "$(jq -nc --arg u "$user" --arg p "$(openssl rand -hex 16)" \
-    '{username: $u, password: $p, email: ($u + "@example.test"), firstName: "Smoke", lastName: "Test", enabled: true, verified: true}')" >/dev/null
+  password=$(openssl rand -hex 16)
+  xnat_ok POST /xapi/users "$(printf '%s' "$password" | jq -Rsc --arg u "$user" \
+    '. as $p | {username: $u, password: $p, email: ($u + "@example.test"), firstName: "Smoke", lastName: "Test", enabled: true, verified: true}')" >/dev/null
   # The openid plugin writes this row on a user's first sign-in; no REST call can.
   xnat_sql "INSERT INTO xhbm_xdat_user_auth (created, disabled, enabled, timestamp, auth_method, auth_method_id, auth_user, xdat_username, failed_login_attempts) VALUES (now(), to_timestamp(0), true, now(), 'openid', 'keycloak', '$user', '$user', 0)"
   lacks_role "$user" || fail "$user has $ROLE before the reconciler runs"

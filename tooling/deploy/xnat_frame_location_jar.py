@@ -31,6 +31,14 @@ def template() -> str:
     return TEMPLATE.format(script=script.replace(PLACEHOLDER, LAUNCHPAD))
 
 
+def entries() -> list:
+    """(name, mode, content) of each jar entry. XNAT finds templates by classpath
+    wildcard, which needs the directory entries."""
+    parts = ENTRY.split("/")[:-1]
+    dirs = ["/".join(parts[:depth]) + "/" for depth in range(1, len(parts) + 1)]
+    return [(d, 0o40755, "") for d in dirs] + [(ENTRY, 0o100644, template())]
+
+
 def build(output: Path) -> None:
     # Fixed timestamps, so the same template always gives the same jar bytes.
     def entry(name: str, mode: int) -> zipfile.ZipInfo:
@@ -39,11 +47,8 @@ def build(output: Path) -> None:
         return info
 
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as jar:
-        # XNAT finds templates by classpath wildcard, which needs the directory entries.
-        parts = ENTRY.split("/")[:-1]
-        for depth in range(1, len(parts) + 1):
-            jar.writestr(entry("/".join(parts[:depth]) + "/", 0o40755), "")
-        jar.writestr(entry(ENTRY, 0o100644), template())
+        for name, mode, content in entries():
+            jar.writestr(entry(name, mode), content)
 
 
 if __name__ == "__main__":

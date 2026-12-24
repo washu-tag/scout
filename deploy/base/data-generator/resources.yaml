@@ -1,0 +1,50 @@
+# The data generator (ansible/roles/data-generator): Temporal workers that write synthetic
+# data to node directories. Its chart is not in the release haul, so it has its own
+# HelmRepository (the stamper pins only scout-charts releases) at the versions.yaml pin;
+# the image is the chart's default (latest), as under Ansible. Values, lowest precedence
+# first: data-generator-defaults, the optional data-generator-site-values ConfigMap and
+# data-generator-site-secret-values Secret (the LLM keys), then spec.values.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: data-generator
+  namespace: '${scout_data_namespace}'
+spec:
+  type: oci
+  interval: 1h
+  url: oci://ghcr.io/washu-tag/charts
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: data-generator
+  namespace: '${scout_data_namespace}'
+spec:
+  interval: 30m
+  releaseName: data-generator
+  chart:
+    spec:
+      chart: data-generator
+      # Pinned in versions.yaml (data_generator_chart_version). Literal mirror, keep in
+      # lockstep.
+      # renovate: datasource=docker depName=ghcr.io/washu-tag/charts/data-generator
+      version: '1.0.0'
+      sourceRef:
+        kind: HelmRepository
+        name: data-generator
+  valuesFrom:
+    - kind: ConfigMap
+      name: data-generator-defaults
+    - kind: ConfigMap
+      name: data-generator-site-values
+      optional: true
+    - kind: Secret
+      name: data-generator-site-secret-values
+      optional: true
+  values:
+    config:
+      application:
+        spring:
+          temporal:
+            connection:
+              target: 'temporal-internal-frontend.${scout_extractor_namespace}:7236'

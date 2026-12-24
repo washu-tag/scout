@@ -1,0 +1,105 @@
+# Report Viewer (saved searches over the report lake, the view the chat embeds):
+# Scout-owned OCI chart as a Deployment + Service in ${scout_analytics_namespace},
+# whose foundation owns the Namespace and the scout-charts HelmRepository (dependsOn,
+# not declared here). The Ansible report_viewer role's values, through the GitOps lane.
+#
+# It queries Trino as report_viewer_svc, impersonating the user its inbound JWT names
+# (ADR 0022), and caches results per user in the cache Valkey, keyed by each user's
+# OPA permissions fingerprint.
+#
+# Secrets never in git; fixed names, seeded by secrets-ready on-prem or by the site
+# (ESO) in aws (deploy/required-secrets.md):
+#   report-viewer-env          keys database_url (postgresql:// URL of the report_viewer
+#                              database), trino_client_secret (= the realm's
+#                              report_viewer_svc value)
+#   report-viewer-valkey-auth  key password (= the cache Valkey's report-viewer-password)
+# Both arrive through secretEnv, so the chart's own Secret (databaseUrl,
+# trinoAuthClientSecret) stays unrendered.
+#
+# Ingress is mode-selected (ADR 0035) via the report-viewer-edge-${service_mode}
+# ConfigMap (edge.yaml). A site tunes what this file leaves at the chart default
+# (custom action buttons, action gating, resources) in an optional
+# report-viewer-site-values ConfigMap, or a report-viewer-site-secret-values Secret for
+# values that are credentials (deploy/README.md).
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  # Release name `report-viewer` = the Ansible release and the Service name the
+  # edge-aws Ingress backends to.
+  name: report-viewer
+  namespace: '${scout_analytics_namespace}'
+spec:
+  interval: 30m
+  timeout: 10m
+  # Scout-owned OCI chart; the config-artifact publish pins the haul's version
+  # (ADR 0030/0031). Literal 0.0.0 placeholder in git.
+  chart:
+    spec:
+      chart: report-viewer
+      version: '0.0.0'
+      sourceRef:
+        kind: HelmRepository
+        name: scout-charts
+        namespace: '${scout_analytics_namespace}'
+  valuesFrom:
+    # Ingress differs by mode (ADR 0035): service_mode selects the on-prem/aws edge.
+    - kind: ConfigMap
+      name: 'report-viewer-edge-${service_mode}'
+    # Site overrides after the edge, so they win over it. Flux merges spec.values
+    # after every valuesFrom, so the inline values below still win on overlap.
+    - kind: ConfigMap
+      name: report-viewer-site-values
+      optional: true
+    # Custom actions that carry an invokeToken (a credential) go here instead, whole:
+    # a list from a later source replaces the earlier one.
+    - kind: Secret
+      name: report-viewer-site-secret-values
+      optional: true
+  values:
+    image:
+      repository: ghcr.io/washu-tag/report-viewer
+      tag: latest
+    # Flux drops template quotes before substituting, so ${dq} quotes free text. The
+    # name users see: the site's, else the platform's (scout_display_name).
+    productName: ${dq}${scout_env:=${product_name:=XNAT}}${dq}
+    env:
+      REPORT_VIEWER_EXTERNAL_URL: 'https://report-viewer.${server_hostname}'
+      # Chat origin the SPA postMessages to; mirrors open-webui's ingress host.
+      REPORT_VIEWER_CHAT_ORIGIN: 'https://chat.${server_hostname}'
+      # Trino service + principal impersonation (ADR 0022).
+      REPORT_VIEWER_TRINO_HOST: 'trino.${scout_analytics_namespace}'
+      REPORT_VIEWER_TRINO_PORT: ${sq}${trino_https_port}${sq}
+      REPORT_VIEWER_TRINO_SCHEME: https
+      REPORT_VIEWER_TRINO_CATALOG: delta
+      REPORT_VIEWER_TRINO_SCHEMA: default
+      REPORT_VIEWER_TRINO_AUTH_TOKEN_URL: '${keycloak_internal_url}/realms/${keycloak_realm_name}/protocol/openid-connect/token'
+      REPORT_VIEWER_TRINO_AUTH_CLIENT_ID: report_viewer_svc
+      # Inbound JWT validation. The internal JWKS URL skips the ingress and its
+      # certificate; the issuer must match the JWT's.
+      REPORT_VIEWER_OIDC_ISSUER: '${keycloak_realm_url}'
+      REPORT_VIEWER_OIDC_JWKS_URL: '${keycloak_internal_url}/realms/${keycloak_realm_name}/protocol/openid-connect/certs'
+      # Query-result cache (#806), as the cache Valkey's report-viewer ACL user, kept
+      # for the app's default 4h (REPORT_VIEWER_CACHE_TTL_SECONDS in site values).
+      REPORT_VIEWER_VALKEY_URL: '${valkey_scheme:=redis}://${valkey_cache_host:=valkey-cache.${valkey_namespace}}:6379'
+      REPORT_VIEWER_VALKEY_USERNAME: report-viewer
+      # OPA, for each user's permissions fingerprint; the headless Service reaches
+      # every replica, and a result is cached only when they all agree.
+      REPORT_VIEWER_OPA_URL: 'http://opa-trino.${scout_analytics_namespace}:8181'
+      REPORT_VIEWER_OPA_REPLICAS_HOST: 'opa-trino-replicas.${scout_analytics_namespace}'
+      # Longer than OPA's bundle polling max delay (10s, base/opa/edge.yaml) + 5, as
+      # Ansible derives it, so every replica has a user bundle before results cache.
+      REPORT_VIEWER_CACHE_BUNDLE_AGE_SECONDS: '15'
+    secretEnv:
+      REPORT_VIEWER_DATABASE_URL:
+        secretName: report-viewer-env
+        key: database_url
+      REPORT_VIEWER_TRINO_AUTH_CLIENT_SECRET:
+        secretName: report-viewer-env
+        key: trino_client_secret
+      REPORT_VIEWER_VALKEY_PASSWORD:
+        secretName: report-viewer-valkey-auth
+        key: password
+    # Scout's internal CA (Layer 0 trust-manager Bundle), which signs Trino's certificate.
+    trustedCaConfigMap:
+      name: scout-internal-ca
+      key: ca.crt

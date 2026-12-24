@@ -1,0 +1,7 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# ${prometheus_namespace} resolved by Flux post-build substitution.
+namespace: '${prometheus_namespace}'
+resources:
+  - resources.yaml
+  - defaults.yaml
