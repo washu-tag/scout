@@ -485,10 +485,12 @@ jobs:
           cd ansible
           ansible-playbook -i localhost, tests/unit/roles/grafana-ca.yaml
           ansible-playbook -i tests/unit/roles/grafana-ca-inventory.yaml tests/unit/roles/grafana-ca.yaml
+          ansible-playbook -i localhost, tests/unit/roles/jupyter-trusted-ca.yaml
           ansible-playbook -i localhost, tests/unit/roles/ollama-model-storage.yaml
           ansible-playbook -i localhost, tests/unit/roles/squid-config.yaml
           ansible-playbook -i localhost, tests/unit/roles/staging-guard.yaml
           ansible-playbook -i localhost, tests/unit/roles/site-names.yaml
+          ansible-playbook -i localhost, tests/unit/roles/superset-trusted-ca.yaml
           export ANSIBLE_COLLECTIONS_PATH=tests/unit/collections
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler-tasks.yaml
@@ -1587,6 +1589,7 @@ jobs:
           set -euo pipefail
           export KEYCLOAK_ADMIN_PASSWORD=$(yq '.k3s_cluster.vars.keycloak_bootstrap_admin_password' ../../ansible/inventory.yaml)
           npm ci
+          npm run test:unit
           specs=(authorization.spec.ts browser-restart.spec.ts)
           if [ "$SIDE" = analytics ]; then specs+=(owui-iframe-seed.spec.ts); fi
           npx playwright test "${specs[@]}"

@@ -6,6 +6,7 @@
   "scripts": {
     "postinstall": "npx playwright install chromium",
     "test": "npx playwright test",
+    "test:unit": "npx playwright test --config playwright.unit.config.ts",
     "test:headed": "npx playwright test --headed",
     "test:debug": "npx playwright test --debug",
     "test:unauthorized": "npx playwright test --grep 'Unauthorized'",

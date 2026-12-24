@@ -74,6 +74,11 @@ hub:
       configMap:
         name: jupyterhub-custom-templates
         defaultMode: 0644
+{% if jupyter_trust_traefik_ca | bool %}
+    - name: jupyter-trusted-ca
+      secret:
+        secretName: jupyter-trusted-ca
+{% endif %}
   extraVolumeMounts:
     - name: scout-logo
       mountPath: /usr/local/share/jupyterhub/static/images/scout.png
@@ -82,6 +87,11 @@ hub:
     - name: custom-templates
       mountPath: /usr/local/share/jupyterhub/custom-templates
       readOnly: true
+{% if jupyter_trust_traefik_ca | bool %}
+    - name: jupyter-trusted-ca
+      mountPath: /etc/secrets/trusted-ca
+      readOnly: true
+{% endif %}
   extraConfig:
     branding: |
       c.JupyterHub.logo_file = '/usr/local/share/jupyterhub/static/images/scout.png'
@@ -165,6 +175,10 @@ hub:
       authorize_url: '{{ keycloak_oidc_auth_url }}'
       token_url: '{{ keycloak_oidc_token_url }}'
       userdata_url: '{{ keycloak_oidc_userinfo_url }}'
+{% if jupyter_trust_traefik_ca | bool %}
+      http_request_kwargs:
+        ca_certs: /etc/secrets/trusted-ca/ca.crt
+{% endif %}
       logout_redirect_url: '{{ oauth2_proxy_signout_url }}'
       userdata_params:
         state: 'state'

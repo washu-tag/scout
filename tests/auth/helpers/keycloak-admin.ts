@@ -153,6 +153,18 @@ export class KeycloakAdmin {
     return users[0].id;
   }
 
+  /** Look up a user by ID. Returns the username. */
+  async getUsername(userId: string): Promise<string> {
+    const res = await this.fetchWithAuth(`${this.baseUrl}/admin/realms/scout/users/${userId}`);
+
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Failed to look up user ${userId} (${res.status}): ${text}`);
+    }
+
+    return ((await res.json()) as { username: string }).username;
+  }
+
   /** Look up a group by exact name. Returns the group ID. */
   async getGroupByName(name: string): Promise<string> {
     const url = `${this.baseUrl}/admin/realms/scout/groups?search=${encodeURIComponent(name)}&exact=true`;
