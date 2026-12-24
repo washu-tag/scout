@@ -13,7 +13,7 @@ import yaml
 import ansible_render as ar
 import gen_grafana_content as g
 from check_secret_templates import VAR, subst, var_names
-from gen_cluster_vars import DEFAULT_REQUIRED, load_required
+from gen_cluster_vars import DEFAULT_REQUIRED, component_contract
 
 # Distinct values per namespace, so a placeholder bound to the wrong cluster-var shows.
 VALUES = {
@@ -24,25 +24,30 @@ VALUES = {
     "scout_extractor_namespace": "ns-extractor",
     "valkey_namespace": "ns-valkey",
     "scout_analytics_namespace": "ns-analytics",
+    "xnat_namespace": "ns-xnat",
 }
 
 
 @functools.cache
 def generated() -> dict:
-    """{(kind dir, name): content} of each ConfigMap the committed kustomization makes."""
-    doc = yaml.safe_load((g.OUT / "kustomization.yaml").read_text())
+    """{(kind dir, name): content} of each ConfigMap the committed kustomizations make,
+    the base's and the xnat component's."""
     kinds = {label: kind_dir for kind_dir, label in g.KINDS.items()}
     out = {}
-    for gen in doc["configMapGenerator"]:
-        (label,) = gen["options"]["labels"]
-        kind_dir, name = kinds[label], gen["name"]
-        assert gen["files"] == ["{}/{}.json".format(kind_dir, name)], gen
-        out[(kind_dir, name)] = (g.OUT / gen["files"][0]).read_text()
+    for root in (g.OUT, g.XNAT_OUT):
+        doc = yaml.safe_load((root / "kustomization.yaml").read_text())
+        for gen in doc["configMapGenerator"]:
+            (label,) = gen["options"]["labels"]
+            kind_dir, name = kinds[label], gen["name"]
+            assert gen["files"] == ["{}/{}.json".format(kind_dir, name)], gen
+            assert (kind_dir, name) not in out, name
+            out[(kind_dir, name)] = (root / gen["files"][0]).read_text()
     return out
 
 
 def role_render(kind_dir: str, name: str) -> str:
-    """What the role renders with VALUES (rule receivers dropped, as the tool does)."""
+    """What the role renders with VALUES and XNAT on (rule receivers dropped, as the
+    tool does)."""
     text = g.render(kind_dir, name + ".json.j2", VALUES)
     return g.strip_receivers(text, name) if kind_dir == "alerts" else text
 
@@ -58,7 +63,7 @@ def test_flux_substitution_gives_the_role_render():
 
 
 def test_only_cluster_vars_are_substituted():
-    required = set(load_required(DEFAULT_REQUIRED))
+    required = set(component_contract(DEFAULT_REQUIRED)[0])
     for key, content in generated().items():
         names = var_names(content)
         assert names <= set(g.CLUSTER_VARS.values()) <= required, key
@@ -72,11 +77,16 @@ def test_grafana_variables_survive_as_literals():
     assert "${datasource}" in subst(content, VALUES)
 
 
-def test_xnat_gated_alerts_are_left_out():
+def test_xnat_gated_alerts_go_to_the_component():
     tdir = g.ROLE / "templates" / "alerts"
     xnat = {p.name for p in tdir.glob("*.json.j2") if "enable_xnat" in p.read_text()}
-    assert xnat
+    assert len(xnat) == 17
     assert not xnat & {p.name for p in g.templates("alerts")}
+    assert xnat == {p.name for p in g.templates("alerts", xnat=True)}
+    # Rendered with XNAT on: rules, never the disabled branch's deleteRules.
+    for name in xnat:
+        content = generated()[("alerts", name[: -len(".json.j2")])]
+        assert "deleteRules" not in content and "${xnat_namespace}" in content
 
 
 def test_flux_safe_escapes_then_binds():
@@ -117,22 +127,23 @@ def test_matches_the_ansible_template_lookup(tmp_path):
         {
             "hosts": "localhost",
             "gather_facts": False,
+            # One task for every template: a copy per template starts a process each.
             "tasks": [
                 {
                     "ansible.builtin.copy": {
-                        "dest": "{{ out }}/{{ item.0 }}--{{ item.1 }}.json",
+                        "dest": "{{ out }}/renders.json",
                         "content": (
-                            "{{ lookup('template', role ~ '/templates/' ~ item.0 ~ '/' ~ item.1"
-                            " ~ '.json.j2', variable_start_string='[%', variable_end_string='%]') }}"
+                            "{{ query('template', *paths, variable_start_string='[%',"
+                            " variable_end_string='%]') | to_json }}"
                         ),
-                    },
-                    "loop": [list(key) for key in generated()],
+                    }
                 }
             ],
         }
     ]
     ctx = g.context(VALUES)
-    ctx.update(out=str(tmp_path), role=str(g.ROLE), grafana_alert_contact_point="slack")
+    paths = [str(g.ROLE / "templates" / k / (n + ".json.j2")) for k, n in generated()]
+    ctx.update(out=str(tmp_path), paths=paths, grafana_alert_contact_point="slack")
     (tmp_path / "play.yaml").write_text(yaml.safe_dump(play))
     (tmp_path / "vars.json").write_text(json.dumps(ctx))
     subprocess.run(
@@ -151,10 +162,10 @@ def test_matches_the_ansible_template_lookup(tmp_path):
         capture_output=True,
         env=dict(os.environ, ANSIBLE_NOCOLOR="1"),
     )
-    for (kind_dir, name), content in generated().items():
-        ansible = json.loads(
-            (tmp_path / "{}--{}.json".format(kind_dir, name)).read_text()
-        )
+    renders = json.loads((tmp_path / "renders.json").read_text())
+    assert len(renders) == len(generated())
+    for ((kind_dir, name), content), text in zip(generated().items(), renders):
+        ansible = json.loads(text)
         for group in ansible.get("groups", []):
             for rule in group.get("rules", []):
                 assert rule.pop("notification_settings") == {"receiver": "slack"}

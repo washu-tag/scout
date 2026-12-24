@@ -1,0 +1,32 @@
+# The role's openwebui role and database as a Pluggable App's CNPG objects, as
+# base/data-explorer/db; retain keeps both when the component goes.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: open-webui
+  namespace: '${postgres_cluster_namespace}'
+spec:
+  cluster:
+    name: '${postgres_cluster_name}'
+  name: openwebui
+  login: true
+  passwordSecret:
+    name: cnpg-role-open-webui
+  databaseRoleReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: open-webui
+  namespace: '${postgres_cluster_namespace}'
+spec:
+  cluster:
+    name: '${postgres_cluster_name}'
+  name: openwebui
+  owner: openwebui
+  ensure: present
+  databaseReclaimPolicy: retain
+  # The role's ALTER SCHEMA public OWNER.
+  schemas:
+    - name: public
+      owner: openwebui

@@ -1,0 +1,117 @@
+# The Ansible xnat and xnat_role_reconciler roles' post-deploy REST API steps
+# (xnat_setup.py), set under `scout:` in xnat-site-values. A change to the script or to
+# its image (keycloak-fragment-reconciler), or a bump of xnat_setup_revision, reruns it;
+# a package that changes neither does not. backoffLimit 0 keeps a failed run from
+# retrying into XNAT's sign-in lock (deploy/README.md, XNAT).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: xnat-setup
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: xnat-setup
+rules:
+  - apiGroups: ['']
+    resources: [configmaps]
+    resourceNames: [xnat-defaults, xnat-site-values]
+    verbs: [get]
+  # The admin-refused and restart-pending annotations (xnat_setup.py).
+  - apiGroups: ['']
+    resources: [secrets]
+    resourceNames: [xnat-admin, xnat-role-reconciler-xnat]
+    verbs: [get, patch]
+  # Restarts the reconciler after it creates or repairs its XNAT account.
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [xnat-role-reconciler]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: xnat-setup
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: xnat-setup
+subjects:
+  - kind: ServiceAccount
+    name: xnat-setup
+    namespace: '${xnat_namespace}'
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: xnat-setup
+  annotations:
+    # Flux recreates the immutable Job when its spec changes.
+    kustomize.toolkit.fluxcd.io/force: 'Enabled'
+spec:
+  backoffLimit: 0
+  # Up to 15 minutes for the API, then up to 12 for admin's sign-in.
+  activeDeadlineSeconds: 2400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: xnat-setup
+    spec:
+      serviceAccountName: xnat-setup
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: setup
+          # The keycloak fragment reconciler's image: Python with PyYAML, in every haul.
+          # Stamped to the haul's tag@digest at publish.
+          image: ghcr.io/washu-tag/keycloak-fragment-reconciler:latest
+          command: [python3, /setup/xnat_setup.py]
+          env:
+            - name: XNAT_URL
+              value: http://xnat
+            - name: XNAT_RELEASE
+              value: xnat
+            - name: SERVER_HOSTNAME
+              value: '${server_hostname}'
+            - name: ADMIN_PASSWORD_FILE
+              value: /secrets/admin/password
+            - name: RECONCILER_PASSWORD_FILE
+              value: /secrets/reconciler/password
+            # Bump to rerun after changing `scout:` values or a password.
+            - name: SETUP_REVISION
+              value: ${sq}${xnat_setup_revision}${sq}
+            - name: PYTHONDONTWRITEBYTECODE
+              value: '1'
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - name: script
+              mountPath: /setup
+              readOnly: true
+            - name: admin
+              mountPath: /secrets/admin
+              readOnly: true
+            - name: reconciler
+              mountPath: /secrets/reconciler
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: xnat-setup
+        - name: admin
+          secret:
+            secretName: xnat-admin
+        - name: reconciler
+          secret:
+            secretName: xnat-role-reconciler-xnat

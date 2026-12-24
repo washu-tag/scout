@@ -96,7 +96,7 @@ def spawn_page() -> str:
     )
 
 
-def knowledge() -> dict:
+def knowledge(skill_dirs=SKILL_DIRS) -> dict:
     """scout_common/tasks/scout_knowledge.yaml with no site dir and no excludes."""
     core = lookup_file(KNOWLEDGE / "core.md")
     agents = lookup_file(KNOWLEDGE / "notebook" / "notebook.md") + "\n\n" + core + "\n"
@@ -104,7 +104,7 @@ def knowledge() -> dict:
         "AGENTS.md": agents,
         "scout.instructions.md": VSCODE_FRONT_MATTER + agents,
     }
-    for folder in SKILL_DIRS:
+    for folder in skill_dirs:
         base = KNOWLEDGE / folder
         prefix = folder.replace("/", "-") + "__"
         # ansible.builtin.find skips hidden files and folders by default.

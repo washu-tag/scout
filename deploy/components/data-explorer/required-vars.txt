@@ -1,0 +1,2 @@
+# The data-explorer component's cluster-vars (deploy/README.md, "Optional components").
+data_explorer_namespace default=data-explorer

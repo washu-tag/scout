@@ -1,0 +1,23 @@
+# XNAT's launchpad chip (ansible/roles/xnat/tasks/deploy.yaml), shown to holders of the
+# realm role legacy-xnat. xnat_site_name may be empty, which shows Legacy XNAT.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: xnat-launchpad
+  namespace: '${xnat_namespace}'
+  labels:
+    launchpad.scout.xnat.org/catalog: 'true'
+data:
+  apps.yaml: |
+    apiVersion: launchpad.scout.xnat.org/v1alpha3
+    kind: Catalog
+    chips:
+      - id: xnat
+        title: ${dq}${xnat_site_name:=Legacy XNAT}${dq}
+        description: ${dq}${xnat_launchpad_description}${dq}
+        icon: archive
+        tone: rose
+        link: { subdomain: xnat }
+        group: imaging
+        weight: 30
+        roles: [legacy-xnat]

@@ -350,10 +350,15 @@
         //   # renovate: datasource=helm registryUrl=https://... depName=chart
         //   version: '1.2.3'   (or   tag: '1.2.3')
         "#\\s*renovate:\\s*datasource=(?<datasource>[^\\s]+)\\s+(?:registryUrl=(?<registryUrl>[^\\s]+)\\s+)?depName=(?<depName>[^\\s]+?)(?:\\s+versioning=(?<versioning>[^\\s]+?))?(?:\\s+extractVersion=(?<extractVersion>[^\\s]+?))?\\n\\s*(?:version|tag):\\s*['\"]?(?<currentValue>[^\\s'\"]+)",
-        // Inline image reference (CNPG's Cluster calls it imageName):
+        // Inline image reference (CNPG's Cluster calls it imageName, the
+        // open-webui-bootstrap chart image.ref):
         //   # renovate: datasource=docker depName=org/image
         //   image: org/image:1.2.3
-        "#\\s*renovate:\\s*datasource=(?<datasource>[^\\s]+)\\s+depName=(?<depName>[^\\s]+?)(?:\\s+versioning=(?<versioning>[^\\s]+?))?(?:\\s+extractVersion=(?<extractVersion>[^\\s]+?))?\\n\\s*(?:image|imageName):\\s*['\"]?[^\\s'\"@]+:(?<currentValue>[^\\s'\"@]+)"
+        "#\\s*renovate:\\s*datasource=(?<datasource>[^\\s]+)\\s+depName=(?<depName>[^\\s]+?)(?:\\s+versioning=(?<versioning>[^\\s]+?))?(?:\\s+extractVersion=(?<extractVersion>[^\\s]+?))?\\n\\s*(?:image|imageName|ref):\\s*['\"]?[^\\s'\"@]+:(?<currentValue>[^\\s'\"@]+)",
+        // Maven coordinates (the XNAT chart's plugins):
+        //   # renovate: datasource=maven registryUrl=https://... depName=group:artifact
+        //   coordinates: 'group:artifact:1.2.3:jar:classifier'
+        "#\\s*renovate:\\s*datasource=(?<datasource>[^\\s]+)\\s+registryUrl=(?<registryUrl>[^\\s]+)\\s+depName=(?<depName>[^\\s]+?)\\n\\s*coordinates:\\s*['\"]?[^:\\s'\"]+:[^:\\s'\"]+:(?<currentValue>[^:\\s'\"]+)"
       ]
     },
     // scout-notebook pins its downloaded tools as annotated Dockerfile ARGs:

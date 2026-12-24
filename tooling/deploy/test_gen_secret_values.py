@@ -19,6 +19,7 @@ from gen_secret_values import (
     main,
     render_secret,
     validate,
+    value_problems,
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -26,6 +27,16 @@ FIXTURE = FIXTURES / "secret-values.values.json"
 CLUSTER_VARS = FIXTURES / "cluster-vars.values.json"
 CONTRACT = load_contract(DEFAULT_REQUIRED)
 REQUIRED_VARS = set(load_required(gen_cluster_vars.DEFAULT_REQUIRED))
+# templates() covers every optional component's Secrets, so these lists do too.
+ALL_CONTRACT = dict(CONTRACT)
+for _f in gen_cluster_vars.component_lists(DEFAULT_REQUIRED):
+    ALL_CONTRACT.update(load_contract(_f))
+ALL_VARS = REQUIRED_VARS.union(
+    *map(
+        load_required,
+        gen_cluster_vars.component_lists(gen_cluster_vars.DEFAULT_REQUIRED),
+    )
+)
 
 
 @pytest.fixture
@@ -250,10 +261,15 @@ def test_cluster_var_layout_checks(values, cluster_vars):
         keycloak_postgres_user="kc",
         superset_postgres_user="superset",
         superset_database="superset_meta",
+        data_explorer_database="explorer",
+        xnat_postgres_user="xnat",
+        xnat_postgres_db="xnatdb",
     )
     assert sorted(p.split(":")[0] for p in problems_for(values, renamed)) == [
+        "data_explorer_database",
         "keycloak_postgres_user",
         "superset_database",
+        "xnat_postgres_db",
     ]
 
 
@@ -335,15 +351,89 @@ def test_contract_matches_the_templates():
     strings = [v for d in templates() for v in d["stringData"].values()]
     strings += [d["metadata"][k] for d in templates() for k in ("name", "namespace")]
     used, defaulted = _vars(strings)
-    assert not set(CONTRACT) & REQUIRED_VARS
-    assert used - REQUIRED_VARS - {"sq"} == set(CONTRACT)
-    assert defaulted - REQUIRED_VARS == {
-        k for k, rule in CONTRACT.items() if rule != "required"
+    assert not set(ALL_CONTRACT) & ALL_VARS
+    assert used - ALL_VARS - {"sq"} == set(ALL_CONTRACT)
+    assert defaulted - ALL_VARS == {
+        k for k, rule in ALL_CONTRACT.items() if rule != "required"
     }
     flags = {
-        rule[len("when=") :] for rule in CONTRACT.values() if rule.startswith("when=")
+        rule[len("when=") :]
+        for rule in ALL_CONTRACT.values()
+        if rule.startswith("when=")
     }
-    assert flags <= REQUIRED_VARS
+    assert flags <= ALL_VARS
+
+
+def test_a_component_adds_its_secret_values(values, cluster_vars, tmp_path, capsys):
+    fixture = json.loads((FIXTURES / "components.values.json").read_text())["xnat"]
+    xnat = fixture["secret_values"]
+    flags = dict(cluster_vars, **fixture["cluster_vars"])
+    # Unknown to a site without the component.
+    assert "xnat_admin_password: not in required-secret-values.txt" in problems_for(
+        {**values, **xnat}, flags
+    )
+    out = tmp_path / "scout-secret-values.yaml"
+    src, cv = tmp_path / "values.json", tmp_path / "cluster-vars.json"
+    cv.write_text(json.dumps(flags))
+    args = ["--cluster-vars-values", str(cv), "--component", "xnat", "-o", str(out)]
+    src.write_text(json.dumps({**values, **xnat}))
+    main(["--values", str(src)] + args)
+    assert yaml.safe_load(out.read_text())["stringData"]["xnat_admin_password"] == (
+        xnat["xnat_admin_password"]
+    )
+    # Required once the component is on.
+    src.write_text(json.dumps({**values, **xnat, "xnat_postgres_password": ""}))
+    with pytest.raises(SystemExit):
+        main(["--values", str(src)] + args)
+    # And so is the realm flag the component's required-vars.txt names.
+    cv.write_text(json.dumps(dict(flags, keycloak_enable_xnat="false")))
+    src.write_text(json.dumps({**values, **xnat}))
+    with pytest.raises(SystemExit):
+        main(["--values", str(src)] + args)
+    assert 'keycloak_enable_xnat must be "true"' in capsys.readouterr().err
+
+
+def test_a_component_needs_the_components_it_requires(
+    values, cluster_vars, tmp_path, capsys
+):
+    fixture = json.loads((FIXTURES / "components.values.json").read_text())
+    flags = dict(cluster_vars, **fixture["xnat"]["cluster_vars"])
+    secrets = {
+        **values,
+        **fixture["xnat"]["secret_values"],
+        **fixture["data-explorer"]["secret_values"],
+    }
+    out = tmp_path / "scout-secret-values.yaml"
+    src, cv = tmp_path / "values.json", tmp_path / "cluster-vars.json"
+    cv.write_text(json.dumps(flags))
+    src.write_text(json.dumps(secrets))
+    args = ["--values", str(src), "--cluster-vars-values", str(cv), "-o", str(out)]
+    with pytest.raises(SystemExit):
+        main(args + ["--component", "data-explorer"])
+    assert "component data-explorer requires component xnat" in capsys.readouterr().err
+    main(args + ["--component", "data-explorer", "--component", "xnat"])
+    assert "data_explorer_db_password" in yaml.safe_load(out.read_text())["stringData"]
+
+
+def test_component_fixtures_fit_their_contracts():
+    # Flags and secret values check_secret_templates.py merges for an enabled component.
+    fixture = json.loads((FIXTURES / "components.values.json").read_text())
+    names = gen_cluster_vars.component_names(DEFAULT_REQUIRED)
+    for name, entry in fixture.items():
+        assert name in names and set(entry) <= {"cluster_vars", "secret_values"}, name
+        own = {}
+        for path in gen_cluster_vars.component_lists(DEFAULT_REQUIRED, [name]):
+            own.update(load_contract(path))
+        assert set(entry.get("secret_values", {})) <= set(CONTRACT) | set(own), name
+
+
+@pytest.mark.parametrize(
+    "password, ok",
+    [("a" * 64, False), ("A0" * 32, False), ("a" * 63, True), ("g" * 64, True)],
+)
+def test_xnat_admin_password_may_not_look_like_a_hash(password, ok):
+    problems = value_problems("xnat_admin_password", password)
+    assert (problems == []) is ok
 
 
 if __name__ == "__main__":

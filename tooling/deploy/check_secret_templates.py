@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""CI check for the on-prem secret contract (validate-deploy.yaml): renders
-``deploy/base/secrets-on-prem`` through ``flux build kustomization --dry-run`` (the
-controller's own re-serialize-then-substitute code, offline) and checks the templates
-against their consumers. Needs flux and kustomize on PATH; never touches a cluster.
+"""CI check for the on-prem secret contract (validate-deploy.yaml): renders each set of
+Secret templates (``deploy/base/secrets-on-prem`` and every optional component's) through
+``flux build kustomization --dry-run`` (the controller's own re-serialize-then-substitute
+code, offline) and checks the templates against their consumers, as if a site enabled
+every component. Needs flux and kustomize on PATH; never touches a cluster.
 """
 
 from __future__ import annotations
@@ -21,12 +22,11 @@ from pathlib import Path
 import yaml
 
 from gen_cluster_vars import build as build_cluster_vars
-from gen_cluster_vars import load_required
+from gen_cluster_vars import component_contract, component_names, component_requires
 
 HERE = Path(__file__).resolve().parent
 DEPLOY = HERE.parents[1] / "deploy"
-TEMPLATES = DEPLOY / "base" / "secrets-on-prem"
-GATE = DEPLOY / "modes" / "on-prem" / "secrets.yaml"
+SECRET_VALUES = ("Secret", "scout-secret-values")
 # $$ is Flux's escape for a literal $; ${name} and ${name:=default} are substituted.
 # A default may itself hold a ${var} (Flux resolves it), e.g. ${valkey_host:=valkey.${ns}}.
 VAR = re.compile(
@@ -42,18 +42,23 @@ SIBLING_KEYS = ("secretKey", "existingSecretKey")
 OBJECT_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?")
 
 
-def flux_files(mode: str) -> list:
-    """The shared Flux files plus one mode set's, without the kustomization.yaml."""
+def flux_files(mode: str, components=None) -> list:
+    """The shared Flux files plus one mode set's and the named optional components' for
+    that mode (default: every one, as if a site enabled them all), without the
+    kustomization.yaml."""
     files = sorted((DEPLOY / "flux").glob("*.yaml"))
     files += sorted((DEPLOY / "modes" / mode).glob("*.yaml"))
+    for name in sorted(component_names(DEPLOY / "required-vars.txt")):
+        if components is None or name in components:
+            files += sorted((DEPLOY / "components" / name / mode).glob("*.yaml"))
     return [f for f in files if f.name != "kustomization.yaml"]
 
 
-def kustomizations(mode: str) -> list:
-    """(path relative to deploy/, doc) of each Flux Kustomization in that set that
-    renders the scout-config artifact."""
+def flux_kustomizations(mode: str, components=None) -> list:
+    """(Flux file, path relative to deploy/, doc) of each Flux Kustomization in that
+    set that renders the scout-config artifact."""
     out = []
-    for f in flux_files(mode):
+    for f in flux_files(mode, components):
         for d in yaml.safe_load_all(f.read_text()):
             spec = (d or {}).get("spec", {})
             if (
@@ -61,8 +66,12 @@ def kustomizations(mode: str) -> list:
                 and d["kind"] == "Kustomization"
                 and spec["sourceRef"]["name"] == "scout-config"
             ):
-                out.append((os.path.normpath(spec["path"].lstrip("/")), d))
+                out.append((f, os.path.normpath(spec["path"].lstrip("/")), d))
     return out
+
+
+def kustomizations(mode: str, components=None) -> list:
+    return [(path, d) for _, path, d in flux_kustomizations(mode, components)]
 
 
 @functools.lru_cache(maxsize=None)
@@ -80,11 +89,28 @@ def kustomize_build(path: str) -> list:
 
 
 @functools.lru_cache(maxsize=None)
-def templates() -> tuple:
+def gates(components=None) -> tuple:
+    """(path, Kustomization) of each on-prem one that substitutes scout-secret-values:
+    secrets-ready and each named optional component's own (default: every one). Their
+    paths hold the templates. components is a tuple, so the result can be cached."""
+    return tuple(
+        (path, d)
+        for path, d in kustomizations("on-prem", components)
+        if SECRET_VALUES
+        in {
+            (s["kind"], s["name"])
+            for s in d["spec"].get("postBuild", {}).get("substituteFrom", [])
+        }
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def templates(components=None) -> tuple:
     docs = []
-    for f in sorted(TEMPLATES.glob("*.yaml")):
-        if f.name != "kustomization.yaml":
-            docs.extend(d for d in yaml.safe_load_all(f.read_text()) if d)
+    for path, _ in gates(components):
+        for f in sorted((DEPLOY / path).glob("*.yaml")):
+            if f.name != "kustomization.yaml":
+                docs.extend(d for d in yaml.safe_load_all(f.read_text()) if d)
     return tuple(docs)
 
 
@@ -121,19 +147,28 @@ def intended(template_value: str, env: dict) -> str:
 
 
 def flux_render(env: dict):
-    """(objects, error) of ConfigMap twins of the templates (flux build masks Secret
-    values when it prints them), built and substituted by flux."""
+    """(objects, error) of ConfigMap twins of every gate's templates (flux build masks
+    Secret values when it prints them), built and substituted by flux."""
+    objs = []
+    for path, gate in gates():
+        got, err = flux_render_gate(path, gate, env)
+        if err:
+            return None, "{}: {}".format(gate["metadata"]["name"], err)
+        objs += got
+    return objs, None
+
+
+def flux_render_gate(path: str, gate: dict, env: dict):
     with tempfile.TemporaryDirectory() as tmp:
         tpl = Path(tmp, "tpl")
-        shutil.copytree(TEMPLATES, tpl)
+        shutil.copytree(DEPLOY / path, tpl)
         for f in tpl.glob("*.yaml"):
             if f.name == "kustomization.yaml":
                 continue
             text = f.read_text().replace("kind: Secret", "kind: ConfigMap")
             text = re.sub(r"(?m)^type: .*\n", "", text.replace("stringData:", "data:"))
             f.write_text(text)
-        gate = yaml.safe_load(GATE.read_text())
-        gate["spec"]["postBuild"] = {"substitute": env}
+        gate = dict(gate, spec=dict(gate["spec"], postBuild={"substitute": env}))
         Path(tmp, "ks.json").write_text(json.dumps(gate))
         p = subprocess.run(
             [
@@ -238,7 +273,7 @@ def check_strict(env: dict) -> list:
 def check_metadata() -> list:
     """prune: disabled everywhere, cnpg.io/reload on the CNPG Secrets, no bare $."""
     problems = []
-    for d in kustomize_build("base/secrets-on-prem"):
+    for d in (d for path, _ in gates() for d in kustomize_build(path)):
         md = d["metadata"]
         where = "{}/{}".format(md["namespace"], md["name"])
         if d["kind"] != "Secret":
@@ -280,9 +315,10 @@ def split_namespaces(cluster_vars: dict) -> dict:
     }
 
 
-def check_coverage(cluster_vars: dict, label: str) -> list:
+def check_coverage(cluster_vars: dict, label: str, components=None) -> list:
     """Every (namespace, name[, key]) a base on the on-prem Flux paths references is
-    provided, and every template has a consumer."""
+    provided, and every template has a consumer, for the base plus the named components
+    (a tuple; default: every one)."""
     refs = collections.defaultdict(set)  # (ns, name) -> {(key or None, where)}
     required = set()  # refs not marked optional, which something must provide
     provided, configmaps, helmreleases = set(), {}, []
@@ -328,7 +364,8 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
             walk(v, ns, where)
 
     on_prem = sorted(
-        {path for path, _ in kustomizations("on-prem")} - {"base/secrets-on-prem"}
+        {path for path, _ in kustomizations("on-prem", components)}
+        - {path for path, _ in gates(components)}
     )
     for path in on_prem:
         for d in kustomize_build(path):
@@ -361,7 +398,7 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
             subst(d["metadata"]["namespace"], cluster_vars),
             subst(d["metadata"]["name"], cluster_vars),
         ): set(d["stringData"])
-        for d in templates()
+        for d in templates(components)
     }
     problems = []
     for ident, uses in sorted(refs.items()):
@@ -393,34 +430,39 @@ def check_coverage(cluster_vars: dict, label: str) -> list:
 
 def check_cnpg_roles(env: dict) -> list:
     """CNPG rejects a role Secret whose username differs from the role name, and that
-    aborts reconciliation of every managed role; a role without one gets no password."""
+    aborts reconciliation of every managed role; a role without one gets no password.
+    A component's DatabaseRole (docs/source/customize/install.md) has the same rule."""
     by_name = {
         d["metadata"]["name"]: d
         for d in templates()
         if d["metadata"]["namespace"] == "${postgres_cluster_namespace}"
     }
-    problems = []
-    for cluster in (
-        d for d in kustomize_build("base/postgres/cluster") if d["kind"] == "Cluster"
-    ):
-        want = [(cluster["spec"]["superuserSecret"]["name"], "postgres")]
-        for role in cluster["spec"]["managed"]["roles"]:
-            secret = (role.get("passwordSecret") or {}).get("name")
-            if not secret:
-                problems.append(
-                    "CNPG role {} has no passwordSecret".format(role["name"])
-                )
-                continue
-            want.append((secret, subst(role["name"], env)))
-        for secret, user in want:
-            tpl = by_name.get(secret)
-            got = intended(tpl["stringData"]["username"], env) if tpl else None
-            if got != user:
-                problems.append(
-                    "CNPG Secret {} has username {!r}, want {!r}".format(
-                        secret, got, user
-                    )
-                )
+    problems, want, roles = [], [], []
+    for path in sorted({path for path, _ in kustomizations("on-prem")}):
+        text = kustomize_text(path)
+        if "kind: Cluster" not in text and "kind: DatabaseRole" not in text:
+            continue
+        for d in kustomize_build(path):
+            # The base Cluster's managed roles and a component's DatabaseRoles share a
+            # {name, passwordSecret} shape.
+            if d["kind"] == "Cluster" and path == "base/postgres/cluster":
+                want.append((d["spec"]["superuserSecret"]["name"], "postgres"))
+                roles += d["spec"]["managed"]["roles"]
+            elif d["kind"] == "DatabaseRole":
+                roles.append(d["spec"])
+    for role in roles:
+        secret = (role.get("passwordSecret") or {}).get("name")
+        if not secret:
+            problems.append("CNPG role {} has no passwordSecret".format(role["name"]))
+            continue
+        want.append((secret, subst(role["name"], env)))
+    for secret, user in want:
+        tpl = by_name.get(secret)
+        got = intended(tpl["stringData"]["username"], env) if tpl else None
+        if got != user:
+            problems.append(
+                "CNPG Secret {} has username {!r}, want {!r}".format(secret, got, user)
+            )
     if not problems:
         print("  ok   every CNPG role Secret carries its role's name")
     return problems
@@ -430,17 +472,32 @@ def main() -> None:
     fixtures = HERE / "fixtures"
     cv_values = json.loads((fixtures / "cluster-vars.values.json").read_text())
     secret_values = json.loads((fixtures / "secret-values.values.json").read_text())
-    cluster_vars = build_cluster_vars(
-        cv_values, load_required(DEPLOY / "required-vars.txt")
-    )
-    inline = yaml.safe_load(GATE.read_text())["spec"]["postBuild"]["substitute"]
-    env = {**cluster_vars, **secret_values, **inline}
+    # Every optional component enabled: their flags and secret values over the base's.
+    components = json.loads((fixtures / "components.values.json").read_text())
+    component_vars, component_secrets = {}, {}
+    for fixture in components.values():
+        component_vars.update(fixture.get("cluster_vars", {}))
+        component_secrets.update(fixture.get("secret_values", {}))
+    required, rules = component_contract(DEPLOY / "required-vars.txt")
+    cluster_vars = build_cluster_vars({**cv_values, **component_vars}, required, rules)
+    inline = {}
+    for _, gate in gates():
+        inline.update(gate["spec"]["postBuild"].get("substitute", {}))
+    env = {**cluster_vars, **secret_values, **component_secrets, **inline}
     problems = check_render(env, "fixture")
     problems += check_render(hostile(env), "hostile")
     problems += check_strict(env)
     problems += check_metadata()
     problems += check_coverage(cluster_vars, "fixture")
     problems += check_coverage(split_namespaces(cluster_vars), "split namespaces")
+    # A site enables any subset, so the base alone and each component (with the ones it
+    # requires) must stand on their own: a base release may not read a component's
+    # Secret, nor a component another's it doesn't require.
+    base_list = DEPLOY / "required-vars.txt"
+    problems += check_coverage(cluster_vars, "base alone", ())
+    for name in component_names(base_list):
+        names = tuple(sorted({name, *component_requires(base_list, name)}))
+        problems += check_coverage(cluster_vars, "with " + "+".join(names), names)
     problems += check_cnpg_roles(env)
     for p in problems:
         print("::error::" + p)

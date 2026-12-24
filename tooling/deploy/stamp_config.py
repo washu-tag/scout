@@ -295,13 +295,30 @@ def _pin_charts(root: Path, charts: dict) -> list:
     """Pin native chart sources beside each existing shared HelmRepository owner.
 
     Keeping sources out of reused HR bases avoids duplicate Kustomize resources
-    (Hive renders its common base for both write and readonly releases).
+    (Hive renders its common base for both write and readonly releases). A component's
+    release whose owner is outside the component (a base foundation) gets its source in
+    its own file instead, so a site without the component never fetches the chart.
     """
     documents = {
         path: list(yaml.safe_load_all(path.read_text()))
         for path in sorted(root.rglob("*"))
         if path.is_file() and path.suffix in (".yaml", ".yml")
     }
+    component_paths = [
+        (root / doc["spec"]["path"]).resolve()
+        for path, docs in documents.items()
+        if path.is_relative_to(root / "components")
+        for doc in docs
+        if isinstance(doc, dict)
+        and doc.get("kind") == "Kustomization"
+        and "path" in doc.get("spec", {})
+    ]
+
+    def component_of(path: Path):
+        return next(
+            (c for c in component_paths if path.resolve().is_relative_to(c)), None
+        )
+
     owners = {}
     for path, docs in documents.items():
         for doc in docs:
@@ -345,6 +362,8 @@ def _pin_charts(root: Path, charts: dict) -> list:
                 raise StampError(
                     f"{path}: no owner for Scout chart source in {namespace}"
                 )
+            if component_of(path) and not component_of(owner):
+                owner = path
             name = "scout-chart-" + chart
             spec.pop("chart")
             spec["chartRef"] = dict(

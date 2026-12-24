@@ -603,6 +603,8 @@ def test_registry_override_preserves_auth_and_production_patches(
                 else:
                     assert source == original_source
     assert len(seen_sources) >= 5
+    # The legs deploy no component, so no component's chart (hl7-listener,
+    # open-webui-bootstrap, xnat-role-reconciler, data-explorer) is among their sources.
     assert {s["metadata"]["labels"]["scout.xnat.org/chart"] for s in seen_sources} == {
         "temporal-bootstrap",
         "hl7log-extractor",

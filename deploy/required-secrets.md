@@ -94,11 +94,61 @@ All in `${prometheus_namespace}`. The aws mode set ships no monitoring.
 Contact points and the notification policy are site-provided, not templated here: see
 [Grafana alert routing](#grafana-alert-routing-on-prem).
 
+## xnat (the optional XNAT component, on-prem only)
+All in `${xnat_namespace}`, rendered by the component's `xnat-secrets` Kustomization from
+the same `scout-secret-values`, plus its own `components/xnat/required-secret-values.txt`.
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `xnat-postgres-credentials` | `username` (`xnat`), `password` | the `xnat-postgres` Cluster's initdb owner, and XNAT's datasource |
+| `xnat-prefs-init` | `prefs-init.ini` | XNAT's first boot: site ID, admin email and `defaultAdminPassword` (= `xnat_admin_password`) |
+| `xnat-plugin-keycloak` | `openid-provider-properties` | the openid plugin's provider (`openid.keycloak.clientSecret` = the realm's `xnat` value in `keycloak-client-secrets`) |
+| `xnat-admin` | `password` (= `xnat_admin_password`) | the `xnat-setup` Job's REST API calls as admin |
+| `xnat-role-reconciler-xnat` | `password` (= `xnat_role_reconciler_xnat_password`) | the role reconciler's local XNAT account, which the `xnat-setup` Job creates and keeps at this password |
+| `xnat-role-reconciler-keycloak` | `client-secret` (= `keycloak_xnat_role_reconciler_svc_client_secret`, the realm's `xnat_role_reconciler_svc` value) | the role reconciler's Keycloak client |
+
+## data-generator (the optional data-generator component, on-prem only)
+Site-provided, not from `scout-secret-values`: the keys are whatever environment variables
+the site's LLM provider needs.
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `data-generator-site-secret-values` (`${scout_data_namespace}`, optional) | `values.yaml`: `env.secrets.<NAME>: <value>`, one per environment variable (Ansible's `data_generator_secrets`) | the `data-generator` release's last `valuesFrom`; the chart copies them into its own `data-generator-auth` Secret, which the workers read as environment variables |
+
+Label it `reconcile.fluxcd.io/watch: Enabled` so a change upgrades the release at once,
+then restart the Deployment: the workers read the keys only at start.
+
+## hl7-listener (the optional HL7 listener component, on-prem only)
+None of its own. The batcher signs in to MinIO with lake-writer's keys from the base's
+`s3-secret` in `${scout_extractor_namespace}` (above), as the extractor does; Ansible's
+`hl7-batcher-s3-creds` is not rendered. A rotated `s3_lake_writer_secret` reaches it when
+the `hl7-batcher` Deployment restarts.
+
+## data-explorer (the optional Data Explorer component, on-prem only)
+Rendered by the component's `data-explorer-secrets` Kustomization from the same
+`scout-secret-values`, plus its own `components/data-explorer/required-secret-values.txt`
+(`data_explorer_db_password`, Ansible's name).
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `cnpg-role-data-explorer` (in `${postgres_cluster_namespace}`) | `username` (`data_explorer`), `password` | the `data-explorer` DatabaseRole; `cnpg.io/reload` applies a new password at once |
+| `data-explorer-database` (in `${data_explorer_namespace}`) | `database-url` | the app: `postgresql://data_explorer:<password>@${postgres_host}:${db_port}/data_explorer?sslmode=require` |
+
+The chart makes its own Keycloak client Secret (`data-explorer-keycloak-client`) and
+session Secret, and keeps them across upgrades.
+
+## chat (the optional chat component, on-prem only)
+Rendered by the component's `chat-secrets` Kustomization from the same
+`scout-secret-values`, plus its own `components/chat/required-secret-values.txt`.
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `open-webui-secrets` (in `${scout_analytics_namespace}`) | `WEBUI_SECRET_KEY` (= `open_webui_secret_key`), `OAUTH_CLIENT_SECRET` (= the realm's `open_webui` value in `keycloak-client-secrets`), `REDIS_URL` (`redis://default:<valkey_password>@valkey.${valkey_namespace}:6379`), `DATABASE_URL` (`postgresql://openwebui:<open_webui_postgres_password>@${postgres_host}:${db_port}/openwebui`), `BOOTSTRAP_PASSWORD` (= `open_webui_bootstrap_password`) | Open WebUI and the `open-webui-bootstrap` Job (`envFrom`, whole) |
+| `cnpg-role-open-webui` (in `${postgres_cluster_namespace}`, `kubernetes.io/basic-auth`) | `username` (`openwebui`), `password` | the `openwebui` DatabaseRole (`cnpg.io/reload` applies a change at once) |
+| `open-webui-connection-secrets` (in `${scout_analytics_namespace}`) | the names `openaiConnections` gives as `apiKeyEnv`, `headersFromEnv` and `oauth2.clientIdEnv`/`clientSecretEnv` | **Optional**, site-made: the bootstrap Job and its token-refresh CronJob, for external model APIs (Ansible's `open_webui_openai_connection_secrets`) |
+
 ## Not site-provided (generated in-cluster or shipped, listed so they aren't double-provisioned)
 - `trino-tls`: cert-manager `Certificate`
 - `superset-config`: rendered config (CI / chart), not credentials
 - `oauth2-proxy-logo`: the sign-in logo, a `secretGenerator` in `base/oauth2-proxy`
 - `${postgres_cluster_name}-{ca,server,replication,app}`: minted by the CNPG operator
+- `data-generator-auth` (in `${scout_data_namespace}`): the data-generator chart's own Secret, rendered from `env.secrets` (above)
 - `hub` (in `${scout_analytics_namespace}`): the jupyterhub chart's own Secret, holding the cookie secret and the auth-state CryptKeeper key it generates once and keeps (a `cryptKey` in `jupyterhub-secrets` is not read)
 
 ## On-prem: the values Secret
@@ -109,7 +159,9 @@ while their realm flag is `"true"`. The `secrets-ready` Kustomization substitute
 meet the on-prem floor in `deploy/README.md`, or a missing required key renders empty.
 
 Generate it with `tooling/deploy/gen_secret_values.py --values <site values JSON>
---cluster-vars-values <the gen_cluster_vars.py --values file> -o <file>`, then encrypt
+--cluster-vars-values <the gen_cluster_vars.py --values file> -o <file>` (plus
+`--component <name>` for each [optional component](README.md#optional-components) the
+site enables), then encrypt
 that owner-only file in place (e.g. `sops --encrypt --in-place --encrypted-regex
 '^(data|stringData)$'`). The Kustomization that applies it must set `spec.decryption`:
 without it, kustomize-controller applies the file without decrypting it, ciphertext as
@@ -121,15 +173,19 @@ the tool's validation on the values first is the simplest way.
 - every value uses only `A-Z a-z 0-9 . _ ~ + / = -`, which passes intact through the
   single-quoted templates, Flux substitution, the realm JSON config-cli parses and the
   `config.env` sh sources (`openssl rand -hex` and `-base64` output fits);
-- `valkey_password`, `superset_postgres_password`, `launchpad_postgres_password` and
-  `report_viewer_db_password` also leave out `+ / =`, because the superset chart and the
-  `launchpad-db-secret` and `report-viewer-env` templates build connection URLs from them
-  (and valkey's also sits in the exporter's `password-file` JSON);
+- `valkey_password`, `superset_postgres_password`, `launchpad_postgres_password`,
+  `report_viewer_db_password`, `data_explorer_db_password` and
+  `open_webui_postgres_password` also leave out `+ / =`, because the superset chart and
+  the `launchpad-db-secret`, `report-viewer-env`, `data-explorer-database` and
+  `open-webui-secrets` templates build connection URLs from them (and valkey's also sits
+  in the exporter's `password-file` JSON);
 - MinIO: `s3_password` and each `s3_*_secret` at least 8 characters. `config.env` also
   reads two cluster-vars: `s3_username` (default `minio`) follows the same character
   rule with at least 3 characters, and `minio_oidc_enabled` (default `on`; `off` where
   MinIO can't trust Keycloak's certificate) is `on`, `off`, `true` or `false`;
 - `oauth2_proxy_cookie_secret` is 16, 24 or 32 bytes, raw or base64url-encoded;
+- `xnat_admin_password` is not 64 hex digits (`openssl rand -hex 32`), which XNAT takes
+  for a password hash;
 - a conditional key is set exactly while its flag is on. The templates default these
   keys to empty, so strict substitution can't catch a flag turned on without its
   values: re-run the tool whenever a flag changes. For
@@ -172,8 +228,9 @@ under Ansible (`launchpad-keycloak-secret`, `launchpad-nextauth-secret`, `supers
 `oauth2-proxy`): their templates carry `helm.sh/resource-policy: keep`, and
 `secrets-ready` reconciles before those releases, so Helm keeps them when Flux takes the
 releases over. The base fixes the database role and database names, so rename any an
-inventory renamed, and rotate a `valkey_password`, `superset_postgres_password` or
-`report_viewer_db_password` outside the URL-safe set first. report-viewer's
+inventory renamed, and rotate a `valkey_password`, `superset_postgres_password`,
+`report_viewer_db_password` or `open_webui_postgres_password` outside the URL-safe set
+first. report-viewer's
 `report_viewer_db_password` keeps Ansible's name; its chart-rendered `report-viewer`
 Secret goes away when Flux takes the release over, since the base reads
 `report-viewer-env` instead.

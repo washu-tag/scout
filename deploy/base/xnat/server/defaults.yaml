@@ -1,0 +1,96 @@
+# The xnat release's site-changeable values, as ansible/roles/xnat renders them; a site
+# overrides them in xnat-site-values (deploy/README.md). Lists replace rather than merge.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: xnat-defaults
+  namespace: '${xnat_namespace}'
+data:
+  values.yaml: |
+    replicaCount: 1
+    # The role's xnat_resources_default; XNAT caps its heap at 66% of the memory limit,
+    # or of the node's memory without one.
+    resources:
+      requests:
+        cpu: 500m
+        memory: 2Gi
+    # On, the xnat-setup Job also points the container service at Kubernetes.
+    containerService: false
+    podSecurityContext:
+      fsGroup: 1000
+      fsGroupChangePolicy: OnRootMismatch
+    activemq:
+      broker:
+        enabled: false
+    mail:
+      enabled: false
+    # One Service port per receiver port, named <ae_title>-dicom, for each port in
+    # scout.dicomScpReceivers. The NodePort is the cluster's pick unless one is set.
+    dicom_scp:
+      serviceType: NodePort
+      annotations: {}
+      recievers:
+        - ae_title: '8104'
+          port: 8104
+    # Each size must equal an adopted PVC's request exactly (the chart checks), and
+    # storageClass '' is the cluster default: the chart's own default is a class named
+    # "default".
+    volumes:
+      xnatdata:
+        accessMode: ReadWriteOnce
+        size: 10Gi
+        storageClass: ''
+      build:
+        accessMode: ReadWriteOnce
+        size: 5Gi
+        storageClass: ''
+      cache:
+        accessMode: ReadWriteOnce
+        size: 10Gi
+        storageClass: ''
+      archive:
+        accessMode: ReadWriteOnce
+        size: 10Gi
+        storageClass: ''
+      prearchive:
+        accessMode: ReadWriteOnce
+        size: 5Gi
+        storageClass: ''
+    probes:
+      startup:
+        failureThreshold: 60
+    # The SSO plugin, fetched at every start.
+    plugins:
+      openid:
+        source: coordinates
+        target: openid-auth-plugin.jar
+        # xnat_openid_plugin_version in versions.yaml.
+        # renovate: datasource=maven registryUrl=https://nrgxnat.jfrog.io/nrgxnat/libs-release depName=au.edu.qcif.xnat.openid:openid-auth-plugin
+        coordinates: 'au.edu.qcif.xnat.openid:openid-auth-plugin:2.0.0:jar:xpl'
+        mavenUrl: 'https://nrgxnat.jfrog.io/nrgxnat/libs-release/'
+    pluginInstaller:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ['ALL']
+        seccompProfile:
+          type: RuntimeDefault
+    # Not the chart's: the xnat-setup Job (base/xnat/setup) applies these through XNAT's
+    # REST API, as the Ansible role's xnat_dicom_scp_receivers, xnat_site_anon_* and
+    # xnat_cs_* do. Rerun it with xnat_setup_revision after a change.
+    scout:
+      # Each {ae_title, port, enabled (default true), settings (other /xapi/dicomscp
+      # fields; a new one needs identifier, e.g. dicomObjectIdentifier)}. XNAT keeps
+      # receivers this does not list.
+      dicomScpReceivers:
+        - ae_title: XNAT
+          port: 8104
+      # {script: <DicomEdit text>, enabled: <bool>}; unset leaves XNAT's value alone.
+      siteAnonymization: {}
+      # With containerService on: Kubernetes tolerations and swarm constraints for the
+      # container service's Jobs.
+      containerService:
+        kubernetesTolerations: []
+        swarmConstraints: []

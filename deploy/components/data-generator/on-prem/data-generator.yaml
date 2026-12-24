@@ -1,0 +1,23 @@
+# The data-generator component (deploy/README.md, "Optional components"): the Ansible
+# data-generator role, on-prem. temporal-bootstrap for the Temporal its workers join.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: data-generator
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/data-generator
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  dependsOn:
+    - name: scout-data-foundation
+    - name: temporal-bootstrap

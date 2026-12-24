@@ -1,0 +1,2 @@
+# Data Explorer browses XNAT as the signed-in user.
+xnat

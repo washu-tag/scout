@@ -39,6 +39,20 @@ xnat-role-reconciler/tests/data/mapping-cases.json.
 {{- toJson $mappings -}}
 {{- end }}
 
+{{/*
+Fails on a top-level value the chart doesn't know (a misspelled dryRun as dry_run would
+otherwise leave dry-run off), as the mapping check does inside an entry. A new value
+in values.yaml goes on this list too, or the defaults stop rendering.
+*/}}
+{{- define "xnat-role-reconciler.checkKeys" -}}
+{{- $known := list "global" "nameOverride" "fullnameOverride" "image" "serviceAccount" "keycloak" "xnat" "mappings" "dryRun" "accountSync" "logLevel" "port" "podAnnotations" "resources" "podSecurityContext" "securityContext" "networkPolicy" "dashboard" "nodeSelector" "tolerations" "affinity" -}}
+{{- range $key, $_ := .Values -}}
+{{- if not (has $key $known) -}}
+{{- fail (printf "unknown value %s" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
 {{- define "xnat-role-reconciler.dryRun" -}}
 {{- if not (kindIs "bool" .Values.dryRun) -}}
 {{- fail "dryRun must be true or false" -}}
