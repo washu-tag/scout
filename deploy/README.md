@@ -76,7 +76,11 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   (`<release>-defaults` for jupyter and monitoring); maps merge, lists replace. The
   HelmRelease's own `values` still win and hold only wiring. Label it
   `reconcile.fluxcd.io/watch: Enabled` so an edit rolls the release without waiting for
-  the 30m interval.
+  the 30m interval. Some wiring sits in the per-mode edge ConfigMap
+  (`report-viewer-edge-<mode>`, `jupyter-edge-<mode>`), which site values override, so a
+  site that changes one of its lists restates the edge's entries: report-viewer's
+  `networkPolicy.extraFrom` (Open WebUI and Prometheus) and JupyterHub's `ingress.hosts`
+  (the hub host and its `*.` wildcard).
   - `report-viewer-site-values` (`${scout_analytics_namespace}`): see
     [Report viewer site values](#report-viewer-site-values).
   - `jupyter-site-values` (`${scout_analytics_namespace}`): see
@@ -110,7 +114,11 @@ eMudhra chain) with `StrictPostBuildSubstitutions`,
 and the `scout-secret-values` Secret in `flux-system` before `secrets-ready` reconciles:
 apply it from a site Kustomization (with `decryption` for SOPS) that the Kustomizations
 reconciling `./flux` and `./modes/on-prem` dependsOn. Generate it with
-`tooling/deploy/gen_secret_values.py`.
+`tooling/deploy/gen_secret_values.py`. Add the values a release newly lists in
+`required-secret-values.txt` before repinning to it (monitoring, JupyterHub and the
+report viewer added `grafana_admin_password`, `jupyter_metrics_api_token` and
+`report_viewer_db_password`): without them `secrets-ready` fails, and everything behind
+it, Postgres first, stays on the old version.
 
 On-prem, the `security-headers*` Traefik Middlewares in `kube-system` that the base's
 routes name come from Ansible's `make config-traefik`, not from this artifact. Re-run it
@@ -173,7 +181,7 @@ Maps merge into the defaults; lists replace them, so restate a whole list to cha
 | `jupyter_vscode_chat_models` | a site ConfigMap (key `chat-models.json`) as `singleuser.storage.extraVolumes.vscode-chat-models`, mounted at `/opt/scout/chat-models.json` by `singleuser.storage.extraVolumeMounts.vscode-chat-models`, as the role's `values.yaml.j2` does |
 | `jupyter_extension_manager_mode` | `singleuser.extraFiles.lab-config` and `singleuser.extraEnv.CODE_EXTENSIONSDIR` |
 | `conda_channel_alias`, `pip_proxy_url` | `singleuser.extraFiles.condarc`, `singleuser.extraFiles.pip-conf` |
-| `keycloak_access_token_lifespan` | `hub.extraEnv.SCOUT_ACCESS_TOKEN_LIFESPAN`, kept equal to the realm's `lifespans.accessToken` |
+| `keycloak_access_token_lifespan` | `hub.extraEnv.SCOUT_ACCESS_TOKEN_LIFESPAN` (a string), kept equal to the realm's `lifespans.accessToken` |
 
 File knobs (`jupyter_claude_managed_settings`, `jupyter_claude_available_models`,
 `jupyter_codex_requirements`, `jupyter_user_starter_files`,
@@ -191,6 +199,13 @@ under Ansible; without one JupyterHub keeps its stock logo.
 
 On aws, add `jupyter.${server_hostname}` to `keycloak_alb_oidc_hosts`: the `jupyter-alb`
 Ingress (its own ALB) calls back there, and JupyterHub's logout returns there.
+
+**Adopting an Ansible site.** Flux takes over the release `jupyter` in place. Before the
+first reconcile, create `jupyter-site-values` with the site's knobs from the table above,
+and `hub.db.pvc.storage` and `hub.db.pvc.storageClassName` copied from the live `hub-db-dir`
+PVC: the default is 1Gi (`inventory.example.yaml` has 15Gi), and Kubernetes refuses to
+shrink a PVC or change its class. Notebook PVCs are KubeSpawner's, not the chart's, so
+`singleuser.storage` sizes only new ones.
 
 ## Optional components
 A component is a feature a site turns on (ADR 0031): it adds a third root Kustomization
@@ -367,7 +382,9 @@ What the Ansible `hl7-listener` role deploys (ADR 0028): the Strimzi operator re
 (listener and batcher). The batcher archives to `${hl7_raw_bucket}`, which `storage-ready`
 already creates with lake-writer's access, and signs in with the base's `s3-secret`
 (lake-writer, as the extractor does), so the component has no secret values. The
-monitoring base already scrapes all three and ships the HL7 alerts and dashboards.
+monitoring base already scrapes all three and ships the HL7 dashboards; the component
+brings the alert rules that query the listener (`hl7-listener-grafana-alerts`): without
+it they have no data, and `no-hl7-received-alert` would notify every 48 hours.
 Turning it off removes the releases and the Kafka cluster; Kafka's volume
 (`deleteClaim: false`) and Strimzi's CRDs stay. Before turning it on again, delete that
 volume (`data-0-kafka-kafka-pool-0` in `${scout_extractor_namespace}`) once the batcher
@@ -404,8 +421,12 @@ declare is left alone, as under Ansible.
 Ansible applied outside Helm) in place: the names are the same. Keep `kafka_storage_size`
 at the live volume's size and the topics' partition counts at the live ones (Kafka never
 shrinks them). Afterwards delete the Secret `hl7-batcher-s3-creds`, which the batcher no
-longer reads. A site that renamed anything fixed above, or set `kafka_storage_class`,
-can't adopt yet.
+longer reads. Just before the first reconcile, delete the five HL7 alert ConfigMaps
+Ansible made in the monitoring namespace (`hl7-batcher-exchange-failures-alert`,
+`hl7-batcher-stalled-alert`, `hl7-dead-letter-alert`, `hl7-exchange-failures-alert`,
+`no-hl7-received-alert`): theirs hold `binaryData`, which the API server rejects next to
+`data`. A site that renamed anything fixed above, or set `kafka_storage_class`, can't
+adopt yet.
 
 ### Data Explorer (`components/data-explorer`, on-prem)
 What the Ansible `data_explorer` role deploys: the chart release `data-explorer` (the app,
@@ -533,8 +554,10 @@ none; an aws site brings its own. Release names are Ansible's (`prometheus`, `lo
   `ansible/roles/grafana/templates` by `tooling/deploy/gen_grafana_content.py`. Edit the
   templates and re-run it; CI fails on drift. Every rule ships unpaused except
   `staging-guard-missing-alert`, paused as Ansible ships it without a staging guard
-  (Ansible's `grafana_disabled_alerts` has no equivalent yet). No rule has a receiver:
-  routing is the site's, see `required-secrets.md` (Grafana alert routing).
+  (Ansible's `grafana_disabled_alerts` has no equivalent yet). An optional component's
+  rules ship with it instead (`base/xnat/grafana-alerts`, `base/hl7-listener/grafana-alerts`),
+  so a site without it gets none. No rule has a receiver: routing is the site's, see
+  `required-secrets.md` (Grafana alert routing).
 - **Email.** Set `grafana_smtp_password` in `scout-secret-values`, and in
   `grafana-site-values`:
   ```yaml
@@ -556,12 +579,18 @@ none; an aws site brings its own. Release names are Ansible's (`prometheus`, `lo
   An air-gapped site sets `grafana.ini.plugins.preinstall_disabled: true` and
   `public_key_retrieval_disabled: true` in `grafana-site-values` and stages any plugins
   itself; the Ansible role's Harbor/ORAS init container is not in the artifact.
-- **Adopting an Ansible site.** Before the first reconcile, delete in the monitoring
-  namespace the ConfigMaps labeled `grafana_dashboard=1` or `grafana_alert=1` that
-  Ansible made (they hold the same keys as `binaryData`, which the API server rejects
-  next to `data`; keep `notification-policy`, and the `xnat-role-reconciler-*` alerts
-  unless the site adopts the XNAT component), and the `postgres-ingest-db-secret`
-  Secret (its datasource has the uid the artifact's now uses).
+- **Adopting an Ansible site.** Before the first reconcile, copy each live PVC's size and
+  storage class into the site values: `persistence.size` and `persistence.storageClassName`
+  in `grafana-site-values`, `server.persistentVolume.size` and `.storageClass` in
+  `prometheus-site-values`, `singleBinary.persistence.size` and `.storageClass` in
+  `loki-site-values`. The defaults can be smaller than a site's (Grafana's is 5Gi,
+  `inventory.example.yaml`'s 50Gi), and Kubernetes refuses to shrink a PVC or change its
+  class, so the first upgrade would fail. Then delete in the monitoring namespace the
+  ConfigMaps labeled `grafana_dashboard=1` or `grafana_alert=1` that Ansible made (they
+  hold the same keys as `binaryData`, which the API server rejects next to `data`; keep
+  `notification-policy`, and a component's alerts unless the site adopts that component:
+  the `xnat-role-reconciler-*` ones and the HL7 listener's five), and the
+  `postgres-ingest-db-secret` Secret (its datasource has the uid the artifact's now uses).
 
 ## Status
 **Bases + DAG done for the ingest slice + the auth/analytics layer** (the shared

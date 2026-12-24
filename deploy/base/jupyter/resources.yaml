@@ -36,6 +36,14 @@ spec:
   # The prePuller hook pulls the notebook image onto every node before each
   # install/upgrade; the Flux Kustomization's timeout is longer.
   timeout: 15m
+  # Retry a failed install or upgrade (a slow or NotReady node outlasting the pre-pull)
+  # instead of leaving the release failed for good.
+  install:
+    strategy:
+      name: RetryOnFailure
+  upgrade:
+    strategy:
+      name: RetryOnFailure
   # Version pinned in versions.yaml (jupyter_helm_chart_version) -- Renovate-tracked
   # there, not deploy/. Literal mirror (upstream chart, not stamped); keep in lockstep.
   chart:

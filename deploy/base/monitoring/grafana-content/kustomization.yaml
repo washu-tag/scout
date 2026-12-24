@@ -182,30 +182,6 @@ configMapGenerator:
   options:
     labels:
       grafana_alert: '1'
-- name: hl7-batcher-exchange-failures-alert
-  files:
-  - alerts/hl7-batcher-exchange-failures-alert.json
-  options:
-    labels:
-      grafana_alert: '1'
-- name: hl7-batcher-stalled-alert
-  files:
-  - alerts/hl7-batcher-stalled-alert.json
-  options:
-    labels:
-      grafana_alert: '1'
-- name: hl7-dead-letter-alert
-  files:
-  - alerts/hl7-dead-letter-alert.json
-  options:
-    labels:
-      grafana_alert: '1'
-- name: hl7-exchange-failures-alert
-  files:
-  - alerts/hl7-exchange-failures-alert.json
-  options:
-    labels:
-      grafana_alert: '1'
 - name: kafka-broker-down-alert
   files:
   - alerts/kafka-broker-down-alert.json
@@ -221,12 +197,6 @@ configMapGenerator:
 - name: no-hl7-processed-alert
   files:
   - alerts/no-hl7-processed-alert.json
-  options:
-    labels:
-      grafana_alert: '1'
-- name: no-hl7-received-alert
-  files:
-  - alerts/no-hl7-received-alert.json
   options:
     labels:
       grafana_alert: '1'

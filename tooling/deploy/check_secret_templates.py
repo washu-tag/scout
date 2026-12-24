@@ -36,7 +36,7 @@ SQ = "${sq}"
 # A base names a Secret under a key ending like these: {name, key?} refs, strings
 # (with the key in a secretKey/existingSecretKey sibling), or lists of {name}.
 SECRET_KEY_SUFFIXES = ("secret", "secretname", "secretref", "secretkeyref", "secrets")
-SIBLING_KEYS = ("secretKey", "existingSecretKey")
+SIBLING_KEYS = ("secretKey", "existingSecretKey", "key")
 # A string under such a key names a Secret only if it is an object name; Grafana's
 # `client_secret: $__file{/etc/secrets/...}` provider values are not.
 OBJECT_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?")
@@ -468,22 +468,30 @@ def check_cnpg_roles(env: dict) -> list:
     return problems
 
 
-def main() -> None:
+def fixture_values() -> tuple:
+    """(cluster-vars, secret values) from the fixtures, every optional component enabled:
+    their flags and secret values over the base's."""
     fixtures = HERE / "fixtures"
     cv_values = json.loads((fixtures / "cluster-vars.values.json").read_text())
     secret_values = json.loads((fixtures / "secret-values.values.json").read_text())
-    # Every optional component enabled: their flags and secret values over the base's.
     components = json.loads((fixtures / "components.values.json").read_text())
-    component_vars, component_secrets = {}, {}
+    component_vars = {}
     for fixture in components.values():
         component_vars.update(fixture.get("cluster_vars", {}))
-        component_secrets.update(fixture.get("secret_values", {}))
+        secret_values.update(fixture.get("secret_values", {}))
     required, rules = component_contract(DEPLOY / "required-vars.txt")
-    cluster_vars = build_cluster_vars({**cv_values, **component_vars}, required, rules)
+    return (
+        build_cluster_vars({**cv_values, **component_vars}, required, rules),
+        secret_values,
+    )
+
+
+def main() -> None:
+    cluster_vars, secret_values = fixture_values()
     inline = {}
     for _, gate in gates():
         inline.update(gate["spec"]["postBuild"].get("substitute", {}))
-    env = {**cluster_vars, **secret_values, **component_secrets, **inline}
+    env = {**cluster_vars, **secret_values, **inline}
     problems = check_render(env, "fixture")
     problems += check_render(hostile(env), "hostile")
     problems += check_strict(env)

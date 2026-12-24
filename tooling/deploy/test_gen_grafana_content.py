@@ -19,6 +19,7 @@ from gen_cluster_vars import DEFAULT_REQUIRED, component_contract
 VALUES = {
     "server_hostname": "scout.example.edu",
     "keycloak_namespace": "ns-keycloak",
+    "oauth2_proxy_namespace": "ns-oauth2-proxy",
     "minio_tenant_namespace": "ns-minio",
     "scout_core_namespace": "ns-core",
     "scout_extractor_namespace": "ns-extractor",
@@ -31,10 +32,10 @@ VALUES = {
 @functools.cache
 def generated() -> dict:
     """{(kind dir, name): content} of each ConfigMap the committed kustomizations make,
-    the base's and the xnat component's."""
+    the base's and the components'."""
     kinds = {label: kind_dir for kind_dir, label in g.KINDS.items()}
     out = {}
-    for root in (g.OUT, g.XNAT_OUT):
+    for root in (g.OUT, *(out for out, _, _ in g.COMPONENTS.values())):
         doc = yaml.safe_load((root / "kustomization.yaml").read_text())
         for gen in doc["configMapGenerator"]:
             (label,) = gen["options"]["labels"]
@@ -82,11 +83,24 @@ def test_xnat_gated_alerts_go_to_the_component():
     xnat = {p.name for p in tdir.glob("*.json.j2") if "enable_xnat" in p.read_text()}
     assert len(xnat) == 17
     assert not xnat & {p.name for p in g.templates("alerts")}
-    assert xnat == {p.name for p in g.templates("alerts", xnat=True)}
+    assert xnat == {p.name for p in g.templates("alerts", "xnat")}
     # Rendered with XNAT on: rules, never the disabled branch's deleteRules.
     for name in xnat:
         content = generated()[("alerts", name[: -len(".json.j2")])]
         assert "deleteRules" not in content and "${xnat_namespace}" in content
+
+
+def test_hl7_alerts_go_to_the_listener_component():
+    hl7 = {p.name for p in g.templates("alerts", "hl7-listener")}
+    assert hl7 == {
+        "hl7-batcher-exchange-failures-alert.json.j2",
+        "hl7-batcher-stalled-alert.json.j2",
+        "hl7-dead-letter-alert.json.j2",
+        "hl7-exchange-failures-alert.json.j2",
+        "no-hl7-received-alert.json.j2",
+    }
+    assert not hl7 & {p.name for p in g.templates("alerts")}
+    assert not hl7 & {p.name for p in g.templates("alerts", "xnat")}
 
 
 def test_flux_safe_escapes_then_binds():

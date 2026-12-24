@@ -3,6 +3,11 @@ security-headers Middleware) match what gen_jupyter_files.py renders from the An
 role and scout-knowledge/.
 """
 
+import json
+import shutil
+import subprocess
+import sys
+
 import jinja2
 import pytest
 import yaml
@@ -37,6 +42,55 @@ def test_every_notebook_skill_file_is_mounted(outputs):
     codex = {i["key"] for i in volumes["codex-skills"]["configMap"]["items"]}
     skills = {k for k in data if k.startswith(("skills__", "notebook-skills__"))}
     assert skills and codex == skills
+
+
+@pytest.mark.skipif(
+    shutil.which("ansible-playbook") is None,
+    reason="ansible-core required; ci.yaml's Ansible unit-test job installs it",
+)
+def test_knowledge_matches_the_role_tasks(tmp_path):
+    """scout_common's scout_knowledge tasks, less the ConfigMap apply, run through
+    ansible-core with the role's defaults: the notebook's share of their data is
+    knowledge()."""
+    role_tasks = ar.ROLES / "scout_common" / "tasks" / "scout_knowledge.yaml"
+    tasks = [
+        t
+        for t in yaml.safe_load(role_tasks.read_text())
+        if "kubernetes.core.k8s" not in t
+    ]
+    (tmp_path / "tasks.yaml").write_text(yaml.safe_dump(tasks))
+    defaults = ar.defaults("scout_common")
+    out = tmp_path / "data.json"
+    play = {
+        "hosts": "localhost",
+        "gather_facts": False,
+        "connection": "local",
+        "vars": {
+            "ansible_python_interpreter": sys.executable,
+            "scout_knowledge_dir": str(gen.KNOWLEDGE),
+            "scout_knowledge_site_dir": defaults["scout_knowledge_site_dir"],
+            "scout_knowledge_exclude": defaults["scout_knowledge_exclude"],
+        },
+        "tasks": [
+            {"ansible.builtin.include_tasks": str(tmp_path / "tasks.yaml")},
+            {
+                "ansible.builtin.copy": {
+                    "content": "{{ _scout_knowledge_data | to_json }}",
+                    "dest": str(out),
+                }
+            },
+        ],
+    }
+    (tmp_path / "play.yaml").write_text(yaml.safe_dump([play]))
+    subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", str(tmp_path / "play.yaml")],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    role = json.loads(out.read_text())
+    chat = ("owui-system-prompt.md", "owui-skills__")
+    assert gen.knowledge() == {k: v for k, v in role.items() if not k.startswith(chat)}
 
 
 @pytest.mark.parametrize("max_age", [0, 7200, 172800])

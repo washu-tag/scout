@@ -17,10 +17,11 @@ sentinels become ``${cluster_var}``. Variables that are not site scalars in the 
 lane render to fixed values (``STATIC``), and an unmapped variable fails the render.
 
 Two choices differ from the role on purpose:
-  * Templates gated on ``enable_xnat`` (the XNAT role reconciler alerts) render with it
-    on into the xnat component's ``deploy/base/xnat/grafana-alerts``, not the base: a
-    site without the component gets neither the rules nor the disabled branch's
-    ``deleteRules``, which would remove an Ansible XNAT site's live rules.
+  * An optional component's alert rules render into its own ``grafana-alerts`` dir, not
+    the base (``COMPONENTS``), so a site without the component gets none of them: the
+    XNAT role reconciler's (gated on ``enable_xnat``, rendered with it on, so never the
+    disabled branch's ``deleteRules``, which would remove an Ansible XNAT site's live
+    rules) and the HL7 listener's (those that query it, which have no data without it).
   * Alert rules drop ``notification_settings`` (simplified routing to the
     ``grafana_alert_contact_point`` receiver). Grafana rejects a rule whose receiver does
     not exist, and the contact point holds site credentials, so the site provides it with
@@ -47,6 +48,7 @@ import ansible_render as ar
 ROLE = ar.ROLES / "grafana"
 OUT = ar.REPO / "deploy" / "base" / "monitoring" / "grafana-content"
 XNAT_OUT = ar.REPO / "deploy" / "base" / "xnat" / "grafana-alerts"
+HL7_OUT = ar.REPO / "deploy" / "base" / "hl7-listener" / "grafana-alerts"
 TOOL = "gen_grafana_content.py"
 
 # Role variable -> the cluster-var it becomes. Ansible derives the left-hand names from
@@ -56,6 +58,7 @@ TOOL = "gen_grafana_content.py"
 CLUSTER_VARS = {
     "server_hostname": "server_hostname",
     "keycloak_namespace": "keycloak_namespace",
+    "oauth2_proxy_namespace": "oauth2_proxy_namespace",
     "minio_tenant_namespace": "minio_tenant_namespace",
     "scout_core_namespace": "scout_core_namespace",
     "scout_extractor_namespace": "scout_extractor_namespace",
@@ -94,6 +97,24 @@ XNAT_KUSTOMIZATION = """\
 # The XNAT role reconciler's alert rules (the role's enable_xnat-gated templates), for
 # the xnat component. ${prometheus_namespace} resolved by Flux post-build substitution.
 """
+HL7_KUSTOMIZATION = """\
+# The HL7 listener and batcher's alert rules (the role's templates that query them), for
+# the hl7-listener component. ${prometheus_namespace} resolved by Flux post-build substitution.
+"""
+# Alert rules that ship with an optional component instead of the base:
+# {component: (output dir, kustomization header, whether a template is its)}.
+COMPONENTS = {
+    "xnat": (
+        XNAT_OUT,
+        XNAT_KUSTOMIZATION,
+        lambda tpl: "enable_xnat" in tpl.read_text(),
+    ),
+    "hl7-listener": (
+        HL7_OUT,
+        HL7_KUSTOMIZATION,
+        lambda tpl: "hl7-listener" in tpl.read_text(),
+    ),
+}
 
 
 class GenError(Exception):
@@ -148,22 +169,28 @@ def flux_safe(text: str) -> str:
     return text
 
 
-def templates(kind_dir: str, xnat: bool = False) -> list:
-    """The role's templates in ``kind_dir`` for the base, or with ``xnat`` the
-    XNAT-gated ones."""
+def owner(kind_dir: str, tpl) -> str | None:
+    """The component whose alert rule ``tpl`` is, or None for the base."""
+    if kind_dir != "alerts":
+        return None
+    return next((c for c, (_, _, owns) in COMPONENTS.items() if owns(tpl)), None)
+
+
+def templates(kind_dir: str, component: str | None = None) -> list:
+    """The role's templates in ``kind_dir`` for the base, or for ``component``."""
     return [
         tpl
         for tpl in sorted((ROLE / "templates" / kind_dir).glob("*.json.j2"))
-        if ("enable_xnat" in tpl.read_text()) == xnat
+        if owner(kind_dir, tpl) == component
     ]
 
 
-def generate(xnat: bool = False) -> dict:
-    """{path under OUT (XNAT_OUT): content}: each template's JSON and the
+def generate(component: str | None = None) -> dict:
+    """{path under OUT (or the component's dir): content}: each template's JSON and the
     kustomization.yaml."""
     files, generators = {}, []
     for kind_dir, label in KINDS.items():
-        for tpl in templates(kind_dir, xnat):
+        for tpl in templates(kind_dir, component):
             name = tpl.name[: -len(".json.j2")]
             text = render(kind_dir, tpl.name)
             if kind_dir == "alerts":
@@ -182,7 +209,7 @@ def generate(xnat: bool = False) -> dict:
     }
     files["kustomization.yaml"] = (
         ar.header(TOOL, "ansible/roles/grafana/templates")
-        + (XNAT_KUSTOMIZATION if xnat else KUSTOMIZATION)
+        + (COMPONENTS[component][1] if component else KUSTOMIZATION)
         + yaml.safe_dump(kustomization, sort_keys=False)
     )
     return files
@@ -193,7 +220,8 @@ def main(argv=None) -> int:
     ap.add_argument("--check", action="store_true", help="fail on drift, write nothing")
     args = ap.parse_args(argv)
     try:
-        outputs = {OUT: generate(), XNAT_OUT: generate(xnat=True)}
+        outputs = {OUT: generate()}
+        outputs.update({out: generate(c) for c, (out, _, _) in COMPONENTS.items()})
     except GenError as e:
         print("::error::" + str(e), file=sys.stderr)
         return 1
