@@ -21,6 +21,10 @@ data:
         extraCommandLineFlags:
           - --keep-alive-timeout=120000
     hub:
+      service:
+        annotations:
+          # Scout's jupyterhub job scrapes /hub/metrics through the proxy with a bearer token.
+          prometheus.io/scrape: 'false'
       resources:
         requests:
           cpu: 100m
