@@ -135,7 +135,7 @@ open_webui_helm_chart_version: 19.3.0
 # renovate: datasource=docker depName=ghcr.io/open-webui/open-webui
 open_webui_image_tag: 0.14.3
 # renovate: datasource=docker depName=ollama/ollama
-ollama_image_tag: 0.40.21
+ollama_image_tag: 0.40.23
 
 # Monitoring & Observability - Prometheus
 # Deployed chart is prometheus-community/prometheus (NOT kube-prometheus-stack);
