@@ -1,5 +1,19 @@
 # Changelog
 
+## [6.3.0](https://github.com/washu-tag/scout/compare/v6.2.0...v6.3.0) (2026-12-24)
+
+
+### Features
+
+* **charts:** extra volumes for report-viewer and the Open WebUI bootstrap Job ([#1258](https://github.com/washu-tag/scout/issues/1258)) ([8ec826e](https://github.com/washu-tag/scout/commit/8ec826ed0f2f1bc997f99a71572149fdf56e4324))
+* **valkey:** Valkey endpoint vars ([#1254](https://github.com/washu-tag/scout/issues/1254)) ([0db6012](https://github.com/washu-tag/scout/commit/0db601276a35715c243a2ca7c767d920e52b8371))
+
+
+### Bug Fixes
+
+* **aws:** let the launchpad frame the Temporal UI ([#1242](https://github.com/washu-tag/scout/issues/1242)) ([138a7b2](https://github.com/washu-tag/scout/commit/138a7b299828e905d14333d724ed137c61671093))
+* **superset:** serve Superset's own nonce CSP instead of the global policy ([#1252](https://github.com/washu-tag/scout/issues/1252)) ([05b9bbc](https://github.com/washu-tag/scout/commit/05b9bbcb29af589485690be6c03d0cb70c4f6214))
+
 ## [6.2.0](https://github.com/washu-tag/scout/compare/v6.1.0...v6.2.0) (2026-12-23)
 
 
