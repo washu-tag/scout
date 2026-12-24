@@ -1,0 +1,7 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# One clear route per app host that edge-aws serves (ADR 0051), wired by
+# modes/aws/clear-login.yaml. A site adds one like these for each app host of its own.
+resources:
+  - superset.yaml
+  - temporal.yaml

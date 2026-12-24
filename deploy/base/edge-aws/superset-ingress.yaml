@@ -7,7 +7,7 @@ kind: Ingress
 metadata:
   name: superset-alb
   labels:
-    # A framed Scout service: an overlay can add the edge's deep-link redirect here.
+    # A framed Scout service.
     launchpad.scout.xnat.org/deep-link: 'true'
   namespace: '${scout_analytics_namespace}'
   annotations:
@@ -17,7 +17,22 @@ metadata:
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: '443'
     alb.ingress.kubernetes.io/certificate-arn: ${acm_cert_arn}
-    alb.ingress.kubernetes.io/group.name: ${alb_group_name}
+    # A load balancer of its own: the redirect rules below apply to every host of the group.
+    alb.ingress.kubernetes.io/group.name: ${alb_group_name:=scout}-superset
+    # A page load of this host opens in the launchpad (ADR 0042). A load balancer rule takes five
+    # values, so the redirect needs two rules, and neither can name the host.
+    alb.ingress.kubernetes.io/actions.open-in-launchpad: >-
+      {"type":"redirect","redirectConfig":{"protocol":"HTTPS","port":"443","host":"${server_hostname}","path":"/open/#{host}/#{path}","query":"#{query}","statusCode":"HTTP_302"}}
+    alb.ingress.kubernetes.io/conditions.open-in-launchpad: >-
+      [{"field":"http-request-method","httpRequestMethodConfig":{"values":["GET"]}},
+      {"field":"http-header","httpHeaderConfig":{"httpHeaderName":"Sec-Fetch-Dest","values":["document"]}},
+      {"field":"http-header","httpHeaderConfig":{"httpHeaderName":"Sec-Fetch-Site","values":["none","cross-site"]}}]
+    alb.ingress.kubernetes.io/actions.open-in-launchpad-from-app: >-
+      {"type":"redirect","redirectConfig":{"protocol":"HTTPS","port":"443","host":"${server_hostname}","path":"/open/#{host}/#{path}","query":"#{query}","statusCode":"HTTP_302"}}
+    alb.ingress.kubernetes.io/conditions.open-in-launchpad-from-app: >-
+      [{"field":"http-request-method","httpRequestMethodConfig":{"values":["GET"]}},
+      {"field":"http-header","httpHeaderConfig":{"httpHeaderName":"Sec-Fetch-Dest","values":["document"]}},
+      {"field":"http-header","httpHeaderConfig":{"httpHeaderName":"Sec-Fetch-Site","values":["same-site"]}}]
     alb.ingress.kubernetes.io/auth-type: oidc
     alb.ingress.kubernetes.io/auth-on-unauthenticated-request: authenticate
     alb.ingress.kubernetes.io/auth-scope: 'openid email profile'
@@ -33,8 +48,35 @@ metadata:
         "SecretName": "alb-oidc-keycloak"
       }
 spec:
-  ingressClassName: alb
+  ingressClassName: ${superset_alb_class}
   rules:
+    # The load balancer's own sign-in callback is a page load too, and must not be redirected.
+    - host: 'superset.${server_hostname}'
+      http:
+        paths:
+          - path: /oauth2/idpresponse
+            pathType: Exact
+            backend:
+              service:
+                name: superset
+                port:
+                  number: 8088
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: open-in-launchpad
+                port:
+                  name: use-annotation
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: open-in-launchpad-from-app
+                port:
+                  name: use-annotation
     - host: 'superset.${server_hostname}'
       http:
         paths:

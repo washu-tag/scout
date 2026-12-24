@@ -2,8 +2,9 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # aws ingress edge (ADR 0035), wired by modes/aws/edge.yaml (not the shared DAG).
 # Public ALB-OIDC Ingresses; mirrors the live AWS cluster. Layer-0: the AWS LB Controller +
-# `alb` IngressClass. On EKS Auto, IngressClassParams sets the scheme and group.name is
-# ignored (each Ingress gets its own ALB; grouping applies only on standard EKS).
+# `alb` IngressClass, and on EKS Auto Mode one IngressClass for each app host. There
+# IngressClassParams sets the scheme and the group, and the group.name annotation is ignored;
+# standard EKS takes the group from the annotation when IngressClassParams sets none.
 resources:
   - keycloak-ingress.yaml
   - superset-ingress.yaml
