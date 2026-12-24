@@ -5,9 +5,12 @@
 **Decision Owner:** TAG Team
 **Amends:** ADRs 0035 and 0042, each with a note that names ADR 0051
 
-**Open question:** On AWS, each app host needs its own ALB group (section "The clear route"). On EKS Auto Mode, every
+**Open question:** On AWS, each app host needs its own ALB group (section "The clear route"). On an existing site, each
 app host therefore moves once to a new Application Load Balancer (ALB), with a short interruption. Is that acceptable
 for every AWS site?
+
+**Before acceptance:** a test on EKS Auto Mode must show that the clear route comes before the app's own rules ("Rule
+order" in section "The clear route").
 
 ## Context
 
@@ -37,8 +40,9 @@ Section "Consequences" lists the cases that these requirements do not cover.
 ## Decision
 
 The launchpad **clears** the app logins at Sign out, and before the launchpad signs a user in. To clear an app host
-means to delete that host's cookies in the browser and, when the user changed, that host's browser storage. The app then
-finds no app login and signs the current user in through Keycloak, without a password.
+means to delete that host's cookies in the browser and, unless the host is a clean host of the current user (section
+"When the launchpad clears"), that host's browser storage. The app then finds no app login and signs the current user in
+through Keycloak, without a password.
 
 ### The clear route
 
@@ -61,9 +65,9 @@ launchpad page in the browser  --POST-->  grafana.<scout host>/.scout/clear-logi
   upgrade renames is therefore cleared too. Two kinds of cookies are named in the launchpad: JupyterHub's, which have
   other paths, and the ALB's, which the ALB may hold back.
 - **Browser storage.** Temporal keeps its login in the browser storage. The answer therefore carries `Clear-Site-Data:
-  "cache", "storage"` when the launchpad page asks for it: when the user changed since the last complete clear, or when
-  the last user is unknown. `Clear-Site-Data: "cookies"` is never sent, because a browser applies that value to the
-  whole registered domain, which can hold websites outside Scout.
+  "cache", "storage"` when the launchpad page asks for it: for every host that is not a clean host of the current user
+  (section "When the launchpad clears"). `Clear-Site-Data: "cookies"` is never sent, because a browser applies that
+  value to the whole registered domain, which can hold websites outside Scout.
 - **No sign-in check.** The route must also work when nobody is signed in. The launchpad server accepts only a `POST`
   whose `Origin` header is the launchpad, so another website cannot clear a user's app logins.
 - **Not on the hosts of Keycloak, oauth2-proxy or the launchpad.** oauth2-proxy's cookie belongs to the whole Scout
@@ -76,16 +80,24 @@ per user. Its priority is above `open-in-launchpad`, the Traefik route that send
 **On AWS**, the launchpad's namespace gets one Ingress per app host, without the OIDC login, for the clear route only.
 
 - **One ALB group per app.** Both the app's Ingress and the launchpad's Ingress for that host must be on the same ALB,
-  which an **ALB group** does. Each app keeps an ALB of its own, because some settings of an ALB apply to all of its
-  hosts, for example the framing header that a site sets for Temporal or XNAT. EKS Auto Mode ignores the annotation
-  `alb.ingress.kubernetes.io/group.name`, which Scout's Ingresses set today, and reads `group.name` only from the
-  IngressClassParams. Each app host therefore gets an IngressClass of its own there.
-- **Rule order.** The clear route must come before the app's own rules, through a lower `group.order`. A test must still
-  show that EKS Auto Mode follows `group.order`.
+  which an **ALB group** does. Each app gets an ALB of its own, because some settings of an ALB apply to all of its
+  hosts, for example the Content-Security-Policy that Scout sets for Temporal.
+  - On EKS Auto Mode, each app already has its own ALB, because EKS Auto Mode ignores the annotation
+    `alb.ingress.kubernetes.io/group.name` that Scout's Ingresses set. EKS Auto Mode reads `group.name` only from the
+    IngressClassParams, so each app host gets an IngressClass of its own. That change moves each app host once to a new
+    ALB.
+  - On standard EKS, that annotation puts the Ingresses of Keycloak, Superset and the launchpad on one shared ALB today.
+    Temporal has its own ALB. The annotation gets one value per app host instead, which moves each app host once to a
+    new ALB.
+- **Rule order.** The clear route must come before the app's own rules, through a lower
+  `alb.ingress.kubernetes.io/group.order`. The open source AWS Load Balancer Controller documents this annotation; the
+  EKS Auto Mode documentation does not mention it. In the wrong order, every clear fails, and the launchpad opens no app
+  that is not on a clean host. Clearing stays off on AWS until a test on EKS Auto Mode has shown the order.
 - **ALB cookies.** The ALB keeps a login per host in the cookies `AWSELBAuthSessionCookie-0` to `-3`. The answer expires
   all four on the app host.
-- **A public path without a login.** A site whose cluster policy refuses a public Ingress without a login must allow
-  these Ingresses.
+- **Cluster policies.** A site whose policy selects public Ingresses by the name of their IngressClass must add each new
+  IngressClass to that policy before an Ingress uses the class. Otherwise the policy does not check that Ingress. The
+  policy must also allow the launchpad's Ingresses for the clear route, which are public and have no login.
 - An app host without such an Ingress cannot be cleared, so the launchpad does not open that host.
 
 ### When the launchpad clears
@@ -95,9 +107,10 @@ per user. Its priority is above `open-in-launchpad`, the Traefik route that send
   this user cannot see. Only then does the launchpad start its own sign-in, which needs no user input. When the browser
   closes during a clear, no launchpad session exists, so the next page load clears again.
 - **The clear marker** is an encrypted `HttpOnly` cookie on the launchpad's host. The cookie holds the last user, the
-  time of the last clear, and the clears that failed. The launchpad opens no app while the marker is missing or names
-  another user than the launchpad session, and clears first. The marker stays for 400 days, so the launchpad still knows
-  months later whose browser storage remains.
+  time of the last clear, and that user's **clean hosts**. A clean host is an app host whose cookies and browser storage
+  were cleared for this user, so what the host holds now can be only this user's. When the user changes, the list starts
+  empty. The launchpad opens no app while the marker is missing or names another user than the launchpad session, and
+  clears first. The marker stays for 400 days, so the launchpad still knows months later whose browser storage remains.
 - **When the edge and the launchpad name different users.** One of the two sessions can outlast the other, for example
   after a browser restart. The launchpad opens no app before it has compared the two users, and compares them again
   every minute. When they differ, both sessions end and the user signs in again, which clears the app hosts.
@@ -108,19 +121,21 @@ per user. Its priority is above `open-in-launchpad`, the Traefik route that send
     old user, and the two users would differ again after each sign-in. Sign out on AWS does the same.
 - **At Sign out.** The launchpad removes its frames, clears the app hosts for at most 5 seconds, and then ends the Scout
   sign-in. A failed clear does not stop Sign out, because the launchpad clears again before the next sign-in.
-- **For a host that the last clear did not cover:** a host outside the catalog, which the launchpad's `/open` path can
-  also show in a frame, or an app added to the catalog later. The launchpad clears that host before the first opening
-  in each Scout sign-in, always with the browser storage, because the marker does not record who used the host.
+- **Before the launchpad opens a host that is not a clean host.** Examples are an app that was added to the catalog
+  later, and a host outside the catalog, which the launchpad's `/open` path can also show in a frame. The launchpad
+  first clears that one host with its browser storage. The host is then a clean host: later sign-ins of the same user
+  clear its cookies and keep its browser storage.
 
 **Failure.** The launchpad tries to clear a host three times.
 
-- **Another user's login may remain:** the user changed since that host was last cleared, or the last user is unknown.
-  The launchpad does not open that app until a clear succeeds, and shows a message with a Retry button. The other apps
-  open. The marker keeps the failed host, so a Retry or the next page load clears only that host.
-- **Only the same user used this browser:** the app opens. An old app login can then be only the user's own.
+- **The host is not a clean host,** so another user's login may remain. The launchpad does not open that app until a
+  clear succeeds, and shows a message with a Retry button. The other apps open. A Retry or the next page load clears
+  only the hosts that are not clean.
+- **The host is a clean host:** the app opens, because an old app login can be only the user's own.
 - **The launchpad cannot read or write the clear marker:** the launchpad opens no app and shows the same button.
 
-The page reports each failed clear to the launchpad server, which writes the app host to its log.
+Only the launchpad server's own answer counts as a clear, not an answer of the app. The page reports each failed clear
+to the launchpad server, which writes the app host to its log.
 
 **Several tabs.** One tab clears at a time. Before clearing, the launchpad tells its other tabs to remove their frames.
 A second tab does not clear again when the last clear for the same user is less than two minutes old. Otherwise the
@@ -133,7 +148,7 @@ The launchpad clears only when the launchpad is the way in. On-prem, the Traefik
 a bookmark or a link of an app to the launchpad (ADR 0042). On AWS, ADR 0042 leaves this redirect to each site. The
 redirect becomes **required** on AWS, and `deploy/base/edge-aws` adds the redirect to the Ingresses of Superset and
 Temporal, the two framed apps that Scout itself routes on AWS. The rules of ADR 0042 stay as they are, because each ALB
-still has only one app host.
+then has only one app host.
 
 ### Background requests after a clear
 
@@ -166,9 +181,10 @@ requests would do so after every sign-in.
 per user, `<name>.jupyter.<scout host>`. A site without JupyterHub's setting `subdomain_host` has the cookie on
 JupyterHub's main host, with path `/user/<name>/`. Clearing only the main host's own login is therefore not enough. The
 launchpad therefore also clears the login of the last user in the clear marker, on the host per user or with that path,
-according to a launchpad setting. The host and cookie name follow JupyterHub's own rule (its default `subdomain_hook`).
-A test must cover a username with `.`, `_` and `@`. The clear does not call JupyterHub, so a running notebook server
-keeps running.
+according to a launchpad setting. When that clear fails, the marker keeps the earlier user's name, and the launchpad
+does not open JupyterHub until a clear succeeds or the 14 days of that login have passed. The host and cookie name
+follow JupyterHub's own rule (its default `subdomain_hook`). A test must cover a username with `.`, `_` and `@`. The
+clear does not call JupyterHub, so a running notebook server keeps running.
 
 A **Pluggable App** (an app that a site installs separately) is covered through its tile in the launchpad when its app
 login is in cookies with `Path=/` or in the browser storage. On AWS, it also needs its ALB group with a clear route, and
@@ -212,6 +228,8 @@ whenever the clear marker is lost.
 - On AWS nothing is tested yet: the ALB groups, the rule order, the ALB cookies and the redirect need a test on a real
   ALB before the rollout.
 - Not covered:
+  - a change of a user's groups or roles while the user is signed in. An app that reads them only at its own sign-in
+    keeps the old ones until its app login is cleared or expires;
   - JupyterHub's login per user from before the first clear, or from before the clear marker was lost, because the
     launchpad does not know the earlier users. This login expires after 14 days, JupyterHub's default;
   - an app login that somebody copied out of the browser, because clearing does not end the login on the app's server;
