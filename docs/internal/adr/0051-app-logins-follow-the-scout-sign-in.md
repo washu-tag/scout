@@ -45,7 +45,8 @@ path `/.scout/clear-login`, which the edge sends to the launchpad server instead
 ```
 launchpad page in the browser  --POST-->  grafana.<scout host>/.scout/clear-login
                                           edge -> launchpad server
-                               <--------  "delete these cookies, clear this host's browser storage"
+                               <--------  "delete these cookies"
+hidden frame in that page      --GET--->  the same path: a small page that empties this host's browser storage
 ```
 
 - **The call comes from the browser**, because only an answer to the browser can delete the browser's cookies. The
@@ -55,14 +56,21 @@ launchpad page in the browser  --POST-->  grafana.<scout host>/.scout/clear-logi
   the launchpad would count every clear as failed. The `POST` has no custom header, so the browser sends no preflight
   request.
 - **Cookies.** The answer expires every cookie that the browser sent, with `Path=/` and `Secure`. A cookie that an app
-  upgrade renames is therefore cleared too. Two kinds of cookies are named in the launchpad: JupyterHub's, which have
-  other paths, and the ALB's, which the ALB may hold back.
-- **Browser storage.** Temporal keeps its login in the browser storage. The answer therefore carries `Clear-Site-Data:
-  "cache", "storage"` when the launchpad page asks for it: for every host that is not a clean host of the current user
-  (section "When the launchpad clears"). `Clear-Site-Data: "cookies"` is never sent, because a browser applies that
-  value to the whole registered domain, which can hold websites outside Scout.
-- **No sign-in check.** The route must also work when nobody is signed in. The launchpad server accepts only a `POST`
-  whose `Origin` header is the launchpad, so another website cannot clear a user's app logins.
+  upgrade renames is therefore cleared too. The browser does not send a cookie whose path does not match the clear
+  route, so a launchpad setting names each such login cookie with its path: JupyterHub's cookies and Chat's
+  `refresh_token`. The launchpad also names the ALB's cookies, which the ALB may hold back.
+- **Browser storage.** Temporal keeps its login in the browser storage. For every host that is not a clean host of the
+  current user (section "When the launchpad clears"), the launchpad page also loads the clear route in a hidden frame.
+  The launchpad server answers that `GET` with a small page, whose script empties the host's browser storage and reports
+  the result to the launchpad page. The clear counts only when the script reports success. The answer to the `POST` also
+  carries `Clear-Site-Data: "cache", "storage"`, but that header is not enough: WebKit, the browser engine of Safari,
+  does not empty the storage for that header in private windows
+  ([WebKit bug 264852](https://bugs.webkit.org/show_bug.cgi?id=264852)). `Clear-Site-Data: "cookies"` is never sent,
+  because a browser applies that value to the whole registered domain, which can hold websites outside Scout.
+- **No sign-in check.** The route must also work when nobody is signed in. The launchpad server accepts a `POST`
+  only when its `Origin` header is the launchpad, so another website cannot clear a user's app logins. Only the
+  launchpad may show the page for the browser storage in a frame (`frame-ancestors`), and that page's script does
+  nothing outside a frame.
 - **Not on the hosts of Keycloak, oauth2-proxy or the launchpad.** oauth2-proxy's cookie belongs to the whole Scout
   domain, so the browser sends that cookie to app hosts too. The answer names only app hosts as cookie domain, never the
   whole Scout domain, and therefore does not delete the oauth2-proxy cookie.
@@ -147,15 +155,18 @@ then has only one app host.
 ### Background requests after a clear
 
 On-prem, the Traefik middleware `oauth2-proxy-error` answers every 401 of an app with oauth2-proxy's sign-in page, and
-loading that page ends the user's whole Scout sign-in. An app page that is still open after a clear has no app login, so
-its next background request can get a 401. One such request signs the user out of Scout. An open page that repeats its
-requests would do so after every sign-in.
+loading that page deletes the user's oauth2-proxy session, so the user is signed out at the edge. An app page that is
+still open after a clear has no app login, so its next background request can get a 401. An open page that repeats its
+requests would sign the user out after every sign-in.
 
 - For the launchpad's own frames, removing the frames before the clear prevents that sign-out.
-- For an app page in a browser tab of its own, the `/api/` paths of Grafana and Superset move to a route without that
-  middleware, as Chat and the MinIO console have today. Both apps answer 401. Temporal follows when it does the same.
-- Data Explorer answers 440 instead of 401, which the middleware ignores. The background requests of JupyterHub and XNAT
-  are not tested yet.
+- For an app page in a browser tab of its own, the paths of background requests that answer 401 move to a route without
+  that middleware, as Chat and the MinIO console have today: at least `/api/` and `/apis/` of Grafana, `/api/` and
+  `/superset/explore_json/` of Superset, and `/api/` and `/auth/refresh` of Temporal. The middleware `oauth2-proxy-auth`
+  stays on these routes, so they still need a Scout sign-in.
+- JupyterHub answers such requests with 403 or a redirect, which the middleware ignores.
+- XNAT and Data Explorer are not tested behind the edge yet. Before clearing is turned on, a test must record for each
+  app every background request that answers 401 without an app login.
 
 ### Per app
 
@@ -163,7 +174,7 @@ requests would do so after every sign-in.
 |---|---|---|
 | Analytics (Superset) | cookie `session` | none |
 | Monitor (Grafana) | cookie `grafana_session` | none |
-| Chat (Open WebUI 0.14.3) | cookies `token`, `oauth_session_id`, `oauth_id_token` | none |
+| Chat (Open WebUI 0.14.3) | cookies `token`, `oauth_session_id`, `oauth_id_token`; `refresh_token` with path `/api/v1/auths` | the route expires `refresh_token` with its path |
 | Orchestrator (Temporal UI) | cookie `refresh`, and browser storage | needs the browser storage cleared |
 | Notebooks (JupyterHub) | `jupyterhub-hub-login` with path `/hub/`; `jupyterhub-user-<name>` with path `/user/<name>/` | the route expires these names with their paths, and `jupyterhub-session-id` with its domain |
 | Lake (MinIO console) | cookies `token`, `idp-refresh-token` | none |
@@ -181,8 +192,8 @@ follow JupyterHub's own rule (its default `subdomain_hook`). A test must cover a
 clear does not call JupyterHub, so a running notebook server keeps running.
 
 A **Pluggable App** (an app that a site installs separately) is covered through its tile in the launchpad when its app
-login is in cookies with `Path=/` or in the browser storage. On AWS, it also needs its ALB group with a clear route, and
-the redirect.
+login is in cookies with `Path=/` or in the browser storage. A login cookie with another path must be named in the
+launchpad setting. On AWS, a Pluggable App also needs its ALB group with a clear route, and the redirect.
 
 ### Edge cases
 
@@ -195,14 +206,14 @@ the redirect.
 | An app is down | The clear works, because the launchpad server answers, not the app. |
 | Keycloak is down | Nobody can sign in, as today. |
 | The user changes while an app's sign-in is under way | The app shows a sign-in error. Opening the app again works. |
-| A browser without support for `Clear-Site-Data` | Cookies are cleared, browser storage is not, so Temporal could keep the old login. Scout supports only browsers with `Clear-Site-Data`. A test must cover Firefox and Safari. |
+| The browser storage of a host cannot be emptied, for example because the browser blocks the script, or another tab keeps a database of that host open | The clear of that host fails (section "When the launchpad clears", "Failure"). |
 
 ### Rollout
 
 | Case | On-prem | AWS |
 |---|---|---|
 | First install | The clear route and the launchpad are installed together. | Each app host has its ALB group from the start. |
-| Existing site | First the `/api/` routes, the launchpad version with clearing off, and the clear route. Then clearing is turned on. | First the launchpad version with clearing off. Then, one app at a time, the ALB group, the clear route and the redirect. The move to a new ALB interrupts that app for a short time. Then clearing is turned on. |
+| Existing site | First the routes for background requests, the launchpad version with clearing off, and the clear route. Then clearing is turned on. | First the launchpad version with clearing off. Then, one app at a time, the ALB group, the clear route and the redirect. The move to a new ALB interrupts that app for a short time. Then clearing is turned on. |
 | Rollback | A launchpad setting turns clearing off. The launchpad then deletes the clear marker, so the next activation starts with a full clear. The new routes can stay, because they work without clearing. | The same. The ALB groups stay. |
 
 When clearing is turned on, each user signs in to each app once more, without a password. The first clear also removes
@@ -215,7 +226,8 @@ whenever the clear marker is lost.
 - The launchpad becomes part of every sign-in. In a browser that several users share, a failed clear blocks that app
   until a clear succeeds.
 - Each sign-in and each Sign out costs one short request per app host, and one more for the login per user of
-  JupyterHub. After a clear, each app signs the user in again when the user opens the app.
+  JupyterHub. At a sign-in, each host that is not a clean host also loads one small page in a hidden frame. After a
+  clear, each app signs the user in again when the user opens the app.
 - The launchpad's page may now send requests to all Scout hosts. ADR 0042 allowed only the launchpad's own host.
 - An automatic test with two users in one browser will cover each app: Sign out, an expired sign-in, and a browser
   restart. The test will also run when an app version changes.
