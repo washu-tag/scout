@@ -1,9 +1,11 @@
 # ADR 0035: Cloud vs On-Prem Service Mode for the GitOps Deploy Base
 
 **Date**: 2026-08
-**Status**: Accepted. Both the storage/identity and ingress/auth edges are
+**Status**: Accepted (amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md)). Both the storage/identity and ingress/auth edges are
 implemented on branch `feat/deploy-service-mode` (#679).
 **Decision Owner**: TAG Team
+
+**Amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md).** In mode `aws`, each app's Ingress carries the launchpad's deep-link redirect and shares an ALB group with an Ingress of the launchpad, which serves one path on that app's host without the OIDC login. On EKS Auto Mode the group comes from `group.name` in the IngressClassParams.
 
 ## Context
 
