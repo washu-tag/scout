@@ -62,6 +62,10 @@ DEFAULTS = {
 # Only the on-prem edge sends the clear route to the launchpad by default (ADR 0051).
 CLEAR_APP_LOGINS = {"on-prem": "true", "aws": "false"}
 
+# aws gives each app host a load balancer of its own through its IngressClass, which only the
+# site knows; nothing reads these keys on-prem.
+ALB_CLASSES = ("superset_alb_class", "temporal_alb_class")
+
 # Names people see, trimmed as scout_common does, with an empty product_name XNAT. Each
 # must be empty or follow ansible/roles/scout_common/tasks/site_names.yaml's rule.
 SITE_NAMES = {"product_name": "XNAT", "scout_env": ""}
@@ -188,6 +192,8 @@ def build(values: dict, required: list) -> dict:
     values.setdefault(
         "launchpad_clear_app_logins", CLEAR_APP_LOGINS.get(values["service_mode"])
     )
+    if values["service_mode"] == "on-prem":
+        values = {**dict.fromkeys(ALB_CLASSES, "alb"), **values}
     for key, default in SITE_NAMES.items():
         if key in values:
             values[key] = str(values[key]).strip() or default

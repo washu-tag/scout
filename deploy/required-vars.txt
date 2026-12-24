@@ -117,8 +117,10 @@ scratch_path
 server_hostname
 service_mode
 spark_sql_shuffle_partitions
+superset_alb_class
 superset_init_image_repository
 superset_init_image_tag
+temporal_alb_class
 temporal_db_auth
 temporal_web_auth
 timezone
